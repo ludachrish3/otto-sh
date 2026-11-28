@@ -82,12 +82,12 @@ def test_nothing_bound_converges_from_defaults(pytester, otto_plugins, monkeypat
     assert [(o.lab_env, o.variant) for o in built] == [("staging", "field")]
 
 
-def test_the_getting_started_variant_reaches_the_ensured_install(
+def test_the_getting_started_channel_reaches_the_ensured_install(
     pytester, otto_plugins, monkeypatch
 ) -> None:
-    """The worked example's shape: ``BedVariant`` covers ``otto run install`` alone.
+    """The worked example's shape: ``BedChannel`` covers ``otto run install`` alone.
 
-    ``otto test`` offers no ``--variant``, so the install an ``ensure`` marker
+    ``otto test`` offers no ``--channel``, so the install an ``ensure`` marker
     converges through reads the class's default, as the guide says
     (``docs/setup/options-classes.md``, "An option for one instruction").
     """
@@ -102,19 +102,19 @@ def test_the_getting_started_variant_reaches_the_ensured_install(
     # is stood in for by the identity.
     monkeypatch.setattr(actions_module, "register_project_actions", lambda cls: cls)
     actions = importlib.import_module("gs_example.actions")
-    key = options_key(actions.BedVariant)
+    key = options_key(actions.BedChannel)
     assert key in {r.key for r in covering(["run", "install"])}
     assert key not in {r.key for path in (["run", "status"], ["test"]) for r in covering(path)}
     get_context().bind_verb_options(verb="test", kwargs={})
     seen = []
 
     async def fake_ensure_installed(*, opts):
-        seen.append(get_options(actions.BedVariant).variant)
+        seen.append(get_options(actions.BedChannel).channel)
         return Result(status=Status.Success)
 
     monkeypatch.setattr(orchestrator, "ensure_installed", fake_ensure_installed)
     run_inner(pytester, otto_plugins, test_e=_ENSURED_TEST).assert_outcomes(passed=1)
-    assert seen == ["field"]
+    assert seen == ["stable"]
 
 
 @options

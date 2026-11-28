@@ -172,8 +172,8 @@ inherits it:
 ```
 
 `otto run install` now carries `--ensure`, `--recover-partial` **and**
-`--variant`. The body above receives the first two on its own class and reads
-the third from `BedVariant`, the class registered for `"run install"`.
+`--channel`. The body above receives the first two on its own class and reads
+the third from `BedChannel`, the class registered for `"run install"`.
 
 Three rules govern that:
 

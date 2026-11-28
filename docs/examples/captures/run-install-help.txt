@@ -17,8 +17,8 @@ $ otto run install --help
 │ --recover-partial         --no-recover-partial    <bool>  With --ensure: uninstall a PARTIAL lab │
 │                                                           before installing fresh.               │
 │                                                           [default: recover-partial]             │
-│ --variant                                         <str>   Agent build variant to install.        │
-│                                                           [default: field]                       │
+│ --channel                                         <str>   Agent release channel to install.      │
+│                                                           [default: stable]                      │
 │ --install-completion                              <bool>  Install completion for the current     │
 │                                                           shell.                                 │
 │ --show-completion                                 <bool>  Show completion for the current shell, │

@@ -689,18 +689,18 @@ class ProjectOptions:
 #
 #     @otto.options  # no verbs=: install's own class, not registered for a verb
 #     class _Install(InstallOptions):
-#         variant: Annotated[
-#             str, typer.Option(help="Firmware variant.")
-#         ] = "field"
+#         channel: Annotated[
+#             str, typer.Option(help="Firmware release channel.")
+#         ] = "stable"
 #
 #     @register_project_actions
 #     class MyProjectActions(ProjectActions):
 #         @instruction(options=_Install)
 #         async def install(self, opts: _Install):
-#             ...                       # your work, opts.variant in hand
+#             ...                       # your work, opts.channel in hand
 #             return await super().install(opts)
 #
-# One override point, so `otto run install --variant`, a script, a test, and
+# One override point, so `otto run install --channel`, a script, a test, and
 # an ensure("installed") marker all pick it up.
 # See https://otto-sh.readthedocs.io/en/stable/cli/run/defaults.html
 

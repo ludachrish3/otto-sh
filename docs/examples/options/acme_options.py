@@ -2,7 +2,7 @@
 
 A product supports a debug level, and ``--debug-level 3`` on the command line
 must reach the function that installs the product on a host, and so must
-``--variant debug``, a flag of ``otto run install`` alone. The page
+``--channel beta``, a flag of ``otto run install`` alone. The page
 includes the pieces between the ``# doc: begin`` and ``# doc: end`` markers;
 ``tests/unit/docs/test_options_example.py`` runs them. Its first step shows the
 ``product`` snippet without the line that reads ``AcmeInstall`` (line 5 of
@@ -39,7 +39,7 @@ class Acme:
 class AcmeInstall:
     """The acme project's options for `otto run install` alone."""
 
-    variant: Annotated[str, typer.Option(help="Build variant.")] = "field"
+    channel: Annotated[str, typer.Option(help="Release channel.")] = "stable"
     # doc: end one-instruction
 
 
@@ -57,7 +57,7 @@ class Agent(Product):
         """Install the agent with the options the user gave."""
         level = otto.get_options(Acme).debug_level
         args = f"--log-level {level}"
-        args += f" --variant {otto.get_options(AcmeInstall).variant}"
+        args += f" --channel {otto.get_options(AcmeInstall).channel}"
         return await host.run(f"agent-install {args}")
         # doc: end product
 

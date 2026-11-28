@@ -242,7 +242,7 @@ A hook reads a class the same way under each of them. Under a command that
 does not offer the class's flags, it gets the class's defaults (and any name
 someone gave a value, [The name is the key](#the-name-is-the-key)), and it
 cannot tell. That is often what you want: an `install` that reads
-`AcmeInstall` installs the `"field"` variant under `otto test`. When it is
+`AcmeInstall` installs the `"stable"` channel under `otto test`. When it is
 not, the rule is: **offer a flag on every command where a user must be able
 to set what the hook reads, and say what the hook does with the default
 elsewhere.** For the `install` above, that is
@@ -408,7 +408,7 @@ Two limits:
 - A field's secrecy is per class. A class that declares a name as plain `str`
   reads the raw value that another class declares `SecretStr`.
 - Names are shared across projects without a warning. Give the names that
-  are your project's own a prefix (`acme_variant`).
+  are your project's own a prefix (`acme_channel`).
 
 ## When a project is out of scope
 

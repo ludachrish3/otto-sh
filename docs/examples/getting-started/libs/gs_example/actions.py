@@ -1,14 +1,16 @@
 """Customizing the defaults: a flag of our own on ``otto run install``.
 
 ``install`` is a project instruction — one name, one walk shape, and one body
-per project. This project overrides the body to record which build variant goes
-on every host before it installs as otto would.
+per project. This project overrides the body to record which release channel of
+the agent goes on every host before it installs as otto would.
 
-``--variant`` lives on a small class of its own, ``BedVariant``, registered for
+``--channel`` lives on a small class of its own, ``BedChannel``, registered for
 ``"run install"`` alone, so it joins ``--ensure`` and ``--recover-partial`` on
 that one command and on no other. The body reads it with ``otto.get_options``;
 under a command that does not offer it (``otto test`` with an ``ensure``
-marker) the read gives the class's default.
+marker) the read gives the class's default. It is the project's own flag, not
+otto's product variant: that is the root ``--field``/``--debug`` flag
+(``otto --field test``), which reaches every command, ``otto test`` included.
 """
 
 # doc: begin actions
@@ -23,24 +25,24 @@ from otto.project import InstallOptions, ProjectActions, register_project_action
 from otto.result import Result
 
 
-# Registered for one command: `otto run install --variant debug`.
+# Registered for one command: `otto run install --channel beta`.
 @options(verbs=["run install"])
-class BedVariant:
+class BedChannel:
     """The one flag this project adds to ``otto run install``."""
 
-    variant: Annotated[str, typer.Option(help="Agent build variant to install.")] = "field"
+    channel: Annotated[str, typer.Option(help="Agent release channel to install.")] = "stable"
 
 
 @register_project_actions
 class BedActions(ProjectActions):
-    """This project's lab lifecycle: otto's defaults, plus the variant we pin."""
+    """This project's lab lifecycle: otto's defaults, plus the channel we pin."""
 
     @instruction(options=InstallOptions)  # otto's own class: --ensure / --recover-partial
     async def install(self, opts: InstallOptions) -> Result:
-        """Record the variant on every fleet host, then install as otto would."""
-        variant = otto.get_options(BedVariant).variant
+        """Record the channel on every fleet host, then install as otto would."""
+        channel = otto.get_options(BedChannel).channel
         for host in self.ctx.all_hosts():
-            await host.run(f"echo variant={variant} > /opt/agent/variant")
+            await host.run(f"echo channel={channel} > /opt/agent/channel")
         return await super().install(opts)
 
 

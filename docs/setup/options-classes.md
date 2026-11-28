@@ -105,7 +105,7 @@ In an instruction ({doc}`writing-instructions`):
 
 A flag that only one command should take goes on a second class, registered
 for that command alone. `verbs=["run install"]` gives `AcmeInstall`'s
-`--variant` to `otto run install`, and to no other command:
+`--channel` to `otto run install`, and to no other command:
 
 ```{literalinclude} ../examples/options/acme_options.py
 :language: python
@@ -133,13 +133,13 @@ is the one this step adds to the hook of step 2:
 Both flags reach the installer:
 
 ```bash
-otto run install --debug-level 3 --variant debug
-# runs: agent-install --log-level 3 --variant debug
+otto run install --debug-level 3 --channel beta
+# runs: agent-install --log-level 3 --channel beta
 ```
 
 `install` also runs under other commands, such as `otto test` with the
-`ensure` marker, which have no `--variant` flag; there it reads the
-class's default, `"field"`. Why a hook should read classes that cover every command
+`ensure` marker, which have no `--channel` flag; there it reads the
+class's default, `"stable"`. Why a hook should read classes that cover every command
 it runs under is on the advanced page, in
 [Which commands run which hook](options-advanced.md#which-commands-run-which-hook).
 
