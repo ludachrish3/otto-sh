@@ -15,6 +15,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 # Fields of /proc/<pid>/stat after the `pid (comm) ` prefix: state is 0, ppid is
 # 1, pgrp is 2, starttime (clock ticks since boot, the kernel's own stamp of the
@@ -190,7 +191,7 @@ def wait_for_group(pgid: int, *, label: str) -> None:
         time.sleep(0.1)
 
 
-def _drain_after_kill(proc: "subprocess.Popen[str]") -> None:
+def drain_after_kill(proc: "subprocess.Popen[Any]") -> None:
     """SIGKILL *proc*'s group and wait :data:`POST_KILL_DRAIN_S` for it to empty.
 
     One deadline covers reaping the direct child (killed, it is a zombie until
@@ -292,7 +293,7 @@ def run_awaiting_descendants(
         try:
             finish()
         except KeyboardInterrupt:
-            _drain_after_kill(proc)
+            drain_after_kill(proc)
             with contextlib.suppress(KeyboardInterrupt):
                 finish()  # the group is empty: only the captured output is left to read
         raise

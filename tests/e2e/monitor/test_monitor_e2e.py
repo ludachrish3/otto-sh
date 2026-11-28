@@ -37,7 +37,9 @@ from typing import NamedTuple
 import pytest
 
 from otto.utils import WaitTimeoutError, wait_for
+from scripts.process_group import UndrainedError, drain_after_kill
 from tests._fixtures._host_pool import UNIX_POOL, lease_unix_host
+from tests._fixtures.process_group import abort_group_in_turn, start_dumping_group
 from tests.e2e._otto_subprocess import (
     CHECKOUT_ROOT,
     OTTO_BIN,
@@ -63,9 +65,10 @@ def _start_monitor(
     *,
     lab: str = "unix",
     xdir: Path,
+    output: Path,
     roots: Path = PROJECT1,
     extra_env: dict[str, str] | None = None,
-) -> subprocess.Popen[str]:
+) -> subprocess.Popen[bytes]:
     """Start ``otto --lab <lab> monitor <argv>`` as a non-blocking Popen.
 
     ``run_otto`` blocks, and monitor runs until interrupted, so this keeps its
@@ -74,20 +77,57 @@ def _start_monitor(
     the combined coverage report. ``extra_env`` overlays additional variables
     (e.g. an init-module toggle like ``OTTO_E2E_UPTIME_HOST``) onto the
     subprocess environment.
+
+    The monitor leads a process group of its own, so pytest's own SIGINT
+    (Ctrl+C) does not reach it before the test stops it, and it can dump every
+    thread's stack if it wedges (:func:`_stop_monitor`). Its stdout and stderr
+    go to the file *output*, never to a pipe: nothing reads a pipe
+    while the test polls the DB, and a monitor that wrote more than a pipe
+    holds (64 KiB, a startup traceback with locals, say) would block on its
+    next write and never exit (#1435).
     """
     cmd: list[str] = [str(OTTO_BIN), "--lab", lab, "monitor", *argv]
-    return subprocess.Popen(
-        cmd,
-        env=otto_subprocess_env(xdir=xdir, roots=roots, extra_env=extra_env),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        cwd=str(CHECKOUT_ROOT),
-        # Isolate from the xdist worker's process group so that pytest's own
-        # SIGINT (e.g. KeyboardInterrupt on Ctrl+C) does not propagate to the
-        # monitor subprocess before we are ready to stop it ourselves.
-        start_new_session=True,
-    )
+    with output.open("wb") as sink:
+        return start_dumping_group(
+            cmd,
+            env=otto_subprocess_env(xdir=xdir, roots=roots, extra_env=extra_env),
+            cwd=CHECKOUT_ROOT,
+            sink=sink,
+        )
+
+
+STOP_TIMEOUT = 30.0
+"""Seconds a monitor has to exit after SIGINT before :func:`_stop_monitor` calls it wedged."""
+
+
+def _stop_monitor(proc: subprocess.Popen[bytes], *, output: Path, what: str) -> int:
+    """SIGINT the monitor and return its exit status; fail the test if it does not exit.
+
+    A monitor still running :data:`STOP_TIMEOUT` seconds after SIGINT is a real
+    bug, never a skip. Every process in its group is aborted in turn, so each
+    prints every thread's stack to *output* (faulthandler, armed by
+    :func:`start_dumping_group`); what outlived that is killed and reaped
+    (:func:`drain_after_kill`, bounded), so nothing of it outlives the test,
+    or the failure names what did. *what* names the run in the failure.
+    """
+    if proc.poll() is None:
+        proc.send_signal(signal.SIGINT)
+    try:
+        return proc.wait(timeout=STOP_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        survivors = abort_group_in_turn(proc.pid)
+        undrained = ""
+        try:
+            drain_after_kill(proc)
+        except UndrainedError as e:
+            undrained = f"; {e}"
+        pytest.fail(
+            f"otto monitor did not exit within {STOP_TIMEOUT:g} s after SIGINT"
+            " — this is a real bug.\n"
+            f"{what}; pids that outlived the abort: {survivors or 'none'}{undrained}\n"
+            "output (ends with every thread's stack, from the abort):\n"
+            f"{_tail(output.read_text(errors='replace'), 300)}"
+        )
 
 
 def _metric_count(
@@ -124,11 +164,8 @@ class _MonitorRunResult(NamedTuple):
     returncode: int
     """Exit code (or negative signal number) reported by the subprocess."""
 
-    stdout: str
-    """Captured stdout, for diagnostics on assertion failure."""
-
-    stderr: str
-    """Captured stderr, for diagnostics on assertion failure."""
+    output: str
+    """Its stdout and stderr, in the order written, for diagnostics on assertion failure."""
 
     rows_found: bool
     """Whether the run's ``landed`` check held by the time polling stopped."""
@@ -188,6 +225,8 @@ def _run_monitor_briefly(
             str(db_path),
         ],
         xdir=db_path.parent,
+        # Named after the DB, so a test that runs the monitor twice keeps both outputs.
+        output=(output := db_path.with_suffix(".output.txt")),
         extra_env=extra_env,
     )
 
@@ -216,51 +255,29 @@ def _run_monitor_briefly(
 
     # Expiry is not a failure here — the assertions below (which read
     # `rows_found`) decide; either way the monitor still gets shut down.
-    with contextlib.suppress(WaitTimeoutError):
-        wait_for(
-            _rows_landed_or_process_died,
-            poll_budget,
-            interval=0.5,
-            on_timeout=(
-                f"{awaited} not in {db_path} within {poll_budget:g} s "
-                f"(collection interval {interval} s; monitor still running)"
-            ),
-        )
+    try:
+        with contextlib.suppress(WaitTimeoutError):
+            wait_for(
+                _rows_landed_or_process_died,
+                poll_budget,
+                interval=0.5,
+                on_timeout=(
+                    f"{awaited} not in {db_path} within {poll_budget:g} s "
+                    f"(collection interval {interval} s; monitor still running)"
+                ),
+            )
+    except BaseException:
+        # The monitor leads a session of its own, so nothing else stops it: a
+        # poll that raised (or a Ctrl+C) must not leave it running on the bed.
+        drain_after_kill(proc)
+        raise
 
     # ── Stop the monitor ────────────────────────────────────────────────────
-    if proc.poll() is None:
-        proc.send_signal(signal.SIGINT)
-
-    try:
-        returncode = proc.wait(timeout=30)
-    except subprocess.TimeoutExpired:
-        stdout_buf = ""
-        stderr_buf = ""
-        with contextlib.suppress(subprocess.TimeoutExpired, OSError):
-            stdout_buf, stderr_buf = proc.communicate(timeout=1)
-        proc.kill()
-        # Bounded wait after SIGKILL — never block the run indefinitely even if
-        # the pipes somehow stay open (pipes were drained by communicate() above).
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            proc.wait(timeout=5)
-        pytest.fail(
-            f"otto monitor did not exit within 30 s after SIGINT — this is a real bug.\n"
-            f"host={host!r}, db={db_path}\n"
-            f"stdout:\n{stdout_buf}\nstderr:\n{stderr_buf}"
-        )
-
-    # Capture remaining output for diagnostics.
-    try:
-        stdout_out, stderr_out = proc.communicate()
-    except ValueError:
-        # communicate() called after wait() — stdout/stderr already consumed.
-        stdout_out = ""
-        stderr_out = ""
+    returncode = _stop_monitor(proc, output=output, what=f"host={host!r}, db={db_path}")
 
     return _MonitorRunResult(
         returncode=returncode,
-        stdout=stdout_out,
-        stderr=stderr_out,
+        output=output.read_text(errors="replace"),
         rows_found=rows_found,
     )
 
@@ -315,13 +332,11 @@ def test_monitor_collects_and_persists(monitor_host: str, tmp_path: Path) -> Non
     assert result.returncode in (0, _sigint_negative, _sigint_shell), (
         f"otto monitor exited with unexpected returncode {result.returncode}\n"
         f"(expected 0, {_sigint_negative}, or {_sigint_shell} for SIGINT)\n"
-        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+        f"output:\n{result.output}"
     )
 
     # ── Row count ───────────────────────────────────────────────────────────
-    assert db_path.exists(), (
-        f"DB file was not created at {db_path}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-    )
+    assert db_path.exists(), f"DB file was not created at {db_path}\noutput:\n{result.output}"
 
     conn = sqlite3.connect(str(db_path))
     try:
@@ -332,7 +347,7 @@ def test_monitor_collects_and_persists(monitor_host: str, tmp_path: Path) -> Non
     assert all_rows, (
         f"metrics table has no rows after monitor ran for up to 6 s against host {element!r}.\n"
         f"rows_found_during_poll={result.rows_found}\n"
-        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+        f"output:\n{result.output}"
     )
 
     # Assert at least one row's host column contains the element name
@@ -341,7 +356,7 @@ def test_monitor_collects_and_persists(monitor_host: str, tmp_path: Path) -> Non
     assert matching, (
         f"No metrics row has host containing {element!r}.\n"
         f"Rows found: {all_rows[:10]!r}\n"
-        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+        f"output:\n{result.output}"
     )
 
     # monitor collects host metrics → output dir created
@@ -411,8 +426,7 @@ def test_per_host_parser_scoping_via_init_module(monitor_host: str, tmp_path: Pa
     assert _uptime_rows(db_registered, monitor_host) > 0, (
         f"host {monitor_host} registered UptimeParser but produced no Uptime rows\n"
         f"rows_found_during_poll={result_registered.rows_found}\n"
-        f"stdout(tail):\n{_tail(result_registered.stdout)}\n"
-        f"stderr(tail):\n{_tail(result_registered.stderr)}"
+        f"output(tail):\n{_tail(result_registered.output)}"
     )
 
     # Run 2: registration targets a host id that matches nothing -> no Uptime,
@@ -422,12 +436,10 @@ def test_per_host_parser_scoping_via_init_module(monitor_host: str, tmp_path: Pa
     assert _uptime_rows(db_unregistered, monitor_host) == 0, (
         "unregistered host must NOT get the custom parser\n"
         f"rows_found_during_poll={result_unregistered.rows_found}\n"
-        f"stdout(tail):\n{_tail(result_unregistered.stdout)}\n"
-        f"stderr(tail):\n{_tail(result_unregistered.stderr)}"
+        f"output(tail):\n{_tail(result_unregistered.output)}"
     )
     assert _has_metric_rows(db_unregistered), (
         "default parsers must still produce rows\n"
         f"rows_found_during_poll={result_unregistered.rows_found}\n"
-        f"stdout(tail):\n{_tail(result_unregistered.stdout)}\n"
-        f"stderr(tail):\n{_tail(result_unregistered.stderr)}"
+        f"output(tail):\n{_tail(result_unregistered.output)}"
     )

@@ -20,7 +20,7 @@ from typing import NamedTuple
 import pytest
 
 from otto.utils import WaitTimeoutError, wait_for
-from scripts.process_group import group_alive, signal_group
+from scripts.process_group import drain_after_kill, group_alive
 from tests._fixtures import _host_pool
 from tests._fixtures._host_pool import (
     DOCKER_HOST,
@@ -126,8 +126,7 @@ def _start_session(
 
 
 def _kill_session(proc: subprocess.Popen[bytes]) -> None:
-    signal_group(proc.pid)
-    proc.wait()
+    drain_after_kill(proc)
 
 
 def _outputs(runs: list[_Session]) -> str:
