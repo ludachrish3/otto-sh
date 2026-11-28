@@ -193,9 +193,22 @@ jobs:
   # `-n auto` the repeats scatter across workers and mask cross-module leaks.
   # Not under pytest-repeat's `nox_count`: the session fixes --count=2, the
   # check is pass/fail, not a soak.
+  #
+  # Four shards (--unit-repeat-shard=i/4, a round robin over the sorted files of
+  # tests/unit that tests/unit/conftest.py applies and
+  # tests/unit/test_unit_repeat_shards.py proves a partition of). One job ran
+  # past this bound: 118 min of tests on 2026-11-28 (#1442), from 87 min on
+  # 2026-11-24, as the tree grew. Whole files, so a file still runs twice in
+  # one process and a leak into a later file of the same shard still shows;
+  # a leak into a file of another shard does not. Split over that night's
+  # per-file durations, the four shards come to 24, 36, 30 and 30 min.
   unit-repeat:
     name: unit-repeat (test-isolation guard)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7.0.1
@@ -225,8 +238,20 @@ jobs:
       - name: Install gcc-11, clang and llvm-cov (the kmodcov reader tests)
         run: command -v gcc-11 && command -v clang && command -v llvm-cov || { sudo apt-get update && sudo apt-get install -y gcc-11 clang llvm; }
 
-      - name: Repeat tests/unit in one process (test-isolation leak guard)
-        run: uv run nox -s tests_unit_repeat
+      - name: Repeat one shard of tests/unit in one process (test-isolation leak guard)
+        run: uv run nox -s tests_unit_repeat -- --unit-repeat-shard=${{ matrix.shard }}/4
+
+      # The JUnit XML times every test, so a shard nearing its bound shows
+      # which tests grew without reading durations off the log's timestamps.
+      # pytest writes it at the session's end: a shard cancelled at its bound
+      # uploads none.
+      - name: Upload the shard's JUnit XML
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-repeat-junit-${{ matrix.shard }}
+          path: reports/junit/nox-unit-repeat/
+          retention-days: 30
 
   # The hostless unit suite with every runtime dependency pinned to the floor
   # pyproject.toml declares (#1181). The per-push floor smoke (`make

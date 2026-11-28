@@ -870,7 +870,16 @@ check either: nightly's `unit-repeat` job runs the same session once a night.
 At about an hour it was CI's longest job by a factor of two and set every
 PR's wall clock, while the leak classes it was built for are restored per
 test by the root conftest or purged by their fixtures; what it still catches
-is the class nobody has named yet. The target stays for running it by hand.
+is the class nobody has named yet. Nightly splits it into four shards of whole
+files (`--unit-repeat-shard=i/4`, a round robin over the sorted files of
+`tests/unit` that `tests/unit/test_unit_repeat_shards.py` proves a partition
+of), because one job ran past its two-hour bound as the tree grew (#1442). A
+shard still runs each of its files twice in one process, so it sees a leak
+into a later test of the same file or of a later file in the same shard, but
+not one into a file another shard runs. The target stays for running it by
+hand; without `--unit-repeat-shard` it runs every file. To rerun one red
+nightly shard, pass its spec through nox:
+`uv run nox -s tests_unit_repeat -- --unit-repeat-shard=2/4`.
 
 Some test trees are a lane's own and are never handed to `quick`. Both `quick`
 legs deselect the items of `tests/conformance/` (`make conformance`; the
