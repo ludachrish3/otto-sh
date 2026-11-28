@@ -15,9 +15,7 @@ directly, because installed logging stringifies a record's message in
 
 import copy
 import logging
-import os
 import re
-import select
 import subprocess
 import sys
 from pathlib import Path
@@ -26,7 +24,7 @@ import pytest
 from rich.table import Table
 
 from otto.logger import formatters
-from tests._fixtures.controlling_pty import set_winsize
+from tests._fixtures.pty_streams import run_on_ptys
 from tests.e2e._otto_subprocess import coverage_subprocess_env
 
 _PROBE = """\
@@ -61,20 +59,6 @@ _ENVIRONMENTS = {
 }
 
 
-def _drain(fd: int, proc: subprocess.Popen) -> None:
-    """Read a pty master until its child exits, so the child never blocks on a full pty."""
-    while True:
-        ready, _, _ = select.select([fd], [], [], 0.1)
-        if ready:
-            try:
-                if not os.read(fd, 65536):
-                    break
-            except OSError:  # EIO: the slave side closed
-                break
-        elif proc.poll() is not None:
-            break
-
-
 def _run_probe(tmp_path: Path, mode: str, env_name: str) -> dict[str, str]:
     """Log the two records in a fresh interpreter under *env_name*; return both files, masked."""
     probe = tmp_path / "probe.py"
@@ -83,20 +67,10 @@ def _run_probe(tmp_path: Path, mode: str, env_name: str) -> dict[str, str]:
     env = coverage_subprocess_env(extra_env=_ENVIRONMENTS[env_name])
     argv = [sys.executable, str(probe), str(out), mode]
     if env_name == "pty-40x10":
-        master, slave = os.openpty()
-        set_winsize(slave, 40, 10)
-        try:
-            proc = subprocess.Popen(
-                argv, env=env, stdin=subprocess.DEVNULL, stdout=slave, stderr=subprocess.PIPE
-            )
-        finally:
-            os.close(slave)
-        try:
-            _drain(master, proc)
-            _, err = proc.communicate(timeout=60)
-        finally:
-            os.close(master)
-        assert proc.returncode == 0, err
+        run = run_on_ptys(
+            argv, env=env, output=tmp_path / f"{mode}-{env_name}-output.txt", stdout_pty=(40, 10)
+        )
+        assert run.returncode == 0, run.output
     else:
         done = subprocess.run(
             argv,
