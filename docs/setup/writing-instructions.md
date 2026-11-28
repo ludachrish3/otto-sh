@@ -404,7 +404,7 @@ from otto.result import Result
 
 @options
 class WidgetInstallOpts(InstallOptions):  # MUST inherit the first-party class
-    variant: Annotated[str, typer.Option(help="Firmware variant.")] = "field"
+    channel: Annotated[str, typer.Option(help="Firmware release channel.")] = "stable"
 
 
 @options
@@ -416,7 +416,7 @@ class DeployOpts:  # a new name has no first-party base to inherit
 class WidgetActions(ProjectActions):
     @instruction(options=WidgetInstallOpts)  # overrides a first-party body
     async def install(self, opts: WidgetInstallOpts) -> Result:
-        """Install widget's products, pinning the firmware variant."""
+        """Install widget's products, pinning the firmware channel."""
         return await super().install(opts)
 
     @instruction(

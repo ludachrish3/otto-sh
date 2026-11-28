@@ -4,7 +4,7 @@
 ``docs/examples/options/acme_options.py``. This file loads that example by
 path and runs its product hook, so the page cannot drift from code that works:
 ``--debug-level 3`` on a run command reaches ``Agent.install``, and so does
-``--variant debug`` on ``otto run install``.
+``--channel beta`` on ``otto run install``.
 
 The example registers ``Acme`` (and an instruction) at import; the root
 conftest's registry isolation removes them again after each test.
@@ -71,31 +71,31 @@ async def test_the_debug_level_reaches_the_install_hook_from_a_run_flag(example,
         await example.Agent().install(host)
     finally:
         reset_context(binding)
-    assert host.ran == ["agent-install --log-level 3 --variant field"]
+    assert host.ran == ["agent-install --log-level 3 --channel stable"]
 
 
 @pytest.mark.asyncio
-async def test_the_variant_reaches_the_install_hook_from_a_run_install_flag(
+async def test_the_channel_reaches_the_install_hook_from_a_run_install_flag(
     example, make_otto_context
 ):
     ctx = make_otto_context()
     binding = set_context(ctx)
     try:
         ctx.bind_verb_options(
-            verb="run", command="install", kwargs={"debug_level": 3, "variant": "debug"}
+            verb="run", command="install", kwargs={"debug_level": 3, "channel": "beta"}
         )
         host = _FakeHost()
         await example.Agent().install(host)
     finally:
         reset_context(binding)
-    assert host.ran == ["agent-install --log-level 3 --variant debug"]
+    assert host.ran == ["agent-install --log-level 3 --channel beta"]
 
 
 @pytest.mark.asyncio
-async def test_under_another_command_the_hook_reads_the_variants_default(
+async def test_under_another_command_the_hook_reads_the_channels_default(
     example, make_otto_context
 ):
-    """``otto run status`` offers ``--debug-level`` and no ``--variant``: the hook reads "field"."""
+    """``otto run status`` offers ``--debug-level``, not ``--channel``: the hook reads "stable"."""
     ctx = make_otto_context()
     binding = set_context(ctx)
     try:
@@ -104,7 +104,7 @@ async def test_under_another_command_the_hook_reads_the_variants_default(
         await example.Agent().install(host)
     finally:
         reset_context(binding)
-    assert host.ran == ["agent-install --log-level 3 --variant field"]
+    assert host.ran == ["agent-install --log-level 3 --channel stable"]
 
 
 @pytest.mark.asyncio
@@ -114,7 +114,7 @@ async def test_the_same_read_works_in_a_block_with_no_context(example):
         await example.Agent().install(host)
         await example.AcmeHost.restart_agent(host)
     assert host.ran == [
-        "agent-install --log-level 3 --variant field",
+        "agent-install --log-level 3 --channel stable",
         "agent-restart --log-level 3",
     ]
 
@@ -123,7 +123,7 @@ async def test_the_same_read_works_in_a_block_with_no_context(example):
 async def test_with_nothing_given_the_hook_reads_the_default(example):
     host = _FakeHost()
     await example.Agent().install(host)
-    assert host.ran == ["agent-install --log-level 0 --variant field"]
+    assert host.ran == ["agent-install --log-level 0 --channel stable"]
 
 
 class _FleetHost:
@@ -232,7 +232,7 @@ def test_step_two_shows_the_hook_without_the_step_three_read():
     snippet = _product_snippet()
     assert [n for n, line in enumerate(snippet, 1) if "AcmeInstall" in line] == [5]
     shown = [snippet[n - 1] for n in (1, 2, 3, 4, 6)]
-    assert "variant" not in "\n".join(shown)
+    assert "channel" not in "\n".join(shown)
     assert shown[-1].strip() == 'return await host.run(f"agent-install {args}")'
 
 

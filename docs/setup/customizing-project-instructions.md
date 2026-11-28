@@ -38,7 +38,7 @@ read wherever it is needed. No override is involved:
 :end-before: "# doc: end one-instruction"
 ```
 
-`otto run install --variant debug` then reaches every hook and body that
+`otto run install --channel beta` then reaches every hook and body that
 reads `otto.get_options(AcmeInstall)`, such as the product's `install`
 ([An option for one instruction](options-classes.md#an-option-for-one-instruction)
 walks it through). The entry `"run install"` keeps the flag off every other
@@ -49,10 +49,10 @@ other entries.
 
 When the action itself must do different work, the project overrides its
 body. The worked example's project ({doc}`../developing/bed-case-study/index`)
-installs an agent, and records which build variant goes on every host before
-it installs. The variant is a flag of its own, as in the section above; the
+installs an agent, and records which release channel goes on every host before
+it installs. The channel is a flag of its own, as in the section above; the
 body takes **the first-party options class** for that instruction and reads
-the variant where it needs it:
+the channel where it needs it:
 
 ```{literalinclude} ../examples/getting-started/libs/gs_example/actions.py
 :language: python
@@ -149,10 +149,15 @@ class TestAgent:
     async def test_agent_answers(self) -> None: ...
 ```
 
-`otto test` has no `--variant`, so under `otto test` the body reads the class's
-default, `"field"`, and installs that build. How to set it from `otto test` as
+`otto test` has no `--channel`, so under `otto test` the body reads the class's
+default, `"stable"`, and installs that channel. How to set it from `otto test` as
 well is in
 [Which flags reach an install body under `otto test`](options-advanced.md#which-flags-reach-an-install-body-under-otto-test).
+
+`--channel` is this project's own flag, not otto's product variant. The variant
+is the root `--field`/`--debug` flag ({ref}`product-variants`), and it reaches
+`otto test` with no registration: `otto --field test` installs the field entries
+for every `ensure("installed")` test.
 
 The test side of the marker is in
 [Declaring lab state](writing-tests.md#declaring-lab-state-the-ensure-marker);
