@@ -345,7 +345,9 @@ class WorkShellLines:
     and, like :attr:`proof` and :attr:`readback`, no ``!`` or TAB: a shell
     otto has not prepared expands the one and completes at the other. It
     starts a shell of the same kind as the one reading it, unless that one
-    already owns the mark."""
+    already owns the mark or is restricted (``r`` in its ``$-``): a child of
+    a restricted shell can run unrestricted, and the entry proof refuses a
+    shell that answers restricted."""
 
     proof: str
     """Statements ending in ``"; "`` that ride the entry proof's line after its anchor.
@@ -778,7 +780,10 @@ class CommandFrame(ABC):
         3. the entry proof, a probe line that carries
            :attr:`~WorkShellLines.proof` after its anchor and
            :attr:`~WorkShellLines.readback` on its echo, resent until one
-           lands. A readback other than ``1`` refuses the open;
+           lands. A readback other than ``1`` refuses the open, and so does
+           a shell that answers restricted (``r`` in its ``$-``, which the
+           proof reads itself), so :attr:`~WorkShellLines.start` must start
+           no child in a restricted shell: the child would run unrestricted;
         4. the ordinary handshake, in the work shell;
         5. at close, the terminal's restore, where its settings were saved,
            then :attr:`~WorkShellLines.exit`.
@@ -1252,13 +1257,18 @@ class BashFrame(CommandFrame):
         # one neither blocks the exit nor is sent a hangup: zsh's three
         # options, and bash's `checkjobs` off (bash refuses an exit while a job
         # is stopped whatever `checkjobs` says, and with it on, while one runs).
+        # A restricted shell (`r` in its `$-`: bash, ksh93, mksh and zsh alike)
+        # starts nothing: the child would run unrestricted, so a command typed
+        # through otto would escape the restriction. The entry proof reads that
+        # shell's `$-` and the session refuses the open, naming why.
         name = _mark_name("w")
         owns = f">/dev/null 2>&1 alias {name}"
         return WorkShellLines(
             lead=" ",
             start=(
-                f"if {owns}; then :; else __otto_c={RUNNING_SHELL}; "
-                "case $__otto_c in *sh) __otto_child=1 $__otto_c;; esac; unset __otto_c; fi\n"
+                f"case $- in *r*) ;; *) if {owns}; then :; else __otto_c={RUNNING_SHELL}; "
+                "case $__otto_c in *sh) __otto_child=1 $__otto_c;; esac; unset __otto_c; fi;; "
+                "esac\n"
             ),
             proof=(
                 f"case ${{__otto_child-}} in ?*) {_mark_statement('w')}; "

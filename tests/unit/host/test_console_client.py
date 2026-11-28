@@ -194,31 +194,46 @@ def test_owes_logout_only_when_logout_is_on_and_this_client_logged_in(state, owe
 
 
 _WORK_SHELL_WHY = {
-    False: (
-        "the shell started none: it cannot start a copy of itself (a restricted shell, "
-        "or one whose name does not end in sh, such as -su), it has no alias command to "
-        "carry the work shell's mark (BusyBox hush, or an ash built without alias "
-        "support), or the line that starts it was lost"
+    "none-started": (
+        "the shell started none: it cannot start a copy of itself (one whose name does "
+        "not end in sh, such as -su), it has no alias command to carry the work shell's "
+        "mark (BusyBox hush, or an ash built without alias support), or the line that "
+        "starts it was lost"
     ),
-    True: (
+    "no-answer": (
         "the child it tried to start did not answer "
         "(a startup file that waits for input or never ends?)"
+    ),
+    "restricted": (
+        "the shell is restricted (r in its $-), and a child it started would run "
+        "unrestricted, so otto started none"
+    ),
+}
+_WORK_SHELL_CASES = {
+    "none-started": (
+        {"started": False},
+        "give the console a shell that can start a copy of itself",
+    ),
+    "no-answer": ({"started": True}, "give the console a shell that can start a copy of itself"),
+    "restricted": (
+        {"started": False, "restricted": True},
+        "give the console user a shell that is not restricted",
     ),
 }
 
 
-@pytest.mark.parametrize("started", [False, True], ids=["none-started", "no-answer"])
-def test_a_refused_work_shell_names_the_console_and_both_remedies(started):
+@pytest.mark.parametrize("case", list(_WORK_SHELL_CASES))
+def test_a_refused_work_shell_names_the_console_and_both_remedies(case):
     c = _client([])
-    refused = c.work_shell_refused(started=started)
+    kwargs, remedy = _WORK_SHELL_CASES[case]
+    refused = c.work_shell_refused(**kwargs)
     text = str(refused)
     assert isinstance(refused, ConsoleError)
     assert text.startswith(c._prefix() + "keeps its shell after otto's session")
-    assert _WORK_SHELL_WHY[started] in text
-    assert _WORK_SHELL_WHY[not started] not in text
+    assert [why for why in _WORK_SHELL_WHY.values() if why in text] == [_WORK_SHELL_WHY[case]]
     assert "console_options.login" in text
     assert "console_options.logout" in text
-    assert "start a copy of itself" in text
+    assert text.endswith(remedy)
     assert "the console must then show a login prompt" in text
     assert "otto set none of its settings in that shell" in text
 

@@ -477,12 +477,15 @@ _RESYNC_FRAME = BashFrame()
 # userland the probe simply cannot interrogate.
 _IDENTITY_TAIL = r"(\d+)__(.*?)__"
 
-# The entry proof of a work shell reads one more field after the identity:
+# The entry proof of a work shell reads two more fields after the identity:
+# the answering shell's `$-`, whose `r` says it is restricted (bash, ksh93,
+# mksh and zsh all show one there, and no other option letter is `r`), then
 # the frame's readback (WorkShellLines.readback), `1` where the shell owns the
 # work mark and nothing elsewhere, then a `.` that ends the reply. The `.` is
-# what makes the field checked: a reply cut before it does not match, so an
-# empty field always means "not owned", never "not yet read".
-_WORK_MARK_TAIL = r"(1?)\."
+# what makes the readback checked: a reply cut before it does not match, so
+# an empty field always means "not owned", never "not yet read". The proof
+# reads `$-` itself, not the frame, so every frame's entry is checked.
+_WORK_MARK_TAIL = r"([0-9A-Za-z]*)__(1?)\."
 
 
 @final
@@ -495,6 +498,9 @@ class _ResyncAnswer:
 
     in_work_shell: bool = False
     """Whether it owns the work mark; read only when the probe was an entry proof."""
+
+    restricted: bool = False
+    """Whether it is a restricted shell (``r`` in its ``$-``); read only for an entry proof."""
 
 
 _SWITCH_MISMATCH_CAUSE = (
@@ -557,7 +563,7 @@ def _identity_probe(
         )
     marked = f"{marking}; " if marking else ""
     first = work.proof if work is not None else shell_prefix
-    after = "$?__$(id -un)__" + (f"{work.readback}." if work is not None else "")
+    after = "$?__$(id -un)__" + (f"$-__{work.readback}." if work is not None else "")
     statements = f"{first}{establish_exec_state(replace=False)}; {marked}"
     return led(work, whole_line_echo(m.recover, RECOVER_SUFFIX, statements, after=after))
 
@@ -568,8 +574,9 @@ def _identity_pattern(m: SessionMarkers, *, reads_work_mark: bool = False) -> re
     The user has to be INSIDE the match: a real ``expect`` returns text only
     up to the end of what it matched, so a pattern that stopped at the exit
     code would hand back a string with the identity still unread. With
-    *reads_work_mark*, the entry proof's readback is captured as well (group
-    3, ``1`` or empty), up to the ``.`` that ends it.
+    *reads_work_mark*, the entry proof's ``$-`` is captured as well (group
+    3), then its readback (group 4, ``1`` or empty), up to the ``.`` that
+    ends it.
     """
     tail = _IDENTITY_TAIL + (_WORK_MARK_TAIL if reads_work_mark else "")
     return re.compile(re.escape(m.recover) + tail)
@@ -627,7 +634,7 @@ async def _resync_shell(  # noqa: PLR0913 — one resync loop: each keyword is o
     and a user switch so prove a shell through the same loop.
 
     Returns the answer of the shell that answered last: the user it named and,
-    for an entry proof, whether it owns the work mark.
+    for an entry proof, whether it owns the work mark and whether it is restricted.
 
     Raises :class:`LoginProxyError` if the shell never resyncs before
     :data:`RESYNC_DEADLINE`, if a declared prompt appears with no password to
@@ -681,7 +688,13 @@ async def _resync_shell(  # noqa: PLR0913 — one resync loop: each keyword is o
             raise asyncio.TimeoutError("credential prompt answered; probe again")
         seen_user = hit.group(2)
         answers.append(
-            _ResyncAnswer(user=seen_user, in_work_shell=work is not None and hit.group(3) == "1")
+            _ResyncAnswer(
+                user=seen_user,
+                in_work_shell=hit.group(4) == "1",
+                restricted="r" in hit.group(3),
+            )
+            if work is not None
+            else _ResyncAnswer(user=seen_user)
         )
         # A non-empty answer must be the expected user. An EMPTY one (a
         # userland with no `id`) proves liveness only: a switch accepts it, as

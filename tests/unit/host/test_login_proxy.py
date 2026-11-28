@@ -517,16 +517,16 @@ async def test_resync_shell_raises_login_proxy_error_when_deadline_elapses(
 
 
 def test_the_resync_answer_reads_the_work_mark():
-    """The entry proof's readback is a checked field: ``1`` or empty, then the ``.`` ending it."""
+    """The entry proof reads the shell's ``$-``, then its readback (``1`` or empty), then ``.``."""
     m = SessionMarkers.for_session(session_id="cafef00d")
     reads = _identity_pattern(m, reads_work_mark=True)
-    owned = reads.search(f"{m.recover}0__u__1.")
-    unowned = reads.search(f"{m.recover}0__u__.")
+    owned = reads.search(f"{m.recover}0__u__569XZim__1.")
+    unowned = reads.search(f"{m.recover}0__u__himrBH__.")
     assert owned is not None
     assert unowned is not None
-    assert (owned.group(2), owned.group(3)) == ("u", "1")
-    assert (unowned.group(2), unowned.group(3)) == ("u", "")
-    assert reads.search(f"{m.recover}0__u__") is None  # cut before its end: not yet read
+    assert (owned.group(2), owned.group(3), owned.group(4)) == ("u", "569XZim", "1")
+    assert (unowned.group(2), unowned.group(3), unowned.group(4)) == ("u", "himrBH", "")
+    assert reads.search(f"{m.recover}0__u__im__") is None  # cut before its end: not yet read
     lines = BashFrame().work_shell(prefix="")
     with pytest.raises(ValueError, match="shell_prefix must be empty"):
         _identity_probe(m, "p; ", work=lines)
@@ -543,7 +543,7 @@ def test_the_resync_answer_reads_the_work_mark():
         m.recover,
         RECOVER_SUFFIX,
         f"{lines.proof}{establish_exec_state(replace=False)}; ",
-        after=f"$?__$(id -un)__{lines.readback}.",
+        after=f"$?__$(id -un)__$-__{lines.readback}.",
     )
 
 

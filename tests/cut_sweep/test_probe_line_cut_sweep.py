@@ -201,7 +201,7 @@ def test_a_cut_inside_line_ones_lead_answers_as_the_whole_line(name, kind):
     if kind == "work-console-handshake":
         assert measure(out, TAIL_MARKERS.ready).mapping == ONLCR, f"{name}: {out[-300:]!r}"
     else:
-        assert found.group(3) == "", f"{name}: {out[-300:]!r}"
+        assert found.group(4) == "", f"{name}: {out[-300:]!r}"
 
 
 @pytest.mark.parametrize(("name", "offset"), _sharded(start_line_cuts))
@@ -228,7 +228,7 @@ def test_no_tail_of_the_start_line_lets_the_persons_shell_claim_the_mark(name, o
         shell.wait_for_output(proof_answer, READY_TIMEOUT)
         found = proof_answer.search(shell.output, mark)
         assert found is not None
-        if found.group(3) == "1":
+        if found.group(4) == "1":
             parent = re.search(r"ppid=(\d+)", shell.run("echo ppid=$PPID"))
             assert parent is not None
             assert parent.group(1) == str(before.shell.pid), (

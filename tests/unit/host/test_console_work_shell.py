@@ -54,6 +54,7 @@ from tests.unit.host._sessions import proxy_io, session_manager
 _HISTORY = pytest.mark.parametrize("history", [True, False], ids=["kept", "suppressed"])
 _NONE_STARTED = outliving_console().work_shell_refused(started=False)
 _NO_ANSWER = outliving_console().work_shell_refused(started=True)
+_RESTRICTED = outliving_console().work_shell_refused(started=False, restricted=True)
 
 
 def _why(refusal: ConsoleError) -> str:
@@ -165,8 +166,65 @@ async def test_the_work_mark_is_never_exported(name, before, monkeypatch):
         assert await _value(s, "echo ${OTTO_SENTINEL-unset}") == "ran"
 
 
+def _restricted_cases() -> list:
+    """Each restricted shell of the matrix installed here, as ``(name, argv)``."""
+    restricted = {
+        "bash": ["bash", "--norc", "--noprofile", "-r", "-i"],
+        "ksh": ["ksh", "-r", "-i"],
+        "mksh": ["mksh", "-r", "-i"],
+        "zsh": ["zsh", "-f", "-r", "-i"],
+    }
+    return [
+        pytest.param(name, argv, id=f"restricted-{name}")
+        for name, argv in restricted.items()
+        if name in PTY_SHELLS
+    ]
+
+
+@pytest.mark.parametrize(("name", "argv"), _restricted_cases())
+@pytest.mark.asyncio
+async def test_a_restricted_shell_is_refused_before_any_child_starts(name, argv):
+    """A child the restricted shell started would run unrestricted, so none is started (#1432).
+
+    The refusal names the restriction, and the shell left on the line is the
+    restricted shell itself: the same pid, ``r`` still in its ``$-``, and
+    ``cd`` still refused there.
+    """
+    with (
+        tempfile.TemporaryDirectory(prefix="otto-ws-home-") as home,
+        tempfile.TemporaryDirectory(prefix="otto-ws-fakes-") as fakes,
+    ):
+        pty = spawn_on_controlling_pty(argv, env=shell_env(name, home, fakes), onlcr=True)
+        kept: list[PtySession] = []
+        try:
+            with pytest.raises(ConsoleError) as refused:
+                async with work_shell_session(
+                    name, pty=pty, rc=_PERSON_RC, keep_shell=True, kept=kept
+                ):
+                    pass
+            (s,) = kept
+            assert _why(refused.value) == _why(_RESTRICTED), str(refused.value)
+            after = await person_state(s)
+            assert after.shell == s.person_before.shell
+            assert after.terminal == s.person_before.terminal
+            # Typed raw: the session was refused, and a send would open it again.
+            await s.write_transport(
+                data="case $- in *r*) echo R-$$;; esac; cd / && echo CD-OK-$$ || echo CD-NO-$$\n"
+            )
+            seen = await result_within(
+                s.read_transport_until(pattern=re.compile(r"CD-(OK|NO)-\d+")), 5
+            )
+            pid = s.person_before.shell.pid
+            assert (f"R-{pid}" in seen, f"CD-NO-{pid}" in seen) == (True, True), seen
+        finally:
+            for s in kept:
+                s.end_shell()
+            if not kept:
+                pty.close()
+
+
 def _refusal_cases() -> list:
-    cases = [("restricted-bash", "bash", ["bash", "--norc", "--noprofile", "-r", "-i"])]
+    cases = []
     if "dash" in PTY_SHELLS:
         cases += [
             ("dash-as-su", "dash", ["bash", "-c", "exec -a -su dash -i"]),
@@ -175,23 +233,17 @@ def _refusal_cases() -> list:
     return [pytest.param(name, argv, id=case) for case, name, argv in cases]
 
 
-async def _refused_and_left_as_found(
-    kept: list[PtySession], refused: ConsoleError, *, restricted: bool = False
-) -> None:
+async def _refused_and_left_as_found(kept: list[PtySession], refused: ConsoleError) -> None:
     """The open was refused as none started; the person's shell and terminal are as they were.
 
     The person's shell holds :data:`_PERSON_RC`, so its variable, function and
-    alias are there to compare. A restricted shell refuses the state
-    reading's output redirection, so there it reads no function or alias,
-    and only the variable is proved there.
+    alias are there to compare.
     """
     (s,) = kept
     try:
         assert _why(refused) == _why(_NONE_STARTED)
         before = s.person_before.shell
-        assert before.pv == "person"
-        if not restricted:
-            assert (before.pfunc, before.palias) == (True, True)
+        assert (before.pv, before.pfunc, before.palias) == ("person", True, True)
         after = await person_state(s)
         assert after.shell == s.person_before.shell
         assert after.terminal == s.person_before.terminal
@@ -214,8 +266,7 @@ async def test_a_shell_that_cannot_start_a_work_shell_is_refused(name, argv):
                     name, pty=pty, rc=_PERSON_RC, keep_shell=True, kept=kept
                 ):
                     pass
-            restricted = "-r" in argv
-            await _refused_and_left_as_found(kept, refused.value, restricted=restricted)
+            await _refused_and_left_as_found(kept, refused.value)
         finally:
             if not kept:
                 pty.close()

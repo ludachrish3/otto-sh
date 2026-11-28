@@ -695,11 +695,17 @@ the console's usual words, then `keeps its shell after otto's session
 (console_options.login or logout is false), so otto runs its commands in a
 work shell, a child of that shell, and`, then says what failed:
 
+- `the shell is restricted`: the console's shell is a restricted shell
+  (`rbash` or `bash -r`, `ksh -r`, `mksh -r`, a restricted `zsh`), which
+  shows an `r` in its `$-`. A child it started would run unrestricted, so
+  a command typed through otto could leave the restriction. otto starts
+  none and refuses the open; it does not type into the restricted shell
+  instead. The fixes are set `login` and `logout` true (below), or give
+  the console user a shell that is not restricted.
 - `the shell started none`: the shell cannot start a copy of itself, it
-  has no `alias` command, or the line that starts it was lost. A
-  restricted shell (`rbash`) cannot start a copy, and neither can a shell
-  whose name does not end in `sh`, such as a `dash` that `su -` started,
-  which calls itself `-su`. The mark that proves the work shell is an
+  has no `alias` command, or the line that starts it was lost. A shell
+  whose name does not end in `sh` cannot start a copy, such as a `dash`
+  that `su -` started, which calls itself `-su`. The mark that proves the work shell is an
   alias, so a shell with no `alias` command is refused even where the copy
   started: BusyBox `hush`, and an `ash` built without alias support. That setup is not
   supported ([recorded gap](../architecture/subsystems/busybox-support.md#console-work-shell-without-alias)).
@@ -714,7 +720,8 @@ work shell, a child of that shell, and`, then says what failed:
 The message ends with the two fixes: set `console_options.login` and
 `console_options.logout` to `true`, so that otto logs in and out and its
 shell ends with its session; or give the console a shell that can start a
-copy of itself. The first fix needs a login prompt on the line, which otto
+copy of itself (for a restricted shell: one that is not restricted). The
+first fix needs a login prompt on the line, which otto
 answers. A console where init runs a shell straight on the line, with no
 `getty` or `login` in front of it, has none, so there only the second fix
 works. A refused open changes no shell setting in the console's own shell.
