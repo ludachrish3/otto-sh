@@ -25,8 +25,8 @@ _TREE = "tests/cut_sweep"
 _CHILD = (sys.executable, "-m", "pytest", _TREE, "-n0", "--no-cov", "-p", "no:cacheprovider", "-q")
 
 _PLACEHOLDERS = 100
-"""More items than a module that enumerates nothing holds: one per test and shell, under 40
-on the dev VM's seven shells. A single line kind of the sweep is thousands."""
+"""More items than a module that enumerates nothing holds: a handful of placeholders,
+under 40 on the dev VM's seven shells. A single line kind of the sweep is thousands."""
 
 
 def _child(*args: str, shard: "str | None") -> "subprocess.CompletedProcess[str]":
