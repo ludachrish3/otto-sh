@@ -2176,6 +2176,10 @@ SPHINX_SRCS :=  docs/conf.py                        \
                 cliff.toml                          \
                 docs/_build/.release-tags           \
                 scripts/docs_api_reference.py       \
+                scripts/docs_search.py              \
+                scripts/check_docs_search.py        \
+                $(shell find docs/_templates -type f) \
+                docs/_static/custom.css             \
                 scripts/build_example_archives.py   \
                 api/public.toml                     \
 
@@ -2198,6 +2202,8 @@ docs-lint:
 docs-html: docs/_build/html/index.html
 	@$(SAY) "api reference: stability marks and the pre-1.0 notice (built site)"
 	@uv run python scripts/check_docs_api_marks.py docs/_build/html
+	@$(SAY) "site search: finds pages from every directory depth (built site, headless Chromium)"
+	@uv run python scripts/check_docs_search.py docs/_build/html
 
 docs-inventories:
 	@$(SAY) "fetching intersphinx inventories → docs/_inventories/"

@@ -1,0 +1,35 @@
+{#
+  The header's search box: Pagefind's, in place of the theme's (see
+  scripts/docs_search.py). Both paths Pagefind takes are the site's root path
+  as this page sees it, absolute, so they hold from any depth and under a
+  hosted prefix such as Read the Docs' /en/stable/: results link root-relative
+  ("/setup/x.html", hence base-url), and Pagefind resolves a relative
+  bundle-path against its own script rather than the page, so a relative one
+  finds the index from one directory depth only.
+
+  A page opened from disk (file://, the offline bundle) cannot run the search:
+  browsers refuse its module script and index fetches there. The box is
+  replaced with a note saying how to serve the bundle instead of failing silently.
+#}
+<div class="md-search otto-search" role="search">
+  <pagefind-config></pagefind-config>
+  <pagefind-searchbox placeholder="Search the docs" show-sub-results max-sub-results="3"></pagefind-searchbox>
+  <pagefind-filter-dropdown filter="area" label="Area"></pagefind-filter-dropdown>
+  <p class="otto-search-offline" hidden>Search needs the docs served over HTTP:
+    <code>python3 -m http.server</code></p>
+  <script>
+    (function () {
+      var box = document.currentScript.parentElement;
+      if (location.protocol === "file:") {
+        box.querySelectorAll("pagefind-config, pagefind-searchbox, pagefind-filter-dropdown")
+          .forEach(function (el) { el.remove(); });
+        box.querySelector(".otto-search-offline").hidden = false;
+        return;
+      }
+      var root = new URL("{{ pathto('index') }}", location.href).pathname.replace(/index\.html$/, "");
+      var config = box.querySelector("pagefind-config");
+      config.setAttribute("base-url", root);
+      config.setAttribute("bundle-path", root + "{{ otto_search_bundle }}");
+    })();
+  </script>
+</div>

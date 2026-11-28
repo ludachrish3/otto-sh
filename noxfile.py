@@ -1816,6 +1816,8 @@ def docs(session: nox.Session) -> None:
     # The built site's stability marks and pre-1.0 notice, read from the HTML
     # and objects.inv rather than from the hooks that wrote them.
     session.run("python", "scripts/check_docs_api_marks.py", "docs/_build/html")
+    # The built site's search, from every directory depth, in headless Chromium.
+    session.run("python", "scripts/check_docs_search.py", "docs/_build/html")
     session.run("sphinx-build", "-E", "-b", "doctest", "docs/", "docs/_build/doctest")
     # `-p no:tach` re-stated: the override drops pyproject's addopts whole, and
     # only an addopts/CLI `-p` protects plugin load (issue #193). Pinned by
