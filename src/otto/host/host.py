@@ -5,7 +5,7 @@ import re
 import shlex
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Mapping, Sequence
 from contextlib import (
     AbstractAsyncContextManager,
     AbstractContextManager,
@@ -28,6 +28,7 @@ from logging import (
     getLogger,
 )
 from pathlib import Path
+from types import FunctionType
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -166,6 +167,68 @@ def _terminal_choice(terminal: bool | None) -> _TerminalChoice:
     return {} if terminal is None else {"terminal": terminal}
 
 
+class _OwnedChoice(TypedDict, total=False):
+    """The ``owned=`` keyword a call passes on, absent for a command that is not otto's own."""
+
+    owned: bool
+
+
+def _owned_choice(owned: bool) -> _OwnedChoice:
+    """Return the ``owned=`` keyword to pass on for a command otto wrote; nothing otherwise.
+
+    An unowned call is passed to nobody, so every receiver that predates the
+    keyword (a session manager's stand-in, an override of the per-command
+    hook) sees the call it always saw. Only an owned call needs a receiver
+    that takes it.
+    """
+    return {"owned": True} if owned else {}
+
+
+_TAKES_KEYWORD: "dict[tuple[object, str], bool]" = {}
+""":func:`_takes_own`'s answers for bound methods, keyed by the class function and the name."""
+
+
+def _takes_own(method: object, name: str = "_own") -> bool:
+    """Whether *method* accepts the keyword *name*: the one test, for every such crossing.
+
+    True when *method*'s signature has a parameter *name* that a keyword can
+    fill (keyword-only, or positional-or-keyword). A positional-only
+    parameter does not count, and neither does a ``**kwargs`` pass-through:
+    a method that only forwards unknown keywords has not said it understands
+    this one, and the method it forwards to may not (a mock's signature is
+    such a pass-through). A *method* whose signature cannot be read (a
+    builtin with none, an object that is not callable) is false.
+
+    The answer is cached only for a bound method, by the function behind it
+    (its ``__func__``, defined on a class) and *name*, so the cache is
+    bounded by the code and one function asked about two names gets two
+    answers. Anything else (an instance attribute that replaces a method, a
+    mock, a callable instance) is judged afresh each time, by itself: it is
+    neither kept alive nor needs to be hashable.
+    """
+    func = getattr(method, "__func__", None)
+    key = (func, name) if isinstance(func, FunctionType) else None
+    if key is not None:
+        cached = _TAKES_KEYWORD.get(key)
+        if cached is not None:
+            return cached
+    # Imported here: only an owned crossing reads a signature.
+    import inspect
+
+    try:
+        param = inspect.signature(method).parameters.get(name)  # ty: ignore[invalid-argument-type]
+    except (TypeError, ValueError):
+        takes = False
+    else:
+        takes = param is not None and param.kind in (
+            inspect.Parameter.KEYWORD_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        )
+    if key is not None:
+        _TAKES_KEYWORD[key] = takes
+    return takes
+
+
 def _needs_for_itself(
     *, sudo: bool, expects: "Expect | Sequence[Expect | CredentialExpect] | None"
 ) -> bool:
@@ -180,15 +243,15 @@ def _needs_for_itself(
     return sudo or bool(expects)
 
 
-def _exec_needs_shell(*, for_itself: bool, terminal: bool | None, own: bool) -> bool:
+def _exec_needs_shell(*, for_itself: bool, terminal: bool | None, terminal_by_need: bool) -> bool:
     """Return one ``exec``'s *needs_shell*: what it needs *for_itself*, or the terminal it asks for.
 
     The one rule for an unset *terminal*: from a user it wants a terminal, as
-    ``terminal=True`` does; from otto's own entry (*own*,
+    ``terminal=True`` does; from otto's own entry (*terminal_by_need*,
     :meth:`BaseHost._exec_own`) it wants nothing, so the call takes only
     what it needs for itself.
     """
-    return for_itself or terminal is True or (terminal is None and not own)
+    return for_itself or terminal is True or (terminal is None and not terminal_by_need)
 
 
 def exec_stdin_eof(expects: "Sequence[Expect | CredentialExpect] | None") -> bool:
@@ -2386,6 +2449,7 @@ class BaseHost(ABC):
         sudo: bool = False,
         user: str | None = None,
         terminal: bool | None = None,
+        _own: bool = False,
     ) -> Results:
         """Execute one or more commands on the host via the persistent shell session.
 
@@ -2441,6 +2505,9 @@ class BaseHost(ABC):
                 with its own shell state; on the local host it is the one
                 session there is. A value the host cannot give is refused by
                 name before anything is sent — see :ref:`terminal-switch`.
+            _own: otto's own call (:func:`~otto.host.host.exec_own`,
+                :func:`~otto.host.host.run_own`); an override that takes it
+                passes it to ``super()``.
 
         Returns:
             A :class:`~otto.result.Results` aggregating one :class:`~otto.result.CommandResult`
@@ -2488,6 +2555,7 @@ class BaseHost(ABC):
                 sudo=sudo,
                 user=user,
                 **_terminal_choice(terminal),
+                owned=_own,
             )
 
     async def _run_in_turn(
@@ -2500,8 +2568,14 @@ class BaseHost(ABC):
         sudo: bool,
         user: str | None,
         terminal: bool | None = None,
+        owned: bool = False,
     ) -> Results:
-        """Run :meth:`run`'s body, inside the turn :meth:`run` took."""
+        """Run :meth:`run`'s body, inside the turn :meth:`run` took.
+
+        *owned* marks commands otto wrote, which each session types inside
+        its frame's own-command wrapper
+        (:meth:`~otto.host.command_frame.CommandFrame.own_body`).
+        """
         timeout = _validate_timeout(timeout)
         default_expects = _normalize_expects(expects)
         capabilities = type(self).capabilities
@@ -2531,15 +2605,19 @@ class BaseHost(ABC):
                 # Argument validation above already ran, so the recursive call's
                 # own re-validation is harmless — nothing here should switch
                 # before an invalid argument has had the chance to raise.
+                # One set of keywords for both recursions, so an owned call
+                # passes on exactly what an unowned one does.
+                again: RunOwnOptions = {
+                    "expects": expects,
+                    "timeout": timeout,
+                    "log": log,
+                    "sudo": sudo,
+                    **_terminal_choice(terminal),
+                }
                 async with self.as_user(user=user):
-                    return await self.run(
-                        cmds,
-                        expects=expects,
-                        timeout=timeout,
-                        log=log,
-                        sudo=sudo,
-                        **_terminal_choice(terminal),
-                    )
+                    if owned:
+                        return await run_own(self, cmds, **again)
+                    return await self.run(cmds, **again)
             if capabilities.run_user is UserSupport.switch:
                 user = None
         if sudo:
@@ -2569,6 +2647,7 @@ class BaseHost(ABC):
                     user=user, needs_shell=_needs_for_itself(sudo=sudo, expects=pc.expects)
                 ),
                 **_terminal_choice(terminal),
+                **_owned_choice(owned),
             )
 
         if single:
@@ -2614,6 +2693,7 @@ class BaseHost(ABC):
         user: "str | None" = None,
         terminal: bool | None = None,
         exec_escapes: bool = False,
+        owned: bool = False,
     ) -> CommandResult:
         """Run one command on the persistent shell session: the one policy for every family.
 
@@ -2651,6 +2731,8 @@ class BaseHost(ABC):
             exec_escapes: Whether ``exec(..., terminal=False)`` would carry this
                 call (:meth:`_exec_plain`), so a refusal of its typed line may
                 advise it.
+            owned: *cmd* is a command otto wrote: the session types it inside
+                its frame's own-command wrapper. Passed on only when set.
 
         Returns:
             A :class:`~otto.result.CommandResult`; ``value`` holds the output.
@@ -2667,6 +2749,7 @@ class BaseHost(ABC):
                 log=self._effective_log(log),
                 exec_escapes=exec_escapes,
                 **_terminal_choice(terminal),
+                **_owned_choice(owned),
             )
 
     def _run_user_binding(self, user: "str | None") -> "AbstractContextManager[None]":  # noqa: ARG002 — the hook's signature; the default binds nothing
@@ -2707,6 +2790,7 @@ class BaseHost(ABC):
             ),
         ] = None,
         terminal: Annotated[bool | None, Opt(help=_TERMINAL_HELP)] = None,
+        _own: Annotated[bool, Exclude] = False,
     ) -> CommandResult:
         """Run ONE command: on a session of its own where the host can open more than one.
 
@@ -2749,6 +2833,9 @@ class BaseHost(ABC):
                 refused where the host has no session without one or the call
                 needs a terminal (a prompt to answer, an elevation, a switched
                 user) — see :ref:`terminal-switch`.
+            _own: otto's own call (:func:`~otto.host.host.exec_own`,
+                :func:`~otto.host.host.run_own`); an override that takes it
+                passes it to ``super()``.
 
         Raises:
             ~otto.host.errors.PasswordRefusedError: ``sudo=True`` and the
@@ -2775,6 +2862,7 @@ class BaseHost(ABC):
                 sudo=sudo,
                 user=user,
                 **_terminal_choice(terminal),
+                owned=_own,
             )
 
     async def _exec_own(
@@ -2805,7 +2893,8 @@ class BaseHost(ABC):
                 log=log,
                 sudo=sudo,
                 user=user,
-                own=True,
+                terminal_by_need=True,
+                owned=True,
                 exec_log=exec_log,
                 on_typed=on_typed,
             )
@@ -2881,7 +2970,7 @@ class BaseHost(ABC):
         waiter.cancel()
         return task
 
-    async def _exec_in_turn(
+    async def _exec_in_turn(  # noqa: PLR0913 — exec's keywords plus otto's two private ones (terminal_by_need, owned), each one decision
         self,
         cmd: str | ShellCommand,
         *,
@@ -2891,15 +2980,18 @@ class BaseHost(ABC):
         sudo: bool,
         user: str | None,
         terminal: bool | None = None,
-        own: bool = False,
+        terminal_by_need: bool = False,
+        owned: bool = False,
         exec_log: "ExecLogContext | None" = None,
         on_typed: "Callable[[], None] | None" = None,
     ) -> CommandResult:
         """Run :meth:`exec`'s body, inside the turn :meth:`exec` took.
 
-        *own* marks a command otto wrote (:meth:`_exec_own`). What an unset
-        *terminal* means for it and for a user's command is
-        ``_exec_needs_shell``'s.
+        *terminal_by_need* says an unset *terminal* takes only the terminal
+        the call needs (:meth:`_exec_own`); what an unset *terminal* means
+        either way is ``_exec_needs_shell``'s. *owned* marks a command otto
+        wrote, which its session types inside the frame's own-command wrapper
+        (:meth:`~otto.host.command_frame.CommandFrame.own_body`).
 
         The sudo probe (``_prepare_exec_elevation``) runs here, so on a
         shared line the probe and the command it serves are one turn.
@@ -2912,7 +3004,9 @@ class BaseHost(ABC):
         )
         for_itself = _needs_for_itself(sudo=sudo, expects=sc.expects)
         # A terminal is a reason to want a shell, as a prompt or an elevation is.
-        needs_shell = _exec_needs_shell(for_itself=for_itself, terminal=terminal, own=own)
+        needs_shell = _exec_needs_shell(
+            for_itself=for_itself, terminal=terminal, terminal_by_need=terminal_by_need
+        )
         self._refuse_terminal(terminal, verb="exec")
         if terminal is False:
             self._refuse_exec_on_a_terminal(
@@ -2947,6 +3041,7 @@ class BaseHost(ABC):
             # The elevation's own pairs add nothing: *sudo* is in it already.
             needs_shell=needs_shell,
             exec_input=exec_input,
+            **_owned_choice(owned),
         )
 
     def _terminal_limitation(
@@ -3109,6 +3204,7 @@ class BaseHost(ABC):
         expects: "list[Expect | CredentialExpect] | None" = None,
         needs_shell: bool = False,
         exec_input: "ExecInput | None" = None,
+        owned: bool = False,
     ) -> CommandResult:
         """Run one command: decide its session mode once, then run it.
 
@@ -3125,6 +3221,12 @@ class BaseHost(ABC):
         one takes it with a terminal instead. *exec_input* is what the
         session's exec frame needs (:class:`~otto.host.command_frame.ExecInput`),
         built once by :meth:`exec` and carried unchanged to the session.
+
+        *owned* marks a command otto wrote. This is the one crossing into
+        :meth:`_run_exec`, a hook families and projects override, so it is
+        passed on only to a ``_run_exec`` that takes it (``_takes_own``): an
+        override written without it runs the command unwrapped, and raises
+        no ``TypeError``.
         """
         from .session import delegated_exec_log  # beside the session that reads it
 
@@ -3140,6 +3242,7 @@ class BaseHost(ABC):
             expects=expects,
             exec_input=exec_input,
             plain=plain,
+            **_owned_choice(owned and _takes_own(self._run_exec, "owned")),
         )
 
     @final
@@ -3189,6 +3292,7 @@ class BaseHost(ABC):
         expects: "list[Expect | CredentialExpect] | None",
         exec_input: "ExecInput | None",
         plain: bool,
+        owned: bool = False,
     ) -> CommandResult:
         """Run *cmd* on its session, without a terminal when *plain*. Families may override.
 
@@ -3199,6 +3303,10 @@ class BaseHost(ABC):
         every path logs by it (``resolve_exec_log``), so one that drops it
         logs a delegated call on this host instead of on the host that
         delegated it.
+
+        *owned* marks a command otto wrote. An override that takes it passes
+        it on to :meth:`_exec_on_manager`; one that does not is never given
+        it, and runs the command unwrapped (:meth:`_exec_one`).
         """
         return await self._exec_on_manager(
             cmd=cmd,
@@ -3208,6 +3316,7 @@ class BaseHost(ABC):
             expects=expects,
             exec_input=exec_input,
             plain=plain,
+            **_owned_choice(owned),
         )
 
     async def _exec_on_manager(
@@ -3220,6 +3329,7 @@ class BaseHost(ABC):
         expects: "list[Expect | CredentialExpect] | None",
         exec_input: "ExecInput | None",
         plain: bool = False,
+        owned: bool = False,
     ) -> CommandResult:
         """Run *cmd* on a session of this host's session manager.
 
@@ -3230,7 +3340,8 @@ class BaseHost(ABC):
         (:meth:`~otto.host.session.SessionManager.exec_on_default_session`),
         whatever *plain* says; otherwise a pooled session
         (:meth:`~otto.host.session.SessionManager.exec_pooled`), without a
-        terminal when *plain*.
+        terminal when *plain*. *owned* (a command otto wrote) reaches whichever
+        it is, only when set.
         """
         mgr = self._live_session_mgr()
         if self._shares_one_line():
@@ -3241,6 +3352,7 @@ class BaseHost(ABC):
                 expects=expects,
                 user=user,
                 exec_input=exec_input,
+                **_owned_choice(owned),
             )
         return await mgr.exec_pooled(
             cmd=cmd,
@@ -3250,6 +3362,7 @@ class BaseHost(ABC):
             user=user,
             exec_input=exec_input,
             plain=plain,
+            **_owned_choice(owned),
         )
 
     async def open_session(
@@ -5076,19 +5189,28 @@ class BaseHost(ABC):
         )
 
 
-def runs_stock_exec(host: object) -> "TypeGuard[BaseHost]":
-    """Whether *host* is an otto host whose public ``exec`` is otto's own.
+def runs_stock(host: object, verb: str) -> "TypeGuard[BaseHost]":
+    """Whether *host* is an otto host whose method *verb* is otto's own: the one stock test.
 
-    A private entry that starts a command as ``exec`` does (a container's
-    delegated exec, a netcat listener's spawned exec) is offered only when
-    this holds: a structural stand-in has no such entry, and a project
-    override of ``exec`` (one that refuses, audits or redirects commands)
-    would be bypassed by it. Either keeps the host's public ``exec``.
+    *verb* names any :class:`BaseHost` method (``run``, ``exec``, a dispatch
+    step such as ``install``). The method *host* would call is read off the
+    instance, so a subclass override and an instance attribute that replaces
+    the method both count as replaced.
+
+    A private entry that runs a command as a verb does (``_exec_own``, a
+    container's delegated exec, a netcat listener's spawned exec) is offered
+    only when this holds: a structural stand-in has no such entry, and a
+    project override of the verb (one that refuses, audits or redirects
+    commands) would be bypassed by it. Either keeps the host's public verb.
     """
-    return (
-        isinstance(host, BaseHost)
-        and getattr(getattr(host, "exec", None), "__func__", None) is BaseHost.exec
-    )
+    return isinstance(host, BaseHost) and getattr(
+        getattr(host, verb, None), "__func__", None
+    ) is getattr(BaseHost, verb)
+
+
+def runs_stock_exec(host: object) -> "TypeGuard[BaseHost]":
+    """Whether *host* is an otto host whose public ``exec`` is otto's own (:func:`runs_stock`)."""
+    return runs_stock(host, "exec")
 
 
 class ExecOwnOptions(TypedDict, total=False):
@@ -5101,21 +5223,69 @@ class ExecOwnOptions(TypedDict, total=False):
     user: str | None
 
 
+class RunOwnOptions(TypedDict, total=False):
+    """The keywords :func:`run_own` forwards; each is :meth:`BaseHost.run`'s."""
+
+    timeout: float
+    log: LogMode
+    expects: "Expect | list[Expect] | None"
+    sudo: bool
+    user: str | None
+    terminal: bool | None
+
+
+async def _own_call(
+    host: object, verb: Literal["run", "exec"], cmds: object, options: "Mapping[str, Any]"
+) -> Any:
+    """Send *cmds*, otto's own, to *host*'s *verb*: the one place that decides own or not.
+
+    An ``exec`` on a host whose ``exec`` is otto's own (:func:`runs_stock`)
+    takes the private entry, ``_exec_own``, which also leaves the mode to
+    what the call needs. Every other call is the public *verb*, with
+    ``_own=True`` only where that method takes the keyword: otto's own
+    ``run`` does, so a stock host's ``run`` is marked through it; an override
+    that declares ``_own`` has opted in; and one that does not (or a
+    structural stand-in) gets exactly the caller's keywords. Only the
+    keywords in *options* are forwarded, so each default stays the callee's.
+    """
+    if verb == "exec" and runs_stock(host, "exec"):
+        return await host._exec_own(cast("str | ShellCommand", cmds), **options)  # noqa: SLF001 — the private entry this function owns
+    public = getattr(host, verb)
+    own = {"_own": True} if _takes_own(public) else {}
+    return await public(cmds, **options, **own)
+
+
 async def exec_own(
     host: object, cmd: "str | ShellCommand", **options: Unpack[ExecOwnOptions]
 ) -> CommandResult:
-    """Run *cmd*, a command otto wrote, on *host*.
+    """Run *cmd*, a command otto wrote, on *host*: ``_own_call`` for ``exec``.
 
-    On a host whose ``exec`` is otto's own (:func:`runs_stock_exec`) it takes
-    the private entry, which leaves the mode to what the call needs (no
-    terminal where it needs none); on any other host it is that host's public
-    ``exec``, whose unset ``terminal`` is a terminal where the host offers one. Either way only the
+    On a host whose ``exec`` is otto's own (:func:`runs_stock`) it takes the
+    private entry, which leaves the mode to what the call needs (no terminal
+    where it needs none) and types the command inside the frame's
+    own-command wrapper. On any other host it is that host's public
+    ``exec``, whose unset ``terminal`` is a terminal where the host offers
+    one, with ``_own=True`` where that ``exec`` takes it. Either way only the
     keywords the caller passed are forwarded, so each default stays the
     callee's.
     """
-    if runs_stock_exec(host):
-        return await host._exec_own(cmd, **options)  # noqa: SLF001 — the private entry this function owns
-    return await cast("Any", host).exec(cmd, **options)
+    return await _own_call(host, "exec", cmd, options)
+
+
+async def run_own(
+    host: object,
+    cmds: "str | ShellCommand | Sequence[str | ShellCommand]",
+    **options: Unpack[RunOwnOptions],
+) -> Results:
+    """Run *cmds*, commands otto wrote, on *host*: ``_own_call`` for ``run``.
+
+    What :func:`exec_own` is for ``exec``: it is *host*'s public ``run``,
+    with ``_own=True`` where that ``run`` takes it, as otto's own does, so
+    each command is typed inside the frame's own-command wrapper. An
+    override without the keyword gets the caller's keywords only. Either way
+    only the keywords the caller passed are forwarded.
+    """
+    return await _own_call(host, "run", cmds, options)
 
 
 def own_exec_needs_shell(host: object) -> bool:
@@ -5126,7 +5296,9 @@ def own_exec_needs_shell(host: object) -> bool:
     the public ``exec`` with *terminal* unset anywhere else. What each entry
     makes of that is ``_exec_needs_shell``'s.
     """
-    return _exec_needs_shell(for_itself=False, terminal=None, own=runs_stock_exec(host))
+    return _exec_needs_shell(
+        for_itself=False, terminal=None, terminal_by_need=runs_stock_exec(host)
+    )
 
 
 def output_log_prefix(name: str) -> str:

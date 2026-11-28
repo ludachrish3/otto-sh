@@ -9,7 +9,8 @@ to follow; this page is the reference behind it.
 transfer, and monitoring protocols this host really supports, and on
 which ports. It runs after the {doc}`userland section <userland>` and
 prints one table, a few footnotes, one terminal-mapping line per term it
-opened a shell session on, a drift table when something disagrees with the lab
+opened a shell session on, the lines on {ref}`otto's own commands
+<own-commands-survey>`, a drift table when something disagrees with the lab
 record, and a pasteable pin.
 
 ```bash
@@ -82,6 +83,73 @@ There is nothing to pin: every session measures its own terminal for free
 when it opens, and a recorded value that went stale would corrupt output
 without anyone noticing. A term whose login failed opened no session, so it
 gets no line.
+
+(own-commands-survey)=
+
+## otto's own commands and aliases
+
+otto keeps the host's aliases away from the commands it runs for itself
+({ref}`otto-own-exec`). The survey, which is what `otto host <id> probe`
+runs, checks that on the session it opened. It prints two lines, then one
+more for each shell function it finds in the way:
+
+```text
+own commands (session:ssh, as admin, a terminal): aliases passed
+own commands (session:ssh, as admin, a terminal): shadowing functions passed
+```
+
+**The alias self-test** proves that otto's method works on this shell, and
+no more. It makes four runs:
+
+1. A plain run defines a throwaway alias, `__otto_t`, that prints
+   `__otto_aliased`.
+2. A plain run of `__otto_t` must print `__otto_aliased`. This is the
+   check of the check: it shows that the shell expands the alias at all, so
+   that the next step can prove something.
+3. The same word runs as one of otto's own commands, followed by a marker
+   that shows the command ran. The alias must not expand, and the marker
+   must print.
+4. The alias is removed, whatever happened before.
+
+The aliases line reads:
+
+- `passed`: the alias expanded in the plain run, and not in otto's own
+  command.
+- `failed`: the alias expanded in otto's own command too. A shell with no
+  `unalias` reads `failed`: otto's command runs there, aliases and all
+  ({ref}`otto-own-exec`).
+- `not checked`, with the reason: the test proved nothing. That is the case
+  when the alias would not define, when the shell expands no aliases here
+  (bash reading a pipe, for one), when a run failed or timed out, or when
+  otto's own command printed no marker. `not checked` never means `passed`.
+
+**The function report.** otto's commands escape aliases, not shell functions
+(the limits in {ref}`otto-own-exec`). So the survey runs `type`, in the C
+locale, over every utility otto's own commands use, and adds one line for
+each that a shell function shadows:
+
+```text
+function shadows rm: otto's own commands run it; rename it, put a wrapper on PATH, or log in as a plain account
+```
+
+A utility the host does not have (no `insmod` in a container, say) is not a
+failure. The functions line reads `passed` when no function shadows a
+utility, `failed` when one does, and `not checked` when `type`'s output
+could not be read, as on mksh, where `type` is an alias that otto's command
+clears ({ref}`otto-own-exec`). The output counts as read only when it holds
+`type`'s answer for `eval`: every shell has `eval` built in, so a missing
+answer for it means the output was not understood, not that no function
+exists.
+
+**Where it ran.** Each line names its vantage, the place the observation was
+made from ([port and vantage](#port-and-vantage)): the session's term, its
+user, and whether otto typed into a terminal or a pipe
+(`local, as <user>, a pipe` on the machine otto runs on). It certifies that
+vantage and no other: a session as another user, over another term or in
+the other mode may differ. The check runs again on every survey, and nothing
+is stored. Neither line is a protocol verdict, so neither changes what the
+survey reports as drifted from the lab record or suggests that you pin
+([the pin](#the-pin)).
 
 ## Owners, and running as root
 

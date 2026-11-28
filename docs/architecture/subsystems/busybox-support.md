@@ -643,10 +643,14 @@ most any single line of your command may be is the bound less that framing.
 A `run()` adds 38 characters, so **4057** is its most (**984** on a session
 whose terminal still echoes). A pooled `exec()` adds 151, because the exec
 frame saves the shell's state on that line, so **3944** is its most
-(**871**). A console `exec()` adds more again. The refusal names both numbers
-for the call it refuses (`otto.host.session.framed_line_overhead` and
-`typed_line_budget` compute them, and a test pins this paragraph to them).
-A multi-line
+(**871**). A console `exec()` adds more again. For the call it refuses, the
+refusal renders the line it would type and names both numbers from that render
+(a test pins this paragraph's figures to the code). On bash and ash, otto
+types a command it wrote for itself ({ref}`otto-own-exec`) as
+`( \unalias -a 2>&- || :; \eval '<cmd>' )`: the backslashes stop an alias
+named `unalias` or `eval` from replacing those words, and `eval` reads the
+command only once the aliases are gone. So its line costs 35 characters
+more, plus 3 for each single quote in the command. A multi-line
 script is judged line by line, because the terminal's buffer holds one line —
 a long here-doc is fine as long as no individual line is over.
 

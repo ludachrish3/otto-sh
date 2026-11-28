@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import signal
+import tempfile
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -35,6 +36,7 @@ from otto.host.unix_host import UnixHost
 from otto.logger.mode import LogMode
 from otto.utils import Status, wait_for_async
 from tests.unit.host._exec_log import all_records, close_ssh_parent, ssh_parent_over_shells
+from tests.unit.host._pty_session import PTY_SHELLS, applet_program
 from tests.unit.host.test_cov_sweep import _cov, _tree
 from tests.unit.host.test_terminal_switch import (
     _EitherConnection,
@@ -76,6 +78,41 @@ async def profiled(tmp_path):
     home.mkdir()
     async with _profiled(home) as pair:
         yield pair
+
+
+_NON_BASH_LOGIN_SHELLS = [name for name in PTY_SHELLS if name != "bash"]
+"""The login shells that read a profile alias into a shell reading a pipe (bash does not)."""
+
+
+@pytest.mark.parametrize("name", _NON_BASH_LOGIN_SHELLS)
+@pytest.mark.asyncio
+async def test_a_non_bash_login_shell_profile_alias_does_not_reach_host_rm(name, tmp_path):
+    """The pipe case (#1405): ``.profile``'s ``alias rm='rm -i'`` is the user's, not otto's.
+
+    The pooled session without a terminal is the user's login shell started by
+    ``marked_shell_command``, so it reads the profile; every non-bash shell
+    expands an alias while it reads a pipe. otto's ``rm`` runs inside the
+    frame's own-command wrapper and removes the file; the user's ``rm``
+    keeps the alias, whose prompt reads end of file, and keeps it.
+    """
+    home = tmp_path / "home"
+    home.mkdir()
+    async with _profiled(home) as (host, conn):
+        alias = "alias rm='rm -i'\n"
+        profile = home / (".zprofile" if name == "zsh" else ".profile")
+        profile.write_text(PROFILE + alias)
+        with tempfile.TemporaryDirectory(prefix="otto-alias-") as links:
+            conn._env["SHELL"] = applet_program(name, links)
+            mine, users = tmp_path / "mine", tmp_path / "users"
+            mine.touch()
+            users.touch()
+            assert (await host.rm(mine)).status is Status.Success
+            user_rm = await host.exec(f"rm {users}", terminal=False)
+            # The profile was read, so the alias was live in that shell.
+            assert (await exec_own(host, "echo $FROM_PROFILE")).value == "yes"
+            assert [a.get("request_pty") for a in conn.asked] == [False]
+    assert not mine.exists(), "otto's rm met the user's alias"
+    assert users.exists(), f"the user's rm lost the alias: {user_rm!r}"
 
 
 def _live_sessions(host: UnixHost) -> list[Any]:
@@ -155,7 +192,7 @@ async def test_the_shell_transfer_sends_a_full_chunk_unbounded_and_walks_a_space
         # backend is built with this ssh host's own line-room callback.
         host.transfer = "shell"
         host._file_transfer = host._build_file_transfer()
-        assert host._exec_line_room(user=None, cmd="printf '%s' '' | base64 -d >> /x") is None
+        assert host._exec_line_room(user=None, cmd="printf %s  | base64 -d >> /x") is None
         src = tmp_path / "chunk.bin"
         src.write_bytes(bytes(range(256)) * (_SHELL_CHUNK_BYTES // 256))
         assert src.stat().st_size == _SHELL_CHUNK_BYTES

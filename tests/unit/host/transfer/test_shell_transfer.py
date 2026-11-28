@@ -163,6 +163,7 @@ from otto.host.session import (
     ShellSession,
     framed_line_overhead,
     typed_line_budget,
+    typed_line_room,
 )
 from otto.host.transfer import shell as shell_module
 from otto.host.transfer.base import TransferContext
@@ -424,11 +425,11 @@ def _make_ft(
     )
 
 
-# `printf '%s' '<b64>' | base64 <flag> <>|>>> <path>` -- the exact shape
+# `printf %s <b64> | base64 <flag> <>|>>> <path>` -- the exact shape
 # `_put_one` emits (matches what the live bed's `test_shell_codec.py` measures
 # on-device, not `echo`).
 _CHUNK_RE = re.compile(
-    r"^printf '%s' '(?P<b64>[^']*)' \| base64 (?P<flag>\S+) (?P<redir>>{1,2}) (?P<path>\S+)$"
+    r"^printf %s (?P<b64>[A-Za-z0-9+/=]*) \| base64 (?P<flag>\S+) (?P<redir>>{1,2}) (?P<path>\S+)$"
 )
 
 
@@ -880,9 +881,9 @@ class TestShellChunkLineLength:
 
         write_calls = [c for c in exec_cmd.calls if c.startswith("printf ")]
         assert len(write_calls) == 1, write_calls
-        assert len(write_calls[0]) == 5524, (
+        assert len(write_calls[0]) == 5520, (
             f"one full {_SHELL_CHUNK_BYTES}-byte chunk's command line is "
-            f"{len(write_calls[0])} characters, not the 5524 measured when this "
+            f"{len(write_calls[0])} characters, not the 5520 measured when this "
             f"guard was last re-measured -- changing _SHELL_CHUNK_BYTES (or the "
             f"staged temp's name; see _STAGING_TOKEN_HEX) changes how much "
             f"crosses the wire per line; re-justify the new number against the "
@@ -925,7 +926,7 @@ class TestChunkLinesFitTheTransportsLineBudget:
 
     @pytest.mark.asyncio
     async def test_no_chunk_line_exceeds_the_budget(self, tmp_path: Path) -> None:
-        """The defect itself: on the bed, a 5524-character line into a 3926 budget.
+        """The defect itself: on the bed, a 5524-character line (quoted shape) into a 3926 budget.
 
         RED on the code this test was written against -- one 5524-character
         line, over by 1598 -- which on the guests was not an assertion failure
@@ -987,7 +988,7 @@ class TestChunkLinesFitTheTransportsLineBudget:
     async def test_an_unbudgeted_route_still_sends_a_whole_chunk(self, tmp_path: Path) -> None:
         """``None`` means the ssh channel, and the ssh channel does not move.
 
-        The literal 5524-character consequence is pinned next door; what this
+        The literal 5520-character consequence is pinned next door; what this
         asserts is the plaintext side of the same claim -- a full
         ``_SHELL_CHUNK_BYTES`` per chunk -- so that a budget accidentally
         applied to every host (a ``None`` read as zero, a default that is not
@@ -1208,8 +1209,12 @@ class TestTheBudgetIsTheHostsSessionManagerSpeaking:
         # No session has measured echo off yet, so the transfer plans on the
         # line editor's 1022: the same answer the manager gives run().
         typed = _pooled_exec_input()
-        assert budget == typed_line_budget(host.command_frame, echoes=True, exec_input=typed)
-        assert budget == ASH_ECHOING_LINE_MAX - framed_line_overhead(
+        # A transfer's chunk is otto's own command, so it is sized as the owned
+        # line it is sent as: the room of an empty owned command.
+        assert budget == typed_line_room(
+            host.command_frame, "", echoes=True, exec_input=typed, owned=True
+        )
+        assert budget < ASH_ECHOING_LINE_MAX - framed_line_overhead(
             host.command_frame, exec_input=typed
         )
 
@@ -1223,10 +1228,13 @@ class TestTheBudgetIsTheHostsSessionManagerSpeaking:
         session = SimpleNamespace(alive=True, echoes=echoes, reads_a_terminal=True)
         host._session_mgr._session = cast("ShellSession", session)
         budget = host._file_transfer._line_room()("")
-        assert budget == ceiling - framed_line_overhead(
+        assert budget == typed_line_room(
+            host.command_frame, "", echoes=echoes, exec_input=_pooled_exec_input(), owned=True
+        )
+        assert budget < ceiling - framed_line_overhead(
             host.command_frame, exec_input=_pooled_exec_input()
         )
-        assert budget == host._session_mgr.line_budget(shared=False)
+        assert budget == host._session_mgr.line_room(cmd="", shared=False, owned=True)
 
     def test_an_ssh_host_is_handed_no_budget_at_all(self) -> None:
         """The path that was never broken must not move, and this is where that starts."""
@@ -3608,7 +3616,7 @@ class TestEmittedCommandLinesArePinned:
     - the decode flag is spelled ``-d``. ``base64 --decode`` is rejected on
       every BusyBox row tested, so a "clearer" long spelling breaks the
       devices this backend exists for;
-    - ``bs=4096`` and the 5524/5525-character chunk lines are what actually
+    - ``bs=4096`` and the 5520/5521-character chunk lines are what actually
       crosses the wire, against the 9000-character ssh exec ceiling measured
       by the retired dropbear rig. 5535 is the longest line that rig itself
       measured; the numbers here are smaller only because ``/dest`` is a
@@ -3650,7 +3658,7 @@ class TestEmittedCommandLinesArePinned:
         assert per_file[src].status is Status.Success, per_file[src].msg
 
         assert exec_cmd.calls == [
-            f"printf '%s' '{_PINNED_PAYLOAD_B64}' | base64 -d > /dest/stored.bin.otto-0f1e2d3c",
+            f"printf %s {_PINNED_PAYLOAD_B64} | base64 -d > /dest/stored.bin.otto-0f1e2d3c",
             "stat -c %s -- /dest/stored.bin.otto-0f1e2d3c",
             "mv -- /dest/stored.bin.otto-0f1e2d3c /dest/stored.bin",
         ]
@@ -3703,13 +3711,13 @@ class TestEmittedCommandLinesArePinned:
         first_blob = base64.b64encode(payload[:_SHELL_CHUNK_BYTES]).decode("ascii")
         second_blob = base64.b64encode(payload[_SHELL_CHUNK_BYTES:]).decode("ascii")
         assert exec_cmd.calls == [
-            f"printf '%s' '{first_blob}' | base64 -d > /dest/payload.bin.otto-0f1e2d3c",
-            f"printf '%s' '{second_blob}' | base64 -d >> /dest/payload.bin.otto-0f1e2d3c",
+            f"printf %s {first_blob} | base64 -d > /dest/payload.bin.otto-0f1e2d3c",
+            f"printf %s {second_blob} | base64 -d >> /dest/payload.bin.otto-0f1e2d3c",
             "stat -c %s -- /dest/payload.bin.otto-0f1e2d3c",
             "mv -- /dest/payload.bin.otto-0f1e2d3c /dest/payload.bin",
         ]
-        assert len(exec_cmd.calls[0]) == 5524
-        assert len(exec_cmd.calls[1]) == 5525, (
+        assert len(exec_cmd.calls[0]) == 5520
+        assert len(exec_cmd.calls[1]) == 5521, (
             "an appending chunk's line must be exactly one character longer than the "
             "first's -- that one character is the second `>`, and it is the whole "
             "reason the maximum emitted line belongs to an APPEND rather than to the "
@@ -3789,7 +3797,7 @@ class TestEmittedCommandLinesArePinned:
         assert per_file[src].status is Status.Error
         assert per_file[src].msg == (
             f"{src}: writing a chunk to /dest/stored.bin.otto-0f1e2d3c failed "
-            f"(exit 1): simulated failure: printf '%s' '{_PINNED_PAYLOAD_B64}' | "
+            f"(exit 1): simulated failure: printf %s {_PINNED_PAYLOAD_B64} | "
             f"base64 -d > /dest/stored.bin.otto-0f1e2d3c"
         )
         assert exec_cmd.calls[-1] == "rm -f -- /dest/stored.bin.otto-0f1e2d3c"

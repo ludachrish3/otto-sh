@@ -62,6 +62,7 @@ from .host import (
     ElevatedCommand,
     is_dry_run,
     refuse_declined_elevation,
+    run_own,
 )
 from .identity import ROOT_LOGIN, is_root
 from .login_proxy import (
@@ -90,16 +91,18 @@ async def run_sh_elevated(host: "Host", script: str, *, timeout: float | None = 
     redirection, a pipe or a ``||`` would otherwise run only its first word
     elevated (``echo 1 > /sys/x`` would open the file as the session user).
     The script is quoted once, with :func:`shlex.quote`, and run through
-    ``host.run(..., sudo=True)``, whose ``_elevate`` decides the mechanism.
+    :func:`~otto.host.host.run_own` with ``sudo=True``: the host's ``run``,
+    whose ``_elevate`` decides the mechanism, with the command typed as
+    otto's own, so no alias of the user's reaches the ``sh`` or the ``sudo``.
 
-    Returns ``host.run``'s :class:`~otto.result.Results` unchanged: a
+    Returns that ``run``'s :class:`~otto.result.Results` unchanged: a
     ``--dry-run`` decline (:attr:`~otto.utils.Status.NotRun`) is passed
     through as-is, and each caller keeps its own message for a failure.
     """
     command = f"sh -c {shlex.quote(script)}"
     if timeout is None:
-        return await host.run(command, sudo=True)
-    return await host.run(command, sudo=True, timeout=timeout)
+        return await run_own(host, command, sudo=True)
+    return await run_own(host, command, sudo=True, timeout=timeout)
 
 
 _logger = logging.getLogger(__name__)
@@ -443,6 +446,8 @@ class PosixPrivilege(UserlandHost):
                 expects=e.expects,
                 needs_shell=True,
                 exec_input=ExecInput(stdin_eof=True, credential=e.reads_credential_fd),
+                # A command otto wrote: typed inside the frame's own-command wrapper.
+                owned=True,
             )
         except PasswordRefusedError:
             raise

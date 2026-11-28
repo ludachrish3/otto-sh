@@ -156,6 +156,61 @@ async def test_a_multi_chunk_payload_reassembles_in_order(guest, tmp_path: Path)
     await host.exec(f"rm -rf {_XFER_DIR}")
 
 
+# The two chunk SENDS, one per codec: base64's `_chunk_command` and the
+# uuencode codec's heredoc decode. Nothing else a put sends starts like these.
+_CHUNK_SENDS = ("printf %s ", "uudecode -o ")
+
+
+async def test_the_chunk_count_on_the_real_temp_path_is_the_sizers(
+    guest, tmp_path: Path, monkeypatch
+):
+    """A 64 KiB put sends the number of chunks the sizer answers for its real temp path.
+
+    The count is of the commands the put SENDS, read off the host's private
+    exec entry (what :func:`~otto.host.host.exec_own` takes on a stock host):
+    the sizer's own render of the chunk command is measured, never sent, so
+    it is not counted. On a base64 row the expected count is the sizer's,
+    for the quoted temp the first chunk names (its last word) and this
+    host's exec line room; the uuencode row (1.16.1) reads
+    :data:`_SHELL_CHUNK_BYTES` directly. The count is printed so the
+    measured numbers can be quoted.
+    """
+    host, version = guest
+    sent: list[str] = []
+    real = host._exec_own
+
+    async def _counting(cmd, **kwargs):
+        sent.append(str(cmd))
+        return await real(cmd, **kwargs)
+
+    monkeypatch.setattr(host, "_exec_own", _counting)
+    src = tmp_path / "count.bin"
+    src.write_bytes(bytes(range(256)) * 256)
+
+    dest = await _staged(host)
+    put = await host.put(src, dest)
+    assert put.status.is_ok, f"put failed on {host.element.name}: {put}"
+    chunks = [cmd for cmd in sent if cmd.startswith(_CHUNK_SENDS)]
+    assert chunks, f"{host.element.name}: the put sent no chunk command: {sent!r}"
+
+    codec = host._file_transfer._select_codec("put", "uudecode")
+    if isinstance(codec, UuencodeCodec):
+        read_size = _SHELL_CHUNK_BYTES
+    else:
+        quoted_temp = chunks[0].rsplit(" ", 1)[1]
+        read_size = codec._fitted_chunk_bytes(quoted_temp, host._file_transfer._line_room())
+    expected = -(-65536 // read_size)
+    print(  # noqa: T201 — the measured count, quoted from the run's -rP output
+        f"{host.element.name} (BusyBox {version}, {type(codec).__name__}): "
+        f"{len(chunks)} chunks of {read_size} bytes for 64 KiB"
+    )
+    assert len(chunks) == expected, (
+        f"{host.element.name} (BusyBox {version}): a 64 KiB put sent {len(chunks)} chunks, "
+        f"not the {expected} the sizer answers ({read_size} bytes each)"
+    )
+    await host.exec(f"rm -rf {_XFER_DIR}")
+
+
 async def test_appending_uu_frames_and_decoding_once_truncates_at_rc_zero(guest, tmp_path: Path):
     """The measured hazard ``UuencodeCodec``'s whole shape exists to avoid.
 

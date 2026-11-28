@@ -57,6 +57,7 @@ class _Recording(BaseHost):
         expects=None,
         needs_shell=False,
         exec_input=None,
+        owned=False,
     ):
         self.exec_calls.append(
             {
@@ -67,15 +68,30 @@ class _Recording(BaseHost):
                 "expects": expects,
                 "needs_shell": needs_shell,
                 "exec_input": exec_input,
+                "owned": owned,
             }
         )
         return CommandResult(status=Status.Success, value="out", command=cmd, retcode=0)
 
     async def _run_one(
-        self, cmd, timeout, expects=None, log=LogMode.NORMAL, user=None, exec_escapes=False
+        self,
+        cmd,
+        timeout,
+        expects=None,
+        log=LogMode.NORMAL,
+        user=None,
+        exec_escapes=False,
+        owned=False,
     ):
         self.run_calls.append(
-            {"cmd": cmd, "timeout": timeout, "log": log, "user": user, "expects": expects}
+            {
+                "cmd": cmd,
+                "timeout": timeout,
+                "log": log,
+                "user": user,
+                "expects": expects,
+                "owned": owned,
+            }
         )
         return CommandResult(status=Status.Success, value="out", command=cmd, retcode=0)
 

@@ -177,6 +177,15 @@ class TestHostHelp:
         assert "--user" in flat
         assert "join steps with &&" in flat
 
+    def test_exec_help_shows_no_own(self):
+        """``exec``'s ``_own`` keyword is otto's own entry, never a CLI option."""
+        with patch("otto.fleet.get_host", return_value=_make_host()):
+            result = runner.invoke(host_app, ["router1", "exec", "--help"])
+        assert result.exit_code == 0, result.output
+        assert "--timeout" in result.output, "the control: exec's real options are shown"
+        assert "_own" not in result.output
+        assert "--own" not in result.output
+
     def test_put_listed_in_help(self):
         result = runner.invoke(host_app, ["--help"])
         assert "put" in result.output

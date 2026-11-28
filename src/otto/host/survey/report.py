@@ -83,6 +83,37 @@ def terminal_mapping_lines(survey: "Survey") -> list[Text]:
     ]
 
 
+_SHADOW_REMEDY = (
+    "otto's own commands run it; rename it, put a wrapper on PATH, or log in as a plain account"
+)
+
+
+def own_command_lines(survey: "Survey") -> list[Text]:
+    """Say what the survey found about otto's own commands, and from which vantage.
+
+    One line for the alias self-test and one for the function report, each
+    naming the vantage it ran from, which is all it certifies. ``not
+    checked`` carries its reason and never reads as ``passed``. Then one line
+    per shell function that shadows a utility otto runs, with the remedy.
+    """
+    got = survey.own_commands
+    if got is None:
+        return []
+
+    def said(state: str, detail: str) -> str:
+        return f"{state}: {detail}" if detail else state
+
+    lines = [
+        Text(f"own commands ({got.vantage}): aliases {said(got.aliases, got.aliases_detail)}"),
+        Text(
+            f"own commands ({got.vantage}): shadowing functions"
+            f" {said(got.functions, got.functions_detail)}"
+        ),
+    ]
+    lines.extend(Text(f"function shadows {name}: {_SHADOW_REMEDY}") for name in got.shadowed)
+    return lines
+
+
 def _kind_of(protocol: str) -> str:
     return "term" if protocol in dialling_terms() else "transfer"
 
@@ -282,6 +313,7 @@ def survey_report(host: "BaseHost", survey: "Survey") -> "list[str | Table | Tex
         *footnote_lines(survey),
         *nc_strategy_lines(survey),
         *terminal_mapping_lines(survey),
+        *own_command_lines(survey),
     ]
     terms = list(getattr(host, "valid_terms", []))
     transfers = list(getattr(host, "valid_transfers", []))

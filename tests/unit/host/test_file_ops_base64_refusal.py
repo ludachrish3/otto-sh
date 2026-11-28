@@ -171,8 +171,9 @@ class _Host(UnixHost):
         expects: "list[Expect] | None" = None,
         needs_shell: bool = False,
         exec_input: object = None,
+        owned: bool = False,
     ) -> CommandResult:
-        del user, expects, needs_shell, exec_input
+        del user, expects, needs_shell, exec_input, owned
         return self.device.answer(cmd)
 
 

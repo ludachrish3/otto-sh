@@ -24,6 +24,7 @@ from otto.host.survey import engine
 from otto.host.survey.dial import DialOutcome
 from otto.host.survey.inventory import Inventory, Listener, parse_inventory
 from otto.host.survey.login import LoginOutcome
+from otto.host.survey.own_commands import OwnCommandsCheck
 from otto.host.survey.report import menu_pin
 from otto.host.survey.sweep import SweepRow
 from otto.host.survey.verdict import ProtocolVerdict
@@ -74,12 +75,33 @@ async def _no_rung_exec(self, cmd, **kw):
     return CommandResult(status=Status.Success, value="", retcode=0)
 
 
+def _own_commands_seam(calls: list):
+    """The own-command check, scripted: it records the vantage and runs nothing on the host."""
+
+    async def check(host, deadline, *, vantage):
+        calls.append(vantage)
+        return OwnCommandsCheck(vantage, "passed", "", "passed", (), "")
+
+    return check
+
+
 @pytest.fixture
 def seams(monkeypatch):
     """Scripted tiers. Each key is an engine seam; tests override what they need."""
     calls: dict[str, list] = {
         k: []
-        for k in ("own", "term", "ftp", "inventory", "dial", "snmp", "sweep", "console", "sftp")
+        for k in (
+            "own",
+            "term",
+            "ftp",
+            "inventory",
+            "dial",
+            "snmp",
+            "sweep",
+            "console",
+            "sftp",
+            "own_commands",
+        )
     }
 
     async def own(host, timeout, *, who=None):
@@ -126,6 +148,7 @@ def seams(monkeypatch):
     monkeypatch.setattr(engine, "dial_direct", dial)
     monkeypatch.setattr(engine, "check_snmp", snmp)
     monkeypatch.setattr(engine, "open_sftp_or_attribute", sftp)
+    monkeypatch.setattr(engine, "_check_own_commands", _own_commands_seam(calls["own_commands"]))
     monkeypatch.setattr(UnixHost, "userland", lambda self: _Userland())
     # The netcat strategy probe runs over `exec`; by default the host has no
     # strategy's tool, so a test about something else meets one footnote.
@@ -800,6 +823,7 @@ async def test_local_states_its_shell_row_and_never_calls_it_not_applicable(monk
 
     monkeypatch.setattr(engine, "_open_own_session", own)
     monkeypatch.setattr(engine, "run_inventory", inventory)
+    monkeypatch.setattr(engine, "_check_own_commands", _own_commands_seam([]))
     s = await engine.run_survey(LocalHost())
     assert s.supported == ["shell"]
     assert "shell" not in s.not_applicable

@@ -43,6 +43,10 @@ LOGIN_MARGIN_S = 2.0
 to open (``SessionManager.open_budget``): the waits the session leaves
 unbounded, such as the login and password prompts. Keeps a refused telnet
 password reaching the row as ``login-failed`` instead of ``timeout``."""
+BOUND_MARGIN_S = 1.0
+"""Room a survey bound gives a step beyond the step's own timeout, so the
+step's timeout (and the session's recovery after it) answers first, and the
+bound cancels only a step that outlived its own."""
 SNMP_TIMEOUT_S = 2.0
 SNMP_RETRIES = 1
 SNMP_SYSUPTIME_OID = "1.3.6.1.2.1.1.3.0"

@@ -18,7 +18,7 @@ from otto.host import DockerContainerHost, EmbeddedHost, LocalHost, UnixHost
 from otto.host.command_frame import ExecInput, ExecRestore
 from otto.host.element import Element
 from otto.host.login_proxy import Cred
-from otto.host.session import SessionManager, typed_line_budget
+from otto.host.session import SessionManager, typed_line_room
 from otto.logger.mode import LogMode
 from otto.result import CommandResult
 from otto.utils import Status
@@ -375,9 +375,11 @@ def test_a_per_user_transfer_line_room_reads_that_users_session_mode(monkeypatch
     assert h._exec_plain(user="app", needs_shell=False) is False
     budget = captured["ctx"].exec_line_room("")
     assert budget is not None
-    assert budget == h._session_mgr.line_budget(shared=False)
+    assert budget == h._session_mgr.line_room(cmd="", shared=False, owned=True)
     typed = ExecInput(stdin_eof=True, restore=SessionManager._exec_restore_for(False))
-    assert budget == typed_line_budget(h._session_mgr._command_frame, echoes=True, exec_input=typed)
+    assert budget == typed_line_room(
+        h._session_mgr._command_frame, "", echoes=True, exec_input=typed, owned=True
+    )
     # The host's own exec rides a session without a terminal, unbounded.
     assert h._exec_plain(user=None, needs_shell=False) is True
     assert h._session_mgr.line_budget(shared=False, plain=True) is None
@@ -408,7 +410,7 @@ async def test_inside_as_user_the_transfer_line_room_reads_the_mode_exec_takes(m
     assert (ran, plain) == ("pooled", False)
     room = captured["ctx"].exec_line_room("")
     assert room is not None
-    assert room == h._session_mgr.line_budget(shared=False, plain=plain)
+    assert room == h._session_mgr.line_room(cmd="", shared=False, plain=plain, owned=True)
 
 
 def _declare_hook(host: UnixHost, setup) -> None:
@@ -511,7 +513,7 @@ def test_the_transfer_line_room_is_bounded_where_exec_has_a_terminal(reason, mon
             _declare_hook(host, SessionSetup(name=stack.enter_context(noop_session_setup("lr"))))
         room = _transfer_ctx(host, monkeypatch).exec_line_room("")
         assert room is not None
-        assert room == host._session_mgr.line_budget(shared=False)
+        assert room == host._session_mgr.line_room(cmd="", shared=False, owned=True)
 
 
 #: The page's cases an ``exec`` with no user and no need of a shell reaches, by host.
@@ -720,7 +722,11 @@ async def test_otto_s_own_exec_without_a_timeout_uses_execs_default(monkeypatch)
 
 
 def test_otto_s_own_entry_has_execs_defaults():
-    """``_exec_own`` spells ``exec``'s defaults again; this pins each one equal."""
+    """``_exec_own`` spells ``exec``'s defaults again; this pins each one equal.
+
+    Its keywords are ``exec``'s less ``terminal`` (it picks the mode by need)
+    and ``_own`` (it is otto's own call already).
+    """
     import inspect
 
     from otto.host.host import BaseHost
@@ -728,9 +734,10 @@ def test_otto_s_own_entry_has_execs_defaults():
     own = inspect.signature(BaseHost._exec_own).parameters
     public = inspect.signature(BaseHost.exec).parameters
     assert "terminal" not in own
+    assert "_own" not in own
     assert not {"exec_log", "on_typed"} & public.keys()
     shared = (own.keys() & public.keys()) - {"self", "cmd"}
-    assert shared == public.keys() - {"self", "cmd", "terminal"}
+    assert shared == public.keys() - {"self", "cmd", "terminal", "_own"}
     for name in shared:
         assert own[name].default == public[name].default, name
 
@@ -773,4 +780,4 @@ def test_the_transfer_line_room_follows_the_session_otto_s_own_command_takes(mon
     sub._session_mgr._command_frame = build_command_frame(type_name="ash")
     room = _transfer_ctx(sub, monkeypatch).exec_line_room("")
     assert room is not None
-    assert room == sub._session_mgr.line_budget(shared=False)
+    assert room == sub._session_mgr.line_room(cmd="", shared=False, owned=True)

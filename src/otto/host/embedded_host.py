@@ -70,6 +70,7 @@ from .host import (
     SuppressCommandOutput,
     is_dry_run,
     refuse_declined_fact,
+    run_own,
 )
 from .limitation import Limitation
 from .power import power_control_from_spec
@@ -365,7 +366,9 @@ class EmbeddedHost(UserlandHost, RemoteHost):
                 ctx=TransferContext(
                     transfer=self.transfer,
                     host_name=self.name,
-                    exec_cmd=lambda *a, **kw: self._run_one_in_turn("transfer", *a, **kw),
+                    exec_cmd=lambda *a, **kw: self._run_one_in_turn(
+                        "transfer", *a, owned=True, **kw
+                    ),
                     filesystem=self.filesystem,
                     max_filename_len=self.max_filename_len,
                 ),
@@ -618,7 +621,10 @@ class EmbeddedHost(UserlandHost, RemoteHost):
                 :func:`~otto.host.host.refuse_declined_fact`.
         """
         result = await self._run_one_in_turn(
-            "exists", self.filesystem.ls_command(str(path)), timeout=DEFAULT_COMMAND_TIMEOUT
+            "exists",
+            self.filesystem.ls_command(str(path)),
+            timeout=DEFAULT_COMMAND_TIMEOUT,
+            owned=True,
         )
         refuse_declined_fact(result, asked=f"exists({str(path)!r})")
         return result.status.is_ok
@@ -640,7 +646,10 @@ class EmbeddedHost(UserlandHost, RemoteHost):
                 :func:`~otto.host.host.refuse_declined_fact`.
         """
         result = await self._run_one_in_turn(
-            "ls", self.filesystem.ls_command(str(path)), timeout=DEFAULT_COMMAND_TIMEOUT
+            "ls",
+            self.filesystem.ls_command(str(path)),
+            timeout=DEFAULT_COMMAND_TIMEOUT,
+            owned=True,
         )
         refuse_declined_fact(result, asked=f"ls({str(path)!r})")
         if not result.status.is_ok:
@@ -659,7 +668,10 @@ class EmbeddedHost(UserlandHost, RemoteHost):
     ) -> Result:
         """Remove *path* via the device ``fs rm`` former (flags ignored)."""
         result = await self._run_one_in_turn(
-            "rm", self.filesystem.rm_command(str(path)), timeout=DEFAULT_COMMAND_TIMEOUT
+            "rm",
+            self.filesystem.rm_command(str(path)),
+            timeout=DEFAULT_COMMAND_TIMEOUT,
+            owned=True,
         )
         return Result(status=result.status, msg=result.value)
 
@@ -748,11 +760,16 @@ class EmbeddedHost(UserlandHost, RemoteHost):
                     handler(str(file), f"{self.name}:{name}", done, total)
 
                 result = await self._session_cmd_in_turn(
-                    "load", cmd=cmd, timeout=timeout, log=LogMode.NEVER, write_progress=_wp
+                    "load",
+                    cmd=cmd,
+                    timeout=timeout,
+                    log=LogMode.NEVER,
+                    write_progress=_wp,
+                    owned=True,
                 )
         else:
             result = await self._session_cmd_in_turn(
-                "load", cmd=cmd, timeout=timeout, log=LogMode.NEVER
+                "load", cmd=cmd, timeout=timeout, log=LogMode.NEVER, owned=True
             )
         ok, reason = loader.check_loaded(result.value)
         if ok:
@@ -786,7 +803,7 @@ class EmbeddedHost(UserlandHost, RemoteHost):
         cmd = loader.unload_command(name)
         last = ""
         for _ in range(loader.max_unload_rounds):
-            result = await self._session_cmd_in_turn("unload", cmd=cmd, timeout=timeout)
+            result = await self._session_cmd_in_turn("unload", cmd=cmd, timeout=timeout, owned=True)
             last = result.value
             if loader.is_fully_unloaded(result.value):
                 return Result(status=Status.Success)
@@ -832,5 +849,5 @@ class ZephyrHost(EmbeddedHost):
         # returns above the only call site — a future caller reaching this
         # under a dry run needs its own arm. Same note as
         # `UnixHost._soft_reboot`.
-        await self.run("kernel reboot cold", timeout=10.0)
+        await run_own(self, "kernel reboot cold", timeout=10.0)
         return Result(status=Status.Success)

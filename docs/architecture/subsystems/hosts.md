@@ -171,7 +171,8 @@ shell, which is interactive, as a person's command is:
 - Aliases and interactive settings apply. With `alias rm='rm -i'` in the
   shell's startup files, `exec("rm f")` asks its question, reads the end of
   its input as no, and keeps the file. Write `command rm f`, or pass
-  `terminal=False`.
+  `terminal=False`. otto's own commands, `host.rm()` among them, are not
+  affected ({ref}`otto-own-exec`).
 - Programs that check for a terminal print for a person. `ls` prints its
   names in columns, `ps aux` and `systemctl status` cut each line at the
   terminal's width, and a progress bar redraws its line with carriage
@@ -182,9 +183,9 @@ shell, which is interactive, as a person's command is:
   interactive shell loads. Typed back into a later command, the codes are
   refused with `UntypableCommandError`. A call that parses the output asks
   the tool for none (`ip -c=never`, `ls --color=never`), or passes
-  `terminal=False` (`--no-terminal`) where the host offers it; a command
-  otto wrote runs through `exec_own`, which takes no terminal where it needs
-  none ({ref}`otto-own-exec`).
+  `terminal=False` (`--no-terminal`) where the host offers it. A command
+  otto wrote for itself runs without a terminal wherever it needs none
+  ({ref}`otto-own-exec`).
 - A pager waits for a key, so the call waits until its timeout. `git log`
   does this. Pass the tool's own option (`git --no-pager log`), or
   `terminal=False`.
@@ -282,7 +283,7 @@ terminal unless the call says `terminal=False`:
 | --- | --- | --- | --- |
 | Shell | `$SHELL -c`, on a channel of its own | the user's login shell, interactive, on a pooled session ({ref}`host-exec-pool`) | the user's login shell, not interactive, on a pooled session |
 | Login profile | not read | read | read |
-| Aliases, interactive settings | none | apply | none |
+| Aliases, interactive settings | none | apply | bash: none; other shells: a profile alias applies |
 | Terminal | none | yes ({ref}`what a command meets <terminal-what-a-command-meets>`) | none |
 | `OTTO_SESSION` | not set | not set | set |
 | A timeout or a cancel | `TERM` (a cancel: `HUP`), then `KILL`, to the command | Ctrl-C, which reaches the foreground only; the session is then closed | `STOP`, then `KILL`, to everything the session started that carries its token ({ref}`the ssh stop <terminal-switch-stop>`) |
@@ -316,10 +317,18 @@ To upgrade:
 - A host class that overrides `exec`, or a container whose parent's `exec`
   is not otto's own: otto's own commands (`rm`, `exists`, `ls`, transfers,
   probes, the container's `docker exec`) reach that `exec` with `terminal`
-  unset, so they now run under a terminal and aliases apply. With `alias rm='rm -i'`, `host.rm()` keeps the file. Have
-  the override pass `terminal=False` to `super().exec()` where the call can
-  take it: no `sudo=`, no `expects=` and no user reached by switching
-  ({ref}`otto-own-exec`).
+  unset, so they now run under a terminal. Have the override pass
+  `terminal=False` to `super().exec()` where the call can take it: no
+  `sudo=`, no `expects=` and no user reached by switching. Whether the
+  user's aliases reach those commands is the override's choice; how it opts
+  in is in {ref}`otto-own-exec`.
+- (run-exec-owned)=
+  A host class that overrides `_run_exec`: take the keyword `owned`
+  (`owned: bool = False`) and pass it on, with `exec_input`, to the base
+  class's `_run_exec` or to `_exec_on_manager`. `owned` marks a command otto
+  wrote, and it does not travel in `exec_input`, so an override that
+  forwards only `exec_input` runs otto's own commands without the wrapper
+  that keeps the user's aliases from them.
 - A login profile that prints, changes directory or changes `PATH` now
   affects every ssh `exec`, in either mode.
 - A background process that must outlive the call: start it

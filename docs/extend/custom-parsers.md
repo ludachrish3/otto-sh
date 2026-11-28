@@ -41,6 +41,12 @@ input such as the current collection timestamp; most parsers ignore it.  See
 {mod}`otto.monitor.parsers` for the built-in parsers and the
 {class}`~otto.monitor.parsers.MetricParser` abstract base class.
 
+A parser's `command` is one of otto's own commands: no alias of the host's
+shell reaches it, within the limits that {ref}`otto-own-exec` lists, and it
+runs in a subshell, so a `cd` or a variable it sets is gone by the next
+command. A command that relied on an alias needs the remedy given in the
+same section.
+
 ### Per-host parsers
 
 Register a custom parser dict for one host — or a family of hosts matched by

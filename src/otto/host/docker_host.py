@@ -1032,7 +1032,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
 
     @override
     @cli_exposed
-    async def exec(
+    async def exec(  # ty: ignore[incompatible-method-override] — no `_own`: a container's own commands reach its parent through `_exec_delegated`
         self,
         cmd: Annotated[
             "str | ShellCommand",
@@ -1132,7 +1132,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         """
 
     @override
-    async def _run_exec(
+    async def _run_exec(  # ty: ignore[incompatible-method-override] — no ``owned``, by design: BaseHost._exec_one passes it only to a _run_exec that takes it, and the parent's hop is otto's own
         self,
         *,
         cmd: str,

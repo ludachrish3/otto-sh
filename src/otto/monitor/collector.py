@@ -387,7 +387,9 @@ class MetricCollector:
         ``meta_of`` routing happen downstream in :meth:`_process_snmp_results`,
         which needs the target for its per-target ``RateTracker``. Shell
         targets pass *timeout* to :meth:`~otto.host.host.BaseHost.run` as a
-        deadline-based budget shared across all parser commands; when a
+        deadline-based budget shared across all parser commands, through
+        :func:`~otto.host.host.run_own`: a parser's command must print text
+        the parser can read, so no alias of the user's reaches it. When a
         command exceeds it, ``run``'s own ``wait_for`` fires and triggers
         Ctrl+C session recovery (see :meth:`ShellSession._recover_session`) so
         the session stays healthy.
@@ -408,7 +410,10 @@ class MetricCollector:
                 target.snmp.client.get(target.snmp.oids),
                 timeout,
             )
-        return await target.host.run(
+        from ..host.host import run_own  # function-local: off the monitor import path
+
+        return await run_own(
+            target.host,
             commands if commands is not None else list(target.parsers.keys()),
             timeout=timeout,
             log=LogMode.NEVER,

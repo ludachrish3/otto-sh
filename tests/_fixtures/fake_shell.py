@@ -59,11 +59,31 @@ _EXEC_FRAME_RE = re.compile(
 )
 
 
+_OWN_MARK = "OTTOOWNMARK"
+"""A quote-free word, rendered by ``BashFrame.own_body`` to find the wrapper around a command."""
+
+_OWN_HEAD, _OWN_TAIL = BashFrame().own_body(cmd=_OWN_MARK).split(_OWN_MARK)
+"""The own-command wrapper's text before and after the body, as the product renders it."""
+
+
+def _unwrapped(cmd: str) -> "tuple[str, bool]":
+    """Return *cmd* without the own-command wrapper, and whether it was wrapped.
+
+    The inverse of ``BashFrame.own_body``: the body comes out of its single
+    quotes, each ``'\\''`` back to a ``'``, so a double answers otto's command
+    as it would the same command typed unowned.
+    """
+    if cmd.startswith(_OWN_HEAD) and cmd.endswith(_OWN_TAIL):
+        return cmd[len(_OWN_HEAD) : -len(_OWN_TAIL)].replace("'\\''", "'"), True
+    return cmd, False
+
+
 class BashFramed(NamedTuple):
     """What :func:`parse_bash_frame` reads off a typed bash-family frame."""
 
     begin: str
     cmd: str
+    """The command, without the own-command wrapper (:attr:`owned` says it had one)."""
     end_prefix: str
     isolated: bool
     """The exec frame (a subshell), rather than run's brace group."""
@@ -71,6 +91,8 @@ class BashFramed(NamedTuple):
     """The exec frame gives the command a stdin at end of file."""
     credential: bool = False
     """The exec frame keeps the caller's terminal on the credential descriptor (``3<&0``)."""
+    owned: bool = False
+    """The command was typed inside the own-command wrapper (``BashFrame.own_body``)."""
 
 
 def parse_bash_frame(text: str) -> "BashFramed | None":
@@ -82,15 +104,18 @@ def parse_bash_frame(text: str) -> "BashFramed | None":
     ``BashFrame.frame_exec`` type, for the doubles that answer frames.
     """
     if (run := _RUN_FRAME_RE.search(text)) is not None:
-        return BashFramed(run.group(1), run.group(2), run.group(3), False, False)
+        cmd, owned = _unwrapped(run.group(2))
+        return BashFramed(run.group(1), cmd, run.group(3), False, False, owned=owned)
     if (exec_ := _EXEC_FRAME_RE.search(text)) is not None:
+        cmd, owned = _unwrapped(exec_.group(2))
         return BashFramed(
             exec_.group(1),
-            exec_.group(2),
+            cmd,
             exec_.group(5),
             True,
             exec_.group(4) is not None,
             exec_.group(3) is not None,
+            owned=owned,
         )
     return None
 

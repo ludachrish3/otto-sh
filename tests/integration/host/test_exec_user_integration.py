@@ -31,11 +31,15 @@ select ``integration and not embedded and not stability``) rather than a
 ``--count`` soak leg.
 """
 
+from collections.abc import Iterator
+
 import pytest
 
 from otto import register_login_proxy
 from otto.host.errors import PasswordRefusedError
 from otto.host.factory import create_host_from_dict
+from otto.host.host import exec_own
+from otto.host.session_setup import SESSION_SETUPS, register_session_setup
 from otto.utils import Status
 from tests._fixtures.labdata import element_for, host_data
 
@@ -64,14 +68,22 @@ _CREDS: list[dict[str, str]] = [
 ]
 
 
-def _host(term: str, ne: str = _NE, userland_options: "dict[str, str] | None" = None):
+def _host(
+    term: str,
+    ne: str = _NE,
+    userland_options: "dict[str, str] | None" = None,
+    session_setup: "str | None" = None,
+):
     """A *ne* (default ``test1``) UnixHost on *term*, carrying the two extra accounts inline.
 
-    *userland_options* is the host entry's table of that name, when given.
+    *userland_options* and *session_setup* are the host entry's fields of those
+    names, when given.
     """
     entry: dict = {"ip": host_data(ne)["ip"], "creds": [dict(c) for c in _CREDS], "term": term}
     if userland_options is not None:
         entry["userland_options"] = userland_options
+    if session_setup is not None:
+        entry["session_setup"] = session_setup
     return create_host_from_dict(entry, element=element_for(ne))
 
 
@@ -112,6 +124,45 @@ async def test_exec_sudo_user_answers_with_that_users_own_password() -> None:
         assert "Sorry, try again" not in result.value, (
             f"sudo was handed the wrong user's password: {result.value!r}"
         )
+    finally:
+        await host.close()
+
+
+async def _alias_sudo_and_id(session, ctx) -> None:
+    await session.run("alias sudo='echo aliased'; alias id='echo aliased'")
+
+
+@pytest.fixture
+def aliasing_hook() -> Iterator[str]:
+    register_session_setup("lab-own-sudo-aliases", _alias_sudo_and_id, overwrite=True)
+    yield "lab-own-sudo-aliases"
+    SESSION_SETUPS.unregister(name="lab-own-sudo-aliases")
+
+
+@pytest.mark.asyncio
+async def test_an_own_sudo_exec_answers_on_fd3_under_aliases(aliasing_hook: str) -> None:
+    """otto's own ``exec(sudo=True)`` as ``test`` runs the real ``sudo`` and ``id``, past aliases.
+
+    Every session defines ``sudo`` and ``id`` as ``echo aliased``. Every
+    elevation line otto builds starts its command with ``sudo``, so an alias
+    that reached otto's own line would print ``aliased -S ...`` in place of
+    elevating. The control is the user's own ``exec`` as ``test``, which
+    takes an exec session as ``test`` with a terminal, as the elevated one
+    does: there the alias applies, and ``sudo -n true`` prints
+    ``aliased -n true``. Inside the own-command wrapper neither alias
+    applies, and the credential otto keeps on fd 3 still answers the
+    password prompt there: the command runs as root and prints ``0``.
+    """
+    host = _host("ssh", session_setup=aliasing_hook)
+    try:
+        control = await host.exec("sudo -n true", user="test")
+        assert control.value == "aliased -n true", (
+            f"the user's exec as `test` did not meet the hook's `sudo` alias, so nothing "
+            f"below would be measured: {control!r}"
+        )
+        result = await exec_own(host, "id -u", sudo=True, user="test")
+        assert result.status == Status.Success, f"{result.value!r}"
+        assert result.value.splitlines()[-1] == "0", f"{result.value!r}"
     finally:
         await host.close()
 

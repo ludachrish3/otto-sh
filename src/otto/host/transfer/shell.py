@@ -25,7 +25,7 @@ PUT chunks the local file into plaintext pieces of at most
 ``_SHELL_CHUNK_BYTES`` -- fewer where the host's exec path meets a line
 discipline that would truncate the command; see that constant's note --
 base64-encodes each locally, and appends it to a same-directory temp
-file via ``printf '%s' '<chunk>' | base64 <flag> >> <temp>``; once every
+file via ``printf %s <chunk> | base64 <flag> >> <temp>``; once every
 chunk has landed, an integrity check runs against the TEMP (see below), and
 only then does the last step move the temp onto the real destination with
 ``mv``, so a transfer that dies -- or fails its integrity check -- partway
@@ -230,14 +230,16 @@ hard block on the backend those devices depend on. Pinned by
 ``tests/unit/host/test_run_line_length.py``'s ``TestTheRefusalIsScoped``.
 
 What that would cost was called bounded here before anything had measured it,
-and the bed then measured it: the failure IS loud. Truncation lands inside the
-single-quoted base64 blob of ``printf '%s' '<b64>' | base64 -d >> <temp>``, so
-the far side gets an unterminated quote rather than a valid shorter command --
-it errors or wedges, and on the guests it wedged, visibly, at PS2. It cannot
-append plausible-looking bytes. That is the opposite of the gap record's
-general case, where truncation silently runs a shorter command that works. And
-the backstop holds regardless, which the same run confirmed: PUT verifies the
-TEMP (see :meth:`ShellFileTransfer._verify_integrity`) before the ``mv``, so no
+and the bed then measured it: the failure IS loud. A chunk line is sent as
+otto's own command, so the quote that makes a cut loud is the one around the
+whole command (the ``eval '...'`` of ``own_body``): truncation lands inside
+it, and the far side gets an unterminated quote rather than a valid shorter
+command -- it errors or wedges, and on the guests it wedged, visibly, at PS2.
+It cannot append plausible-looking bytes. That is the opposite of the gap
+record's general case, where truncation silently runs a shorter command that
+works. A path that runs the chunk unwrapped (an override that did not opt in
+to an own line) loses that quote, and the backstop is what remains: PUT
+verifies the TEMP (see :meth:`ShellFileTransfer._verify_integrity`) before the ``mv``, so no
 truncation anywhere can land wrong bytes at the destination under a
 ``Status.Success``.
 
@@ -583,7 +585,7 @@ class Base64Codec(ShellCodec):
     """``base64`` over ``printf`` and ``dd`` -- the stream codec this backend was built on.
 
     PUT appends each chunk's encoded text to the temp with
-    ``printf '%s' '<b64>' | base64 <flag> >> <temp>`` and lets the DEVICE
+    ``printf %s <b64> | base64 <flag> >> <temp>`` and lets the DEVICE
     decode; GET pulls ``dd ... | base64`` and decodes LOCALLY. Both halves are
     what ``tests/integration/busybox_bed/test_shell_codec.py`` round-trips on
     four live guests, and the emitted strings are pinned byte-for-byte by
@@ -615,7 +617,7 @@ class Base64Codec(ShellCodec):
         budget silently stops holding the day the command grows a character,
         and the estimate is the copy nothing would red.
         """
-        return f"printf '%s' '{encoded}' | base64 {self._decode_flag} {redirect} {quoted_temp}"
+        return f"printf %s {encoded} | base64 {self._decode_flag} {redirect} {quoted_temp}"
 
     def _fitted_chunk_bytes(
         self, quoted_temp: str, line_room: "Callable[[str], int | None] | None"
@@ -674,13 +676,16 @@ class Base64Codec(ShellCodec):
         byte-identical file across five chunks IS that order observed on a
         device.
 
-        The literal single quotes around the encoded text need no escaping:
-        :func:`base64.b64encode` emits ``[A-Za-z0-9+/=]`` only, never wraps,
-        and so never produces a quote, another shell metacharacter, or a
-        leading ``-``. ``printf '%s'`` rather than ``echo`` because that is
-        the shape measured on-device at full chunk size; ``echo`` was only
-        ever measured against a 4-character probe, and its escaping and
-        ``-n`` handling are userland-dependent.
+        Neither the encoded text nor the ``%s`` is quoted. :func:`base64.b64encode`
+        emits ``[A-Za-z0-9+/=]`` only, never wraps, and never starts with
+        ``-``, so it is one shell word with no quote, metacharacter or glob
+        character; ``%s`` is one likewise. Quoting either would lengthen
+        the owned line, because ``own_body`` escapes each quote it wraps.
+        The unquoted shape is measured on the bed; the quoted
+        one was measured on-device at full chunk size. ``printf %s`` rather
+        than ``echo`` because ``echo`` was only ever measured against a
+        4-character probe, and its escaping and ``-n`` handling are
+        userland-dependent.
         """
         read_size = self._fitted_chunk_bytes(loop.quoted_temp, loop.line_room)
         if read_size <= 0:

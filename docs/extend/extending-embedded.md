@@ -71,6 +71,7 @@ from the default:
 |--------|---------|---------------|
 | `quiet_history()` | `""`: nothing to suppress | Your shell keeps a persistent command history. Return a statement prefix that stops it recording. otto hands it to `handshake` as `prefix`, to place in the first line written into a fresh shell, and resends that line until it lands, so it must print nothing and be safe to repeat. |
 | `script_parsing()` | `""`: nothing to change | Your shell reads a typed line differently from a script line (bash and zsh expand `!word` from history, an interactive zsh reads `#` as a word, on bash, zsh and mksh the line editor completes on TAB). Return one string of statements that turn those differences off, ending in `; ` so `quiet_history()`'s can follow. They must print nothing, be safe to repeat, and hold no quote character, because a terminal may cut the first line. otto places them in `prefix` ahead of `quiet_history()`'s. |
+| `own_body(*, cmd)` | returns `cmd`: the command is placed as written | Your shell expands aliases. Return text that runs `cmd`, a command otto wrote ({ref}`otto-own-exec`), with no alias expanded, and that leaves the session's aliases as they were. `BashFrame`, and the ash frame derived from it, wraps the command in a subshell that clears the aliases before the command is read (the wrapper's text and its cost are on the [line-length record](../architecture/subsystems/busybox-support.md#run-command-line-length)). Whatever it returns, `frame` and `frame_exec` receive as their `cmd`, so it must be a complete command. |
 | `work_shell(prefix=)` | `None`: no work shell | Your dialect is a POSIX shell on a console whose shell may outlive the session ({ref}`console-shell-outlives-session`); derive from `BashFrame` where you can, which offers one. Return the lines of the protocol below. |
 | `parse_partial_output(buffer, m=m)` | The text after the last BEGIN marker and BEGIN's own line ending, with one final line ending removed; `""` before BEGIN has arrived | Your shell prints more between BEGIN and the command's output than BEGIN's own line (a prompt, an exit-code report), so `parse_output`'s parse needs a finished frame. It is a timed-out command's value: `buffer` is what was read up to the deadline, folded as for `parse_output`, with no END and nothing printed after the command. `ZephyrFrame` overrides it to skip the BEGIN rejection and its prompt (`shell_lines_after_begin`, `2`; the getting-started 2.7 frame sets `3`). Without an override such a frame's timed-out value carries those shell lines. |
 | `recover_pattern(m)` | The bare `m.recover` token | Your shell can echo the token without running the probe (an echoing REPL). Return a pattern only a real execution can produce, as `BashFrame` does with the exit code. |
@@ -187,6 +188,11 @@ Registration refuses a frame that overrides `frame_exec` but keeps the default
 `end_pattern` below the class whose `frame_exec` it inherits: the inherited
 exec frame would print a record the new parser cannot read. Override
 `frame_exec` too, or derive from a frame that does not isolate.
+
+A `BashFrame` subclass whose `frame` or `frame_exec` writes `(` right before
+`{cmd}` makes `((` with the wrapper that `own_body` puts around otto's own
+commands, and bash, ksh and zsh read `((` as arithmetic. Put `{ ` or `; `
+there, as otto's frames do.
 
 The getting-started example's `PyReplFrame`
 (`docs/examples/getting-started/libs/gs_example/pyrepl_frame.py`) overrides

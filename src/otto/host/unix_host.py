@@ -96,10 +96,12 @@ from .host import (
     Host,
     SuppressCommandOutput,
     _ConsoleReset,
+    _owned_choice,
     _validate_user,
     exec_own,
     is_dry_run,
     own_exec_needs_shell,
+    run_own,
     runs_stock_exec,
 )
 from .interact import run_ssh_login, run_telnet_login
@@ -661,12 +663,14 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         """Room a transfer's *cmd* line has on the session its ``exec`` as *user* would take.
 
         Which session the ``exec`` takes is the host's (:meth:`_shares_one_line`);
-        whether it has a terminal is :meth:`_exec_plain`'s.
+        whether it has a terminal is :meth:`_exec_plain`'s. The line is otto's
+        own, so it is sized as the owned line it is sent as.
         """
         return self._session_mgr.line_room(
             cmd=cmd,
             shared=self._shares_one_line(),
             plain=self._exec_plain(user=user, needs_shell=own_exec_needs_shell(self)),
+            owned=True,
         )
 
     def _refuse_console_transfer(self, user: "str | None", name: str) -> None:
@@ -1075,6 +1079,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         expects: "list[Expect | CredentialExpect] | None",
         exec_input: "ExecInput | None",
         plain: bool,
+        owned: bool = False,
     ) -> CommandResult:
         """Run *cmd* through the session manager; on a console, switch user first.
 
@@ -1087,7 +1092,8 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         for the call and back, as ``run(user=...)`` does, inside that turn, so
         no other call runs while the session is switched; the command then
         runs as the session's user. Either way it runs through
-        ``BaseHost._exec_on_manager``.
+        ``BaseHost._exec_on_manager``, which *owned* (a command otto wrote)
+        reaches only when set.
         """
         console = self._shares_one_line()
         switch = console and user is not None and user != self._live_session_mgr().current_user
@@ -1100,6 +1106,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                 expects=expects,
                 exec_input=exec_input,
                 plain=plain,
+                **_owned_choice(owned),
             )
 
     @override
@@ -1423,7 +1430,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         need_sudo = not self._acts_as_root()
         params = params.strip()
         extra = f" {params}" if params else ""
-        result = await self.run(f"insmod {self._q(dest)}{extra}", sudo=need_sudo)
+        result = await run_own(self, f"insmod {self._q(dest)}{extra}", sudo=need_sudo)
         await self.rm(dest, force=True)  # best-effort cleanup
         if result.status.is_ok:
             return Result(status=Status.Success)
@@ -1457,7 +1464,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         if not is_dry_run() and resolved not in (await self._loaded_modules()).value:
             return Result(status=Status.Success)
         need_sudo = not self._acts_as_root()
-        result = await self.run(f"rmmod {self._q(resolved)}", sudo=need_sudo)
+        result = await run_own(self, f"rmmod {self._q(resolved)}", sudo=need_sudo)
         if result.status.is_ok:
             return Result(status=Status.Success)
         return Result(
@@ -1492,7 +1499,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         # `reboot(wait=True)` applies afterwards is unaffected. See
         # `PosixPrivilege._prepare_elevation`.
         try:
-            await self.run("reboot", sudo=True, timeout=10.0)
+            await run_own(self, "reboot", sudo=True, timeout=10.0)
         except UnsupportedOnUserlandError:
             # NOT the disconnect race, and the difference is the whole point of
             # the refusal. This one is raised BEFORE anything is sent: otto knew
@@ -1602,7 +1609,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         await userland.resolve()
         command = shutdown_command(userland, host=self.name)
         try:
-            result = await self.run(command, sudo=True, timeout=10.0)
+            result = await run_own(self, command, sudo=True, timeout=10.0)
         except UnsupportedOnUserlandError:
             # NOT the disconnect race, exactly as `_soft_reboot` argues: this
             # is raised BEFORE anything is sent (no elevation on this

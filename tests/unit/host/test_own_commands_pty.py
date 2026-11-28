@@ -1,0 +1,234 @@
+"""An own command runs as written on a real terminal, aliases or not (#1405).
+
+Every shell of the matrix runs otto's own handshake, frames and read loop on a
+pty (``_pty_session``), after an rc that defines the aliases a person has:
+``rm -i`` (the defect: it reads end of file and keeps the file), ``ls
+--color=always`` (escape sequences in the listing), a trailing-space ``sudo``
+alias and, in zsh, a global alias that rewrites a bare word.
+"""
+
+import shlex
+from pathlib import Path
+
+import pytest
+
+from otto.host.command_frame import BashFrame, ExecInput, ExecRestore
+from otto.result import CommandResult
+from tests.unit.host._pty_session import PTY_SHELLS, PtySession, pty_session
+from tests.unit.host.test_exec_stdin import _FD3_SHELLS
+from tests.unit.host.test_frame_shell_portability import FRAME_EDGE_CASES
+
+_RC = "alias rm='rm -i'; alias ls='printf \"\\033[1m\"; ls'; alias sudo='sudo '"
+"""The person's aliases. ``ls`` prints an escape itself, rather than asking ``ls`` to colour:
+whether an ``ls`` colours its listing depends on the host's ``ls`` and its environment (a
+CI runner sets ``NO_COLOR``, and some ``ls`` honour it), and the control must not."""
+_SHAPES = ["run", "exec"]
+
+
+def _rc(name: str) -> str:
+    return _RC + "; alias -g __otto_g='echo G'" if name == "zsh" else _RC
+
+
+async def _go(
+    s: PtySession,
+    cmd: str,
+    shape: str,
+    owned: bool,
+    *,
+    timeout: float = 5,
+    credential: bool = False,
+    identity: "str | None" = None,
+) -> CommandResult:
+    """Run *cmd* through ``run_cmd`` as a ``run`` or an ``exec``, owned or not."""
+    exec_input = None
+    if shape == "exec":
+        exec_input = ExecInput(
+            stdin_eof=True, restore=ExecRestore.BASELINE, credential=credential, identity=identity
+        )
+    return await s.run_cmd(cmd=cmd, exec_input=exec_input, owned=owned, timeout=timeout)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", PTY_SHELLS)
+async def test_an_owned_rm_removes_the_file_and_the_users_rm_keeps_it(name, tmp_path: Path):
+    files = {k: tmp_path / k for k in ("run", "exec", "kept_exec", "kept_run")}
+    for f in files.values():
+        f.write_text("x")
+    async with pty_session(name, rc=_rc(name)) as s:
+        assert (await _go(s, f"rm {files['run']}", "run", True)).retcode == 0
+        assert (await _go(s, f"rm {files['exec']}", "exec", True)).retcode == 0
+        # The user's `rm -i` reads end of file and answers no: the defect, as a control.
+        assert (await _go(s, f"rm {files['kept_exec']}", "exec", False)).retcode == 0
+        assert (await _go(s, f"rm {files['kept_run']} </dev/null", "run", False)).retcode == 0
+        assert (await s.run_cmd(cmd="alias rm", timeout=5)).retcode == 0  # the parent kept it
+    assert [f.exists() for f in files.values()] == [False, False, True, True]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", _SHAPES)
+@pytest.mark.parametrize("name", PTY_SHELLS)
+async def test_an_owned_listing_shows_no_escape(name, shape, tmp_path: Path):
+    (tmp_path / "d").mkdir()
+    async with pty_session(name, rc=_rc(name)) as s:
+        unowned = await _go(s, f"ls {tmp_path}", shape, False)
+        r = await _go(s, f"ls {tmp_path}", shape, True)
+    assert "\x1b" in unowned.value  # the control: the user's `ls` alias ran
+    assert (r.value, r.retcode) == ("d", 0)
+    assert "\x1b" not in r.value
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif("zsh" not in PTY_SHELLS, reason="zsh is not installed")
+async def test_zsh_does_not_rewrite_a_one_word_owned_payload():
+    async with pty_session("zsh", rc=_rc("zsh")) as s:
+        assert (await _go(s, "__otto_g", "run", False)).value == "G"
+        for shape in _SHAPES:
+            r = await _go(s, "__otto_g", shape, True)
+            assert (r.value.endswith("G"), r.retcode) == (False, 127), (shape, r)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", _SHAPES)
+@pytest.mark.parametrize("name", PTY_SHELLS)
+async def test_a_quote_and_an_empty_command(name, shape):
+    async with pty_session(name, rc=_rc(name)) as s:
+        quoted = await _go(s, "echo 'a b'", shape, True)
+        empty = await _go(s, "", shape, True)
+    assert (quoted.value, quoted.retcode) == ("a b", 0)
+    assert (empty.value, empty.retcode) == ("", 0)
+
+
+_NESTED = [
+    ("cat <<'EOF'\nit's\nEOF", "it's"),
+    ("SUDO_PROMPT='p' env sh -c 'echo '\\''in'\\'''", "in"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", _SHAPES)
+@pytest.mark.parametrize("name", PTY_SHELLS)
+async def test_the_frame_edge_cases_and_nested_quoting_come_back_owned(name, shape):
+    cases = [(c.text, c.expected, c.code) for c in FRAME_EDGE_CASES]
+    cases += [(text, expected, 0) for text, expected in _NESTED]
+    async with pty_session(name, rc=_rc(name)) as s:
+        for text, expected, code in cases:
+            r = await _go(s, text, shape, True)
+            assert (r.timed_out, r.value, r.retcode) == (False, expected, code), text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", _SHAPES)
+@pytest.mark.parametrize("name", PTY_SHELLS)
+async def test_exit_3_comes_back_and_the_session_survives(name, shape):
+    async with pty_session(name, rc=_rc(name)) as s:
+        r = await _go(s, "exit 3", shape, True)
+        after = await _go(s, "echo next", "run", False)
+    assert (r.timed_out, r.retcode) == (False, 3)
+    assert (after.value, after.retcode) == ("next", 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", _FD3_SHELLS)
+async def test_fd3_reaches_an_owned_exec(name):
+    probe = "if ( : <&3 ) 2>/dev/null; then echo fd3-open; else echo fd3-closed; fi"
+    async with pty_session(name, rc=_rc(name)) as s:
+        kept = await _go(s, probe, "exec", True, credential=True)
+        closed = await _go(s, probe, "exec", True)
+    assert (kept.value, closed.value) == ("fd3-open", "fd3-closed")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("options", ["set -e", "set -eu"])
+@pytest.mark.parametrize("name", PTY_SHELLS)
+async def test_a_parent_set_e_and_set_eu_stop_an_owned_exec_not_the_shell(name, options):
+    async with pty_session(name, rc=_rc(name)) as s:
+        try:
+            assert (await s.run_cmd(cmd=options, timeout=5)).retcode == 0
+            failed = await _go(s, "false; echo after", "exec", True)
+            unset = await _go(s, 'echo "$__otto_unset"; echo after', "exec", True)
+            if options == "set -e":
+                unset = failed
+            alive = await s.run_cmd(cmd="echo alive", timeout=5)
+        finally:
+            await s.run_cmd(cmd="set +eu", timeout=5)
+    assert "after" not in failed.value
+    assert failed.retcode != 0
+    if options == "set -eu":
+        assert "after" not in unset.value
+        assert unset.retcode != 0
+    assert alive.value == "alive"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", PTY_SHELLS)
+async def test_an_owned_run_under_set_e_behaves_as_the_unowned_run(name):
+    outcomes = []
+    for owned in (False, True):
+        async with pty_session(name, rc=_rc(name), setup="set -e") as s:
+            r = await _go(s, "false", "run", owned, timeout=3)
+            outcomes.append((r.retcode, r.timed_out, s.alive))
+    assert outcomes[0] == outcomes[1], outcomes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", _SHAPES)
+@pytest.mark.parametrize("name", PTY_SHELLS)
+async def test_aliases_named_unalias_and_eval_are_bypassed(name, shape):
+    async with pty_session(name, rc=_rc(name)) as s:
+        # Not in `rc`: zsh's handshake runs a bare `eval`.
+        defined = await _go(s, "alias unalias='echo U'; alias eval='echo E'", "run", False)
+        assert defined.retcode == 0, defined
+        r = await _go(s, "echo ok", shape, True)
+    assert (r.value, r.retcode) == ("ok", 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", [n for n in ("bash", "dash", "busybox-sh") if n in PTY_SHELLS])
+async def test_an_owned_run_resets_a_caught_signal_handler(name):
+    cmd = "/bin/sh -c 'kill -USR1 \"$PPID\"'; echo SURVIVED"
+    async with pty_session(name, rc=_rc(name) + "; trap 'echo caught' USR1") as s:
+        unowned = await _go(s, cmd, "run", False)
+        owned = await _go(s, cmd, "run", True)
+    assert (unowned.value.endswith("SURVIVED"), unowned.retcode) == (True, 0)
+    assert owned.retcode == 138
+    # bash reports the signal with the command's text, which holds the word: only
+    # the echo's own output line would prove the subshell went on.
+    assert "SURVIVED" not in [line.strip() for line in owned.value.splitlines()]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", PTY_SHELLS)
+async def test_the_identity_mark_survives_an_owned_exec(name):
+    mark = "0123abcd4567ef89"
+    async with pty_session(name, rc=_rc(name)) as s:
+        statement = BashFrame().identity_mark_statement(mark=mark)
+        assert (await _go(s, statement, "run", False)).retcode == 0
+        first = await _go(s, "echo ran", "exec", True, identity=mark)
+        second = await _go(s, "echo ran", "exec", True, identity=mark)
+        assert not s.identity_lost
+    assert (first.value, second.value) == ("ran", "ran")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", PTY_SHELLS)
+async def test_a_timed_out_owned_run_leaves_the_session_usable(name):
+    async with pty_session(name, rc=_rc(name)) as s:
+        stopped = await _go(s, 'echo arm""ed; sleep 30', "run", True, timeout=1.0)
+        owned = await _go(s, "echo ok", "run", True)
+        unowned = await _go(s, "echo ok", "run", False)
+        alias = await s.run_cmd(cmd="alias rm", timeout=5)
+    assert stopped.timed_out
+    assert "armed" in stopped.value
+    assert (owned.value, unowned.value, alias.retcode) == ("ok", "ok", 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", _SHAPES)
+@pytest.mark.parametrize("name", PTY_SHELLS)
+async def test_a_signal_death_reports_the_same_status_owned_and_unowned(name, shape):
+    cmd = f"sh -c {shlex.quote('kill -TERM $$')}"
+    async with pty_session(name, rc=_rc(name)) as s:
+        unowned = await _go(s, cmd, shape, False)
+        owned = await _go(s, cmd, shape, True)
+    assert (owned.timed_out, unowned.timed_out) == (False, False)
+    assert owned.retcode == unowned.retcode
