@@ -133,6 +133,23 @@ class ChattyReader:
         return b"tick\r\n"
 
 
+class SweepingReader(ChattyReader):
+    """A never-quiet reader that runs the emergency sweep during its first read.
+
+    It records what the sweep returned and the transport's aborts just after.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.transport: Any = None
+        self.swept: list[tuple[int, int]] = []
+
+    async def read(self, n: int) -> bytes:
+        if not self.swept:
+            self.swept.append((abort_console_transports(), self.transport.aborts))
+        return await super().read(n)
+
+
 def record_unregister(monkeypatch: pytest.MonkeyPatch, events: list[str]) -> None:
     real = telnet._unregister_console_transport
 
@@ -246,24 +263,35 @@ async def test_quiet_window_or_eof_is_what_permits_graceful_path(
 @pytest.mark.asyncio
 async def test_blocked_writes_abort_at_deadline_real_writer(
     stalled_transport: Callable[..., StalledTransport],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     loop = asyncio.get_running_loop()
     transport = stalled_transport(release_after_turns=1)
     reader, writer = stalled_stream(transport)
+    deadline = loop.time() + 0.5
+    # Each close, abort and flush poll of the transport, when it came, and whether it
+    # was still registered.
+    log: list[tuple[str, float, bool]] = []
+    for name, step in (("close", "close"), ("abort", "abort"), ("get_write_buffer_size", "poll")):
+        real = getattr(transport, name)
 
-    release = asyncio.create_task(
-        release_telnet_stream(
-            reader, writer, transport, single_client=True, deadline=loop.time() + 0.5
-        )
-    )
-    await asyncio.sleep(0.35)  # past the quiet window, waiting on the flush
-    assert transport.closing
-    assert transport.aborts == 0
-    assert transport in _live_console_transports
+        def noted(step: str = step, real: Callable[[], Any] = real) -> Any:
+            log.append((step, loop.time(), transport in _live_console_transports))
+            return real()
 
-    await release
+        monkeypatch.setattr(transport, name, noted)
 
-    assert transport.aborts >= 1
+    await release_telnet_stream(reader, writer, transport, single_client=True, deadline=deadline)
+
+    # The quiet line let the release close gracefully, still registered; it then polled
+    # for the flush, which never came, so it aborted at the deadline, still registered.
+    # The abort's own close runs in the same step as the abort, with no poll between.
+    steps = [step for step, _, _ in log]
+    closed, aborted = steps.index("close"), steps.index("abort")
+    assert log[closed][2] is True
+    assert "poll" in steps[closed:aborted]
+    assert log[aborted][1] >= deadline
+    assert log[aborted][2] is True
     assert transport.sock.fileno() == -1
     assert transport not in _live_console_transports
 
@@ -490,17 +518,15 @@ def test_read_gate_close_is_sync_idempotent_and_spares_a_read_in_flight() -> Non
 async def test_emergency_sweep_during_blocked_drain_aborts() -> None:
     loop = asyncio.get_running_loop()
     events: list[str] = []
-    reader, writer, transport = fake_stream(events, ChattyReader())
+    reader = SweepingReader()
+    _, writer, transport = fake_stream(events, reader)
+    reader.transport = transport
     start = loop.time()
-    release = asyncio.create_task(
-        release_telnet_stream(reader, writer, transport, single_client=True, deadline=start + 0.3)
-    )
-    await asyncio.sleep(0.1)  # draining a line that never goes quiet
 
-    assert abort_console_transports() == 1
-    assert transport.aborts == 1
+    await release_telnet_stream(reader, writer, transport, single_client=True, deadline=start + 0.3)
 
-    await release
+    # The sweep ran inside the drain's first read of a line that never goes quiet.
+    assert reader.swept == [(1, 1)]
 
     assert loop.time() - start < 0.3 + 0.3
     assert transport not in _live_console_transports
