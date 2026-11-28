@@ -3335,6 +3335,28 @@ GAPS: list[Gap] = [
             "timing and loss on it, and a measurement taken over one"
         ),
     ),
+    Gap(
+        surface="console-work-shell-without-alias",
+        status=UNTESTED,
+        reason=(
+            "a console whose shell outlives otto's session (`console_options.login` or "
+            "`logout` false) runs otto's commands in a work shell, a child of that shell "
+            "that otto proves with an alias mark. A shell with no `alias` command, such "
+            "as BusyBox `hush` or an `ash` built without alias support, cannot hold the "
+            "mark, so the open is refused with `the shell started none` and otto never "
+            "falls back to the console's own shell. This is read from the code, not "
+            "measured: no such shell is on the bed. Untested, therefore not blocked here "
+            "-- the refusal is the open's own. Use a shell with `alias` (stock BusyBox "
+            "`ash` has it), or set `console_options.login` and `logout` true so otto "
+            "logs in and out, which needs a login prompt on the line (a `getty`/`login` "
+            "in front of the shell)"
+        ),
+        measured_on="",
+        queued_for=(
+            "nothing planned, by the maintainer's ruling of 2026-11-28 (hush shells are "
+            "not considered for now). A user who needs it opens an issue; see #1406"
+        ),
+    ),
 ]
 """Every declared userland gap, in the order the docs table renders them.
 

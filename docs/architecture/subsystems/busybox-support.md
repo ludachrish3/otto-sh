@@ -213,6 +213,7 @@ error prints it verbatim; the sections below are its readable form.
 | [`typed-tab-literal-next`](#typed-tab-literal-next) | `measured-broken` | On a BusyBox serial console, a literal TAB in a `run` or `exec` command reaches the shell with an extra `0x16` byte before it. Nothing is refused; avoid literal TABs there, or use ssh or telnet. |
 | [`product-lifecycle`](#product-lifecycle) | `untested` | otto's `stage`/`install`/`uninstall` verbs emit no command of their own. Whether they work on your device is decided by your own product code. |
 | [`busybox-over-a-real-network`](#busybox-over-a-real-network) | `untested` | Every target is local or on host-local virtual wire, so nothing has met a physical path's latency or loss. |
+| [`console-work-shell-without-alias`](#console-work-shell-without-alias) | `untested` | A console whose shell outlives otto's session and has no `alias` command (BusyBox `hush`) is not supported: the open is refused. Use a shell with `alias`, or let otto log in and out. |
 
 ### shell-transfer-base64
 
@@ -784,6 +785,26 @@ extended is retired, and the bed that replaced it has since closed the
 emulated-stack half of the gap — the guests' own drivers and kernels are on the
 path. What is left is a link with real timing and loss on it, and a measurement
 taken over one.
+
+### console-work-shell-without-alias
+
+**Status:** `untested` — otto attempts it, and the outcome is the measurement.
+
+A console whose shell outlives otto's session (`console_options.login` or
+`logout` false) runs otto's commands in a work shell, a child of that shell
+that otto proves with an alias mark. A shell with no `alias` command, such as
+BusyBox `hush` or an `ash` built without alias support, cannot hold the mark,
+so the open is refused with `the shell started none` and otto never falls back
+to the console's own shell. This setup is not supported. Use a shell with
+`alias` (stock BusyBox `ash` has it), or set `console_options.login` and
+`logout` true so otto logs in and out, which needs a login prompt on the line
+(a `getty` or `login` in front of the shell).
+
+**Measured:** nothing — no such shell is on the bed. The behaviour is read from
+the code.
+
+**Queued for:** nothing planned, by the maintainer's ruling of 2026-11-28. A
+user who needs it should open an issue; see #1406.
 
 ## Keeping this page true
 
