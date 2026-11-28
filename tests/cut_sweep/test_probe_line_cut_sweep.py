@@ -48,6 +48,7 @@ from tests._fixtures.interactive_shell import (
     read_person_state,
     render_probe,
 )
+from tests._fixtures.shard import shard as round_robin
 
 SHARD_ENV = "CUT_SWEEP_SHARD"
 """The environment variable that asks for the sweep and selects its shard: ``i/n``, ``1 <= i <= n``.
@@ -76,20 +77,11 @@ pytestmark = [pytest.mark.stability, pytest.mark.skipif(not asked(), reason=NOT_
 def shard(cases: list, spec: "str | None") -> list:
     """The cases of shard *spec* (``i/n``): every ``n``-th, from the ``i``-th; all when ``None``.
 
-    Round robin over the case list, so the shards are balanced across line
-    kinds and every case is in exactly one shard.
+    Round robin over the case list (:func:`tests._fixtures.shard.shard`), so
+    the shards are balanced across line kinds and every case is in exactly one
+    shard.
     """
-    if not spec:
-        return cases
-    index, _, count = spec.partition("/")
-    refused = ValueError(f"{SHARD_ENV}={spec!r}: want i/n with 1 <= i <= n")
-    try:
-        i, n = int(index), int(count)
-    except ValueError:
-        raise refused from None
-    if not 1 <= i <= n:
-        raise refused
-    return cases[i - 1 :: n]
+    return round_robin(cases, spec, SHARD_ENV)
 
 
 def all_cuts() -> list:

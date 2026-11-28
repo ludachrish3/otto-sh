@@ -395,6 +395,7 @@ WORKFLOW_READERS = [
     "tests/unit/test_support_matrix.py",
     "tests/unit/test_tach_layers.py",
     "tests/unit/test_tier_marker_invariants.py",
+    "tests/unit/test_unit_repeat_shards.py",
     "tests/unit/test_workflow_interpreter_selection.py",
 ]
 """The test modules that read the workflow files (:func:`workflow_readers`). Two of them

@@ -698,6 +698,11 @@ def tests_unit_repeat(session: nox.Session) -> None:
     coverage so the repeat is single-process (strictest accumulation) and
     quick. Supersedes the former
     ``tests_suite_repeat`` (``tests/unit/suite`` ⊂ ``tests/unit``).
+
+    Nightly runs it as four parallel jobs, each over every fourth file of the
+    tree (``-- --unit-repeat-shard=i/4``, an option ``tests/unit/conftest.py``
+    adds): whole, the job ran past its two-hour bound (#1442). Without it, it
+    runs every file.
     """
     session.run(
         "pytest",

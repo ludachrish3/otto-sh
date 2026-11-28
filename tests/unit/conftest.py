@@ -46,6 +46,54 @@ import pytest
 from otto.context import OttoContext
 from otto.labs.loader import Lab
 from tests._fixtures.bed_locks import BED_LOCK_ROOT_ENV
+from tests._fixtures.shard import shard_by_file
+
+UNIT_REPEAT_SHARD_OPTION = "--unit-repeat-shard"
+"""The option selecting one shard of the test-isolation guard: ``i/n``.
+
+Nightly's ``unit-repeat`` runs the ``tests_unit_repeat`` session as ``n``
+parallel jobs (``nox -s tests_unit_repeat -- --unit-repeat-shard=i/n``), each
+over every ``n``-th file of ``tests/unit``, so each fits its job's bound.
+Without it (``make nox-unit-repeat`` by hand), the run keeps every file.
+
+An option and not an environment variable, so it reaches xdist workers but
+no child pytest a test starts: a child that collects under ``tests/unit``
+(``tests/unit/test_conftest_doctest_collection.py``) would otherwise shard its
+own collection and miss the files it asked for."""
+
+_UNIT_TREE = Path(__file__).parent
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    """Register :data:`UNIT_REPEAT_SHARD_OPTION` (initial conftest of ``pytest tests/unit``)."""
+    parser.addoption(
+        UNIT_REPEAT_SHARD_OPTION,
+        default=None,
+        metavar="I/N",
+        help="Keep only every N-th file of tests/unit, from the I-th (nightly's unit-repeat).",
+    )
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: "list[pytest.Item]") -> None:
+    """Keep only the ``tests/unit`` files of shard :data:`UNIT_REPEAT_SHARD_OPTION`, when given.
+
+    Whole files, so a file's tests still run twice in one process, in their
+    order, and a leak from one test into a later one in the same file, or
+    into a later file of the same shard, still shows. What a shard cannot see
+    is a leak into a file another shard runs. An item outside ``tests/unit``
+    is never dropped.
+    """
+    spec = config.getoption(UNIT_REPEAT_SHARD_OPTION)
+    if not spec:
+        return
+    unit = [item for item in items if item.path.is_relative_to(_UNIT_TREE)]
+    try:
+        _, dropped = shard_by_file(unit, spec, UNIT_REPEAT_SHARD_OPTION)
+    except ValueError as refused:
+        raise pytest.UsageError(str(refused)) from None
+    gone = set(dropped)
+    config.hook.pytest_deselected(items=dropped)
+    items[:] = [item for item in items if item not in gone]
 
 
 @pytest.fixture(autouse=True)
