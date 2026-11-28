@@ -17,7 +17,7 @@ lane census) still see it. Every lane that names ``tests/unit`` no longer
 collects it. A path-less run still collects it, and a ``-m`` typed by hand
 can select it, so the module builds its cases only when its lane asks
 (``CUT_SWEEP_SHARD``, which ``make stability-cut-sweep`` sets): any other run
-collects one placeholder per test and shell, and those skip (#1387, #1400).
+collects a handful of placeholders, and those skip (#1387, #1400).
 
 The sweep's cases spawn a fresh shell on a fresh pty, as ``tests/unit/host``'s
 do, so this tree takes that directory's descriptor bracket, at the spawning

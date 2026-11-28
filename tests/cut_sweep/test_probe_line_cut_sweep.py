@@ -27,6 +27,7 @@ module's tests. The case, the fixture and the lines are
 
 import os
 import re
+from collections.abc import Callable
 
 import pytest
 
@@ -120,14 +121,25 @@ def all_cuts() -> list:
     ]
 
 
-def _cuts() -> list:
-    """The cases of the shard :data:`SHARD_ENV` selects; none when nothing asked for the sweep."""
-    return shard(all_cuts(), os.environ[SHARD_ENV]) if asked() else []
+def _sharded(cases: Callable[[], list]) -> list:
+    """The shard :data:`SHARD_ENV` selects of what *cases* builds; nothing built when nothing asked.
+
+    Every sweep in this module takes its cases through here, so each shard
+    runs its share of each sweep and no sweep runs whole in every shard. A
+    run that is not the sweep's lane never calls *cases*, so it pays nothing
+    to build them.
+    """
+    return shard(cases(), os.environ[SHARD_ENV]) if asked() else []
+
+
+_SHELL_NAMES = [name for name, _ in SHELLS]
 
 
 @pytest.mark.parametrize("nounset", [False, True], ids=["plain", "nounset"])
-@pytest.mark.parametrize(("kind", "history", "established", "ownership", "offset"), _cuts())
-@pytest.mark.parametrize("name", [name for name, _ in SHELLS])
+@pytest.mark.parametrize(
+    ("kind", "history", "established", "ownership", "offset"), _sharded(all_cuts)
+)
+@pytest.mark.parametrize("name", _SHELL_NAMES)
 def test_every_tail_leaves_the_whole_resend_answering(
     name, kind, history, established, ownership, offset, nounset
 ):
@@ -155,8 +167,25 @@ _START = _WORK.lead + _WORK.start
 """The start line as typed, its lead included."""
 
 
-@pytest.mark.parametrize("kind", ["work-console-handshake", "work-entry"])
-@pytest.mark.parametrize("name", [name for name, _ in SHELLS])
+def lead_cuts() -> list:
+    """``(name, kind)`` for every shell and each line a cut inside the lead leaves whole."""
+    return [
+        pytest.param(name, kind, id=f"{name}-{kind}")
+        for name in _SHELL_NAMES
+        for kind in ("work-console-handshake", "work-entry")
+    ]
+
+
+def start_line_cuts() -> list:
+    """``(name, offset)`` for every shell and every tail of the start line as typed (``_START``)."""
+    return [
+        pytest.param(name, offset, id=f"{name}-{offset}")
+        for name in _SHELL_NAMES
+        for offset in range(1, len(_START))
+    ]
+
+
+@pytest.mark.parametrize(("name", "kind"), _sharded(lead_cuts))
 def test_a_cut_inside_line_ones_lead_answers_as_the_whole_line(name, kind):
     """Line 1, or the entry proof, less its lead is the line itself: that tail answers.
 
@@ -175,8 +204,7 @@ def test_a_cut_inside_line_ones_lead_answers_as_the_whole_line(name, kind):
         assert found.group(3) == "", f"{name}: {out[-300:]!r}"
 
 
-@pytest.mark.parametrize("offset", range(1, len(_START)) if asked() else [])
-@pytest.mark.parametrize("name", [name for name, _ in SHELLS])
+@pytest.mark.parametrize(("name", "offset"), _sharded(start_line_cuts))
 def test_no_tail_of_the_start_line_lets_the_persons_shell_claim_the_mark(name, offset):
     """A tail of the start line, then the whole proof: only a child the tail started owns the mark.
 
