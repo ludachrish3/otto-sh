@@ -18,7 +18,10 @@ fresh controlling pty, each paying the session's one probe interval between
 tail and resend. At about 0.56 s a case (measured over bash's handshake cases
 at 4 workers) that is hours of serial time, so the sweep is a nightly lane
 (``make stability-cut-sweep``) and the ``stability`` marker keeps it out of
-every default gate. The case, the fixture and the lines are
+every default gate. A marker cannot keep it out of a run by hand, whose own
+``-m`` replaces any default, so the sweep also runs only when its lane asks
+(:data:`SHARD_ENV`): any other run builds none of its cases and skips the
+module's tests. The case, the fixture and the lines are
 ``tests/_fixtures/interactive_shell.py``'s; this module only enumerates.
 """
 
@@ -46,14 +49,28 @@ from tests._fixtures.interactive_shell import (
     render_probe,
 )
 
-pytestmark = pytest.mark.stability
-
-
 SHARD_ENV = "CUT_SWEEP_SHARD"
-"""The environment variable selecting one shard of the sweep: ``i/n``, ``1 <= i <= n``.
+"""The environment variable that asks for the sweep and selects its shard: ``i/n``, ``1 <= i <= n``.
 
-Unset, the sweep runs every case (the local ``make stability-cut-sweep``).
-Nightly runs the ``n`` shards as parallel jobs, so each fits its bound."""
+``make stability-cut-sweep`` always sets it, to ``1/1`` (every case) unless the
+caller names a shard. Nightly runs the ``n`` shards as parallel jobs, so each
+fits its bound. Unset or empty, nothing asked for the sweep: the module
+enumerates no case and every test in it skips (:data:`NOT_ASKED`)."""
+
+NOT_ASKED = f"the cut sweep runs only in its lane: make stability-cut-sweep (it sets {SHARD_ENV})"
+"""Why the module's tests skip in a run that is not the sweep's lane.
+
+Such a run selected the sweep by accident: a ``-m "not serial_timing"`` typed
+by hand, or a path-less lane that only deselects it afterwards. The cases
+took hours in the first and over a gigabyte per xdist worker in the second."""
+
+
+def asked() -> bool:
+    """Whether this run is the sweep's lane (:data:`SHARD_ENV` is set)."""
+    return bool(os.environ.get(SHARD_ENV))
+
+
+pytestmark = [pytest.mark.stability, pytest.mark.skipif(not asked(), reason=NOT_ASKED)]
 
 
 def shard(cases: list, spec: "str | None") -> list:
@@ -112,8 +129,8 @@ def all_cuts() -> list:
 
 
 def _cuts() -> list:
-    """The cases of the shard :data:`SHARD_ENV` selects (every case when it is unset)."""
-    return shard(all_cuts(), os.environ.get(SHARD_ENV))
+    """The cases of the shard :data:`SHARD_ENV` selects; none when nothing asked for the sweep."""
+    return shard(all_cuts(), os.environ[SHARD_ENV]) if asked() else []
 
 
 @pytest.mark.parametrize("nounset", [False, True], ids=["plain", "nounset"])
@@ -166,7 +183,7 @@ def test_a_cut_inside_line_ones_lead_answers_as_the_whole_line(name, kind):
         assert found.group(3) == "", f"{name}: {out[-300:]!r}"
 
 
-@pytest.mark.parametrize("offset", range(1, len(_START)))
+@pytest.mark.parametrize("offset", range(1, len(_START)) if asked() else [])
 @pytest.mark.parametrize("name", [name for name, _ in SHELLS])
 def test_no_tail_of_the_start_line_lets_the_persons_shell_claim_the_mark(name, offset):
     """A tail of the start line, then the whole proof: only a child the tail started owns the mark.

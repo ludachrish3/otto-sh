@@ -14,8 +14,10 @@ garbage collection with the sweep's cases held, 0.88 s without. Nightly's
 The tree is in ``testpaths`` (pyproject.toml), as ``tests/busybox`` and
 ``tests/conformance`` are, so path-less lanes (``make collect-check``, the
 lane census) still see it. Every lane that names ``tests/unit`` no longer
-collects it; the path-less catch-all coverage lanes still build it and
-deselect it (#1400).
+collects it. A path-less run still collects it, and a ``-m`` typed by hand
+can select it, so the module builds its cases only when its lane asks
+(``CUT_SWEEP_SHARD``, which ``make stability-cut-sweep`` sets): any other run
+collects one placeholder per test and shell, and those skip (#1387, #1400).
 
 The sweep's cases spawn a fresh shell on a fresh pty, as ``tests/unit/host``'s
 do, so this tree takes that directory's descriptor bracket, at the spawning

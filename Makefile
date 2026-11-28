@@ -1666,12 +1666,17 @@ stability-unit: ## Run no-VM SessionManager concurrency/soak tests by marker. JU
 # no release stage's; its fast fixed hazard cases run on every push
 # (tests/unit/host/test_history_suppression_portability.py). Hostless: no bed
 # lease. `-p no:randomly` keeps collection order deterministic. The default of
-# 4 workers keeps the dev VM usable.
+# 4 workers keeps the dev VM usable. The recipe sets CUT_SWEEP_SHARD itself
+# (1/1, every case, unless the caller names a shard; `$(or …)` because an
+# empty value from the environment must not turn the lane into a green run of
+# skips): the variable is what asks for the sweep, and without it the tree
+# builds no case and its tests skip, so no other run can select it by its
+# marker expression (#1387).
 CUT_SWEEP_WORKERS ?= 4
 
-stability-cut-sweep: ## Run the nightly every-offset probe-line cut sweep (#853, `stability`-marked; hostless, no lease) over every installed shell. CUT_SWEEP_WORKERS=N sets xdist workers (default 4; nightly passes 16); CUT_SWEEP_SHARD=i/n runs one shard of a round-robin split (nightly runs four, each inside the default LANE_TIMEOUT); unset, every case runs, about two hours on the dev VM at the default, so a full local pass needs LANE_TIMEOUT=9000s. JUnit XML lands in reports/junit/stability-cut-sweep/.
+stability-cut-sweep: ## Run the nightly every-offset probe-line cut sweep (#853, `stability`-marked; hostless, no lease) over every installed shell. CUT_SWEEP_WORKERS=N sets xdist workers (default 4; nightly passes 16); CUT_SWEEP_SHARD=i/n runs one shard of a round-robin split (nightly runs four, each inside the default LANE_TIMEOUT); unset, every case runs (1/1), about two hours on the dev VM at the default, so a full local pass needs LANE_TIMEOUT=9000s. Only this target runs the sweep: any other run of tests/cut_sweep skips it. JUnit XML lands in reports/junit/stability-cut-sweep/.
 	@$(SAY) "pytest sweep: every tail of the probe lines into each interactive shell (-n $(CUT_SWEEP_WORKERS))"
-	@$(TIMEOUT_CMD) uv run pytest \
+	@CUT_SWEEP_SHARD=$(or $(CUT_SWEEP_SHARD),1/1) $(TIMEOUT_CMD) uv run pytest \
 	    tests/cut_sweep \
 	    -m "stability" \
 	    -p no:randomly \
