@@ -86,6 +86,22 @@ def test_a_tab_in_a_here_document_arrives_as_a_tab(name: str):
     assert _bytes_seen(printed) == ["\\t", "x", "\\t", "y", "\\n"], f"{name}: {printed!r}"
 
 
+@pytest.mark.parametrize("name", INTERACTIVE)
+def test_a_tab_arrives_as_a_tab_on_a_terminal_without_iexten(name: str):
+    """A terminal with ``-iexten`` has no ``lnext``, as on a BusyBox serial console (#1321).
+
+    The frame types Ctrl-V before a TAB. Where the shell has no line editor
+    (dash, sh, busybox sh, ksh) only the terminal's ``lnext`` consumes it,
+    so the handshake turns ``iexten`` on; a line-editing shell consumes it
+    itself.
+    """
+    with interactive_shell(name) as shell:
+        shell.run("stty -iexten")  # the console's terminal, before otto's first line
+        _handshaken(shell)
+        printed = shell.run(BashFrame().typed(cmd="printf '%s' 'a\tb' | od -An -c"))
+    assert _bytes_seen(printed) == ["a", "\\t", "b"], f"{name}: {printed!r}"
+
+
 @pytest.mark.parametrize("name", LINE_EDITING)
 def test_a_bare_tab_is_taken_as_a_completion_key_without_the_handshake(name: str):
     """The control: before otto's first line, a line-editing shell does not deliver a bare TAB."""

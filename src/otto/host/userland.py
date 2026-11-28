@@ -3243,48 +3243,6 @@ GAPS: list[Gap] = [
         ],
     ),
     Gap(
-        surface="typed-tab-literal-next",
-        status=MEASURED_BROKEN,
-        reason=(
-            "on a BusyBox serial console, a literal TAB in a command sent with `run()` or "
-            "`exec()` reaches the shell with an extra 0x16 byte (Ctrl-V) before it. otto "
-            "types a TAB as Ctrl-V then TAB, so that a line editor takes it as a character "
-            "rather than as completion; the console's terminal has `iexten` off, so nothing "
-            "consumes the Ctrl-V. Punctuation and UTF-8 text arrive intact, and ssh and "
-            "telnet to the same device are unaffected. Avoid literal TABs in commands sent "
-            "to such a console (write `printf '\\t'` instead), or reach the device over "
-            "ssh or telnet"
-        ),
-        measured_on=(
-            "the conformance bed, 2026-11-25, on `bb1350` -- BusyBox 1.35.0 over its serial "
-            "console, whose `stty -a` shows `-iexten`: "
-            "`test_a_typed_command_reaches_the_shell_byte_for_byte` and its control failed "
-            "on the `console` cell for both `run` and `exec`, with each TAB arriving as "
-            "`0x16 0x09`, and passed on `ssh` and `telnet` to the same guest and on the GNU "
-            "console of `test2`. Declared a strict xfail on that cell by the contract "
-            "module, so a fix reddens the lane until the declaration is removed"
-        ),
-        queued_for=(
-            "issue #1321: type a TAB so that it arrives as one byte whether or not the "
-            "terminal has `lnext`"
-        ),
-        paths=[
-            GapPath(
-                site="otto.host.command_frame.BashFrame.typed",
-                state=PATH_OPEN,
-                detail=(
-                    "the frame's typing step, which puts Ctrl-V before every TAB of a "
-                    "command typed into a shell session. Nothing refuses a TAB: otto does "
-                    "not know whether a console's terminal has `lnext` before it types"
-                ),
-                pinned_by=(
-                    "tests/conformance/test_input_contract.py"
-                    "::test_a_typed_command_reaches_the_shell_byte_for_byte"
-                ),
-            ),
-        ],
-    ),
-    Gap(
         surface="product-lifecycle",
         status=UNTESTED,
         reason=(

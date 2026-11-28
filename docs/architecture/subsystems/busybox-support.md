@@ -186,7 +186,7 @@ Counts, derived from the records themselves rather than maintained by hand
 | `PROBE_REFUSED` | 2 |
 | `PROTECTED` | 1 |
 | `ATTRIBUTED` | 2 |
-| `OPEN` | 4 |
+| `OPEN` | 3 |
 
 The `WIRED`, `ADAPTED` and `ATTRIBUTED` paths — the ones whose message is this
 table's — reach {func}`~otto.host.userland.refuse_if_gapped`
@@ -210,7 +210,6 @@ error prints it verbatim; the sections below are its readable form.
 | [`daemon-launch`](#daemon-launch) | `measured-broken` | Launching a tagged daemon needs bash, which a stock BusyBox userland does not have, so `link impair --expire` is refused rather than left with a timer that never runs. Impair without `--expire` and it works. |
 | [`shutdown-command`](#shutdown-command) | `measured-broken` | Nothing, on any measured device: `Host.shutdown()` asks which spelling your device has and emits `poweroff` where there is no `shutdown`. Only a device with neither is refused. `Host.reboot()` is unaffected. |
 | [`run-command-line-length`](#run-command-line-length) | `measured-broken` | `Host.run()` refuses a command whose typed line would exceed 4095 characters, or 1022 where the terminal still echoes, rather than let the terminal truncate it. `Host.exec()` is refused the same way, except an `exec(..., terminal=False)` the host accepts, which is safe and is not refused. |
-| [`typed-tab-literal-next`](#typed-tab-literal-next) | `measured-broken` | On a BusyBox serial console, a literal TAB in a `run` or `exec` command reaches the shell with an extra `0x16` byte before it. Nothing is refused; avoid literal TABs there, or use ssh or telnet. |
 | [`product-lifecycle`](#product-lifecycle) | `untested` | otto's `stage`/`install`/`uninstall` verbs emit no command of their own. Whether they work on your device is decided by your own product code. |
 | [`busybox-over-a-real-network`](#busybox-over-a-real-network) | `untested` | Every target is local or on host-local virtual wire, so nothing has met a physical path's latency or loss. |
 | [`console-work-shell-without-alias`](#console-work-shell-without-alias) | `untested` | A console whose shell outlives otto's session and has no `alias` command (BusyBox `hush`) is not supported: the open is refused. Use a shell with `alias`, or let otto log in and out. |
@@ -699,38 +698,6 @@ deliberately. A fix is a pty-free `run()` path, not a larger buffer — the buff
 belongs to the device's kernel — and until one exists the record stays `measured-broken`,
 because the surface still is: otto declines the command rather than running a
 shorter one.
-
-### typed-tab-literal-next
-
-**Status:** `measured-broken` — and **not refused**: otto cannot tell before it
-types whether a console's terminal honours Ctrl-V, so the one path below is
-**OPEN**.
-
-**Paths otto touches this from:**
-
-- `otto.host.command_frame.BashFrame.typed` — **OPEN**: the frame's typing step,
-  which puts Ctrl-V before every TAB of a command typed into a shell session.
-
-A command you send with `run` or `exec` to a BusyBox device over its serial
-console, with a literal TAB in it, reaches the shell with an extra `0x16` byte
-(Ctrl-V) before each TAB. otto types a TAB as Ctrl-V then TAB, so a line editor
-takes it as a character rather than as completion. That console's terminal has
-`iexten` off, so nothing consumes the Ctrl-V.
-
-Everything else in the command arrives intact: punctuation and UTF-8 text. ssh
-and telnet to the same device are unaffected, and so is a GNU console.
-
-**What to do instead.** Avoid literal TABs in commands for such a console (write
-`printf '\t'` where you need one), or reach the device over ssh or telnet.
-
-**Measured:** the conformance bed, 2026-11-25, on `bb1350` — BusyBox 1.35.0 over
-its serial console, whose `stty -a` shows `-iexten`. The typed-input contract
-failed on the `console` cell for both `run` and `exec`, each TAB arriving as
-`0x16 0x09`, and passed on `ssh` and `telnet` to the same guest and on `test2`'s
-GNU console. The contract module declares that cell a strict xfail, so a fix
-reddens the lane until the declaration is removed.
-
-**Queued for:** [issue #1321](https://github.com/ludachrish3/otto-sh/issues/1321).
 
 ### product-lifecycle
 

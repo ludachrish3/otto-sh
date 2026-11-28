@@ -60,7 +60,7 @@ from .terminal_mapping import (
     ECHO_UNSET,
     ERREXIT_VAR,
     START_VAR,
-    TABS_OFF_COMMAND,
+    TABS_OFF_IEXTEN_ON_COMMAND,
     establish_exec_state,
     save_settings_command,
     saved_into,
@@ -1058,12 +1058,15 @@ class BashFrame(CommandFrame):
         # prints it before its X and ECHO_UNSET removes it, all on this line
         # (otto.host.terminal_mapping).
         #
-        # TABS_OFF_COMMAND turns the terminal's tab expansion off, which has no
-        # exact inverse (BusyBox telnetd's pty has it on), in a statement of
-        # its own so a `stty` that refuses `tab0` cannot take `-echo` with it.
+        # TABS_OFF_IEXTEN_ON_COMMAND turns the terminal's tab expansion off,
+        # which has no exact inverse (BusyBox telnetd's pty has it on), and
+        # `iexten` on, so the terminal's `lnext` consumes the Ctrl-V typed()
+        # puts before a TAB where the shell has no line editor (#1321). One
+        # `stty` sets both (each is a process); the statement is apart from
+        # `-echo`'s, whose loss changes how long a line may be.
         # On a terminal that outlives the session the session's *prefix*
         # starts with save_terminal's `stty -g`, so the settings are read
-        # before either changes them (see otto.host.terminal_mapping).
+        # before any of them changes (see otto.host.terminal_mapping).
         # The calibration line after it shows the session how this terminal
         # maps line endings and whether tabs now survive (see
         # otto.host.terminal_mapping). It sits
@@ -1091,7 +1094,8 @@ class BashFrame(CommandFrame):
         return whole_line_echo(
             m.ready,
             READY_SUFFIX,
-            f"{prefix}{ECHO_RESET}; {ECHO_OFF_COMMAND}; {TABS_OFF_COMMAND}; echo; "
+            f"{prefix}{ECHO_RESET}; {ECHO_OFF_COMMAND}; {TABS_OFF_IEXTEN_ON_COMMAND}; "
+            f"echo; "
             f"{CALIBRATION_COMMAND} || :; {ECHO_UNSET}; "
             f"{establish_exec_state(replace=True)}; ",
         )
@@ -1115,7 +1119,8 @@ class BashFrame(CommandFrame):
         # A line editor (bash, zsh, mksh) takes TAB as its completion key: it
         # dropped a TAB between two words and replaced `/us<TAB>` with `/usr/`
         # (#1224). LITERAL_NEXT (Ctrl-V) before it makes the editor, or the
-        # terminal's own line discipline where the shell has no editor, take
+        # terminal's own line discipline where the shell has no editor (its
+        # `lnext`, which the handshake turns on with `iexten`, #1321), take
         # the TAB as a character. A line typed while the previous command
         # still runs meets the terminal in cooked mode instead: the line
         # discipline consumes the Ctrl-V and queues a bare TAB for the editor.

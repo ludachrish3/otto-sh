@@ -964,8 +964,8 @@ the history file at exit.
 ## Session setup
 
 otto types one line of its own into every shell it opens, the readiness
-handshake (`__otto_probe=READY__; __otto_echo=; stty -echo || __otto_echo=E; stty tab0 || :;
-echo; printf %sX\\r\\nY\\nZ\\rW\\tT\\012 $__otto_echo || :; unset __otto_echo;
+handshake (`__otto_probe=READY__; __otto_echo=; stty -echo || __otto_echo=E;
+case : in *) stty tab0 iexten || :;; esac; echo; printf %sX\\r\\nY\\nZ\\rW\\tT\\012 $__otto_echo || :; unset __otto_echo;
 __otto_base=$(stty -g) || __otto_base=; __otto_e=; __otto_tty=;
 echo __OTTO_<id>_$__otto_probe` on bash, every `stty` silenced with `2>/dev/null`),
 and by default nothing else. The exception is a console whose shell
@@ -974,7 +974,10 @@ own shell without the settings below, then otto starts a work shell, proves
 it, and types the whole handshake again in it
 ({ref}`console-shell-outlives-session`). On a bash-family shell the handshake line sets how
 the shell reads a command otto types: `!` is literal, `#` starts a comment,
-and on bash, zsh and mksh a TAB is a character, never completion. On Unix
+and on bash, zsh and mksh a TAB is a character, never completion. otto types
+each TAB after a Ctrl-V, and `iexten` (set by the same `stty` as `tab0`) lets the terminal itself consume
+that Ctrl-V where the shell has no line editor (a BusyBox console's terminal
+can have it off), so the TAB arrives as one byte. On Unix
 hosts it also suppresses history ({ref}`per-host-shell-history`).
 `__otto_base` keeps the terminal's settings as otto left them, which a pooled
 `exec` puts back after its command ({ref}`the exec frame <named-sessions-vs-exec>`);

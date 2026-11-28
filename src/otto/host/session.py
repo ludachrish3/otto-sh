@@ -1234,7 +1234,7 @@ class ShellSession(ABC):
 
         *frame* defaults to the session's current one. Where the settings
         were saved, :meth:`~otto.host.command_frame.CommandFrame.restore_terminal`
-        of them (echo and tabs as they were found); elsewhere
+        of them (echo, tabs and ``iexten`` as they were found); elsewhere
         :meth:`~otto.host.command_frame.CommandFrame.restore_interactive`.
         Used at the login bridge's hand-back.
         """
@@ -1624,7 +1624,9 @@ class ShellSession(ABC):
         marks the session ready without writing a byte.
 
         On bash that payload is ``__otto_probe=READY__; __otto_echo=;
-        stty -echo || __otto_echo=E; stty tab0 || :; echo; <calibration> || :;
+        stty -echo || __otto_echo=E;
+        case : in *) stty tab0 iexten || :;; esac;
+        echo; <calibration> || :;
         unset __otto_echo; echo __OTTO_<id>_$__otto_probe`` (on the first handshake of a terminal
         that outlives the session, ``stty -g || :;`` right after the anchor,
         whose record the session keeps: :mod:`otto.host.terminal_mapping`), read back until

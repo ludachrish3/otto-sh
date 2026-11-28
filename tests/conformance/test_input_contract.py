@@ -29,7 +29,6 @@ import pytest
 
 from otto.host.errors import UntypableCommandError
 from otto.result import CommandResult
-from tests.conformance._bed import BED_BUSYBOX
 from tests.conformance._entry import has_terminal, issue, opened
 from tests.conformance._framing import assert_single_line_answer
 from tests.conformance._resolved import ResolvedCell
@@ -61,40 +60,6 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
     firmware command can show which bytes arrived.
     """
     return resolved.vocabulary.typed_checksum_template is not None
-
-
-# ==========================================================================
-# A REGISTERED, MEASURED-BROKEN CELL -- a typed TAB on a BusyBox console
-# ==========================================================================
-# MEASURED 2026-11-25 by `make conformance-bed`: both tests here fail on
-# `bed-busybox[bb1350:console]`, for `run` and `exec`, and pass on every other
-# cell, including ssh and telnet to the same guest and the GNU console
-# (`bed-unix[test2:console]`). otto types a TAB as Ctrl-V then TAB
-# (`BashFrame.typed`); that console's tty has `-iexten`, so `lnext` is off and
-# the shell receives `0x16 0x09`. The `userland.GAPS` record
-# `typed-tab-literal-next` is the user-facing account; the fix is #1321.
-#
-# Keyed on resolver facts, not a guest's name: kind `bed-busybox` and term
-# `console`. No hermetic cell is kind `bed-busybox`, so the hermetic venue is
-# never declared.
-_BUSYBOX_CONSOLE_TYPED_TAB = (
-    "a typed TAB reaches the shell with a Ctrl-V byte (0x16) before it, because otto "
-    "types TAB as Ctrl-V + TAB and a BusyBox console tty without iexten has no lnext; "
-    "measured 2026-11-25 on bed-busybox[bb1350:console]; #1321"
-)
-
-
-def expected_failure(resolved: ResolvedCell) -> "str | None":
-    """The reason this cell's typed-input contract is KNOWN to fail, or None.
-
-    Read by ``tests/conformance/conftest.py``'s ``pytest_generate_tests``, which
-    turns a reason into ``xfail(strict=True)`` on that cell's items. Both tests
-    of this module fail on the declared cell, so a per-cell declaration matches
-    the measurement exactly. See the banner above.
-    """
-    if resolved.kind == BED_BUSYBOX and resolved.cell.term == "console":
-        return _BUSYBOX_CONSOLE_TYPED_TAB
-    return None
 
 
 def checksum_command(resolved: ResolvedCell, spelled: str) -> str:

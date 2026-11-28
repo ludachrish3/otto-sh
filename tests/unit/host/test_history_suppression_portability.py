@@ -27,7 +27,8 @@ baseline.
 
 THE OTHER STATEMENT ON THAT LINE IS HERE TOO — see the stty section at the
 bottom. ``handshake()`` renders
-``2>/dev/null stty -echo || :; 2>/dev/null stty tab0 || :; echo; …; echo <READY>``
+``2>/dev/null stty -echo || :; case : in *) 2>/dev/null stty tab0 iexten
+|| :;; esac; echo; …; echo <READY>``
 (the bare ``echo`` puts READY at the start of a line whatever the terminal's
 echo state), and suppression rides in front of it, so they share one line
 and one failure mode: anything that aborts the line strands READY and takes a
@@ -64,7 +65,7 @@ from otto.host.terminal_mapping import (
     ECHO_VAR,
     IDENTITY,
     ONLCR,
-    TABS_OFF_COMMAND,
+    TABS_OFF_IEXTEN_ON_COMMAND,
     measure,
     saved_settings,
 )
@@ -314,7 +315,8 @@ def test_payload_carries_a_zsh_specific_clause():
 # The handshake's other statement: a device with no `stty`
 #
 # `handshake()` renders
-# `2>/dev/null stty -echo || :; 2>/dev/null stty tab0 || :; echo; …; echo <READY>`. `stty` is
+# `2>/dev/null stty -echo || :; case : in *) 2>/dev/null stty tab0 iexten || :;; esac;
+# echo; …; echo <READY>`. `stty` is
 # an ORDINARY EXTERNAL COMMAND on the devices otto lands on, not a builtin, so
 # a stripped userland can simply not have it — and then the shell, not stty,
 # produces the diagnostic ("not found"). That message has to be swallowed by
@@ -732,7 +734,7 @@ _STATEMENT_NAMES = {
     "command export": "export-group",
     "command set": "set-group",
     "eval": "eval",
-    "stty tab0": "stty-tabs",
+    "stty tab0 iexten": "stty-tabs",
     "stty -g": "stty-snapshot",
     "stty": "stty",
     "printf": "printf",
@@ -788,7 +790,7 @@ def _inside_the_echo_word(line: str, m: SessionMarkers) -> int:
 
 
 def _inside_the_or_colons(line: str) -> dict[str, dict[str, int]]:
-    """Every tail from inside the ``||`` branch after ``stty -echo``, ``stty tab0`` and ``printf``.
+    """Every tail from inside the ``||`` branch after each ``stty`` and ``printf``.
 
     The branch keeps either statement's failure from ending the line under
     ``set -e`` (#953): ``|| :``, or after ``stty -echo`` the assignment that
@@ -798,15 +800,16 @@ def _inside_the_or_colons(line: str) -> dict[str, dict[str, int]]:
     """
     found: dict[str, dict[str, int]] = {}
     # What the handshake runs right after each tolerant statement's branch:
-    # the tab statement, the bare `echo`, and the unset of the echo variable.
-    tabs_statement = TABS_OFF_COMMAND.removesuffix(" || :")
+    # the tabs statement, the bare `echo` (after the tabs statement's `case`
+    # ends with `;;`), and the unset of the echo variable.
+    tabs_inner = TABS_OFF_IEXTEN_ON_COMMAND.removesuffix(";; esac")
     for statement, text, branch, follower in (
-        ("stty", ECHO_OFF_COMMAND, f"|| {ECHO_VAR}=E", tabs_statement),
-        ("stty-tabs", TABS_OFF_COMMAND, "|| :", "echo; "),
-        ("printf", f"{CALIBRATION_COMMAND} || :", "|| :", ECHO_UNSET),
+        ("stty", ECHO_OFF_COMMAND, f"|| {ECHO_VAR}=E", f"; {TABS_OFF_IEXTEN_ON_COMMAND}"),
+        ("stty-tabs", tabs_inner, "|| :", ";; esac; echo; "),
+        ("printf", f"{CALIBRATION_COMMAND} || :", "|| :", f"; {ECHO_UNSET}"),
     ):
         k = line.index(text) + len(text) - len(branch) + 1
-        assert line[k - 1 :].startswith(f"{branch}; {follower}"), (
+        assert line[k - 1 :].startswith(f"{branch}{follower}"), (
             f"lost the {statement} statement's {branch}, or what follows it moved"
         )
         cuts = {"oror": k - 1, "pipe": k, "colon": k + len("| ")}
@@ -864,7 +867,15 @@ def _hazards() -> list[tuple[str, str, int]]:
     resync_redirect = _redirections(resync, {"export-group", "set-group", "eval", "stty-snapshot"})
     redirect = _redirections(
         handshake,
-        {"export-group", "set-group", "eval", "stty", "stty-tabs", "printf", "stty-snapshot"},
+        {
+            "export-group",
+            "set-group",
+            "eval",
+            "stty",
+            "stty-tabs",
+            "printf",
+            "stty-snapshot",
+        },
     )
     return [
         ("calibration", "handshake", _after_the_calibration_x(handshake)),

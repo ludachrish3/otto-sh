@@ -179,10 +179,9 @@ kept: the fold applies only to a command's `value`.
 (typed-command-text)=
 A command string is text, not keystrokes. Where otto types it into a shell
 on a terminal (`run()` and `exec()` by default, {ref}`terminal-switch`), a
-TAB and a newline arrive as written (two exceptions: a BusyBox shell whose
+TAB and a newline arrive as written (one exception: a BusyBox shell whose
 terminal echo could not be turned off still takes a TAB as its completion
-key, and on a BusyBox serial console a TAB arrives with a Ctrl-V before it,
-[`typed-tab-literal-next`](../subsystems/busybox-support.md#typed-tab-literal-next)). Any other control character, such as
+key). Any other control character, such as
 Ctrl-C, ESC or a carriage return that is not part of a CRLF line ending, raises
 {class}`~otto.host.errors.UntypableCommandError` before the command is sent:
 a terminal would act on it as a keystroke. To send a keystroke, use
