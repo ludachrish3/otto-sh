@@ -1443,12 +1443,19 @@ async def test_the_user_and_groups_pass_through_quoted(tmp_path, token, user, re
 
 
 def test_the_expiry_margin_covers_the_teardown():
+    from unittest.mock import MagicMock
+
     from otto.coverage import objects
+    from otto.host import session
     from otto.host.host import _EXEC_REAP_TIMEOUT
 
     worst = objects.SCAN_TEARDOWN_BUDGET + (3 + 1) * objects.SCAN_REAP_BOUND + 1
     assert worst + 30 <= objects.SCAN_EXPIRY_MARGIN
     assert objects.SCAN_REAP_BOUND >= 2 * _EXEC_REAP_TIMEOUT
+    # An ssh parent's marked stop holds the TERM grace on top of its own bound.
+    marked = session.SshSession(conn=MagicMock())
+    marked._mark = "feed"
+    assert marked._stop_bound() <= objects.SCAN_REAP_BOUND
     assert objects.SCAN_TEARDOWN_BUDGET / 3 == objects._TEARDOWN_STEP_CAP
 
 

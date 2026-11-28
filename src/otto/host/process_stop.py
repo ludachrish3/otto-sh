@@ -20,13 +20,15 @@ A REMOTE shell otto cannot signal as a group (no terminal to hang up, a server
 that signals one process, a ``docker exec`` whose client went away) is stopped
 by MARK instead: it is started with a token in its environment
 (:func:`marked_shell_command`, or the caller's own ``-e``), every process it
-starts inherits the token, and :func:`reap_marked_command` kills each process
-that carries it.
+starts inherits the token, and :func:`reap_marked_command` stops each process
+that carries it: ``TERM`` and the local stop's grace, then ``KILL`` for what
+outlives it.
 """
 
 import asyncio
 import contextlib
 import logging
+import math
 import os
 import shlex
 import signal
@@ -51,21 +53,43 @@ started without it is not stopped, which is how a daemon otto launches
 (:func:`otto.host.daemon.launch_command`) outlives the stop."""
 
 
+MARKED_TERM_GRACE = math.ceil(_EXEC_REAP_TIMEOUT)
+"""Whole seconds the marked stop waits after ``TERM`` before it kills what is left.
+
+The local stop's grace (``_EXEC_REAP_TIMEOUT``), rounded up to whole seconds
+because BusyBox ``sleep`` takes no fraction."""
+
+
 def reap_marked_script(variable: str) -> str:
-    """Return the ``sh`` script that kills every process started with ``variable=$1`` set.
+    """Return the ``sh`` script that stops every process started with ``variable=$1`` set.
 
     It reads ``/proc/<pid>/environ``, which holds the environment a process
     was STARTED with: the marked shell itself, each subshell it forks and
     each command it runs, however deep, and whatever outlived its parent.
 
-    Every marked process is frozen (``STOP``, two sweeps) before any is
-    killed. A sweep visits ``/proc`` in name order, so it can reach a
-    command before the shell that waits for it; killed first, the command
-    would release that shell to run its next statement before the sweep
-    reached it. A frozen shell runs nothing. The ``KILL`` sweep is then
-    repeated until one finds nothing (ten at most), so a process started
-    mid-sweep is caught by the next. The script's own processes do not carry
-    the token and are never matched: the token is an argument of the
+    Every marked process is frozen (``STOP``, two sweeps), then sent
+    ``TERM`` while frozen and let go (``CONT``), so each meets ``TERM``
+    before it runs anything more: a command can flush and run its trap, as
+    under the local stop (:func:`stop_process`). A sweep visits ``/proc`` in
+    name order, so it can reach a command before the shell that waits for
+    it; signalled while the shell ran, the command could end and release
+    that shell to run its next statement before the sweep reached it. A
+    frozen shell runs nothing, and a shell that does not trap ``TERM`` ends
+    on it before it runs on. A shell whose own ``TERM`` trap returns runs
+    on, as its author wrote it.
+
+    The grace is then :data:`MARKED_TERM_GRACE` seconds at most, one probe
+    (signal ``0``) each second, and it ends at the first probe that finds no
+    marked process: one probe when everything has ended on ``TERM`` by the
+    first look, plus one second for each further look, and nothing more is
+    swept, since nothing is left to start a marked process. What is left
+    when the grace is over (a process that ignores ``TERM``; one that a trap
+    or a respawning loop forked meanwhile, which inherits the token) is
+    frozen again (two ``STOP`` sweeps) before any is killed, and the
+    ``KILL`` sweep is repeated until one finds nothing (ten at most), so a
+    process started mid-sweep is caught by the next. The script's own
+    processes do not carry the token and are never matched: the token is an
+    argument of the
     sweeping shell and of its ``grep``, never in their environment.
 
     A sweep is ONE ``grep`` over every ``/proc/<pid>/environ``, whatever the
@@ -95,14 +119,17 @@ def reap_marked_script(variable: str) -> str:
     that turned job control on (``set -m``) is handed control when its
     command is frozen, and may run on if the sweep reaches the command
     first; and a process forked by one that was itself forked during the
-    two ``STOP`` sweeps is killed without having been frozen.
+    last two ``STOP`` sweeps is killed without having been frozen.
     """
     return (
         "t=$1; s() { f=; for e in $(cd /proc 2>/dev/null && "
         f'grep -l "{variable}=$t" [0-9]*/environ 2>/dev/null); do '
         'kill "$1" "${e%/environ}" 2>/dev/null && f=1; done; }; '
-        "s -STOP; s -STOP; "
-        'n=0; while [ $n -lt 10 ]; do s -KILL; [ -n "$f" ] || break; n=$((n + 1)); done; :'
+        "s -STOP; s -STOP; s -TERM; s -CONT; "
+        f'n=0; while [ -n "$f" ] && [ $n -lt {MARKED_TERM_GRACE} ]; do '
+        's -0; [ -n "$f" ] || break; sleep 1; n=$((n + 1)); done; '
+        '[ -z "$f" ] || { s -STOP; s -STOP; '
+        'n=0; while [ $n -lt 10 ]; do s -KILL; [ -n "$f" ] || break; n=$((n + 1)); done; }; :'
     )
 
 

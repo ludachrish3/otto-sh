@@ -145,7 +145,8 @@ Same argument the shell backend's
 nc's numbers: comfortably above the reap's healthy cost, and a
 fraction of the window the interrupt promised.
 
-A HEALTHY REAP IS MILLISECONDS -- joining a cancelled local task, then a
+A HEALTHY REAP IS MILLISECONDS -- joining a cancelled local task, whose
+stop of its remote command is one second channel and one look, then a
 connect-and-close through a forward that already exists -- and its
 healthy-but-slow worst case is 3 s: `_connect_with_retry`'s 2 s budget for a
 listener that has not bound yet, plus the 1 s ``wait_closed``. 5 s clears
@@ -159,6 +160,13 @@ forward that is itself stalling is unreachable by definition (see
 hard cap (`_NC_LISTENER_HARD_CAP_S`) does not already cover -- while the leak
 this reap exists to close is measured in the todo as a listener outliving the
 10 s teardown deadline by up to 20 s.
+
+The bound does not grow by the marked stop's ``TERM`` grace
+(:data:`~otto.host.process_stop.MARKED_TERM_GRACE`). The stop the join waits
+for sends ``TERM`` first, and netcat ends on ``TERM``, so the join costs one
+look more than before, not the grace. A listener that ignored ``TERM`` is cut
+off at this bound exactly as before, and is ended by the remote sweep, which
+keeps running, or by its lifetime cap (issue #1352 tracks that case).
 """
 
 # Hard lifetime cap for a remote `nc -l`, applied via `timeout` (see
