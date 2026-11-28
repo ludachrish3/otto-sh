@@ -701,7 +701,8 @@ work shell, a child of that shell, and`, then says what failed:
   whose name does not end in `sh`, such as a `dash` that `su -` started,
   which calls itself `-su`. The mark that proves the work shell is an
   alias, so a shell with no `alias` command is refused even where the copy
-  started: BusyBox `hush`, and an `ash` built without alias support.
+  started: BusyBox `hush`, and an `ash` built without alias support. That setup is not
+  supported ([recorded gap](../architecture/subsystems/busybox-support.md#console-work-shell-without-alias)).
 - `the child it tried to start did not answer`: the child started but
   never answered, for example because its startup file waits for input or
   never ends. That child is still on the line. otto's close typed the
