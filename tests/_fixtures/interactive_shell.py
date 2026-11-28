@@ -294,6 +294,24 @@ def shell_env(
     }
 
 
+_NO_STARTUP_FILES = {".zshenv": "setopt NO_RCS\n"}
+"""What :func:`interactive_shell` writes into its ``HOME``: a zsh started there reads no rc file.
+
+The shell itself reads none (:data:`SHELL_ARGV`), but a shell it starts
+does: a work shell's start line runs a plain ``zsh``, with the entry proof
+typed ahead behind it. A zsh that reads its startup files can read keys
+from the terminal before its line editor does, so it eats the head of that
+line: the new-user menu reads one when ``HOME`` holds no startup file, and
+Ubuntu's global zshrc runs ``compinit``, which reads one more when a
+directory on ``fpath`` is group or world writable (GitHub's runner image
+makes ``/usr/share`` world writable; #1442). ``NO_RCS`` set in
+``~/.zshenv`` stops zsh there, after the system ``zshenv``, as ``-f``
+does, and a ``.zshenv`` in ``HOME`` keeps the new-user menu from
+starting. What a person's startup files do to otto's lines is the
+session's concern, which resends its entry proof until one lands
+(``tests/unit/host/test_console_work_shell.py``)."""
+
+
 @contextlib.contextmanager
 def interactive_shell(
     name: str,
@@ -305,16 +323,20 @@ def interactive_shell(
     """Start shell *name* (a :data:`SHELL_ARGV` key) interactive on its own controlling pty.
 
     Its environment is :func:`shell_env`'s, with *env* on top (its fake
-    terminal readers make a tail that runs one fail here on any machine). It
-    yields once the shell has printed its prompt. *onlcr* sets the
-    terminal's ``onlcr`` before the shell starts. *setup*, when given, is
-    typed first as one line (:meth:`InteractiveShell.run`). The shell and
-    its foreground job are killed on exit.
+    terminal readers make a tail that runs one fail here on any machine). Its
+    ``HOME`` holds :data:`_NO_STARTUP_FILES`, so a zsh started inside it
+    reads no more startup files than ``zsh -f`` does. It yields once the
+    shell has printed its prompt. *onlcr* sets the terminal's ``onlcr``
+    before the shell starts. *setup*, when given, is typed first as one line
+    (:meth:`InteractiveShell.run`). The shell and its foreground job are
+    killed on exit.
     """
     with (
         tempfile.TemporaryDirectory(prefix="otto-ishell-") as home,
         tempfile.TemporaryDirectory(prefix="otto-ishell-fakes-") as fakes,
     ):
+        for file, text in _NO_STARTUP_FILES.items():
+            pathlib.Path(home, file).write_text(text)
         terminal = spawn_on_controlling_pty(
             SHELL_ARGV[name], env=shell_env(name, home, fakes, overlay=env), onlcr=onlcr
         )
