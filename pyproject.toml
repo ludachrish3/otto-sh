@@ -380,7 +380,9 @@ testpaths = [
     # `tests/unit` run never builds its ~88 thousand cases only to deselect them
     # (#1399: they doubled every unit run's heap and every collection's cost).
     # Listed here for the same trap as the two above: the census and
-    # `make collect-check` are path-less.
+    # `make collect-check` are path-less. The tree builds its cases only for
+    # its own lane (`make stability-cut-sweep` sets CUT_SWEEP_SHARD); every
+    # other run collects a few placeholder items that skip (#1387, #1400).
     "tests/cut_sweep",
 ]
 pythonpath = ["src", "."]

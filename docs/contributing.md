@@ -843,9 +843,18 @@ working check. It lives in a tree of its own, `tests/cut_sweep/`, so that no
 it; it runs in nightly's `probe-cut-sweep` job, split into four shards
 (`CUT_SWEEP_SHARD=i/4`, a round robin over the cases that
 `tests/unit/host/test_cut_sweep_shards.py` proves a partition), and once by
-hand before a change to it lands. Without `CUT_SWEEP_SHARD` it runs every
-case, about two hours on the dev VM, so pass `LANE_TIMEOUT=9000s` for a full
-local pass. Whichever area selects it, a
+hand before a change to it lands. Without `CUT_SWEEP_SHARD` the target runs
+every case, about two hours on the dev VM, so pass `LANE_TIMEOUT=9000s` for a
+full local pass. Only that target runs the sweep. Its recipe sets
+`CUT_SWEEP_SHARD` (to `1/1` when you name no shard), and without that variable
+the tree builds none of its cases and its tests skip with a line that names
+the target. So a `pytest` run typed by hand cannot start the sweep unless
+`CUT_SWEEP_SHARD` is set, whatever its `-m` expression selects, and a
+path-less lane does not build the cases only to deselect them. The variable
+is the whole switch, so do not leave it exported in your shell after you
+reproduce one shard: every later `pytest` run that reaches `tests/cut_sweep`
+and whose `-m` selects `stability` tests would run that shard. Whichever area
+selects it, a
 stability lane runs **once**: `make stability-<tier> COUNT=1`, and for the tunnel
 tier, whose tests loop internally, `make stability-tunnel COUNT=1 CYCLES=2`, its
 smoke depth. It never runs at the Makefile's soak count or depth, and a diff
