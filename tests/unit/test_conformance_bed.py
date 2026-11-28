@@ -2096,12 +2096,13 @@ def test_a_domain_that_narrows_the_draw_to_nothing_raises_rather_than_skipping(m
 
 # --- The declared-failure hook ---
 #
-# One module declares today: `tests/conformance/test_input_contract.py`, over
-# `bed-busybox[*:console]` (a typed TAB arrives as `0x16 0x09`, #1321). No
-# per-cell pin restates it here: the strict xfail on the bed lane already fails
-# in both directions (a widened declaration XPASSes, a narrowed one leaves a
-# failure), and `test_no_hermetic_cell_is_declared_a_known_failure` below keeps
-# every declaration off the nightly's hermetic venue without being edited.
+# No module declares today; the last, `tests/conformance/test_input_contract.py`
+# over `bed-busybox[*:console]` (a typed TAB arrived as `0x16 0x09`), went with
+# its fix (#1321). No per-cell pin restates a declaration here: the strict
+# xfail on the bed lane already fails in both directions (a widened
+# declaration XPASSes, a narrowed one leaves a failure), and
+# `test_no_hermetic_cell_is_declared_a_known_failure` below keeps every
+# declaration off the nightly's hermetic venue without being edited.
 #
 # WHAT STAYS is everything about the CONFTEST MECHANISM, and it stays because
 # the next declaration will be read by exactly this code: that a declared cell
@@ -2147,9 +2148,8 @@ def test_no_hermetic_cell_is_declared_a_known_failure():
     for a defect that is not in that venue at all, and nobody with a lab is
     watching. The bed lane can afford that conversation; the nightly cannot.
 
-    `test_input_contract.py` defines `expected_failure` today, over a
-    bed-only kind (`bed-busybox`), so the inner loop asserts over a real hook;
-    no hermetic cell is ever that kind. It enumerates every contract module
+    No module defines `expected_failure` today, so the inner loop has no
+    hook to read. It enumerates every contract module
     and fails if it enumerated none, so an empty result below is the tree's
     answer rather than a broken enumerator's, whether the reason is that
     nothing declares or that what declares never reaches this venue.

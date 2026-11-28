@@ -557,7 +557,6 @@ VOICE: "dict[str, Voice]" = {
             "no command of the Zephyr shell reads its own argument back as data, and its line "
             "editor takes a TAB as completion"
         ),
-        gaps=("typed-tab-literal-next",),
     ),
     "terminal-switch": Voice(
         short="terminal switch",

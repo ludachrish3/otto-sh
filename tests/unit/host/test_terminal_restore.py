@@ -866,3 +866,35 @@ def test_the_console_handshake_saves_the_settings_it_found_and_the_restore_puts_
     # the settings found.
     assert (changed == found) == (name == "zsh")
     assert restored == found
+
+
+@pytest.mark.parametrize("name", [name for name, _ in SHELLS])
+def test_a_console_found_without_iexten_gets_it_back_without_iexten(name):
+    """The handshake turns ``iexten`` on (#1321); the restore puts ``-iexten`` back."""
+    with interactive_shell(name) as shell:
+        shell.run("stty -iexten")  # the console's terminal, before otto's first line
+        found = _settings(shell)
+        mark = len(shell.output)
+        reply = shell.type_line(
+            render_probe("console-handshake", TAIL_MARKERS, history=False),
+            probe_answer("console-handshake", TAIL_MARKERS),
+            5.0,
+        )
+        saved = saved_settings(reply[mark:], TAIL_MARKERS.saved)
+        during = shell.run("stty -a")
+        restore = BashFrame().restore_terminal(saved or "")
+        assert restore is not None
+        shell.run(f"echo; {restore}")
+        restored = _settings(shell)
+        after = shell.run("stty -a")
+
+    assert saved == found
+    # The flags are read as words: GNU stty prints several to a line, and the
+    # stty of Ubuntu 26.04 one to a line on a terminal with no width.
+    # zsh's line editor puts its saved modes back before each command (see
+    # the test above), so only the other shells show the session's setting.
+    if name != "zsh":
+        assert "iexten" in during.split(), f"{name}: {during!r}"
+        assert "-iexten" not in during.split(), f"{name}: {during!r}"
+    assert restored == found
+    assert "-iexten" in after.split(), f"{name}: {after!r}"

@@ -16,12 +16,21 @@ has an exact inverse.
   (``stty -a`` reads ``tab3`` on every BusyBox release of the lab, 1.16.1 to
   1.35.0), where sshd's pty and a GNU telnetd's do not. So where the
   terminal expands tabs otto turns it off on the session it opened:
-  the bash handshake runs :data:`TABS_OFF_COMMAND` (``stty tab0``, the
+  the bash handshake runs :data:`TABS_OFF_IEXTEN_ON_COMMAND` (``stty tab0``, the
   spelling GNU coreutils and every BusyBox ``stty`` measured accept;
   ``-tabs`` is the opposite setting on both). BSD and macOS ``stty`` spell
   the setting differently (``oxtabs``); that has not been measured on such
   a host, and the tolerant invocation plus the calibration cover it (a
   terminal still expanding tabs is measured and warned about).
+* **The literal-next character.** otto types a TAB as Ctrl-V then TAB, so
+  that a shell's line editor takes it as a character. Where the shell has
+  no line editor the terminal's line discipline must consume the Ctrl-V
+  (``lnext``), and it does so only with ``iexten`` set. A serial console
+  can come without it (BusyBox 1.35.0's, measured 2026-11-25: each TAB
+  reached the command as ``0x16 0x09``), so the same ``stty`` of the bash
+  handshake that sets ``tab0`` also sets ``iexten``
+  (:data:`TABS_OFF_IEXTEN_ON_COMMAND`). ``iexten`` is the usual default, and it is
+  put back with the rest where the terminal outlives the session.
 
   Whether otto puts the setting back depends on whose terminal it is:
 
@@ -40,7 +49,7 @@ has an exact inverse.
     (:func:`saved_settings`)
     and types it back with ``stty <record>``
     (:meth:`~otto.host.command_frame.CommandFrame.restore_terminal`), which
-    restores echo and tab expansion in one step, at the hand-back to an
+    restores echo, tab expansion and ``iexten`` in one step, at the hand-back to an
     interactive user and before the session's close, which then logs out
     or, where the shell outlives the session, leaves otto's work shell
     (:ref:`console-shell-outlives-session`). Only the first handshake on
@@ -52,7 +61,7 @@ has an exact inverse.
     recovery (a command timed out and was not re-synced) or sits inside an
     application shell: the restore would be typed into a running command or
     a shell that is not bash, so otto types nothing. In each case the line
-    keeps echo off and ``tab0`` until a login resets it or a user runs
+    keeps echo off, ``tab0`` and ``iexten`` until a login resets it or a user runs
     ``stty sane``. A target with no ``stty`` (or
     one with no ``-g``) prints no record, nothing is restored, and its
     handshake still reaches READY.
@@ -113,7 +122,7 @@ __all__ = [
     "SAVED_SETTINGS_PROBE",
     "START_VAR",
     "TABS_EXPANDED",
-    "TABS_OFF_COMMAND",
+    "TABS_OFF_IEXTEN_ON_COMMAND",
     "UNMEASURED",
     "Measurement",
     "establish_exec_state",
@@ -172,13 +181,36 @@ inside it leaves ``012``, ``12`` or ``2``, where ``\\n`` left the command
 ``2>/dev/null`` keeps a target with no ``printf`` silent: its handshake still
 reaches READY and the mapping reads as unknown."""
 
-TABS_OFF_COMMAND = "2>/dev/null stty tab0 || :"
-"""The statement the bash handshake turns the terminal's tab expansion off with.
+TABS_OFF_IEXTEN_ON_COMMAND = "case : in *) 2>/dev/null stty tab0 iexten || :;; esac"
+"""The statement the bash handshake turns tab expansion off and ``iexten`` on with.
 
-A statement of its own, so a ``stty`` that rejects ``tab0`` cannot take
-``stty -echo`` down with it; silent and ``|| :``-guarded like that one, so a
-target without ``stty`` still reaches READY (#953). It runs before the
-calibration, which then measures whether it took."""
+``tab0``: tab expansion has no exact inverse (BusyBox telnetd's pty has it
+on), so otto turns it off. ``iexten``: the frame types a TAB after Ctrl-V
+(:meth:`~otto.host.command_frame.CommandFrame.typed`); where the shell has
+no line editor (BusyBox ash on a serial console, dash) only the terminal's
+``lnext`` consumes that Ctrl-V, and ``lnext`` is off with ``-iexten``. On the
+bed's BusyBox 1.35 console, whose terminal has ``-iexten``, the command
+received ``0x16 0x09`` for each TAB (#1321).
+
+One ``stty`` process sets both words, so a handshake costs no more processes
+than it did before ``iexten`` was added. That matters on the local host,
+which pays about 30 file operations per ``stty`` and whose shell has no
+terminal on stdin, where every ``stty`` fails anyway. ``iexten`` is a POSIX
+terminal flag, and GNU coreutils and every BusyBox ``stty`` measured (1.16.1
+to 1.36.1) accept it in the same call as ``tab0``. A ``stty`` that refused
+either word would leave both unset; the calibration right after this
+statement still measures whether tabs survive and warns, as it did when
+``tab0`` alone was refused. ``-echo`` stays in its own statement
+(:data:`ECHO_OFF_COMMAND`), because losing it changes how long a line may
+be. Silent and ending in ``|| :``, so a target without ``stty`` still
+reaches READY under ``set -e`` (#953).
+
+The ``case`` is there for :func:`~otto.host.command_frame.whole_line_echo`'s
+cut rules: a tail cut inside ``iexten`` would otherwise run a program named
+by its last letters (``n`` is node's version manager, which reads the
+terminal). Inside the ``case`` that tail meets a stray ``;;``, a syntax
+error that runs nothing (as a tail from the ``in`` of the history clauses'
+``case`` does)."""
 
 SAVED_SETTINGS_PROBE = "2>/dev/null stty -g"
 """The command :func:`save_settings_command` reads the terminal's settings with.

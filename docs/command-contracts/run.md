@@ -47,9 +47,6 @@ where its **Not checked** column says otherwise; the numbered notes below say wh
 On some devices a promise above is narrower: see
 {ref}`Where a device gets a narrower promise <command-contracts-narrower>`.
 
-On some devices a promise above has a known gap: see
-{ref}`Known gaps <command-contract-run-known-gaps>`.
-
 ## Where a promise is not checked
 
 1. Not checked on a Zephyr board, so not promised there: the Zephyr shell runs each command on its own thread rather than as a process, so there is no command a signal can kill there.
@@ -78,4 +75,3 @@ What is never measured, so not promised, for `run` as for every command:
 ### Known gaps (not device limitations)
 
 - On the local machine, a timed-out `run` of a command inside a subshell, or of a list or loop whose remainder runs long, can end the session: it is marked unusable, and its working directory and variables are lost; a lone command or pipeline is stopped and the session kept. What closing that session stops is on {ref}`What the stop reaches <exec-stop-reach>`, and when a given-up session is closed is on {ref}`Closing a session <closing-a-session>` (issue #1101).
-- `typed-input`: On a BusyBox serial console, a literal TAB in a command sent with `run()` or `exec()` reaches the shell with an extra 0x16 byte (Ctrl-V) before it ([`typed-tab-literal-next`](../architecture/subsystems/busybox-support.md#typed-tab-literal-next)).

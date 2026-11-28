@@ -55,9 +55,6 @@ where its **Not checked** column says otherwise; the numbered notes below say wh
 On some devices a promise above is narrower: see
 {ref}`Where a device gets a narrower promise <command-contracts-narrower>`.
 
-On some devices a promise above has a known gap: see
-{ref}`Known gaps <command-contract-exec-known-gaps>`.
-
 ## Where a promise is not checked
 
 1. Not checked on BusyBox's applets run on the local machine: there the applets are put on the `PATH` of the `run` session only, which a one-off `exec` session never sees.
@@ -84,11 +81,6 @@ These declared exceptions apply to `exec`; each is described on
 
 What is never measured, so not promised, for `exec` as for every command:
 {ref}`Undefined <command-contracts-undefined>`.
-
-(command-contract-exec-known-gaps)=
-### Known gaps (not device limitations)
-
-- `typed-input`: On a BusyBox serial console, a literal TAB in a command sent with `run()` or `exec()` reaches the shell with an extra 0x16 byte (Ctrl-V) before it ([`typed-tab-literal-next`](../architecture/subsystems/busybox-support.md#typed-tab-literal-next)).
 
 (command-contract-exec-host-forms)=
 ### Per-host forms

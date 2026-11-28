@@ -8456,7 +8456,10 @@ def test_a_known_gap_is_published_on_its_command_page_only():
     from scripts.render_support_matrix import KNOWN_GAPS, known_gaps_label
 
     pages = render_command_contracts()
-    for command in ("run", "exec"):
+    # A page carries the section only when it has a gap to list: `exec`'s only
+    # gap was a registry record, removed with its fix (#1321).
+    assert "### Known gaps" not in pages["exec.md"]
+    for command in KNOWN_GAPS:
         tail = pages[f"{command}.md"].split("## Declared exceptions and undefined", 1)[1]
         assert f"({known_gaps_label(command)})=" in tail
         assert "### Known gaps (not device limitations)" in tail

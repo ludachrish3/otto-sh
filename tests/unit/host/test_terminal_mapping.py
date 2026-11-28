@@ -27,7 +27,7 @@ from otto.host.session import ready_pattern
 from otto.host.terminal_mapping import (
     CALIBRATION_COMMAND,
     ECHO_OFF_COMMAND,
-    TABS_OFF_COMMAND,
+    TABS_OFF_IEXTEN_ON_COMMAND,
     Measurement,
     measure,
     reported,
@@ -165,13 +165,15 @@ class TestTheHandshakeTurnsTabExpansionOff:
         self, frame
     ):
         hs = frame.handshake(M, prefix=frame.quiet_history())
-        assert TABS_OFF_COMMAND == "2>/dev/null stty tab0 || :"
+        assert TABS_OFF_IEXTEN_ON_COMMAND == (
+            "case : in *) 2>/dev/null stty tab0 iexten || :;; esac"
+        )
         statements = [c.strip() for c in hs.split("; ")]
         assert ECHO_OFF_COMMAND == "2>/dev/null stty -echo || __otto_echo=E"
         assert ECHO_OFF_COMMAND in statements
-        assert TABS_OFF_COMMAND in statements
+        assert f"; {TABS_OFF_IEXTEN_ON_COMMAND}; " in hs
         # before the calibration, so the calibration measures the result
-        assert hs.index(TABS_OFF_COMMAND) < hs.index(CALIBRATION_COMMAND)
+        assert hs.index(TABS_OFF_IEXTEN_ON_COMMAND) < hs.index(CALIBRATION_COMMAND)
 
     def test_the_hand_back_leaves_tabs_unexpanded(self):
         assert "tab" not in BashFrame().restore_interactive()

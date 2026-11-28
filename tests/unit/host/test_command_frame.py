@@ -69,7 +69,7 @@ class TestBashFrame:
     def test_handshake_silences_echo_and_tabs_calibrates_and_prints_ready(self):
         assert self.frame.handshake(M) == (
             "__otto_probe=READY__; __otto_echo=; 2>/dev/null stty -echo || __otto_echo=E; "
-            "2>/dev/null stty tab0 || :; echo; "
+            "case : in *) 2>/dev/null stty tab0 iexten || :;; esac; echo; "
             f"{CALIBRATION_COMMAND} || :; unset __otto_echo; "
             "__otto_base=$(2>/dev/null stty -g) || __otto_base=; __otto_e=; __otto_tty=; "
             "echo __OTTO_cafef00d_$__otto_probe; unset __otto_probe\n"

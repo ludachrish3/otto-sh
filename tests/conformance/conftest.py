@@ -205,11 +205,11 @@ _DOMAIN_HOOK = "applicable_cell"
 #: ``xfail(strict=True)``, which is an ASSERTION and not a suppression: the
 #: item must fail, an unexpected pass (``XPASS``) is a hard error, and the
 #: marker's own removal is what a fixed product forces. The hook is optional:
-#: a module without it is marked nowhere. ONE MODULE DECLARES ONE TODAY:
-#: ``test_input_contract.py``, over the bed's BusyBox console cell (a typed
-#: TAB arrives with a Ctrl-V byte before it, #1321). The whole decision lives
-#: in the declaring module under its own banner, so that reversing it is a
-#: single-file change.
+#: a module without it is marked nowhere. NO MODULE DECLARES ONE TODAY; the
+#: last, ``test_input_contract.py`` over the bed's BusyBox console cell (a
+#: typed TAB arrived with a Ctrl-V byte before it), went with its fix (#1321).
+#: A declaration lives in the declaring module under its own banner, so that
+#: reversing it is a single-file change.
 _XFAIL_HOOK = "expected_failure"
 
 
