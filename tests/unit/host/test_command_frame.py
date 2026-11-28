@@ -727,9 +727,11 @@ def test_only_the_posix_frames_offer_a_work_shell():
 def test_the_work_shell_lines_are_pinned():
     lines = BashFrame().work_shell(prefix="P; ")
     assert lines.lead == " "
+    # A restricted shell (`r` in its `$-`) starts no child: it would run unrestricted.
     assert lines.start == (
-        "if >/dev/null 2>&1 alias __otto_as_w; then :; else __otto_c=${BASH:-${0#-}}; "
-        "case $__otto_c in *sh) __otto_child=1 $__otto_c;; esac; unset __otto_c; fi\n"
+        "case $- in *r*) ;; *) if >/dev/null 2>&1 alias __otto_as_w; then :; "
+        "else __otto_c=${BASH:-${0#-}}; "
+        "case $__otto_c in *sh) __otto_child=1 $__otto_c;; esac; unset __otto_c; fi;; esac\n"
     )
     assert lines.proof == (
         "case ${__otto_child-} in ?*) alias __otto_as_w=:; unset __otto_child;; esac; "

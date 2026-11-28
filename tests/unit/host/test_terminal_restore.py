@@ -155,7 +155,9 @@ def _console_client(
         read_gate=ReadGate(),
         close=close,
         options=ConsoleOptions(),
-        work_shell_refused=lambda *, started: ConsoleError(f"work shell refused {started=}"),
+        work_shell_refused=lambda *, started, restricted=False: ConsoleError(
+            f"work shell refused {started=}"
+        ),
     )
     return client
 
@@ -197,9 +199,10 @@ class _Line:
     The handshake is answered with the record its save prints (*record*, or
     nothing for a target without ``stty``; a later save prints
     *later_record*), then the identity reply. A work shell's entry proof is
-    answered with the identity reply and the readback, ``1`` where the shell
-    *owns* the work mark. With *work_handshake* false, no handshake after a
-    proved entry is answered: the work shell never reaches a prompt. Every
+    answered with the identity reply, an unrestricted shell's ``$-`` and the
+    readback, ``1`` where the shell *owns* the work mark. With
+    *work_handshake* false, no handshake after a proved entry is answered:
+    the work shell never reaches a prompt. Every
     write is logged in *events*, as the console's logout is.
     """
 
@@ -237,7 +240,7 @@ class _Line:
         elif marker is not None and marker.endswith(RECOVER_SUFFIX) and "__otto_as_w" in text:
             readback = "1" if self._owns else ""
             self._proved = self._owns
-            self._reader.feed_data(f"\n{marker}0__u__{readback}.\n".encode())
+            self._reader.feed_data(f"\n{marker}0__u__himBH__{readback}.\n".encode())
         elif ready := re.search(r"__OTTO_\w+?_READY__", text):  # Zephyr types READY whole
             self._reader.feed_data(zephyr_handshake_reply(ready.group(0)).encode())
 

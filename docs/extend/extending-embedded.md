@@ -104,9 +104,11 @@ The record has five fields. otto types these lines in this order:
    saves the terminal and changes no shell setting.
 2. **`start`**: one raw line ending in its one newline, typed once after
    READY and never resent, with no reply awaited. It starts a shell of the
-   same kind unless the shell reading it already owns the mark, and hands
-   the child a start mark only the child sees (`BashFrame` passes
-   `__otto_child=1` as an assignment before the command).
+   same kind unless the shell reading it already owns the mark or is
+   restricted (an `r` in its `$-`: a child of a restricted shell can run
+   unrestricted), and hands the child a start mark only the child sees
+   (`BashFrame` passes `__otto_child=1` as an assignment before the
+   command, and starts nothing under `case $- in *r*)`).
 3. The entry proof, which carries **`proof`** and **`readback`**. otto
    places `proof`, statements ending in `; `, on an anchored probe line (the
    one a login-proxy hop is proved with), and expands `readback` on that
@@ -115,6 +117,10 @@ The record has five fields. otto types these lines in this order:
    there, and to nothing elsewhere. otto resends the line until one lands,
    so both must be safe to repeat. A readback other than `1`, or no answer,
    refuses the open: otto never runs the session in the shell it found.
+   otto also reads the answering shell's `$-` on that echo itself, and
+   refuses a restricted shell with its own reason, so your lines need
+   nothing for that check; but only your `start` can keep a restricted
+   shell from starting an unrestricted child, which would then answer.
 4. The ordinary handshake, in the work shell, with the whole `prefix`.
 5. At close, the terminal's restore, then **`exit`**. otto types `exit` as
    a command through the current frame's `frame()`, with no reply awaited,

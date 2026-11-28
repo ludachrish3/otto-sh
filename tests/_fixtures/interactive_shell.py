@@ -765,8 +765,8 @@ def cut_probe(
     if ownership is not None:
         found = probe_answer(kind, resend).search(out)
         assert found is not None
-        assert found.group(3) == ("" if ownership == "unowned" else "1"), (
-            f"{name} ({ownership}): readback {found.group(3)!r}; {out[-_FAILURE_TAIL:]!r}"
+        assert found.group(4) == ("" if ownership == "unowned" else "1"), (
+            f"{name} ({ownership}): readback {found.group(4)!r}; {out[-_FAILURE_TAIL:]!r}"
         )
     return out
 

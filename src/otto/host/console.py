@@ -211,31 +211,42 @@ class ConsoleClient(_StreamHolder):
     def _fail(self, what: str) -> ConsoleError:
         return ConsoleError(self._prefix() + what)
 
-    def work_shell_refused(self, *, started: bool) -> ConsoleError:
+    def work_shell_refused(self, *, started: bool, restricted: bool = False) -> ConsoleError:
         """Return the refusal of a session whose work shell on this console was not proved.
 
-        *started* says which part failed: ``False`` when the proof found no
-        mark (the shell started no child, the line that starts it was lost,
-        or the shell has no ``alias`` to carry the mark), ``True`` when the
-        child it tried to start did not answer. The message names the
-        console, why otto works in a child shell there, and the two remedies.
+        *restricted* says the shell that answered the entry proof is a
+        restricted shell (``r`` in its ``$-``): a child it started would run
+        unrestricted, so the start line starts none there, and the refusal
+        names that and its remedies. Otherwise *started* says which part
+        failed: ``False`` when the proof found no mark (the shell started no
+        child, the line that starts it was lost, or the shell has no
+        ``alias`` to carry the mark), ``True`` when the child it tried to
+        start did not answer. The message names the console, why otto works
+        in a child shell there, and the two remedies.
         """
-        why = (
-            "the child it tried to start did not answer "
-            "(a startup file that waits for input or never ends?)"
-            if started
-            else "the shell started none: it cannot start a copy of itself (a restricted "
-            "shell, or one whose name does not end in sh, such as -su), it has no alias "
-            "command to carry the work shell's mark (BusyBox hush, or an ash built without "
-            "alias support), or the line that starts it was lost"
-        )
+        if restricted:
+            why = (
+                "the shell is restricted (r in its $-), and a child it started would run "
+                "unrestricted, so otto started none"
+            )
+            other = "give the console user a shell that is not restricted"
+        else:
+            why = (
+                "the child it tried to start did not answer "
+                "(a startup file that waits for input or never ends?)"
+                if started
+                else "the shell started none: it cannot start a copy of itself (one whose "
+                "name does not end in sh, such as -su), it has no alias command to carry the "
+                "work shell's mark (BusyBox hush, or an ash built without alias support), or "
+                "the line that starts it was lost"
+            )
+            other = "give the console a shell that can start a copy of itself"
         return self._fail(
             "keeps its shell after otto's session (console_options.login or logout is "
             "false), so otto runs its commands in a work shell, a child of that shell, "
             f"and {why}. otto set none of its settings in that shell. Set "
             "console_options.login and console_options.logout to true so that otto logs "
-            "in and out (the console must then show a login prompt), or give the console "
-            "a shell that can start a copy of itself"
+            f"in and out (the console must then show a login prompt), or {other}"
         )
 
     @property

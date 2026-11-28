@@ -1761,9 +1761,10 @@ class ShellSession(ABC):
         calling handshake's, so that handshake fails as the open's own would,
         naming the work shell (:meth:`_fail_init`).
 
-        A proof that finds no mark, or no answer by the resync's deadline,
-        refuses the open (:meth:`_refuse_work_shell`): the session never
-        falls back to the shell it found.
+        A proof that finds no mark, a shell that answers restricted, or no
+        answer by the resync's deadline, refuses the open
+        (:meth:`_refuse_work_shell`): the session never falls back to the
+        shell it found.
 
         Raises:
             ConsoleError: the work shell was not proved.
@@ -1798,12 +1799,16 @@ class ShellSession(ABC):
             # The resync's own words speak of a login-proxy transition, which
             # this is not; the refusal says what failed.
             raise await self._refuse_work_shell(started=True) from None
+        if answer.restricted:
+            # A restricted shell never gets a work shell, even one it marked:
+            # a child of it can run unrestricted (#1432).
+            raise await self._refuse_work_shell(started=False, restricted=True)
         if not answer.in_work_shell:
             raise await self._refuse_work_shell(started=False)
         self._work_shell = _WorkShell.ENTERED
         await self._handshake(timeout=timeout, opening=opening, in_work_shell=True)
 
-    async def _refuse_work_shell(self, *, started: bool) -> ConsoleError:
+    async def _refuse_work_shell(self, *, started: bool, restricted: bool = False) -> ConsoleError:
         """Close this session and return the console's refusal of its work shell.
 
         The session is alive, so the close attempts to put the terminal back
@@ -1816,7 +1821,7 @@ class ShellSession(ABC):
             raise RuntimeError(f"{self._log_tag}: a work shell was entered off a console")
         with suppress(Exception):  # best-effort cleanup, as a failed handshake's close
             await self.close()
-        return client.work_shell_refused(started=started)
+        return client.work_shell_refused(started=started, restricted=restricted)
 
     @property
     def terminal_mapping(self) -> str:
