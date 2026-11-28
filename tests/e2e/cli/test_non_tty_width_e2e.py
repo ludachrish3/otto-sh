@@ -5,21 +5,17 @@ Every run goes through ``run_otto``, whose environment carries no ``COLUMNS``,
 one otto chooses. ANSI is stripped before anything is measured.
 """
 
-import contextlib
 import json
-import os
-import select
-import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
 from otto.host.console import strip_ansi
-from tests._fixtures.controlling_pty import set_winsize
 from tests._fixtures.labdata import tech1_lab_source
 from tests._fixtures.literal_text import rejoin_column
 from tests._fixtures.project_scaffold import make_project
+from tests._fixtures.pty_streams import run_on_ptys
 from tests.e2e._otto_subprocess import otto_subprocess_env, run_otto
 
 pytestmark = pytest.mark.hostless
@@ -165,15 +161,6 @@ with open(result_path, "w") as out:
 """
 
 
-def _drain_until_exit(masters: "list[int]", proc: subprocess.Popen) -> None:
-    """Read every pty master until the child exits, so it never blocks on a full pty."""
-    while proc.poll() is None:
-        ready, _, _ = select.select(masters, [], [], 0.1)
-        for fd in ready:
-            with contextlib.suppress(OSError):
-                os.read(fd, 65536)
-
-
 def _probe_shim(
     tmp_path: Path,
     project: Path,
@@ -196,31 +183,15 @@ def _probe_shim(
     env = otto_subprocess_env(roots=project)
     if columns is not None:
         env["COLUMNS"] = columns
-    masters, slaves = [], []
-    streams: dict = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
-    for name, size in (("stdout", stdout_pty), ("stderr", stderr_pty)):
-        if size is None:
-            continue
-        master, slave = os.openpty()
-        if size != (0, 0):
-            set_winsize(slave, *size)
-        masters.append(master)
-        slaves.append(slave)
-        streams[name] = slave
-    try:
-        proc = subprocess.Popen(
-            argv, env=env, cwd=str(project), stdin=subprocess.DEVNULL, **streams
-        )
-    finally:
-        for slave in slaves:
-            os.close(slave)
-    try:
-        if masters:
-            _drain_until_exit(masters, proc)
-        proc.communicate(timeout=120)
-    finally:
-        for master in masters:
-            os.close(master)
+    run = run_on_ptys(
+        argv,
+        env=env,
+        cwd=project,
+        output=tmp_path / "probe-output.txt",
+        stdout_pty=stdout_pty,
+        stderr_pty=stderr_pty,
+    )
+    assert result.is_file(), f"the probe wrote no {result.name}; its output:\n{run.output}"
     seen = json.loads(result.read_text())
     consoles = [e for e in seen["events"] if e["module"] == "otto.console"]
     assert len(consoles) == 1, f"the verb must build otto's console exactly once: {seen}"
