@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from otto.host.process_stop import (
+    MARKED_TERM_GRACE,
     marked_shell_command,
     reap_marked_command,
     reap_marked_script,
@@ -30,6 +31,7 @@ from otto.utils import wait_for
 
 VARIABLE = "OTTO_TEST_MARK"
 ROUNDS = 5
+GRACE = MARKED_TERM_GRACE
 
 
 def _marked(token: str) -> list[int]:
@@ -105,11 +107,79 @@ def test_every_marked_process_is_frozen_before_any_is_killed(tmp_path, shell):
         )
         proc.wait(timeout=10)
     sent = [line.split() for line in log.read_text().splitlines()]
-    first_kill = next(i for i, (sig, _) in enumerate(sent) if sig == "-KILL")
-    frozen = {int(pid) for sig, pid in sent[:first_kill] if sig == "-STOP"}
-    assert marked <= frozen, sent
-    # No TERM or HUP first: a marked process gets no chance to clean up.
-    assert {sig for sig, _ in sent} == {"-STOP", "-KILL"}, sent
+    first_term = next(i for i, (sig, _) in enumerate(sent) if sig == "-TERM")
+    assert marked <= {int(pid) for sig, pid in sent[:first_term] if sig == "-STOP"}, sent
+    # TERM is sent to frozen processes and they are then let go, so each
+    # meets it before it runs anything more; no HUP.
+    assert {sig for sig, _ in sent[:first_term]} == {"-STOP"}, sent
+    assert {sig for sig, _ in sent} <= {"-STOP", "-TERM", "-CONT", "-0", "-KILL"}, sent
+    # Whatever is left once the grace is over is frozen again before any KILL.
+    if any(sig == "-KILL" for sig, _ in sent):
+        first_kill = next(i for i, (sig, _) in enumerate(sent) if sig == "-KILL")
+        assert sent[first_kill - 1][0] == "-STOP", sent
+
+
+def _recorded(log: Path) -> str:
+    """Script text that records each ``kill`` and ``sleep`` the sweep makes into *log*."""
+    return (
+        f'kill() {{ echo "$1 $2" >> {log}; command kill "$@"; }}; '
+        f'sleep() {{ echo "sleep $1" >> {log}; command sleep "$@"; }}; '
+    )
+
+
+@pytest.mark.parametrize("shell", ["sh", "bash", "busybox"])
+def test_a_command_gets_term_first_and_its_trap_runs(tmp_path, shell):
+    """A command's ``TERM`` trap runs before anything is killed, and the grace ends early.
+
+    The trap records that it ran, as a ``tcpdump -w`` flushes its buffer.
+    Everything exits on ``TERM``, so the sweep ends long before the grace:
+    it counts its own waits (``sleep``), never the wall clock.
+    """
+    argv = _shell(shell)
+    token, ran, log = secrets.token_hex(16), tmp_path / "ran", tmp_path / "sent"
+    line = f"trap 'touch {ran}; exit 0' TERM; /bin/sleep 60 & wait"
+    with _waiting_on_a_command(["sh"], line, token) as proc:
+        script = _recorded(log) + reap_marked_script(VARIABLE)
+        subprocess.run([*argv, "-c", script, "sh", token], check=True)
+        proc.wait(timeout=10)
+        assert _marked(token) == []
+    assert ran.exists(), "the command's TERM trap never ran"
+    sent = log.read_text().splitlines()
+    assert not any(entry.startswith("-KILL ") for entry in sent), sent
+    assert sum(entry.startswith("sleep ") for entry in sent) < GRACE, sent
+
+
+def test_a_process_that_ignores_term_is_frozen_and_killed_after_the_grace(tmp_path):
+    """``TERM`` ignored: the grace runs out, then the STOP/KILL sweep ends the process."""
+    token, after, log = secrets.token_hex(16), tmp_path / "after", tmp_path / "sent"
+    line = f"trap '' TERM; /bin/sleep 60; touch {after}"
+    with _waiting_on_a_command(["sh"], line, token) as proc:
+        script = _recorded(log) + reap_marked_script(VARIABLE)
+        subprocess.run(["sh", "-c", script, "sh", token], check=True)
+        proc.wait(timeout=10)
+        assert _marked(token) == []
+    assert not after.exists()
+    entries = [entry.split() for entry in log.read_text().splitlines()]
+    sent = [entry[0] for entry in entries]
+    assert sent.count("sleep") == GRACE, sent
+    last_sleep = len(sent) - 1 - sent[::-1].index("sleep")
+    after_grace = entries[last_sleep + 1 :]
+    # The grace's last probe (the ``-0`` signals just before its last wait)
+    # names what is still marked; nothing here forks after it, so each of
+    # those is frozen before ANY kill is sent.
+    last_probe = []
+    for sig, pid in reversed(entries[:last_sleep]):
+        if sig != "-0":
+            break
+        last_probe.append(pid)
+    still_marked = set(last_probe)
+    assert still_marked, sent
+    kills = [i for i, (sig, _) in enumerate(after_grace) if sig == "-KILL"]
+    assert kills, sent
+    frozen = {pid for sig, pid in after_grace[: kills[0]] if sig == "-STOP"}
+    assert still_marked <= frozen, sent
+    assert {sig for sig, _ in after_grace[: kills[0]]} <= {"-0", "-STOP"}, sent
+    assert {pid for _, pid in (after_grace[i] for i in kills)} <= frozen, sent
 
 
 def _counting_grep(directory: Path, body: str) -> tuple[dict[str, str], Path]:
@@ -133,7 +203,8 @@ def test_a_sweep_starts_one_grep_however_many_processes_are_running(tmp_path, sh
     is longer than the stop has. Twenty more processes are started here, none
     marked: a stop that looked at each with its own ``grep`` would start
     sixty or more, and this one starts one for each sweep (two ``STOP``
-    sweeps, then at most ten ``KILL`` sweeps).
+    sweeps, ``TERM``, ``CONT``, a probe for each second of the grace, then,
+    for what outlived it, two ``STOP`` sweeps and at most ten ``KILL`` sweeps).
     """
     real = shutil.which("grep")
     assert real is not None
@@ -150,8 +221,8 @@ def test_a_sweep_starts_one_grep_however_many_processes_are_running(tmp_path, sh
             other.kill()
             other.wait()
     sweeps = len(count.read_text().splitlines())
-    # Two STOP sweeps, one KILL sweep that kills and one that finds nothing, at least.
-    assert 4 <= sweeps <= 12, sweeps
+    # Two STOP sweeps, TERM, CONT and one probe that finds nothing, at least.
+    assert 5 <= sweeps <= 4 + GRACE + 2 + 10, sweeps
 
 
 @pytest.mark.parametrize("shell", ["sh", "bash", "busybox"])
@@ -179,8 +250,8 @@ def test_a_sweep_that_can_list_nothing_kills_nothing_and_ends(tmp_path, shell):
         assert sorted(_marked(token)) == marked
         assert proc.poll() is None
     assert not log.exists()
-    # Two STOP sweeps and the one KILL sweep that finds nothing.
-    assert len(count.read_text().splitlines()) == 3
+    # Two STOP sweeps, TERM and CONT; nothing found, so no grace and no KILL sweep.
+    assert len(count.read_text().splitlines()) == 4
 
 
 def test_the_marked_shell_command_starts_a_login_shell_carrying_the_token(tmp_path):
@@ -222,3 +293,15 @@ def test_the_marked_shell_writes_stderr_into_its_stdout_pipe(tmp_path, line, wri
         check=True,
     )
     assert (done.stdout, done.stderr) == (written, "")
+
+
+def test_a_marked_ssh_session_s_stop_bound_holds_the_term_grace():
+    """The bound around the marked stop grows by the grace, so the ``KILL`` sweep still runs."""
+    from unittest.mock import MagicMock
+
+    from otto.host.session import SshSession
+
+    session = SshSession(conn=MagicMock())
+    unmarked = session._stop_bound()
+    session._mark = "feed"
+    assert session._stop_bound() == unmarked + GRACE

@@ -189,6 +189,7 @@ _RECOVERY_PROBE_TIMEOUT = 0.5
 # taken the interrupt before it is asked whether it is back.
 _RECOVERY_SETTLE = 0.1
 
+
 # How long an idle local shell is given to exit on the end of its input
 # (LocalSession.end_input) before its close stops its process group. A shell
 # between commands reads the end at once; this bounds only one that does not.
@@ -2968,6 +2969,20 @@ class SshSession(_PatternReaderTransport, ShellSession):
         assert self._reader is not None  # noqa: S101 — internal invariant: open_transport() must run before read_transport_until()
         return await self._reader.read_transport_until(pattern)
 
+    def _marked_stop_grace(self) -> float:
+        """Seconds the marked stop's ``TERM`` grace adds to a stop's bound; 0 when unmarked.
+
+        The sweep waits up to :data:`~otto.host.process_stop.MARKED_TERM_GRACE`
+        for what it sent ``TERM`` to before it freezes and kills the rest, so
+        the bound that held the old ``STOP``/``KILL`` sweep grows by that
+        much, or a command that ignores ``TERM`` would be left behind.
+        """
+        return float(process_stop.MARKED_TERM_GRACE) if self._mark is not None else 0.0
+
+    @override
+    def _stop_bound(self) -> float:
+        return super()._stop_bound() + self._marked_stop_grace()
+
     @override
     async def _recover_session(self, deadline: float | None = None) -> None:
         """Stop the hung command: Ctrl+C at a terminal, the end of the session without one.
@@ -2977,7 +2992,8 @@ class SshSession(_PatternReaderTransport, ShellSession):
         it into a signal), and closing the channel stops nothing (no
         terminal, no SIGHUP). The session's shell was started with a token
         in its environment (:data:`otto.host.process_stop.SESSION_MARK`), so the stop is a second
-        channel on the same connection that kills every process carrying it:
+        channel on the same connection that sends ``TERM`` to every process
+        carrying it, waits a bounded grace, then kills what is left:
         the shell, its subshells, the command and whatever the command
         started. The same on every ssh server, since nothing depends on how
         the server delivers a signal.
@@ -2986,7 +3002,10 @@ class SshSession(_PatternReaderTransport, ShellSession):
         opens a fresh one for the next command. A shell that reads a pipe is
         not interactive, so one that outlived the stop would go on to run the
         rest of the line otto gave up on: after ``sleep 600; rm -rf build``
-        timed out, the ``rm`` would run.
+        timed out, the ``rm`` would run. The sweep sends ``TERM`` while the
+        shell is frozen, so a shell with no ``TERM`` trap dies before it runs
+        on. A shell whose ``TERM`` trap returns is let go and runs on during
+        the grace, the ``rm`` included, as it did under v0.20.0's ``TERM``.
 
         The channel's own ``KILL`` request follows, for a host where the
         sweep found nothing to read (no ``/proc``) or could not run. What it
@@ -3011,7 +3030,8 @@ class SshSession(_PatternReaderTransport, ShellSession):
                         check=False,
                         request_pty=False,
                     ),
-                    _RECOVERY_TIMEOUT if deadline is None else deadline,
+                    (_RECOVERY_TIMEOUT if deadline is None else deadline)
+                    + self._marked_stop_grace(),
                 )
         except (asyncio.TimeoutError, *gone) as exc:
             logger.debug(f"{self._log_tag}: the marked stop did not run: {exc!r}")

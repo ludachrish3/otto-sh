@@ -256,10 +256,11 @@ does, still waits for a key.
 types Ctrl-C ({ref}`what it reaches <exec-stop-reach>`): `run`'s session
 lives on, and a pooled `exec` session is closed. Without one Ctrl-C is only a byte, and
 closing the channel leaves the command running. otto instead opens a second
-channel and stops every process that carries the session's token with
-`STOP`, then `KILL` (`otto.host.process_stop.reap_marked_script`), then kills
-the session's shell. No `TERM` or `HUP` comes first, so a command gets no
-chance to flush or clean up (a `tcpdump -w` loses what it had buffered). The next `run` opens a new session, so the working
+channel and stops every process that carries the session's token
+(`otto.host.process_stop.reap_marked_script`): `TERM` first, then `KILL` for
+what outlives a grace, with the signals and the grace as
+{ref}`What the stop reaches <exec-stop-reach>` says; then it kills the
+session's shell. The next `run` opens a new session, so the working
 directory and variables of the old one are gone; a named session is dead and
 is opened again by name. The stop reaches everything
 the session started, a background job from an earlier command included. It
@@ -286,7 +287,7 @@ terminal unless the call says `terminal=False`:
 | Aliases, interactive settings | none | apply | bash: none; other shells: a profile alias applies |
 | Terminal | none | yes ({ref}`what a command meets <terminal-what-a-command-meets>`) | none |
 | `OTTO_SESSION` | not set | not set | set |
-| A timeout or a cancel | `TERM` (a cancel: `HUP`), then `KILL`, to the command | Ctrl-C, which reaches the foreground only; the session is then closed | `STOP`, then `KILL`, to everything the session started that carries its token ({ref}`the ssh stop <terminal-switch-stop>`) |
+| A timeout or a cancel | `TERM` (a cancel: `HUP`), then `KILL`, to the command | Ctrl-C, which reaches the foreground only; the session is then closed | `TERM` (a cancel too, not `HUP`), then `KILL` after the grace, to everything the session started that carries its token ({ref}`the ssh stop <terminal-switch-stop>`) |
 
 Telnet, console and embedded hosts already ran an `exec` under a terminal in
 0.20 and still do. On a console an `exec` now runs in a subshell of `run`'s

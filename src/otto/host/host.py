@@ -451,13 +451,16 @@ bounded — an unbounded wait here would defeat the timeout it implements.
 """
 
 EXEC_CANCEL_REAP_BOUND = 2 * _EXEC_REAP_TIMEOUT
-"""Seconds a cancelled or timed-out started process can take to stop.
+"""Seconds a cancelled or timed-out process otto signals ITSELF can take to stop.
 
 A process otto stops itself (a local shell session's, on close) is stopped with
 ``otto.host.process_stop.stop_process``, which signals it, waits
 ``_EXEC_REAP_TIMEOUT``, then kills it and waits once more; the stop runs
-under :func:`otto.lifecycle.compensate` bounded by this. The coverage
-scan's reap is bounded by it too.
+under :func:`otto.lifecycle.compensate` bounded by this. A command on an ssh
+session without a terminal is stopped by the marked sweep instead, whose
+bound is ``otto.host.session.SshSession._stop_bound`` (this module's
+session bound plus the ``TERM`` grace); the coverage scan's reap bound
+adds that grace to this one.
 """
 
 
@@ -1190,7 +1193,10 @@ class Host(Protocol):
                 expects/timeout/log (call-level values are its defaults).
             expects: ``(pattern, response)`` pair(s) for interactive prompts,
                 searched as :meth:`run`'s are.
-            timeout: Seconds before the command is abandoned.
+            timeout: Seconds before the command is abandoned. The call
+                returns once the command is stopped, so a command that
+                ignores ``TERM`` is reported up to the stop's grace after
+                the timeout (:ref:`What the stop reaches <exec-stop-reach>`).
             log: Logging disposition for this call.
             sudo: Elevate through the host's resolved mechanism. Families
                 that cannot elevate refuse; containers run as root instead.

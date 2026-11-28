@@ -1091,9 +1091,10 @@ unbounded."""
 _SCAN_MARK = "OTTO_SCAN_ID"
 """The environment variable that carries a scan's token into its container processes."""
 _REAP_SCRIPT = process_stop.reap_marked_script(_SCAN_MARK)
-"""Kill every process in the container that carries the scan's token (``$1``) in its
-environment: the scan's shell and everything it started, which ``docker exec`` does not
-stop when its client goes away (:func:`otto.host.process_stop.reap_marked_script`)."""
+"""Stop (``TERM``, a grace, then ``KILL``) every process in the container that carries the
+scan's token (``$1``) in its environment: the scan's shell and everything it started,
+which ``docker exec`` does not stop when its client goes away
+(:func:`otto.host.process_stop.reap_marked_script`)."""
 _RC_MARKER = "otto-scan-rc:"
 
 
@@ -1161,8 +1162,14 @@ stalled step never starves the next of its own share."""
 _MIN_STEP_GRANT = 0.01
 """A cleanup step with less than this left of the budget is not issued: nothing can
 answer in it, and a timer may fire a clock tick early."""
-SCAN_REAP_BOUND = EXEC_CANCEL_REAP_BOUND
-"""How long one cancelled or timed-out command can take to unwind (its shielded reap)."""
+SCAN_REAP_BOUND = EXEC_CANCEL_REAP_BOUND + process_stop.MARKED_TERM_GRACE
+"""How long one cancelled or timed-out command can take to unwind (its shielded reap).
+
+It must cover both stops a scan's command can get: the local one
+(:data:`~otto.host.host.EXEC_CANCEL_REAP_BOUND`, 10 s) and an ssh parent's
+marked sweep (the session's stop bound plus the ``TERM`` grace, 10.6 s). The
+local bound is above the session's own, so adding the grace to it covers both
+(15 s)."""
 SCAN_EXPIRY_MARGIN = SCAN_TEARDOWN_BUDGET + (3 + 1) * SCAN_REAP_BOUND + 60.0
 """Added to :data:`SCAN_TOTAL_BUDGET` for a scan resource's expiry: the cleanup's budget,
 one reap per cleanup step plus the sequence's, and 60 s of slack (``date +%s``'s
