@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator
 import pytest
 import pytest_asyncio
 
+from otto.host.host import exec_own
 from tests._fixtures.labdata import host_data
 from tests.e2e.console._raw import console_answer, ends_at_login, nudge, raw_console, server_cred
 from tests.integration.busybox_bed.conftest import _build_guest, _require_guest
@@ -61,4 +62,61 @@ async def test_bb1350_console_login_and_run():
         assert res.retcode == 0, res
         assert res.value == host_data(_NE)["creds"][0]["login"]
     finally:
+        await host.close()
+
+
+async def test_bb1350_console_rm_removes_with_an_alias():
+    """``host.rm`` on a real serial terminal, the shared session carrying ``rm -i``.
+
+    A console's exec types into the one session ``run`` uses, so the alias
+    the user defines there is in the shell otto's own rm meets. The user's
+    own ``exec`` of ``rm`` is the control: it meets the alias and keeps its
+    file.
+    """
+    host, _version = _build_guest(_NE, term="console")
+    f, g = "/tmp/otto-own-console-f", "/tmp/otto-own-console-g"
+    try:
+        alias = (await host.run("alias rm='rm -i'")).only
+        assert alias.retcode == 0, alias
+        assert (await exec_own(host, f": > {f} && : > {g}")).retcode == 0
+        removed = await host.rm(f)
+        assert removed.status.is_ok, removed
+        left = await exec_own(host, f"test -e {f}")
+        assert left.retcode == 1, (
+            f"host.rm reported success and left {f}: the console session's `rm -i` alias "
+            f"reached otto's own rm"
+        )
+        kept = await host.exec(f"rm {g}")
+        assert kept.retcode == 0, f"the user's rm exited {kept.retcode}: {kept!r}"
+        assert (await exec_own(host, f"test -e {g}")).retcode == 0, (
+            f"the user's `rm {g}` removed the file, so the console session's `rm -i` alias "
+            f"did not reach a command the user wrote ({kept.value!r})"
+        )
+    finally:
+        await exec_own(host, f"rm -f {f} {g}")
+        await host.run("unalias rm")
+        await host.close()
+
+
+async def test_bb1350_console_set_e_stops_an_own_exec_not_the_shell():
+    """A parent ``set -e``, then ``set -eu``, stops an own exec at its failure; the shell lives.
+
+    The console's exec types into the default session, so the shell the
+    options are set in is the one the exec frame saves and restores them in.
+    """
+    host, _version = _build_guest(_NE, term="console")
+    try:
+        assert (await host.run("set -e")).only.retcode == 0
+        stopped = await exec_own(host, "false; echo after")
+        assert stopped.retcode != 0, f"set -e did not stop the own exec: {stopped!r}"
+        assert "after" not in stopped.value, f"set -e did not stop the own exec: {stopped!r}"
+        assert (await host.run("echo alive")).only.value == "alive"
+
+        assert (await host.run("set -u")).only.retcode == 0
+        unset = await exec_own(host, 'echo "$OTTO_UNSET_1405_VAR"; echo after')
+        assert unset.retcode != 0, f"set -u did not stop the own exec: {unset!r}"
+        assert "after" not in unset.value, f"set -u did not stop the own exec: {unset!r}"
+        assert (await host.run("echo alive")).only.value == "alive"
+    finally:
+        await host.run("set +eu")
         await host.close()

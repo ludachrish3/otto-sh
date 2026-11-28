@@ -22,15 +22,19 @@ from ..host.errors import (
     root_run_or_unreachable,
 )
 from ..host.identity import is_root
+from ..host.survey import own_commands as _own_commands
 from ..result import CommandResult
 from .errors import CheckCommandFailedError, CheckHostUnreachableError
 
 CHECK_HOST_TIMEOUT = 30.0
-LINK_TOOLS = ["tc", "ip", "ping", "socat", "python3", "bash"]
+LINK_TOOLS = _own_commands.LINK_TOOLS
 LINK_VERSIONS = {"iproute2": "tc -V 2>&1 | head -n1"}
 
-TUNNEL_TOOLS = ["socat", "bash", "cksum", "mktemp", "head", "tr", "wc"]
-"""Tools the tunnel check's probes run on a hop; socat plays every role (spec §5.1)."""
+TUNNEL_TOOLS = _own_commands.TUNNEL_TOOLS
+"""Tools the tunnel check's probes run on a hop; socat plays every role (spec §5.1).
+
+The list is the one ``otto.host.survey.own_commands`` defines, where the
+survey builds its list of every utility otto's own commands run from it."""
 
 TUNNEL_VERSIONS = {
     "socat": "socat -V 2>/dev/null | grep 'socat version' | head -n1",

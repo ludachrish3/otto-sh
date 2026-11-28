@@ -87,5 +87,7 @@ This is the pin in force:
 not applicable to this family: console, tftp
 terminal mapping (ssh): onlcr
 terminal mapping (telnet): onlcr
+own commands (session:telnet, as root, a terminal): aliases passed
+own commands (session:telnet, as root, a terminal): shadowing functions passed
 
 "nc_options": {"port_strategy": "netstat", "listener_check": "netstat"}

@@ -666,7 +666,10 @@ async def root_run(
     matching. A caller whose command is a compound script (a ``;`` list, a
     pipe, a redirection) makes it one word itself first
     (:func:`otto.check.fingerprint.one_command`). Elevated exactly when the
-    session user is not root (:func:`~otto.host.identity.is_root`).
+    session user is not root (:func:`~otto.host.identity.is_root`). It is
+    sent through :func:`~otto.host.host.run_own`, so no alias of the user's
+    reaches it: the session's own-command wrapper sits outside the elevation,
+    which still receives *cmd* as given.
 
     *named* is the command an error names, when the caller wrapped its own
     text into *cmd*; it defaults to *cmd*. A non-ok result and a timeout are
@@ -676,11 +679,13 @@ async def root_run(
     Raises:
         HostUnreachableError: the transport raised. (Or *unreachable*, if given.)
     """
+    from .host import run_own  # function-local: otto.host.host imports this module
+
     elevate = not is_root(host.current_user)
     results = await _reached(
         host,
         cmd if named is None else named,
-        host.run(cmd, sudo=elevate, timeout=timeout, log=log),
+        run_own(host, cmd, sudo=elevate, timeout=timeout, log=log),
         unreachable,
     )
     return results[0]

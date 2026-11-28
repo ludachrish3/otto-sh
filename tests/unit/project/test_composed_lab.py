@@ -90,8 +90,9 @@ class _FleetHost(BaseHost):
         expects=None,
         needs_shell=False,
         exec_input=None,
+        owned=False,
     ):
-        del timeout, log, user, expects, needs_shell, exec_input
+        del timeout, log, user, expects, needs_shell, exec_input, owned
         self.events.append((self.id, f"exec:{cmd}"))
         return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
 

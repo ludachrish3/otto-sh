@@ -19,8 +19,8 @@ from ...logger.mode import LogMode
 from ...models.base import cred_identity
 from ...result import CommandResult
 from ...utils import Status
-from ..connections import TERM_BACKENDS, TermMetadata
-from ..host import exec_own
+from ..connections import TERM_BACKENDS, TermMetadata, teardown_step
+from ..host import exec_own, run_own
 from ..login_proxy import cred_for
 from ..options import NcOptions, SnmpOptions
 from ..transfer.nc import (
@@ -52,10 +52,26 @@ from .login import (
     classify_login_error,
     session_login,
 )
+from .own_commands import (
+    ALIAS_CLEANUP,
+    ALIAS_DEFINE,
+    ALIAS_OWN,
+    ALIAS_USE,
+    ALIASED_MARK,
+    CLEANUP_TIMEOUT_S,
+    OWN_COMMAND_UTILITIES,
+    RAN_MARK,
+    TYPE_QUERY,
+    OwnCheckState,
+    OwnCommandsCheck,
+    shadowing_functions,
+    type_output_readable,
+)
 from .owners import DEFAULT_PORTS, SSH_SWEEP_PORTS, SWEEP_ALTERNATES, protocol_for_owner
 from .snmp_check import check_snmp
 from .sweep import SweepRow, parse_scan_ports, sweep_port_set, sweep_ports
 from .verdict import (
+    BOUND_MARGIN_S,
     DIAL_TIMEOUT_S,
     INVENTORY_TIMEOUT_S,
     LOGIN_MARGIN_S,
@@ -172,6 +188,11 @@ class Survey:
     every session at no cost, and a stale pin would corrupt output silently."""
     nc_rungs: "NcRungs | None" = None
     """The netcat strategies measured on the host; ``None`` where no unix session opened."""
+    own_commands: "OwnCommandsCheck | None" = None
+    """What the survey found about otto's own commands on the session it opened.
+
+    ``None`` where no shell session opened. A section of its own, never a
+    verdict: it is not a protocol."""
 
 
 class _Deadline:
@@ -247,7 +268,15 @@ async def _open_own_session(
 
 
 async def _run_only(host: "BaseHost", cmd: str, *, sudo: bool = False) -> "CommandResult":
-    return (await host.run(cmd, sudo=sudo, timeout=INVENTORY_TIMEOUT_S, log=LogMode.NEVER)).only
+    """Run *cmd*, a command the survey wrote, as otto's own: :func:`~otto.host.host.run_own`."""
+    return (
+        await run_own(host, cmd, sudo=sudo, timeout=INVENTORY_TIMEOUT_S, log=LogMode.NEVER)
+    ).only
+
+
+async def _unowned_only(host: "BaseHost", cmd: str, *, timeout: float) -> "CommandResult":
+    """Run *cmd* as the session runs a user's command, aliases and all: a self-test plain run."""
+    return (await host.run(cmd, timeout=timeout, log=LogMode.NEVER)).only
 
 
 async def _exec_only(host: "BaseHost", cmd: str, *, user: "str | None") -> "CommandResult":
@@ -256,6 +285,137 @@ async def _exec_only(host: "BaseHost", cmd: str, *, user: "str | None") -> "Comm
     Never ``host.run``: over ssh that is a different shell and ``PATH``.
     """
     return await exec_own(host, cmd, timeout=INVENTORY_TIMEOUT_S, log=LogMode.NEVER, user=user)
+
+
+_NO_ALIAS_EXPANSION = "this shell expands no aliases here"
+_BUDGET_SPENT = "survey budget exhausted"
+"""The reason a survey step gives when the survey's budget ran out before or while it ran."""
+
+
+class _Inconclusive(Exception):  # noqa: N818 — a private signal, not an error a caller sees
+    """One step of the own-command check proved nothing; the text is the ``not checked`` reason."""
+
+
+def _output(result: "CommandResult") -> str:
+    return result.value if isinstance(result.value, str) else ""
+
+
+async def _own_check_step(
+    deadline: _Deadline, what: str, coro: "Coroutine[Any, Any, CommandResult]"
+) -> "CommandResult":
+    """Await one bounded run of the own-command check; raise ``_Inconclusive`` on no answer.
+
+    A run that raised, timed out (its own timeout answering, or the bound
+    past it), or ran out of the survey's budget is a reason the check was
+    not made, never a verdict. *what* names the run in that reason.
+    """
+    bound = INVENTORY_TIMEOUT_S + BOUND_MARGIN_S
+    budget_bound = deadline.remaining() < bound
+    timed_out = f"the {what} timed out after {INVENTORY_TIMEOUT_S:g}s"
+    try:
+        got = await _bounded(deadline, bound, coro)
+    except Exception as exc:  # a runner's error is the reason, never a crash
+        raise _Inconclusive(f"the {what} failed: {_nc_error(exc)}") from exc
+    if got is not None:
+        if got.timed_out:
+            raise _Inconclusive(timed_out)
+        return got
+    if budget_bound:
+        raise _Inconclusive(_BUDGET_SPENT)
+    raise _Inconclusive(timed_out)
+
+
+async def _alias_cleanup(host: "BaseHost") -> None:
+    """Remove the throwaway alias, under a bound of its own that a spent budget cannot skip.
+
+    Best effort, as every teardown step is: a failure is logged, and the
+    self-test's own outcome stands.
+    """
+    bound = CLEANUP_TIMEOUT_S + BOUND_MARGIN_S
+    with teardown_step(host.name, "own-command alias cleanup"):
+        await _bounded(
+            _Deadline(bound), bound, _unowned_only(host, ALIAS_CLEANUP, timeout=CLEANUP_TIMEOUT_S)
+        )
+
+
+async def _alias_self_test(host: "BaseHost", deadline: _Deadline) -> "tuple[OwnCheckState, str]":
+    """Prove an alias reaches a plain run on *host* and not otto's own; return the state and why.
+
+    The positive control comes first: unless the throwaway alias expands
+    through a plain run, the owned run would pass for want of anything to
+    stop, so the test is ``not checked``. The cleanup runs once the
+    definition was started, whatever happened after it.
+    """
+    started = False
+
+    async def define() -> "CommandResult":
+        nonlocal started
+        started = True
+        return await _unowned_only(host, ALIAS_DEFINE, timeout=INVENTORY_TIMEOUT_S)
+
+    try:
+        await _own_check_step(deadline, "alias definition", define())
+        control = await _own_check_step(
+            deadline,
+            "positive control",
+            _unowned_only(host, ALIAS_USE, timeout=INVENTORY_TIMEOUT_S),
+        )
+        if ALIASED_MARK not in _output(control):
+            return "not checked", _NO_ALIAS_EXPANSION
+        owned = _output(await _own_check_step(deadline, "owned run", _run_only(host, ALIAS_OWN)))
+    except _Inconclusive as exc:
+        return "not checked", str(exc)
+    finally:
+        if started:
+            await _alias_cleanup(host)
+    if RAN_MARK not in owned:
+        return "not checked", "the owned run printed no ran-marker"
+    if ALIASED_MARK in owned:
+        return "failed", "an alias reached otto's own command"
+    return "passed", ""
+
+
+async def _function_report(
+    host: "BaseHost", deadline: _Deadline
+) -> "tuple[OwnCheckState, tuple[str, ...], str]":
+    """Name the shell functions that shadow a utility otto runs; return the state, names and why.
+
+    ``type`` exits non-zero when any name is missing, so its output is read
+    whatever its status. Output without the control's answer
+    (``type_output_readable``), a
+    translated one or none at all, is ``not checked``: finding no function
+    in it proves nothing.
+    """
+    try:
+        got = await _own_check_step(deadline, "type run", _run_only(host, TYPE_QUERY))
+    except _Inconclusive as exc:
+        return "not checked", (), str(exc)
+    out = _output(got)
+    if not type_output_readable(out):
+        return "not checked", (), "type's output could not be read: it holds no answer for eval"
+    shadowed = tuple(shadowing_functions(out, OWN_COMMAND_UTILITIES))
+    return ("failed" if shadowed else "passed"), shadowed, ""
+
+
+async def _check_own_commands(
+    host: "BaseHost", deadline: _Deadline, *, vantage: str
+) -> OwnCommandsCheck:
+    """Check otto's own commands on *host*'s session: the alias self-test, then the function report.
+
+    Every run is bounded by *deadline*, the cleanup by its own bound.
+    *vantage* names where the check ran; the result certifies no other.
+    Nothing is cached: each survey checks again.
+    """
+    aliases, aliases_detail = await _alias_self_test(host, deadline)
+    functions, shadowed, functions_detail = await _function_report(host, deadline)
+    return OwnCommandsCheck(
+        vantage=vantage,
+        aliases=aliases,
+        aliases_detail=aliases_detail,
+        functions=functions,
+        shadowed=shadowed,
+        functions_detail=functions_detail,
+    )
 
 
 class _BudgetSpent(Exception):  # noqa: N818 — a private signal, not an error a caller sees
@@ -526,7 +686,8 @@ def _declared_port_unix(host: "UnixHost", name: str, _kind: Kind) -> int:
 
 
 async def _hop_run(hop: "RemoteHost", timeout: float, cmd: str) -> "CommandResult":
-    return (await hop.run(cmd, timeout=timeout + 2.0, log=LogMode.NEVER)).only
+    """Run the dial *cmd* on *hop* as otto's own, bounded a little past the dial's *timeout*."""
+    return (await run_own(hop, cmd, timeout=timeout + 2.0, log=LogMode.NEVER)).only
 
 
 def dial_for(
@@ -603,7 +764,7 @@ async def _snmp_row(
     """
     got = await _bounded(
         deadline,
-        SNMP_TIMEOUT_S * (SNMP_RETRIES + 1) + 1.0,
+        SNMP_TIMEOUT_S * (SNMP_RETRIES + 1) + BOUND_MARGIN_S,
         check_snmp(
             address=address,
             port=port,
@@ -622,7 +783,7 @@ async def _snmp_row(
             state="timeout",
             tier="dial",
             vantage="controller",
-            detail="survey budget exhausted",
+            detail=_BUDGET_SPENT,
         )
     return got
 
@@ -724,9 +885,7 @@ class _UnixSurvey:
             self.survey.terminal_mappings.setdefault(term, got.terminal_mapping)
 
     def _budget_row(self, c: Candidate, tier: Tier) -> None:
-        self.rows.append(
-            _verdict(c, "timeout", tier, _vantage(self.host), "survey budget exhausted")
-        )
+        self.rows.append(_verdict(c, "timeout", tier, _vantage(self.host), _BUDGET_SPENT))
 
     async def declared_logins(self) -> None:
         if self.host.term not in dialling_terms() and self.host.term in TERM_BACKENDS:
@@ -800,7 +959,7 @@ class _UnixSurvey:
         """
         got = await _bounded(
             self.deadline,
-            DIAL_TIMEOUT_S + 1.0,
+            DIAL_TIMEOUT_S + BOUND_MARGIN_S,
             dial_for(self.host, timeout=DIAL_TIMEOUT_S)(c.port),
         )
         if got is None:
@@ -917,6 +1076,15 @@ class _UnixSurvey:
                 self.rows.append(
                     _verdict(c, "not-checkable", "session", self.session_vantage, _TFTP_REASON)
                 )
+        self.survey.own_commands = await _check_own_commands(
+            self.host, self.deadline, vantage=self._own_commands_vantage()
+        )
+
+    def _own_commands_vantage(self) -> str:
+        """Name where the own-command check runs: the session, its user, terminal or pipe."""
+        mgr = self.host._live_session_mgr()  # noqa: SLF001 — intra-package read of the host's own session manager
+        mode = "a terminal" if mgr._types_into_terminal else "a pipe"  # noqa: SLF001 — the manager's own mode
+        return f"{self.session_vantage}, as {self.host.current_user}, {mode}"
 
     def _applet_row(self, c: Candidate) -> ProtocolVerdict:
         ul = self.userland
@@ -970,9 +1138,7 @@ class _UnixSurvey:
                 f"sftp subsystem refused: {type(exc).__name__}: {exc}",
             )
         if got is None:
-            return _verdict(
-                c, "timeout", "session", self.session_vantage, "survey budget exhausted"
-            )
+            return _verdict(c, "timeout", "session", self.session_vantage, _BUDGET_SPENT)
         return _verdict(c, "supported", "session", self.session_vantage, "subsystem opened")
 
     def _snmp_is_the_hosts_own_address(self) -> bool:
@@ -1027,7 +1193,9 @@ class _UnixSurvey:
         if self.user is not None:
             async with host.as_user(user=self.user):
                 inv = await _bounded(
-                    self.deadline, INVENTORY_TIMEOUT_S * 2 + 1.0, run_inventory(run, elevate=False)
+                    self.deadline,
+                    INVENTORY_TIMEOUT_S * 2 + BOUND_MARGIN_S,
+                    run_inventory(run, elevate=False),
                 )
         else:
             mech = self.userland.elevation if self.userland is not None else "none"
@@ -1035,11 +1203,13 @@ class _UnixSurvey:
             # session is already root or otto will answer the prompt.
             elevate = host._can_elevate(mech)  # noqa: SLF001 — the elevation seam's own decision, not a copy
             inv = await _bounded(
-                self.deadline, INVENTORY_TIMEOUT_S * 2 + 1.0, run_inventory(run, elevate=elevate)
+                self.deadline,
+                INVENTORY_TIMEOUT_S * 2 + BOUND_MARGIN_S,
+                run_inventory(run, elevate=elevate),
             )
             refused = bool(inv is not None and elevate and not inv.elevated and not inv.error)
         if inv is None:
-            self.survey.footnotes.append("inventory: survey budget exhausted before it ran")
+            self.survey.footnotes.append(f"inventory: {_BUDGET_SPENT} before it ran")
             return None
         if inv.error:
             self.survey.footnotes.append(inv.error)
@@ -1358,11 +1528,13 @@ class _UnixSurvey:
         inventory behind it, so ``open`` is all it can support.
         """
         got = await _bounded(
-            self.deadline, DIAL_TIMEOUT_S + 1.0, dial_for(self.host, timeout=DIAL_TIMEOUT_S)(port)
+            self.deadline,
+            DIAL_TIMEOUT_S + BOUND_MARGIN_S,
+            dial_for(self.host, timeout=DIAL_TIMEOUT_S)(port),
         )
         if got is None or got.state != "open":
             if seen_by_inventory:
-                said = "not dialed: survey budget exhausted" if got is None else got.state
+                said = f"not dialed: {_BUDGET_SPENT}" if got is None else got.state
                 self.survey.other_listeners.append(
                     f"{port}/tcp {owner or 'unknown'} ({said} from {_vantage(self.host)})"
                 )
@@ -1443,7 +1615,7 @@ async def _survey_embedded(host: "RemoteHost", *, extra_ports: list[int]) -> Sur
     except Exception as exc:  # noqa: BLE001 — classified, never guessed
         outcome = classify_login_error(exc, who="console")
     if outcome is None:
-        rows.append(_verdict(telnet_c, "timeout", "login", vantage, "survey budget exhausted"))
+        rows.append(_verdict(telnet_c, "timeout", "login", vantage, _BUDGET_SPENT))
     else:
         rows.append(_verdict(telnet_c, outcome.state, "login", vantage, outcome.detail))
     for c in cands:
@@ -1452,7 +1624,7 @@ async def _survey_embedded(host: "RemoteHost", *, extra_ports: list[int]) -> Sur
             if outcome is not None and outcome.state == "supported":
                 detail = "the console session"
             else:
-                detail = outcome.detail if outcome is not None else "survey budget exhausted"
+                detail = outcome.detail if outcome is not None else _BUDGET_SPENT
             rows.append(_verdict(c, state, "session", vantage, detail))
         elif c.protocol == "tftp":
             rows.append(_verdict(c, "not-checkable", "session", vantage, _TFTP_REASON))
@@ -1536,9 +1708,7 @@ async def _embedded_sweep_row(
             deadline, LOGIN_TIMEOUT_S, attempt_console_open(host, row.port, timeout=LOGIN_TIMEOUT_S)
         )
         state, detail = (
-            (login.state, login.detail)
-            if login is not None
-            else ("timeout", "survey budget exhausted")
+            (login.state, login.detail) if login is not None else ("timeout", _BUDGET_SPENT)
         )
         rows.append(
             ProtocolVerdict(
@@ -1592,11 +1762,16 @@ async def _survey_local(host: "BaseHost") -> Survey:
     ]
     survey.supported = ["shell"]
     inv = await _bounded(
-        deadline, INVENTORY_TIMEOUT_S + 1.0, run_inventory(partial(_run_only, host), elevate=False)
+        deadline,
+        INVENTORY_TIMEOUT_S + BOUND_MARGIN_S,
+        run_inventory(partial(_run_only, host), elevate=False),
+    )
+    survey.own_commands = await _check_own_commands(
+        host, deadline, vantage=f"local, as {host.current_user}, a pipe"
     )
     if inv is None or inv.error:
         survey.footnotes.append(
-            inv.error if inv is not None else "inventory: survey budget exhausted before it ran"
+            inv.error if inv is not None else f"inventory: {_BUDGET_SPENT} before it ran"
         )
         return _local_not_applicable(survey)
     survey.other_listeners = [

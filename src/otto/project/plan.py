@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from typing_extensions import final
 
-from ..host.host import BaseHost
+from ..host.host import runs_stock
 from ..host.product import (
     ProductPlan,
     cov_dir_of,
@@ -114,10 +114,13 @@ override of any of them on the host's class is a gap. ``cleanup`` has no entry:
 
 
 def _replaced(host: "Host", verb: str) -> str | None:
-    """Name ``<class>.<verb>`` when *host*'s class overrides that ``BaseHost`` method, else None."""
-    cls = type(host)
-    if getattr(cls, verb) is getattr(BaseHost, verb):
+    """Name ``<class>.<verb>`` when *host* replaces that ``BaseHost`` method, else None.
+
+    Whether it does is :func:`~otto.host.host.runs_stock`'s answer.
+    """
+    if runs_stock(host, verb):
         return None
+    cls = type(host)
     return f"`{cls.__module__}.{cls.__qualname__}.{verb}` replaces the default"
 
 

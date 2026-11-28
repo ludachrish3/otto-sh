@@ -51,13 +51,15 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import pytest_asyncio
 
+from otto.host import session as session_mod
 from otto.host.binary_loader import LlextHexLoader
-from otto.host.command_frame import ExecInput
+from otto.host.command_frame import ExecInput, SessionMarkers
 from otto.host.element import Element
 from otto.host.file_ops import PosixFileOps
 from otto.host.host import BaseHost, Expect, is_dry_run, refuse_declined_elevation
 from otto.host.lab_info import LabInfo
 from otto.host.login_proxy import Cred
+from otto.host.session import _SESSION_ID_LEN
 from otto.host.toolchain import Toolchain
 from otto.host.unix_host import UnixHost
 from otto.logger.mode import LogMode
@@ -225,8 +227,9 @@ class RecordingHost(BaseHost):
         expects: "list[Expect] | None" = None,
         needs_shell: bool = False,
         exec_input: "ExecInput | None" = None,
+        owned: bool = False,
     ) -> CommandResult:
-        del timeout, log, user, expects, needs_shell, exec_input
+        del timeout, log, user, expects, needs_shell, exec_input, owned
         self.exec_calls.append(cmd)
         self.event_log.append(f"exec:{cmd}")
         return self._next_exec_result(cmd)
@@ -407,8 +410,9 @@ class PlanRecorder(UnixHost):
         expects=None,
         needs_shell=False,
         exec_input=None,
+        owned=False,
     ):
-        del timeout, log, user, expects, needs_shell, exec_input
+        del timeout, log, user, expects, needs_shell, exec_input, owned
         self.lines.append(cmd)
         queued = self._scripts.get(cmd)
         output = queued.pop(0) if queued else ""
@@ -471,10 +475,18 @@ class EmbeddedPlanRecorder(RecordingHost):
         expects: "list[Expect] | None" = None,
         needs_shell: bool = False,
         exec_input: "ExecInput | None" = None,
+        owned: bool = False,
     ) -> CommandResult:
         self.lines.append(cmd)
         return await super()._exec_one(
-            cmd, timeout, log, user, expects=expects, needs_shell=needs_shell, exec_input=exec_input
+            cmd,
+            timeout,
+            log,
+            user,
+            expects=expects,
+            needs_shell=needs_shell,
+            exec_input=exec_input,
+            owned=owned,
         )
 
 
@@ -906,3 +918,31 @@ async def piped(tmp_path):
     yield host, conn
     await host.close()
     await conn.reap()
+
+
+_SYNTHETIC = SessionMarkers.for_session(session_id="0" * _SESSION_ID_LEN)
+"""The marker set the sizers render against: a measurement, not a typed payload."""
+
+
+@pytest.fixture
+def frames(monkeypatch: pytest.MonkeyPatch) -> "list[tuple[str, bool]]":
+    """Every ``(cmd, owned)`` a session handed :func:`render_payload` to type.
+
+    The sizers' renders (against :data:`_SYNTHETIC`) are left out: they measure
+    a line, and type nothing.
+    """
+    seen: list[tuple[str, bool]] = []
+    real = session_mod.render_payload
+
+    def spy(frame, cmd, *, m, exec_input, terminal, owned=False):
+        if m != _SYNTHETIC:
+            seen.append((cmd, owned))
+        return real(frame, cmd, m=m, exec_input=exec_input, terminal=terminal, owned=owned)
+
+    monkeypatch.setattr(session_mod, "render_payload", spy)
+    return seen
+
+
+def _owned_of(frames: "list[tuple[str, bool]]", cmd: str) -> list[bool]:
+    """The ``owned`` of each time *cmd* reached the :func:`frames` spy, in order."""
+    return [owned for typed, owned in frames if typed == cmd]

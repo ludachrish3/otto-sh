@@ -40,6 +40,7 @@ from uuid import uuid4
 
 import pytest
 
+from otto.host import session as session_mod
 from otto.host import userland
 from otto.host.command_frame import (
     AshFrame,
@@ -57,6 +58,8 @@ from otto.host.session import (
     _SESSION_ID_LEN,
     SessionManager,
     ShellSession,
+    _command_line_length,
+    _synthetic_lines,
     framed_line_overhead,
     refuse_if_typed_line_would_be_cut,
     render_payload,
@@ -1431,3 +1434,156 @@ async def test_a_command_s_advice_is_its_own_inside_a_sequence(beside, tmp_path)
     message = str(refused.value)
     assert _ADVICE in message, message
     assert _SPLIT not in message, message
+
+
+# --- An owned line is measured by rendering it ------------------------------------
+
+_START = ExecInput(stdin_eof=True, restore=ExecRestore.START)
+_BASE = ExecInput(stdin_eof=True, restore=ExecRestore.BASELINE)
+XI = {
+    None: None,
+    "BASE": _BASE,
+    "START": _START,
+    "GUARDED": ExecInput(stdin_eof=True, restore=ExecRestore.BASELINE, identity="m1"),
+    "CREDENTIAL": ExecInput(stdin_eof=True, restore=ExecRestore.BASELINE, credential=True),
+}
+
+
+def _longest(frame, cmd, xi, owned):
+    return max(len(line) for line in _synthetic_lines(frame, cmd, exec_input=XI[xi], owned=owned))
+
+
+def _ash_mgr():
+    return _manager(AshFrame(), term="telnet")[0]
+
+
+class TestOwnedLinesAreMeasuredRendered:
+    @pytest.mark.parametrize("frame", [BashFrame(), AshFrame()])
+    @pytest.mark.parametrize(
+        ("xi", "today", "owned"), [(None, 52, 87), ("BASE", 165, 200), ("START", 215, 250)]
+    )
+    def test_the_spec_bytes_for_test_e_are_pinned(self, frame, xi, today, owned):
+        assert _command_line_length(frame, "test -e /tmp/x", exec_input=XI[xi]) == today
+        assert _command_line_length(frame, "test -e /tmp/x", exec_input=XI[xi], owned=True) == owned
+
+    @pytest.mark.parametrize("xi", [None, "BASE", "START"])
+    def test_an_empty_owned_command_costs_35_on_either_shape(self, xi):
+        def first(owned):
+            return len(_synthetic_lines(AshFrame(), "", exec_input=XI[xi], owned=owned)[0])
+
+        assert first(True) - first(False) == 35
+
+    def test_the_unquoted_chunk_line_is_276_owned(self):
+        t = "printf %s  | base64 -d >> /tmp/.otto.abc"
+        assert _command_line_length(AshFrame(), t, exec_input=_START, owned=True) == 276
+
+    @pytest.mark.parametrize(("echoes", "ceiling"), [(True, 1022), (False, 4095)])
+    @pytest.mark.parametrize("xi", [None, "BASE", "START", "GUARDED", "CREDENTIAL"])
+    def test_an_owned_line_at_the_ceiling_passes_and_one_over_is_refused(self, echoes, ceiling, xi):
+        base = "echo 'x''x''"
+        cmd = base + "y" * (
+            ceiling - _command_line_length(AshFrame(), base, exec_input=XI[xi], owned=True)
+        )
+        assert _longest(AshFrame(), cmd, xi, True) == ceiling
+
+        def refuse(c, owned):
+            refuse_if_typed_line_would_be_cut(
+                AshFrame(), c, echoes=echoes, exec_input=XI[xi], owned=owned
+            )
+
+        refuse(cmd, True)
+        with pytest.raises(UnsupportedOnUserlandError):
+            refuse(cmd + "y", True)
+        refuse(cmd + "y", False)
+
+    def test_the_owned_refusal_figure_is_the_render_derived_one(self):
+        cmd = "echo '" + "x" * 1100 + "'"
+        with pytest.raises(UnsupportedOnUserlandError) as err:
+            refuse_if_typed_line_would_be_cut(AshFrame(), cmd, echoes=True, owned=True)
+        framing = _longest(AshFrame(), cmd, None, True) - len(cmd)
+        assert framing == 35 + 3 * 2 + 38
+        assert f"framing ({framing} characters)" in str(err.value)
+        assert f"{1022 - framing} characters is the most" in str(err.value)
+
+    def test_no_owned_sizing_path_reads_a_budget(self, monkeypatch):
+        def _boom(*a, **k):
+            raise AssertionError("an owned path read a budget")
+
+        monkeypatch.setattr(session_mod, "typed_line_budget", _boom)
+        monkeypatch.setattr(SessionManager, "line_budget", _boom)
+        monkeypatch.setattr(session_mod, "framed_line_overhead", _boom)
+        mgr = _ash_mgr()
+        assert mgr.line_room(cmd="x", shared=False, owned=True) is not None
+        assert typed_line_room(AshFrame(), "x", echoes=True, owned=True) > 0
+        refuse_if_typed_line_would_be_cut(AshFrame(), "x", echoes=True, owned=True)
+        # The refusal leg proper: a line over the ceiling computes its framing
+        # figure, and must do so by rendering, not by reading a budget.
+        with pytest.raises(UnsupportedOnUserlandError):
+            refuse_if_typed_line_would_be_cut(
+                AshFrame(), "x" * (ASH_ECHOING_LINE_MAX + 1), echoes=True, owned=True
+            )
+
+    @pytest.mark.parametrize("shared", [False, True])
+    def test_line_room_owned_is_typed_line_room_owned_with_the_sessions_restore(self, shared):
+        mgr = _ash_mgr()
+        restore = SessionManager._exec_restore_for(shared)
+        assert mgr.line_room(cmd="x", shared=shared, owned=True) == typed_line_room(
+            mgr._command_frame,
+            "x",
+            echoes=mgr._measured_echoes(),
+            exec_input=ExecInput(stdin_eof=True, restore=restore),
+            owned=True,
+        )
+
+
+class TestOwnedChunksFit:
+    """A shell transfer's chunk is sized on, and fits, the owned line it is sent as."""
+
+    def test_exec_line_room_asks_for_an_owned_line(self):
+        host = _unix()
+        seen = []
+
+        def spy(**kw):
+            seen.append(kw)
+            return 100
+
+        host._session_mgr.line_room = spy  # ty: ignore[invalid-assignment]
+        assert host._exec_line_room(user=None, cmd="c") == 100
+        assert seen[0]["owned"] is True
+
+    @pytest.mark.parametrize("xi", [_START, _BASE], ids=["START", "BASELINE"])
+    @pytest.mark.parametrize("echoes", [True, False])
+    def test_a_maximum_owned_chunk_fits_exactly(self, echoes, xi):
+        codec = Base64Codec("-d")
+        temp = "/tmp/.otto.abc"
+
+        def room(cmd):
+            return typed_line_room(AshFrame(), cmd, echoes=echoes, exec_input=xi, owned=True)
+
+        def refuse(cmd):
+            refuse_if_typed_line_would_be_cut(
+                AshFrame(), cmd, echoes=echoes, exec_input=xi, owned=True
+            )
+
+        n = codec._fitted_chunk_bytes(temp, room)
+        refuse(codec._chunk_command(base64.b64encode(b"A" * n).decode(), ">>", temp))
+        over = codec._chunk_command(base64.b64encode(b"A" * (n + 3)).decode(), ">>", temp)
+        with pytest.raises(UnsupportedOnUserlandError):
+            refuse(over)
+
+    @pytest.mark.parametrize(
+        ("echoes", "xi", "n", "chunks"),
+        [
+            (True, _START, 558, 118),
+            (True, _BASE, 597, 110),
+            (False, _START, 2862, 23),
+            (False, _BASE, 2901, 23),
+        ],
+        ids=["echo-START", "echo-BASELINE", "quiet-START", "quiet-BASELINE"],
+    )
+    def test_the_64k_chunk_counts_are_pinned(self, echoes, xi, n, chunks):
+        def room(cmd):
+            return typed_line_room(AshFrame(), cmd, echoes=echoes, exec_input=xi, owned=True)
+
+        got = Base64Codec("-d")._fitted_chunk_bytes("/tmp/.otto.abc", room)
+        assert (got, -(-65536 // got)) == (n, chunks)

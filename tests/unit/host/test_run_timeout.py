@@ -526,12 +526,18 @@ class TestContainerExecOverride:
         from otto.host.docker_host import DockerContainerHost
         from otto.host.host import BaseHost
 
-        base_params = inspect.signature(BaseHost.exec).parameters
+        # `_own` is the one deliberate difference: the container's override
+        # does not take it, since its own commands reach the parent through
+        # `_exec_delegated`, so `exec_own` calls it without the keyword.
+        base_params = {
+            n: p for n, p in inspect.signature(BaseHost.exec).parameters.items() if n != "_own"
+        }
         container_params = inspect.signature(DockerContainerHost.exec).parameters
+        assert "_own" in inspect.signature(BaseHost.exec).parameters
         assert list(container_params) == list(base_params)
-        for name in base_params:
-            assert container_params[name].kind == base_params[name].kind, name
-            assert container_params[name].default == base_params[name].default, name
+        for name, param in base_params.items():
+            assert container_params[name].kind == param.kind, name
+            assert container_params[name].default == param.default, name
 
     @pytest.mark.asyncio
     async def test_sudo_rewrites_to_user_root_and_delegates(self):

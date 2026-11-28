@@ -566,6 +566,17 @@ class CommandFrame(ABC):
         """
         return cmd
 
+    def own_body(self, *, cmd: str) -> str:
+        """Return *cmd*, a command otto wrote, as a frame places it so no alias reaches it.
+
+        The returned text runs *cmd* with no alias of the session's
+        expanded, leaves the session's aliases as they were, and is a
+        complete command :meth:`frame` and :meth:`frame_exec` may place
+        where a command goes. The default changes nothing; a dialect whose
+        shell expands aliases overrides it.
+        """
+        return cmd
+
     @abstractmethod
     def frame(self, cmd: str, *, m: SessionMarkers) -> str:
         """Full write payload that runs ``cmd`` bracketed by the sentinels."""
@@ -1117,6 +1128,29 @@ class BashFrame(CommandFrame):
         return cmd.replace("\t", LITERAL_NEXT + "\t")
 
     @override
+    def own_body(self, *, cmd: str) -> str:
+        r"""Return ``( \unalias -a 2>&- || :; \eval '<body>' )`` for an own command *cmd*.
+
+        The body is the one both frames place (``_frame_body``), written inside single quotes, so a
+        quote in it becomes ``'\''``. Each piece: the backslash before
+        ``unalias`` and ``eval`` stops an alias of that name from being
+        expanded in their place; ``unalias -a`` clears every alias, in the
+        subshell only, so the session's own are kept; ``2>&-`` and ``|| :``
+        let a shell with no ``unalias`` carry on; the outer ``( )`` is that
+        subshell; the literal is always quoted, even a single word, so a
+        shell that rewrites a bare word (zsh's global aliases) leaves it
+        alone. The wrapper lengthens the typed line, so every sizer of an owned
+        line renders it through ``render_payload``
+        rather than adding a fixed overhead.
+
+        A subclass whose :meth:`frame` writes ``(`` just before the body
+        would form ``((``, which a shell reads as arithmetic: it must put a
+        space or newline there.
+        """
+        body = self._frame_body(cmd).replace("'", "'\\''")
+        return f"( \\unalias -a 2>&- || :; \\eval '{body}' )"
+
+    @override
     def frame(self, cmd: str, *, m: SessionMarkers) -> str:
         # Bracket the command with echoes; the END sentinel embeds ``$?`` so the
         # exit code travels back inside the marker. The command sits in a
@@ -1126,10 +1160,11 @@ class BashFrame(CommandFrame):
         # call waited out its timeout (#678). The newline ends the command
         # however it ends. The shell reads the whole group before running
         # BEGIN, so a continuation prompt prints BEFORE the BEGIN marker,
-        # never inside the output. Not `eval '<cmd>'`: quoting makes the typed
-        # length depend on the command's quotes, and a line budget sized by a
-        # fixed framing overhead would then overrun. The body is _frame_body's,
-        # the one rule frame_exec applies too.
+        # never inside the output. A user's command is not `eval '<cmd>'`:
+        # quoting would make its typed length depend on its quotes. otto's own
+        # command is (own_body), and every sizer of an owned line renders it
+        # rather than adding a fixed overhead. The body is _frame_body's, the
+        # one rule frame_exec applies too.
         return f'echo "{m.begin}"; {{ {self._frame_body(cmd)}\n}}; echo "{m.end_prefix}$?__"\n'
 
     @override

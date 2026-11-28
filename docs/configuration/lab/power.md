@@ -38,8 +38,11 @@ controller itself is built only when the host is; a controller that fails to
 build fails that host's construction with
 {class}`~otto.host.PowerConstructionError`, naming the stage and the host.
 
-A power command runs through the controller's `exec` with no `terminal`
-choice; which mode it gets is in {ref}`otto-own-exec`.
+A power command is one of otto's own commands, so no alias of the
+controller's shell reaches it, within the limits that {ref}`otto-own-exec`
+lists. A power command that relied on an alias needs the remedy given there.
+It runs through the controller's `exec` with no `terminal` choice, which the
+same section explains.
 
 See {doc}`../../cli/host/capabilities/power` for the runtime API (`host.power()`,
 `host.reboot(hard=True)`), and {ref}`power-controllers` for registering a

@@ -361,20 +361,30 @@ class _ClosingWitness(_RecordingPty):
         await super().close()
 
 
-@pytest.mark.parametrize("name", _CANCEL_SHELLS)
-@pytest.mark.asyncio
-async def test_a_timed_out_pooled_exec_returns_once_its_command_is_gone(name, tmp_path):
-    """By the time the pool closes the stopped session, the process its command started has exited.
+def _long_running(start, *, trap: bool) -> str:
+    """A command that writes its pid to *start*, prints :data:`ARMED`, and runs until stopped.
 
-    The command's process takes a moment to die on the interrupt (its INT trap
-    sleeps first), so only a stop that waits for the shell to come back sees
-    it gone.
+    With *trap* its INT trap sleeps first, so it dies a moment after the
+    interrupt and only a stop that waits for the shell to come back sees it
+    gone. Without, it dies on the interrupt.
     """
-    start = tmp_path / "pid"
-    cmd = (
-        'sh -c \'trap "sleep 1; exit 0" INT; '
-        f'echo $$ > {start}; echo arm""ed; while :; do sleep 0.1; done\''
-    )
+    handler = 'trap "sleep 1; exit 0" INT; ' if trap else ""
+    return f"sh -c '{handler}echo $$ > {start}; echo arm\"\"ed; while :; do sleep 0.1; done'"
+
+
+_STOPPED = [
+    pytest.param(False, False, id="plain"),
+    pytest.param(False, True, id="plain-owned"),
+    pytest.param(True, False, id="int-trap"),
+]
+"""``(trap, owned)``: what every shell stops cleanly, on either session shape.
+
+The owned INT-trap command is bash's alone
+(:func:`test_an_owned_int_trapping_exec_is_gone_once_stopped_on_bash`)."""
+
+
+async def _stop_pooled_witnessed(name, start, *, trap: bool, owned: bool) -> None:
+    """Time out one pooled exec of :func:`_long_running`; its command is gone by the close."""
     mgr = _mgr()
     made: list[_ClosingWitness] = []
 
@@ -386,9 +396,10 @@ async def test_a_timed_out_pooled_exec_returns_once_its_command_is_gone(name, tm
     try:
         result = await _exec(
             mgr,
-            cmd=cmd,
+            cmd=_long_running(start, trap=trap),
             timeout=3,
             exec_input=ExecInput(stdin_eof=True, restore=ExecRestore.BASELINE),
+            owned=owned,
         )
         assert result.timed_out
         (session,) = made
@@ -400,6 +411,82 @@ async def test_a_timed_out_pooled_exec_returns_once_its_command_is_gone(name, tm
     finally:
         for s in made:
             await s.close()
+
+
+async def _stop_on_the_shared_terminal(name, start, *, trap: bool, owned: bool) -> None:
+    """Time out one exec of :func:`_long_running` on the default session; gone before the next.
+
+    The shared terminal (run's own session, a console's) is recovered, not
+    closed, so the stopped command must be gone before the next command is
+    typed, and that command must answer.
+    """
+    mgr = _mgr()
+    made: list[_RecordingPty] = []
+
+    def factory():
+        made.append(_RecordingPty(name))
+        return made[-1]
+
+    mgr._session_factory = factory
+    try:
+        result = await mgr.run_cmd(
+            cmd=_long_running(start, trap=trap),
+            timeout=3,
+            exec_input=ExecInput(stdin_eof=True, restore=ExecRestore.START),
+            **({"owned": True} if owned else {}),
+        )
+        assert result.timed_out
+        (session,) = made
+        assert session.armed.is_set(), "the command never started within its budget"
+        assert not _running(int(start.read_text())), "the command outlived its stop"
+        nxt = await mgr.run_cmd(cmd="echo again", timeout=5)
+        assert (nxt.timed_out, nxt.value, nxt.retcode) == (False, "again", 0)
+        assert made == [session], "the shared terminal was recovered, not replaced"
+    finally:
+        for s in made:
+            await s.close()
+
+
+@pytest.mark.parametrize(("trap", "owned"), _STOPPED)
+@pytest.mark.parametrize("name", _CANCEL_SHELLS)
+@pytest.mark.asyncio
+async def test_a_timed_out_pooled_exec_returns_once_its_command_is_gone(
+    name, trap, owned, tmp_path
+):
+    """By the time the pool closes the stopped session, the process its command started has exited.
+
+    An INT-trapping command takes a moment to die on the interrupt, so only a
+    stop that waits for the shell to come back sees it gone. An *owned*
+    command is typed one subshell deeper (the own-command wrapper); the
+    interrupt still reaches it.
+    """
+    await _stop_pooled_witnessed(name, tmp_path / "pid", trap=trap, owned=owned)
+
+
+@pytest.mark.parametrize(("trap", "owned"), _STOPPED)
+@pytest.mark.parametrize("name", _CANCEL_SHELLS)
+@pytest.mark.asyncio
+async def test_a_timed_out_exec_on_the_shared_terminal_is_gone_before_the_next(
+    name, trap, owned, tmp_path
+):
+    """The shared terminal's shape (``ExecRestore.START``): recovered, its command gone first."""
+    await _stop_on_the_shared_terminal(name, tmp_path / "pid", trap=trap, owned=owned)
+
+
+@pytest.mark.skipif("bash" not in _CANCEL_SHELLS, reason="bash is not installed")
+@pytest.mark.parametrize("shape", ["pooled", "shared"])
+@pytest.mark.asyncio
+async def test_an_owned_int_trapping_exec_is_gone_once_stopped_on_bash(shape, tmp_path):
+    """An owned command that traps INT is gone once stopped, on bash: a documented limit elsewhere.
+
+    dash and BusyBox sh are left out. There, ``\\eval`` keeps the
+    own-command wrapper's subshell as the command's parent: the subshell dies
+    on the interrupt at once, the shell comes back, and a command that traps
+    INT can outlive the stop. bash waits for a child that handles the
+    interrupt before acting on it, so the stop still waits for the command.
+    """
+    stop = _stop_pooled_witnessed if shape == "pooled" else _stop_on_the_shared_terminal
+    await stop("bash", tmp_path / "pid", trap=True, owned=True)
 
 
 @pytest.mark.parametrize("how", ["timeout", "cancel"])

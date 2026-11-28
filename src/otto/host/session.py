@@ -136,6 +136,7 @@ from .host import (
     Expect,
     ShellCommand,
     _announce_dry_send,
+    _owned_choice,
     is_dry_run,
     refuse_declined_elevation,
     refuse_declined_match,
@@ -471,7 +472,7 @@ def begin_exec_log(
     return xl
 
 
-async def _log_and_run(
+async def _log_and_run(  # noqa: PLR0913 — the one live step: each keyword is one thing its three callers already resolved
     session: "ShellSession",
     log_command: Callable[[str, LogMode], None],
     log_output: Callable[[str, LogMode], None],
@@ -483,6 +484,7 @@ async def _log_and_run(
     exec_input: "ExecInput | None",
     host: str,
     write_progress: "Callable[[int, int], None] | None" = None,
+    owned: bool = False,
 ) -> CommandResult:
     """Log *cmd* unless *mode* is NEVER, then run it on *session*, its sink and redaction set.
 
@@ -492,7 +494,8 @@ async def _log_and_run(
     pooled one (``SessionManager._run_framed``, its caller folding it). Under
     NEVER nothing is logged and the session's own debug trace is redacted. A
     delegated call (``exec_input.exec_log``) logs as ``resolve_exec_log``
-    answers instead.
+    answers instead. *owned* (a command otto wrote) reaches the session only
+    when set; the log names *cmd*, never the wrapper the session types it in.
     """
     # Before the command is logged: a refused command was never sent. *host*
     # names the host in the refusal.
@@ -506,6 +509,7 @@ async def _log_and_run(
         redact=xl.redact,
         write_progress=write_progress,
         exec_input=exec_input,
+        **_owned_choice(owned),
     )
 
 
@@ -623,6 +627,7 @@ def render_payload(
     m: SessionMarkers,
     exec_input: "ExecInput | None",
     terminal: bool,
+    owned: bool = False,
 ) -> str:
     """Return what a session types for *cmd*: the ``run`` frame, or the ``exec`` frame.
 
@@ -634,7 +639,14 @@ def render_payload(
     Otherwise an ``exec``:
     :meth:`~otto.host.command_frame.CommandFrame.frame_exec` with the call's
     stdin, restore and credential. The one renderer of a command's payload.
+
+    *owned* says otto wrote *cmd*: the frame is handed
+    :meth:`~otto.host.command_frame.CommandFrame.own_body`'s text in its
+    place, so no alias of the session's reaches it. The identity guard and
+    :meth:`~otto.host.command_frame.CommandFrame.typed` still wrap the result.
     """
+    if owned:
+        cmd = frame.own_body(cmd=cmd)
     if exec_input is None:
         payload = frame.frame(cmd, m=m)
     else:
@@ -682,6 +694,7 @@ def refuse_if_typed_line_would_be_cut(
     host: str = "",
     exec_escapes: bool = True,
     exec_input: "ExecInput | None" = None,
+    owned: bool = False,
 ) -> None:
     """Refuse *cmd* when the terminal it is typed through would silently shorten it.
 
@@ -747,6 +760,18 @@ def refuse_if_typed_line_would_be_cut(
     (``BaseHost._exec_plain`` with the call's user, elevation and prompts),
     the same decision that would refuse that ``terminal=False``.
 
+    *owned* says *cmd* is a command otto wrote, which :func:`render_payload`
+    types inside the frame's own-command wrapper. The line is then measured
+    rendered, wrapper and quote escaping included, so no byte cost of either
+    is written here.
+
+    The figure the message gives for otto's framing is the rendered line's
+    length less the longest line of *cmd* itself, so it is derived from the
+    render and never restated. It is advice: on a multi-line command whose
+    first line renders longest but whose longest line is another, it is
+    generous for the first line. The refusal itself always judges the
+    rendered lines.
+
     Raises:
         ~otto.host.errors.UnsupportedOnUserlandError: *frame* is ash and the
             typed line is over :func:`typed_line_ceiling`.
@@ -756,11 +781,13 @@ def refuse_if_typed_line_would_be_cut(
     """
     if not isinstance(frame, AshFrame):
         return
-    longest = max(len(line) for line in _synthetic_lines(frame, cmd, exec_input=exec_input))
+    longest = max(
+        len(line) for line in _synthetic_lines(frame, cmd, exec_input=exec_input, owned=owned)
+    )
     ceiling = typed_line_ceiling(frame, echoes=echoes)
     if longest <= ceiling:
         return
-    overhead = framed_line_overhead(frame, exec_input=exec_input)
+    framing = longest - max(len(line) for line in cmd.split("\n"))
     terminal = (
         "BusyBox ash's line editor keeps intact on one line while the terminal still "
         "echoes (`stty -echo` did not take at the handshake)"
@@ -778,9 +805,9 @@ def refuse_if_typed_line_would_be_cut(
         host=host,
         attempted=(
             f"a {len(cmd)}-character command, which otto types as a {longest}-character "
-            f"line once otto's framing ({overhead} characters) is added to it — over "
+            f"line once otto's framing ({framing} characters) is added to it — over "
             f"the {ceiling} {terminal}, so "
-            f"{ceiling - overhead} characters is the most any one line of a "
+            f"{ceiling - framing} characters is the most any one line of a "
             f"command may be here. {way_out}"
         ),
     )
@@ -820,6 +847,12 @@ def typed_line_budget(
     costs a multi-line caller a few dozen characters it could have spent on
     those later lines, and the alternative is a budget whose value depends on
     the shape of a command the caller has not built yet.
+
+    It sizes an UNOWNED command only: it renders an empty command without
+    ``owned``, so for a command otto wrote (:func:`typed_line_room` with
+    ``owned=True``) it leaves out the own-command wrapper and the quote
+    escaping alike. A caller that types an owned line renders its real
+    template with :func:`typed_line_room` instead.
     """
     return typed_line_room(frame, "", echoes=echoes, exec_input=exec_input)
 
@@ -830,15 +863,19 @@ def typed_line_room(
     *,
     echoes: bool,
     exec_input: "ExecInput | None" = None,
+    owned: bool = False,
 ) -> int:
     """Characters that text inserted into *cmd*'s first line may add before its line is cut.
 
     The ceiling (:func:`typed_line_ceiling`) less the line *cmd*'s first line
     is typed on, RENDERED (:func:`render_payload`), so whatever the frame does
-    to the command is counted: a console's exec frame quotes it as one word,
-    and every single quote in it then types as four characters. Negative
-    when that line is already over. The inserted text must be quote-free
-    (base64 is), so it types as itself.
+    to the command is counted. The frame and, for an *owned* line (a command
+    otto wrote, typed inside the own-command wrapper,
+    :meth:`~otto.host.command_frame.BashFrame.own_body`), the wrapper decide
+    what the command's line holds. The wrapper's quoting lengthens an owned
+    line, so its room is measured by rendering it, never by a written cost.
+    Negative when that line is already over. The
+    inserted text must be quote-free (base64 is), so it types as itself.
 
     The one sizing helper for a caller that builds its own command around a
     payload (``ShellFileTransfer``'s chunk command): it measures its command
@@ -848,7 +885,7 @@ def typed_line_room(
     """
     frame = frame_or_default(frame)
     return typed_line_ceiling(frame, echoes=echoes) - _command_line_length(
-        frame, cmd, exec_input=exec_input
+        frame, cmd, exec_input=exec_input, owned=owned
     )
 
 
@@ -857,19 +894,21 @@ _LINE_PROBE = "OTTOFRAMEPROBE"
 
 
 def _synthetic_lines(
-    frame: "CommandFrame", cmd: str, *, exec_input: "ExecInput | None"
+    frame: "CommandFrame", cmd: str, *, exec_input: "ExecInput | None", owned: bool = False
 ) -> "list[str]":
     """Return the physical lines *frame* types for *cmd*, against the synthetic marker set."""
     markers = SessionMarkers.for_session(session_id="0" * _SESSION_ID_LEN)
     # terminal=True: a line is only ever measured for a session that types at one.
     return (
-        render_payload(frame, cmd, m=markers, exec_input=exec_input, terminal=True)
+        render_payload(frame, cmd, m=markers, exec_input=exec_input, terminal=True, owned=owned)
         .rstrip("\n")
         .split("\n")
     )
 
 
-def _command_line_length(frame: "CommandFrame", cmd: str, *, exec_input: "ExecInput | None") -> int:
+def _command_line_length(
+    frame: "CommandFrame", cmd: str, *, exec_input: "ExecInput | None", owned: bool = False
+) -> int:
     """Length of the line *cmd*'s first line is typed on, framing and quoting included.
 
     Rendered with :data:`_LINE_PROBE` in front of *cmd*, so the line is
@@ -880,7 +919,7 @@ def _command_line_length(frame: "CommandFrame", cmd: str, *, exec_input: "ExecIn
     line = next(
         (
             x
-            for x in _synthetic_lines(frame, _LINE_PROBE + cmd, exec_input=exec_input)
+            for x in _synthetic_lines(frame, _LINE_PROBE + cmd, exec_input=exec_input, owned=owned)
             if _LINE_PROBE in x
         ),
         None,
@@ -888,7 +927,8 @@ def _command_line_length(frame: "CommandFrame", cmd: str, *, exec_input: "ExecIn
     if line is None:
         # A frame that transforms the command beyond recognition: charge the
         # whole empty frame, as before the bash/ash frame split its lines.
-        return len("\n".join(_synthetic_lines(frame, "", exec_input=exec_input))) + len(cmd)
+        empty = _synthetic_lines(frame, "", exec_input=exec_input, owned=owned)
+        return len("\n".join(empty)) + len(cmd)
     return len(line) - len(_LINE_PROBE)
 
 
@@ -904,6 +944,9 @@ def framed_line_overhead(frame: "CommandFrame", *, exec_input: "ExecInput | None
     escapes the command (``{cmd!r}``) still contains a plain probe word, so
     its quotes are counted too. Rendered against a synthetic marker set; only
     the marker LENGTH affects the arithmetic.
+
+    Read only by :func:`typed_line_budget`'s documentation and the busybox
+    support page's pin; no sizing path reads it.
     """
     return _command_line_length(frame, "", exec_input=exec_input)
 
@@ -2053,6 +2096,7 @@ class ShellSession(ABC):
         redact: bool = False,
         write_progress: Callable[[int, int], None] | None = None,
         exec_input: ExecInput | None = None,
+        owned: bool = False,
     ) -> CommandResult:
         """Execute a shell command with sentinel-based output demarcation.
 
@@ -2080,6 +2124,8 @@ class ShellSession(ABC):
                 post-recovery restore line; an interrupted one marked
                 :attr:`~otto.host.command_frame.ExecInput.disposable` is
                 stopped and left dead instead (``_stop_disposable``).
+            owned: ``True`` when otto wrote *cmd*: it then runs with none of
+                the session's aliases expanded (:func:`render_payload`).
 
         Returns:
             CommandResult with exit code extracted from the sentinel.
@@ -2137,6 +2183,7 @@ class ShellSession(ABC):
                     redact,
                     write_progress,
                     exec_input=exec_input,
+                    owned=owned,
                 ),
                 timeout=timeout,
             )
@@ -2406,8 +2453,12 @@ class ShellSession(ABC):
         write_progress: Callable[[int, int], None] | None = None,
         *,
         exec_input: ExecInput | None = None,
+        owned: bool = False,
     ) -> CommandResult:
         """Send sentinel-wrapped command, handle expects, surface output.
+
+        *owned* is :meth:`run_cmd`'s: the payload is rendered from the
+        command's :meth:`~otto.host.command_frame.CommandFrame.own_body`.
 
         Output is read line-by-line. How it reaches ``on_output`` depends on the
         frame's :attr:`~otto.host.command_frame.CommandFrame.streams_output_live`:
@@ -2440,6 +2491,7 @@ class ShellSession(ABC):
             m=self._markers,
             exec_input=exec_input,
             terminal=self.reads_a_terminal,
+            owned=owned,
         )
         # Truncate for the log so a multi-line script doesn't dominate the
         # output. The frame seam is the natural call site to instrument once —
@@ -5835,6 +5887,7 @@ class SessionManager:
         exec_input: ExecInput | None = None,
         terminal: bool | None = None,
         exec_escapes: bool = False,
+        owned: bool = False,
     ) -> CommandResult:
         """Run *cmd* on the default session, creating it if needed.
 
@@ -5872,6 +5925,10 @@ class SessionManager:
         (``_exec_restore_for``, here and nowhere else for this session), is
         measured by the refusal as the exec frame it types, and
         :meth:`ShellSession.run_cmd` runs it in that frame. ``None`` for a ``run``.
+
+        *owned* marks a command otto wrote: both refusals measure it, and the
+        session types it, inside the frame's own-command wrapper
+        (:meth:`~otto.host.command_frame.CommandFrame.own_body`).
         """
         exec_input = self._with_restore_for(True, exec_input)
         # The host's answer for this call: a run's (*exec_escapes*), or the exec's own.
@@ -5891,6 +5948,7 @@ class SessionManager:
                 host=self._name,
                 exec_escapes=exec_escapes,
                 exec_input=exec_input,
+                **_owned_choice(owned),
             )
         session = await self._ensure_session(terminal=terminal)
         # *log* is folded already: the host's `_run_one` folds its standing mode in.
@@ -5905,9 +5963,10 @@ class SessionManager:
             exec_input=exec_input,
             exec_escapes=exec_escapes,
             write_progress=write_progress,
+            **_owned_choice(owned),
         )
 
-    async def _run_framed(
+    async def _run_framed(  # noqa: PLR0913 — the one framed step: each keyword is one thing its callers already resolved
         self,
         session: ShellSession,
         cmd: str,
@@ -5920,6 +5979,7 @@ class SessionManager:
         exec_input: ExecInput | None,
         exec_escapes: bool,
         write_progress: Callable[[int, int], None] | None = None,
+        owned: bool = False,
     ) -> CommandResult:
         """Run *cmd* framed on the open *session*.
 
@@ -5932,7 +5992,8 @@ class SessionManager:
         session's echo fact and in the frame *exec_input* selects); then
         :func:`_log_and_run` logs it under the folded *mode* through
         *log_command* and *log_output* and runs it. *exec_input* is passed on
-        exactly as the caller holds it.
+        exactly as the caller holds it, and so is *owned* (a command otto
+        wrote), to the refusal and the run alike.
         """
         if session.reads_a_terminal:
             refuse_if_typed_line_would_be_cut(
@@ -5942,6 +6003,7 @@ class SessionManager:
                 host=self._name,
                 exec_escapes=exec_escapes,
                 exec_input=exec_input,
+                **_owned_choice(owned),
             )
         return await _log_and_run(
             session,
@@ -5954,6 +6016,7 @@ class SessionManager:
             exec_input=exec_input,
             host=self._name,
             write_progress=write_progress,
+            **_owned_choice(owned),
         )
 
     @staticmethod
@@ -5986,6 +6049,7 @@ class SessionManager:
         expects: "list[Expect | CredentialExpect] | None" = None,
         user: str | None = None,
         exec_input: ExecInput | None = None,
+        owned: bool = False,
     ) -> CommandResult:
         """Run *cmd* as an ``exec`` on the default session, the one ``run`` uses.
 
@@ -6011,6 +6075,8 @@ class SessionManager:
         the command and the switch back (see ``UnixHost._run_exec``). A *user* other than the
         session's current one reaching here is refused by name rather than
         run as the wrong user.
+
+        *owned* marks a command otto wrote, passed on to :meth:`run_cmd`.
         """
         current = self.current_user
         if user is not None and user != current:
@@ -6020,7 +6086,12 @@ class SessionManager:
                 f"switch the session first (host.exec(user=...) does)"
             )
         return await self.run_cmd(
-            cmd=cmd, expects=expects, timeout=timeout, log=log, exec_input=exec_input
+            cmd=cmd,
+            expects=expects,
+            timeout=timeout,
+            log=log,
+            exec_input=exec_input,
+            **_owned_choice(owned),
         )
 
     async def exec_pooled(
@@ -6033,6 +6104,7 @@ class SessionManager:
         user: str | None = None,
         exec_input: ExecInput | None = None,
         plain: bool = False,
+        owned: bool = False,
     ) -> CommandResult:
         """Run *cmd* as an ``exec`` on a pooled shell session opened for *user*.
 
@@ -6100,6 +6172,10 @@ class SessionManager:
         :func:`refuse_if_typed_line_would_be_cut` measured in the exec frame
         and against the acquired session's echo fact, before anything is typed;
         the session goes back to the free-list untouched.
+
+        *owned* marks a command otto wrote: the refusal measures it, and the
+        session types it, inside the frame's own-command wrapper
+        (:meth:`~otto.host.command_frame.CommandFrame.own_body`).
         """
         # NO logging here: `_run_framed` logs the command, once.
         exec_input = self._with_restore_for(False, exec_input)
@@ -6114,6 +6190,7 @@ class SessionManager:
             log=log,
             expects=expects,
             exec_input=exec_input,
+            **_owned_choice(owned),
         )
         if not session._session.identity_lost:  # noqa: SLF001 — the manager's own pooled session
             return result
@@ -6129,6 +6206,7 @@ class SessionManager:
             log=log,
             expects=expects,
             exec_input=exec_input,
+            **_owned_choice(owned),
         )
         if session._session.identity_lost:  # noqa: SLF001 — the manager's own pooled session
             raise LoginProxyError(
@@ -6148,8 +6226,12 @@ class SessionManager:
         log: LogMode,
         expects: "list[Expect | CredentialExpect] | None",
         exec_input: ExecInput | None,
+        owned: bool = False,
     ) -> CommandResult:
-        """Run *cmd* on the pooled *session* of *key* and mode *plain*, then keep or close it."""
+        """Run *cmd* on the pooled *session* of *key* and mode *plain*, then keep or close it.
+
+        *owned* marks a command otto wrote, passed on to :meth:`_run_framed`.
+        """
         mark = session._session.identity_mark  # noqa: SLF001 — the manager's own pooled session
         if exec_input is not None:
             # A command otto gives up on here is stopped, never restored or
@@ -6172,6 +6254,7 @@ class SessionManager:
                 timeout=timeout,
                 exec_input=exec_input,
                 exec_escapes=exec_input is not None and exec_input.exec_escapes,
+                **_owned_choice(owned),
             )
         finally:
             await self._release_pooled(session, key, plain=plain)
@@ -6258,10 +6341,16 @@ class SessionManager:
         sessions measured: echo off only once every open session showed it.
         It is :meth:`line_room` for an empty command, and a caller that builds
         its own command around a payload asks that instead.
+
+        It sizes an UNOWNED command only (see :func:`typed_line_budget`): for
+        a command otto wrote, a caller asks ``line_room(owned=True)``, which
+        renders its real template.
         """
         return self.line_room(cmd="", shared=shared, plain=plain)
 
-    def line_room(self, *, cmd: str, shared: bool, plain: bool = False) -> int | None:
+    def line_room(
+        self, *, cmd: str, shared: bool, plain: bool = False, owned: bool = False
+    ) -> int | None:
         """Characters a quote-free payload inserted into *cmd*'s first line may add in an ``exec``.
 
         ``None`` exactly where :meth:`line_budget` is (no line discipline:
@@ -6269,7 +6358,8 @@ class SessionManager:
         sessions read a pipe). Otherwise :func:`typed_line_room`'s, rendered
         through the exec frame typed with the restore of the session
         *shared* names (``_exec_restore_for``), with the echo fact
-        :meth:`line_budget` reads.
+        :meth:`line_budget` reads. *owned* says *cmd* is a command otto wrote,
+        typed inside the own-command wrapper.
         """
         if plain or not self._types_into_terminal:
             return None
@@ -6281,6 +6371,7 @@ class SessionManager:
             cmd,
             echoes=self._measured_echoes(),
             exec_input=ExecInput(stdin_eof=True, restore=self._exec_restore_for(shared)),
+            owned=owned,
         )
 
     def _measured_echoes(self) -> bool:

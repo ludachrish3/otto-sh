@@ -1009,6 +1009,10 @@ code, registered from an `init` module — {doc}`../extend/extending-backends`
 has the contract and a copyable registration, and the bed case study's
 {doc}`../developing/bed-case-study/customizations` page walks through three.
 
+An alias that the shell's startup files or a session-setup hook defines
+reaches your own `run()` and `exec()` wherever the shell expands aliases,
+and not otto's own commands ({ref}`with the limits listed there <otto-own-exec>`).
+
 (session-run-order)=
 
 ### What runs, in order

@@ -1218,7 +1218,13 @@ class TestConsoleTermTransfers:
         mgr = host._session_mgr
 
         async def fake_run_cmd(
-            cmd, expects=None, timeout=0.0, log=None, write_progress=None, exec_input=None
+            cmd,
+            expects=None,
+            timeout=0.0,
+            log=None,
+            write_progress=None,
+            exec_input=None,
+            owned=False,  # otto's own commands (the file ops, the transfer, the probe) are owned
         ):
             calls.append((cmd, timeout))
             return _cs(command=cmd, output="ok")

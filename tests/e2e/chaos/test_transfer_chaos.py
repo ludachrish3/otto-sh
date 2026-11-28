@@ -269,11 +269,11 @@ def test_sigint_mid_get_no_orphan_listener(chaos_bed, chaos_rng, tmp_path):
 
 # The first chunk command's INFO echo (`Host._log_command`). Codec-specific by
 # construction: `Base64Codec.send_chunks` writes each chunk as
-# `printf '%s' '<b64>' | base64 -d >> <temp>`, and the anchor guest is pinned
+# `printf %s <b64> | base64 -d >> <temp>`, and the anchor guest is pinned
 # partly BECAUSE its userland has a real base64 applet (see
 # `_bed.BUSYBOX_CHAOS_ELEMENT`) -- on the 1.16.1 guest the same transfer would
 # run the uuencode codec and emit a heredoc, not this line.
-_GUEST_CHUNK_MARKER = "| printf '%s'"
+_GUEST_CHUNK_MARKER = "| printf %s"
 
 
 def _guest_names(directory: str) -> list:
