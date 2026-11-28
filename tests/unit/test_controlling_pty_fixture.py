@@ -116,3 +116,31 @@ def test_a_typed_line_is_over_only_when_the_shell_prompts_again(name: str):
         printed = shell.run("echo next")
     assert not printed.startswith("$ "), f"{name}: the prompt leads the next output: {printed!r}"
     assert "\nnext\r" in printed or printed.startswith("next"), f"{name}: {printed!r}"
+
+
+@pytest.mark.parametrize("name", [name for name, _ in SHELLS if name == "zsh"])
+def test_a_zsh_started_inside_the_shell_reads_no_startup_file(name: str, tmp_path):
+    """A zsh the shell starts reads what ``zsh -f`` reads, so it eats no typeahead (#1442).
+
+    A work shell's start line starts a plain ``zsh``, and the cut sweep types
+    the entry proof behind it at once. A zsh reading its startup files can
+    read keys from the terminal first: the new-user menu when ``HOME`` holds
+    no startup file, and Ubuntu's global zshrc's ``compinit``, which asks
+    whether to ignore insecure directories when a directory on ``fpath`` is
+    group or world writable (GitHub's runner image makes ``/usr/share``
+    world writable). Each reads one key, the head of the line typed ahead.
+    Here ``fpath`` leads with such a directory, and the line typed ahead must
+    run from its first byte.
+    """
+    insecure = tmp_path / "fpath"
+    insecure.mkdir()
+    insecure.chmod(0o777)
+    fpath = subprocess.run(
+        ["zsh", "-fc", "print -rn -- ${(j.:.)fpath}"], capture_output=True, text=True, check=True
+    ).stdout
+    with interactive_shell(name, env={"FPATH": f"{insecure}:{fpath}"}) as shell:
+        shell.send("zsh -i\n")
+        shell.send("echo X$((6*7))Y\n")
+        out = shell.wait_for_output(re.compile(r"X42Y\r*\n"), READY_TIMEOUT)
+    assert "zsh-newuser-install" not in out, f"{name}: {out[-300:]!r}"
+    assert "compinit" not in out, f"{name}: {out[-300:]!r}"
