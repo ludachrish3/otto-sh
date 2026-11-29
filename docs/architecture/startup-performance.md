@@ -188,6 +188,30 @@ above. Use it to see **where the syscalls actually go** — run it once
 before a change and once after to confirm the change moved the number that
 matters, rather than assuming it did.
 
+(startup-cache-comparison)=
+
+### Comparing with and without the cache
+
+Count file operations, never wall clock:
+
+```console
+$ otto cache disable
+$ strace -c -f -e trace=%file,getdents64 otto -h > /dev/null
+$ otto cache enable
+$ otto -h > /dev/null          # rebuilds the cache: the settings change made it stale
+$ strace -c -f -e trace=%file,getdents64 otto -h > /dev/null
+```
+
+Compare the `calls` figure on the `total` row (`strace -c` prints to stderr,
+so `> /dev/null` keeps the table visible). The import budget's reference
+project gives the scale: the harness's measured baselines in
+[`3.12.json`](https://github.com/ludachrish3/otto-sh/blob/main/tests/unit/import_budget/ceilings/3.12.json)
+are about 3.3k file operations for `help_project`, a cold first run (no cache
+yet, a full bootstrap that also writes one), against about 2.8k for
+`help_project_warm`, a warm run. A cache-off run never writes the cache, so its
+cost is at or below the cold figure. The gap grows with what your projects'
+init modules import, since a cache-off run imports them every time.
+
 ## Startup follows the verb
 
 Each command should pay only for its own verb: `otto host local exec`

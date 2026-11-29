@@ -223,3 +223,44 @@ The per-project primitives stay public and supported —
 files with the same sharing contract, and shares `deploy`'s compose primitives;
 reach for it when you genuinely want a single project's stack rather than a
 use-case.
+
+### Deploy a use-case for a test run
+
+otto never starts a container because you used it
+({ref}`docker-start-first`), so start the stack before anything touches its
+containers. `integration` below is a use-case declared in `[[docker.use_cases]]`,
+as {doc}`../cli/docker/first-deploy` declares `demo`. From the shell, deploy it:
+
+```text
+otto docker compose up --build integration
+```
+
+From a test run, deploy it once for the whole run in a session-scoped
+fixture, in the `conftest.py` at the root of your tests directory. The fixture
+runs under `otto test`, whose event loop is session-scoped (see
+{doc}`host-scopes`):
+
+```python
+import pytest_asyncio
+
+from otto.docker import deploy
+
+
+@pytest_asyncio.fixture(scope="session")
+async def integration():
+    return await deploy("integration", build=True)
+```
+
+A test that names the fixture gets the
+{class}`~otto.docker.deployment.UseCaseStack`, and its containers are hosts
+like any other:
+
+```python
+async def test_api_answers(integration):
+    await integration.hosts["api"].run("./run-tests")
+```
+
+`deploy` leaves the stack running when the run ends; use
+{func}`~otto.docker.deployment.deployed` instead to tear it down again (see
+[above](#docker-from-instructions-and-tests)). A project whose compose files are not part of
+a use-case starts its own stack with {func}`~otto.docker.compose.compose_up`.

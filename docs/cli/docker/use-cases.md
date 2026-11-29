@@ -615,20 +615,12 @@ and this answers what *would happen*.
 
 ## From instructions and tests
 
-The CLI is a thin wrapper. The same deployment from Python:
-
-```python
-from otto.docker import deployed
-
-
-async with deployed("integration", own=True) as stack:
-    await stack.hosts["api"].run("./run-tests")
-```
-
-{func}`~otto.docker.deployment.deployed` is the recommended scope — see
-{doc}`../../setup/test-recipes` for the sharing contract and
-{mod}`otto.docker.deployment` for `deploy`, `teardown` and
-{class}`~otto.docker.deployment.UseCaseStack`.
+The same deployment from Python is
+{func}`~otto.docker.deployment.deployed`; its sharing contract and a
+session-scoped test fixture are in
+[Docker from instructions and tests](../../setup/test-recipes.md#docker-from-instructions-and-tests)
+and [Deploy a use-case for a test run](../../setup/test-recipes.md#deploy-a-use-case-for-a-test-run),
+and `deploy`, `teardown` and the signatures in {mod}`otto.docker.deployment`.
 
 ## Errors
 
