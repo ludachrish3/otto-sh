@@ -294,8 +294,8 @@ class EmbeddedHost(UserlandHost, RemoteHost):
         :meth:`~otto.host.host.BaseHost.rebuild_connections` calls: how a host
         moves to another event loop (or a rebooted board). The old
         manager's transports may belong to a dead loop, so they are abandoned
-        rather than closed, except for what it holds beyond the board,
-        released at once (``ConnectionManager.abandon``): a cached console
+        rather than closed: released at once, with no I/O
+        (``ConnectionManager.abandon``). That includes a cached console
         client, since the console server serves one client and a client left
         holding it would refuse every dial the new manager makes, and its hop
         transports, which nothing else would close.

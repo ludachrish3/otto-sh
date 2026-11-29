@@ -41,6 +41,9 @@ class _Closer:
     close_all = _close
     close = _close
 
+    def _abandon(self) -> None:
+        """A dropped session manager's sync release (``SessionManager._abandon``): nothing held."""
+
 
 def _unix():
     return make_host("test1")

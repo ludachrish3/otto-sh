@@ -2279,6 +2279,10 @@ name	otto.host:HostLoopError	class
 mro	otto.host:HostLoopError	{otto.errors:OttoError} @builtin:builtins.RuntimeError @builtin:builtins.Exception @builtin:builtins.BaseException
 call	otto.host:HostLoopError	sync	PK:host_id:- KO:owner:- KO:caller:-
 abstract	otto.host:HostLoopError	-
+name	otto.host:HostLoopForcedError	class
+mro	otto.host:HostLoopForcedError	{otto.errors:OttoError} @builtin:builtins.RuntimeError @builtin:builtins.Exception @builtin:builtins.BaseException
+call	otto.host:HostLoopForcedError	sync	PK:host_id:- KO:loop:-
+abstract	otto.host:HostLoopForcedError	-
 name	otto.host:HostReadiness	class
 mro	otto.host:HostReadiness	-
 call	otto.host:HostReadiness	sync	@manifest:construct=false

@@ -1883,6 +1883,9 @@ subclass = false
 [symbols."otto.host:HostLoopError"]
 positional = ["host_id"]
 
+[symbols."otto.host:HostLoopForcedError"]
+positional = ["host_id"]
+
 [symbols."otto.host:HostReadiness"]
 construct = false
 subclass = false

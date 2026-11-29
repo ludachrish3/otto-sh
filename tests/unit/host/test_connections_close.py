@@ -54,6 +54,9 @@ class _FakeFtp:
     async def quit(self) -> None:
         await self._points.point("ftp", surface=Surface.NETWORK)
 
+    def close(self) -> None:
+        """aioftp's sync close: what a cancelled teardown calls on a client it detached."""
+
 
 class _FakeTelnet:
     def __init__(self, points: ChaosPoints) -> None:

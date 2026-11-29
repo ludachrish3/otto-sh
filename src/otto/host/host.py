@@ -3643,6 +3643,10 @@ class BaseHost(ABC):
         Called by every connection-touching step (through
         :meth:`_live_session_mgr` and the family accessors) before any I/O:
 
+        - a forced run abandoned the running loop's hosts
+          (``otto.invocation.is_forced``): raise
+          :class:`~otto.host.loop_owner.HostLoopForcedError`, before anything
+          changes, so nothing dials anew while the run exits;
         - no running loop, or the owner IS the running loop: nothing to do;
         - the owner is a different loop that is still open: raise
           :class:`~otto.host.loop_owner.HostLoopError` — its transports can
@@ -3660,6 +3664,13 @@ class BaseHost(ABC):
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
+        # Function-scope, as register below: the leaf is read when a loop is claimed.
+        from ..invocation import is_forced
+
+        if is_forced(loop):
+            from .loop_owner import HostLoopForcedError  # the raise path only
+
+            raise HostLoopForcedError(self.id, loop=loop)
         owner = self._owner_loop
         if owner is loop:
             return
@@ -3778,9 +3789,9 @@ class BaseHost(ABC):
     def rebuild_connections(self) -> None:
         """Replace this host's connection managers, dropping the old ones unclosed.
 
-        What the old ones hold beyond the device, a console line and hop
-        transports, is released at once, synchronously; the rest is left to
-        die with the device or its loop.
+        Everything the old ones hold, the device's own transports, a console
+        line and hop transports, is released at once, synchronously, with no
+        I/O: aborted, never drained or logged out of.
 
         How a host moves to another event loop or past a rebooted device, and
         what to call after changing its ``hop``: the next use dials fresh.

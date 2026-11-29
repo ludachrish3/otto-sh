@@ -1118,6 +1118,47 @@ _INTERRUPT_STATUS_LINE = (
 )
 
 
+_REFUSED_HOST_WORK_LINE = "otto: cleanup abandoned — host work after the forced interrupt refused"
+"""The forced run's one line for host work its abandoned body still tried (see below)."""
+
+
+def _report_refused_host_work(loop: asyncio.AbstractEventLoop) -> None:
+    """Report host work the abandoned body still tries on *loop* in one line, not a traceback.
+
+    Installed once a run is forced, after its hosts are abandoned: a
+    ``finally`` in the body that runs a command then raises
+    :class:`~otto.host.loop_owner.HostLoopForcedError` (an
+    ``otto.invocation._ForcedLoopRefusal``), which ``asyncio.run``
+    would print as an unhandled exception during shutdown, traceback and
+    all. That error alone becomes one best-effort line on stderr, beside the
+    interrupt status line, and only the first time; every other exception
+    goes to the handler the loop had before (asyncio's default when none).
+    """
+    previous = loop.get_exception_handler()
+    reported = False
+
+    def handler(target: asyncio.AbstractEventLoop, context: "dict[str, Any]") -> None:
+        nonlocal reported
+        from .invocation import _ForcedLoopRefusal  # this path only: off the startup graph
+
+        if not isinstance(context.get("exception"), _ForcedLoopRefusal):
+            if previous is not None:
+                previous(target, context)
+            else:
+                target.default_exception_handler(context)
+            return
+        if reported:
+            return
+        reported = True
+        try:
+            sys.stderr.write(_REFUSED_HOST_WORK_LINE + "\n")
+            sys.stderr.flush()
+        except (OSError, ValueError):  # a broken or closed stderr, as for the status line
+            pass
+
+    loop.set_exception_handler(handler)
+
+
 class _InterruptedCommand(Exception):  # noqa: N818 — name fixed by the chaos-plan spec
     """Internal: the command was interrupted; carries signal + force flag out of the loop."""
 
@@ -1262,11 +1303,16 @@ class _CommandRun:
                 pass
             except BaseException as exc:  # noqa: BLE001 — body outcome deferred past the sweep
                 body_error = exc
-            # A forced run never releases: its loop closes with the boundary still
-            # held, and the next registration on any loop forgets that registry.
             if not self.forced:
                 with contextlib.suppress(_ForcedAbandon):
                     await self._race_force(boundary.release(label=label))
+            # Forced before or during the release: abandon the loop's hosts now,
+            # with no await, so a close the abandoned body or a cut-short sweep
+            # awaits on the way out finds nothing to drain, and nothing dials
+            # anew. The boundary stays held; the loop's close forgets it.
+            if self.forced:
+                boundary.force(label=label)
+                _report_refused_host_work(loop)
         finally:
             if self._deadline_handle is not None:
                 self._deadline_handle.cancel()

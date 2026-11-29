@@ -1490,6 +1490,15 @@ class ShellSession(ABC):
         """Close the session and release resources."""
         ...
 
+    def _abandon(self) -> None:  # noqa: B027 — an empty default is the POINT: most sessions ride a connection their manager aborts
+        """Release, synchronously and with no I/O, what this session holds beyond its connection.
+
+        For a session manager dropped unclosed (:meth:`SessionManager._abandon`).
+        A session over a host connection holds nothing of its own: aborting
+        the connection ends it. Only the local shell, a process of otto's own,
+        overrides it (:meth:`LocalSession._abandon`).
+        """
+
     async def end_input(self) -> None:  # noqa: B027 — an empty default is the POINT: only a pipe shell exits on its input's end
         """Before a :meth:`close`, let an idle shell exit on the end of its input, where it can.
 
@@ -3642,6 +3651,41 @@ class LocalSession(_PatternReaderTransport, ShellSession):
                 self._process = None
             self._alive = False
             self._initialized = False
+
+    @override
+    def _abandon(self) -> None:
+        """Kill the shell's process group and release its pipes now, synchronously. Never raises.
+
+        The synchronous counterpart of :meth:`close`, for a manager dropped
+        unclosed: the group gets ``KILL`` at once, with no ``TERM`` grace and
+        no wait for the leader's exit, since nothing will await this session
+        again. As in :meth:`close`, a shell that already exited on the end of
+        its input gets no signal. The pipes and the transport are closed so
+        the process cannot outlive otto on them; a step that fails (on a
+        closed loop) is logged at debug level and never skips the rest.
+        """
+        proc, transport = self._process, self._transport
+        self._process = self._transport = None
+        self._alive = False
+        self._initialized = False
+        if proc is None:
+            return
+        steps: list[tuple[str, Callable[[], object]]] = []
+        # The transport closes first, while the shell still lives: its close()
+        # closes every pipe, polls the leader and KILLs it if alive. A poll
+        # after our own kill, or after the shell exited on its input's end,
+        # could reap the leader first, leaving asyncio's child watcher to log
+        # "Unknown child process" and report 255. The group kill follows.
+        if transport is not None:
+            steps.append(("transport close", transport.close))
+        if not (self._input_ended and self._leader_exited.is_set()):
+            stoppable = process_stop.LocalStoppable(proc, self._leader_exited)
+            steps.append(("group kill", lambda: stoppable.send("KILL")))
+        for what, step in steps:
+            try:
+                step()
+            except (OSError, RuntimeError) as exc:  # noqa: PERF203 — a reaped group, a closed loop
+                logger.debug(f"{self._log_tag}: abandon {what} failed (non-fatal): {exc!r}")
 
 
 class _DockerSshSession(SshSession):
@@ -6733,6 +6777,29 @@ class SessionManager:
         result = await self._session.expect(pattern, timeout=timeout)
         _relay_expect_read(self._session, result, self._log_output, log)
         return result
+
+    def _abandon(self) -> None:
+        """Drop every session synchronously, with no I/O; the counterpart of :meth:`close_all`.
+
+        For a host dropping this manager unclosed (a rebuild, a forced run's
+        abandonment). Each session releases what it holds beyond its
+        connection (:meth:`ShellSession._abandon`): a local shell's process
+        group is killed, so it cannot outlive otto. One session's failure is
+        logged at debug level and never skips the others.
+        """
+        named = [handle._session for handle in self._named_sessions.values()]  # noqa: SLF001 — the manager owns its handles
+        sessions = [self._session, self._plain_session, *named]  # the pools' are named
+        self._session = self._plain_session = None
+        self._baseline_user = None
+        self._named_sessions.clear()
+        self._exec_pools.clear()
+        for session in sessions:
+            if session is None:
+                continue
+            try:
+                session._abandon()  # noqa: SLF001 — the manager owns its sessions
+            except Exception as exc:  # noqa: BLE001 — one session never skips the rest
+                logger.debug(f"{self._name}: abandoning a session failed (non-fatal): {exc!r}")
 
     async def close_all(self) -> None:
         """Close the default session and all named sessions."""

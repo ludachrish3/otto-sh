@@ -209,10 +209,16 @@ class LocalHost(PosixPrivilege, PosixFileOps, BaseHost):
     def _rebuild_connections(self) -> None:
         """Recreate the session manager and transfer backend, dropping the old ones unclosed.
 
-        How a host moves to another event loop: the old shell's pipes belong
-        to that loop and cannot be driven from another, so they are abandoned
-        rather than closed. ``__post_init__`` builds through here too.
+        How a host moves to another event loop, and how a forced run
+        abandons it: the old shells' pipes belong to their loop and cannot be
+        driven from another, so they are abandoned rather than closed. Each
+        old shell's process group is killed and its pipes released at once,
+        with no I/O (``SessionManager._abandon``), so none outlives otto.
+        ``__post_init__`` builds through here too.
         """
+        old = getattr(self, "_session_mgr", None)  # none yet when __post_init__ builds
+        if old is not None:
+            old._abandon()  # noqa: SLF001 — intra-package: the host drops its own manager
         self._session_mgr = SessionManager(
             name=self.name,
             log_command=self._log_command,

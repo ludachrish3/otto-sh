@@ -103,7 +103,7 @@ from otto.host.errors import (
     UntypableCommandError,
 )
 from otto.host.login_proxy import LoginProxyError
-from otto.host.loop_owner import HostLoopError
+from otto.host.loop_owner import HostLoopError, HostLoopForcedError
 from otto.host.power import PowerConstructionError, PowerControlError
 from otto.host.recursive_transfer import ListingError
 from otto.host.targeting import UnknownHostError
@@ -274,6 +274,7 @@ CASES: list[tuple[type[BaseException], type[BaseException]]] = [
     (RawLandingError, RuntimeError),
     (HopTransportTornDownError, RuntimeError),
     (HostLoopError, RuntimeError),
+    (HostLoopForcedError, RuntimeError),
     (AppShellActiveError, RuntimeError),
     (AppShellTimeoutError, TimeoutError),
     (WaitTimeoutError, TimeoutError),

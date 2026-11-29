@@ -83,6 +83,7 @@ if TYPE_CHECKING:
     from .host import is_dry_run as is_dry_run
     from .local_host import LocalHost as LocalHost
     from .loop_owner import HostLoopError as HostLoopError
+    from .loop_owner import HostLoopForcedError as HostLoopForcedError
     from .mount import Mount as Mount
     from .mount import mount_for as mount_for
     from .os_profile import HostClassEntry as HostClassEntry
@@ -202,6 +203,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "is_dry_run": "otto.host.host",
     "LocalHost": "otto.host.local_host",
     "HostLoopError": "otto.host.loop_owner",
+    "HostLoopForcedError": "otto.host.loop_owner",
     "Mount": "otto.host.mount",
     "mount_for": "otto.host.mount",
     "OsProfile": "otto.host.os_profile",
@@ -307,6 +309,7 @@ __all__ = [
     "HostKeyRefusal",
     "HostKeyRefusedError",
     "HostLoopError",
+    "HostLoopForcedError",
     "HostReadiness",
     "HostSession",
     "HostSpec",
