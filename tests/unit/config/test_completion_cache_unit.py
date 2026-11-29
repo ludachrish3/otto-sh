@@ -58,7 +58,16 @@ def _sections_file(
 
     at = int(time.time()) if generated_at is None else generated_at
     payloads = {
-        "names": ({"instructions": [], "hosts": []} if names_payload is None else names_payload),
+        "names": (
+            {
+                "instructions": [],
+                "hosts": [],
+                "project_scopes": cc.collect_project_scopes(projects),
+                "owners": {key: {} for key in cc.PAYLOAD_OWNERS},
+            }
+            if names_payload is None
+            else names_payload
+        ),
     }
     return {
         "schema": cc.SCHEMA_VERSION,
@@ -167,6 +176,7 @@ def _pending(label: str, backend: str, root: Path, **raw: object) -> PendingLabS
 def _ttl_project(tmp_path: Path, backend: str | None = None) -> MagicMock:
     """A project declaring one [[lab.sources]] entry on *backend* (None = none)."""
     project = MagicMock()
+    project.name = "sut"  # a scope record stores the name
     project.root = tmp_path / "sut"
     project.init = []
     project.libs = []
@@ -225,6 +235,8 @@ def test_a_project_double_without_lab_sources_reads_as_json(tmp_path: Path) -> N
     assert cc._cache_ttl_seconds([bare]) == cc.CACHE_TTL_SECONDS
 
     automocked = MagicMock()  # .lab_sources iterates empty; .reservation_settings is a Mock
+
+    automocked.name = "sut"  # a scope record stores the name
     automocked.os_profiles = {}
     assert cc._cache_ttl_seconds([automocked]) == cc.CACHE_TTL_SECONDS
 
@@ -294,6 +306,8 @@ def test_fingerprint_moves_when_a_source_lab_file_is_edited(
     lab_file = write_lab_json(lab_dir / "lab.json", [{"ip": "10.0.0.1", "element": "test1"}])
 
     project = MagicMock()
+
+    project.name = "sut"  # a scope record stores the name
     project.root = root
     project.init = []
     project.libs = []
@@ -329,6 +343,8 @@ def test_fingerprint_ignores_a_custom_source_with_no_files(tmp_path: Path) -> No
     touch_settings(root)
 
     project = MagicMock()
+
+    project.name = "sut"  # a scope record stores the name
     project.root = root
     project.init = []
     project.libs = []
@@ -353,6 +369,8 @@ def test_read_cache_rejects_schema_mismatch(tmp_path: Path, monkeypatch) -> None
     from unittest.mock import MagicMock
 
     fake_project = MagicMock()
+
+    fake_project.name = "sut"  # a scope record stores the name
     fake_project.root = tmp_path / "sut"
     fake_project.root.mkdir()
     touch_settings(fake_project.root)
@@ -502,13 +520,14 @@ def test_a_counting_option_records_that_it_takes_no_value() -> None:
 def test_the_two_schema_constants_move_together() -> None:
     import otto._shim_complete
 
-    assert otto._shim_complete.SCHEMA == cc.SCHEMA_VERSION == 34
+    assert otto._shim_complete.SCHEMA == cc.SCHEMA_VERSION == 35
 
 
 def test_an_older_cache_is_not_served(tmp_path: Path, monkeypatch) -> None:
     """A version-33 file, whatever it holds, is a miss."""
     monkeypatch.setenv("OTTO_HOME", str(tmp_path))
     project = MagicMock()
+    project.name = "sut"  # a scope record stores the name
     project.root = tmp_path / "sut"
     project.root.mkdir()
     touch_settings(project.root)
@@ -528,6 +547,7 @@ def test_an_older_cache_is_not_served(tmp_path: Path, monkeypatch) -> None:
 def test_the_option_candidates_round_trip(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("OTTO_HOME", str(tmp_path))
     project = MagicMock()
+    project.name = "sut"  # a scope record stores the name
     project.root = tmp_path / "sut"
     project.root.mkdir()
     touch_settings(project.root)
@@ -637,6 +657,7 @@ def test_write_read_cache_round_trips_backend_names(tmp_path: Path, monkeypatch)
 
     monkeypatch.setenv("OTTO_HOME", str(tmp_path))
     fake_project = MagicMock()
+    fake_project.name = "sut"  # a scope record stores the name
     fake_project.root = tmp_path / "sut"
     fake_project.root.mkdir()
     touch_settings(fake_project.root)
@@ -987,6 +1008,7 @@ def test_write_read_cache_round_trips_commands(tmp_path: Path, monkeypatch) -> N
     """write_cache/read_cache carry the 'commands' key through a round trip."""
     monkeypatch.setenv("OTTO_HOME", str(tmp_path))
     fake_project = MagicMock()
+    fake_project.name = "sut"  # a scope record stores the name
     fake_project.root = tmp_path / "sut"
     fake_project.root.mkdir()
     touch_settings(fake_project.root)
@@ -1012,6 +1034,7 @@ def test_read_cache_defaults_commands_to_empty_list(tmp_path: Path, monkeypatch)
     """A cache entry written without 'commands' reads back as an empty list."""
     monkeypatch.setenv("OTTO_HOME", str(tmp_path))
     fake_project = MagicMock()
+    fake_project.name = "sut"  # a scope record stores the name
     fake_project.root = tmp_path / "sut"
     fake_project.root.mkdir()
     touch_settings(fake_project.root)
@@ -1032,6 +1055,7 @@ def test_write_read_cache_round_trips_hosts_by_lab(tmp_path: Path, monkeypatch) 
     """write_cache/read_cache carry the 'hosts_by_lab' map through a round trip."""
     monkeypatch.setenv("OTTO_HOME", str(tmp_path))
     fake_project = MagicMock()
+    fake_project.name = "sut"  # a scope record stores the name
     fake_project.root = tmp_path / "sut"
     fake_project.root.mkdir()
     touch_settings(fake_project.root)
@@ -1057,6 +1081,7 @@ def test_read_cache_defaults_hosts_by_lab_to_empty_dict(tmp_path: Path, monkeypa
     """A cache entry written without 'hosts_by_lab' reads back as an empty dict."""
     monkeypatch.setenv("OTTO_HOME", str(tmp_path))
     fake_project = MagicMock()
+    fake_project.name = "sut"  # a scope record stores the name
     fake_project.root = tmp_path / "sut"
     fake_project.root.mkdir()
     touch_settings(fake_project.root)
@@ -1076,6 +1101,7 @@ def test_read_cache_defaults_hosts_by_lab_to_empty_dict(tmp_path: Path, monkeypa
 def test_write_read_cache_round_trips_the_class_map_projects_and_links(tmp_path, monkeypatch):
     monkeypatch.setenv("OTTO_HOME", str(tmp_path))
     fake_project = MagicMock()
+    fake_project.name = "sut"  # a scope record stores the name
     fake_project.root = tmp_path / "sut"
     fake_project.root.mkdir()
     touch_settings(fake_project.root)
@@ -1102,6 +1128,7 @@ def test_read_cache_rejects_a_malformed_class_map(tmp_path, monkeypatch):
     """A dict is what every consumer indexes; anything else is a miss, not a crash."""
     monkeypatch.setenv("OTTO_HOME", str(tmp_path))
     fake_project = MagicMock()
+    fake_project.name = "sut"  # a scope record stores the name
     fake_project.root = tmp_path / "sut"
     fake_project.root.mkdir()
     touch_settings(fake_project.root)
@@ -1145,6 +1172,7 @@ _NON_DOCKER_HOST = {
 def _make_fake_project(tmp_path: Path) -> MagicMock:
     """Build a minimal fake Project whose lab path is tmp_path."""
     fake_project = MagicMock()
+    fake_project.name = "sut"  # a scope record stores the name
     fake_project.root = tmp_path / "sut"
     fake_project.root.mkdir(parents=True, exist_ok=True)
     touch_settings(fake_project.root)
@@ -1225,6 +1253,7 @@ def _make_fingerprint_project(
 ) -> MagicMock:
     """Build a fake Project suitable for names-digest tests."""
     fake_project = MagicMock()
+    fake_project.name = "sut"  # a scope record stores the name
     fake_project.root = tmp_path / "sut"
     fake_project.root.mkdir(parents=True, exist_ok=True)
     touch_settings(fake_project.root)
@@ -1395,6 +1424,7 @@ def test_a_hanging_host_source_is_bounded_not_waited_on(monkeypatch, caplog) -> 
     monkeypatch.setattr(cc, "_enumerate_host_summaries", _never_returns)
     monkeypatch.setattr(cc, "_SUMMARY_MEMO", {})
     project = MagicMock()
+    project.name = "sut"  # a scope record stores the name
     project.root = Path("/nowhere-hang")
 
     started = time.monotonic()
@@ -1430,6 +1460,7 @@ def test_the_deadline_drop_carries_a_structured_marker(monkeypatch) -> None:
     monkeypatch.setattr(cc, "_enumerate_host_summaries", _slow)
     monkeypatch.setattr(cc, "_SUMMARY_MEMO", {})
     project = MagicMock()
+    project.name = "sut"  # a scope record stores the name
     project.root = Path("/nowhere-slow")
     [drop] = cc.project_host_drops(
         project, cc.InventoryResolution(), profiles=ProfileContext.empty()
@@ -1449,6 +1480,7 @@ def test_a_working_host_source_is_untouched_by_the_deadline(monkeypatch) -> None
     )
     monkeypatch.setattr(cc, "_SUMMARY_MEMO", {})
     project = MagicMock()
+    project.name = "sut"  # a scope record stores the name
     project.root = Path("/nowhere-ok")
     assert (
         cc.project_host_summaries(
@@ -1478,6 +1510,7 @@ def test_one_enumeration_per_project_however_many_collectors_ask(monkeypatch) ->
     monkeypatch.setattr(cc, "_enumerate_host_summaries", _count)
     monkeypatch.setattr(cc, "_SUMMARY_MEMO", {})
     project = MagicMock()
+    project.name = "sut"  # a scope record stores the name
     project.root = Path("/memo")
 
     for _ in range(3):
@@ -1519,6 +1552,7 @@ def test_a_backend_that_explodes_does_not_reach_the_terminal(monkeypatch, capsys
     monkeypatch.setattr(cc, "_enumerate_host_summaries", _explodes)
     monkeypatch.setattr(cc, "_SUMMARY_MEMO", {})
     project = MagicMock()
+    project.name = "sut"  # a scope record stores the name
     project.root = Path("/boom")
 
     assert (
@@ -1583,6 +1617,7 @@ def _cache_project(tmp_path: Path, name: str = "sut") -> MagicMock:
     malformed settings file. An empty dict is a project that declares none.
     """
     project = MagicMock()
+    project.name = "sut"  # a scope record stores the name
     project.root = tmp_path / name
     project.root.mkdir()
     touch_settings(project.root)

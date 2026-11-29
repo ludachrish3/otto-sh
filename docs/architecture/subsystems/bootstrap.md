@@ -73,10 +73,12 @@ already see and what they asked for:
   cleanup that dies rather than removing what it can leaves the lab dirtier
   than it found it, and a report that dies whole is worse than a report with
   a row in it.
-- **Help and completion list every instruction whatever the lab.** Discovery
-  and dispatch answer different questions; a list that changed shape with the
-  lab would leave a user unable to find out that an instruction exists at
-  all.
+- **Help and completion offer only what the run's projects contribute**,
+  decided before the lab loads, so a menu shows what can run under the
+  selection rather than everything every project registered. A user can
+  still find a hidden entry: typed in full, its `--help` prints and dispatch
+  gives the refusal that names `-I`, and `-I <project>` lists it again
+  ({ref}`project-scope-help`).
 
 `[project] lab_patterns` has no default, and a table without it applies to no
 lab: every-lab is spelled `[".*"]`, out loud, so match-all is a visible choice

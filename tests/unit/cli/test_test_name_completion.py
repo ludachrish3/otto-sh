@@ -30,6 +30,7 @@ from otto.config import completion_cache as cc
 from otto.config.env import is_otto_env_var
 from otto.suite import run_tests
 from otto.suite.run import _refresh_tables
+from tests._fixtures.clickctx import chain
 from tests._fixtures.import_log_project import ImportLogProject, logged_test
 
 _A = "class TestA:\n" + logged_test("test_a1", "    ") + "\n" + logged_test("test_a2", "    ")
@@ -49,7 +50,8 @@ def _projects():
 
 
 def _tab(incomplete: str = "") -> list[str]:
-    return _names_completer(None, incomplete)  # type: ignore[arg-type]  # ctx is unused
+    """``otto test <TAB>`` with no selection: every project's names."""
+    return _names_completer(chain("otto", "test", root_params={}), incomplete)
 
 
 @pytest.fixture(autouse=True)
@@ -836,12 +838,14 @@ def test_a_check_refreshes_exactly_what_moved(checked, sessions, change, collect
 def test_the_markers_are_what_pytest_registered_and_applied(project, sessions, child):
     from otto.suite.markers import OTTO_MARKERS
 
-    offered = _markers_completer(None, "")  # type: ignore[arg-type]  # ctx is unused
+    offered = _markers_completer(chain("otto", "test", root_params={}), "")
 
     assert "nested_mine" in offered, "registered by a nested conftest"
     assert "asyncio" in offered, "registered by a plugin"
     assert set(OTTO_MARKERS) <= set(offered)
-    assert _markers_completer(None, "slow or nest") == ["slow or nested_mine"]  # type: ignore[arg-type]
+    assert _markers_completer(chain("otto", "test", root_params={}), "slow or nest") == [
+        "slow or nested_mine"
+    ]
     assert len(child) == 1
 
 
@@ -854,7 +858,7 @@ def test_a_marker_only_applied_is_offered(project, sessions, child):
         ),
     )
 
-    assert "applied_only" in _markers_completer(None, "app")  # type: ignore[arg-type]
+    assert "applied_only" in _markers_completer(chain("otto", "test", root_params={}), "app")
 
 
 # ── the real console script ───────────────────────────────────────────────────

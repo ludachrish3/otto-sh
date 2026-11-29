@@ -15,6 +15,7 @@ import inspect
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from logging import getLogger
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, NoReturn, Protocol, cast, get_type_hints
 
 import typer
@@ -24,6 +25,7 @@ from typing_extensions import assert_never, override
 from ..config._typer import (
     OWN_PARAMS_ATTR,
     Parameter,
+    UsageError,
     attached_position,
     built_spellings,
     carrier,
@@ -54,14 +56,16 @@ if TYPE_CHECKING:
     from typer.core import TyperGroup
 
     from ..config.project import Project
-    from ..config.scope import Participation, PreLabReason, ScopeSelection
+    from ..config.scope import Participation, ScopeSelection
     from ..coverage.config import DestinationError
     from ..declared import BootstrapResult
     from ..errors import FieldError
+    from ..instruction_catalog import InstructionAdmission
     from ..inventory.view import InventoryView
     from ..invocation import ContextBinding, RunPolicy
     from ..labs.loader import Lab
     from ..params import RecordedOptions
+    from ..pre_lab_scope import OfferScope, PreLabReason, ScopeRecord
     from ..reservations.check import ReservationBackendError
     from ..result import Result
     from ..run_context import OttoContext
@@ -1489,16 +1493,24 @@ driven on its own (a test's ``DispatchRunner``, ``run_cli`` on a group) has a
 root that does not carry it, and so has no selection."""
 
 
+SELECTION_PARAMS: "tuple[str, ...]" = ("labs", "include_projects", "exclude_projects")
+"""The root parameters that make the selection, ``-l`` (``OTTO_LAB`` too), ``-I`` and ``-E``.
+
+In the order :func:`selection_from_params` reads them. Root help parses only
+these (``otto.cli.main._OttoGroup.get_help``), so the two name one set."""
+
+
 def selection_from_params(params: "Mapping[str, Any]") -> "ScopeSelection":
     """Turn the root command's parsed parameters into the ``-l`` / ``-I`` / ``-E`` selection.
 
-    The one reader of those three parameters. Pure: it takes the ``str`` items
-    of each when it is a list, as they are, and anything else as empty. It
-    splits and normalises nothing: the root parameters' callbacks
-    (``otto.cli.main.parse_lab_selection`` and ``parse_project_list``) have
-    already split ``-l`` on ``+`` and ``-I``/``-E`` on commas, and normalised
-    the project names, before the values reach the parsed parameters, under
-    a completion parse too. ``OTTO_LAB`` arrives through ``labs``.
+    The one reader of those three parameters (:data:`SELECTION_PARAMS`). Pure:
+    it takes the ``str`` items of each when it is a list, as they are, and
+    anything else as empty. It splits and normalises nothing: the root
+    parameters' callbacks (``otto.cli.main.parse_lab_selection`` and
+    ``parse_project_list``) have already split ``-l`` on ``+`` and
+    ``-I``/``-E`` on commas, and normalised the project names, before the
+    values reach the parsed parameters, under a completion parse too.
+    ``OTTO_LAB`` arrives through ``labs``.
 
     The root callback builds its record (:class:`RootOptions`) through it, and
     :func:`scope_selection` calls it, so the two never disagree.
@@ -1511,11 +1523,27 @@ def selection_from_params(params: "Mapping[str, Any]") -> "ScopeSelection":
             return ()
         return tuple(item for item in value if isinstance(item, str))
 
-    return ScopeSelection(
-        labs=_names("labs"),
-        include=_names("include_projects"),
-        exclude=_names("exclude_projects"),
-    )
+    labs, include, exclude = (_names(key) for key in SELECTION_PARAMS)
+    return ScopeSelection(labs=labs, include=include, exclude=exclude)
+
+
+_ROOT_HELP_PARAMS = "_otto_root_help_params"
+"""``ctx.meta`` key: the selection parameters root help parsed (:func:`stash_help_selection`)."""
+
+
+def stash_help_selection(ctx: typer.Context, params: "Mapping[str, Any]") -> None:
+    """Keep *params* as the selection parameters of the root help *ctx* is printing.
+
+    Root help, explicit (the eager ``--help``) or implicit (bare ``otto``),
+    is printed before the root's parameters are processed, so its context's
+    ``params`` are still empty. ``otto.cli.main._OttoGroup.get_help`` parses
+    the selection itself and stashes it here; :func:`scope_selection` reads
+    it in place of the parsed parameters. The invocation's offer, if one was
+    already asked for, is dropped, so it is decided again over these.
+    """
+    root = ctx.find_root()
+    root.meta[_ROOT_HELP_PARAMS] = dict(params)
+    root.meta.pop(_KEPT_PROJECTS, None)
 
 
 def scope_selection(ctx: typer.Context) -> "ScopeSelection":
@@ -1526,13 +1554,15 @@ def scope_selection(ctx: typer.Context) -> "ScopeSelection":
     root's own parse sets them on every path, so the answer is the same on a
     dispatch, in a command's ``--help``, under a completion parse (where the
     root callback records nothing) and for a top-level command resolved before
-    the root callback runs. A root that is not otto's (no
+    the root callback runs. Root help is printed before that parse sets them,
+    and reads the parameters it parsed for itself
+    (:func:`stash_help_selection`) instead. A root that is not otto's (no
     :data:`OTTO_ROOT_ATTR` on its command: a sub-app driven on its own)
     selected nothing: an empty selection, so every project takes part.
     """
     root = ctx.find_root()
     if getattr(root.command, OTTO_ROOT_ATTR, False):
-        return selection_from_params(root.params)
+        return selection_from_params(root.meta.get(_ROOT_HELP_PARAMS, root.params))
     from ..config.scope import ScopeSelection
 
     return ScopeSelection(labs=(), include=(), exclude=())
@@ -1619,7 +1649,7 @@ def fail_loud_on_bootstrap_errors(selection: "ScopeSelection | None" = None) -> 
     that is inactive for this invocation demotes to one warning line (spec
     §3): a broken sibling must not fail a run it is not part of. Inactivity
     here is the PRE-LAB projection — the explicit switches plus lab-name inference
-    (:func:`otto.config.scope.inactive_before_lab`) — because this gate is what
+    (:func:`otto.config.scope.pre_lab_inactive_reason`) — because this gate is what
     protects lab construction from a half-registered world and so has to run
     before it; a project that is inactive only because it is host-starved
     therefore keeps its errors fatal. So does a project an active project
@@ -1826,10 +1856,11 @@ def refuse_inactive_owner(inner_ctx: typer.Context, spec: "CommandSpec") -> None
     missing verdict resolves ACTIVE, so a gate hoisted above it would refuse
     nothing except an explicit ``-E``.
 
-    Help and completion never reach here (click exits during parse), so every
-    registered instruction stays listed. That is deliberate: activation is
-    per-invocation, and hiding entries would make ``-I`` undiscoverable —
-    the reader would have no way to learn the name the hint tells them to pass.
+    Help and completion never reach here (click exits during parse). They
+    hide what the run's projects do not contribute (:func:`offered_names`,
+    by the same owner rule), but a hidden name typed in full still resolves
+    and reaches this refusal, whose hint names the ``-I`` that brings the
+    project back: hiding a listing never hides the way to it.
 
     Exit 1, not 2: the command line is well-formed; the configuration excludes
     it. A usage error would tell the reader to fix their typing, which is the
@@ -1863,6 +1894,98 @@ def _root_owner(spec: "CommandSpec") -> "str | None":
     from .registry import CLI_COMMANDS
 
     return CLI_COMMANDS.project(name=spec.name) if spec.name in CLI_COMMANDS else None
+
+
+def root_admission(spec: "CommandSpec") -> "InstructionAdmission | None":
+    """Return how *spec*'s root command is admitted, or ``None`` when it is otto's (unowned).
+
+    ``ADMIT_OWNER`` over its owner (``_root_owner``): a root verb runs when
+    its project takes part or a project taking part requires it, the rule
+    :func:`refuse_inactive_owner` applies at dispatch. The same shape as an
+    instruction's (``otto.instruction_catalog.instruction_admission``), so a
+    reader of either answer reads one type.
+    """
+    owner = _root_owner(spec)
+    if owner is None:
+        return None
+    from ..instruction_catalog import InstructionAdmission
+    from ..pre_lab_scope import ADMIT_OWNER
+
+    return InstructionAdmission(ADMIT_OWNER, [owner])
+
+
+def registered_root_admission(name: str) -> "InstructionAdmission | None":
+    """Return :func:`root_admission` of the root command registered as *name*, else ``None``.
+
+    The registries' answer for a root verb: the root menu's live reader
+    (:func:`entry_admission`) and the completion-cache writer's
+    (``otto.cli.main._completion_collectors``) both ask it.
+    """
+    from .registry import CLI_COMMANDS
+
+    return root_admission(CLI_COMMANDS.peek(name=name)) if name in CLI_COMMANDS else None
+
+
+def registered_instruction_admission(
+    name: str, projects: "Sequence[Project] | None" = None
+) -> "InstructionAdmission | None":
+    """Return how the instruction registered as *name* is admitted, else ``None``.
+
+    The registries' answer for an instruction under ``otto run``:
+    ``otto.instruction_catalog.instruction_admission`` over *projects*. The
+    completion-cache writer hands the projects it records; ``otto run``'s
+    menu hands none, and the composed projects are asked. A name the table
+    does not hold (a command hung on ``otto run``) is unowned, and so is
+    every name while nothing is composed: then the registries hold only
+    otto's own instructions, and a warm TAB answers from the cached rows
+    without composing the projects to ask.
+    """
+    from ..instruction_catalog import INSTRUCTIONS, instruction_admission
+
+    if name not in INSTRUCTIONS:
+        return None
+    if projects is None:
+        from ..declared import published_result
+
+        result = published_result()
+        if result is None:
+            return None
+        projects = result.projects
+    return instruction_admission(name, projects)
+
+
+ENTRY_ADMISSION_ATTR = "__otto_admission__"
+"""The ``(kind, owners)`` pair set on a stub command built from a cached row that records an owner.
+
+``otto.cli.main`` sets it from the validated row (a root verb's stub, and
+each instruction's under ``otto run``), and :func:`entry_admission` reads it
+first: on a warm path the registries are empty, and the row is the answer."""
+
+
+def entry_admission(
+    name: str,
+    cmd: object,
+    *,
+    live: "Callable[[str], InstructionAdmission | None]",
+) -> "InstructionAdmission | None":
+    """Return who owns the menu entry *name*, and by which rule -- THE reader of it.
+
+    In order: the admission recorded on *cmd* when it is a stub built from a
+    cached row (:data:`ENTRY_ADMISSION_ATTR`); else *live*'s answer for
+    *name*, from the registries (:func:`registered_root_admission` for a root
+    command, :func:`registered_instruction_admission` under ``otto run``);
+    else ``None``, an unowned entry (otto's own, or a static child). A caller
+    hands a registered name's *cmd* as ``None``, so the live answer wins over
+    a stale cached row. Root help and TAB, and ``otto run``'s, read it
+    through :func:`offered_names`.
+    """
+    recorded = getattr(cmd, ENTRY_ADMISSION_ATTR, None)
+    if recorded is not None:
+        from ..instruction_catalog import InstructionAdmission
+
+        kind, owners = recorded
+        return InstructionAdmission(kind, list(owners))
+    return live(name)
 
 
 def _dispatched_instruction(inner_ctx: typer.Context) -> "str | None":
@@ -1968,7 +2091,7 @@ def refuse_unsatisfied_dependencies() -> None:
     authority -- needs the lab verdicts the session installs. The spec asked for
     this check inside ``bootstrap()``, which runs before any of that exists;
     those two requirements cannot both hold, and the authority is the half worth
-    keeping. The pre-lab projection :func:`otto.config.scope.inactive_before_lab`
+    keeping. The pre-lab projection :func:`otto.config.scope.pre_lab_inactive_reason`
     would have refused a HOST-STARVED project -- one whose labs match but whose
     ``host_patterns`` select nothing -- because that shape is undetectable
     before the lab is built. Here it is simply inactive, and warns.
@@ -3139,35 +3262,176 @@ _OFFERED = "otto.offered_options"
 
 
 _KEPT_PROJECTS = "otto.kept_projects"
-"""``ctx.meta`` key: :func:`kept_projects`' answer for the invocation."""
+"""``ctx.meta`` key: the offer (:func:`offered_scope`); :func:`kept_projects` reads it."""
+
+
+@dataclasses.dataclass(frozen=True)
+class _ProjectOffer:
+    """The invocation's offer: its scope, and every project the scope was judged over."""
+
+    scope: "OfferScope"
+    known: frozenset[str]
+    """The normalised names of every project, which ``ADMIT_OWNER`` asks about."""
+    records: "tuple[ScopeRecord, ...]" = ()
+    """The scope records the offer was judged over; ``()`` when nothing is filtered."""
+
+
+def _project_offer(ctx: typer.Context) -> _ProjectOffer:
+    """Decide the offer of the invocation *ctx* belongs to, once (in the root's ``ctx.meta``)."""
+    from ..pre_lab_scope import (
+        WHOLE_UNIVERSE_KEY,
+        OfferScope,
+        can_drop,
+        declares_scope,
+        known_names,
+    )
+
+    root = ctx.find_root()
+    unfiltered = _ProjectOffer(OfferScope(None, None), frozenset())
+    if ctx.meta.get(WHOLE_UNIVERSE_KEY) or root.meta.get(WHOLE_UNIVERSE_KEY):
+        return unfiltered
+    if not getattr(root.command, OTTO_ROOT_ATTR, False):
+        return unfiltered
+    if _KEPT_PROJECTS not in root.meta:
+        selection = scope_selection(ctx)
+        if not ctx.resilient_parsing:
+            validate_project_switches(selection)
+        offer = unfiltered
+        # Gathered at most once, and only when the lab axis decides.
+        records_of = functools.cache(_scope_records)
+        if can_drop(
+            labs=selection.labs,
+            exclude=selection.exclude,
+            declared=lambda: declares_scope(records_of()),
+        ):
+            from ..config.scope import offer_scope_of
+
+            records = records_of()
+            offer = _ProjectOffer(
+                offer_scope_of(records, selection),
+                known_names(record["name"] for record in records),
+                tuple(records),
+            )
+        root.meta[_KEPT_PROJECTS] = offer
+    return cast("_ProjectOffer", root.meta[_KEPT_PROJECTS])
+
+
+def _scope_records() -> "list[ScopeRecord]":
+    """Return every project's scope record: the installed cache's, else each project's own.
+
+    The cache's ``project_scopes`` were validated before it was installed
+    (``otto.cli.main._cached_names_payload``), so a warm path asks nothing
+    of the projects and loads nothing. Otherwise each discovered project's
+    record (``otto.config.scope.scope_records``), from memory alone: no lab
+    source is read.
+    """
+    from ..registry import get_completion_names
+
+    cached = (get_completion_names() or {}).get("project_scopes")
+    if isinstance(cached, list):
+        return cached
+    from ..config.scope import scope_records
+    from ..declared import get_projects
+
+    return scope_records(get_projects())
+
+
+def offered_scope(ctx: typer.Context) -> "OfferScope":
+    """Return which projects' entries and values the invocation *ctx* offers -- THE Python answer.
+
+    Never ``None``: ``OfferScope(None, None)`` (no filter) for a root that is
+    not otto's (no :data:`OTTO_ROOT_ATTR`: a sub-app driven on its own), for
+    a context marked :data:`~otto.pre_lab_scope.WHOLE_UNIVERSE_KEY` (the
+    completion-cache writer's, which records everything), and when the
+    selection can drop no project (no ``-l``, ``OTTO_LAB`` or ``-E``).
+    Otherwise ``otto.config.scope.offer_scope_of`` over every project's
+    scope record (the installed cache's ``project_scopes``, else each
+    discovered project's own, from memory) and the invocation's selection
+    (:func:`scope_selection`; root help's own parse of it on root help).
+
+    Asked once per invocation (kept in the root context's ``ctx.meta``). A
+    real parse validates the selection first
+    (:func:`validate_project_switches`: an unknown ``-I``/``-E`` name exits 2,
+    in help too); a completion parse never does, and never exits. Help
+    menus (:func:`offered_names`), the completers and the flags a command
+    offers (:func:`kept_projects`) all read it, so they agree.
+    """
+    return _project_offer(ctx).scope
+
+
+def scoping_applies(ctx: typer.Context) -> bool:
+    """Say whether what the command *ctx* parses offers is filtered by :func:`offered_scope`.
+
+    ``False`` when the invocation's command was registered ``scoped=False``
+    or the leaf *ctx* runs is marked ``__cli_scoped__ = False``: the
+    command's verdict (:func:`leaf_is_scoped`), so a command that sees every
+    project also offers every project's entries and values. Only the
+    readers that hide what a run's projects do not contribute ask it.
+    """
+    return leaf_is_scoped(recorded_spec(ctx), getattr(ctx.command, "callback", None))
 
 
 def kept_projects(ctx: typer.Context) -> "frozenset[str] | None":
     """Return the projects whose classes the invocation *ctx* offers; ``None`` keeps every one.
 
-    The one answer to which projects take part in what a command offers,
-    asked once per invocation (kept in the root context's ``ctx.meta``).
-    A root that is not otto's (no :data:`OTTO_ROOT_ATTR`: a sub-app driven
-    on its own) keeps every project. Otherwise the invocation's selection
-    (:func:`scope_selection`) is validated first
-    (:func:`validate_project_switches`: an unknown ``-I``/``-E`` name exits 2
-    before any command's flags are built, in ``--help`` too), and the answer
-    is the names of the projects that take part at the command-line tier
-    (``otto.config.scope.participating`` over the ``-l`` names and the
-    switches, never a loaded lab). A completion parse never asks.
+    :func:`offered_scope`'s ``kept``: the normalised names of the projects
+    that take part at the command-line tier (the ``-l`` names and the
+    switches, never a loaded lab), asked once per invocation, the selection
+    validated first (an unknown ``-I``/``-E`` name exits 2 before any
+    command's flags are built, in ``--help`` too). ``otto.params.covering``
+    compares a registration's project to it normalised. A completion parse
+    never asks.
     """
-    root = ctx.find_root()
-    if not getattr(root.command, OTTO_ROOT_ATTR, False):
-        return None
-    if _KEPT_PROJECTS not in root.meta:
-        from ..bootstrap import bootstrap
-        from ..config.scope import participating
+    return offered_scope(ctx).kept
 
-        selection = scope_selection(ctx)
-        validate_project_switches(selection)
-        kept = participating(bootstrap().projects, selection=selection).kept
-        root.meta[_KEPT_PROJECTS] = frozenset(project.name for project in kept)
-    return cast("frozenset[str]", root.meta[_KEPT_PROJECTS])
+
+def kept_roots(ctx: typer.Context) -> "list[str] | None":
+    """Return the roots of the projects the invocation *ctx* keeps; ``None`` keeps every one.
+
+    :func:`kept_projects`' projects, by the ``root`` of the scope record the
+    offer was judged over (the installed cache's or each project's own), in
+    record order: what a test-name TAB reads tables of and collects. Asks
+    nothing more than :func:`offered_scope` asked.
+    """
+    offer = _project_offer(ctx)
+    kept = offer.scope.kept
+    if kept is None:
+        return None
+    from ..pre_lab_scope import kept_roots as roots_of
+
+    return roots_of(offer.records, kept)
+
+
+def offered_names(
+    ctx: typer.Context,
+    names: "Sequence[str]",
+    admission_of: "Callable[[str], InstructionAdmission | None]",
+) -> list[str]:
+    """Return the menu entries of *names* the invocation *ctx* offers, in order.
+
+    The one filter of a menu, which root help and TAB (``otto.cli.main``'s
+    root group) and ``otto run``'s (:func:`make_registry_group`) share. An
+    entry is offered when *admission_of* says it is unowned (``None``) or
+    :func:`~otto.pre_lab_scope.admitted` admits its owners under
+    :func:`offered_scope` by its kind: a project instruction when the walk
+    visits one of its contributors, a standalone instruction or a root verb
+    when its owner takes part or a project taking part requires it. With no
+    filter, *names* come back as they are and nothing is asked. Only the
+    listing filters: a hidden name typed in full still resolves.
+    """
+    offer = _project_offer(ctx)
+    if offer.scope.kept is None and offer.scope.visible is None:
+        return list(names)
+    from ..pre_lab_scope import admitted
+
+    shown: list[str] = []
+    for name in names:
+        admission = admission_of(name)
+        if admission is None or admitted(
+            admission.owners, offer.scope, kind=admission.kind, known=offer.known
+        ):
+            shown.append(name)
+    return shown
 
 
 def _no_conversion(values: "Mapping[str, Any]") -> "dict[str, Any]":
@@ -3994,12 +4258,21 @@ def make_registry_group(
     child_registry: ChildTable,
     *,
     app_of: "Callable[[Any], typer.Typer]",
+    admission_of: "Callable[[str, Any], InstructionAdmission | None]",
 ) -> "type[TyperGroup]":
     """Build a TyperGroup class whose children come from *child_registry*.
 
     Children (instruction sub-apps) convert lazily on first access, and the
     converted children are kept until *child_registry*'s ``revision`` moves:
     a replaced entry is converted afresh.
+    *admission_of* says who owns a child, given its name and, for a name the
+    registry does not hold, the static child of that name (a stub built from
+    the completion cache carries its row's answer: :func:`entry_admission`).
+    The group lists only the children the invocation offers
+    (:func:`offered_names`, unless the command is unscoped:
+    :func:`scoping_applies`), suggests a mistyped name from that list in
+    Typer's own words, and validates the ``-I``/``-E`` names before its help
+    or any child parses. A hidden child typed in full still resolves.
     *app_of* returns an entry's Typer app: an instruction BUILDS its app then
     (``otto.cli.run.build_instruction_app``). Building resolves no class that
     covers the command, so it refuses nothing: a clash with one, or one that
@@ -4028,9 +4301,48 @@ def make_registry_group(
         _child_cache_revision: int | None = None
 
         @override
+        def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
+            if not ctx.resilient_parsing:
+                # Before Typer's help or no-args help prints a word: an unknown
+                # -I/-E name exits 2 here, as a leaf's help exits for it.
+                offered_scope(ctx)
+            return super().parse_args(ctx, args)
+
+        @override
         def list_commands(self, ctx: Any) -> list[str]:
             static = super().list_commands(ctx)
-            return static + [n for n in child_registry.names() if n not in static]
+            names = static + [n for n in child_registry.names() if n not in static]
+            if not scoping_applies(ctx):
+                return names
+            static_child = super().get_command
+
+            def owner_of(name: str) -> "InstructionAdmission | None":
+                child = None if name in child_registry else static_child(ctx, name)
+                return admission_of(name, child)
+
+            return offered_names(ctx, names, owner_of)
+
+        @override
+        # PERMANENT(no-tuple-return): click dictates resolve_command's return shape.
+        # ast-grep-ignore: no-tuple-return
+        def resolve_command(self, ctx: Any, args: list[str]) -> "tuple[str | None, Any, list[str]]":
+            # Typer suggests a close name from the group's static children; here
+            # most children are the registry's and some are hidden, so its own
+            # suggestion runs over the offered list instead.
+            try:
+                return self._click_resolve_command(ctx, args)
+            except UsageError as error:
+                failed = error
+
+            def fail(_ctx: Any, _args: "list[str]") -> NoReturn:
+                raise failed
+
+            offered = SimpleNamespace(
+                commands=dict.fromkeys(self.list_commands(ctx)),
+                suggest_commands=self.suggest_commands,
+                _click_resolve_command=fail,
+            )
+            return TyperGroup.resolve_command(cast("TyperGroup", offered), ctx, args)
 
         @override
         def get_command(self, ctx: Any, cmd_name: str) -> Any:

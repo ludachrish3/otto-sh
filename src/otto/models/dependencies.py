@@ -17,7 +17,6 @@ from typing import Literal, cast
 
 Op = Literal["==", "!=", ">=", "<=", ">", "<"]
 
-_NORMALIZE_RE = re.compile(r"[-_.]+")
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _CLAUSE_RE = re.compile(r"^(==|!=|>=|<=|>|<)\s*(\d+(?:\.\d+){0,2})$")
 _NAME_PREFIX_RE = re.compile(r"[A-Za-z0-9._-]*")
@@ -25,7 +24,9 @@ _NAME_PREFIX_RE = re.compile(r"[A-Za-z0-9._-]*")
 
 def normalize_name(name: str) -> str:
     """PEP-503-style normalization: lowercase, collapse ``[-_.]+`` runs to ``-``."""
-    return _NORMALIZE_RE.sub("-", name.lower())
+    from ..pre_lab_scope import normalize
+
+    return normalize(name)
 
 
 @dataclass(frozen=True)

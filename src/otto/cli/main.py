@@ -18,7 +18,9 @@ from typing_extensions import override
 
 from ..config._typer import (
     NoSuchOption,
+    ParameterSource,
     QuietCompletionGroup,
+    UsageError,
     built_spellings,
     pending_subcommand_args,
 )
@@ -42,6 +44,7 @@ if TYPE_CHECKING:
     from ..config.cache_sections import CliCollectors
     from ..config.project import Project
     from ..declared import BootstrapResult
+    from ..instruction_catalog import InstructionAdmission
     from .registry import CommandSpec
 
 # TODO: Should rich help menus be optional?
@@ -208,13 +211,21 @@ def _username_completer(ctx: "typer.Context", incomplete: str) -> list[str]:  # 
     return sorted(n for n in names if n.startswith(incomplete))
 
 
-@completion_source(kind="payload", key="labs", sort=True, sep="+")
-def _lab_completer(ctx: "typer.Context", incomplete: str) -> list[str]:  # noqa: ARG001 — required by Typer autocompletion callback signature
-    """Completion source for ``--lab``: the lab names every configured lab source declares.
+@completion_source(kind="payload", key="offered_labs", sort=True, sep="+")
+def _lab_completer(ctx: "typer.Context", incomplete: str) -> list[str]:
+    """Completion source for ``--lab``: the declared labs some project applies to.
 
-    Prefers the completion-cache snapshot; on a cold cache falls back to the
-    project's bounded names-only enumeration
-    (:func:`~otto.config.completion_cache.collect_lab_names`), which runs
+    The labs some project's ``lab_patterns`` match, or every lab while a
+    project declares none (it takes part under any lab)
+    (:func:`~otto.config.completion_cache.collect_offered_lab_names`);
+    ``-E`` plays no part. Once an ``-I`` name is on the line, every lab the
+    sources declare is offered instead
+    (:func:`~otto.pre_lab_scope.lab_universe_offered`;
+    :func:`~otto.config.completion_cache.collect_lab_names`): an included
+    project takes part under any lab. Prefers the completion-cache
+    snapshot's list (``offered_labs``, or ``labs`` for every lab) when it is
+    a list of names; else falls back to the
+    projects' bounded names-only enumeration, which runs
     user code: it renders templates and asks each backend for its labs, but
     loads no lab and summarizes no host. It is bounded by the completion
     deadline, so a slow source can leave a cold TAB with nothing to offer. ``--lab``
@@ -226,17 +237,27 @@ def _lab_completer(ctx: "typer.Context", incomplete: str) -> list[str]:  # noqa:
     from .. import bootstrap
 
     del bootstrap
-    from ..config.completion_cache import collect_lab_names
+    from ..config.completion_cache import (
+        collect_lab_names,
+        collect_offered_lab_names,
+        names_key_valid,
+    )
     from ..declared import get_projects
     from ..labs.loader import LAB_SEPARATOR
+    from ..pre_lab_scope import lab_universe_offered
     from ..registry import get_completion_names
     from ..utils import complete_separated_list
+    from .invoke import scope_selection
 
-    cached = get_completion_names()
-    if cached is not None and isinstance(cached.get("labs"), list):
-        names = cached["labs"]
+    if lab_universe_offered(scope_selection(ctx).include):
+        key, collect = "labs", collect_lab_names
     else:
-        names = collect_lab_names(get_projects())
+        key, collect = "offered_labs", collect_offered_lab_names
+    cached = get_completion_names()
+    if cached is not None and key in cached and names_key_valid(cached, key):
+        names = cached[key]
+    else:
+        names = collect(get_projects())
     return complete_separated_list(sorted(names), incomplete, sep=LAB_SEPARATOR)
 
 
@@ -293,14 +314,9 @@ def parse_project_list(value: "list[str] | None") -> "list[str] | None":
     """
     if value is None:
         return None
-    from ..models.dependencies import normalize_name
+    from ..pre_lab_scope import split_project_list
 
-    return [
-        normalize_name(stripped)
-        for item in value
-        for part in item.split(",")
-        if (stripped := part.strip())
-    ]
+    return split_project_list(value)
 
 
 def _refuse_contradictory_switches(
@@ -365,6 +381,9 @@ PENDING_SUBCMD_ARGS_KEY = "_pending_subcmd_args"
 """The ``ctx.meta`` key the root group's dispatch protocol reads; the
 completion tree serialiser sets it to resolve each child real."""
 
+ROOT_ARGS_KEY = "_otto_root_args"
+"""The ``ctx.meta`` key holding the root's raw words, kept before its parse for root help."""
+
 
 class _OttoGroup(QuietCompletionGroup):
     """Root group: registry-backed lazy dispatch + pending-token snapshot.
@@ -372,7 +391,13 @@ class _OttoGroup(QuietCompletionGroup):
     ``list_commands`` names every registered :class:`CommandSpec`, plus any
     third-party command name captured in the completion cache but not (yet)
     in the live registry — e.g. on the completion fast path, where bootstrap
-    is skipped so plugin init modules never ran. ``get_command`` resolves the
+    is skipped so plugin init modules never ran. It lists only the commands
+    the invocation's projects contribute (``otto.cli.invoke.offered_names``):
+    a project's root verb is hidden when the project does not take part and
+    no project taking part requires it, whether or not the verb is scoped.
+    Root help reads the ``-l``/``-I``/``-E`` selection by parsing those three
+    options itself, because it prints before the root's parameters are
+    processed (:meth:`get_help`). ``get_command`` resolves the
     real command (importing its module) only for the token actually being
     dispatched or completed — every other registry name gets a lightweight
     stub whose help comes from the spec, so ``otto --help`` imports zero
@@ -397,6 +422,10 @@ class _OttoGroup(QuietCompletionGroup):
         # ctx: Any mirrors HostGroup.list_commands — Typer's vendored click fork
         # makes typer.Context (typer.models.Context) incompatible with the
         # parent's _click.Context under strict typing.
+        #
+        # The raw words first: root help prints from inside the parse (the
+        # eager --help, or no_args_is_help before it starts) and reads them.
+        ctx.meta[ROOT_ARGS_KEY] = list(args)
         result = super().parse_args(ctx, args)
         # Save the pending subcommand tokens (subcommand name + its args) so
         # the main() callback can inspect them even after invoke() clears them.
@@ -468,10 +497,53 @@ class _OttoGroup(QuietCompletionGroup):
         # place the ROOT screen's banner gets printed. Subcommand help is
         # covered separately: `_real()` wraps every resolved node's own
         # `get_help` (see `otto.cli.invoke._wrap_get_help`).
-        from .invoke import ensure_help_banner
+        #
+        # The menu hides what the selection's projects do not contribute, and
+        # the selection is read before a word prints, so an unknown -I/-E name
+        # exits 2 in place of the screen.
+        from .invoke import ensure_help_banner, offered_scope, stash_help_selection
 
+        stash_help_selection(ctx, self._help_selection(ctx))
+        offered_scope(ctx)
         ensure_help_banner(ctx)
         return super().get_help(ctx)
+
+    def _help_selection(self, ctx: Any) -> "dict[str, Any]":
+        """Return the ``-l``/``-I``/``-E`` parameters of the root help *ctx* prints.
+
+        Help prints before the root's parameters are processed, so they are
+        parsed here from the raw words :meth:`parse_args` kept. The words are
+        tokenised by this group's own option grammar (every root option's
+        spellings and arity, stopping at the subcommand), on a fresh
+        resilient context, and only the three selection options
+        (``otto.cli.invoke.SELECTION_PARAMS``) are then processed: the same
+        callbacks and the same ``OTTO_LAB``, and only those given (a word or
+        the variable). No other root option is converted or called back, so
+        ``--version``, ``--list-labs`` and a bad ``--log-level`` keep their own
+        behaviour, and plain ``otto --help`` converts nothing. A malformed
+        value, or a word the grammar refuses, selects nothing: help is never
+        refused for it.
+        """
+        from .invoke import SELECTION_PARAMS
+
+        args = ctx.meta.get(ROOT_ARGS_KEY)
+        if args is None:
+            return dict(ctx.params)
+        probe = self.context_class(
+            self, info_name=ctx.info_name, resilient_parsing=True, **self.context_settings
+        )
+        try:
+            opts, _, _ = self.make_parser(probe).parse_args(args=list(args))
+        except UsageError:
+            return {}
+        for param in self.get_params(probe):
+            # One not given (no word, no OTTO_LAB) is left unprocessed: its default
+            # selects nothing, and converting it would build what plain help never did.
+            if param.name in SELECTION_PARAMS and (
+                param.consume_value(probe, opts)[1] is not ParameterSource.DEFAULT
+            ):
+                param.handle_parse_result(probe, opts, [])
+        return dict(probe.params)
 
     def _wants_real(self, ctx: Any, cmd_name: str) -> bool:
         """Return whether *cmd_name* is the invocation's actual dispatch/completion target.
@@ -516,6 +588,7 @@ class _OttoGroup(QuietCompletionGroup):
 
             loader = spec.loader
             cached_names = get_completion_names()
+            rows: list[dict[str, Any]] = []
             if cached_names is not None and isinstance(loader, str):
                 # Completion fast path: the registries are not populated, so
                 # `run` gains its cached instruction stubs before conversion.
@@ -527,16 +600,21 @@ class _OttoGroup(QuietCompletionGroup):
                 # `run`'s module names its group (`INSTRUCTION_GROUP`); reading it off
                 # the module imports nothing more for any other command's TAB.
                 if getattr(module, "INSTRUCTION_GROUP", None) == spec.name:
-                    _attach_cached_stubs(sub_app, cached_names.get("instructions", []))
+                    rows = cached_names.get("instructions", [])
+                    _attach_cached_stubs(sub_app, rows)
                 spec = dataclasses.replace(spec, loader=sub_app)
             from .invoke import wrap_leaf_callbacks
 
-            cache[spec.name] = wrap_leaf_callbacks(resolve_spec_command(spec), spec)
+            resolved = resolve_spec_command(spec)
+            if rows:
+                _mark_cached(resolved, {"commands": rows})
+            cache[spec.name] = wrap_leaf_callbacks(resolved, spec)
         return cache[spec.name]
 
     @override
     def list_commands(self, ctx: Any) -> list[str]:
         from ..registry import get_completion_names
+        from .invoke import entry_admission, offered_names, registered_root_admission
         from .registry import CLI_COMMANDS
 
         static = [n for n in super().list_commands(ctx) if n not in CLI_COMMANDS]
@@ -545,14 +623,20 @@ class _OttoGroup(QuietCompletionGroup):
             for c in (get_completion_names() or {}).get("commands", [])
             if (name := c.get("name")) and name not in CLI_COMMANDS
         ]
-        return static + CLI_COMMANDS.names() + cached
+
+        def owner_of(name: str) -> "InstructionAdmission | None":
+            # A registered name's live answer; a cache-only name's stub carries its row's.
+            stub = self._cached_stub(ctx, name) if name in cached else None
+            return entry_admission(name, stub, live=registered_root_admission)
+
+        return offered_names(ctx, static + CLI_COMMANDS.names() + cached, owner_of)
 
     @override
     def get_command(self, ctx: Any, cmd_name: str) -> Any:
         spec = self._registered_spec(ctx, cmd_name)
         if spec is None:
             static = super().get_command(ctx, cmd_name)
-            return static if static is not None else self._cached_stub(cmd_name)
+            return static if static is not None else self._cached_stub(ctx, cmd_name)
         if self._wants_real(ctx, cmd_name):
             from .invoke import record_scope_verdict
 
@@ -578,7 +662,7 @@ class _OttoGroup(QuietCompletionGroup):
         _, real = self._caches()
         return real.get(name)
 
-    def _cached_stub(self, cmd_name: str) -> Any:
+    def _cached_stub(self, ctx: Any, cmd_name: str) -> Any:
         """Return a stub for *cmd_name* sourced from the completion cache.
 
         Fast-path-only fallback for third-party commands: the registry never
@@ -589,15 +673,19 @@ class _OttoGroup(QuietCompletionGroup):
         entry with cached ``options``, or one that accepts registered
         options, rebuilds them for ``--<TAB>``. The stub is wrapped as a real
         command is (``otto.cli.invoke.wrap_leaf_callbacks``) under a spec
-        carrying the entry's ``accepts_options``, each leaf's callback marked
-        with its own (:func:`_mark_cached_accepts`): a TAB offers it the flags
-        of the cached options classes that cover it, as the live command's
-        TAB offers them. Dispatch never reaches this branch — a
-        dispatch target either resolves via ``CLI_COMMANDS`` (bootstrap ran
-        first, per :func:`entry`) or is an unknown command Typer rejects. The
-        synthesized spec's ``lab_free`` is forward-looking metadata only; stubs
-        are never dispatched and dispatch resolves through CLI_COMMANDS on the
-        slow path.
+        carrying the entry's ``accepts_options`` and ``scoped``, and marked
+        with what its row records (:func:`_mark_cached`): the command its
+        owner, each leaf's callback its own ``accepts_options`` and
+        ``scoped``. A TAB offers it the flags of the cached options classes
+        that cover it, its menu hides it as the live command's would be
+        hidden, and the stub the invocation descends into has its spec
+        recorded for its scope verdict, as the registered branch of
+        :meth:`get_command` records the live one's. Dispatch never reaches
+        this branch — a dispatch target either resolves via ``CLI_COMMANDS``
+        (bootstrap ran first, per :func:`entry`) or is an unknown command
+        Typer rejects. The synthesized spec's ``lab_free`` is forward-looking
+        metadata only; stubs are never dispatched and dispatch resolves
+        through CLI_COMMANDS on the slow path.
         """
         from ..registry import get_completion_names
         from .registry import CommandSpec
@@ -618,8 +706,13 @@ class _OttoGroup(QuietCompletionGroup):
             loader=None,
             help=entry.get("help"),
             lab_free=bool(entry.get("lab_free")),
+            scoped=entry.get("scoped") is not False,
             accepts_options=accepts if isinstance(accepts, bool) else None,
         )
+        if self._wants_real(ctx, cmd_name):
+            from .invoke import record_scope_verdict
+
+            record_scope_verdict(ctx, spec=spec)
         if children or options or (accepts and entry.get("commands") is None):
             cache, _ = self._caches()
             if cmd_name not in cache:
@@ -636,10 +729,12 @@ class _OttoGroup(QuietCompletionGroup):
                     tmp = build_stub_command(cmd_name, options, help=help_text)
                     rich_stub = typer.main.get_command(tmp)
                 rich_stub.name = cmd_name
-                _mark_cached_accepts(rich_stub, entry)
+                _mark_cached(rich_stub, entry)
                 cache[cmd_name] = wrap_leaf_callbacks(rich_stub, spec)
             return cache[cmd_name]
-        return self._stub(spec)
+        stub = self._stub(spec)
+        _mark_cached(stub, entry)
+        return stub
 
 
 app = typer.Typer(
@@ -991,36 +1086,49 @@ def main(  # noqa: PLR0913 — CLI command params
         raise typer.Exit
 
 
-def _mark_cached_accepts(cmd: Any, record: "dict[str, Any]") -> None:
-    """Give each leaf stub under *cmd* its record's ``accepts_options`` as its callback's marker.
+def _mark_cached(cmd: Any, record: "dict[str, Any]") -> None:
+    """Mark the stub *cmd*, built from the cached *record*, and each stub beneath it.
 
-    *cmd* is a stub built from the cached *record*
-    (:meth:`_OttoGroup._cached_stub`). A leaf beneath a group is judged by its
-    callback's marker (``otto.cli.invoke.leaf_accepts_options``), so the stub's
-    leaf answers as the live leaf the record was written from did.
+    The one reading of a cached row onto the stub built from it, for a root
+    command (:meth:`_OttoGroup._cached_stub`) and an instruction under
+    ``otto run`` (:meth:`_OttoGroup._real`) alike. A row that records an owner
+    gives its command ``otto.cli.invoke.ENTRY_ADMISSION_ATTR``, which the
+    menu's ``entry_admission`` reads; a leaf's row gives its callback its
+    ``accepts_options`` and, when false, its ``scoped`` (:func:`_mark_leaf`),
+    which ``leaf_accepts_options`` and ``leaf_is_scoped`` read. So each stub
+    answers as the live command the row was written from did.
     """
+    from .invoke import ENTRY_ADMISSION_ATTR
+
+    if record.get("admission") is not None:
+        owners = tuple(record.get("owners") or ())
+        setattr(cmd, ENTRY_ADMISSION_ATTR, (record["admission"], owners))
     commands = getattr(cmd, "commands", None)
     if commands is None:
-        _mark_accepts(getattr(cmd, "callback", None), record)
+        _mark_leaf(getattr(cmd, "callback", None), record)
         return
     for child in record.get("commands") or []:
         sub = commands.get(child.get("name")) if isinstance(child, dict) else None
         if sub is not None:
-            _mark_cached_accepts(sub, child)
+            _mark_cached(sub, child)
 
 
-def _mark_accepts(callback: Any, record: "dict[str, Any]") -> None:
-    """Set *record*'s ``accepts_options``, when it records one, as *callback*'s marker.
+def _mark_leaf(callback: Any, record: "dict[str, Any]") -> None:
+    """Give a leaf stub's *callback* its *record*'s ``accepts_options`` and ``scoped`` markers.
 
-    The one reading of a cached record's answer onto the stub built from it,
-    for a command's leaves (:func:`_mark_cached_accepts`) and an
-    instruction's (:func:`_attach_cached_stubs`) alike.
+    ``accepts_options`` when the row records one; ``__cli_scoped__ = False``
+    when the row says the leaf is unscoped (a row omits ``scoped`` when it is
+    true).
     """
-    from .invoke import ACCEPTS_OPTIONS_ATTR
+    from .invoke import ACCEPTS_OPTIONS_ATTR, SCOPED_ATTR
 
+    if callback is None:
+        return
     accepts = record.get("accepts_options")
-    if isinstance(accepts, bool) and callback is not None:
+    if isinstance(accepts, bool):
         setattr(callback, ACCEPTS_OPTIONS_ATTR, accepts)
+    if record.get("scoped") is False:
+        setattr(callback, SCOPED_ATTR, False)
 
 
 def _attach_cached_stubs(
@@ -1029,11 +1137,12 @@ def _attach_cached_stubs(
 ) -> None:
     """Rebuild per-instruction stubs under ``parent`` from the cache.
 
-    Each stub's callback carries its record's ``accepts_options``
-    (:func:`_mark_accepts`), so a TAB offers it registered flags only when
-    the live instruction accepts them. Imports are local so the cache module
-    isn't pulled in during tests or non-completion invocations that don't
-    exercise this path.
+    Only built here: once ``parent`` is converted, each stub is marked with
+    its row's answers (:func:`_mark_cached`, from :meth:`_OttoGroup._real`),
+    so a TAB offers it registered flags only when the live instruction
+    accepts them, and ``otto run``'s menu hides it as the live one would be.
+    Imports are local so the cache module isn't pulled in during tests or
+    non-completion invocations that don't exercise this path.
     """
     from ..config.completion_stubs import build_stub_command
 
@@ -1041,10 +1150,7 @@ def _attach_cached_stubs(
         name = entry.get("name")
         if not name:
             continue
-        options = entry.get("options") or []
-        stub = build_stub_command(name, options)
-        _mark_accepts(stub.registered_commands[0].callback, entry)
-        parent.add_typer(stub)
+        parent.add_typer(build_stub_command(name, entry.get("options") or []))
 
 
 def _judge_group_entries(spec: "CommandSpec", group: Any) -> None:
@@ -1117,15 +1223,19 @@ def _cache_is_writable(projects: list["Project"]) -> bool:
     return cache_is_writable(projects)
 
 
-RAW_ITERATED_NAMES_KEYS: tuple[str, ...] = ("commands", "instructions")
-"""The ``names`` payload keys that reach a RAW iterator and so must be shape-checked.
+RAW_ITERATED_NAMES_KEYS: tuple[str, ...] = ("commands", "instructions", "project_scopes", "owners")
+"""The ``names`` payload keys that reach a RAW reader and so must be shape-checked.
 
 ``_OttoGroup.list_commands`` / ``_OttoGroup._cached_stub`` iterate
 ``commands`` directly; ``_attach_cached_stubs`` does the same for
 ``instructions`` — both deep inside click's
 help/completion pipeline, well outside any containment ``entry()`` can offer.
-``_cached_names_payload`` loops over this constant to shape-check them; it
-is the only place it is spelled.
+``project_scopes`` is what a pre-lab offer is judged by, and ``owners`` (each
+owned payload value's projects) what it filters a payload by: a malformed
+record or owner map would answer every TAB and help screen wrongly rather
+than fail. ``_cached_names_payload`` checks each by its validator in
+``otto.config.completion_cache.NAMES_KEYS``; this is the only place the set
+is spelled.
 
 (Literals, not ``:func:``/``:meth:`` roles: these are private module members
 that autodoc never documents, so a cross-reference role has no target to find
@@ -1153,6 +1263,8 @@ DELEGATED_NAMES_KEYS: frozenset[str] = frozenset(
         "docker_default_parent_by_lab",
         "inventory_names",
         "option_candidates",
+        "offered_labs",
+        "builtin_markers",
     }
 )
 """The remaining ``names`` payload keys. Each is consumed by a completer that
@@ -1176,6 +1288,12 @@ default to by the one rule (a lab the rule refuses is absent); the docker
 completers read it to scope a container id to the default parent.
 ``inventory_names`` is read by ``otto.cli.inventory``'s ``--inventory``
 completer, which falls back to the settings' declared names on a miss.
+``offered_labs`` (the labs ``-l`` offers, by the projects' lab patterns),
+``labs`` (every lab, which ``-l`` offers once an ``-I`` name is given) and
+``builtin_markers`` (otto's own marker names) are for the ``--lab`` completer
+and the shim's ``-m`` answer; each is a list of names checked element by
+element by its ``NAMES_KEYS`` validator, which the ``--lab`` completer asks
+before it reads the list (a malformed one answers live).
 ``option_candidates`` (every options class's completion rows, and each use
 of one) is read by the completion offer (``otto.cli.invoke.completion_candidates``),
 which checks it is a mapping and answers from the live registry otherwise, and
@@ -1183,9 +1301,12 @@ by the shim, whose tree nodes name its uses by index. Test names are in no secti
 they live in the per-file test tables (``otto.config.collected_tests``).
 
 ``tests/unit/config/test_cache_sections.py`` pins that
-:data:`RAW_ITERATED_NAMES_KEYS` and this constant together equal the ``names``
-collector's live key set, so a key landing in the collector without joining
-either constant fails that test by name instead of drifting in silently.
+:data:`RAW_ITERATED_NAMES_KEYS` and this constant together equal
+``otto.config.completion_cache.NAMES_KEYS``, the key list the collector
+writes, so a key landing in the table without joining either constant fails
+that test by name instead of drifting in silently. (Literal, not derived from
+the table: deriving it would import the cache module whenever this one is
+imported, where today only the paths that read the cache import it.)
 """
 
 
@@ -1210,13 +1331,14 @@ def _cached_names_payload(projects: "list[Project]") -> "dict[str, Any] | None":
     key and remains a live reader today —
     :func:`~otto.config.completion_cache.cache_is_stale` calls it
     for the validity check — but a single-section read has no such
-    pass, so each key needs an owner here. The two in
+    pass, so each key needs an owner here. The rows in
     :data:`RAW_ITERATED_NAMES_KEYS` reach a RAW iterator deep inside click's
     help/completion pipeline — :meth:`_OttoGroup.list_commands` /
     :meth:`_OttoGroup._cached_stub` for ``commands``, :func:`_attach_cached_stubs`
     for ``instructions`` — well outside any containment
     ``entry()`` can offer, so a malformed one is a traceback in the user's
-    shell mid-TAB rather than a fallback. Every key in
+    shell mid-TAB rather than a fallback; the scope records decide what
+    every pre-lab offer shows. Every key in
     :data:`DELEGATED_NAMES_KEYS` reaches its reader inside a containment that
     already falls back — a completer's own ``isinstance`` for most of them,
     ``otto cache info``'s own reader for ``host_drops``, the shim's broad
@@ -1224,19 +1346,21 @@ def _cached_names_payload(projects: "list[Project]") -> "dict[str, Any] | None":
     constant's own note) — so re-checking them here would be a second
     spelling of a rule that already has one.
 
-    Checked one level DEEP, not just ``isinstance(list)``: ``["plug", "x"]``
-    is a list, and every one of the three consumers immediately calls
-    ``.get("name")`` on its items.
+    Each is checked by its own validator in
+    ``otto.config.completion_cache.NAMES_KEYS``, the one the wall applies, and
+    so DEEP, not just ``isinstance(list)``: ``["plug", "x"]`` is a list, and
+    every consumer of the rows immediately calls ``.get("name")`` on its items;
+    a row's scope fields and the scope records pass the
+    :mod:`otto.pre_lab_scope` validators the shim reads through.
     """
     from ..config.cache_sections import read_section
+    from ..config.completion_cache import names_key_valid
 
     payload = read_section(projects, "names")
     if payload is None:
         return None
-    for key in RAW_ITERATED_NAMES_KEYS:
-        value = payload.get(key)
-        if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
-            return None
+    if not all(names_key_valid(payload, key) for key in RAW_ITERATED_NAMES_KEYS):
+        return None
     return payload
 
 
@@ -1302,12 +1426,12 @@ def write_completion_cache(
     from ..config.cache_sections import SECTIONS
     from ..config.completion_cache import write_sections
 
-    cli = _completion_collectors()
+    cli = _completion_collectors(projects)
     payloads = {section.name: section.collect(projects, cli) for section in SECTIONS}
     write_sections(projects, payloads, tainted=tainted, digests=digests)
 
 
-def _completion_collectors() -> "CliCollectors":
+def _completion_collectors(projects: "list[Project]") -> "CliCollectors":
     """Return the CLI's walks of its own command tree, for a completion-cache rebuild.
 
     ``otto.config`` writes the cache but never imports the CLI, so :func:`entry`,
@@ -1320,11 +1444,28 @@ def _completion_collectors() -> "CliCollectors":
     section stores them and every leaf of the ``shim`` section's tree names
     the uses that cover it (``otto.cli.invoke.covering_uses``) by index into
     that same list, so one write's two sections cannot disagree.
+
+    The two scope seams answer from the registries by dispatch's own readers,
+    over every one of *projects*: an entry's owners are a root verb's
+    (``otto.cli.invoke.registered_root_admission``) or an instruction's
+    (``otto.cli.invoke.registered_instruction_admission``), the very readers
+    the live menus ask, and whether it is scoped is
+    ``otto.cli.invoke.leaf_is_scoped`` with the root command's spec.
+    Instruction rows, command rows and tree nodes all ask them
+    (``CliCollectors.entry_scope``).
     """
-    from ..config.cache_sections import CliCollectors
+    from ..config.cache_sections import CliCollectors, EntryPath
+    from ..instruction_catalog import INSTRUCTION_GROUP
     from ..params import Registration
-    from .invoke import covering_uses, recorded_registrations
+    from .invoke import (
+        covering_uses,
+        leaf_is_scoped,
+        recorded_registrations,
+        registered_instruction_admission,
+        registered_root_admission,
+    )
     from .registry import (
+        CLI_COMMANDS,
         collect_cli_commands,
         collect_current_commands,
         collect_option_candidates,
@@ -1343,6 +1484,17 @@ def _completion_collectors() -> "CliCollectors":
         option_candidates()
         return covering_uses(cmd, ctx, among)
 
+    def node_admission(path: EntryPath) -> "InstructionAdmission | None":
+        if len(path) == 1:
+            return registered_root_admission(path[0])
+        if path[:-1] == (INSTRUCTION_GROUP,):
+            return registered_instruction_admission(path[-1], projects)
+        return None
+
+    def node_scoped(path: EntryPath, callback: object) -> bool:
+        spec = CLI_COMMANDS.peek(name=path[0]) if path and path[0] in CLI_COMMANDS else None
+        return leaf_is_scoped(spec, callback)
+
     return CliCollectors(
         instructions=collect_current_commands,
         commands=collect_cli_commands,
@@ -1350,7 +1502,17 @@ def _completion_collectors() -> "CliCollectors":
         pending_key=PENDING_SUBCMD_ARGS_KEY,
         option_candidates=option_candidates,
         leaf_candidates=leaf_candidates,
+        node_admission=node_admission,
+        node_scoped=node_scoped,
+        builtin_markers=_builtin_marker_names,
     )
+
+
+def _builtin_marker_names() -> list[str]:
+    """Return otto's own pytest marker names, sorted, for the cache's ``builtin_markers``."""
+    from ..suite.markers import OTTO_MARKERS
+
+    return sorted(OTTO_MARKERS)
 
 
 def entry(cache_stale: bool = False) -> None:
@@ -1407,18 +1569,20 @@ def entry(cache_stale: bool = False) -> None:
         #
         # With DUMP_TESTS_LIVE (the cache is off), the child is the live mode
         # instead: it stores nothing and prints the names and markers for its
-        # waiting parent.
+        # waiting parent, of only the projects at the roots it was given.
         code = 1
         try:
             from ..config.collected_tests import collect_child_main, live_collect_main
+            from ..config.completion_cache import live_collect_roots
             from ..suite.run import _refresh_tables
 
-            child_main = (
-                live_collect_main
-                if os.environ[DUMP_TESTS_ENV_VAR] == DUMP_TESTS_LIVE
-                else collect_child_main
-            )
-            code = child_main(lambda: bs.bootstrap().projects, _refresh_tables)
+            def load() -> "list[Project]":
+                return bs.bootstrap().projects
+
+            if os.environ[DUMP_TESTS_ENV_VAR] == DUMP_TESTS_LIVE:
+                code = live_collect_main(load, _refresh_tables, roots=live_collect_roots())
+            else:
+                code = collect_child_main(load, _refresh_tables)
         except Exception as exc:  # noqa: BLE001 — the child reports by exit code and cooldown only
             with contextlib.suppress(Exception):
                 from ..config.completion_cache import stamp_collect_cooldown

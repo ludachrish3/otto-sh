@@ -99,7 +99,7 @@ def test_the_section_collects_exactly_what_the_writer_stores(tmp_path, monkeypat
         cc, "write_sections", lambda projects, payloads, **kwargs: stored.update(payloads)
     )
     write_completion_cache(projects)
-    cli = _completion_collectors()
+    cli = _completion_collectors(projects)
     collected = {section.name: section.collect(projects, cli) for section in SECTIONS}
     assert set(stored) == {"names", "shim"}
     assert stored == collected

@@ -305,7 +305,9 @@ IMPORT_MUST_LOAD: dict[str, list[str]] = {
 # placement-and-phases §4.3): otto/config/__init__.py imports otto.config.env.
 # Those modules, and only those, are allowed too (ancestor_eager_imports).
 IMPORT_ONLY_DECLARED: dict[str, list[str]] = {
-    "otto.instruction_catalog": [],
+    # The instruction tables; instruction_admission reads the admission kinds
+    # from the pre-lab scope leaf when called.
+    "otto.instruction_catalog": ["otto.pre_lab_scope"],
     # The impairment vocabulary, the impairer registry and the built-in netem
     # impairer sit in the foundation layer, below the host specs that read the
     # registry. Each loads its declared dependencies at import, and nothing else.
@@ -318,13 +320,13 @@ IMPORT_ONLY_DECLARED: dict[str, list[str]] = {
     # refused.
     "otto.models.base": ["otto.config.corpus_snapshot", "otto.errors"],
     # The scope predicate, the composition root's error types and the runtime
-    # settings types, below every layer; it normalizes project names inside its
-    # functions.
-    "otto.config.scope": ["otto.models.dependencies"],
+    # settings types, below every layer; it normalizes project names and reads
+    # the pre-lab scope leaf inside its functions.
+    "otto.config.scope": ["otto.models.dependencies", "otto.pre_lab_scope"],
     # The declared-entry core and the composed-projects catalog. It never loads
     # otto.bootstrap: the root fills its initiator slot from above.
     "otto.declared": ["otto.config.scope", "otto.invocation"],
-    "otto.models.dependencies": [],
+    "otto.models.dependencies": ["otto.pre_lab_scope"],
     # The run's policy, peer-host resolver, bindings and the active run: a leaf, below the
     # host layer that reads it (spec 2026-10-11 placement-and-phases §3.8).
     "otto.invocation": [],

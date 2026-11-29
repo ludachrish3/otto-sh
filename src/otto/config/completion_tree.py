@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from ._typer import Command, Context, Parameter
+    from .cache_sections import EntryPath, EntryScope
     from .project import Project
 
 _log = logging.getLogger(__name__)
@@ -83,12 +84,20 @@ def _context(cmd: "Command", name: str, parent: "Context | None") -> "Context":
     ``["--help"]`` default and the serialised tree was missing ``-h``
     everywhere (found by the differential: Typer offered ``-h``, the shim did
     not).
+
+    Every context is marked :data:`~otto.pre_lab_scope.WHOLE_UNIVERSE_KEY`:
+    the writer records every project's entries, so a group that filters what
+    it lists by the invocation's selection lists everything here.
     """
+    from ..pre_lab_scope import WHOLE_UNIVERSE_KEY
+
     extra: dict[str, Any] = {"resilient_parsing": True}
     for key, value in cmd.context_settings.items():
         if key not in extra:
             extra[key] = value
-    return type(cmd).context_class(cmd, info_name=name, parent=parent, **extra)
+    ctx = type(cmd).context_class(cmd, info_name=name, parent=parent, **extra)
+    ctx.meta[WHOLE_UNIVERSE_KEY] = True
+    return ctx
 
 
 def _source_for(
@@ -177,6 +186,8 @@ def _node(
     unregistered: list[str],
     pending_key: str,
     leaf_candidates: "LeafCandidates | None" = None,
+    entry_scope: "EntryScope | None" = None,
+    path: "EntryPath" = (),
 ) -> dict[str, Any]:
     """Serialise one command as a Node.
 
@@ -192,6 +203,12 @@ def _node(
     ``candidates_at``, the index in ``params`` where their rows go
     (``otto.config._typer.attached_position``); a node holds no candidate
     row.
+
+    With *entry_scope* (the CLI's ``CliCollectors.entry_scope``), each node
+    also carries the scope fields of the entry at its command *path*: who
+    owns it (``admission`` / ``owners``) and ``"scoped": false`` when it is
+    unscoped. A group's are asked with no callback, a leaf's with its own. A
+    child that completes by name only keeps its owner's fields.
     """
     # The command's own parameters: a flag attached for one invocation is not
     # the command's, and is never stored as one.
@@ -215,6 +232,7 @@ def _node(
                     "params": [],
                     "commands": {},
                     "group": False,
+                    **(entry_scope((*path, sub_name), None) if entry_scope else {}),
                 }
                 continue
             if sub is None or getattr(sub, "hidden", False):
@@ -228,6 +246,8 @@ def _node(
                 unregistered,
                 pending_key,
                 leaf_candidates,
+                entry_scope,
+                (*path, sub_name),
             )
     # "group" is the PARSER's shape, not "has subcommands": TyperGroup sets
     # allow_interspersed_args = False (typer/core.py:999) where a leaf TyperCommand
@@ -242,6 +262,8 @@ def _node(
     }
     if isinstance(cmd, _ScopedGroup):  # otto.cli.expose.HostGroup
         node["scoped_by"] = HOST_SCOPED_BY
+    if entry_scope is not None:
+        node.update(entry_scope(path, None if isinstance(cmd, TyperGroup) else cmd.callback))
     if leaf_candidates is not None and not isinstance(cmd, TyperGroup):
         covered = leaf_candidates(cmd, ctx)
         if covered:
@@ -254,7 +276,11 @@ def _node(
 
 
 def _host_class_views(
-    root: TyperGroup, root_ctx: "Context", unregistered: list[str], pending_key: str
+    root: TyperGroup,
+    root_ctx: "Context",
+    unregistered: list[str],
+    pending_key: str,
+    entry_scope: "EntryScope | None" = None,
 ) -> dict[str, Any]:
     from ..host.os_profile import HOST_CLASSES
     from ..registry import resolved
@@ -273,13 +299,26 @@ def _host_class_views(
                 continue
             where = f"host<{class_name}>/{verb}"
             verb_ctx = _context(cmd, verb, host_ctx)
-            verbs[verb] = _node(cmd, verb_ctx, verb, where, unregistered, pending_key)
+            verbs[verb] = _node(
+                cmd,
+                verb_ctx,
+                verb,
+                where,
+                unregistered,
+                pending_key,
+                entry_scope=entry_scope,
+                path=("host", verb),
+            )
         views[class_name] = verbs
     return views
 
 
 def serialize_tree(
-    cli: "Command", *, pending_key: str, leaf_candidates: "LeafCandidates | None" = None
+    cli: "Command",
+    *,
+    pending_key: str,
+    leaf_candidates: "LeafCandidates | None" = None,
+    entry_scope: "EntryScope | None" = None,
 ) -> TreeSerialisation:
     """Serialise the CLI as Nodes plus per-host-class verb views, every completer classified.
 
@@ -290,13 +329,15 @@ def serialize_tree(
     *leaf_candidates* names, for each leaf, the candidate uses that cover it
     (the CLI supplies it, ``otto.config.cache_sections.CliCollectors``); a
     covered leaf's node records them as ``candidates``. Without it no node
-    has ``candidates``.
+    has ``candidates``. *entry_scope* gives each node its scope fields
+    (``_node``; ``CliCollectors.entry_scope``); without it no node has
+    them.
     """
     unregistered: list[str] = []
     ctx = _context(cli, "otto", None)
-    tree = _node(cli, ctx, "otto", "otto", unregistered, pending_key, leaf_candidates)
+    tree = _node(cli, ctx, "otto", "otto", unregistered, pending_key, leaf_candidates, entry_scope)
     views = (
-        _host_class_views(cli, ctx, unregistered, pending_key)
+        _host_class_views(cli, ctx, unregistered, pending_key, entry_scope)
         if isinstance(cli, TyperGroup)
         else {}
     )
@@ -372,12 +413,14 @@ def build_shim_payload(
     app: Any,
     pending_key: str,
     leaf_candidates: "LeafCandidates | None" = None,
+    entry_scope: "EntryScope | None" = None,
 ) -> dict[str, Any]:
     """Everything the shim needs to validate and answer, from the bootstrapped app (spec §3).
 
     *app* is the root Typer app, *pending_key* the ``ctx.meta`` key its
-    dispatch reads and *leaf_candidates* what covers each leaf
-    (:func:`serialize_tree`). The CLI supplies all three
+    dispatch reads, *leaf_candidates* what covers each leaf and
+    *entry_scope* each node's scope fields (:func:`serialize_tree`). The CLI
+    supplies all four
     (``otto.cli.main._completion_collectors``), because ``otto.config`` never
     imports the CLI. ``keys`` are the ``names``
     section's key paths as stat triples, its lab key paths included (computed
@@ -392,7 +435,10 @@ def build_shim_payload(
     from .user_settings import user_settings_path, user_settings_stat
 
     tree = serialize_tree(
-        typer.main.get_command(app), pending_key=pending_key, leaf_candidates=leaf_candidates
+        typer.main.get_command(app),
+        pending_key=pending_key,
+        leaf_candidates=leaf_candidates,
+        entry_scope=entry_scope,
     ).tree
     names = section_by_name("names")
     # The user settings file is a SHIM-only key path (the names digest folds it

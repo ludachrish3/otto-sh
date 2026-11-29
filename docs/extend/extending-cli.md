@@ -3,7 +3,8 @@
 Beyond instructions (`otto run ...`) and tests (`otto test ...`), otto lets a
 project register entirely new **top-level commands** — a single leaf command
 or a whole command group — that show up in `otto --help` and tab completion
-next to the built-ins (`run`, `test`, `monitor`, `host`, ...). First-party and
+next to the built-ins (`run`, `test`, `monitor`, `host`, ...) while the project
+takes part in the run ({ref}`project-scope-help`). First-party and
 third-party commands travel the exact same path:
 {func}`~otto.cli.registry.register_cli_command` and the
 {func}`~otto.cli.registry.cli_command` decorator built on top of it.
@@ -195,7 +196,7 @@ most commands set:
 | `lab_free`   | `False` | Skips lab bootstrap *and* CLI session setup (no banner, no logging init) for this command. Use for commands that never touch lab state. |
 | `output_dir` | `True`  | Creates a per-invocation artifact directory under `--xdir` before the command body runs.                                                |
 | `gate`       | `True`  | Runs the reservation gate before dispatch (ignored entirely when `lab_free=True`).                                                      |
-| `scoped`     | `True`  | The command sees only this run's projects and the hosts they target. `False` lets it see every project and lab host — see [Project scope](#extending-cli-scope). |
+| `scoped`     | `True`  | The command sees only this run's projects and the hosts they target. `False` lets it see every project and lab host — see [Project scope](#extending-cli-scope). It does not keep the command listed in `otto --help` while its project takes no part ({ref}`project-scope-help`). |
 | `dry_run_preview` | `False` | Under `--dry-run`, `False` stops the invocation after validation and prints the would-run block, so a command written without dry runs in mind never reaches a device. `True` runs the body, which must short-circuit at its own `is_dry_run()` branch (the shape `link` and `tunnel` use). One leaf can opt in alone with `cli_exposed(dry_run_preview=True)`. |
 | `accepts_options` | `None` | Whether the command offers the flags of options classes a project registers for it. `None` answers by the lab: a command that uses the lab accepts, a `lab_free` one does not. See [A project's options on your command](#a-projects-options-on-your-command). |
 | `async_leaves` | `False` | `register_cli_command()` only. Every leaf under the command must be `async def`; otto refuses a sync leaf when it is invoked. `run` sets it. |
@@ -255,7 +256,8 @@ A command is scoped unless it opts out.  What to set:
 | to run when no host is in play | `__cli_empty_scope_ok__ = True` on the callback |
 
 `scoped=False` opts the whole command out: `ctx.lab` is the whole
-{class}`~otto.labs.loader.Lab`, and `get_host` resolves any lab host.  otto's
+{class}`~otto.labs.loader.Lab`, `get_host` resolves any lab host, and its help
+and TAB offer every project's entries and values.  otto's
 own `init`, `env`, `cache` and `lab` are registered that way, because they
 diagnose every source.  One leaf opts out alone by setting
 `__cli_scoped__ = False` on its callback right after the function:
@@ -277,7 +279,8 @@ refuse it.  Three things stay scoped under an opt-out:
 
 - **Who may run the command.**  A plugin command registered by a project
   that does not take part in the run is refused, `scoped=False` or not
-  ({ref}`project-scope-active`).
+  ({ref}`project-scope-active`), and `otto --help` and `otto <TAB>` leave it
+  out ({ref}`project-scope-help`).
 - **Docker placement.**  The lab is built once, with placement judged by the
   run's scope, so a `scoped=False` command that picks a docker parent from
   the whole lab may choose a different parent than the one its declared
@@ -384,15 +387,19 @@ dispatch serve the replacement from then on.
 ## Completion
 
 Every registered command name appears automatically in `otto --help` and in
-shell tab completion — there is nothing extra to wire up. Two paths feed this:
+shell tab completion — there is nothing extra to wire up. A command your
+project registers is listed while the project takes part in the run, or while
+a project that takes part requires it; typed in full it still reaches dispatch.
+{ref}`project-scope-help` has the rule, and how to keep a command listed under
+every lab. Two paths feed this:
 
 - **Full path** (any invocation that bootstraps): the live
   {data}`~otto.cli.registry.CLI_COMMANDS` registry has every command from
   every loaded `init` module, first- and third-party alike.
 - **Fast path** (shell completion, `otto <TAB>`): bootstrap is *skipped*
   entirely — completion never executes arbitrary user code. A cache file
-  records each third-party command's name, help text, and `lab_free` flag
-  from the most recent cache rebuild — plus, for a group, its subcommand tree
+  records each third-party command's name, help text, `lab_free` flag and
+  owning project from the most recent cache rebuild — plus, for a group, its subcommand tree
   (names, helps, option schemas), so `otto <your-group> <TAB>` completes
   children without importing your code.
   Built-in commands aren't cached — they re-register on every real

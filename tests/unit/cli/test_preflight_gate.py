@@ -161,7 +161,7 @@ class TestSeverity:
 
         A project whose labs match but whose ``host_patterns`` select no host is
         inactive -- and that shape is INVISIBLE before the lab is built, so the
-        pre-lab projection ``inactive_before_lab`` would have called this project
+        pre-lab projection ``pre_lab_inactive_reason`` would have called this project
         active and refused the run over a dependency nobody was going to use.
         Running after the lab session is what buys the correct answer, and this
         is the cell that goes red if the gate is ever hoisted above it.

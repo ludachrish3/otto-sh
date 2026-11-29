@@ -639,12 +639,28 @@ scope](../../setup/options-advanced.md#when-a-project-is-out-of-scope)). A
 project that takes part but has no host in the loaded lab still offers its
 flags, and a value passed for a project the run skips is accepted and unused.
 
-A project instruction is **not** refused the way an inactive project's standalone
-instruction is. A standalone instruction has one owning project, so switching that
-project off (`-E`) refuses the command; a project instruction has one body per
-project and no single owner, so it stays runnable. With every declaring project
-inactive, `otto run deploy` lists as usual, walks nothing, logs one skip
-warning per skipped project, and exits 0.
+A project instruction has one body per project and no single owner, so the walk
+decides whether it runs. The walk visits each project that takes part and skips
+each other one with a warning. When only one of the projects that declare
+`deploy` takes part, its body runs and the others are skipped.
+
+When otto has no body of its own for the name and **no** project that declares
+one takes part, there is nothing to walk, and `otto -l bench run deploy` refuses
+with exit 1. The refusal names the first declaring project the run left out, and
+how to bring it in:
+
+```text
+'deploy' belongs to project 'radio', which is inactive for the loaded lab(s) [bench] (lab_patterns: radio-.*)
+  activate it: -l radio-.*    or: -I radio
+```
+
+The same refusal comes from `otto -n -l bench run deploy`, and from
+`otto.instructions.run_instruction(ctx, name="deploy")`, which raises
+{class}`~otto.session.InstructionInactiveError`. A project that another
+project taking part requires is still left out of the walk, so its project
+instruction needs `-I` too, where its standalone instructions run. Otto's seven
+never refuse this way: otto's own body is every project's, so they walk each
+project that takes part.
 
 The bodies' classes meet on one command, so the rule of [One flag per name
 on a command](../../setup/options-advanced.md#one-flag-per-name-on-a-command)

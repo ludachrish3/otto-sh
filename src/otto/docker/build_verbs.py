@@ -14,6 +14,7 @@ on exactly the hosts a deployment would use.
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
+from ..config.scope import declared_images_by_owner
 from ..host.docker_host import parent_staging_root
 from ..host.host import is_dry_run
 from ..host.unix_host import UnixHost
@@ -68,9 +69,9 @@ def _check_images(projects: "Sequence[Project]", images: "Sequence[str] | None")
     images of one project whose names flatten to one staging directory key
     (staging is per project, so only a project's own images can share a directory).
     """
-    declared = {img.name for r in projects for img in r.docker_settings.images}
+    declared = declared_images_by_owner(projects)
     if images is not None:
-        unknown = sorted(set(images) - declared)
+        unknown = sorted(set(images) - set(declared))
         if unknown:
             raise DockerVerbError(
                 f"no selected project declares an image named {', '.join(map(repr, unknown))}; "
@@ -88,12 +89,11 @@ def _check_images(projects: "Sequence[Project]", images: "Sequence[str] | None")
             "declares [[docker.images]]",
             field=None,
         )
-    owners: "dict[str, list[str]]" = {}
-    for r in projects:
-        for img in r.docker_settings.images:
-            if images is None or img.name in images:
-                owners.setdefault(img.name, []).append(r.name)
-    clashes = {name: who for name, who in owners.items() if len(who) > 1}
+    clashes = {
+        name: who
+        for name, who in declared.items()
+        if len(who) > 1 and (images is None or name in images)
+    }
     if clashes:
         described = "; ".join(
             f"{name!r} by {', '.join(who)}" for name, who in sorted(clashes.items())

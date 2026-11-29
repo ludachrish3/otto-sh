@@ -136,7 +136,10 @@ Names tab-complete, one per word, matched by **base name**: a bare
 
 The candidates come from the test-names cache, so they are the names
 pytest collected, inherited and generated tests included. `-m` completes
-marker names from the same cache.
+marker names from the same cache, plus otto's own markers. Only the projects
+that take part are offered: under `-l` (or `OTTO_LAB`) or `-E`, a project left
+out offers no test name and no marker, and its cache is never read or waited
+for; `-I` brings a project back ({ref}`project-scope-help`).
 
 - **The first TAB waits once.** With no cache yet for a project, or one that
   must be collected whole ([below](#what-the-cache-cant-follow)), the TAB waits

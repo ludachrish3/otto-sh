@@ -18,7 +18,6 @@ from otto.config.scope import (
     applies_to_any,
     applies_to_lab,
     host_targeted,
-    inactive_before_lab,
     inactive_reason,
     not_searched_line,
     participating,
@@ -689,30 +688,6 @@ def test_applies_to_any_empty_names_false():
     assert applies_to_any(_lab_cfg("bench"), []) is False
 
 
-class TestInactiveBeforeLab:
-    """The pre-lab projection used by bootstrap-error demotion (plan deviation 1)."""
-
-    def _cfg(self, *labs):
-        return ProjectScopeConfig(lab_patterns=[re.compile(p) for p in labs], host_patterns=[])
-
-    def test_no_selection_never_demotes(self):
-        assert inactive_before_lab(self._cfg("unix"), None) is False
-        assert inactive_before_lab(self._cfg("unix"), []) is False
-
-    def test_undeclared_project_never_demotes(self):
-        assert inactive_before_lab(None, ["unix"]) is False
-
-    def test_non_matching_selection_is_inactive(self):
-        assert inactive_before_lab(self._cfg("unix_alt"), ["unix"]) is True
-
-    def test_inactive_before_lab_accepts_tuple(self):
-        assert inactive_before_lab(self._cfg("unix_alt"), ("unix",)) is True
-        assert inactive_before_lab(self._cfg("unix"), ("unix",)) is False
-
-    def test_any_matching_component_keeps_it_active(self):
-        assert inactive_before_lab(self._cfg("unix_alt"), ["unix", "unix_alt"]) is False
-
-
 def _pre_lab(project, *, labs=None, include=(), exclude=()):
     return pre_lab_inactive_reason(project, labs=labs, include=include, exclude=exclude)
 
@@ -953,3 +928,119 @@ def test_skip_message_built_from_record():
     assert _skip_message(rec("excluded"), "build") == (
         "project 'Acme' switched off for this run (--exclude-projects acme) — skipping it for build"
     )
+
+
+# -- the record path: a project's scope record and its offer ------------------
+
+
+_WORLD_SELECTIONS = [
+    ScopeSelection(labs=(), include=(), exclude=()),
+    ScopeSelection(labs=("alpha1",), include=(), exclude=()),
+    ScopeSelection(labs=("beta1",), include=(), exclude=()),
+    ScopeSelection(labs=("gamma1",), include=(), exclude=()),
+    ScopeSelection(labs=("delta1",), include=(), exclude=()),
+    ScopeSelection(labs=("alpha1", "beta1"), include=(), exclude=()),
+    ScopeSelection(labs=("beta1",), include=("a",), exclude=()),
+    ScopeSelection(labs=("alpha1",), include=(), exclude=("a",)),
+    ScopeSelection(labs=("alpha1",), include=(), exclude=("lib",)),
+    ScopeSelection(labs=(), include=(), exclude=("B",)),
+    ScopeSelection(labs=(), include=("lib",), exclude=()),
+]
+"""Selections over ``scope_world``: ``a`` (alpha.*, requires lib), ``b`` (beta.*), ``lib``."""
+
+
+@pytest.mark.parametrize("selection", _WORLD_SELECTIONS, ids=repr)
+def test_record_path_equals_object_path(scope_world, selection):
+    """The records' offer is the objects' verdict: ``kept`` is who takes part, ``visible`` adds
+    exactly the dropped projects a kept one requires.
+
+    The pairing the completion shim depends on: it computes from the records
+    what ``participating`` and ``required_by_active`` decide from the projects.
+    """
+    from otto.config.scope import offer_scope_of, scope_records
+    from otto.pre_lab_scope import normalize
+    from otto.session.projects import required_by_active
+
+    projects = scope_world.projects
+    scope = offer_scope_of(scope_records(projects), selection)
+    taking_part = participating(projects, selection=selection)
+    kept = {normalize(p.name) for p in taking_part.kept}
+    required = {
+        normalize(d.project.name)
+        for d in taking_part.dropped
+        if required_by_active(d.project.name, active=taking_part.kept, projects=projects)
+    }
+
+    if scope.kept is None:
+        assert scope.visible is None
+        assert taking_part.dropped == [], "no filter only when nothing can drop a project"
+    else:
+        assert scope.kept == kept
+        assert scope.visible == kept | required
+
+
+def test_scope_record_is_the_project_in_memory(scope_world, recording_repository, tmp_path):
+    from otto.config.scope import scope_record
+
+    undeclared = _scoped_project(tmp_path, "plain")
+
+    assert [scope_record(p) for p in scope_world.projects] == [
+        {"name": "a", "root": "/projects/a", "lab_patterns": ["alpha.*"], "requires": ["lib"]},
+        {"name": "b", "root": "/projects/b", "lab_patterns": ["beta.*"], "requires": []},
+        {"name": "lib", "root": "/projects/lib", "lab_patterns": ["gamma.*"], "requires": []},
+    ]
+    assert scope_record(undeclared)["lab_patterns"] is None
+
+
+def test_scope_record_reads_no_lab_source(scope_world, recording_repository):
+    from otto.config.scope import scope_record
+
+    for project in scope_world.projects:
+        scope_record(project)
+
+    assert recording_repository.reads == []
+
+
+def _dep(name, *, required=True, status="satisfied"):
+    from otto.config.dependencies import ResolvedDependency
+
+    return ResolvedDependency(
+        name=name,
+        normalized=name.lower().replace("_", "-"),
+        constraint="",
+        required=required,
+        status=status,
+        provider_version=None,
+    )
+
+
+def test_required_edges_keep_only_satisfied_required_dependencies():
+    from otto.config.scope import required_edges
+    from tests._fixtures.fake_project import fake_project
+
+    app = fake_project(
+        "App",
+        dependencies=[
+            _dep("Lib_X"),
+            _dep("gone", status="missing"),
+            _dep("old", status="incompatible"),
+            _dep("nice", required=False),
+        ],
+    )
+    plain = fake_project("plain")
+
+    assert required_edges([app, plain]) == {"App": ["Lib_X"], "plain": []}
+
+
+def test_offer_scope_from_reads_the_verdict_it_is_given(scope_world):
+    """Tier L or P alike: ``kept`` is the verdict's; ``visible`` adds what the kept ones require."""
+    from otto.config.scope import offer_scope_from
+
+    a, b, _lib = scope_world.projects
+
+    def verdict_of(*kept):
+        return Participation(kept=list(kept), dropped=[], tier="lab")
+
+    assert offer_scope_from(verdict_of(a), scope_world.projects).kept == {"a"}
+    assert offer_scope_from(verdict_of(a), scope_world.projects).visible == {"a", "lib"}
+    assert offer_scope_from(verdict_of(b), scope_world.projects).visible == {"b"}

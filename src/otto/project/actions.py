@@ -45,6 +45,7 @@ from ..instruction_catalog import (
     _bodies_of,
     declare_first_party_actions,
     instruction,
+    registered_actions_class,
 )
 from ..params import OptionsSource, own_options, shared_field_values
 from ..registry import registration_boundary, registration_owner
@@ -961,6 +962,9 @@ def register_project_actions(
 def actions_for(*, project: "Project", ctx: "OttoContext") -> ProjectActions:
     """Build *project*'s actions: its registered subclass, else otto's default.
 
+    The class is :func:`~otto.instruction_catalog.registered_actions_class`'s,
+    the one choice the contributor answer reads too.
+
     A project that registers nothing gets :class:`ProjectActions` itself, so the
     zero-effort case is a working lifecycle rather than an error.
 
@@ -970,6 +974,6 @@ def actions_for(*, project: "Project", ctx: "OttoContext") -> ProjectActions:
     drives, including every walk a SUBCLASS otto has never seen drives, is
     bound by construction rather than by an argument each of them remembers.
     """
-    entry = PROJECT_ACTIONS.find(name=project.name)
-    cls = ProjectActions if entry is None else cast("type[ProjectActions]", entry.cls)
+    registered = registered_actions_class(project.name)
+    cls = ProjectActions if registered is None else cast("type[ProjectActions]", registered)
     return cls(project=project, ctx=ctx.for_project(name=project.name))

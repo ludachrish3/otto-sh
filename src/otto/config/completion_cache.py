@@ -138,14 +138,14 @@ import stat as stat_module
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, get_args, get_origin
 
 from . import corpus_snapshot
 
 if TYPE_CHECKING:
     import subprocess
     import threading
-    from collections.abc import Callable, Collection, Hashable, Sequence
+    from collections.abc import Callable, Collection, Hashable, Mapping, Sequence
     from typing import TypeGuard
 
     from ..host.os_profile import ProfileContext
@@ -292,7 +292,18 @@ CACHE_FILENAME = "completion_cache.json"
 #      parameters. "test_options" goes: ``otto test``'s registered flags are
 #      candidates like every command's. A v33 entry has none of these, so it
 #      is dropped.
-SCHEMA_VERSION = 34
+# v35: "names" gains "project_scopes" (each project's name, root, declared
+#      lab_patterns or null, and satisfied required edges), and instruction
+#      rows, command rows and tree nodes carry "admission" / "owners" (who
+#      owns the entry) and "scoped": false (an unscoped command). "names"
+#      also gains "owners" (each owned payload value's projects), "offered_labs"
+#      (the labs ``-l`` offers) and "builtin_markers", and the declared
+#      container ids sit under every parent a scoped run may place them on, not
+#      only the lab's default. The writer
+#      records every project and entry; readers filter by them. A v34 entry
+#      has neither, so a reader would show everything under every selection:
+#      it is dropped.
+SCHEMA_VERSION = 35
 
 # A conftest holds no test of its own, but pytest loads it before collecting
 # anything under its directory, so the per-file tables watch every one.
@@ -350,6 +361,12 @@ DUMP_TESTS_LIVE = "live"
 # The value of DUMP_TESTS_ENV_VAR for the stored-tables mode, which seeds or
 # refreshes the tables. Mirrored by otto._shim_complete.DUMP_TESTS_STORED.
 DUMP_TESTS_STORED = "1"
+
+# Env var carrying the live-mode child the roots of the projects to collect, a
+# JSON list of strings (the projects a scoped TAB offers tests of): set only
+# by run_live_collect_child when it is given roots, read by live_collect_roots.
+# Absent, the child collects every project.
+COLLECT_ROOTS_ENV_VAR = "_OTTO_COLLECT_ROOTS"
 
 # Hard cap on the collect child: a cold ``otto test`` TAB blocks at most this
 # long (the child stops itself; the waiting parent allows a little more before
@@ -1024,6 +1041,147 @@ def read_sections(
     return payloads
 
 
+class NamesKey(NamedTuple):
+    """One ``names`` payload key: what an absent value reads as, and what a usable one is."""
+
+    default: "Callable[[], Any] | None"
+    """A fresh default for an absent value; ``None`` when the key is required."""
+
+    valid: "Callable[[object], bool]"
+    """Whether a stored value is usable. A cache holding an unusable one is not installed."""
+
+
+def _is_list(obj: object) -> bool:
+    return isinstance(obj, list)
+
+
+def _is_dict(obj: object) -> bool:
+    return isinstance(obj, dict)
+
+
+def valid_entry_rows(obj: object) -> bool:
+    """Report whether *obj* is a list of cached rows, children included, with usable scope fields.
+
+    Each row is a mapping whose scope fields pass
+    :func:`~otto.pre_lab_scope.valid_entry_scope`; a row's ``commands``, when
+    present, is a list of rows by the same rule. Instruction rows and command
+    rows both.
+    """
+    from ..pre_lab_scope import valid_entry_scope
+
+    if not isinstance(obj, list):
+        return False
+    for row in obj:
+        if not isinstance(row, dict) or not valid_entry_scope(row):
+            return False
+        if "commands" in row and not valid_entry_rows(row["commands"]):
+            return False
+    return True
+
+
+def valid_tree_node(obj: object) -> bool:
+    """Report whether *obj* is a shim tree node whose scope fields, children's too, are usable.
+
+    The tree's own shape is the shim's to judge (it hands over on a missing
+    key); this reads only the scope fields, through
+    :func:`~otto.pre_lab_scope.valid_entry_scope`, recursively through
+    ``commands`` and the root's ``host_classes`` views.
+    """
+    from ..pre_lab_scope import valid_entry_scope
+
+    if not isinstance(obj, dict) or not valid_entry_scope(obj):
+        return False
+    children = obj.get("commands", {})
+    views = obj.get("host_classes", {})
+    if not isinstance(children, dict) or not isinstance(views, dict):
+        return False
+    if not all(isinstance(view, dict) for view in views.values()):
+        return False
+    verbs = [verb for view in views.values() for verb in view.values()]
+    return all(valid_tree_node(child) for child in [*children.values(), *verbs])
+
+
+def _valid_records(obj: object) -> bool:
+    from ..pre_lab_scope import valid_records
+
+    return valid_records(obj)
+
+
+def _valid_str_list(obj: object) -> "TypeGuard[list[str]]":
+    """Report whether *obj* is a list of str: :func:`~otto.pre_lab_scope.valid_str_list`."""
+    from ..pre_lab_scope import valid_str_list
+
+    return valid_str_list(obj)
+
+
+def valid_payload_owners(obj: object) -> bool:
+    """Report whether *obj* is a usable ``owners`` value: :func:`~otto.pre_lab_scope.valid_owners`.
+
+    Every owned payload key's owner map, none missing: a cache whose
+    ``owners`` lacks one is not installed, and the shim hands it over.
+    """
+    from ..pre_lab_scope import valid_owners
+
+    return valid_owners(obj)
+
+
+NAMES_KEYS: "dict[str, NamesKey]" = {
+    "instructions": NamesKey(None, valid_entry_rows),
+    "hosts": NamesKey(None, _is_list),
+    "hosts_by_lab": NamesKey(dict, _is_dict),
+    "host_drops": NamesKey(list, _is_list),
+    "docker_hosts": NamesKey(list, _is_list),
+    "docker_use_cases": NamesKey(list, _is_list),
+    "docker_images": NamesKey(list, _is_list),
+    "docker_services_by_use_case": NamesKey(dict, _is_dict),
+    "active_projects": NamesKey(list, _is_list),
+    "term_backends": NamesKey(list, _is_list),
+    "transfer_backends": NamesKey(list, _is_list),
+    "usernames": NamesKey(list, _is_list),
+    "commands": NamesKey(list, valid_entry_rows),
+    "labs": NamesKey(list, _valid_str_list),
+    "host_classes_by_id": NamesKey(dict, _is_dict),
+    "projects": NamesKey(list, _is_list),
+    "links": NamesKey(list, _is_list),
+    "logins_by_host": NamesKey(dict, _is_dict),
+    "docker_default_parent_by_lab": NamesKey(dict, _is_dict),
+    "inventory_names": NamesKey(list, _is_list),
+    "option_candidates": NamesKey(lambda: {"rows": {}, "uses": []}, _is_dict),
+    "project_scopes": NamesKey(None, _valid_records),
+    "owners": NamesKey(None, valid_payload_owners),
+    "offered_labs": NamesKey(list, _valid_str_list),
+    "builtin_markers": NamesKey(list, _valid_str_list),
+}
+"""Every ``names`` payload key, in the order the collector writes them: THE key list.
+
+``otto.config.cache_sections._collect_names`` writes exactly these keys,
+:func:`write_cache` takes one keyword per key and stores a key's default for
+one it is not given, :func:`read_cache` serves exactly these (an absent
+optional key as its default, an absent required one as a miss, an unusable
+value as a miss), and ``otto.cli.main``'s ``RAW_ITERATED_NAMES_KEYS`` and
+``DELEGATED_NAMES_KEYS`` split them. A new key is one entry here and its line
+in each of those; ``tests/unit/config/test_cache_sections.py`` names the
+site that lacks it. The scope metadata's validators are
+:mod:`otto.pre_lab_scope`'s, the ones the shim reads through.
+"""
+
+
+def names_value(payload: "Mapping[str, Any]", key: str) -> Any:
+    """Return *payload*'s value for ``names`` key *key*: its default when absent, else as stored.
+
+    ``None`` for an absent required key, which no validator accepts.
+    """
+    spec = NAMES_KEYS[key]
+    if key in payload:
+        return payload[key]
+    return None if spec.default is None else spec.default()
+
+
+def names_key_valid(payload: "Mapping[str, Any]", key: str) -> bool:
+    """Report whether *payload*'s ``names`` key *key* is usable (:data:`NAMES_KEYS`' validator)."""
+    return NAMES_KEYS[key].valid(names_value(payload, key))
+
+
 def read_cache(
     loaded_projects: list["Project"],
     *,
@@ -1046,93 +1204,29 @@ def read_cache(
     so a lost or stale ``shim`` section makes a rebuild worthwhile even while
     ``names`` still validates on its own.
 
-    On success returns one flat dict with ``instructions``,
-    ``hosts``, ``hosts_by_lab``, ``docker_hosts``, ``docker_use_cases``,
-    ``docker_images``, ``docker_services_by_use_case``, ``active_projects``,
-    ``term_backends``, ``transfer_backends``, ``usernames``, ``commands``,
-    ``labs``, ``host_classes_by_id``, ``projects``, ``links``,
-    ``logins_by_host``, ``docker_default_parent_by_lab``, ``inventory_names`` and
-    ``option_candidates`` keys.
-    ``instructions`` and ``hosts`` are required; the rest default to empty
-    when a payload omits them.
+    On success returns one flat dict holding exactly the :data:`NAMES_KEYS`
+    keys, each checked by its validator. ``instructions``, ``hosts``,
+    ``project_scopes`` and ``owners`` are required; the rest read as their
+    defaults when a payload omits them. When the ``shim`` section is required too, its tree's
+    nodes must carry usable scope fields (:func:`valid_tree_node`).
 
     *digests*, when given, collects the per-section digests computed here
     for reuse by a subsequent :func:`write_sections` — see
     :func:`read_sections`.
     """
+    from .cache_sections import SHIM_SECTION
+
     payloads = read_sections(loaded_projects, ["names", *require], digests=digests)
     if payloads is None:
         return None
     merged = payloads["names"]
-
-    instructions = merged.get("instructions")
-    hosts = merged.get("hosts")
-    hosts_by_lab = merged.get("hosts_by_lab", {})
-    docker_hosts = merged.get("docker_hosts", [])
-    docker_use_cases = merged.get("docker_use_cases", [])
-    docker_images = merged.get("docker_images", [])
-    docker_services_by_use_case = merged.get("docker_services_by_use_case", {})
-    active_projects = merged.get("active_projects", [])
-    term_backends = merged.get("term_backends", [])
-    transfer_backends = merged.get("transfer_backends", [])
-    usernames = merged.get("usernames", [])
-    commands = merged.get("commands", [])
-    labs = merged.get("labs", [])
-    host_drops = merged.get("host_drops", [])
-    host_classes_by_id = merged.get("host_classes_by_id", {})
-    projects = merged.get("projects", [])
-    links = merged.get("links", [])
-    logins_by_host = merged.get("logins_by_host", {})
-    docker_default_parent_by_lab = merged.get("docker_default_parent_by_lab", {})
-    inventory_names = merged.get("inventory_names", [])
-    option_candidates = merged.get("option_candidates", {"rows": {}, "uses": []})
-    if (
-        not isinstance(instructions, list)
-        or not isinstance(hosts, list)
-        or not isinstance(hosts_by_lab, dict)
-        or not isinstance(docker_hosts, list)
-        or not isinstance(docker_use_cases, list)
-        or not isinstance(docker_images, list)
-        or not isinstance(docker_services_by_use_case, dict)
-        or not isinstance(active_projects, list)
-        or not isinstance(term_backends, list)
-        or not isinstance(transfer_backends, list)
-        or not isinstance(usernames, list)
-        or not isinstance(commands, list)
-        or not isinstance(labs, list)
-        or not isinstance(host_drops, list)
-        or not isinstance(host_classes_by_id, dict)
-        or not isinstance(projects, list)
-        or not isinstance(links, list)
-        or not isinstance(logins_by_host, dict)
-        or not isinstance(docker_default_parent_by_lab, dict)
-        or not isinstance(inventory_names, list)
-        or not isinstance(option_candidates, dict)
-    ):
+    if not all(names_key_valid(merged, key) for key in NAMES_KEYS):
         return None
-    return {
-        "instructions": instructions,
-        "hosts": hosts,
-        "hosts_by_lab": hosts_by_lab,
-        "host_drops": host_drops,
-        "docker_hosts": docker_hosts,
-        "docker_use_cases": docker_use_cases,
-        "docker_images": docker_images,
-        "docker_services_by_use_case": docker_services_by_use_case,
-        "active_projects": active_projects,
-        "term_backends": term_backends,
-        "transfer_backends": transfer_backends,
-        "usernames": usernames,
-        "commands": commands,
-        "labs": labs,
-        "host_classes_by_id": host_classes_by_id,
-        "projects": projects,
-        "links": links,
-        "logins_by_host": logins_by_host,
-        "docker_default_parent_by_lab": docker_default_parent_by_lab,
-        "inventory_names": inventory_names,
-        "option_candidates": option_candidates,
-    }
+    # The tree's own shape is the shim's to judge; the wall reads its scope fields.
+    tree = payloads.get(SHIM_SECTION, {}).get("tree")
+    if tree is not None and not valid_tree_node(tree):
+        return None
+    return {key: names_value(merged, key) for key in NAMES_KEYS}
 
 
 def cache_rebuild_is_worthwhile(
@@ -1211,6 +1305,10 @@ def write_cache(  # noqa: PLR0913 — one keyword arg per cached name-set, by de
     docker_default_parent_by_lab: dict[str, str] | None = None,
     inventory_names: list[str] | None = None,
     option_candidates: dict[str, Any] | None = None,
+    project_scopes: list[dict[str, Any]] | None = None,
+    owners: dict[str, Any] | None = None,
+    offered_labs: list[str] | None = None,
+    builtin_markers: list[str] | None = None,
     shim: dict[str, Any] | None = None,
     digests: dict[str, str] | None = None,
     tainted: bool = False,
@@ -1218,7 +1316,11 @@ def write_cache(  # noqa: PLR0913 — one keyword arg per cached name-set, by de
     """Write every section from the slow path's collected name sets.
 
     The compatibility writer over :func:`write_sections`: one keyword per
-    cached name-set, every one of them ``names`` payload. A NEW cached item
+    :data:`NAMES_KEYS` key, every one of them ``names`` payload, and a key
+    not given is stored as the table's default. ``project_scopes`` not given
+    is *loaded_projects*' records (:func:`collect_project_scopes`), and
+    ``owners`` not given is an empty owner map for every owned key: nothing
+    given, nothing owned. A NEW cached item
     should be a ``Section`` registration written through
     :func:`otto.config.cache_sections.write_section`, not another keyword.
 
@@ -1252,31 +1354,15 @@ def write_cache(  # noqa: PLR0913 — one keyword arg per cached name-set, by de
     *host_drops* entry marked ``timed_out`` shortens the write's TTL to
     :data:`UNFINGERPRINTED_CACHE_TTL_SECONDS`. See :func:`write_sections`.
     """
-    payloads: dict[str, dict[str, Any]] = {
-        "names": {
-            "instructions": instructions,
-            "hosts": hosts,
-            "hosts_by_lab": hosts_by_lab or {},
-            "host_drops": host_drops or [],
-            "docker_hosts": docker_hosts or [],
-            "docker_use_cases": docker_use_cases or [],
-            "docker_images": docker_images or [],
-            "docker_services_by_use_case": docker_services_by_use_case or {},
-            "active_projects": active_projects or [],
-            "term_backends": term_backends or [],
-            "transfer_backends": transfer_backends or [],
-            "usernames": usernames or [],
-            "commands": commands or [],
-            "labs": labs or [],
-            "host_classes_by_id": host_classes_by_id or {},
-            "projects": projects or [],
-            "links": links or [],
-            "logins_by_host": logins_by_host or {},
-            "docker_default_parent_by_lab": docker_default_parent_by_lab or {},
-            "inventory_names": inventory_names or [],
-            "option_candidates": option_candidates or {"rows": {}, "uses": []},
-        },
-    }
+    # First, so it holds exactly the parameters (one per NAMES_KEYS key, and the
+    # rest); a copy, as a tracer reading the frame's locals may refresh the original.
+    given = dict(locals())
+    if project_scopes is None:
+        given["project_scopes"] = collect_project_scopes(loaded_projects)
+    if owners is None:
+        given["owners"] = {key: {} for key in PAYLOAD_OWNERS}
+    names = {key: names_value({}, key) if given[key] is None else given[key] for key in NAMES_KEYS}
+    payloads: dict[str, dict[str, Any]] = {"names": names}
     if shim is not None:
         payloads["shim"] = shim
     write_sections(
@@ -2189,26 +2275,48 @@ def collect_docker_capable_host_ids(projects: list["Project"]) -> list[str]:
     return sorted(ids)
 
 
+def inventory_names_by_owner(projects: "Sequence[Project]") -> "dict[str, list[str | None]]":
+    """Every inventory name the settings declare, each to its declarers: ``--inventory``'s owners.
+
+    :func:`~otto.inventory.config.inventory_names_by_owner`'s answer, the
+    deferred catalog's own enumeration, so a TAB never builds or fetches an
+    inventory. ``None`` stands for the user file. Never raises: any error
+    yields ``{}``.
+    """
+    from ..inventory.config import inventory_names_by_owner as declared
+
+    try:
+        return declared(projects=projects)
+    except Exception as e:  # noqa: BLE001 — completion never crashes the shell
+        logging.getLogger(__name__).debug(f"[completion] could not list inventory names: {e}")
+        return {}
+
+
 def collect_inventory_names(projects: "Sequence[Project]") -> list[str]:
     """Every inventory name the settings declare: ``otto inventory … --inventory <TAB>``.
 
     ``default`` when any file binds it, and every ``[[inventories]]`` name,
-    from the projects' settings and the user file alone: the deferred view's
-    catalog lists names without constructing any backend
-    (:func:`~otto.inventory.deferred_inventory_view`), so a TAB never builds
-    or fetches an inventory. A user file that cannot be read contributes no
-    names. Sorted. Never raises: any error yields ``[]``.
+    from the projects' settings and the user file alone: the keys of
+    :func:`inventory_names_by_owner`, sorted. A user file that cannot be read
+    contributes no names. Never raises: any error yields ``[]``.
     """
-    from ..inventory.config import deferred_inventory_view
-
-    try:
-        return sorted(deferred_inventory_view(projects=projects).inventories)
-    except Exception as e:  # noqa: BLE001 — completion never crashes the shell
-        logging.getLogger(__name__).debug(f"[completion] could not list inventory names: {e}")
-        return []
+    return sorted(inventory_names_by_owner(projects))
 
 
-def collect_docker_use_case_names(projects: list["Project"]) -> list[str]:
+def docker_use_cases_by_owner(projects: "Sequence[Project]") -> "dict[str, list[str]]":
+    """Every declared use-case to its declaring projects: the use-case payload's owners.
+
+    :func:`~otto.config.scope.declared_use_cases_by_owner`, the enumeration
+    dispatch reads the declared use-cases from.
+    """
+    # Function-scope like every other import here; free, since the projects
+    # passed in were built by otto.config.project, which loaded scope.
+    from .scope import declared_use_cases_by_owner
+
+    return declared_use_cases_by_owner(projects)
+
+
+def collect_docker_use_case_names(projects: "Sequence[Project]") -> list[str]:
     """Enumerate every ``[[docker.use_cases]]`` name the active projects declare.
 
     The completion source for ``otto docker compose build|up|down <TAB>``. Read
@@ -2218,62 +2326,75 @@ def collect_docker_use_case_names(projects: list["Project"]) -> list[str]:
 
     Deduped across projects on purpose: one use-case name shared by three projects is
     ONE use-case (that sharing is the whole mechanism, spec §3.1), not three
-    completions of the same word. The names are
-    :func:`~otto.config.scope.declared_use_case_names`'s, sorted.
+    completions of the same word. The keys of :func:`docker_use_cases_by_owner`,
+    sorted.
     """
-    # Function-scope like every other import here; free, since the projects
-    # passed in were built by otto.config.project, which loaded scope.
-    from .scope import declared_use_case_names
-
-    return sorted(declared_use_case_names(projects))
+    return sorted(docker_use_cases_by_owner(projects))
 
 
-def collect_docker_image_names(projects: list["Project"]) -> list[str]:
+def docker_images_by_owner(projects: "Sequence[Project]") -> "dict[str, list[str]]":
+    """Every declared image name to its declaring projects: the image payload's owners.
+
+    :func:`~otto.config.scope.declared_images_by_owner`, the enumeration the
+    build verbs check a selection against.
+    """
+    from .scope import declared_images_by_owner
+
+    return declared_images_by_owner(projects)
+
+
+def collect_docker_image_names(projects: "Sequence[Project]") -> list[str]:
     """Every ``[[docker.images]]`` name the active projects declare, sorted, each once.
 
-    The completion source for ``build IMAGE…`` / ``compose build USE_CASE IMAGE…``.
-    Parsed settings only — no lab, no bootstrap — like the use-case names.
+    The completion source for ``build IMAGE…`` / ``compose build USE_CASE IMAGE…``:
+    the keys of :func:`docker_images_by_owner`. Parsed settings only — no lab,
+    no bootstrap — like the use-case names.
     """
-    return sorted({image.name for project in projects for image in project.docker_settings.images})
+    return sorted(docker_images_by_owner(projects))
 
 
-def collect_docker_services_by_use_case(projects: list["Project"]) -> dict[str, list[str]]:
+def docker_services_by_owner(
+    projects: "Sequence[Project]",
+) -> "dict[str, dict[str, list[str]]]":
+    """Each declared use-case to its services, each to its projects: the services' owners.
+
+    :func:`~otto.config.scope.declared_services_by_owner`, nested as the
+    ``docker_services_by_use_case`` payload is.
+    """
+    from .scope import declared_services_by_owner
+
+    return declared_services_by_owner(projects)
+
+
+def collect_docker_services_by_use_case(projects: "Sequence[Project]") -> dict[str, list[str]]:
     """Each declared use-case to the sorted union of services its composes declare.
 
-    The completion source for ``SERVICE…`` once a ``USE_CASE`` is on the line.
-    A use-case shared by several projects is one use-case (parent spec §3.1),
-    so its services are the union across them. A fragment naming a compose
-    handle its project does not declare never reaches here — settings parsing
-    refuses it (``DockerSettingsSpec``) — so the ``None`` branch below is
-    purely defensive. The keys are
-    :func:`~otto.config.scope.declared_use_case_names`, as the use-case
-    completion's are.
+    The completion source for ``SERVICE…`` once a ``USE_CASE`` is on the line:
+    :func:`docker_services_by_owner`'s use-cases, each with its services'
+    names, sorted. A use-case shared by several projects is one use-case
+    (parent spec §3.1), so its services are the union across them.
     """
-    from .scope import declared_use_case_names
-
-    services: dict[str, set[str]] = {name: set() for name in declared_use_case_names(projects)}
-    for project in projects:
-        docker = project.docker_settings
-        by_handle = {c.name: c for c in docker.composes if c.name}
-        for use_case in docker.use_cases:
-            bucket = services[use_case.name]
-            for handle in use_case.composes:
-                compose = by_handle.get(handle)
-                if compose is not None:
-                    bucket.update(compose.services)
-    return {name: sorted(found) for name, found in sorted(services.items())}
+    return {
+        use_case: sorted(services)
+        for use_case, services in sorted(docker_services_by_owner(projects).items())
+    }
 
 
-def collect_active_project_names(projects: list["Project"]) -> list[str]:
+def active_projects_by_owner(projects: "Sequence[Project]") -> "dict[str, list[str]]":
+    """Every active project's name to itself: ``--project``'s owners."""
+    return {project.name: [project.name] for project in projects}
+
+
+def collect_active_project_names(projects: "Sequence[Project]") -> list[str]:
     """Every active project's name, sorted: the completion source for ``--project``."""
-    return sorted(project.name for project in projects)
+    return sorted(active_projects_by_owner(projects))
 
 
 def _declared_container_ids(project: "Project", parents: list[str]) -> list[str]:
     """Return the container host ids *project*'s ``[docker]`` settings declare under *parents*.
 
-    Shared by :func:`collect_host_ids` and :func:`collect_host_ids_by_lab`, so the
-    warm lab-scoped answer and the live one cannot drift.
+    The one spelling of a declared container's id on the completion side:
+    :func:`_container_ids_by_lab`, which every host collector reads, calls it.
     """
     docker = getattr(project, "docker_settings", None)
     if docker is None or not docker.composes:
@@ -2288,33 +2409,22 @@ def _declared_container_ids(project: "Project", parents: list[str]) -> list[str]
     # while `--list-hosts` shows it. (The sample projects name their
     # use-cases after themselves, which is why the divergence hid.)
     #
-    # *parents* is the lab's default parent by the one rule (at most one), and
+    # *parents* are every parent a run may place the lab's placeholders on
+    # (:func:`_placeholder_parents_by_lab`), and
     # `register_declared_container_hosts` registers its use-case AND legacy
-    # placeholders under one parent too: a lab the rule refuses passes none and
-    # gets none. The mirror is canonical: it reads the whole lab and every
-    # project, with no participation filter. Placement narrows by the run's
-    # scope: only projects that take part, under a parent chosen among the
-    # hosts in scope. That parent can differ from the whole lab's, so a
-    # scoped run may register DIFFERENT ids from the ones completion offers
-    # (another <parent> segment), not merely fewer; a hint that misses the
-    # scoped parent's ids is a known, deferred gap.
+    # placeholders under one of them.
     middles_for: "dict[str, set[str]]" = {}  # service -> id middle segments
     # getattr, like `docker_settings` above: this is the completion fast
     # path, which must not crash on a settings object that predates the
     # field (or on a test double that never grew it).
-    use_cases = getattr(docker, "use_cases", ()) or ()
-    if use_cases:
-        by_handle = {c.name: c for c in docker.composes if c.name}
-        for uc in use_cases:
-            for handle in uc.composes:
-                compose = by_handle.get(handle)
-                # An unresolvable handle is settings the schema would
-                # reject; completion never crashes on bad data, it just
-                # offers nothing for it.
-                if compose is None:
-                    continue
-                for service in compose.services:
-                    middles_for.setdefault(service, set()).add(uc.name)
+    if getattr(docker, "use_cases", ()):
+        from .scope import declared_services_by_owner
+
+        # An unresolvable handle is settings the schema would reject;
+        # completion never crashes on bad data, it just offers nothing for it.
+        for use_case, services in declared_services_by_owner([project]).items():
+            for service in services:
+                middles_for.setdefault(service, set()).add(use_case)
     else:
         for compose in docker.composes:
             for service in compose.services:
@@ -2407,7 +2517,7 @@ def _process_host_summaries(
 
 
 def _summaries_by_lab(
-    projects: list["Project"], resolution: InventoryResolution, profiles: "ProfileContext"
+    projects: "Sequence[Project]", resolution: InventoryResolution, profiles: "ProfileContext"
 ) -> "dict[str, list[HostSummary]]":
     """Every enumerable host summary grouped by lab, a host once however many projects list it."""
     by_lab: dict[str, list[HostSummary]] = {}
@@ -2418,7 +2528,7 @@ def _summaries_by_lab(
 
 
 def _default_parents_by_lab(
-    projects: list["Project"], resolution: InventoryResolution, profiles: "ProfileContext"
+    projects: "Sequence[Project]", resolution: InventoryResolution, profiles: "ProfileContext"
 ) -> dict[str, str]:
     """Each lab to its default docker parent; a lab the rule refuses is absent."""
     out: dict[str, str] = {}
@@ -2436,6 +2546,87 @@ def collect_docker_default_parent_by_lab(projects: list["Project"]) -> dict[str,
     )
 
 
+def _placeholder_parents_by_lab(
+    projects: "Sequence[Project]", resolution: InventoryResolution, profiles: "ProfileContext"
+) -> dict[str, list[str]]:
+    """Each lab to every parent a run may place its declared containers on; none: absent.
+
+    A run places a lab's placeholders under the default parent among the
+    hosts its participating projects target
+    (``otto.docker.compose.register_declared_container_hosts``), which a TAB,
+    loading no lab, cannot judge. So this is the superset: the lab's
+    canonical default parent (:func:`_default_parents_by_lab`, the whole lab
+    and every project), then each other docker-capable host of the lab that
+    some project declaring a ``[project]`` scope targets
+    (:func:`~otto.config.scope.project_targets`, its ``host_patterns``
+    included), in the lab's host order. Any project's patterns count, not
+    only a docker declarer's: a scoped run chooses among the union of its
+    participating declared projects' targets (every host when no project
+    declares a scope, which is the canonical parent's case). The patterns
+    only ever widen the answer here, at write time; a TAB never narrows by
+    them.
+    """
+    from .scope import project_targets
+
+    canonical = _default_parents_by_lab(projects, resolution, profiles)
+    scopes = [p.project_scope for p in projects if p.project_scope is not None]
+    out: dict[str, list[str]] = {}
+    for lab, summaries in sorted(_summaries_by_lab(projects, resolution, profiles).items()):
+        parents = [canonical[lab]] if lab in canonical else []
+        parents += [
+            s.id
+            for s in summaries
+            if s.docker_capable
+            and s.id not in parents
+            and any(project_targets(scope, lab, s.id) for scope in scopes)
+        ]
+        if parents:
+            out[lab] = parents
+    return out
+
+
+def _container_ids_by_lab(
+    projects: "Sequence[Project]", resolution: InventoryResolution, profiles: "ProfileContext"
+) -> dict[str, dict[str, list[str]]]:
+    """Each lab to the declared container ids a run may place in it, each to its projects.
+
+    THE completion-side enumeration of declared containers: every
+    placeholder parent of the lab (:func:`_placeholder_parents_by_lab`) paired
+    with each project's declared services (:func:`_declared_container_ids`).
+    An id two projects declare names both, once each, in *projects* order.
+    The host collectors and :func:`container_ids_by_owner` all read it.
+    """
+    out: dict[str, dict[str, list[str]]] = {}
+    for lab, parents in _placeholder_parents_by_lab(projects, resolution, profiles).items():
+        ids = out.setdefault(lab, {})
+        for project in projects:
+            for container_id in _declared_container_ids(project, parents):
+                owners = ids.setdefault(container_id, [])
+                if project.name not in owners:
+                    owners.append(project.name)
+    return out
+
+
+def container_ids_by_owner(projects: "Sequence[Project]") -> dict[str, list[str]]:
+    """Every declared container id, across labs, to the projects declaring it: hosts' owners.
+
+    Flat: an id in several labs (a parent in both) names the union of its
+    owners there. A physical or built-in host is unowned, so it is absent;
+    which lab holds an id is ``hosts_by_lab``'s to say
+    (:func:`collect_host_ids_by_lab`), so one lookup serves one lab, a
+    composed lab and no lab alike.
+    """
+    out: dict[str, list[str]] = {}
+    by_lab = _container_ids_by_lab(
+        projects, resolve_process_inventory(projects), _profiles(projects)
+    )
+    for ids in by_lab.values():
+        for container_id, owners in ids.items():
+            kept = out.setdefault(container_id, [])
+            kept.extend(o for o in owners if o not in kept)
+    return dict(sorted(out.items()))
+
+
 def collect_host_ids(projects: list["Project"], lab_names: list[str] | None = None) -> list[str]:
     """Enumerate every host ID reachable via the configured lab search paths.
 
@@ -2444,14 +2635,16 @@ def collect_host_ids(projects: list["Project"], lab_names: list[str] | None = No
     validation the host factory applies, so the resulting IDs match what
     ``get_host`` will look up at runtime. Also
     synthesizes container host IDs of the form ``<parent>.<project>.<service>``
-    from each project's ``[docker]`` settings so declared container hosts
-    are tab-completable before they're actually brought up — under each lab's
-    default docker parent only, so a lab the rule refuses offers none.
+    (``<parent>.<usecase>.<service>`` for a use-case project) from each
+    project's ``[docker]`` settings so declared container hosts are
+    tab-completable before they're actually brought up — under every parent a
+    run may place them on (:func:`_placeholder_parents_by_lab`), so a lab with
+    none offers none.
 
     When *lab_names* is given, only hosts in one of those labs
     (:func:`_process_host_summaries`) are enumerated — the completion source for ``otto host <TAB>``
     once a lab is selected via ``-l``/``--lab``/``OTTO_LAB``. Container IDs are
-    scoped the same way (only the selected lab's default docker parent).
+    scoped the same way (only the selected labs' placeholder parents).
     The built-in hosts are always seeded regardless of the filter, mirroring
     ``load_lab`` injecting ``local`` into every lab.
 
@@ -2477,19 +2670,11 @@ def collect_host_ids(projects: list["Project"], lab_names: list[str] | None = No
             continue
         ids.add(summary.id)
 
-    # Container ids sit under each in-scope lab's default parent only: the
-    # lab's hosts are pooled across projects, as the lab itself is, and the one
-    # rule picks (or refuses) its parent.
-    parents = sorted(
-        {
-            parent
-            for lab, parent in _default_parents_by_lab(projects, resolution, profiles).items()
-            if wanted is None or lab in wanted
-        }
-    )
-    if parents:
-        for project in projects:
-            ids.update(_declared_container_ids(project, parents))
+    # Container ids sit under each in-scope lab's placeholder parents: the
+    # lab's hosts are pooled across projects, as the lab itself is.
+    for lab, containers in _container_ids_by_lab(projects, resolution, profiles).items():
+        if wanted is None or lab in wanted:
+            ids.update(containers)
 
     return sorted(ids)
 
@@ -2667,20 +2852,39 @@ def collect_lab_names(projects: list["Project"]) -> list[str]:
     backend with no summaries capability. A source that fails declares
     nothing, and costs no other source its names.
     """
+    return sorted({lab for labs in _labs_by_project(projects).values() for lab in labs})
+
+
+def _labs_by_project(projects: "Sequence[Project]") -> dict[str, list[str]]:
+    """Each project's name to the labs its own sources declare now (:func:`_project_lab_names`)."""
     resolution = resolve_process_inventory(projects)
     profiles = _profiles(projects)
-    names: set[str] = set()
-    for project in projects:
-        names.update(_project_lab_names(project, resolution, profiles))
-    return sorted(names)
+    return {project.name: _project_lab_names(project, resolution, profiles) for project in projects}
+
+
+def collect_offered_lab_names(projects: "Sequence[Project]") -> list[str]:
+    """Return the labs ``-l <TAB>`` offers: :func:`~otto.pre_lab_scope.offered_labs`, sorted.
+
+    Over every project's scope record (:func:`collect_project_scopes`) and
+    the labs each project's sources declare (:func:`_labs_by_project`, the
+    names :func:`collect_lab_names` unions): every known lab while any
+    project is undeclared (it takes part under any lab), else every known
+    lab some project's ``lab_patterns`` fullmatch.
+    Computed at write time for the ``names`` payload's ``offered_labs``, the
+    answer with no ``-I`` name on the line
+    (:func:`~otto.pre_lab_scope.lab_universe_offered`).
+    """
+    from ..pre_lab_scope import offered_labs
+
+    return offered_labs(collect_project_scopes(projects), _labs_by_project(projects))
 
 
 def collect_host_ids_by_lab(projects: list["Project"]) -> dict[str, list[str]]:
     """Map each lab name to its host IDs and declared container ids.
 
-    Membership plus the container ids under the lab's default docker parent —
-    exactly what the live path offers. Powers lab-scoped ``otto host <TAB>``
-    completion from the fast cache path:
+    Membership plus the container ids under the lab's placeholder parents
+    (:func:`_container_ids_by_lab`) — exactly what the live path offers.
+    Powers lab-scoped ``otto host <TAB>`` completion from the fast cache path:
     the completer unions the buckets for the selected lab(s) and adds the
     always-present built-in hosts. The buckets therefore deliberately EXCLUDE
     built-ins — the "``local`` is in every lab" policy lives in the completer,
@@ -2707,11 +2911,10 @@ def collect_host_ids_by_lab(projects: list["Project"]) -> dict[str, list[str]]:
             continue
         for lab in summary.labs:
             by_lab.setdefault(lab, set()).add(summary.id)
-    # The declared container ids belong to the lab whose default parent they sit
-    # under, exactly as `collect_host_ids(lab_names=...)` scopes them.
-    for lab, parent in _default_parents_by_lab(projects, resolution, profiles).items():
-        for project in projects:
-            by_lab.setdefault(lab, set()).update(_declared_container_ids(project, [parent]))
+    # The declared container ids belong to the lab whose placeholder parents
+    # they sit under, exactly as `collect_host_ids(lab_names=...)` scopes them.
+    for lab, containers in _container_ids_by_lab(projects, resolution, profiles).items():
+        by_lab.setdefault(lab, set()).update(containers)
 
     return {lab: sorted(ids) for lab, ids in by_lab.items()}
 
@@ -2783,6 +2986,45 @@ def collect_project_names(projects: list["Project"]) -> list[str]:
     so the warm and cold answers cannot differ.
     """
     return [project.name for project in projects]
+
+
+PAYLOAD_OWNERS: "dict[str, Callable[[Sequence[Project]], dict[str, Any]]]" = {
+    "docker_use_cases": docker_use_cases_by_owner,
+    "docker_images": docker_images_by_owner,
+    "docker_services_by_use_case": docker_services_by_owner,
+    "active_projects": active_projects_by_owner,
+    "inventory_names": inventory_names_by_owner,
+    "hosts": container_ids_by_owner,
+}
+"""Each owned ``names`` payload key to its attributed enumeration, in
+:data:`~otto.pre_lab_scope.OWNED_PAYLOAD_KEYS`' order (the owned keys themselves).
+
+Each maps a value to its owners (raw project names; ``None`` for one no
+project owns), nested one level for ``docker_services_by_use_case``
+(:data:`~otto.pre_lab_scope.NESTED_OWNER_KEYS`), as that payload is. ``hosts`` names the
+declared container ids alone: a physical or built-in host is unowned, so
+absent, and the same map serves ``hosts_by_lab``'s buckets. The ``names``
+payload's ``owners`` holds every one (:func:`collect_payload_owners`); a
+reader without the cache asks the one it needs.
+"""
+
+
+def collect_payload_owners(projects: "Sequence[Project]") -> dict[str, Any]:
+    """Return every owned payload's owner map (:data:`PAYLOAD_OWNERS`): the ``owners`` key."""
+    return {key: owners(projects) for key, owners in PAYLOAD_OWNERS.items()}
+
+
+def collect_project_scopes(projects: "Sequence[Project]") -> list[dict[str, Any]]:
+    """Return each project's :data:`~otto.pre_lab_scope.ScopeRecord`, in discovery order.
+
+    Every project discovery found, whatever selection the writing command
+    had: ``otto.config.scope.scope_record``'s answer, from memory alone. The
+    ``names`` payload's ``project_scopes``, from which a TAB judges which
+    projects take part before any lab loads (``otto.config.scope.scope_records``).
+    """
+    from .scope import scope_records
+
+    return scope_records(projects)
 
 
 # ---------------------------------------------------------------------------
@@ -2918,7 +3160,9 @@ class _ChildCommand:
     """The token the child writes into the lock it takes."""
 
 
-def _collect_child_command(home: Path, *, mode: str = DUMP_TESTS_STORED) -> _ChildCommand | None:
+def _collect_child_command(
+    home: Path, *, mode: str = DUMP_TESTS_STORED, roots: "Sequence[str] | None" = None
+) -> _ChildCommand | None:
     """Return how to start the collect child, or ``None`` with no venv ``otto``.
 
     The *venv* ``otto`` binary (so ``entry`` runs, unlike ``python -m otto``)
@@ -2929,7 +3173,9 @@ def _collect_child_command(home: Path, *, mode: str = DUMP_TESTS_STORED) -> _Chi
     kept spelling (``~`` expanded, a relative entry joined to this process's
     cwd) and ``OTTOPATH``'s repeats collapsed first. *mode* is the value of
     :data:`DUMP_TESTS_ENV_VAR`: :data:`DUMP_TESTS_STORED` (the value the
-    console-script shim also sets) or :data:`DUMP_TESTS_LIVE`.
+    console-script shim also sets) or :data:`DUMP_TESTS_LIVE`. *roots*, when
+    given (the live mode's, :func:`run_live_collect_child`), go to the child
+    in :data:`COLLECT_ROOTS_ENV_VAR`.
     """
     import sys
 
@@ -2952,6 +3198,8 @@ def _collect_child_command(home: Path, *, mode: str = DUMP_TESTS_STORED) -> _Chi
                 paths = collapse_path_list(paths)
             env[var] = os.pathsep.join(paths)
     env[DUMP_TESTS_ENV_VAR] = mode
+    if roots is not None:
+        env[COLLECT_ROOTS_ENV_VAR] = json.dumps(list(roots))
     owner = f"{os.getpid()}-{time.monotonic_ns()}"
     env[COLLECT_OWNER_ENV_VAR] = owner
     with contextlib.suppress(OSError):  # a cwd that is not there fails the start
@@ -3017,8 +3265,11 @@ def _wait_for_child(command: _ChildCommand, *, stdout: int) -> "subprocess.Compl
     )
 
 
-def run_live_collect_child() -> "dict[str, list[str]] | None":
+def run_live_collect_child(roots: "Sequence[str] | None" = None) -> "dict[str, list[str]] | None":
     """Collect test names and markers in a live-mode child; ``None`` when that failed.
+
+    With *roots*, the child collects only the projects at those roots
+    (:func:`live_collect_roots`); otherwise every project.
 
     For a completer with the cache off: nothing is read or written for the
     cache (no lock, no cooldown, no marker, no table). The child starts in a
@@ -3040,7 +3291,7 @@ def run_live_collect_child() -> "dict[str, list[str]] | None":
         with tempfile.TemporaryDirectory(
             prefix="otto-collect-", ignore_cleanup_errors=True
         ) as scratch:
-            command = _collect_child_command(Path(scratch), mode=DUMP_TESTS_LIVE)
+            command = _collect_child_command(Path(scratch), mode=DUMP_TESTS_LIVE, roots=roots)
             if command is None:
                 return None
             proc = _wait_for_child(command, stdout=subprocess.PIPE)
@@ -3050,14 +3301,25 @@ def run_live_collect_child() -> "dict[str, list[str]] | None":
     if not isinstance(printed, dict):
         return None
     names, markers = printed.get("names"), printed.get("markers")
-    if not (_is_str_list(names) and _is_str_list(markers)):
+    if not (_valid_str_list(names) and _valid_str_list(markers)):
         return None
     return {"names": names, "markers": markers}
 
 
-def _is_str_list(value: Any) -> "TypeGuard[list[str]]":
-    """Whether *value* is a list of strings (the shape the live child prints)."""
-    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+def live_collect_roots() -> "list[str] | None":
+    """Return the roots the live-mode child was asked to collect; ``None``: every project.
+
+    Read from :data:`COLLECT_ROOTS_ENV_VAR`, which :func:`run_live_collect_child`
+    sets. A value that is not a JSON list of strings is read as absent.
+    """
+    raw = os.environ.get(COLLECT_ROOTS_ENV_VAR)
+    if raw is None:
+        return None
+    try:
+        roots = json.loads(raw)
+    except ValueError:
+        return None
+    return roots if _valid_str_list(roots) else None
 
 
 def spawn_collect_child() -> bool:

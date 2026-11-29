@@ -161,8 +161,8 @@ def _inventory(ctx: typer.Context, code: int = 1, *, name: str = DEFAULT_INVENTO
 
 
 @completion_source(kind="payload", key="inventory_names", sort=True)
-def _inventory_name_completer(ctx: typer.Context, incomplete: str) -> list[str]:  # noqa: ARG001 — required by Typer autocompletion callback signature
-    """Completion source for ``--inventory``: every declared inventory name.
+def _inventory_name_completer(ctx: typer.Context, incomplete: str) -> list[str]:
+    """Completion source for ``--inventory``: every declared inventory name on offer.
 
     The ``names`` cache's ``inventory_names`` when present, which the shim
     answers a warm TAB from; else
@@ -170,18 +170,22 @@ def _inventory_name_completer(ctx: typer.Context, incomplete: str) -> list[str]:
     discovery's projects (:func:`otto.config.project.discover`, never
     ``get_projects()``, which runs user init code). Either way the names come
     from settings alone: a TAB never constructs an inventory, loads a lab or
-    fetches.
+    fetches. A name only a dropped project declares is not offered; the user
+    file's are (:func:`~otto.cli.completers.offered_values`, over discovery's
+    projects too).
     """
     try:
         from ..config.completion_cache import collect_inventory_names
         from ..config.project import discover
         from ..registry import get_completion_names
+        from .completers import offered_values
 
         cached = get_completion_names()
         if cached is not None and isinstance(cached.get("inventory_names"), list):
             names = [str(n) for n in cached["inventory_names"]]
         else:
             names = collect_inventory_names(discover().projects)
+        names = offered_values(ctx, "inventory_names", names, projects=lambda: discover().projects)
     except Exception:  # noqa: BLE001 — completion must never crash the shell
         return []
     return sorted(n for n in names if n.startswith(incomplete))

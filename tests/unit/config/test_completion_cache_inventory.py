@@ -1035,3 +1035,31 @@ def test_an_unhashable_memo_key_is_the_resolutions_error(tmp_path, monkeypatch):
     assert "unhashable" in resolution.error
     monkeypatch.setattr(cc, "_SUMMARY_MEMO", {})
     assert _summaries(p, [p]) == {}
+
+
+def test_inventory_names_are_owned_by_their_declaring_files(tmp_path, monkeypatch):
+    """Each name to the projects declaring it (``None``: the user file); the keys are the names."""
+    home = tmp_path / "home"
+    monkeypatch.setenv("OTTO_HOME", str(home))
+    project = _named(
+        tmp_path,
+        "sut",
+        settings={
+            "inventory": _json_inventory(tmp_path, _RECORD),
+            "inventories": [_entry("physical", tmp_path / "p.json", {"k": {"ip": "10.0.1.1"}})],
+        },
+    )
+    vms = _records_file(tmp_path / "vms.json", {"k": {"ip": "10.0.2.1"}})
+    home.mkdir()
+    home_file = home / "settings.toml"
+    home_file.write_text(  # scaffold-exempt: a user-level settings file, not a project scaffold
+        f'[[inventories]]\nname = "vms"\nbackend = "json"\npath = "{vms}"\n\n'
+        f'[[inventories]]\nname = "physical"\nbackend = "json"\npath = "{vms}"\n'
+    )
+    owners = cc.inventory_names_by_owner([project])
+    assert owners == {
+        "default": [project.name],
+        "physical": [project.name, None],
+        "vms": [None],
+    }
+    assert cc.collect_inventory_names([project]) == list(owners)

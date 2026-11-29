@@ -103,43 +103,53 @@ def _seed_matching_tables(projects) -> None:
     marker registry is otto-sh's own, and importing the project's test files here
     would warn about the project's markers.
     """
-    from otto.config import collected_tests as ct
-    from otto.suite.markers import OTTO_MARKERS
-
     [project] = projects
     tests = project.root / "tests"
+    _write_table(
+        project,
+        {
+            tests / "test_shim_suite.py": (
+                [(["TestShim"], "test_one"), (["TestShim"], "test_two")],
+                ["slow", "smoke"],
+            ),
+            tests / "sub" / "test_nested.py": (
+                [([], "test_deep"), ([], "test_gen")],
+                ["deep", "generated"],
+            ),
+        },
+        markers=["slow", "smoke"],
+        dirs=[tests, tests / "sub"],
+    )
+
+
+def _write_table(project, files: dict, *, markers: list, dirs: list) -> None:
+    """Write *project*'s current whole-tree table: *files* maps a test file to its
+    ``(tests, markers)``, each test a ``(classes, name)`` pair; the registered markers are
+    *markers* and otto's own (``OTTO_MARKERS``), which its plugin registers in every session.
+    """
+    from otto.config import collected_tests as ct
+    from otto.suite.markers import OTTO_MARKERS
 
     def stat(path):
         st = path.stat()
         return [st.st_mtime_ns, st.st_size]
 
-    def recorded(path, tests_, markers):
-        return ct.FileRecord(
+    records = {
+        str(path): ct.FileRecord(
             stat=stat(path),
             tests=[ct.RecordedTest(classes=c, name=n) for c, n in tests_],
-            markers=markers,
+            markers=file_markers,
         )
-
-    records = {
-        str(tests / "test_shim_suite.py"): recorded(
-            tests / "test_shim_suite.py",
-            [(["TestShim"], "test_one"), (["TestShim"], "test_two")],
-            ["slow", "smoke"],
-        ),
-        str(tests / "sub" / "test_nested.py"): recorded(
-            tests / "sub" / "test_nested.py",
-            [([], "test_deep"), ([], "test_gen")],
-            ["deep", "generated"],
-        ),
+        for path, (tests_, file_markers) in files.items()
     }
     table = ct.updated_table(
         project,
         None,
         ct.classify(project, None),
         records,
-        registered_markers=sorted({"slow", "smoke", *OTTO_MARKERS}),
+        registered_markers=sorted({*markers, *OTTO_MARKERS}),
         whole_tree=True,
-        dirs={str(tests): stat(tests), str(tests / "sub"): stat(tests / "sub")},
+        dirs={str(d): stat(d) for d in dirs},
     )
     ct.write_tables([table])
     assert ct.classify(project, table).is_current
@@ -150,9 +160,10 @@ _TYPER_DEFAULT_PARENTS: dict[str, str] | None = None
 warm key Typer's TAB sees (see ``_typer``); ``None`` outside a ``world``."""
 
 
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    """Bootstrapped project + written cache + Typer's command tree, once per test.
+@contextlib.contextmanager
+def _bootstrapped(monkeypatch, ottopath: str, home: Path, seed):
+    """Bootstrap the projects on *ottopath*, write their cache, *seed* it; yield the projects
+    and Typer's command tree.
 
     The Typer side runs BOOTSTRAPPED and COLD (``set_completion_names(None)``),
     plus ONE warm key on docker lines: ``docker_default_parent_by_lab``, the
@@ -164,9 +175,8 @@ def world(tmp_path, monkeypatch):
     explicitly NOT it — a warm-side difference would be a stub defect, not a
     shim one.
     """
-    project = make_shim_project(tmp_path)
-    monkeypatch.setenv("OTTOPATH", str(project))
-    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("OTTOPATH", ottopath)
+    monkeypatch.setenv("OTTO_HOME", str(home))
     monkeypatch.delenv("OTTO_LAB", raising=False)
     bs._reset()  # the bracket tests/unit/cli/test_default_instructions.py:198-202 uses
     try:
@@ -183,8 +193,7 @@ def world(tmp_path, monkeypatch):
         assert not result.errors, result.errors
         projects = result.projects
         write_completion_cache(projects)  # the write entry() makes
-        _seed_observed(projects)
-        _seed_matching_tables(projects)
+        seed(projects)
 
         def _no_child():
             raise AssertionError("every table is warm; the collect child must not run")
@@ -205,9 +214,26 @@ def world(tmp_path, monkeypatch):
         from tests._fixtures.typer_internals import completion_init
 
         completion_init()  # registers Typer's BashComplete in click's completion registry
-        yield project, typer.main.get_command(app)
+        yield projects, typer.main.get_command(app)
     finally:
         bs._reset()
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    """The shim project bootstrapped, its cache written and seeded, and Typer's command tree.
+
+    One project exercising every completion source (:func:`make_shim_project`),
+    with observed docker state and a current test table (:func:`_bootstrapped`).
+    """
+    project = make_shim_project(tmp_path)
+
+    def seed(projects) -> None:
+        _seed_observed(projects)
+        _seed_matching_tables(projects)
+
+    with _bootstrapped(monkeypatch, str(project), tmp_path / "home", seed) as (_, cli):
+        yield project, cli
 
 
 _ROOT_OPTIONS_WITH_A_VALUE = {"-l", "--lab", "--log-level"}
@@ -550,8 +576,8 @@ class _DecodeOnce:
             )
 
 
-def _compare(cli, cases, monkeypatch) -> tuple[int, dict[str, int]]:
-    """Shim vs Typer over ``cases`` x ``ENVS``; asserts equality, returns the census.
+def _compare(cli, cases, monkeypatch, envs=ENVS) -> tuple[int, dict[str, int]]:
+    """Shim vs Typer over ``cases`` x *envs*; asserts equality, returns the census.
 
     Returns how many cases actually COMPARED and the hand-over reasons bucketed by
     class, for the caller to hold against its own floor and expected classes.
@@ -567,7 +593,7 @@ def _compare(cli, cases, monkeypatch) -> tuple[int, dict[str, int]]:
     answered = 0
     reasons: dict[str, int] = {}
     mismatches: list[str] = []
-    for (words, cword), env in itertools.product(cases, ENVS):
+    for (words, cword), env in itertools.product(cases, envs):
         got, reason = _shim(words, cword, env)
         if got is None:
             key = _reason_class(reason)
@@ -1368,3 +1394,324 @@ def test_the_shim_answers_those_sources_for_a_candidate_from_its_row(world, monk
     """A bash TAB gets a candidate's values from the shim, from its row: shim == cold Typer."""
     _project, cli = world
     assert _both(cli, f"otto plug nest leaf {SHIM_KINDS[kind]} ", monkeypatch)
+
+
+# --- the run's projects: a scoped workspace ------------------------------------------
+
+
+def _leaf_loaded_after_a_tab(words: str) -> "tuple[list[str] | None, str, bool]":
+    """Answer the TAB on *words* in a fresh interpreter; return its items, reason, and
+    whether ``otto.pre_lab_scope`` was loaded by then.
+
+    A fresh process, because this one has long imported the leaf.
+    """
+    import subprocess
+
+    child = (
+        "import json, os, sys\n"
+        "from otto import _shim_complete as sc\n"
+        "out = sc.answer_or_reason(dict(os.environ))\n"
+        "print(json.dumps([out.items, out.reason, 'otto.pre_lab_scope' in sys.modules]))\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", child],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, **bash_tab(words)},
+    )
+    items, reason, loaded = json.loads(done.stdout)
+    return items, reason, loaded
+
+
+def test_no_declared_scope_imports_no_leaf(world):
+    """Nothing can be dropped (``otto._shim_complete._can_drop``), so the leaf is never imported.
+
+    No project declares ``lab_patterns``: no ``-E`` word, ``-l`` or ``-I`` or not. One record
+    with ``lab_patterns == []`` (declared: no lab) and no selection: still none. Only a lab
+    selected against that declared record, or an ``-E``, loads it."""
+    for words in ("otto host ", "otto -l east host ", "otto test te", "otto -l ", "otto -I x "):
+        items, reason, loaded = _leaf_loaded_after_a_tab(words)
+        assert items is not None, reason
+        assert not loaded, words
+    path = cc._cache_path()
+    raw = json.loads(path.read_text())
+    raw["sections"]["names"]["payload"]["project_scopes"][0]["lab_patterns"] = []
+    path.write_text(json.dumps(raw))
+    for words in ("otto host ", "otto -l ", "otto test te"):
+        items, reason, loaded = _leaf_loaded_after_a_tab(words)
+        assert items is not None, reason
+        assert not loaded, f"declared scope, no selection: {words}"
+    for words in ("otto -l east host ", "otto -E x host "):
+        items, reason, loaded = _leaf_loaded_after_a_tab(words)
+        assert items is not None, reason
+        assert loaded, words
+
+
+def _seed_scoped_tables(projects) -> None:
+    """Each scoped project's current table: its one test, marked ``<name>mark``."""
+    for project in projects:
+        tests = project.root / "tests"
+        _write_table(
+            project,
+            {
+                tests / f"test_{project.name}.py": (
+                    [([], f"test_in_{project.name}")],
+                    [f"{project.name}mark"],
+                )
+            },
+            markers=[f"{project.name}mark"],
+            dirs=[tests],
+        )
+
+
+@pytest.fixture
+def scoped_world(tmp_path, monkeypatch):
+    """The scoped workspace (:func:`make_scoped_shim_workspace`) bootstrapped, its cache
+    written, every project's table current; yields Typer's command tree."""
+    from tests._fixtures.shim_project import make_scoped_shim_workspace
+
+    roots = make_scoped_shim_workspace(tmp_path)
+    ottopath = os.pathsep.join(str(r) for r in roots)
+    with _bootstrapped(monkeypatch, ottopath, tmp_path / "home", _seed_scoped_tables) as (_, cli):
+        yield cli
+
+
+SELECTIONS = [
+    "",
+    "-l alpha1 ",
+    "-l beta1 ",
+    "-l gamma1 ",
+    "-l delta1 ",
+    "-l alpha1+beta1 ",
+    "-E a ",
+    "-E a,b ",
+    "-E a -E lib ",
+    "-E LIB ",
+    "-l beta1 -I a ",
+    "-I a -l beta1 ",
+    "-I lib ",
+]
+"""The ``-l``/``-I``/``-E`` spellings the scoped corpus prefixes every line with."""
+
+SCOPED_ENVS = [{}, {"OTTO_LAB": "beta1"}, {"OTTO_LAB": "alpha1 gamma1"}]
+
+SCOPED_LINES = [
+    "",
+    "run ",
+    "run a-flash -",
+    "-l ",
+    "docker compose up ",
+    "docker compose up a-stack ",
+    "docker compose up b-stack ",
+    "docker build ",
+    "docker build --project ",
+    "docker image rm ",
+    "test ",
+    "test -m ",
+    "host ",
+    "b-wide --use-case ",
+    "b-grp open --use-case ",
+    "b-grp closed --use-case ",
+]
+"""Each surface the run's projects filter: the root and ``run`` menus, ``-l``, every owned
+payload, the test tables and markers, and the two opt-outs."""
+
+
+def test_the_scoped_shim_equals_typer_over_every_selection(scoped_world, monkeypatch):
+    """Every line under every selection and ``OTTO_LAB``: the shim answers, and as Typer."""
+    cases = [
+        (words, int(bash_tab(words)["COMP_CWORD"]))
+        for words in (
+            f"otto {selection}{line}" for selection in SELECTIONS for line in SCOPED_LINES
+        )
+    ]
+    answered, reasons = _compare(scoped_world, cases, monkeypatch, envs=SCOPED_ENVS)
+    assert reasons == {}, reasons
+    assert answered == len(cases) * len(SCOPED_ENVS)
+
+
+SEVEN = {
+    "install",
+    "uninstall",
+    "cleanup",
+    "get-logs",
+    "install-tools",
+    "uninstall-tools",
+    "status",
+}
+
+
+def _owned(answer: str) -> "set[str]":
+    """The words of *answer* a scoped project contributes (``a-``, ``b-``, ``lib-`` named)."""
+    return {w for w in answer.split() if w.startswith(("a-", "b-", "lib-"))}
+
+
+@pytest.mark.parametrize(
+    ("words", "expected"),
+    [
+        # a kept; lib, which a requires, runs its standalone and its verb but walks nothing
+        ("otto -l alpha1 run ", {"a-flash", "a-tool", "lib-tool"}),
+        ("otto -l alpha1 ", {"a-verb", "lib-verb"}),
+        ("otto -l beta1 run ", {"b-flash", "b-tool"}),
+        # b's verbs are hidden while b takes no part, scoped=False or not
+        ("otto -l beta1 ", {"b-verb", "b-wide", "b-grp"}),
+        ("otto -l alpha1 docker compose up ", {"a-stack"}),
+        ("otto -E a docker compose up ", {"b-stack", "lib-stack"}),
+        ("otto -E LIB docker compose up ", {"a-stack", "b-stack"}),
+        ("otto -l beta1 -I a docker build ", {"a-img", "b-img"}),
+        ("otto -I a -l beta1 docker image rm ", {"a-img", "b-img"}),
+        ("otto -l gamma1 run ", {"lib-flash", "lib-tool"}),
+        ("otto -l delta1 run ", set()),
+        # the opt-outs offer every project's use-cases
+        ("otto -l alpha1 b-wide --use-case ", {"a-stack", "b-stack", "lib-stack"}),
+        ("otto -l alpha1 b-grp open --use-case ", {"a-stack", "b-stack", "lib-stack"}),
+        ("otto -l alpha1 b-grp closed --use-case ", {"a-stack"}),
+    ],
+)
+def test_the_scoped_shim_offers_exactly_the_runs_projects(
+    scoped_world, monkeypatch, words, expected
+):
+    """The explicit answers, so two identical wrong answers cannot both pass the differential."""
+    answer = _both(scoped_world, words, monkeypatch)
+    assert _owned(answer) == expected, answer
+
+
+def test_the_scoped_shim_offers_the_runs_tests_labs_and_projects(scoped_world, monkeypatch):
+    assert _both(scoped_world, "otto -l alpha1 test ", monkeypatch).split() == ["test_in_a"]
+    assert _both(scoped_world, "otto -E b test ", monkeypatch).split() == [
+        "test_in_a",
+        "test_in_lib",
+    ]
+    assert _both(scoped_world, "otto -l ", monkeypatch).split() == ["alpha1", "beta1", "gamma1"]
+    assert _both(scoped_world, "otto -E a -l ", monkeypatch).split() == [
+        "alpha1",
+        "beta1",
+        "gamma1",
+    ]
+    # An -I name forces its project on under any lab, delta1 included: every lab is offered.
+    every = ["alpha1", "beta1", "delta1", "gamma1"]
+    assert _both(scoped_world, "otto -I a -l ", monkeypatch).split() == every
+    assert _both(scoped_world, "otto -l beta1 -I a -l ", monkeypatch).split() == every
+    assert _both(scoped_world, "otto -E a docker build --project ", monkeypatch).split() == [
+        "b",
+        "lib",
+    ]
+    assert set(_both(scoped_world, "otto -l delta1 run ", monkeypatch).split()) >= SEVEN
+
+
+@pytest.fixture
+def mixed_world(tmp_path, monkeypatch):
+    """The scoped workspace with ``b`` undeclared (no ``[project]`` table): it takes part under
+    every lab. Its cache written and every table current; yields Typer's command tree."""
+    from tests._fixtures.shim_project import make_scoped_shim_workspace
+
+    roots = make_scoped_shim_workspace(tmp_path, undeclared=("b",))
+    ottopath = os.pathsep.join(str(r) for r in roots)
+    with _bootstrapped(monkeypatch, ottopath, tmp_path / "home", _seed_scoped_tables) as (_, cli):
+        yield cli
+
+
+MIXED_SELECTIONS = ["", "-l alpha1 ", "-l delta1 ", "-E b ", "-I lib "]
+
+
+def test_a_mixed_workspace_shim_equals_typer(mixed_world, monkeypatch):
+    """A declared and an undeclared project side by side: the shim answers, and as Typer."""
+    cases = [
+        (words, int(bash_tab(words)["COMP_CWORD"]))
+        for words in (
+            f"otto {selection}{line}" for selection in MIXED_SELECTIONS for line in SCOPED_LINES
+        )
+    ]
+    answered, reasons = _compare(mixed_world, cases, monkeypatch, envs=[{}])
+    assert reasons == {}, reasons
+    assert answered == len(cases)
+
+
+def test_an_undeclared_project_makes_every_lab_offered(mixed_world, monkeypatch):
+    """``b`` takes part under every lab, ``delta1`` included, so ``-l`` offers every lab."""
+    every = ["alpha1", "beta1", "delta1", "gamma1"]
+    assert _both(mixed_world, "otto -l ", monkeypatch).split() == every
+    assert _owned(_both(mixed_world, "otto -l delta1 run ", monkeypatch)) == {"b-flash", "b-tool"}
+
+
+def test_typed_hidden_name_descends(scoped_world, monkeypatch):
+    """``a-flash`` is not offered under ``-l beta1``, yet typed in full it completes its own."""
+    assert "a-flash" not in _both(scoped_world, "otto -l beta1 run ", monkeypatch).split()
+    assert "--help" in _both(scoped_world, "otto -l beta1 run a-flash -", monkeypatch).split()
+
+
+def test_zero_kept_tables_keep_builtin_markers(scoped_world, monkeypatch):
+    """No project takes part: no test name, and otto's own markers alone."""
+    from otto.suite.markers import OTTO_MARKERS
+
+    assert _both(scoped_world, "otto -l delta1 test ", monkeypatch) == ""
+    markers = _both(scoped_world, "otto -l delta1 test -m ", monkeypatch).split()
+    assert markers == sorted(OTTO_MARKERS)
+    assert "amark" in _both(scoped_world, "otto -l alpha1 test -m ", monkeypatch).split()
+
+
+@pytest.mark.parametrize("when", ["missing", "expired"])
+@pytest.mark.parametrize("line", ["test ", "test -m "])
+def test_no_kept_project_asks_neither_reader_for_a_check(scoped_world, monkeypatch, when, line):
+    """No project takes part: with the check due, neither reader asks the collect child for it.
+
+    No table could contribute to the answer. The same line with a project
+    taking part is the positive control: both readers ask.
+    """
+    if when == "missing":
+        _check_marker().unlink()
+    else:
+        _age_the_check(sc.CHECK_WINDOW_SECONDS + 60)
+
+    def asked(words: str) -> "tuple[bool, bool]":
+        monkeypatch.setattr(cc, "_collect_refresh_requested", False)
+        _both(scoped_world, words, monkeypatch)
+        shim = _outcome(words, int(bash_tab(words)["COMP_CWORD"])).refresh is not None
+        return shim, cc._collect_refresh_requested
+
+    assert asked(f"otto -l delta1 {line}") == (False, False)
+    assert asked(f"otto -l alpha1 {line}") == (True, True)
+
+
+@pytest.mark.parametrize("drop", ["hosts", "docker_use_cases"])
+def test_an_owner_map_missing_a_key_is_refused_by_both_readers(scoped_world, drop):
+    """The same incomplete ``owners``: Python does not install the cache, the shim hands over.
+
+    Only on a filtered line: with nothing filtered the shim reads no owner and
+    skips the check on purpose (``otto._shim_complete._offered_values``), so an
+    unfiltered TAB answers the same words Python's full load does.
+    """
+    from otto.cli.main import _cached_names_payload
+    from otto.declared import get_projects
+
+    projects = get_projects()
+    assert _cached_names_payload(projects) is not None, "positive control"
+    path = cc._cache_path()
+    raw = json.loads(path.read_text())
+    del raw["sections"]["names"]["payload"]["owners"][drop]
+    path.write_text(json.dumps(raw))
+    assert _cached_names_payload(projects) is None
+    assert cc.read_cache(projects) is None
+    words = "otto -l alpha1 docker compose up "
+    got, reason = _shim(words, int(bash_tab(words)["COMP_CWORD"]), {})
+    assert got is None
+    assert reason == "malformed scope metadata: owners"
+
+
+def test_dropped_cold_table_answers_without_handover(scoped_world, monkeypatch):
+    """A dropped project's missing table is never read: no hand-over, no wait, no child."""
+    path = cc._cache_path()
+    raw = json.loads(path.read_text())
+    tables = raw[sc.TABLES_KEY]
+    [b_root] = [root for root in tables if root.endswith(f"{os.sep}b")]
+    del tables[b_root]
+    path.write_text(json.dumps(raw))
+    assert _both(scoped_world, "otto -l alpha1 test ", monkeypatch).split() == ["test_in_a"]
+    assert _both(scoped_world, "otto -E b test ", monkeypatch).split() == [
+        "test_in_a",
+        "test_in_lib",
+    ]
+    got, reason = _shim("otto test ", 2, {})
+    assert got is None
+    assert reason.startswith("no test-names cache for ")

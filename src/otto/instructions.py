@@ -172,7 +172,13 @@ async def run_instruction(
             required field has none.
         otto.session.InstructionInactiveError: *name* belongs to a project that
             is inactive in *ctx* (excluded, out of the loaded labs' scope,
-            or host-starved).
+            or host-starved), or *name* is a project instruction whose walk
+            visits no project because the run dropped every project that
+            contributes it (the first dropped contributor's reason). The
+            second refusal is the walk's own, shared with ``otto run <name>``:
+            ``otto.project.orchestrator._walk_order`` over
+            :func:`~otto.instruction_catalog.contributing_projects` and the
+            run's participation verdict.
     """
     from .params import flatten_option_instances, use_options
     from .project.actions import declare

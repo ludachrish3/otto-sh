@@ -130,7 +130,7 @@ layer = "entry"
 # cov_report_dir). Function-local, like otto.labs.
 # otto.console: print_literal, the one "print this exactly" decision for paths,
 # ids and argvs. Function-local, so no verb's `--help` loads rich.console.
-depends_on = ["otto._shim_complete", "otto.invocation", "otto.instruction_catalog", "otto.instructions", "otto.registry", "otto.logger", "otto.link", "otto.link.params", "otto.reservations", "otto.coverage", "otto.tunnel", "otto.utils", "otto.models", "otto.bootstrap", "otto.suite", "otto.monitor", "otto.host", "otto.docker", "otto.config", "otto.inventory", "otto.labs", "otto.kmodcov", "otto.coverage.embedded_gcov", "otto.params", "otto.version", "otto.result", "otto.lifecycle", "otto.run_context", "otto.errors", "otto.check", "otto.project", "otto.init", "otto.env", "otto.session.activation", "otto.session.dependencies", "otto.session.errors", "otto.session.lab", "otto.session.logs", "otto.session.projects", "otto.monitor.errors", "otto.config.scope", "otto.models.dependencies", "otto.config.home", "otto.config.user_settings", "otto.config.corpus_snapshot", "otto.declared", "otto.fleet", "otto.layout", "otto.console", "otto.home_root"]
+depends_on = ["otto._shim_complete", "otto.invocation", "otto.instruction_catalog", "otto.instructions", "otto.registry", "otto.logger", "otto.link", "otto.link.params", "otto.reservations", "otto.coverage", "otto.tunnel", "otto.utils", "otto.models", "otto.bootstrap", "otto.suite", "otto.monitor", "otto.host", "otto.docker", "otto.config", "otto.inventory", "otto.labs", "otto.kmodcov", "otto.coverage.embedded_gcov", "otto.params", "otto.version", "otto.result", "otto.lifecycle", "otto.run_context", "otto.errors", "otto.check", "otto.project", "otto.init", "otto.env", "otto.session.activation", "otto.session.dependencies", "otto.session.errors", "otto.session.lab", "otto.session.logs", "otto.session.projects", "otto.monitor.errors", "otto.config.scope", "otto.config.home", "otto.config.user_settings", "otto.config.corpus_snapshot", "otto.declared", "otto.fleet", "otto.layout", "otto.console", "otto.home_root", "otto.pre_lab_scope"]
 
 [[modules]]
 path = "otto.config"
@@ -142,6 +142,10 @@ depends_on = [
     "otto.errors",
     "otto.models",
     "otto.models.base",
+    # project.py's get_instructions_panel, called with no names, lists the
+    # instructions its project owns or contributes through the catalog's
+    # contributing_projects, function-locally. Downward: a foundation module
+    # that never imports otto.config.
     "otto.instruction_catalog",
     "otto.labs",
     # completion_cache resolves the process inventory function-locally, twice:
@@ -190,6 +194,11 @@ depends_on = [
     # otto.templating: the completion cache abandons a template render that
     # outlives its budget through the templating core's cancellation seam.
     "otto.templating",
+    # otto.pre_lab_scope: the completion cache validates the scope records and
+    # entry scope fields it serves with the leaf's validators (the shim reads
+    # through the same ones), and the tree writer marks its contexts with the
+    # leaf's whole-universe key. A stdlib-only foundation leaf: no cycle.
+    "otto.pre_lab_scope",
 ]
 
 [[modules]]
@@ -236,7 +245,8 @@ layer = "foundation"
 # otto.config.env, so importing this module loads that too.
 # otto.models.dependencies is read inside the functions that normalize a project
 # name.
-depends_on = ["otto.errors", "otto.models.dependencies"]
+# otto.pre_lab_scope: the lab-pattern admission and the pre-lab verdict.
+depends_on = ["otto.errors", "otto.models.dependencies", "otto.pre_lab_scope"]
 
 [[modules]]
 path = "otto.config.user_settings"
@@ -553,7 +563,8 @@ depends_on = ["otto.session.errors", "otto.labs", "otto.inventory", "otto.docker
 [[modules]]
 path = "otto.session.projects"
 layer = "run"
-depends_on = ["otto.session.errors", "otto.config.scope", "otto.models.dependencies"]
+# otto.pre_lab_scope: name normalisation and the required-dependency closure.
+depends_on = ["otto.session.errors", "otto.config.scope", "otto.pre_lab_scope"]
 
 [[modules]]
 path = "otto.session.logs"
@@ -572,11 +583,12 @@ depends_on = [
 path = "otto.instruction_catalog"
 layer = "foundation"
 # The instruction tables, the @instruction decorator and their checks: data and
-# rules, read by every layer above (Project's panel, the completion cache, the
-# project layer, the CLI). Its first-party slot, FIRST_PARTY_ACTIONS, is filled
+# rules, read by every layer above (the project layer, the CLI), with the one
+# answer to who contributes an instruction. Its first-party slot, FIRST_PARTY_ACTIONS, is filled
 # from above by otto.project.actions, its one installer (spec 2026-10-11
 # placement-and-phases §2.1, §3.2); the catalog never imports the project layer.
-depends_on = ["otto.errors", "otto.registry"]
+# otto.pre_lab_scope: the admission kinds an instruction's resolution names. Function-scope.
+depends_on = ["otto.errors", "otto.registry", "otto.pre_lab_scope"]
 
 [[modules]]
 path = "otto.instructions"
@@ -882,7 +894,8 @@ path = "otto.models.dependencies"
 layer = "foundation"
 # Dependency-spec parsing and project-name normalization: the standard library and
 # packaging only, so the scope predicate below every layer can normalize a name.
-depends_on = []
+# otto.pre_lab_scope: normalize_name delegates to the one normalisation.
+depends_on = ["otto.pre_lab_scope"]
 
 [[modules]]
 path = "otto.monitor"
@@ -979,7 +992,9 @@ layer = "foundation"
 # one check of an annotation against a class (#1249); otto.utils imports only
 # otto.errors, so the edge stays in the layer and makes no cycle.
 # otto.invocation: recorded_in_force reads the installed run's record; a leaf, no cycle.
-depends_on = ["otto.errors", "otto.registry", "otto.utils", "otto.invocation"]
+# otto.pre_lab_scope: covering compares a registration's project to the kept names
+# normalised, by the one normalisation. Function-scope, only when a filter is asked.
+depends_on = ["otto.errors", "otto.registry", "otto.utils", "otto.invocation", "otto.pre_lab_scope"]
 
 [[modules]]
 path = "otto.project"
@@ -1068,6 +1083,12 @@ depends_on = [
     # otto.console: render.py's project, lab, host and name columns are
     # id_columns. A foundation leaf, imported at function scope.
     "otto.console",
+    # otto.session.errors: InstructionInactiveError, the refusal a project
+    # instruction's walk raises when it visits no project because the run
+    # dropped every project that contributes it. Function-scope in
+    # orchestrator.py; the edge points down (workflows -> run), and
+    # otto.session.errors imports only otto.errors.
+    "otto.session.errors",
 ]
 
 [[modules]]
@@ -1199,6 +1220,15 @@ layer = "foundation"
 depends_on = ["otto.utils"]
 
 [[modules]]
+path = "otto.pre_lab_scope"
+layer = "foundation"
+# The tier-P (pre-lab) scope rule: name normalisation, -I/-E splitting, lab-pattern
+# admission, the pre-lab verdict and the required closure. A leaf low enough for
+# every layer, read by the completion shim on every TAB, so it imports only re and
+# typing at module level.
+depends_on = []
+
+[[modules]]
 path = "otto.home_root"
 layer = "foundation"
 # otto's home root and the default xdir ($OTTO_HOME/otto-xdir): the one reader
@@ -1220,7 +1250,9 @@ layer = "foundation"
 # The TAB answerer: standard library only, imported by the console shim before
 # anything else in otto on every TAB. `otto cache` inspects it. otto.home_root:
 # the one derivation of otto's home (os and typing only, like this module).
-depends_on = ["otto.home_root"]
+# otto.pre_lab_scope: the scope rule (re and typing only), imported inside the
+# functions that filter a TAB by the run's projects, never at module level.
+depends_on = ["otto.home_root", "otto.pre_lab_scope"]
 
 [[modules]]
 path = "otto._terminal"

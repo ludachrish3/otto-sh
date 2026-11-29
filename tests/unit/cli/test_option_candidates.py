@@ -12,6 +12,7 @@ command so a stub parses a line as the live command does.
 import contextlib
 import enum
 import inspect
+import json
 from collections.abc import Generator
 from typing import Annotated, Any
 
@@ -34,7 +35,9 @@ from otto.project import ProjectActions, register_project_actions
 from otto.registry import registering_project
 from tests._fixtures import plugin_commands
 from tests._fixtures.bootstrap_seam import fake_bootstrap_result, install_composed
+from tests._fixtures.entry_runner import bash_tab
 from tests._fixtures.fake_project import fake_project
+from tests._fixtures.paths import TESTS_ROOT
 from tests._fixtures.scope_worlds import B_FLAGS
 from tests._fixtures.warm_tab import INSTALLERS
 
@@ -113,13 +116,21 @@ def _uses(found: "dict[str, Any]", *classes: "type | str") -> "list[tuple[str, A
     return [(u["key"], u["project"], u["entries"]) for u in found["uses"] if u["key"] in keys]
 
 
+def _cli() -> "Any":
+    """The CLI's collectors over the installed projects, as a cache write builds them."""
+    from otto.declared import get_projects
+
+    return _completion_collectors(get_projects())
+
+
 def _walk() -> "tuple[dict[str, Any], dict[str, Any]]":
     """Serialise otto's tree as a cache write does; return it with the candidates it indexes."""
-    cli = _completion_collectors()
+    cli = _cli()
     tree = serialize_tree(
         typer.main.get_command(app),
         pending_key=PENDING_SUBCMD_ARGS_KEY,
         leaf_candidates=cli.leaf_candidates,
+        entry_scope=cli.entry_scope,
     ).tree
     return tree, cli.option_candidates()
 
@@ -294,13 +305,80 @@ def test_a_node_holds_no_candidate_row(plugins):
     assert [row["name"] for row in found["rows"][options_key(Shape)]][:2] == ["debug", "mode"]
 
 
+BLOCK_A_SHAPES = TESTS_ROOT / "_fixtures" / "option_candidate_shapes.json"
+"""What #1331 block A's writer stored for :func:`_block_a_shapes`' world, recorded then."""
+
+
+def _block_a_shapes() -> "dict[str, Any]":
+    """The block-A fields a write stores for two classes: rows, uses, node fields, record bits.
+
+    ``Shape`` is registered for ``flash`` by ``a`` and ``Shared`` is ``b``'s
+    ``provision`` body. Only the fixture's own classes and commands are read,
+    so a change to otto's own options leaves this answer alone.
+    """
+    _register(Shape, ["flash"], project="a")
+    _declare_body("b", "provision", Shared)
+    tree, found = _walk()
+    keys = sorted({options_key(Shape), options_key(Shared)})
+    nodes = {}
+    for path in (("flash", "erase"), ("flash", "verify"), ("flash", "image", "write")):
+        node = _node(tree, *path)
+        nodes["/".join(path)] = {
+            "candidates": [use for use in _named(node, found) if use[0] in keys],
+            "candidates_at": node["candidates_at"],
+        }
+    provision = _node(tree, "run", "provision")
+    nodes["run/provision"] = {"candidates": [u for u in _named(provision, found) if u[0] in keys]}
+
+    def bits(record: "dict[str, Any]") -> "dict[str, Any]":
+        return {
+            "accepts_options": record["accepts_options"],
+            "commands": {c["name"]: bits(c) for c in record.get("commands", [])},
+        }
+
+    [instruction_row] = [r for r in _cli().instructions() if r["name"] == "provision"]
+    shapes = json.dumps(
+        {
+            "rows": {key: found["rows"][key] for key in keys},
+            "uses": [u for u in found["uses"] if u["key"] in keys],
+            "nodes": nodes,
+            "instruction": {"accepts_options": instruction_row["accepts_options"]},
+            "commands": {name: bits(_record(name)) for name in ("flash", "burn", "solo")},
+        }
+    )
+    # A key spells the module as pytest imported it; the class names are the fixture's.
+    for cls in (Shape, Shared):
+        shapes = shapes.replace(json.dumps(options_key(cls)), json.dumps(cls.__name__))
+    return json.loads(shapes)
+
+
+def test_option_candidate_shapes_unchanged(plugins):
+    """#1331 block A's shapes are carried byte-identical beside the new scope fields."""
+    assert _block_a_shapes() == json.loads(BLOCK_A_SHAPES.read_text())
+
+
 def test_the_writer_reads_no_selection(scope_world, otto_cli, monkeypatch):
+    """The writer records every project's entries, whatever the refreshing line selects.
+
+    ``a``'s standalone ``a-tool`` is registered as ``a`` registers it. A root
+    help under ``OTTO_LAB=alpha1`` still records ``b``'s flags, and a TAB
+    rebuild under ``OTTO_LAB=beta1`` with ``-E a`` still records ``a``'s
+    instruction row, its tree node and its test table's root.
+    """
+    from otto.instructions import instruction
+    from otto.registry import registering_project
+
+    with registering_project("a"):
+
+        @instruction("a-tool")
+        async def a_tool() -> None: ...  # pragma: no cover — never run
+
     stored: "list[dict[str, Any]]" = []
     monkeypatch.setattr("otto.cli.main._cache_is_writable", lambda projects: True)
     monkeypatch.setattr("otto.config.completion_cache.cache_is_stale", lambda *a, **k: True)
     monkeypatch.setattr(
         "otto.config.completion_cache.write_sections",
-        lambda projects, payloads, **k: stored.append(payloads["names"]["option_candidates"]),
+        lambda projects, payloads, **k: stored.append(payloads),
     )
 
     # Control: under this selection the live path drops project b's flags.
@@ -313,8 +391,21 @@ def test_the_writer_reads_no_selection(scope_world, otto_cli, monkeypatch):
     assert run.code == 0, run
     assert stored, "root help did not rebuild the cache"
     assert ("b", ["flash"]) in [
-        (u["project"], u["entries"]) for u in stored[-1]["uses"] if u["key"] == B_FLAGS
+        (u["project"], u["entries"])
+        for u in stored[-1]["names"]["option_candidates"]["uses"]
+        if u["key"] == B_FLAGS
     ]
+
+    stored.clear()
+    otto_cli([], OTTO_LAB="beta1", **bash_tab("otto -E a run "))
+    assert stored, "the TAB did not rebuild the cache"
+    names, shim = stored[-1]["names"], stored[-1]["shim"]
+    [row] = [r for r in names["instructions"] if r["name"] == "a-tool"]
+    assert (row["admission"], row["owners"]) == ("owner", ["a"])
+    node = shim["tree"]["commands"]["run"]["commands"]["a-tool"]
+    assert (node["admission"], node["owners"]) == ("owner", ["a"])
+    assert str(scope_world.a.root) in shim["tables"]
+    assert [r["name"] for r in names["project_scopes"]] == ["a", "b", "lib"]
 
 
 # --- the stub records ------------------------------------------------------------------

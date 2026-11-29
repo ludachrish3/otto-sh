@@ -1300,6 +1300,21 @@ def _declares_default(
     )
 
 
+def _declared_names(
+    declarations: list[InventoryDeclaration], user_settings: "UserSettingsModel | None"
+) -> set[str]:
+    """Return every inventory name the files declare, ``default`` when one binds it.
+
+    The other names (:func:`_named_inventories`) and ``default`` when a file
+    declares its tables (:func:`_declares_default`). A union over the files,
+    so one file's names are this over that file alone.
+    """
+    names = _named_inventories(declarations, user_settings)
+    if _declares_default(declarations, user_settings):
+        names.add(DEFAULT_INVENTORY)
+    return names
+
+
 def _bare_refused_by(declarations: list[InventoryDeclaration]) -> dict[Path, str]:
     """Return project root -> settings file for each project that refuses bare references."""
     return {
@@ -1544,16 +1559,32 @@ class _DeferredCatalog(Mapping[str, Inventory]):
             return e
         return None
 
-    def _names(self) -> list[str]:
-        """Every declared name; the project files' alone when the user file cannot be read."""
+    def names_by_owner(self) -> "dict[str, list[str | None]]":
+        """Every declared name, sorted, to the projects declaring it; ``None`` is the user file.
+
+        THE catalog's enumeration of its names (:func:`_declared_names`, one
+        file at a time), so listing and attribution cannot disagree. Each
+        declaring project's name once per file, in the projects' order, then
+        ``None`` when the user file declares the name too. The project files'
+        names alone when the user file cannot be read.
+        """
         try:
             user = self._user_settings()
         except InventoryError:
             user = None
-        names = _named_inventories(self._declarations, user)
-        if _declares_default(self._declarations, user):
-            names.add(DEFAULT_INVENTORY)
-        return sorted(names)
+        owner_of = {project.root: project.name for project in self.projects}
+        out: dict[str, list[str | None]] = {}
+        for decl in self._declarations:
+            for name in sorted(_declared_names([decl], None)):
+                out.setdefault(name, []).append(owner_of.get(decl.anchor_dir))
+        if user is not None:
+            for name in sorted(_declared_names([], user)):
+                out.setdefault(name, []).append(None)
+        return dict(sorted(out.items()))
+
+    def _names(self) -> list[str]:
+        """Every declared name (:meth:`names_by_owner`' keys), sorted."""
+        return list(self.names_by_owner())
 
     def default_binding(self) -> BuiltBinding:
         """Return ``default``'s binding, walked once (:func:`build_binding_from_declarations`).
@@ -1694,6 +1725,29 @@ def deferred_inventory_view(
         bare_refused_by=_bare_refused_by(declarations),
         protected=catalog.protected,
     )
+
+
+def inventory_names_by_owner(
+    *, projects: "Sequence[Project]", user_settings_path: "Path | None" = None
+) -> "dict[str, list[str | None]]":
+    """Return every inventory name the settings declare, sorted, to the projects declaring it.
+
+    The deferred view's catalog's own enumeration
+    (``_DeferredCatalog.names_by_owner``), so the names are exactly those
+    :func:`deferred_inventory_view` lists, read from the projects' settings
+    and the user file without constructing any backend. ``None`` names the
+    user file, whose names no project owns.
+
+    Raises:
+        otto.inventory.errors.InventoryError: A project's inventory tables
+            have the wrong shape (:func:`inventory_declaration`).
+    """
+    catalog = _DeferredCatalog(
+        projects=projects,
+        declarations=_project_declarations(projects),
+        user_settings_path=user_settings_path,
+    )
+    return catalog.names_by_owner()
 
 
 def deferred_catalog_projects(view: InventoryView) -> "list[Project] | None":

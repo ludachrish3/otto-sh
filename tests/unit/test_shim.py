@@ -440,8 +440,10 @@ def test_the_resolver_imports_exactly_the_eight_cheap_stdlib_modules():
     a handful of syscalls. The two the list exists to exclude are `dataclasses`
     (which drags in `inspect`, `dis`, `ast`) and `pathlib`; `os.path` does the
     resolver's path work instead, which is why this file carries a per-file
-    `PTH` exemption in .ruff.toml. `subprocess` is the one deferred import: only
-    the refresh behind a test-name TAB starts a process, after the answer.
+    `PTH` exemption in .ruff.toml. Two imports are deferred: `subprocess`, since
+    only the refresh behind a test-name TAB starts a process, after the answer;
+    and `otto.pre_lab_scope`, the stdlib-only scope rule, which only a TAB that
+    a project's declared scope or an `-I`/`-E` word can filter reaches.
 
     First-party imports have their own exact allowlist: `otto.home_root`, the
     one derivation of otto's home, which imports only `os` and `typing` at
@@ -454,7 +456,7 @@ def test_the_resolver_imports_exactly_the_eight_cheap_stdlib_modules():
     first_party = module_level - stdlib
     assert stdlib == {"hashlib", "json", "os", "re", "shlex", "sys", "time", "typing"}
     assert first_party == {"otto.home_root"}
-    assert deferred == {"subprocess"}
+    assert deferred == {"subprocess", "otto.pre_lab_scope"}
 
 
 def _module_level_imports_outside_type_checking(filename: str) -> "tuple[set, set]":
@@ -486,6 +488,21 @@ def test_home_root_imports_only_os_and_typing():
     assert typing_only <= {"pathlib", "collections"}
     assert module_level == runtime | typing_only
     assert deferred == {"pathlib"}
+
+
+def test_pre_lab_scope_imports_only_re_and_typing():
+    """`otto/pre_lab_scope.py` is the tier-P rule the shim reads on every TAB, so it is as bare.
+
+    `re` and `typing` at runtime, `collections.abc` only under `TYPE_CHECKING`, no
+    first-party import and nothing deferred.
+    """
+    module_level, deferred = _shim_imports("pre_lab_scope.py")
+    runtime, typing_only = _module_level_imports_outside_type_checking("pre_lab_scope.py")
+
+    assert runtime == {"re", "typing"}
+    assert typing_only <= {"collections"}
+    assert module_level == runtime | typing_only
+    assert not deferred
 
 
 def test_the_shim_entry_imports_only_stdlib_at_module_level():

@@ -1,13 +1,15 @@
 """A project that does not take part in an invocation offers none of its registered flags.
 
-:func:`~otto.cli.invoke.kept_projects` is the one answer to which projects take
-part in what a command offers: the invocation's ``-l`` names and ``-I``/``-E``
-switches (``otto.config.scope.participating`` at its command-line tier), never a
-loaded lab, asked once per invocation. :func:`~otto.cli.invoke.offered_options`
-passes it to ``otto.params.covering`` and keeps a body class only when its
-project is kept, so a project out of scope has nothing imported and nothing
-offered: on a plugin's command, and on ``otto run`` and ``otto test`` alike.
-The world is ``tests/_fixtures/scope_worlds.py``'s.
+:func:`~otto.cli.invoke.offered_scope` is the one answer to which projects take
+part in what an invocation offers: the invocation's ``-l`` names and ``-I``/``-E``
+switches (``otto.config.scope.offer_scope_of`` over every project's scope record),
+never a loaded lab, asked once per invocation. A command's flags follow its
+``kept`` (:func:`~otto.cli.invoke.kept_projects`):
+:func:`~otto.cli.invoke.offered_options` passes it to ``otto.params.covering``
+and keeps a body class only when its project is kept, so a project out of scope
+has nothing imported and nothing offered: on a plugin's command, and on
+``otto run`` and ``otto test`` alike. The world is
+``tests/_fixtures/scope_worlds.py``'s.
 """
 
 import dataclasses

@@ -51,7 +51,8 @@ its payload (built by `otto.config.completion_tree.build_shim_payload`):
   `none`, `stat` with the triples of the files a file-derived backend read,
   or `opaque`, which always hands over (`inventory_block`);
 - `tables` — the project roots whose tables in the test-names cache a
-  test-name or `-m` TAB reads, in order;
+  test-name or `-m` TAB reads, in order (a TAB reads only those of the
+  projects the run keeps; next section);
 - `tree` — described next.
 
 The payload holds no TTL. The shim enforces the taint and the `ttl_seconds`
@@ -118,6 +119,58 @@ and a value attached to a flag that takes none (`--debug=x`), which click
 answers by raising `BadOptionUsage` and abandoning the parse of that whole
 command — and the caller falls back to `otto.cli.main.entry()`, which is
 always right.
+
+## The run's projects
+
+A TAB offers only what the run's projects contribute
+({ref}`project-scope-help` is the rule), and the shim decides that from the
+`names` payload's scope metadata ({doc}`completion-cache`, "The sections")
+without loading a lab. Every decision in it (splitting `-I`/`-E`, normalising
+names, the pre-lab verdict over `lab_patterns`, the required closure, and
+admission by kind) is made in one place, `otto.pre_lab_scope`, a standard-library
+leaf that imports only `re` and `typing` and no otto module. The full CLI
+calls the same leaf through `otto.cli.invoke.offered_scope`.
+
+Once per TAB, `_offer_scope` reads the cached `project_scopes` and the root's
+`-l` (or `OTTO_LAB`), `-I` and `-E` words, which the resolver carries through
+every descent as it carries `root_lab_values`, and returns the leaf's
+`OfferScope`, or `None` when nothing can be dropped. Then:
+
+- a menu (`_offered_commands`, mirroring `otto.cli.invoke.offered_names`)
+  keeps a child whose node records no `admission`, or whose `owners` the
+  leaf's `admitted` admits by that kind;
+- an owned payload's values (`_offered_values`, mirroring
+  `otto.cli.completers.offered_values`) keep a value with no owner in
+  `owners[key]`, or with one the run keeps;
+- a test-name or `-m` site (`_kept_roots`, mirroring
+  `otto.cli.completers.offered_roots`) reads only the kept projects' tables,
+  so a dropped project's cold table never sends the TAB over, and with no
+  kept project no table is read and no check of them is asked for;
+- under a node recorded `"scoped": false`, none of the three filters
+  (`_filtering`, mirroring `otto.cli.invoke.scoping_applies`).
+
+The shim imports the leaf lazily, never at module level. When nothing can be
+dropped (`_can_drop`, the named mirror of the leaf's `can_drop`: no `-E`
+word, and no lab selected while some project has a `[project]` table), the
+leaf is never imported, so such a TAB costs the file operations it cost
+before TAB followed the run's projects. A TAB that can drop a project, an
+`-E` or a lab selected in a workspace that declares a scope, imports it: one
+more module.
+`tests/unit/test_shim.py` pins the leaf as the shim's only deferred
+first-party import, beside `subprocess`. Scope metadata the leaf's validators
+refuse hands the TAB over as stale.
+
+Two small decisions are kept as named mirrors instead of calls, because
+importing the leaf for them would cost a TAB that otherwise needs no leaf:
+
+- `_NORMALIZE_RE`, the slug normalisation of `workspace_key`, the same
+  decision as `otto.pre_lab_scope.normalize`; pinned by
+  `tests/unit/shim/test_resolver.py`.
+- `valid_str_list`, the leaf's element-by-element check of the lists a
+  `-l` or `-m` TAB reads whatever the projects declare (`offered_labs`,
+  `labs`, `builtin_markers`); pinned by `tests/unit/shim/test_scope_filter.py`.
+  Which lab list `-l` reads is the leaf's `lab_universe_offered`, asked only
+  when an `-I` word is on the line.
 
 ## The window
 
@@ -284,10 +337,23 @@ to change, and a change to one side is a change to both:
   `host_group_request` in `otto.cli.completers`, and `_collect_chain_params`
   in `otto.cli.remote_completion`, each walk the parent contexts for the
   parameters they need. The shim's `Resolution` carries the same values
-  (`root_lab_values`, `host_id`, `term`) from its own parse of `COMP_WORDS`.
+  (`root_lab_values`, `root_include`, `root_exclude`, `host_id`, `term`)
+  from its own parse of `COMP_WORDS`.
 - **Host-class verbs:** the serialised per-class views the shim reads, and
   `HostGroup.scoped_names` (`otto.cli.expose`), which the full CLI calls.
 - **Staleness:** the shim's stat pass and the Python readers' digests.
+- **The run's projects:** only the plumbing ("The run's projects", above):
+  `otto.cli.invoke.offered_scope` and `_offer_scope`,
+  `otto.cli.invoke.offered_names` and `_offered_commands`,
+  `otto.cli.completers.offered_values` and `_offered_values`,
+  `otto.cli.completers.offered_roots` and `_kept_roots`, and the reading of
+  the selection itself: `otto.cli.invoke.scope_selection` (through
+  `selection_from_params`, over the values `otto.cli.main.parse_lab_selection`
+  and `parse_project_list` split) and the shim's `selected_labs` with
+  `Resolution.root_include` / `root_exclude`. The decisions are the leaf's, called from both sides,
+  except the two named mirrors above.
+  `test_the_scoped_shim_equals_typer_over_every_selection` in the
+  differential test compares the two sides over a scoped workspace.
 
 The names without a module are in `otto._shim_complete`.
 

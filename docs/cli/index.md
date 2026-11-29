@@ -287,6 +287,10 @@ finds the cache missing or out of date runs them once, to rebuild it, and the
 TABs after it are fast again; ordinary commands never read or rebuild the
 cache ({doc}`../architecture/subsystems/completion-cache`).
 
+Completion, like help, offers only what the projects taking part contribute,
+as `-l` (or `OTTO_LAB`), `-I` or `-E` decides them; what is left out, and how
+to bring it back, is in {ref}`project-scope-help`.
+
 When every file and directory the entry depends on still stats the same as
 when it was written, the `otto` console script answers straight from that
 cache, without loading otto's CLI.  Any TAB that check can't answer runs the

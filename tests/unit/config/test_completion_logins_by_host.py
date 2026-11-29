@@ -71,6 +71,7 @@ def test_empty_without_projects():
 def test_write_and_read_round_trip_and_no_password_is_written(tmp_path, monkeypatch):
     monkeypatch.setenv("OTTO_HOME", str(tmp_path))
     mock_project = MagicMock()
+    mock_project.name = "sut"  # a scope record stores the name
     mock_project.root = tmp_path / "sut"
     mock_project.root.mkdir()
     touch_settings(mock_project.root)
@@ -92,6 +93,7 @@ def test_write_and_read_round_trip_and_no_password_is_written(tmp_path, monkeypa
 def test_read_cache_rejects_a_malformed_login_map(tmp_path, monkeypatch):
     monkeypatch.setenv("OTTO_HOME", str(tmp_path))
     mock_project = MagicMock()
+    mock_project.name = "sut"  # a scope record stores the name
     mock_project.root = tmp_path / "sut"
     mock_project.root.mkdir()
     touch_settings(mock_project.root)

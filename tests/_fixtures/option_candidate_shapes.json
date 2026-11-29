@@ -1,0 +1,193 @@
+{
+  "commands": {
+    "burn": {
+      "accepts_options": true,
+      "commands": {}
+    },
+    "flash": {
+      "accepts_options": true,
+      "commands": {
+        "erase": {
+          "accepts_options": true,
+          "commands": {}
+        },
+        "image": {
+          "accepts_options": true,
+          "commands": {
+            "write": {
+              "accepts_options": true,
+              "commands": {}
+            }
+          }
+        },
+        "verify": {
+          "accepts_options": true,
+          "commands": {}
+        }
+      }
+    },
+    "solo": {
+      "accepts_options": true,
+      "commands": {}
+    }
+  },
+  "instruction": {
+    "accepts_options": true
+  },
+  "nodes": {
+    "flash/erase": {
+      "candidates": [
+        [
+          "Shape",
+          "a",
+          [
+            "flash"
+          ]
+        ]
+      ],
+      "candidates_at": 0
+    },
+    "flash/image/write": {
+      "candidates": [
+        [
+          "Shape",
+          "a",
+          [
+            "flash"
+          ]
+        ]
+      ],
+      "candidates_at": 1
+    },
+    "flash/verify": {
+      "candidates": [
+        [
+          "Shape",
+          "a",
+          [
+            "flash"
+          ]
+        ]
+      ],
+      "candidates_at": 0
+    },
+    "run/provision": {
+      "candidates": [
+        [
+          "Shared",
+          "b",
+          [
+            "run provision"
+          ]
+        ]
+      ]
+    }
+  },
+  "rows": {
+    "Shape": [
+      {
+        "flags": [
+          "--debug",
+          "-d"
+        ],
+        "multiple": false,
+        "name": "debug",
+        "nargs": 1,
+        "sep": null,
+        "source": {
+          "kind": "none"
+        },
+        "takes_value": true
+      },
+      {
+        "flags": [
+          "--mode"
+        ],
+        "multiple": false,
+        "name": "mode",
+        "nargs": 1,
+        "sep": null,
+        "source": {
+          "case_sensitive": true,
+          "kind": "static",
+          "values": [
+            "fast",
+            "slow"
+          ]
+        },
+        "takes_value": true
+      },
+      {
+        "flags": [
+          "--size"
+        ],
+        "multiple": false,
+        "name": "size",
+        "nargs": 2,
+        "sep": null,
+        "source": {
+          "kind": "none"
+        },
+        "takes_value": true
+      },
+      {
+        "flags": [
+          "--source"
+        ],
+        "multiple": false,
+        "name": "source",
+        "nargs": 1,
+        "sep": null,
+        "source": {
+          "key": "hosts",
+          "kind": "payload"
+        },
+        "takes_value": true
+      },
+      {
+        "flags": [
+          "--undeclared"
+        ],
+        "multiple": false,
+        "name": "undeclared",
+        "nargs": 1,
+        "sep": null,
+        "source": {
+          "kind": "live"
+        },
+        "takes_value": true
+      }
+    ],
+    "Shared": [
+      {
+        "flags": [
+          "--reach"
+        ],
+        "multiple": false,
+        "name": "reach",
+        "nargs": 1,
+        "sep": null,
+        "source": {
+          "kind": "none"
+        },
+        "takes_value": true
+      }
+    ]
+  },
+  "uses": [
+    {
+      "entries": [
+        "run provision"
+      ],
+      "key": "Shared",
+      "project": "b"
+    },
+    {
+      "entries": [
+        "flash"
+      ],
+      "key": "Shape",
+      "project": "a"
+    }
+  ]
+}

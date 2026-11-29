@@ -226,6 +226,9 @@ NAMES = {
     "hosts_by_lab": {"east": ["test3", "alt2"], "west": ["west1", "alt2"]},
     # west ties on docker_priority: the one rule refuses there. `image rm` does not care.
     "docker_default_parent_by_lab": {"east": "test3"},
+    # No project declares a scope, and no image or host has an owner: a lab drops none.
+    "project_scopes": [],
+    "owners": {"docker_images": {}, "hosts": {}},
 }
 OBSERVED = {
     "test3": ObservedDockerState(["api:latest", "redis:7"], ["sha-a", "sha-r"], [], []),

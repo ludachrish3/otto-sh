@@ -13,10 +13,13 @@ check over the sources refuses a registration that would leave them
 inconsistent, so a derived view is never asked to reconcile anything.
 
 The catalog is data and rules only. At run time it imports :mod:`otto.errors`
-and :mod:`otto.registry` and nothing else, so it sits in the foundation layer
-and every layer reads it: ``Project``'s instruction panel, the completion cache,
-the project layer and the CLI see the registered set without loading the CLI
-stack or the run machinery. Running an instruction is
+and :mod:`otto.registry`, plus :mod:`otto.pre_lab_scope` (a stdlib-only leaf)
+when it resolves who contributes an instruction, and nothing else, so it sits in the
+foundation layer and every layer reads it: the project layer and the CLI see the
+registered set without loading the CLI stack or the run machinery. It also
+answers who contributes an instruction (:func:`contributing_projects`, over
+:func:`registered_actions_class`, the one actions-class choice), which the
+listing, TAB and the walk read alike. Running an instruction is
 :mod:`otto.instructions`' work, and that module serves :func:`instruction` at
 its public path; the CLI builds a command when ``otto run`` resolves it.
 """
@@ -24,7 +27,7 @@ its public path; the CLI builds a command when ``otto run`` resolves it.
 import dataclasses
 import inspect
 from collections.abc import Awaitable, Callable, Coroutine
-from typing import TYPE_CHECKING, Any, ParamSpec
+from typing import TYPE_CHECKING, Any, NamedTuple, ParamSpec
 
 from .errors import OttoError
 from .registry import (
@@ -40,9 +43,11 @@ from .registry import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Iterator, Mapping, Sequence
 
     from _typeshed import DataclassInstance
+
+    from .config.project import Project
 
 
 @dataclasses.dataclass(frozen=True)
@@ -206,12 +211,20 @@ class ProjectInstruction:
         return None
 
     @property
+    def first_party_body(self) -> ProjectInstructionBody | None:
+        """Return otto's own body (``project is None``): one of otto's seven has it, else None.
+
+        THE test of whether otto declares this instruction: its options class
+        (:attr:`first_party_options`) and who contributes it
+        (:func:`contributing_projects`) are both read from it.
+        """
+        return next((body for body in self.bodies if body.project is None), None)
+
+    @property
     def first_party_options(self) -> "type[DataclassInstance] | None":
-        """Return the options class of otto's own body (``project is None``), if any."""
-        for body in self.bodies:
-            if body.project is None:
-                return body.options_cls
-        return None
+        """Return the options class of otto's own body (:attr:`first_party_body`), if any."""
+        body = self.first_party_body
+        return None if body is None else body.options_cls
 
 
 def command_name(func_name: str) -> str:
@@ -675,6 +688,93 @@ INSTRUCTIONS: RegistryView[InstructionEntry] = RegistryView(
 ``INSTRUCTIONS.project(name)`` is the project that owns an instruction: the project
 whose init import registered a standalone one, ``None`` for otto's own and
 for every project instruction."""
+
+
+def registered_actions_class(project_name: str) -> type | None:
+    """Return the ``ProjectActions`` subclass project *project_name* registered, or ``None``.
+
+    THE actions-class choice. :func:`otto.project.actions_for` builds this
+    class, falling back to otto's own ``ProjectActions`` (which lives in the
+    project layer, above this module), and :func:`contributing_projects` asks
+    which body it resolves, so the walk and every question about the walk read
+    one answer. *project_name* is the raw ``Project.name``, the table's key.
+    """
+    entry = PROJECT_ACTIONS.find(name=project_name)
+    return None if entry is None else entry.cls
+
+
+class InstructionAdmission(NamedTuple):
+    """How an instruction is admitted: by which rule, and for whom."""
+
+    kind: str
+    """``ADMIT_WALK`` or ``ADMIT_OWNER`` (:mod:`otto.pre_lab_scope`)."""
+
+    owners: "list[str | None]"
+    """Its owners, as :func:`contributing_projects` answers them."""
+
+
+def _admission_of(
+    name: str, entry: InstructionEntry, projects: "Sequence[Project]"
+) -> InstructionAdmission:
+    """Resolve the registered *entry* of *name* into its admission kind and its owners, once.
+
+    THE classification behind :func:`contributing_projects` (its owners) and
+    :func:`instruction_admission` (both):
+
+    - a project instruction otto declares a body for (one of otto's seven,
+      :attr:`ProjectInstruction.first_party_body`) is ``ADMIT_WALK`` over
+      ``[None]``. Otto's body is every project's fallback, so the walk runs a
+      body for each project whatever its class, and no project contributes it;
+    - any other project instruction is ``ADMIT_WALK`` over each of *projects*,
+      in order, whose registered class (:func:`registered_actions_class`)
+      resolves a body of a project's by MRO (``ProjectInstruction.body_for``),
+      the body the walk would run for it. A project that inherits another's
+      class without redeclaring the body contributes; one with no registered
+      class does not;
+    - a standalone instruction is ``ADMIT_OWNER`` over ``[owner]``: the project
+      whose init import registered it, ``None`` outside one. It runs when its
+      owner takes part or a project taking part requires it.
+    """
+    from .pre_lab_scope import ADMIT_OWNER, ADMIT_WALK
+
+    instruction = entry.project
+    if instruction is None:
+        return InstructionAdmission(ADMIT_OWNER, [STANDALONE_INSTRUCTIONS.project(name=name)])
+    if instruction.first_party_body is not None:
+        return InstructionAdmission(ADMIT_WALK, [None])
+    contributors: list[str | None] = []
+    for project in projects:
+        cls = registered_actions_class(project.name)
+        body = None if cls is None else instruction.body_for(cls)
+        if body is not None and body.project is not None:
+            contributors.append(project.name)
+    return InstructionAdmission(ADMIT_WALK, contributors)
+
+
+def contributing_projects(name: str, projects: "Sequence[Project]") -> "list[str | None]":
+    """Name who contributes instruction *name*: ``None`` for otto, else raw project names.
+
+    THE contributor answer, which the listing, TAB and the walk's refusal
+    read: the owners ``_admission_of`` resolves (otto's seven are
+    ``[None]``, any other project instruction its contributors among
+    *projects*, a standalone one ``[owner]``). An unknown name is ``[]``.
+    """
+    entry = INSTRUCTIONS.find(name=name)
+    return [] if entry is None else _admission_of(name, entry, projects).owners
+
+
+def instruction_admission(name: str, projects: "Sequence[Project]") -> InstructionAdmission:
+    """Return how instruction *name* is admitted: its admission kind and its owners.
+
+    A project instruction is ``ADMIT_WALK`` over its contributors: it is offered
+    when the walk would visit one of them. A standalone one is ``ADMIT_OWNER``
+    over ``[owner]``: it runs when its owner takes part or a project taking part
+    requires it. Both are ``_admission_of``'s one resolution.
+
+    Raises:
+        ValueError: *name* is not a registered instruction.
+    """
+    return _admission_of(name, INSTRUCTIONS.get(name), projects)
 
 
 P = ParamSpec("P")

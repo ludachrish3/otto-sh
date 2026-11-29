@@ -9,7 +9,11 @@ only ``os`` and ``typing``), and nothing else: not
 ``dataclasses`` (which drags in ``inspect``, ``dis`` and ``ast``; measured +74 file
 syscalls per TAB on an NFS home) and not ``pathlib`` (``os.path`` by design;
 ``.ruff.toml`` exempts this file from ``PTH``). ``subprocess`` is imported only by
-:func:`spawn_refresh`, after the answer is written. ``tests/unit/test_shim.py`` pins
+:func:`spawn_refresh`, after the answer is written, and :mod:`otto.pre_lab_scope` (the
+scope rule, which imports only ``re`` and ``typing``) only by a TAB the run's projects
+can filter (a declared ``lab_patterns``, or an ``-I``/``-E`` word), or whose walk
+reaches a command node that records a ``scoped`` value other than ``false``.
+``tests/unit/test_shim.py`` pins
 the warm module set; the shim's budget surfaces deny the module roots named by
 ``SHIM_DENY`` in ``scripts/import_budget.py``. Every function that mirrors
 product code names what it mirrors; change both or neither:
@@ -46,7 +50,7 @@ from typing import Any
 from .home_root import HOME_ENV_VAR, home_dir
 
 CACHE_FILENAME = "completion_cache.json"
-SCHEMA = 34
+SCHEMA = 35
 """Must equal ``otto.config.completion_cache.SCHEMA_VERSION`` (pinned by tests/unit/shim)."""
 WINDOW_SECONDS = 60
 """How long the ``names`` marker vouches for the ``names`` key set."""
@@ -94,6 +98,7 @@ COLLECT_OWNER_ENV_VAR = "_OTTO_COLLECT_OWNER"
 OTTOPATH_VAR = "OTTOPATH"
 _CHILD_PATH_VARS = (OTTOPATH_VAR, "OTTO_XDIR", HOME_ENV_VAR)
 _NORMALIZE_RE = re.compile(r"[-_.]+")
+"""Mirrors ``otto.pre_lab_scope.normalize``, for :func:`workspace_key`'s slug; change both."""
 _PATH_LIST_SEP = re.compile(re.escape(os.pathsep))
 """``otto.utils._PATH_LIST_SEP``: path lists split on ``os.pathsep`` only."""
 _MARKER_KEYWORDS = frozenset({"and", "or", "not"})
@@ -234,9 +239,12 @@ class Resolution:
         "option_values",
         "positional_words",
         "positionals",
+        "root_exclude",
+        "root_include",
         "root_lab_values",
         "seen_dashdash",
         "term",
+        "unscoped",
     )
 
     def __init__(
@@ -245,8 +253,11 @@ class Resolution:
         *,
         host_id: str | None = None,
         root_lab_values: list[str] | None = None,
+        root_include: list[str] | None = None,
+        root_exclude: list[str] | None = None,
         term: str | None = None,
         candidates: "dict[str, Any] | None" = None,
+        unscoped: bool = False,
     ) -> None:
         self.node = node
         # the names payload's ``option_candidates``: the rows a node's "candidates" name
@@ -258,9 +269,14 @@ class Resolution:
         self.dashdash = False  # THIS command's parser saw `--`: its option parsing is over
         self.seen_dashdash = False  # `"--" in args`, textual: set once by resolve()
         self.host_id = host_id
+        # the root's -l, -I and -E words as typed (_ROOT_SELECTION), each appended in turn
         self.root_lab_values = root_lab_values
+        self.root_include = root_include
+        self.root_exclude = root_exclude
         self.term = term
         self.last_token: str | None = None  # last complete word: click's textual pending rule
+        # a command on the way here is "scoped": false, so nothing below it is filtered
+        self.unscoped = unscoped
 
 
 def _params(node: dict[str, Any], candidates: "dict[str, Any] | None") -> list[dict[str, Any]]:
@@ -490,21 +506,37 @@ def _descend(
     child = _view(tree, res.node, res, classes).get(word)
     if child is None:
         raise Handover(f"unknown command {word!r}")
+    if child.get("scoped", False) is not False:
+        # The writer stores only `"scoped": false`; anything else is the leaf's to judge.
+        _check_entry_scope(child)
     return Resolution(
         child,
         host_id=res.host_id,
         root_lab_values=res.root_lab_values,
+        root_include=res.root_include,
+        root_exclude=res.root_exclude,
         term=res.term,
         candidates=res.candidates,
+        unscoped=res.unscoped or child.get("scoped") is False,
     )
+
+
+_ROOT_SELECTION = {
+    "labs": "root_lab_values",
+    "include_projects": "root_include",
+    "exclude_projects": "root_exclude",
+}
+"""The root's selection parameters (``otto.cli.invoke.SELECTION_PARAMS``, in its order), each to
+the :class:`Resolution` slot that keeps its words."""
 
 
 def _note_value(res: Resolution, param: dict[str, Any], value: str) -> None:
     """Record a value-taking option's value: NOW it is given (click: COMMANDLINE source)."""
     res.given.add(param["name"])
     res.option_values[param["name"]] = value
-    if param["name"] == "labs" and res.node["name"] == "otto":
-        res.root_lab_values = [*(res.root_lab_values or []), value]
+    slot = _ROOT_SELECTION.get(param["name"])
+    if slot is not None and res.node["name"] == "otto":
+        setattr(res, slot, [*(getattr(res, slot) or []), value])
     if param["name"] == "term" and res.node.get("scoped_by"):
         # the host group's --term: `--user` narrows by it (cli.completers.filter_logins)
         res.term = value
@@ -527,14 +559,205 @@ class TestNames:
 class Payloads:
     """Payloads an answer reads: ``names`` always; the test tables' answer on a tests site."""
 
-    __slots__ = ("names", "observed", "tests")
+    __slots__ = ("names", "observed", "scope", "tests")
 
     def __init__(
-        self, names: dict[str, Any], tests: TestNames | None = None, observed: Any = None
+        self,
+        names: dict[str, Any],
+        tests: TestNames | None = None,
+        observed: Any = None,
+        scope: Any = None,
     ) -> None:
         self.names = names
         self.tests = tests
         self.observed = observed  # the raw ``__docker_observed__`` namespace, or None
+        # the run's offer (:func:`_offer_scope`); None filters nothing
+        self.scope = scope
+
+
+# --- the run's projects ------------------------------------------------------------
+#
+# Mirrors ``otto.cli.invoke.offered_scope`` and its readers (``offered_names``,
+# ``otto.cli.completers.offered_values`` / ``offered_roots``) over the cached
+# metadata; every decision is :mod:`otto.pre_lab_scope`'s, imported only by a TAB
+# that something can filter.
+
+_CHECKED_LISTS = frozenset({"labs", "offered_labs", "builtin_markers"})
+"""The ``names`` lists checked element by element, as ``otto.config.completion_cache.NAMES_KEYS``
+checks them (:func:`valid_str_list`)."""
+
+
+def valid_str_list(obj: object) -> bool:
+    """Mirror ``otto.pre_lab_scope.valid_str_list``, verbatim: a list of str, element by element.
+
+    A named mirror rather than a call: a ``-l`` or ``-m`` TAB reads these lists
+    whatever the run's projects declare, and must cost what its profile's
+    measured TAB costs, which imports no leaf. Pinned equal by tests/unit/shim.
+    """
+    return isinstance(obj, list) and all(isinstance(x, str) for x in obj)
+
+
+def _lab_list_key(res: "Resolution | None") -> str:
+    """Name the ``names`` list ``-l <TAB>`` offers: ``labs`` (every lab) or ``offered_labs``.
+
+    Mirrors ``otto.cli.main._lab_completer``: every lab once the root's ``-I``
+    words name a project (the leaf's ``lab_universe_offered``). With no ``-I``
+    word on the line nothing can name one, so the leaf is not imported: a
+    ``-l`` TAB costs what it did.
+    """
+    if res is None or not res.root_include:
+        return "offered_labs"
+    from . import pre_lab_scope
+
+    return "labs" if pre_lab_scope.lab_universe_offered(res.root_include) else "offered_labs"
+
+
+def _bad_metadata(what: str) -> Handover:
+    """Return the hand-over for scope metadata the leaf's validators refuse: a stale cache."""
+    return Handover(f"malformed scope metadata: {what}", stale=True)
+
+
+def _check_entry_scope(node: dict[str, Any]) -> None:
+    """Hand over unless *node*'s ``admission``/``owners``/``scoped`` fields are usable."""
+    from . import pre_lab_scope
+
+    if not pre_lab_scope.valid_entry_scope(node):
+        raise _bad_metadata(f"command {node.get('name')!r}")
+
+
+def _str_list(names: dict[str, Any], key: str) -> list[str]:
+    """Return the ``names`` list *key* (one of :data:`_CHECKED_LISTS`), checked element-wise."""
+    value = names.get(key, [])
+    if not valid_str_list(value):
+        raise _bad_metadata(key)
+    return value
+
+
+def _offer_scope(names: dict[str, Any], res: Resolution, environ: dict[str, str]) -> Any:
+    """Return the run's :class:`~otto.pre_lab_scope.OfferScope`; ``None`` keeps every project.
+
+    Mirrors ``otto.cli.invoke.offered_scope``: the leaf's ``offer_scope`` over
+    the cached ``project_scopes`` and the root's ``-l`` (``OTTO_LAB`` too,
+    :func:`selected_labs`), ``-I`` and ``-E`` words, whatever command the walk
+    reached (whether that command is filtered is :func:`_filtering`'s to say).
+    ``None`` is the leaf's ``OfferScope(None, None)``. When nothing can be
+    dropped (:func:`_can_drop`) the leaf is not imported at all, nor are the
+    records validated: an unfiltered answer reads none of them.
+    """
+    records = names.get("project_scopes")
+    if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
+        raise _bad_metadata("project_scopes")
+    labs = selected_labs(res.root_lab_values, environ)
+    if not _can_drop(records, labs, res):
+        return None
+    from . import pre_lab_scope
+
+    if not pre_lab_scope.valid_records(records):
+        raise _bad_metadata("project_scopes")
+    scope = pre_lab_scope.offer_scope(
+        records,
+        labs=labs,
+        include=pre_lab_scope.split_project_list(res.root_include or []),
+        exclude=pre_lab_scope.split_project_list(res.root_exclude or []),
+    )
+    return None if scope.kept is None else scope
+
+
+def _can_drop(records: list[dict[str, Any]], labs: list[str], res: Resolution) -> bool:
+    """Mirror ``otto.pre_lab_scope.can_drop`` without importing it: whether anything can drop.
+
+    An ``-E`` word, or a lab selected (*labs*: ``-l`` or ``OTTO_LAB``) while
+    some record declares ``lab_patterns`` (``declares_scope``). A named mirror
+    rather than a call: a TAB nothing can filter must cost what it costs in a
+    workspace with no scope, which imports no leaf. A record with no
+    ``lab_patterns`` key counts as declaring, so the leaf's validator then
+    sees it. Pinned equal by tests/unit/shim.
+    """
+    if res.root_exclude:
+        return True
+    return bool(labs) and not all(
+        "lab_patterns" in r and r["lab_patterns"] is None for r in records
+    )
+
+
+def _filtering(scope: Any, res: "Resolution | None") -> Any:
+    """Return *scope* when it filters the command *res* reached, else ``None``.
+
+    Mirrors ``otto.cli.completers.payloads_filtered``: a ``"scoped": false``
+    command's subtree offers every project's entries and values
+    (``otto.cli.invoke.scoping_applies``).
+    """
+    return None if scope is None or (res is not None and res.unscoped) else scope
+
+
+def _offered_values(
+    names: dict[str, Any], key: str, values: list[str], scope: Any, qualifier: "str | None" = None
+) -> list[str]:
+    """Return the *values* of ``names`` key *key* no project outside *scope*'s ``kept`` owns.
+
+    Mirrors ``otto.cli.completers.offered_values``: a value is offered when it
+    is unowned or one of its owners is kept (``ADMIT_WALK``). The owners are
+    ``owners[key]``, one level down under *qualifier* for a by-use-case key;
+    a key that is not an owned payload's owns nothing. An ``owners`` the
+    leaf's validator refuses (a key missing among them) hands over, as the
+    Python reader does not install it. With no filter (*scope* ``None``) the
+    *values* return before ``owners`` is validated, on purpose: an unfiltered
+    answer reads no owner, so its words are the same either way, and checking
+    would import the leaf on every TAB nothing filters.
+    """
+    if scope is None:
+        return values
+    from . import pre_lab_scope
+
+    if key not in pre_lab_scope.OWNED_PAYLOAD_KEYS:
+        return values
+    owners = names.get("owners")
+    if not pre_lab_scope.valid_owners(owners):
+        raise _bad_metadata("owners")
+    table = owners[key]
+    if qualifier is not None:
+        table = table.get(qualifier, {})
+    walk = pre_lab_scope.ADMIT_WALK
+    return [v for v in values if pre_lab_scope.admitted(table.get(v, []), scope, kind=walk)]
+
+
+def _offered_commands(
+    names: dict[str, Any], commands: list[str], view: dict[str, Any], scope: Any
+) -> list[str]:
+    """Return the *commands* of the menu *view* that *scope* admits, in order.
+
+    Mirrors ``otto.cli.invoke.offered_names``: a child whose node records no
+    ``admission`` is unowned; otherwise the leaf's ``admitted`` judges its
+    ``owners`` by that kind, over every cached project's name.
+    """
+    if scope is None:
+        return commands
+    from . import pre_lab_scope
+
+    known = pre_lab_scope.known_names(record["name"] for record in names["project_scopes"])
+    shown = []
+    for name in commands:
+        node = view[name]
+        _check_entry_scope(node)
+        kind = node.get("admission")
+        if kind is None or pre_lab_scope.admitted(
+            node.get("owners", []), scope, kind=kind, known=known
+        ):
+            shown.append(name)
+    return shown
+
+
+def _kept_roots(names: dict[str, Any], scope: Any, res: Resolution) -> "list[str] | None":
+    """Return the roots whose test tables the command *res* reached offers; ``None``: every one.
+
+    Mirrors ``otto.cli.completers.offered_roots``.
+    """
+    scope = _filtering(scope, res)
+    if scope is None:
+        return None
+    from . import pre_lab_scope
+
+    return pre_lab_scope.kept_roots(names["project_scopes"], scope.kept)
 
 
 def site_of(source: dict[str, Any]) -> str:
@@ -602,11 +825,15 @@ def _payload_values(
     host_id: str | None = None,
     term: str | None = None,
     res: "Resolution | None" = None,
+    scope: Any = None,
 ) -> list[str]:
+    """Return a ``payload`` source's values; an owned key's, only those *scope* admits."""
     if source.get("host_scoped"):
         values = _host_logins(source, names, host_id, term)
         return sorted(values) if source.get("sort") else values
     key = source["key"]
+    if key == "offered_labs":
+        key = _lab_list_key(res)
     scope_param = source.get("by_positional")
     if scope_param:
         # Scoped by the word a sibling positional consumed (``docker compose up USE_CASE SERVICE``).
@@ -623,11 +850,9 @@ def _payload_values(
         if index is None or index >= len(res.positional_words):
             return []
         by_scope = names.get(key, {})
-        values = (
-            [str(v) for v in by_scope.get(res.positional_words[index], [])]
-            if isinstance(by_scope, dict)
-            else []
-        )
+        word = res.positional_words[index]
+        values = [str(v) for v in by_scope.get(word, [])] if isinstance(by_scope, dict) else []
+        values = _offered_values(names, key, values, scope, qualifier=word)
         return sorted(values) if source.get("sort") else values
     scoped = None
     if labs and source.get("lab_scoped"):
@@ -651,8 +876,11 @@ def _payload_values(
             for e in names.get("transfer_backends", [])
             if source.get("family") in e.get("host_families", [])
         ]
+    elif key in _CHECKED_LISTS:
+        values = list(_str_list(names, key))
     else:
         values = [str(v) for v in names.get(key, [])]
+    values = _offered_values(names, key, values, scope)
     return sorted(values) if source.get("sort") else values
 
 
@@ -704,16 +932,21 @@ def _observed_values(
     labs: list[str],
     now: float,
 ) -> list[str]:
-    """Answer an ``observed`` site from the namespace alone (never a handover).
+    """Answer an ``observed`` site from the namespace alone (a hand-over only for bad metadata).
 
     The parent is the option's value on the line, else the one the verb would
     default to; its observed entry answers, an unknown parent answers nothing.
     A ``declared`` key names a names-payload list offered first, sorted, with
-    each value once (``image rm IMAGE``: the declared images, then the
-    observed references). Mirrors ``otto.cli.docker._image_ref_completer``.
+    each value once (``image rm IMAGE``: the declared images a project taking
+    part declares, :func:`_offered_values`, then the observed references).
+    Mirrors ``otto.cli.docker._image_ref_completer``.
     """
+    declared: list[str] = []
     declared_key = source.get("declared")
-    declared = sorted(str(v) for v in payloads.names.get(declared_key, [])) if declared_key else []
+    if declared_key:
+        listed = [str(v) for v in payloads.names.get(declared_key, [])]
+        scope = _filtering(payloads.scope, res)
+        declared = sorted(_offered_values(payloads.names, declared_key, listed, scope))
     return list(
         dict.fromkeys([*declared, *_observed_entry_values(source, payloads, res, labs, now)])
     )
@@ -809,7 +1042,10 @@ def _source_values(
             return complete_separated_list(names, frag, sep)
         return [n for n in names if n.startswith(frag)]
     if kind == "markers":
-        return complete_marker_expression(_tests(payloads).markers, frag)
+        # otto's own markers whichever projects take part (``otto.cli.test._markers_completer``)
+        builtin = _str_list(payloads.names, "builtin_markers")
+        markers = sorted({*_tests(payloads).markers, *builtin})
+        return complete_marker_expression(markers, frag)
     if kind == "payload":
         sep = source.get("sep")
         if sep and source.get("live_past_sep") and sep in frag:
@@ -821,6 +1057,7 @@ def _source_values(
             res.host_id if res else None,
             res.term if res else None,
             res,
+            _filtering(payloads.scope, res),
         )
         if sep:
             return complete_separated_list(values, frag, sep)
@@ -885,7 +1122,12 @@ def complete(
     payloads: Payloads,
     now: float | None = None,
 ) -> list[str]:
-    """Compute the candidates for *frag* after the walk, in Typer's order."""
+    """Compute the candidates for *frag* after the walk, in Typer's order.
+
+    The menu and every owned payload offer only what the run's projects
+    contribute (*payloads*' ``scope``, :func:`_filtering`); a hidden name typed
+    in full still resolved on the walk (:func:`_descend` reads the whole view).
+    """
     labs = selected_labs(res.root_lab_values, environ)
     kind, param, frag = _target(res, frag)
     if kind == "param" and param is not None:
@@ -893,7 +1135,12 @@ def complete(
     # TyperGroup.shell_complete: visible subcommands by prefix, then Command.shell_complete's
     # option names for a non-alphanumeric fragment (given non-multiple options excluded).
     view = _view(tree, res.node, res, payloads.names.get("host_classes_by_id", {}))
-    items = [name for name in view if name.startswith(frag)]
+    items = _offered_commands(
+        payloads.names,
+        [name for name in view if name.startswith(frag)],
+        view,
+        _filtering(payloads.scope, res),
+    )
     if frag and not frag[0].isalnum():
         items.extend(
             flag
@@ -1092,12 +1339,20 @@ def _env_pass(root: str, env: dict[str, Any], stat: Any) -> None:
             raise Handover(f"test-names cache env moved: {path}", stale=True)
 
 
-def _tables(data: dict[str, Any], payload: dict[str, Any], now: float) -> list[Any]:
-    """Every project's table, in the order the payload lists the projects; a cold one hands over."""
+def _tables(
+    data: dict[str, Any], payload: dict[str, Any], now: float, roots: "list[str] | None" = None
+) -> list[Any]:
+    """Every project's table, in the order the payload lists the projects; a cold one hands over.
+
+    With *roots*, only those projects' tables: another project's is never
+    read, so its being cold never hands over.
+    """
     namespace = data.get(TABLES_KEY)
     namespace = namespace if isinstance(namespace, dict) else {}
     tables = []
     for root in payload["tables"]:
+        if roots is not None and root not in roots:
+            continue
         table = namespace.get(root)
         if not isinstance(table, dict) or table.get("schema_version") != TABLE_SCHEMA:
             raise Handover(f"no test-names cache for {root}", stale=True)
@@ -1120,8 +1375,14 @@ def _check_age(marker: str, now: float) -> float | None:
     return age if age >= 0 else None
 
 
-def table_view(cache_path: str, data: dict[str, Any], now: float) -> TestNames:
+def table_view(
+    cache_path: str, data: dict[str, Any], now: float, roots: "list[str] | None" = None
+) -> TestNames:
     """Answer a tests site from the tables, statting nothing they track.
+
+    With *roots* (the projects taking part, :func:`_kept_roots`), only those
+    projects' tables are read; with no table at *roots* the answer is empty
+    and no check is due, since no table could answer.
 
     Mirrors ``collected_tests.completion_view`` for a warm table.
     Every record offers what pytest last recorded in it, so a file edited,
@@ -1134,7 +1395,9 @@ def table_view(cache_path: str, data: dict[str, Any], now: float) -> TestNames:
     nothing.
     """
     payload = data["sections"]["shim"]["payload"]
-    tables = _tables(data, payload, now)
+    tables = _tables(data, payload, now, roots)
+    if roots is not None and not tables:
+        return TestNames([], [], False)
     names: set[str] = set()
     markers: set[str] = set()
     for root, table in tables:
@@ -1268,9 +1531,15 @@ def _answer_items(environ: dict[str, str], now: float) -> tuple[list[str], str |
     site = _site_for(res, frag)
     cache_mtime_ns = os.stat(cache_path).st_mtime_ns  # see validate_keys for the race
     _check_names(payload, os.path.dirname(cache_path), cache_mtime_ns, now)
-    tests = table_view(cache_path, data, now) if site == "tests" else None
+    scope = _offer_scope(names, res, environ)  # once per TAB
+    tests = (
+        table_view(cache_path, data, now, _kept_roots(names, scope, res))
+        if site == "tests"
+        else None
+    )
     observed = data.get(DOCKER_OBSERVED_KEY)
-    items = complete(payload["tree"], res, frag, environ, Payloads(names, tests, observed), now=now)
+    payloads = Payloads(names, tests, observed, scope)
+    items = complete(payload["tree"], res, frag, environ, payloads, now=now)
     refresh = os.path.dirname(cache_path) if tests is not None and tests.check_due else None
     return items, refresh
 

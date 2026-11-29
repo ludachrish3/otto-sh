@@ -452,18 +452,24 @@ The root group resolves commands in two tiers:
 
 - **Enumeration** (`otto --help`, completion listings) uses lightweight stubs
   built from each spec's stored help line. No subcommand module is imported —
-  `otto --help` imports *zero* subcommand modules.
+  `otto --help` imports *zero* subcommand modules. The listing offers only
+  what the run's projects contribute ({ref}`project-scope-help`):
+  `list_commands` keeps a name when `otto.cli.invoke.offered_names` admits
+  its owner, which `otto.cli.invoke.entry_admission` reads from the cached
+  row's stub or the registry. `otto run`'s group filters the same way.
 - **Dispatch** resolves the real command — importing the loader's module,
   flattening single-command Typer apps, and wrapping leaf callbacks with the
   invoke preamble — only for the one token actually being executed or
-  completed.
+  completed. `get_command` is never filtered, so a name the listing hides
+  still resolves, and dispatch decides whether it runs.
 
 ### The completion fast path
 
 Shell completion must be low-latency and must never traceback into the shell.
 Completion and the root help screen are answered from the completion cache,
 so on a hit no user code runs and a cached third-party command still appears
-in listings although its registration never ran; what the cache holds, when
+in listings although its registration never ran (its row records its owner,
+so the listing filters it as it would the live command); what the cache holds, when
 it is trusted and who rebuilds it is on {doc}`completion-cache`.
 
 Completion must never print a warning either: text written into a completing

@@ -97,7 +97,7 @@ from .project import pytest_config_paths, selectable_names
 from .scope import TOML_SETTINGS_PATH
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Sequence
 
     from .project import Project
 
@@ -247,7 +247,10 @@ def _is_stat(value: object) -> bool:
 
 
 def _is_str_list(value: object) -> TypeGuard[list[str]]:
-    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+    """Report whether *value* is a list of str: :func:`~otto.pre_lab_scope.valid_str_list`."""
+    from ..pre_lab_scope import valid_str_list
+
+    return valid_str_list(value)
 
 
 def _record_from_json(raw: object) -> FileRecord | None:
@@ -959,7 +962,24 @@ class CompletionView:
     """Every marker name, sorted, each once."""
 
 
-def completion_view(projects: "list[Project]") -> CompletionView:
+def projects_at_roots(
+    projects: "Sequence[Project]", roots: "Iterable[str] | None"
+) -> "list[Project]":
+    """Return the *projects* whose root is one of *roots*, in order; every one when ``None``.
+
+    THE choice of the projects a test-name TAB collects or reads tables of:
+    :func:`completion_view` and the live collect child (:func:`live_collect_main`)
+    both make it, by the ``str`` root a project's table is keyed by.
+    """
+    if roots is None:
+        return list(projects)
+    wanted = set(roots)
+    return [project for project in projects if str(project.root) in wanted]
+
+
+def completion_view(
+    projects: "list[Project]", *, roots: "Sequence[str] | None" = None
+) -> CompletionView:
     """Test names and markers for a TAB, answered as the console-script shim answers one.
 
     Each project's table is read and its ``env`` compared (:func:`current_env`:
@@ -979,12 +999,22 @@ def completion_view(projects: "list[Project]") -> CompletionView:
     names and markers come from a live collection instead
     (:func:`otto.config.completion_cache.run_live_collect_child`), and a
     collection that fails offers nothing.
+
+    With *roots* (the roots of the projects taking part), only those
+    projects (:func:`projects_at_roots`) are read, waited for or collected
+    live: another project's table is never checked, its being cold never
+    waits. With no project at all at *roots* no table could answer, so the
+    view is empty and nothing is read, collected or asked for, a due check
+    included.
     """
     from .completion_cache import request_collect_refresh, run_collect_child, run_live_collect_child
 
+    projects = projects_at_roots(projects, roots)
+    if roots is not None and not projects:
+        return CompletionView(names=[], markers=[])
     cache_path = _cache_path()
     if cache_path is None:
-        live = run_live_collect_child()
+        live = run_live_collect_child(roots)
         return CompletionView(names=[], markers=[]) if live is None else CompletionView(**live)
 
     def warm() -> list[ProjectTable | None]:
@@ -1098,8 +1128,13 @@ def _collect_within_cap(
 def live_collect_main(
     load_projects: "Callable[[], list[Project]]",
     refresh: "Callable[[list[Project]], list[ProjectTable | None]]",
+    *,
+    roots: "Sequence[str] | None" = None,
 ) -> int:
     """Collect every project and print its names and markers as one JSON object; the exit code.
+
+    With *roots*, only the projects at those roots (:func:`projects_at_roots`)
+    are collected: the parent asked for the projects taking part.
 
     The collect child's live mode, for a completer with the cache off
     (:func:`otto.config.completion_cache.run_live_collect_child`). *refresh*
@@ -1119,7 +1154,9 @@ def live_collect_main(
     from ..utils import answer_channel
 
     with answer_channel() as channel:
-        collected = _collect_within_cap(load_projects, refresh, lambda: os._exit(1))
+        collected = _collect_within_cap(
+            lambda: projects_at_roots(load_projects(), roots), refresh, lambda: os._exit(1)
+        )
         view = _view_of(collected.tables)
         json.dump({"names": view.names, "markers": view.markers}, channel)
     return 0

@@ -2,6 +2,10 @@
 
 import pytest
 
+from tests._fixtures.scope_worlds import (  # noqa: F401 — fixtures, for the scope-record tests
+    recording_repository,
+    scope_world,
+)
 from tests._fixtures.user_settings import set_cache_enabled
 
 

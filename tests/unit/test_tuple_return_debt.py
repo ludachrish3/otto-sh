@@ -50,6 +50,9 @@ PERMANENT: dict[tuple[str, str], str] = {
         "event_restore_params",
     ): "sqlite DB-API parameter row — the driver's contract",
     ("suite/plugin.py", "pytest_report_teststatus"): "pytest dictates this hook's return shape",
+    ("cli/invoke.py", "resolve_command"): (
+        "click's `Group.resolve_command` dictates the return shape"
+    ),
 }
 
 DEBT: dict[tuple[str, str], str] = {

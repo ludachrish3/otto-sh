@@ -4,7 +4,8 @@ Fragments sharing a name, in one project or across several, are one use-case
 (spec §3.1). The staging keys a project owns, the use-case grouping the
 resolver selects from, the completion names, the services completion keys
 and the default use-case all read the declared names; each is driven here
-through :func:`otto.config.scope.declared_use_case_names` and must reach it.
+through :func:`otto.config.scope.declared_use_cases_by_owner` (whose keys
+:func:`~otto.config.scope.declared_use_case_names` is) and must reach it.
 """
 
 import pytest
@@ -12,8 +13,13 @@ import pytest
 from otto.cli import docker as docker_cli
 from otto.config import completion_cache, scope
 from otto.config.project import Project
-from otto.config.scope import DockerSettings, DockerUseCase, declared_use_case_names
-from otto.docker import compose, resolve
+from otto.config.scope import (
+    DockerSettings,
+    DockerUseCase,
+    declared_use_case_names,
+    declared_use_cases_by_owner,
+)
+from otto.docker import resolve
 from otto.docker.compose import project_staging_keys, use_case_project
 from tests._fixtures.fake_project import fake_project
 
@@ -38,11 +44,12 @@ def asked(monkeypatch):
     def spy(projects):
         projects = list(projects)
         seen.append(projects)
-        return declared_use_case_names(projects)
+        return declared_use_cases_by_owner(projects)
 
-    # compose and resolve bind the name at import; the others import it from scope at call time.
-    for module in (scope, compose, resolve):
-        monkeypatch.setattr(module, "declared_use_case_names", spy, raising=False)
+    # Every reader reaches it through scope's own global: declared_use_case_names
+    # (which compose and resolve bind at import) calls it there, and the
+    # completion collectors import it from scope at call time.
+    monkeypatch.setattr(scope, "declared_use_cases_by_owner", spy)
     return seen
 
 

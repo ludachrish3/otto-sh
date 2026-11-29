@@ -236,3 +236,143 @@ def make_shim_project(root: Path) -> Path:
     )
     write_lab_json(project / "lab" / "lab.json", HOSTS, links=LINKS)
     return project
+
+
+SCOPED_PROJECTS = {"a": "alpha.*", "b": "beta.*", "lib": "gamma.*"}
+"""The scoped workspace's projects and the one ``lab_patterns`` entry each declares."""
+
+SCOPED_HOSTS = [
+    {"ip": "10.1.0.1", "element": "alpha-dut", "labs": ["alpha1"], "creds": CREDS},
+    {"ip": "10.1.0.2", "element": "beta-dut", "labs": ["beta1"], "creds": CREDS},
+    {"ip": "10.1.0.3", "element": "gamma-dut", "labs": ["gamma1"], "creds": CREDS},
+    {"ip": "10.1.0.4", "element": "delta-dut", "labs": ["delta1"], "creds": CREDS},
+]
+"""One host per lab. ``delta1`` is a lab no project's patterns admit, so ``-l`` never offers it."""
+
+_SCOPED_SETTINGS = """\
+libs = ["pylib"]
+init = ["{name}_init"]
+{lab_sources}{project}{requires}
+[[docker.images]]
+name = "{name}-img"
+dockerfile = "docker/Dockerfile"
+context = "docker"
+
+[[docker.composes]]
+name = "{name}-core"
+path = "docker/compose.yml"
+services = ["{name}-api", "web"]
+
+[[docker.use_cases]]
+name = "{name}-stack"
+composes = ["{name}-core"]
+"""
+
+_SCOPED_INIT = '''
+"""{name}'s entries: a project-only instruction, a standalone instruction and a root verb."""
+
+from typing import Annotated
+
+import typer
+
+import otto
+from otto.cli.docker import _use_case_completer
+from otto.instructions import instruction
+from otto.project import ProjectActions, register_project_actions
+
+
+class {title}Actions(ProjectActions):
+    @instruction(require_dependencies=False)
+    async def {name}_flash(self) -> None:
+        """{name}'s project instruction."""
+
+
+register_project_actions({title}Actions)
+
+
+@instruction("{name}-tool")
+async def {name}_tool() -> None:
+    """{name}'s standalone instruction."""
+
+
+def {name}_verb() -> None:
+    """{name}'s root verb."""
+
+
+otto.register_cli_command("{name}-verb", {name}_verb, lab_free=True, help="{name}'s verb.")
+
+UseCase = Annotated[str, typer.Option("--use-case", autocompletion=_use_case_completer)]
+'''
+
+_B_OPT_OUTS = '''
+
+def b_wide(use_case: UseCase = "") -> None:
+    """b's verb registered scoped=False: it sees every project's use-cases."""
+
+
+otto.register_cli_command("b-wide", b_wide, lab_free=True, scoped=False)
+
+grp = typer.Typer(help="b's scoped group.")
+
+
+@grp.command("open")
+def b_open(use_case: UseCase = "") -> None:
+    """A leaf opted out of the scope."""
+
+
+b_open.__cli_scoped__ = False
+
+
+@grp.command("closed")
+def b_closed(use_case: UseCase = "") -> None:
+    """A scoped leaf beside it."""
+
+
+otto.register_cli_command("b-grp", grp, lab_free=True)
+'''
+
+
+_SCOPED_PROJECT_TABLE = '\n[project]\nlab_patterns = ["{pattern}"]\nhost_patterns = [".*"]\n'
+
+
+def make_scoped_shim_workspace(root: Path, *, undeclared: "tuple[str, ...]" = ()) -> "list[Path]":
+    """Create the scoped workspace's three projects under *root*; return their roots.
+
+    A project named in *undeclared* has no ``[project]`` table: it takes part
+    under every lab.
+
+    ``a`` (``alpha.*``) requires ``lib`` (``gamma.*``); ``b`` (``beta.*``) also
+    registers ``b-wide`` (``scoped=False``) and ``b-grp``, whose ``open`` leaf
+    is ``__cli_scoped__ = False``. Each project declares an image, a compose
+    (whose ``web`` service every project shares) and a use-case, and one test
+    file, ``tests/test_<name>.py``, marked ``<name>mark``. ``a`` holds the labs.
+    """
+    roots = []
+    for name, pattern in SCOPED_PROJECTS.items():
+        settings = _SCOPED_SETTINGS.format(
+            name=name,
+            lab_sources='\n[[lab.sources]]\nbackend = "json"\npaths = ["lab"]\n'
+            if name == "a"
+            else "",
+            project="" if name in undeclared else _SCOPED_PROJECT_TABLE.format(pattern=pattern),
+            requires='\n[dependencies]\nrequired = ["lib"]\n' if name == "a" else "",
+        )
+        init = _SCOPED_INIT.format(name=name, title=name.capitalize())
+        project = make_project(
+            root / name,
+            name=name,
+            version="1.0.0",
+            tests=["tests"],
+            extra=settings,
+            files={
+                f"pylib/{name}_init/__init__.py": init + (_B_OPT_OUTS if name == "b" else ""),
+                f"tests/test_{name}.py": (
+                    f"import pytest\n\n\n@pytest.mark.{name}mark\ndef test_in_{name}():\n    pass\n"
+                ),
+                "docker/Dockerfile": "FROM scratch\n",
+                "docker/compose.yml": "services: {}\n",
+            },
+        )
+        roots.append(project)
+    write_lab_json(roots[0] / "lab" / "lab.json", SCOPED_HOSTS)
+    return roots

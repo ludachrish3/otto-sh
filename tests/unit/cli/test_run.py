@@ -631,12 +631,14 @@ class TestInstructionSeamGuard:
     def _lane() -> "typer.Typer":
         """A stand-in for `run_app`: same group class, same async-leaf lane."""
         from otto.cli.invoke import make_registry_group
-        from otto.cli.run import build_instruction_app
+        from otto.cli.run import build_instruction_app, instruction_entry_admission
         from otto.instruction_catalog import INSTRUCTIONS as REGISTRY
 
         app = typer.Typer(
             name="run",
-            cls=make_registry_group(REGISTRY, app_of=build_instruction_app),
+            cls=make_registry_group(
+                REGISTRY, app_of=build_instruction_app, admission_of=instruction_entry_admission
+            ),
         )
 
         @app.callback()

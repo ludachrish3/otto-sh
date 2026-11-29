@@ -626,3 +626,115 @@ class TestPreambleWiring:
         spec = CommandSpec(name="run", loader=None, lab_free=True)
         invoke.command_preamble(_PreambleCtx("flash-b", spec))  # ty: ignore[invalid-argument-type]
         assert capsys.readouterr().out == ""
+
+
+# ── A project instruction no participating project contributes ─────────────────
+#
+# A project instruction has no single owner, so the preamble's owner gate never
+# judges it; the walk does. When otto has no body for the name, the walk visits
+# no project and a contributor is among the projects the walk's own verdict
+# dropped, the shared preparation refuses with that contributor's reason -- the
+# CLI and ``otto.instructions.run_instruction`` alike. The world is
+# ``tests/_fixtures/scope_worlds.py``'s; every body below runs for real and
+# records itself, so "refused" means no body ran and "ran" means the walk's body.
+
+
+def _contribute(ran: "list[tuple[str, str]]") -> None:
+    """Register ``a``, ``b``, ``lib`` and ``ghost``'s actions; each body appends to *ran*.
+
+    ``a`` contributes ``a-flash`` and ``ab-flash``; ``b`` contributes ``ab-flash``;
+    ``lib`` (which ``a`` requires) contributes ``lib-flash``; ``ghost`` is no
+    project the world discovers, and contributes ``ghost-flash``. The three
+    instructions walked under ``-l alpha1`` require no dependency, so the walk
+    skips ``lib`` with its warning rather than refusing ``a`` for it.
+    """
+    from otto.instructions import instruction
+    from otto.project import ProjectActions, register_project_actions
+
+    class _Recorder(ProjectActions):
+        def _record(self, name: str) -> None:
+            ran.append((self.project.name, name))
+
+    class AActions(_Recorder):
+        @instruction()
+        async def a_flash(self) -> None:
+            self._record("a-flash")
+
+        @instruction(require_dependencies=False)
+        async def ab_flash(self) -> None:
+            self._record("ab-flash")
+
+    class BActions(_Recorder):
+        @instruction(require_dependencies=False)
+        async def ab_flash(self) -> None:
+            self._record("ab-flash")
+
+    class LibActions(_Recorder):
+        @instruction(require_dependencies=False)
+        async def lib_flash(self) -> None:
+            self._record("lib-flash")
+
+    class GhostActions(_Recorder):
+        @instruction(require_dependencies=False)
+        async def ghost_flash(self) -> None:  # pragma: no cover — no walk visits ghost
+            self._record("ghost-flash")
+
+    for project, cls in (
+        ("a", AActions),
+        ("b", BActions),
+        ("lib", LibActions),
+        ("ghost", GhostActions),
+    ):
+        with registering_project(project):
+            register_project_actions(cls)
+
+
+@pytest.fixture
+def ran(scope_world) -> "list[tuple[str, str]]":
+    """The world's contributions registered; every body call, ``(project, name)``."""
+    calls: "list[tuple[str, str]]" = []
+    _contribute(calls)
+    return calls
+
+
+class TestNoParticipatingContributor:
+    """``otto run <name>`` refuses a project instruction only a dropped project contributes."""
+
+    def test_no_participating_contributor_refuses_on_the_cli(self, ran, otto_cli) -> None:
+        run = otto_cli(["-l", "beta1", "run", "a-flash"])
+        assert run.code == 1, run
+        assert "'a-flash' belongs to project 'a'" in run.text, run.text
+        assert "-I a" in run.text, run.text
+        assert "Traceback" not in run.text, run.text
+        assert ran == []
+
+    def test_dry_run_refuses_alike(self, ran, otto_cli) -> None:
+        run = otto_cli(["-n", "-l", "beta1", "run", "a-flash"])
+        assert run.code == 1, run
+        assert "'a-flash' belongs to project 'a'" in run.text, run.text
+        assert "-I a" in run.text, run.text
+        assert ran == []
+
+    def test_required_but_dropped_contributor_still_refuses(self, ran, otto_cli) -> None:
+        """``a`` requires ``lib``, so ``lib``'s standalone entries run; the walk skips it."""
+        run = otto_cli(["-l", "alpha1", "run", "lib-flash"])
+        assert run.code == 1, run
+        assert "'lib-flash' belongs to project 'lib'" in run.text, run.text
+        assert "-I lib" in run.text, run.text
+        assert ran == []
+
+    def test_one_participating_contributor_runs_its_body(self, ran, otto_cli) -> None:
+        run = otto_cli(["-l", "alpha1", "run", "ab-flash"])
+        assert run.code == 0, run
+        assert ran == [("a", "ab-flash")]
+        assert run.text.count("project 'b' is not applicable") == 1, run.text
+        assert "skipping it for ab-flash" in run.text, run.text
+
+    def test_no_contributor_in_dropped_keeps_the_skip(self, ran, otto_cli) -> None:
+        """``ghost`` is no discovered project: nothing was dropped that contributes."""
+        run = otto_cli(["-l", "alpha1", "run", "ghost-flash"])
+        assert run.code == 0, run
+        assert "belongs to project" not in run.text, run.text
+        assert "project 'b' is not applicable" in run.text, run.text
+        assert "skipping it for ghost-flash" in run.text, run.text
+        assert ran == []

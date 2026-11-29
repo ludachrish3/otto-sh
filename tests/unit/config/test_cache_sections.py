@@ -10,6 +10,7 @@ keys either: test names live in the per-file test tables, which validate
 themselves.
 """
 
+import inspect
 import json
 
 import pytest
@@ -323,54 +324,61 @@ def test_write_cache_preserves_reserved_namespaces_and_drops_old_entries(project
     assert data["schema"] == cc.SCHEMA_VERSION
 
 
-def test_write_cache_keys_match_the_names_collector(projects):
-    """The test-only keyword writer's key set and the ``names`` collector cannot drift.
+def test_key_table_drives_every_names_site(projects):
+    """``NAMES_KEYS`` is the one list of ``names`` keys; every other site agrees with it.
 
-    ``entry()``'s writer stores the ``names`` collector's payload itself;
-    ``write_cache``, the keyword writer tests use to build a cache, must
-    still write every key that collector does, or a test cache would lack
-    a key a consumer reads.
+    The collector writes exactly its keys, in its order. The keyword writer
+    takes one keyword per key and stores the table's default for one it is
+    not given (a required key it derives is present and valid). The wall
+    serves exactly its keys, an absent optional key as its default and an
+    absent required one as a miss. ``_cached_names_payload``'s two key sets
+    split it with no key in both. Adding a key fails here, by name, until
+    every site has it.
     """
-    from otto.cli.main import _completion_collectors
+    from otto.cli.main import DELEGATED_NAMES_KEYS, RAW_ITERATED_NAMES_KEYS, _completion_collectors
     from otto.config import completion_cache as cc
     from otto.config.cache_sections import section_by_name
 
     _, discovered = projects
+    table = cc.NAMES_KEYS
+    collected = section_by_name("names").collect(discovered, _completion_collectors(discovered))
+    assert list(collected) == list(table)
+
+    writer = inspect.signature(cc.write_cache).parameters
+    assert set(table) <= set(writer)
+    for key, spec in table.items():
+        given = writer[key].default
+        if spec.default is None:
+            assert given is inspect.Parameter.empty or given is None, key
+        else:
+            assert given is None, key
     cc.write_cache(discovered, [], [])
     data = json.loads(cc._cache_path().read_text())
-    stored_keys = set(data["sections"]["names"]["payload"])
-    assert "option_candidates" in stored_keys
-    assert stored_keys == set(
-        section_by_name("names").collect(discovered, _completion_collectors())
-    )
-    assert set(cc.read_cache(discovered) or {}) == stored_keys
+    stored = data["sections"]["names"]["payload"]
+    assert list(stored) == list(table)
+    for key, spec in table.items():
+        assert spec.valid(stored[key]), key
+        if spec.default is not None:
+            assert stored[key] == spec.default(), key
 
+    served = cc.read_cache(discovered)
+    assert served is not None
+    assert list(served) == list(table)
+    cache = cc._cache_path()
+    for key, spec in table.items():
+        trimmed = json.loads(json.dumps(data))
+        del trimmed["sections"]["names"]["payload"][key]
+        cache.write_text(json.dumps(trimmed))
+        view = cc.read_cache(discovered)
+        if spec.default is None:
+            assert view is None, key
+        else:
+            assert view is not None, key
+            assert view[key] == spec.default(), key
 
-def test_names_payload_keys_are_all_checked_or_delegated(projects):
-    """Every key the names collector emits must be classified: checked or delegated.
-
-    ``_cached_names_payload`` shape-checks ``RAW_ITERATED_NAMES_KEYS`` because
-    they reach a raw iterator deep in click's help/completion pipeline, and
-    DELEGATES every other key to a completer that does its own isinstance
-    check with a live fallback. The day a new key
-    lands in the names collector, this test fails until its author decides
-    which bucket it belongs in — checked or delegated — rather than the
-    contract staying prose nobody re-reads.
-    """
-    from otto.cli.main import (
-        DELEGATED_NAMES_KEYS,
-        RAW_ITERATED_NAMES_KEYS,
-        _completion_collectors,
-    )
-    from otto.config.cache_sections import section_by_name
-
-    _, discovered = projects
-    assert (
-        set(section_by_name("names").collect(discovered, _completion_collectors()))
-        == set(RAW_ITERATED_NAMES_KEYS) | DELEGATED_NAMES_KEYS
-    )
-    # Union alone lets a key sit in BOTH buckets and still satisfy the equality.
-    assert not set(RAW_ITERATED_NAMES_KEYS) & DELEGATED_NAMES_KEYS
+    raw, delegated = set(RAW_ITERATED_NAMES_KEYS), DELEGATED_NAMES_KEYS
+    assert raw | delegated == set(table)
+    assert not raw & delegated
 
 
 def test_a_wholly_tainted_rewrite_of_an_identical_entry_is_skipped(projects):

@@ -1107,29 +1107,23 @@ async def test_bare_status_prints_no_fleet_of_interest_section(monkeypatch, regi
 
 
 def test_first_party_panel_lists_the_seven(registered):
-    from otto.cli.run import first_party_instructions_panel
+    from otto.cli.run import first_party_instructions_panel, listed_instructions
+    from otto.config.scope import Participation
 
-    text = _render(first_party_instructions_panel())
+    listed = listed_instructions(Participation(kept=[], dropped=[], tier="pre_lab"), [])
+    text = _render(first_party_instructions_panel(listed[None]))
 
+    assert listed[None] == SEVEN
     assert "otto defaults" in text
     for name in SEVEN:
         assert name in text, name
 
 
-class _NoInstructions:
-    """A stand-in for a table with nothing in it (otto's seven always derive)."""
-
-    def items(self) -> list:
-        return []
-
-
-def test_no_panel_when_otto_registered_nothing(monkeypatch):
+def test_no_panel_when_otto_registered_nothing():
     """An empty panel is worse than none: it advertises a section with no content."""
     from otto.cli.run import first_party_instructions_panel
 
-    monkeypatch.setattr("otto.cli.run.INSTRUCTIONS", _NoInstructions())
-
-    assert first_party_instructions_panel() is None
+    assert first_party_instructions_panel([]) is None
 
 
 def _all_participate(ctx, projects):
@@ -1153,17 +1147,15 @@ def test_list_instructions_shows_the_defaults_with_no_projects_configured(regist
     assert "install-tools" in result.output
 
 
-class _PanelProject:
+def _panel_project(title: str):
     """Project double for the listing: contributes one panel with a known title."""
+    from rich.panel import Panel
+    from rich.text import Text
 
-    def __init__(self, title: str) -> None:
-        self.title = title
+    def panel(names):
+        return Panel(Text("• deploy"), title=Text(title), expand=True)
 
-    def get_instructions_panel(self):
-        from rich.panel import Panel
-        from rich.text import Text
-
-        return Panel(Text("• deploy"), title=Text(self.title), expand=True)
+    return fake_project(title.split(maxsplit=1)[0], get_instructions_panel=panel)
 
 
 def test_list_instructions_puts_the_defaults_ahead_of_the_project_panels(registered):
@@ -1181,7 +1173,7 @@ def test_list_instructions_puts_the_defaults_ahead_of_the_project_panels(registe
     """
     from unittest.mock import patch
 
-    projects = [_PanelProject("first-project 1.0"), _PanelProject("second-project 1.0")]
+    projects = [_panel_project("first-project 1.0"), _panel_project("second-project 1.0")]
     with (
         patch("otto.declared.get_projects", return_value=projects),
         patch("otto.cli.invoke.listing_participation", _all_participate),
@@ -1302,6 +1294,156 @@ def test_list_instructions_no_lab_cue(registered, two_projects, monkeypatch, lab
 
     assert result.exit_code == 0, result.output
     assert (cue in " ".join(result.output.split())) is (labs is None)
+
+
+# ── --list-instructions: each panel lists what its project contributes ───────
+
+
+@options
+class _AlphaInstall(InstallOptions):
+    """``alpha``'s ``install`` options: it overrides one of otto's seven."""
+
+
+class _AlphaActions(ProjectActions):
+    @instruction()
+    async def deploy(self) -> None: ...
+
+    @instruction(options=_AlphaInstall)
+    async def install(self, opts: _AlphaInstall) -> None: ...
+
+
+class _BetaActions(_AlphaActions):
+    """Inherits ``alpha``'s ``deploy`` without redeclaring it, so ``beta`` contributes it too."""
+
+
+class _FwActions(ProjectActions):
+    @instruction()
+    async def burn_fw(self) -> None: ...
+
+
+def _panels(output: str) -> "dict[str, list[str]]":
+    """Map each panel's first title word to the bullet names in its column.
+
+    The panels are the columns of one table row, so each starts at a ``╭`` on
+    the top border line and runs to the next one.
+    """
+    lines = output.splitlines()
+    top = next(i for i, line in enumerate(lines) if "╭" in line)
+    starts = [i for i, ch in enumerate(lines[top]) if ch == "╭"]
+    panels: "dict[str, list[str]]" = {}
+    for start, end in zip(starts, [*starts[1:], None], strict=True):
+        title = lines[top][start:end].strip("╭╮─ ").split()[0]
+        names: "list[str]" = []
+        for line in lines[top + 1 :]:
+            cell = line[start:end]
+            if "╰" in cell:
+                break
+            found = re.search(r"• (\S+)", cell)
+            if found:
+                names.append(found.group(1))
+        panels[title] = names
+    return panels
+
+
+def test_list_instructions_panels_follow_admission(registered, monkeypatch, tmp_path):
+    """A panel lists the entries its project owns or contributes that are admitted.
+
+    Under ``-l alpha`` (the lab tier): ``alpha`` and ``beta`` take part, and
+    ``fw`` (gamma only) does not, but ``alpha`` requires it.
+
+    - ``deploy`` is in ``beta``'s panel too: ``beta``'s class resolves
+      ``alpha``'s body, so the walk runs it for ``beta``;
+    - otto's seven are only in otto's panel, though ``alpha`` overrides ``install``;
+    - ``fw``'s standalone ``flash-fw`` is listed, because a project taking part
+      requires ``fw`` and so it runs; its project instruction ``burn-fw`` is not,
+      because the walk visits no project that does not take part;
+    - once ``alpha`` is host-starved, the lab tier drops it: its panel goes, and
+      what it requires no longer counts, so ``flash-fw`` goes too.
+    """
+    from otto.cli.main import app as root_app
+    from otto.config.dependencies import ResolvedDependency
+    from otto.session.lab import BuiltLab
+    from tests._fixtures.bootstrap_seam import install_composed
+    from tests._fixtures.fleet import _lab, _project, add_builtin_local
+
+    monkeypatch.setenv("COLUMNS", "300")
+    alpha = _project(tmp_path, "alpha", labs=["alpha"], hosts=["a-dut.*"])
+    beta = _project(tmp_path, "beta", labs=["alpha"], hosts=["a-dut.*"])
+    fw = _project(tmp_path, "fw", labs=["gamma"], hosts=[".*"])
+    alpha.dependencies = [
+        ResolvedDependency(
+            name="fw",
+            normalized="fw",
+            constraint="",
+            required=True,
+            status="satisfied",
+            provider_version=None,
+        )
+    ]
+    for name, cls in (("alpha", _AlphaActions), ("beta", _BetaActions), ("fw", _FwActions)):
+        with registering_project(name):
+            register_project_actions(cls)
+    with registering_project("fw"):
+
+        @instruction()
+        async def flash_fw() -> None: ...
+
+    lab = add_builtin_local(_lab(("a-dut", "alpha"), component_names=["alpha"]))
+    install_composed(monkeypatch, patch_bootstrap(monkeypatch, [alpha, beta, fw]))
+    monkeypatch.setattr(
+        "otto.session.lab.build_lab_and_view",
+        lambda _projects, **_kw: BuiltLab(lab=lab, view=None),  # ty: ignore[invalid-argument-type]
+    )
+
+    listed = runner.invoke(root_app, ["--lab", "alpha", "run", "--list-instructions"])
+
+    assert listed.exit_code == 0, listed.output
+    assert _panels(listed.output) == {
+        "otto": SEVEN,
+        "alpha": ["deploy"],
+        "beta": ["deploy"],
+        "fw": ["flash-fw"],
+    }
+
+    alpha.project_scope = _project(
+        tmp_path / "starved", "alpha", labs=["alpha"], hosts=["nothing-matches"]
+    ).project_scope
+    starved = runner.invoke(root_app, ["--lab", "alpha", "run", "--list-instructions"])
+
+    assert starved.exit_code == 0, starved.output
+    assert _panels(starved.output) == {"otto": SEVEN, "beta": ["deploy"]}
+
+
+def test_a_panel_asked_for_no_names_lists_what_its_project_owns_or_contributes(
+    registered, tmp_path
+):
+    """``project.get_instructions_panel()``, the call 0.20.0 took: whatever the run selects.
+
+    ``beta`` contributes ``alpha``'s inherited ``deploy``; ``fw`` owns its
+    standalone ``flash-fw`` and contributes ``burn-fw``; otto's seven are in no
+    project's panel, though ``alpha`` overrides ``install``.
+    """
+    import re
+
+    from tests._fixtures.fleet import _project
+
+    alpha = _project(tmp_path, "alpha", labs=["alpha"], hosts=[".*"])
+    beta = _project(tmp_path, "beta", labs=["alpha"], hosts=[".*"])
+    fw = _project(tmp_path, "fw", labs=["gamma"], hosts=[".*"])
+    for name, cls in (("alpha", _AlphaActions), ("beta", _BetaActions), ("fw", _FwActions)):
+        with registering_project(name):
+            register_project_actions(cls)
+    with registering_project("fw"):
+
+        @instruction()
+        async def flash_fw() -> None: ...
+
+    def names(project) -> "list[str]":
+        return re.findall(r"• (\S+)", _render(project.get_instructions_panel()))
+
+    assert names(alpha) == ["deploy"]
+    assert names(beta) == ["deploy"]
+    assert names(fw) == ["burn-fw", "flash-fw"]
 
 
 # ── The merge: one command, every body's flags ───────────────────────────────

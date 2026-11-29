@@ -1,8 +1,10 @@
 """The root's selection parameters are read in one place in the command-line layer.
 
 ``-l``, ``-I`` and ``-E`` reach a command as the root command's parsed
-parameters ``labs``, ``include_projects`` and ``exclude_projects``.
-:func:`otto.cli.invoke.selection_from_params` is their one reader, and
+parameters ``labs``, ``include_projects`` and ``exclude_projects``, spelled once,
+in :data:`otto.cli.invoke.SELECTION_PARAMS`.
+:func:`otto.cli.invoke.selection_from_params`, the one function that reads that
+constant (others may name it only as :data:`CONSTANT_USES` allows), is their one reader, and
 :func:`otto.cli.invoke.scope_selection` the seam called by every site that
 reads a context's parameters for the selection. A second site that reads them
 from a context's parameters (a walk with a tuple of keys, a
@@ -24,8 +26,22 @@ from tests._fixtures.paths import CHECKOUT_ROOT
 
 NAMES = frozenset({"labs", "include_projects", "exclude_projects"})
 
+SPELLING = ("otto.cli.invoke", "SELECTION_PARAMS")
+"""The one spelling of the three names: the constant the reader reads."""
+
+READER = ("otto.cli.invoke", "selection_from_params")
+"""The one reader: the function that turns the root's parsed parameters into the selection."""
+
+CONSTANT_USES: "dict[tuple[str, str], str]" = {
+    ("otto.cli.main", "_help_selection"): (
+        "picks the root's three Option objects for root help to process, by name; the "
+        "parameters it builds go to the reader, through stash_help_selection"
+    ),
+}
+"""``(module, scope)`` → why a site other than :data:`READER` may name :data:`SPELLING`."""
+
 ALLOWED: "dict[tuple[str, str], str]" = {
-    ("otto.cli.invoke", "selection_from_params"): "the reader",
+    SPELLING: "the one spelling, which the reader reads",
     ("otto.cli.main", "_lab_completer"): (
         "the completion cache's ``labs`` payload key (its ``completion_source`` and its "
         "``cached['labs']`` read), the lab names a source declares, not a context's parameters"
@@ -69,6 +85,31 @@ def selection_literals(source: str, module: str) -> "list[tuple[str, str, int]]"
     return found
 
 
+def constant_uses(source: str, module: str) -> "list[tuple[str, str, int]]":
+    """Return ``(module, scope, line)`` for each read of the :data:`SPELLING` constant in *source*.
+
+    A bare name or an attribute (``invoke.SELECTION_PARAMS``), read, not assigned.
+    """
+    tree = ast.parse(source)
+    name = SPELLING[1]
+    found: "list[tuple[str, str, int]]" = []
+
+    def visit(node: ast.AST, scope: str) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            scope = node.name
+        read = (isinstance(node, ast.Name) and node.id == name) or (
+            isinstance(node, ast.Attribute) and node.attr == name
+        )
+        if read and isinstance(getattr(node, "ctx", None), ast.Load):
+            found.append((module, scope, node.lineno))
+        for child in ast.iter_child_nodes(node):
+            visit(child, scope)
+
+    for stmt in tree.body:
+        visit(stmt, _scope_name(stmt))
+    return found
+
+
 def _cli_modules() -> "list[tuple[str, Path]]":
     src = CHECKOUT_ROOT / "src"
     return [
@@ -83,8 +124,8 @@ def test_the_three_root_parameter_names_appear_as_literals_only_where_allowed():
         for module, path in _cli_modules()
         for hit in selection_literals(path.read_text(encoding="utf-8"), module)
     ]
-    assert any(scope == "selection_from_params" for _, scope, _ in found), (
-        "the scan found no reader: it no longer sees what it guards"
+    assert any((m, scope) == SPELLING for m, scope, _ in found), (
+        "the scan found no spelling of the names: it no longer sees what it guards"
     )
     stray = sorted(
         f"{m}:{line} in {scope}" for m, scope, line in found if (m, scope) not in ALLOWED
@@ -96,6 +137,37 @@ def test_the_three_root_parameter_names_appear_as_literals_only_where_allowed():
     )
     stale = sorted(f"{m}.{scope}" for m, scope in ALLOWED.keys() - {(m, s) for m, s, _ in found})
     assert not stale, f"ALLOWED names sites that no longer spell the names: {stale}"
+
+
+def test_exactly_one_function_reads_the_spelling():
+    uses = [
+        hit
+        for module, path in _cli_modules()
+        for hit in constant_uses(path.read_text(encoding="utf-8"), module)
+    ]
+    sites = {(m, scope) for m, scope, _ in uses}
+    readers = sites - CONSTANT_USES.keys()
+    assert readers == {READER}, (
+        f"{SPELLING[1]} is read by {sorted(readers)}; its one reader is {READER}. A site "
+        "that names it for something else goes in CONSTANT_USES with its reason"
+    )
+    stale = sorted(f"{m}.{scope}" for m, scope in CONSTANT_USES.keys() - sites)
+    assert not stale, f"CONSTANT_USES names sites that no longer read it: {stale}"
+
+
+def test_the_guard_finds_each_read_of_the_spelling():
+    planted = (
+        "SELECTION_PARAMS = ('labs', 'include_projects', 'exclude_projects')\n"
+        "def reader(params):\n"
+        "    return [params.get(k) for k in SELECTION_PARAMS]\n"
+        "def second(ctx):\n"
+        "    from . import invoke\n"
+        "    return [ctx.params[k] for k in invoke.SELECTION_PARAMS]\n"
+    )
+    assert constant_uses(planted, "otto.cli.planted") == [
+        ("otto.cli.planted", "reader", 3),
+        ("otto.cli.planted", "second", 6),
+    ]
 
 
 def test_the_guard_catches_a_tuple_of_keys():

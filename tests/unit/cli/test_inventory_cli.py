@@ -23,6 +23,7 @@ from typer.testing import CliRunner
 
 from otto import bootstrap
 from otto.cli.inventory import inventory_app
+from tests._fixtures.clickctx import chain
 from tests._fixtures.env_guard import preserved_timezone, set_timezone
 from tests._fixtures.project_scaffold import make_project
 from tests.unit.inventory.netbox_stub import TOKEN, NetBoxStub, device, virtual_machine
@@ -1009,8 +1010,9 @@ def test_the_inventory_option_completes_declared_names(project_with_named, monke
     for builder in ("construct_inventory", "build_binding_from_declarations"):
         monkeypatch.setattr(config, builder, _never)
     complete = inventory._inventory_name_completer
-    assert complete(None, "") == ["default", "physical", "spare", "virtual"]
-    assert complete(None, "p") == ["physical"]
+    ctx = chain("otto", "inventory", root_params={})
+    assert complete(ctx, "") == ["default", "physical", "spare", "virtual"]
+    assert complete(ctx, "p") == ["physical"]
     assert project_with_named.queries == []  # NetBox was never asked
 
 
