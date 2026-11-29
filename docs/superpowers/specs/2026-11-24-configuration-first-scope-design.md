@@ -189,6 +189,10 @@ ids only.
   a participating project does. Hosts stay per-lab buckets (R5). `-l` offers the
   labs some project's patterns match (undeclared projects contribute all their
   labs). No new file operations; the filtering is linear in the cached payload.
+
+  **Amended 2026-11-29:** `-l` offers every lab while any project is
+  undeclared, and once `-I` names a project: either takes part under any lab,
+  so completion never hides a lab the line accepts.
 - **Measured, not assumed.** Every warm TAB surface already has a file-op
   ceiling per minor (PR #1301, #1257; surface table in
   `docs/architecture/subsystems/completion.md`). "No new file operations" is
