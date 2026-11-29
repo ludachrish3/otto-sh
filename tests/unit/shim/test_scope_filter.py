@@ -6,8 +6,10 @@ the walk records, and ``OTTO_LAB``, decide the offer (``sc._offer_scope``, the
 leaf's ``offer_scope`` over the cached ``project_scopes``). Menus drop the
 entries the offer does not admit by their node's ``admission``/``owners``;
 owned payloads drop the values no kept project owns; a ``"scoped": false``
-command's subtree is filtered by neither. The real-workspace agreement with
-cold Typer is ``test_differential.py``'s scoped world.
+command's subtree is filtered by neither. A command's registered flags are
+those of the uses no project or a kept one owns, on the walk and in the
+answer, ``"scoped": false`` or not. The real-workspace agreement with cold
+Typer is ``test_differential.py``'s scoped world.
 """
 
 import copy
@@ -57,7 +59,7 @@ def _tree() -> "dict[str, Any]":
     run = _group(
         "run",
         {
-            "install": _leaf("install"),
+            "install": _leaf("install", candidates=[0, 1, 2, 3]),
             "a-flash": _leaf("a-flash", [_param(["--level"], "level")], **_walk("a")),
             "b-flash": _leaf("b-flash", **_walk("b")),
             "lib-flash": _leaf("lib-flash", **_walk("lib")),
@@ -132,7 +134,9 @@ def _tree() -> "dict[str, Any]":
             ),
             "a-verb": _leaf("a-verb", **_owner("a")),
             # b's verb registered scoped=False: hidden while b takes no part, unfiltered inside
-            "wide": _leaf("wide", [_use_case_option()], **_owner("b"), scoped=False),
+            "wide": _leaf(
+                "wide", [_use_case_option()], **_owner("b"), scoped=False, candidates=[0, 1, 2, 3]
+            ),
             # b's scoped group with one `__cli_scoped__ = False` leaf
             "grp": _group(
                 "grp",
@@ -191,6 +195,21 @@ NAMES: "dict[str, Any]" = {
         "hosts": {"c.a": ["a"], "c.b": ["b"]},
     },
 }
+NAMES["option_candidates"] = {
+    "uses": [
+        {"key": "m:A", "project": "a", "entries": ["run", "wide"]},
+        {"key": "m:B", "project": "b", "entries": ["run", "wide"]},
+        {"key": "m:Lib", "project": "lib", "entries": ["run", "wide"]},
+        {"key": "m:Free", "project": None, "entries": ["run", "wide"]},
+    ],
+    "rows": {
+        "m:A": [_param(["--a-level"], "a_level")],
+        "m:B": [_param(["--b-level"], "b_level", takes_value=False)],
+        "m:Lib": [_param(["--lib-level"], "lib_level", takes_value=False)],
+        "m:Free": [_param(["--free"], "free", takes_value=False)],
+    },
+}
+"""Four classes registered for ``run`` and ``wide``: one per project, and one no project owns."""
 TESTS = sc.TestNames(names=["test_a"], markers=["amark"], check_due=False)
 
 
@@ -208,8 +227,9 @@ def _answer(
     tree = tree or _tree()
     names = NAMES if names is None else names
     environ = env or {}
-    res = sc.resolve(tree, args, {})
-    scope = sc._offer_scope(names, res, environ)
+    run_scope = sc._RunScope(names, environ)
+    res = sc.resolve(tree, args, {}, names.get("option_candidates"), run_scope)
+    scope = run_scope.of(res)  # as otto._shim_complete._answer_items asks it
     return sc.complete(tree, res, frag, environ, sc.Payloads(names, tests, scope=scope))
 
 
@@ -326,6 +346,121 @@ def test_markers_keep_the_builtin_markers():
     assert _answer("otto -E a,b,lib test -m ", tests=none_kept) == ["otto_builtin"]
 
 
+# --- the registered flags follow the run's projects ------------------------------
+
+EVERY_FLAG = ["--a-level", "--b-level", "--lib-level", "--free"]
+
+
+@pytest.mark.parametrize(
+    ("selection", "flags"),
+    [
+        ("", EVERY_FLAG),
+        ("-I b ", EVERY_FLAG),  # -I alone drops nothing
+        # a kept; lib, which a requires, is visible but not kept: its flag goes too
+        ("-l alpha1 ", ["--a-level", "--free"]),
+        ("-l alpha1 -I b ", ["--a-level", "--b-level", "--free"]),
+        ("-E b ", ["--a-level", "--lib-level", "--free"]),
+        ("-E a,b,lib ", ["--free"]),
+    ],
+)
+def test_a_commands_flags_are_the_kept_projects_and_the_ownerless(selection, flags):
+    """The same on a scoped leaf and a ``"scoped": false`` one: flags ignore ``scoped``."""
+    assert _answer(f"otto {selection}run install --") == flags
+    assert _answer(f"otto {selection}wide --") == ["--use-case", *flags]
+
+
+def test_include_brings_the_flag_back_on_a_later_tab():
+    assert "--b-level" not in _answer("otto -l alpha1 wide --")
+    assert "--b-level" in _answer("otto -l alpha1 -I b wide --")
+
+
+def test_a_dropped_projects_flag_on_the_line_hands_over_as_an_unknown_option():
+    """The walk reads the kept uses only: Typer refuses the word, so the shim hands over."""
+    assert _answer("otto run install --b-level ") == []  # positive control: b takes part
+    with pytest.raises(sc.Handover) as raised:
+        _answer("otto -E b run install --b-level ")
+    assert raised.value.reason == "unknown option '--b-level'"
+    assert not raised.value.stale
+    # a kept value-taking flag still takes its value on the walk
+    assert _answer("otto -E b run install --a-level 3 --") == ["--lib-level", "--free"]
+
+
+def test_the_walk_and_the_answer_share_one_run_scope(monkeypatch):
+    """The first node that names candidates works the scope out; the answer reuses it."""
+    calls = []
+    real = sc._offer_scope
+
+    def counted(names, res, environ):
+        calls.append(res.node["name"])
+        return real(names, res, environ)
+
+    monkeypatch.setattr(sc, "_offer_scope", counted)
+    tree = _tree()
+    run_scope = sc._RunScope(NAMES, {})
+    args = ["-E", "b", "run", "install", "--a-level", "3", "--free"]
+    res = sc.resolve(tree, args, {}, NAMES["option_candidates"], run_scope)
+    payloads = sc.Payloads(NAMES, TESTS, scope=run_scope.of(res))
+    assert sc.complete(tree, res, "--", {}, payloads) == ["--lib-level"]
+    assert calls == ["install"]
+
+
+def _leaf_loaded_after(words: str) -> bool:
+    """Answer the TAB on *words* over this module's tree and ``NAMES`` in a fresh interpreter;
+    return whether ``otto.pre_lab_scope`` was loaded by then.
+
+    A fresh process, because this one has long imported the leaf.
+    """
+    import json
+    import subprocess
+    import sys
+
+    parts = sc.split_arg_string(words)
+    child = (
+        "import json, sys\n"
+        "from otto import _shim_complete as sc\n"
+        "tree, names, args, frag = json.load(sys.stdin)\n"
+        "run_scope = sc._RunScope(names, {})\n"
+        "res = sc.resolve(tree, args, {}, names['option_candidates'], run_scope)\n"
+        "payloads = sc.Payloads(names, scope=run_scope.of(res))\n"
+        "items = sc.complete(tree, res, frag, {}, payloads)\n"
+        "print(json.dumps([items, 'otto.pre_lab_scope' in sys.modules]))\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", child],
+        input=json.dumps([_tree(), NAMES, parts[1:-1], parts[-1]]),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    items, loaded = json.loads(done.stdout)
+    assert items, words
+    return loaded
+
+
+def test_a_tab_with_nothing_to_drop_imports_no_leaf_for_candidates():
+    """A candidate line no selection can filter (``sc._can_drop``) never imports the leaf, on
+    the walk or in the answer; an ``-E`` on the same line does."""
+    for words in (
+        "otto run install --",
+        "otto -I b run install --",
+        "otto run install --a-level 3 --",
+        "otto -I b wide --",
+    ):
+        assert not _leaf_loaded_after(words), words
+    assert _leaf_loaded_after("otto -E b run install --")
+
+
+@pytest.mark.parametrize("selection", ["", "-l alpha1 "])
+@pytest.mark.parametrize("project", [3, ["a"], {"a": 1}])
+def test_a_malformed_use_project_hands_over_stale(selection, project):
+    """A use's ``project`` is a name or ``None``; else the cache is stale, filtered or not."""
+    names = _with(("option_candidates", "uses", 0, "project"), project)
+    with pytest.raises(sc.Handover) as raised:
+        _answer(f"otto {selection}run install --", names=names)
+    assert raised.value.stale
+    assert raised.value.reason == "malformed scope metadata: option_candidates"
+
+
 # --- one decision, one place ----------------------------------------------------
 
 
@@ -436,6 +571,19 @@ def _tree_with(path: "tuple[str, ...]", key: str, value: Any) -> "dict[str, Any]
         pytest.param("otto -I a -l ", _with(("labs",), ["alpha1", 3]), None, id="labs"),
         pytest.param(
             "otto test -m ", _with(("builtin_markers",), [None]), None, id="builtin-markers"
+        ),
+        # a candidate line: the walk works the scope out, ahead of everything else
+        pytest.param(
+            "otto run install --free ",
+            _with(("project_scopes",), {"a": 1}),
+            None,
+            id="scopes-not-list-on-the-walk",
+        ),
+        pytest.param(
+            "otto -l alpha1 run install --a-level 3 ",
+            _with(("project_scopes", 0, "lab_patterns"), ["("]),
+            None,
+            id="pattern-does-not-compile-on-the-walk",
         ),
         pytest.param(
             "otto -l alpha1 run ",

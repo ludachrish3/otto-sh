@@ -178,9 +178,14 @@ GONE = {key(["-l", "alpha1"]): "b", key(["-E", "b"]): "b", key(["-I", "b"]): Non
 """The project each selection leaves out of the command; ``None``: every project takes part."""
 
 
+def dropped(row: "dict[str, Any]", gone: "str | None") -> bool:
+    """Whether *row* is project *gone*'s; a row of no project (otto's own) never is."""
+    return gone is not None and row["project"] == gone
+
+
 def kept_rows(rows: "list[dict[str, Any]]", gone: "str | None") -> "list[dict[str, Any]]":
-    """*rows* without those of project *gone*; a row of no project (otto's own) is always kept."""
-    return [row for row in rows if gone is None or row["project"] != gone]
+    """*rows* without those of project *gone* (:func:`dropped`)."""
+    return [row for row in rows if not dropped(row, gone)]
 
 
 def test_a_selection_removes_exactly_the_out_of_scope_projects_flags_from_help():
@@ -194,11 +199,43 @@ def test_a_selection_removes_exactly_the_out_of_scope_projects_flags_from_help()
             )
 
 
-def test_a_selection_changes_no_completion_yet():
-    """TAB still offers every project's flags; the change that filters TAB replaces this test."""
+def kept_words(words: "list[str]", rows: "list[dict[str, Any]]", gone: "str | None") -> "list[str]":
+    """*words* without the spellings of *rows* that are project *gone*'s (:func:`dropped`)."""
+    spelled = {s for row in rows if dropped(row, gone) for s in row["spellings"]}
+    return [word for word in words if word not in spelled]
+
+
+def test_a_selection_removes_exactly_the_out_of_scope_projects_flags_from_completion():
+    """TAB follows the selection as ``--help`` does, through the shim and the fast path.
+
+    ``--`` offers the command's flags with no selection, less those of the
+    project the selection leaves out. A value tail of a flag that project
+    owns is an unknown option on the line: the shim hands it over (the fast
+    path's answer there is pinned by the golden alone). Every other tail
+    answers as it does with no selection.
+    """
     data = golden_data()
+    assert set(GONE) == {key(s) for s in SELECTIONS}
     base = data[key([])]
-    assert all(data[s][n]["tab"] == base[n]["tab"] for s in data for n in base)
+    for selection, gone in GONE.items():
+        for name, command in base.items():
+            gone_tails = {
+                f"{_spelled(row)} "
+                for row in command["help"]
+                if row["takes_value"] and dropped(row, gone)
+            }
+            for reader in ("shim", "fast_path"):
+                answers = data[selection][name]["tab"][reader]
+                for tail, before in command["tab"][reader].items():
+                    where = (selection, name, reader, tail)
+                    if tail == "--":
+                        assert answers[tail] == kept_words(before, command["help"], gone), where
+                    elif tail in gone_tails:
+                        if reader == "shim":
+                            assert set(answers[tail]) == {"handed_over"}, where
+                            assert answers[tail]["handed_over"].startswith("unknown option"), where
+                    else:
+                        assert answers[tail] == before, where
 
 
 def _generate() -> None:

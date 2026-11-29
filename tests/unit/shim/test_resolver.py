@@ -494,10 +494,15 @@ def _covered_leaf():
     return leaf, candidates
 
 
+def _at(leaf, candidates, run_scope=None):
+    """A walk standing on *leaf*, reading *candidates* under *run_scope*."""
+    return sc.Resolution(leaf, candidates=candidates, run_scope=run_scope)
+
+
 def test_candidate_rows_are_unioned_after_the_nodes_own_params():
     """The node's own, then each use's rows, a taken name or spelling left out; help stays last."""
     leaf, candidates = _covered_leaf()
-    flags = [p["flags"] for p in sc._options(leaf, candidates)]
+    flags = [p["flags"] for p in sc._options(leaf, _at(leaf, candidates))]
     assert flags == [["--own"], ["--a"], ["--c", "-c"], ["--help", "-h"]]
     tree = {"name": "otto", "group": True, "params": [], "commands": {"leaf": leaf}}
     res = sc.resolve(tree, ["leaf", "-c", "x"], {}, candidates)
@@ -509,13 +514,51 @@ def test_the_rows_go_where_the_node_records_them():
     """``candidates_at`` is where the writer placed them: here before everything the node has."""
     leaf, candidates = _covered_leaf()
     leaf["candidates_at"] = 0
-    flags = [p["flags"] for p in sc._options(leaf, candidates)]
+    flags = [p["flags"] for p in sc._options(leaf, _at(leaf, candidates))]
     assert flags == [["--a"], ["--c", "-c"], ["--own"], ["--help", "-h"]]
 
 
 def test_a_node_with_no_candidates_key_reads_none():
     leaf, candidates = _covered_leaf()
     del leaf["candidates"]
-    assert sc._params(leaf, candidates) == leaf["params"]
+    assert sc._params(leaf, _at(leaf, candidates)) == leaf["params"]
     leaf["candidates"] = [0]
-    assert sc._params(leaf, None) == leaf["params"]
+    assert sc._params(leaf, _at(leaf, None)) == leaf["params"]
+
+
+class _Kept:
+    """A run scope that keeps *kept* (``otto._shim_complete._RunScope``'s ``of``), counting asks."""
+
+    def __init__(self, kept):
+        from otto.pre_lab_scope import OfferScope
+
+        self.scope = OfferScope(frozenset(kept), None)
+        self.asks = 0
+
+    def of(self, res):
+        self.asks += 1
+        return self.scope
+
+
+def test_a_use_of_a_project_the_run_drops_offers_nothing_on_the_walk_or_in_the_answer():
+    """``p`` takes no part: its rows are neither completed nor parsed; the ownerless use's are."""
+    leaf, candidates = _covered_leaf()
+    tree = {"name": "otto", "group": True, "params": [], "commands": {"leaf": leaf}}
+    dropped = _Kept({"q"})
+    flags = [p["flags"] for p in sc._options(leaf, _at(leaf, candidates, dropped))]
+    assert flags == [["--own"], ["--a"], ["--help", "-h"]]
+    res = sc.resolve(tree, ["leaf", "--a", "x"], {}, candidates, dropped)
+    assert sc.complete(tree, res, "--", {}, sc.Payloads({})) == ["--own", "--help"]
+    with pytest.raises(sc.Handover, match="unknown option '-c'"):
+        sc.resolve(tree, ["leaf", "-c", "x"], {}, candidates, dropped)
+    kept = _Kept({"p"})
+    flags = [p["flags"] for p in sc._options(leaf, _at(leaf, candidates, kept))]
+    assert flags == [["--own"], ["--a"], ["--c", "-c"], ["--help", "-h"]]
+
+
+def test_a_node_naming_no_candidates_never_asks_for_the_run_scope():
+    leaf, candidates = _covered_leaf()
+    del leaf["candidates"]
+    run_scope = _Kept({"q"})
+    sc._params(leaf, _at(leaf, candidates, run_scope))
+    assert run_scope.asks == 0

@@ -3379,8 +3379,8 @@ def kept_projects(ctx: typer.Context) -> "frozenset[str] | None":
     switches, never a loaded lab), asked once per invocation, the selection
     validated first (an unknown ``-I``/``-E`` name exits 2 before any
     command's flags are built, in ``--help`` too). ``otto.params.covering``
-    compares a registration's project to it normalised. A completion parse
-    never asks.
+    admits a registration by its project against it (the scope rule's walk
+    admission). A completion parse asks too, unvalidated, and never exits.
     """
     return offered_scope(ctx).kept
 
@@ -3586,7 +3586,8 @@ def _offered_uses(
     body classes, those whose key is in *bodies* and whose entries are the
     command itself (:func:`body_entries`). Either way the uses are those
     ``otto.params.covering`` keeps for *kept*, the projects that take part
-    (``None``, as a TAB asks, keeps every project). Nothing is resolved.
+    (``None``, as the completion cache's walk asks, keeps every project).
+    Nothing is resolved.
     """
     if not covered:
         entries = tuple(body_entries(path))
@@ -3600,7 +3601,11 @@ def _body_keys(own: "OwnOptions | None", path: "Sequence[str]") -> frozenset[str
 
 
 def completion_candidates(
-    path: "Sequence[str]", own: "OwnOptions | None", *, covered: bool
+    path: "Sequence[str]",
+    own: "OwnOptions | None",
+    *,
+    covered: bool,
+    kept: "Collection[str] | None" = None,
 ) -> "list[Candidate]":
     """Return the candidates a completion parse of the command *path* offers.
 
@@ -3613,15 +3618,18 @@ def completion_candidates(
     reads, and the answer is the live registry's (:func:`live_candidates`).
     *covered* is the command's gate's accepts answer
     (:attr:`OfferGate.accepts`), and *own* what the command says is its own,
-    whose body classes it is offered either way.
+    whose body classes it is offered either way. *kept* is
+    :func:`kept_projects`' answer, the same warm or cold: the candidates are
+    the kept projects' and those of the uses no project owns (``None``
+    keeps every project).
     """
     from ..registry import get_completion_names
 
     names = get_completion_names()
     recorded = names.get("option_candidates") if names is not None else None
     if isinstance(recorded, dict):
-        return _cached_candidates(path, recorded, own, covered=covered)
-    return live_candidates(path, own, covered=covered)
+        return _cached_candidates(path, recorded, own, covered=covered, kept=kept)
+    return live_candidates(path, own, covered=covered, kept=kept)
 
 
 def _cached_candidates(
@@ -3630,6 +3638,7 @@ def _cached_candidates(
     own: "OwnOptions | None",
     *,
     covered: bool,
+    kept: "Collection[str] | None" = None,
 ) -> "list[Candidate]":
     """Return the candidates of the command *path* from the cache's recorded ``option_candidates``.
 
@@ -3649,7 +3658,7 @@ def _cached_candidates(
             raise
         getLogger(__name__).debug(f"otto {' '.join(path)}: no recorded candidates: {exc!r}")
         return []
-    uses = _offered_uses(path, among, covered=covered, bodies=_body_keys(own, path))
+    uses = _offered_uses(path, among, covered=covered, bodies=_body_keys(own, path), kept=kept)
     if not uses:
         return []
     from ..config.completion_stubs import stub_param_from_row
@@ -3667,11 +3676,15 @@ def _cached_candidates(
 
 
 def live_candidates(
-    path: "Sequence[str]", own: "OwnOptions | None", *, covered: bool = True
+    path: "Sequence[str]",
+    own: "OwnOptions | None",
+    *,
+    covered: bool = True,
+    kept: "Collection[str] | None" = None,
 ) -> "list[Candidate]":
     """Return the candidates of the command *path*, from the live registry, for completion.
 
-    The uses ``_offered_uses`` keeps among one use per body class of
+    The uses ``_offered_uses`` keeps for *kept* among one use per body class of
     *own* (:func:`body_uses`), then every registration
     (:func:`registered_uses`), each described on its own
     (:meth:`OptionsUse.candidate`). *covered* is the command's gate's accepts answer
@@ -3681,7 +3694,7 @@ def live_candidates(
     is its one caller on a TAB.
     """
     uses = [*body_uses(path, _body_origins(own, path)), *registered_uses()]
-    found = (use.candidate() for use in _offered(path, uses, covered=covered))
+    found = (use.candidate() for use in _offered(path, uses, covered=covered, kept=kept))
     return [candidate for candidate in found if candidate is not None]
 
 
@@ -3713,12 +3726,17 @@ def recorded_registrations(uses: "Iterable[Mapping[str, Any]]") -> "list[Any]":
     entries it serves and its project. The one reading of a use as what
     ``otto.params.covering`` judges, for the cache's walk
     (:func:`covering_uses`) and a warm TAB (:func:`completion_candidates`)
-    alike. Raises ``KeyError`` or ``TypeError`` on a malformed use.
+    alike. Raises ``KeyError`` or ``TypeError`` on a malformed use, a
+    ``project`` neither a ``str`` nor ``None`` included, so a warm TAB's
+    reading contains it before ``covering`` compares the project.
     """
-    return [
-        Registration(key=use["key"], entries=tuple(use["entries"]), project=use["project"])
-        for use in uses
-    ]
+    found = []
+    for use in uses:
+        project = use["project"]
+        if project is not None and not isinstance(project, str):
+            raise TypeError(f"recorded use {use['key']!r}: project {project!r} is not a name")
+        found.append(Registration(key=use["key"], entries=tuple(use["entries"]), project=project))
+    return found
 
 
 def covering_uses(cmd: Any, ctx: Any, among: "Sequence[Any]") -> list[int]:
@@ -3756,10 +3774,11 @@ def offered_options(ctx: typer.Context, spec: "CommandSpec") -> "Offer | None":
     carries :data:`OWN_OPTIONS_ATTR`.
 
     Under a completion parse (``ctx.resilient_parsing``: a TAB) it is the
-    union of :func:`completion_candidates` (the completion cache's recorded
-    candidates on a warm TAB, the live registry's otherwise), the first name
-    and the first spelling winning, the command's own parameters skipped:
-    nothing is merged and nothing can fail.
+    union of the kept projects' candidates (:func:`completion_candidates`
+    for :func:`kept_projects`: the completion cache's recorded candidates on
+    a warm TAB, the live registry's otherwise), the first name and the first
+    spelling winning, the command's own parameters skipped: nothing is
+    merged and nothing can fail.
 
     Otherwise the uses ``_offered_uses`` keeps for :func:`kept_projects`,
     among the command's body classes (:func:`body_uses`) and every
@@ -3843,12 +3862,13 @@ def _offer(ctx: typer.Context, spec: "CommandSpec") -> "Offer | None":
     if not gate.offers:
         return None
     path, own, accepts = gate.path, gate.own, gate.accepts
+    kept = kept_projects(ctx)
     if ctx.resilient_parsing:
         mine = own_params(command, ctx)
         names = {param.name for param in mine}
         words = {word for param in mine for word in built_spellings(param)}
         union: list[Parameter] = []
-        for candidate in completion_candidates(path, own, covered=accepts):
+        for candidate in completion_candidates(path, own, covered=accepts, kept=kept):
             for param in candidate.params:
                 spelled = built_spellings(param)
                 if param.name in names or any(word in words for word in spelled):
@@ -3858,7 +3878,6 @@ def _offer(ctx: typer.Context, spec: "CommandSpec") -> "Offer | None":
                 union.append(param)
         nothing_built = _leaf_spec(path, None, (), ())
         return Offer(tuple(union), nothing_built, _no_conversion, finishes_dry_run=False)
-    kept = kept_projects(ctx)
     own_bodies = own.bodies() if own is not None and own.bodies is not None else []
     uses = [*body_uses(path, own_bodies), *registered_uses()]
     offered = _offered(path, uses, covered=accepts, kept=kept)

@@ -242,6 +242,7 @@ class Resolution:
         "root_exclude",
         "root_include",
         "root_lab_values",
+        "run_scope",
         "seen_dashdash",
         "term",
         "unscoped",
@@ -257,11 +258,14 @@ class Resolution:
         root_exclude: list[str] | None = None,
         term: str | None = None,
         candidates: "dict[str, Any] | None" = None,
+        run_scope: "_RunScope | None" = None,
         unscoped: bool = False,
     ) -> None:
         self.node = node
         # the names payload's ``option_candidates``: the rows a node's "candidates" name
         self.candidates = candidates
+        # the run's projects, one for every descent of a TAB; None keeps every use
+        self.run_scope = run_scope
         self.given: set[str] = set()  # options given a value on THIS command (COMMANDLINE source)
         self.positionals = 0  # positionals consumed on this command
         self.option_values: dict[str, str] = {}  # value-taking options' last value, by param name
@@ -279,30 +283,75 @@ class Resolution:
         self.unscoped = unscoped
 
 
-def _params(node: dict[str, Any], candidates: "dict[str, Any] | None") -> list[dict[str, Any]]:
-    """Return *node*'s parameters, then the rows of each use it names in ``candidates``.
+class _RunScope:
+    """The run's offer (:func:`_offer_scope`), worked out at most once per TAB.
+
+    One instance is shared by every :class:`Resolution` of a walk
+    (:func:`_descend` copies it). The first node that names candidates asks
+    for it, and by then the root's ``-l``, ``-I`` and ``-E`` words are
+    complete: a group stops reading options at its first word that is not
+    one. The answer asks again (:func:`_answer_items`) and gets the same.
+    """
+
+    __slots__ = ("asked", "environ", "names", "scope")
+
+    def __init__(self, names: dict[str, Any], environ: dict[str, str]) -> None:
+        self.names = names
+        self.environ = environ
+        self.asked = False
+        self.scope: Any = None
+
+    def of(self, res: Resolution) -> Any:
+        """Return the run's ``OfferScope`` (:func:`_offer_scope`); ``None`` keeps every project."""
+        if not self.asked:
+            self.scope = _offer_scope(self.names, res, self.environ)
+            self.asked = True
+        return self.scope
+
+
+def _params(node: dict[str, Any], res: Resolution) -> list[dict[str, Any]]:
+    """Return *node*'s parameters, then the rows of each use it names that the run keeps.
 
     Mirrors the completion offer's union (``otto.cli.invoke._offer``): the
     node's own parameters first, then, for each use index the node lists
     under ``"candidates"``, the rows recorded under that use's ``key`` in
-    *candidates* (the ``names`` payload's ``option_candidates``), a row
-    whose name or any spelling is already taken left out (the first name and
-    the first spelling win). The rows go at the node's ``candidates_at``,
+    *res*' ``candidates`` (the ``names`` payload's ``option_candidates``), a
+    row whose name or any spelling is already taken left out (the first name
+    and the first spelling win). The rows go at the node's ``candidates_at``,
     the place the writer recorded for them (``otto.config._typer.attached_position``,
     where the offer attaches them). The writer named the uses: this decides
     no coverage.
+
+    A use counts only when its project takes part in the run: no project, or
+    one the scope rule's walk admission keeps (``otto.pre_lab_scope.admitted``
+    with ``ADMIT_WALK``, under *res*' ``run_scope``), as
+    ``otto.params.covering`` keeps it in-process. A ``"scoped": false``
+    command changes nothing here: flags follow the run's projects whatever
+    the command (:func:`_filtering` is not asked). A ``project`` that is
+    neither a name nor ``None`` is a stale cache.
     """
     own = node["params"]
     picked = node.get("candidates")
+    candidates = res.candidates
     if not picked or not candidates:
         return own
+    scope: Any = res.run_scope.of(res) if res.run_scope is not None else None
+    leaf = None  # the scope rule, imported only when there is a scope to apply
+    if scope is not None:
+        from . import pre_lab_scope as leaf  # loaded already: _offer_scope returned a scope
     at = node.get("candidates_at", len(own))
     names = {p["name"] for p in own}
     words = {flag for p in own for flag in p["flags"]}
     uses, rows = candidates["uses"], candidates["rows"]
     added: list[dict[str, Any]] = []
     for index in picked:
-        for row in rows.get(uses[index]["key"], []):
+        use = uses[index]
+        project = use["project"]
+        if project is not None and not isinstance(project, str):
+            raise _bad_metadata("option_candidates")
+        if leaf is not None and not leaf.admitted((project,), scope, kind=leaf.ADMIT_WALK):
+            continue
+        for row in rows.get(use["key"], []):
             if row["name"] in names or any(flag in words for flag in row["flags"]):
                 continue
             names.add(row["name"])
@@ -311,14 +360,14 @@ def _params(node: dict[str, Any], candidates: "dict[str, Any] | None") -> list[d
     return [*own[:at], *added, *own[at:]]
 
 
-def _options(node: dict[str, Any], candidates: "dict[str, Any] | None") -> list[dict[str, Any]]:
-    """Return *node*'s options, its candidates' included (:func:`_params`)."""
-    return [p for p in _params(node, candidates) if p["flags"]]
+def _options(node: dict[str, Any], res: Resolution) -> list[dict[str, Any]]:
+    """Return *node*'s options, the kept candidates' included (:func:`_params`)."""
+    return [p for p in _params(node, res) if p["flags"]]
 
 
-def _positionals(node: dict[str, Any], candidates: "dict[str, Any] | None") -> list[dict[str, Any]]:
-    """Return *node*'s positionals, its candidates' included (:func:`_params`)."""
-    return [p for p in _params(node, candidates) if not p["flags"]]
+def _positionals(node: dict[str, Any], res: Resolution) -> list[dict[str, Any]]:
+    """Return *node*'s positionals, the kept candidates' included (:func:`_params`)."""
+    return [p for p in _params(node, res) if not p["flags"]]
 
 
 def _reject_multi_value(param: dict[str, Any]) -> None:
@@ -336,14 +385,14 @@ def _reject_multi_value(param: dict[str, Any]) -> None:
 
 
 def _match_option(
-    node: dict[str, Any], word: str, candidates: "dict[str, Any] | None"
+    node: dict[str, Any], word: str, res: Resolution
 ) -> tuple[dict[str, Any], str | None]:
     """Mirror ``typer._click.parser``: an exact long flag, ``--long=value``, ``-svalue``.
 
     click matches NO prefix of a long option (``--la`` is ``NoSuchOption``) and
     stacks short flags (``-hv``); the shim hands over on both rather than guess.
     """
-    options = _options(node, candidates)
+    options = _options(node, res)
     if word.startswith("--"):
         name, has_eq, value = word.partition("=")
         for param in options:
@@ -377,12 +426,15 @@ def resolve(
     args: list[str],
     classes: dict[str, str],
     candidates: "dict[str, Any] | None" = None,
+    run_scope: "_RunScope | None" = None,
 ) -> Resolution:
     """Walk the complete words before the fragment; every unknown construct hands over.
 
     *candidates* is the names payload's ``option_candidates``: a node's
-    parameters are its own and the rows of the uses it names
-    (:func:`_params`), on the walk and in the answer.
+    parameters are its own and the rows of the uses it names that the run
+    keeps (:func:`_params`, under *run_scope*; ``None`` keeps every use), on
+    the walk and in the answer. So a flag of a project that takes no part
+    is an unknown option on the line, as Typer refuses it.
 
     TWO parsers, not one. ``typer.core.TyperGroup`` sets
     ``allow_interspersed_args = False`` (typer/core.py:999) where a leaf
@@ -399,7 +451,7 @@ def resolve(
     still offers ``--help``: the group's parser never saw it, so its parameter source
     is not ``COMMANDLINE``. At a LEAF options and positionals interleave freely.
     """
-    res = Resolution(tree, candidates=candidates)
+    res = Resolution(tree, candidates=candidates, run_scope=run_scope)
     index, total = 0, len(args)
     while index < total:
         # Indexed, never `.get`: "group" is a REQUIRED Node key, like "params" and
@@ -415,7 +467,7 @@ def resolve(
                 res.dashdash = True
                 break
             if not res.dashdash and word.startswith("-") and len(word) > 1:
-                param, value = _match_option(res.node, word, res.candidates)
+                param, value = _match_option(res.node, word, res)
                 index += 1
                 if not param["takes_value"]:
                     if value is not None:
@@ -444,7 +496,7 @@ def resolve(
             break
         if not is_group:
             continue  # a leaf that just read `--`: the rest are positionals
-        for param in _positionals(res.node, res.candidates):  # _process_args_for_args
+        for param in _positionals(res.node, res):  # _process_args_for_args
             if index >= total:
                 break
             if param["nargs"] > 1:
@@ -475,7 +527,7 @@ def resolve(
 
 def _consume_positional(res: Resolution, word: str) -> None:
     """Give *word* to this command's next argument (click's ``_process_args_for_args``)."""
-    positionals = _positionals(res.node, res.candidates)
+    positionals = _positionals(res.node, res)
     if res.positionals < len(positionals):
         param = positionals[res.positionals]
         if param["nargs"] > 1:
@@ -517,6 +569,7 @@ def _descend(
         root_exclude=res.root_exclude,
         term=res.term,
         candidates=res.candidates,
+        run_scope=res.run_scope,
         unscoped=res.unscoped or child.get("scoped") is False,
     )
 
@@ -639,10 +692,12 @@ def _offer_scope(names: dict[str, Any], res: Resolution, environ: dict[str, str]
     Mirrors ``otto.cli.invoke.offered_scope``: the leaf's ``offer_scope`` over
     the cached ``project_scopes`` and the root's ``-l`` (``OTTO_LAB`` too,
     :func:`selected_labs`), ``-I`` and ``-E`` words, whatever command the walk
-    reached (whether that command is filtered is :func:`_filtering`'s to say).
-    ``None`` is the leaf's ``OfferScope(None, None)``. When nothing can be
-    dropped (:func:`_can_drop`) the leaf is not imported at all, nor are the
-    records validated: an unfiltered answer reads none of them.
+    reached (whether that command's entries and values are filtered is
+    :func:`_filtering`'s to say; its flags always are, :func:`_params`).
+    Asked once per TAB, through :class:`_RunScope`. ``None`` is the leaf's
+    ``OfferScope(None, None)``. When nothing can be dropped (:func:`_can_drop`)
+    the leaf is not imported at all, nor are the records validated: an
+    unfiltered answer reads none of them.
     """
     records = names.get("project_scopes")
     if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
@@ -840,11 +895,7 @@ def _payload_values(
         if res is None:
             return []
         index = next(
-            (
-                i
-                for i, p in enumerate(_positionals(res.node, res.candidates))
-                if p["name"] == scope_param
-            ),
+            (i for i, p in enumerate(_positionals(res.node, res)) if p["name"] == scope_param),
             None,
         )
         if index is None or index >= len(res.positional_words):
@@ -1093,20 +1144,20 @@ def _target(res: Resolution, frag: str) -> tuple[str, dict[str, Any] | None, str
         frag = ""
     elif "=" in frag and frag.startswith("-"):
         name, _, frag = frag.partition("=")
-        param, _ = _match_option(node, name, res.candidates)
+        param, _ = _match_option(node, name, res)
         pending = param if param["takes_value"] else None
         eq = True
     if frag.startswith("-") and not res.seen_dashdash:
         return "command", None, frag  # runs after the split too: `args.append(name)` is not `--`
     if not eq and res.last_token is not None and res.last_token.startswith("-"):
-        for param in _options(node, res.candidates):  # _is_incomplete_option: args[-1] in opts
+        for param in _options(node, res):  # _is_incomplete_option: args[-1] in opts
             if param["takes_value"] and res.last_token in param["flags"]:
                 _reject_multi_value(param)
                 pending = param
                 break
     if pending is not None:
         return "param", pending, frag
-    for index, param in enumerate(_positionals(node, res.candidates)):
+    for index, param in enumerate(_positionals(node, res)):
         if param["nargs"] > 1:
             raise Handover(f"nargs={param['nargs']} positional {param['name']}")
         if param["nargs"] == -1 or index >= res.positionals:
@@ -1144,7 +1195,7 @@ def complete(
     if frag and not frag[0].isalnum():
         items.extend(
             flag
-            for p in _options(res.node, res.candidates)
+            for p in _options(res.node, res)
             if p["multiple"] or p["name"] not in res.given
             for flag in p["flags"]
             if flag.startswith(frag)
@@ -1522,16 +1573,18 @@ def _answer_items(environ: dict[str, str], now: float) -> tuple[list[str], str |
         raise Handover("no cache file", stale=True) from None
     payload = servable_shim(data, now)
     names = data["sections"]["names"]["payload"]
+    run_scope = _RunScope(names, environ)
     res = resolve(
         payload["tree"],
         args,
         names.get("host_classes_by_id", {}),
         names.get("option_candidates"),
+        run_scope,
     )
     site = _site_for(res, frag)
     cache_mtime_ns = os.stat(cache_path).st_mtime_ns  # see validate_keys for the race
     _check_names(payload, os.path.dirname(cache_path), cache_mtime_ns, now)
-    scope = _offer_scope(names, res, environ)  # once per TAB
+    scope = run_scope.of(res)  # once per TAB: the walk's, when a node there asked
     tests = (
         table_view(cache_path, data, now, _kept_roots(names, scope, res))
         if site == "tests"

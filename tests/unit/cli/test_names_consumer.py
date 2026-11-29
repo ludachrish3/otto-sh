@@ -712,6 +712,40 @@ def test_a_warm_tab_and_a_cold_tab_agree_where_the_live_command_would_stop(tmp_p
     assert warm.count("--debug-level") == 1, warm
 
 
+_SELECTED = {
+    "": {"--a-level", "--b-level", "--lib-level"},
+    "-l alpha1 ": {"--a-level"},
+    "-l beta1 ": {"--b-level"},
+    "-E a ": {"--b-level", "--lib-level"},
+}
+"""Each selection, and the project flags a TAB on ``otto run install`` offers under it."""
+
+
+def test_a_cold_tab_and_a_warm_tab_give_the_same_flags_under_a_selection(tmp_path):
+    """A TAB offers only the kept projects' flags, the same with the cache and without.
+
+    Each of ``a``, ``b`` and ``lib`` registers ``--<name>-level`` for ``run``
+    (:func:`~tests._fixtures.shim_project.make_scoped_shim_workspace`); ``a``
+    requires ``lib``, whose patterns match no lab named here, so
+    ``-l alpha1`` keeps ``a`` alone.
+    """
+    from tests._fixtures.shim_project import make_scoped_shim_workspace
+
+    roots = make_scoped_shim_workspace(tmp_path / "ws")
+    env = cli_env(os.pathsep.join(str(r) for r in roots), tmp_path / "home")
+    every = set().union(*_SELECTED.values())
+    lines = {selection: f"otto {selection}run install --" for selection in _SELECTED}
+    cold = {
+        selection: cold_tab(env, tmp_path / f"cold-home-{i}", words)
+        for i, (selection, words) in enumerate(lines.items())
+    }
+    run_otto(env, "--help")  # seed
+    for selection, words in lines.items():
+        warm = typer_tab(env, words)
+        assert every & set(warm) == _SELECTED[selection], (selection, warm)
+        assert without_installers(warm) == without_installers(cold[selection]), selection
+
+
 def _one_class_on_two_bodies(tmp_path: Path) -> "tuple[dict, list[str]]":
     alpha = generate_project(tmp_path / "a", files=2, dirs=1, name="alpha")
     beta = generate_project(tmp_path / "b", files=2, dirs=1, name="beta")
