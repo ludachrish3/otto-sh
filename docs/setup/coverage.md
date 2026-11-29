@@ -66,11 +66,11 @@ anything else is refused when settings load. Coverage data is otto's to clear, c
 ({ref}`the coverage lifecycle <cov-dir-lifecycle>`).
 A literal brace — `awk '{{print $1}}'`, a shell `${{VAR}}` — is written
 doubled. See {doc}`../configuration/declared-products-tools` for the whole
-`shell` kind.
+`shell` {term}`kind`.
 
 The entry above sets `GCOV_PREFIX` in its `install` string, with no code. A
 product whose install needs code, such as the worked example's `AgentBinary`
-from {doc}`defining-products-and-tools` (it passes each element's `role` from
+from {doc}`defining-products-and-tools` (it passes each {term}`element`'s `role` from
 lab metadata, a per-host value a command string cannot carry), names a Python
 class with `class =` instead. Its overridden `install` sets the same
 variables, from `self.cov_dir` and `self.gcov_prefix_strip`, when it composes
@@ -93,7 +93,7 @@ purely in Python, with no `artifact` for otto to scan, is asked by calling
 building a command out of it always works.
 
 `{gcov_prefix_strip}` is a number otto counts from the entry's `build_root`,
-the directory the build ran in, which defaults to the project root. That
+the directory the build ran in, which defaults to the {term}`project root`. That
 leaves each `.gcda` at its project-relative path under `cov_dir`, where otto
 pairs it with its `.gcno`, so it meets the
 {ref}`one build requirement <coverage-build-requirement>` with no number of
@@ -119,7 +119,7 @@ hosts = ".*"
 also name compose container hosts ({ref}`their ids <host-identity>`), alone or
 with others: a container is collected exactly like any other host, except
 that its stack must be up when coverage is fetched (the {ref}`worked example
-<coverage-container-host-example>`). A tier is optional
+<coverage-container-host-example>`). A {term}`tier <coverage tier>` is optional
 — with no `[coverage.tiers]` table otto assumes a single implicit tier named
 `system`, of the `e2e` kind, which is the one a lab run collects into.
 {doc}`../cli/cov/tiers` is the tier model, and the unit views at the
@@ -193,7 +193,7 @@ destination, the pre-run counter cleanup, the inline report.
 ## Where it lands
 
 `otto test` writes its run into a fresh per-invocation directory under
-the xdir — `$OTTO_HOME/otto-xdir`, unless `--xdir` says otherwise — named
+the {term}`xdir` — `$OTTO_HOME/otto-xdir`, unless `--xdir` says otherwise — named
 `test/<timestamp>/`, and prints the path when the run ends. Counters
 are fetched into that directory, one directory per host per product, mirroring
 the `logs/` layout. {ref}`The run tree <run-tree>` is the shape, and it is the
@@ -207,7 +207,7 @@ product's own `cov_dir` in turn.
 ## Report
 
 The report is rendered from those captures. Point `otto cov report` at the
-run directory from the last step and tell it where to write:
+{term}`run directory <output directory>` from the last step and tell it where to write:
 
 ```bash
 otto --lab my_lab cov report path/to/run_output/ --dir ./cov_report

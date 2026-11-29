@@ -2083,6 +2083,7 @@ docs/
 ├── extend/                   # Extend otto: custom products, hosts, parsers, backends, library use
 ├── cli/                      # Reference: one page per command, mirroring otto's command tree
 ├── configuration/            # Reference: settings.toml, lab.json, host sources and options
+├── glossary.md               # Reference: otto's core terms, each linked to its home section
 ├── api/                      # Reference: API (reStructuredText, auto-generated)
 ├── architecture/             # Developing otto: how otto is built and why
 ├── developing/               # Developing otto: section hub and the bed case study
@@ -2096,7 +2097,10 @@ under its verb's directory and an entry in that verb's toctree.  Pages are
 grouped by reader: setting up a project, including writing its tests and instructions, goes in
 `setup/`; driving an existing project goes in `use/`; extending otto or using
 it from Python goes in `extend/`. A page has exactly one toctree parent, and
-other hubs link to it.  API reference pages live in `api/`. Each namespace declared in
+other hubs link to it.  A new core term gets an entry in
+{doc}`glossary`, and a `setup/` page links an otto-specific term with
+the `term` role on its first prose use, never in a heading or in code.  API
+reference pages live in `api/`. Each namespace declared in
 `api/public.toml` has one page, a bare `.. automodule::` that renders its
 `__all__` (the *Public API*). Every other module renders under
 `api/internals/` with `:ignore-module-all:` (the *Internals*). A new

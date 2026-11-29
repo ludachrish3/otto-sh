@@ -184,7 +184,7 @@ test directory, in a repeating run and in a run across several projects, are in
 
 ## Docker from instructions and tests
 
-The CLI is a thin wrapper around `otto.docker`. Project instructions and
+The CLI is a thin wrapper around `otto.docker`. {term}`Project instructions <project instruction>` and
 tests import the same library directly:
 
 ```python

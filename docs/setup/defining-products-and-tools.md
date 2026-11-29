@@ -56,11 +56,11 @@ shows the table.
 ### When a command string is not enough
 
 A command string can do a lot: `{cov_dir}` expands in it, so an install can set
-`GCOV_PREFIX` from the product's own coverage directory ({ref}`the placeholders
+`GCOV_PREFIX` from the product's own {term}`coverage directory` ({ref}`the placeholders
 <declared-placeholders>`), and the shell can chain checks. What it cannot carry
 is a value that differs per host — the placeholders are only `{cov_dir}` and
 `{name}`, and a `match` table can pick one of a few known values but not carry a
-free-form one. The worked example's install must pass each element's `role` from lab
+free-form one. The worked example's install must pass each {term}`element`'s `role` from lab
 metadata to the agent, so that one step is code. The entry names a class, and
 the class overrides the one method:
 
@@ -87,15 +87,15 @@ entry is built; it is not listed in `init`. {ref}`class-entries` has the full
 rules, including fields a subclass adds.
 
 One rule follows: a product name is defined in data **or** in code
-({ref}`one-definition`). A **provider** is a function that computes a host's
+({ref}`one-definition`). A **{term}`provider`** is a function that computes a host's
 products; the registry refuses a lab in which a `[[products]]` entry and a
 provider both define one name, naming both — the entry's `class` key is how
 data gets custom behaviour. Products that must be computed — one per version,
-one per run variant — are providers, in
+one per run {term}`variant` — are providers, in
 {doc}`../extend/product-providers`.
 
 Not sure whether a change belongs on the product or in the project's `install`
-action? [Which do I change?](customizing-project-instructions.md#which-do-i-change)
+{term}`action`? [Which do I change?](customizing-project-instructions.md#which-do-i-change)
 compares the options in one table.
 
 ### A kernel module
@@ -147,7 +147,7 @@ against the lab. Each walks every configured project in dependency order:
 | ------- | ------------ |
 | `otto run install` | Installs every project's products, dependencies first, stopping at the first failure. |
 | `otto run uninstall` | Takes the products off, dependents first, best-effort, hauling logs off first. |
-| `otto run cleanup` | Uninstall, plus each project's dev tools, the files staged for them, each host's shared toolchain tools, and the lab's own leftovers (network impairments, otto's tunnels). |
+| `otto run cleanup` | Uninstall, plus each project's dev tools, the files staged for them, each host's shared {term}`toolchain tools <toolchain tool>`, and the lab's own leftovers (network impairments, otto's {term}`tunnels <tunnel>`). |
 | `otto run get-logs` | Gathers every project's product logs, then sweeps each host's debug logs once. |
 | `otto run install-tools` | Installs each project's dev tools (and, when asked, each host's shared toolchain tools). |
 | `otto run uninstall-tools` | Removes each project's dev tools, dependents first, best-effort (and, when asked, each host's shared toolchain tools); products stay. |
@@ -241,6 +241,6 @@ one; `otto --field run install` picks the field one. See {ref}`product-variants`
 
 ## Next
 
-The seven commands above are otto's own bodies for seven **project instructions**.
+The seven commands above are otto's own bodies for seven **{term}`project instructions <project instruction>`**.
 A project can change what any of them do, and add flags of its own — that is
 {doc}`customizing-project-instructions`.

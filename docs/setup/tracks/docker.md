@@ -1,11 +1,11 @@
 # Docker track: tools in containers
 
-This track puts the shell track's tools in containers. Two of them,
+This {term}`track` puts the shell track's tools in containers. Two of them,
 `wordcount` and `shout`, are installed into a container that a compose
 use-case brings up. A third, `banner`, is baked into an image of its own. otto
 builds both images on a docker host, brings the stack up, and installs and
 tests the tools from the build machine. The track ends with one coverage
-report that combines three tiers: the end-to-end tests, the unit tests and a
+report that combines three {term}`tiers <coverage tier>`: the end-to-end tests, the unit tests and a
 session by hand.
 
 ## You need
@@ -140,7 +140,7 @@ use-case that names it:
 build the tools before the image. A long-running process belongs in the
 image's `CMD`, never in a command backgrounded with `&`
 ({ref}`a long-running product <declared-long-running>`). Docker reads a `.dockerignore` only at the
-root of a build context, and neither context here is the project root, so
+root of a build context, and neither context here is the {term}`project root`, so
 the example needs none ({ref}`invocation-output-directory` says when one
 does).
 
@@ -301,7 +301,7 @@ variables on `banner`'s own `docker run`, so its container already has them,
 and the helper's `docker exec` adds nothing
 ({doc}`../../cli/cov/instrumenting/containers`).
 
-The last test walks the fleet with `include_containers=True`: containers join
+The last test walks the {term}`fleet` with `include_containers=True`: containers join
 the walk only on request ({doc}`../selecting-hosts`).
 
 The coverage section below runs these tests, with coverage on.
@@ -494,7 +494,7 @@ otto --lab example_lab run cleanup --no-reset-impairments --no-remove-tunnels
 
 `cleanup` acts on the whole lab, not only this project. The two flags are the
 recipe's opt-outs for a shared lab: they keep it off every impairment and
-otto tunnel in the lab, other people's included. On the parent,
+otto {term}`tunnel` in the lab, other people's included. On the parent,
 `cleanup` saves `banner`'s `docker logs` with the run's output, removes its
 container, and removes the stack's staging; the removal checks again, in
 the same command, that the stack has no containers. The closing `skipped` line

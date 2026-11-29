@@ -5,7 +5,7 @@
 
 ## Declaring and registering a class
 
-The easiest route is one decorator in the project's **init module**, a module
+The easiest route is one decorator in the project's **{term}`init module`**, a module
 named in the `init` list of `.otto/settings.toml`
 ({doc}`../configuration/settings`), which otto imports at startup for
 every command. The examples on this page use one project, `acme`, whose init
@@ -57,10 +57,10 @@ different flag spelling. A `bool` field becomes an on/off pair of flags.
 `otto.options` (also `from otto import options`) is otto's name for
 **pydantic's** dataclass decorator, `pydantic.dataclasses.dataclass`, and
 passes pydantic's own keyword arguments through. It is not the standard
-library's `@dataclass`: the fields of an options class are validated when
+library's `@dataclass`: the fields of an {term}`options class` are validated when
 the class is constructed. Use it for every options class. Without `verbs=`,
 `@otto.options` declares a class and registers nothing: that is how you
-declare an instruction's own `options=` class ({doc}`writing-instructions`)
+declare an {term}`instruction`'s own `options=` class ({doc}`writing-instructions`)
 or a base class that others inherit.
 
 `ProjectOptions` above puts a
@@ -140,7 +140,7 @@ test then imports the class from that module,
 ### A registration reaches every command of the verb
 
 Registering a class for `run` puts its flags on **every** `otto run` command:
-each of your instructions, and each project instruction (`install`,
+each of your instructions, and each {term}`project instruction` (`install`,
 `status`, `uninstall`, ...). Registering it for `test` puts them on every
 `otto test` run. So register for a whole verb only the flags that every
 command of it should take.
@@ -219,7 +219,7 @@ There are three ways to put a flag on a command:
 
 | The flag belongs to | Declare it as | Read it |
 | --- | --- | --- |
-| A standalone instruction you wrote | a plain parameter, or `@instruction(options=Cls)` | the parameter |
+| A {term}`standalone instruction` you wrote | a plain parameter, or `@instruction(options=Cls)` | the parameter |
 | A command you did not write (one of otto's seven project instructions, a plugin's command), or several commands | a class with `verbs=["run install", ...]` | `otto.get_options(Cls)` |
 | A project instruction's body you override because it must do different work | `@instruction(options=Cls)` on the method, `Cls` inheriting otto's class ({doc}`customizing-project-instructions`) | the parameter |
 

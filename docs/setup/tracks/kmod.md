@@ -1,9 +1,9 @@
 # Kernel-module track: a loadable module
 
-This track builds a small kernel module from end to end: a word counter you
+This {term}`track` builds a small kernel module from end to end: a word counter you
 write lines to and read counts back from. You build the module for one Linux
 host, load it there, test it there and its logic on the build machine, and end
-with one coverage report that combines three tiers — the end-to-end tests, the
+with one coverage report that combines three {term}`tiers <coverage tier>` — the end-to-end tests, the
 unit tests and a session by hand — plus a custom metric charted while the
 module runs.
 
@@ -133,7 +133,7 @@ your own. When to use `otto cov kmodcov export` instead, and how otto checks
 that the library matches it, is on
 [Getting the library](../../cli/cov/instrumenting/kernel-modules.md#getting-the-library).
 
-The library is declared as a dev tool, which is project tooling that nothing
+The library is declared as a {term}`dev tool`, which is project tooling that nothing
 measures. The example already declares it, so `init` adds nothing to the
 settings:
 
@@ -502,7 +502,7 @@ on the host only because this track's module uses it for coverage. What comes
 off, and in which order, is in [Declaring the module and its
 library](../../cli/cov/instrumenting/kernel-modules.md#declaring-the-module-and-its-library).
 `cleanup` acts on the whole lab, not only this project: it also resets every
-impairment and removes every otto tunnel in it. On a lab you share, add the
+impairment and removes every otto {term}`tunnel` in it. On a lab you share, add the
 flags the recipe gives.
 
 ## Next

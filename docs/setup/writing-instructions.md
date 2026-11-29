@@ -87,7 +87,7 @@ async def survey() -> None:
 {doc}`selecting-hosts` is the home for the rest: `pattern=` and its
 full-match rule, grouping recipes, fanning work out with
 {func}`~otto.fleet.run_on_all_hosts` and {func}`~otto.fleet.do_for_all_hosts`,
-and what the fleet holds.
+and what the {term}`fleet` holds.
 
 (instruction-coverage)=
 ## Behaving differently under coverage
@@ -128,7 +128,7 @@ for the lab-wide dispatch pattern.
 ## Options
 
 An instruction's flags come from three places: its inline parameters (above),
-its own options class, and the options classes registered for the `run` verb.
+its own {term}`options class`, and the options classes registered for the `run` verb.
 Each is a pydantic-validated `@options` class; {doc}`options-classes` covers
 how to declare, validate and register one.
 
@@ -186,7 +186,7 @@ parameters alone.
 
 A class registered for `run` puts its flags on **every** `otto run` command,
 so project-wide flags such as a device type or a lab environment are declared
-once, in an init module:
+once, in an {term}`init module`:
 
 ```python
 # pylib/acme_instructions/__init__.py, listed in `init`
@@ -280,7 +280,7 @@ class WidgetActions(ProjectActions):
         return Result(status=Status.Success)
 ```
 
-`install` is a **project instruction**, so the override is a decorated method
+`install` is a **{term}`project instruction`**, so the override is a decorated method
 and it carries an options class — otto's own here, since this project adds no flag
 of its own. [Project instructions](#project-instructions) below is the full
 declaration; `options=` and what a project may and may not restate are its
@@ -313,8 +313,8 @@ intended composition, not a collision. A project that registers nothing gets
 `ProjectActions` itself.
 
 Some things are *not* per-project, and the defaults refuse them: **debug logs**
-and **toolchain tools** belong to a host, not to a project, and **impairments and
-tunnels** belong to the lab. All of them are performed once, by the layer
+and **{term}`toolchain tools <toolchain tool>`** belong to a host, not to a project, and **impairments and
+{term}`tunnels <tunnel>`** belong to the lab. All of them are performed once, by the layer
 above the project walk.
 
 ## Declaring lab state in tests
@@ -345,8 +345,8 @@ the bullets below are what each step does.
   `installed` and `uninstalled` ask `status()`, which counts the
   *counted* projects' products. `clean` asks `is_clean()` instead, and that
   is much the heavier sweep: **every** project is asked (not only the counted
-  ones), dev tools are probed alongside products, each host is asked once more
-  for `toolchain_tools_absent()`, every impairable link's netem state is read,
+  ones), {term}`dev tools <dev tool>` are probed alongside products, each host is asked once more
+  for `toolchain_tools_absent()`, every impairable {term}`link`'s netem state is read,
   and the lab is scanned for tunnel processes.
 - **`installed` recovers a PARTIAL lab** by tearing it down and
   installing fresh.
@@ -379,7 +379,7 @@ the bullets below are what each step does.
 
 ## Project instructions
 
-Everything above this section is a **standalone instruction**: `@instruction`
+Everything above this section is a **{term}`standalone instruction`**: `@instruction`
 on a free function, one body, belonging to one project, its own `otto run`
 subcommand. A **project instruction** is the other kind — `@instruction` on a
 `ProjectActions` method. One name, one walk across the lab's projects, and one

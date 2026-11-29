@@ -14,7 +14,7 @@ These pages use pytest's words for the parts of a test:
 | Term | In an otto project | pytest docs |
 | --- | --- | --- |
 | test function | a `test_`-prefixed function or method; pytest runs each one as a test | {external+pytest:ref}`Test discovery <test discovery>` |
-| test class | a `Test`-prefixed class that groups test methods; other frameworks call this a suite | [Group tests in a class](https://docs.pytest.org/en/stable/getting-started.html#group-multiple-tests-in-a-class) |
+| test class | a `Test`-prefixed class that groups test methods; other frameworks call this a {term}`suite` | [Group tests in a class](https://docs.pytest.org/en/stable/getting-started.html#group-multiple-tests-in-a-class) |
 | test module | a `test_*.py` file | {external+pytest:ref}`Test discovery <test discovery>` |
 | test directory | a directory the project's `tests` setting lists; pytest collects the test modules in it at any depth | {external+pytest:ref}`Test discovery <test discovery>` |
 | `conftest.py` | a file whose fixtures every test in its directory, and below, can use | {external+pytest:ref}`conftest.py <conftest.py>` |
@@ -28,7 +28,7 @@ Tests written with `unittest.TestCase` run too, the way pytest runs them:
 ## An example project
 
 Each [project](../overview.md#projects-project-roots-and-ottopath) keeps a
-`.otto/settings.toml` at its project root. The examples on this page and the
+`.otto/settings.toml` at its {term}`project root`. The examples on this page and the
 other authoring pages use one project, `acme`:
 
 ```text
@@ -46,9 +46,9 @@ acme/
 - `tests` lists the project's test directories.
 - `libs` directories are put on `sys.path`, so a test imports
   `from acme_instructions import DeviceTestOptions`.
-- `init` names the **init modules**, which otto imports at startup for every
-  command. Anything you register with otto (an options class, an
-  instruction) is registered there.
+- `init` names the **{term}`init modules <init module>`**, which otto imports at startup for every
+  command. Anything you register with otto (an {term}`options class`, an
+  {term}`instruction`) is registered there.
 
 {doc}`../configuration/settings` explains every setting, and
 {doc}`../cli/init` scaffolds this shape. Commands on this page leave out
@@ -210,7 +210,7 @@ in its signature. They work the same in a test class and in a test function.
 
   Both directories are created when first requested, like `tmp_path`, so a
   test that never names them leaves nothing behind. Where they sit under the
-  run's output directory is in
+  run's {term}`output directory` is in
   [Where a run's files go](../cli/test/index.md#where-a-runs-files-go).
 - `expect`: non-fatal assertions. `expect(cond, msg="why")` records a failure
   and keeps the test running; the test fails at the end with every failure
@@ -245,7 +245,7 @@ async def test_routers_answer() -> None:
 A bare `assert` stops at the first failing host; to check every host and list
 each failure, see the
 [check-every-host recipe](test-recipes.md#check-every-host-in-a-group).
-{doc}`selecting-hosts` covers narrowing and grouping the fleet.
+{doc}`selecting-hosts` covers narrowing and grouping the {term}`fleet`.
 {doc}`host-scopes` covers how widely one connection is shared.
 
 ## Event loops
@@ -280,7 +280,7 @@ before the test body. Each step does only the work the lab's state needs:
 - `uninstalled` runs `uninstall` unless the lab is already fully
   uninstalled.
 - `clean` runs `cleanup` unless the lab is already clean, which is stricter
-  than uninstalled: dev tools, toolchain tools and coverage counters count
+  than uninstalled: {term}`dev tools <dev tool>`, {term}`toolchain tools <toolchain tool>` and coverage counters count
   too. Under `otto test --cov` that cleanup removes the counters collected so
   far, so a coverage suite marks `ensure("uninstalled", "installed")` instead
   ({ref}`the coverage lifecycle <cov-dir-lifecycle>`).
@@ -294,7 +294,7 @@ unmarked test converges nothing. Each step calls the same `otto.project`
 function `otto run <verb> --ensure` calls, on the same event loop as the test
 body; a convergence that fails **errors the test with the failing host
 named**, never a skip ({class}`~otto.errors.EnsureStateError`). A misspelled
-step stops the run at collection. What each project instruction does, and how
+step stops the run at collection. What each {term}`project instruction` does, and how
 a project customizes it, is {doc}`../cli/run/defaults`; which of `otto test`'s
 flags reach an install body is in
 [Which flags reach an install body under `otto test`](options-advanced.md#which-flags-reach-an-install-body-under-otto-test).

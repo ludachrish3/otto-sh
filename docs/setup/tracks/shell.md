@@ -1,9 +1,9 @@
 # Shell track: command-line tools
 
-This track builds a small project from end to end: a text library and two
+This {term}`track` builds a small project from end to end: a text library and two
 command-line tools that use it, all compiled with coverage. You install the
 tools on one Linux host, test them there and on the build machine, and end
-with one coverage report that combines three tiers — the end-to-end tests,
+with one coverage report that combines three {term}`tiers <coverage tier>` — the end-to-end tests,
 the unit tests and a session by hand — plus a custom metric charted while the
 tools run.
 
@@ -142,7 +142,7 @@ Each test runs its tool once, with `GCOV_PREFIX` and `GCOV_PREFIX_STRIP` set
 on that one invocation, so the tool writes its counters under its product's
 `cov_dir` as it exits ({ref}`a tool run once per test <coverage-run-per-test-case>`).
 The strip is `product.gcov_prefix_strip`, which otto counts from the
-product's build root, the project root by default, so it holds wherever the
+product's build root, the {term}`project root` by default, so it holds wherever the
 project sits ({ref}`build_root <declared-build-root>`).
 
 A product that runs as a daemon sets them in its `install` command instead:
@@ -341,7 +341,7 @@ coverage counters
 ({ref}`the coverage lifecycle <cov-dir-lifecycle>`): collect coverage before
 you clean up. `cleanup` acts
 on the whole lab, not only this project: it also resets every impairment and
-removes every otto tunnel in it. On a lab you share, take it down with the
+removes every otto {term}`tunnel` in it. On a lab you share, take it down with the
 flags {ref}`the teardown recipe <teardown-recipe>` gives, which also sets the
 order for a lab with a docker stack.
 

@@ -16,7 +16,7 @@ Declare the option once, as a field of an **options class**:
 
 The field becomes the flag `--debug-level`: underscores turn into dashes.
 `verbs=["run", "test"]` adds it to every `otto run` command
-(`otto run install`, `otto run status`, your own instructions, ...) and to
+(`otto run install`, `otto run status`, your own {term}`instructions <instruction>`, ...) and to
 `otto test`, and to no other command. A class can name other commands too
 ([Naming commands](options-advanced.md#naming-commands)).
 
