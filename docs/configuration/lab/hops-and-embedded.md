@@ -1,5 +1,7 @@
 # Hops and embedded hosts
 
+*Reference.*
+
 ## Hops
 
 A host's `hop` field (see {doc}`host-fields`) names the host otto connects

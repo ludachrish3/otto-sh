@@ -320,8 +320,8 @@ extension.
 For a full first-project walkthrough, see {doc}`../setup/index`, then
 {doc}`../setup/running-instructions` and
 {doc}`../setup/running-tests`; for the
-one-time team decisions around it, the
-{ref}`team-setup-checklist <team-setup-checklist>`.
+one-time team decisions around it,
+{ref}`team-setup-checklist`.
 
 ## Next steps
 

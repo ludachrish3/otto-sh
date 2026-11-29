@@ -2,30 +2,18 @@
 
 # Probe and pin every Unix host
 
+*How-to guide.*
+
 Run `otto --lab <lab> host <id> probe` once for every Unix host, BusyBox
 included, and paste what it prints into the host's entry. Probe once the host
 answers its first command.
 
 ## Why
 
-otto adapts to a Unix host's userland by asking the device: which elevation
-mechanism it has, which `timeout` convention its applet speaks, whether
-`base64` is there. It asks in one probe round, the first time a host object
-needs an answer, which is normally once per otto command. The answers are
-cached in memory for that object's lifetime, and nothing persists between
-commands, so the next command that needs one asks the device again. On a
-BusyBox device that round is slow. Capabilities that got no answer may be
-asked again after a cooldown.
-
-sudo is measured separately. An unset `sudo_form` is measured once per
-login. After a refused password, every later sudo `exec` tries again, and
-those tries count against the account's lockout.
-
-A declared value is never measured again, not even by `probe`. Pinning stops
-the userland probes for the values you pin, and only those. Pinning does not
-turn off other discovery, such as `$HOME` discovery for staging or terminal
-calibration when a session opens. Ordinary commands never repeat the protocol
-survey; only `probe` runs it.
+Unpinned, every otto command that needs a host's userland probes it again,
+which is slow on BusyBox, and every sudo `exec` after a refused password
+counts against the account's lockout; {ref}`userland-when-otto-asks` and
+{ref}`sudo-form` have the rules.
 
 ## The step
 

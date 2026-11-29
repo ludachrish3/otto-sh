@@ -1,5 +1,7 @@
 # Elements
 
+*Reference.*
+
 An `elements` entry is one piece of equipment and the host entries that
 address it.  It carries identity, lab membership, and metadata — and nothing
 operational.  There is no element-to-host inheritance: credentials, hops, and

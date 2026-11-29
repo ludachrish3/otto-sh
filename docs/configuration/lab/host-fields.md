@@ -1,5 +1,7 @@
 # Host fields
 
+*Reference.*
+
 ## Per-host fields
 
 A host entry is one addressable endpoint of its element.  `element`,

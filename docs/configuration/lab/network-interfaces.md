@@ -1,5 +1,7 @@
 # Network interfaces
 
+*Reference.*
+
 The optional `interfaces` field maps a network-device name to that device's
 address, so {doc}`links <links>` and later impairment/capture tooling can address a
 specific device directly instead of just the host's management `ip`.

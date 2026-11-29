@@ -2,6 +2,8 @@
 
 # Where a host's values come from
 
+*Reference.*
+
 otto builds each host from several layers of configuration. This page is the
 order they are applied in; each layer's own rules live on the page it links.
 `otto -l NAME lab explain HOST_ID` shows, for one host, which layer each value
@@ -41,8 +43,8 @@ The layers do not all state every value. Three rules decide which ones do:
   `protocols` scope), the record's credentials override the store's, field by
   field, and the entry's override the record's: lab file over record over
   store ([Three files, one key, one order](inventory.md#three-files-one-key-one-order)).
-- **Option tables merge key by key**, from the profile's defaults through the
-  entry's table to `[host_preferences]`. `[host_preferences]` picks the term
+- **Option tables merge key by key**, from each option's built-in default
+  through the profile's defaults and the entry's table to `[host_preferences]`. `[host_preferences]` picks the term
   and transfer from the entry's `valid_terms` and `valid_transfers`, and the
   command line's `--term` and `--transfer` have the last word
   ({doc}`lab/host-preferences`).

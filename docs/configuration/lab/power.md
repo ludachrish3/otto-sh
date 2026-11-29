@@ -2,6 +2,8 @@
 
 # Power control
 
+*Reference.*
+
 The optional `power_control` block configures a pluggable power controller for
 the host.  The built-in `"command"` controller runs configured shell commands on
 a *controller* host in the lab:

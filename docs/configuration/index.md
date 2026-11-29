@@ -10,6 +10,15 @@ says which layer wins when several state a host's value.
 Everything else here refines one of those two.
 
 ```{toctree}
+:caption: How-to guides
+
+team-setup
+host-keys-in-ci
+```
+
+```{toctree}
+:caption: Reference
+
 settings
 lab-config
 host-options

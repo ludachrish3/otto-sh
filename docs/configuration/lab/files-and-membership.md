@@ -1,5 +1,7 @@
 # Lab files and membership
 
+*Reference.*
+
 (lab-files)=
 
 ## Lab files

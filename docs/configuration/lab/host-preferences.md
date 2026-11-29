@@ -2,6 +2,8 @@
 
 # Product host preferences
 
+*Reference.*
+
 Most products share a common set of connection conventions — a non-standard
 SSH port, a longer connect timeout, an alternate `nc` binary, preferred
 terminal or transfer backend.  Restating those values on every host entry is
@@ -52,16 +54,11 @@ Valid option-table names are: `ssh_options`, `telnet_options`,
 `userland_options`, `reboot_options`.  Unknown keys raise at startup so typos fail loudly
 instead of silently no-opping.
 
-**Precedence (lowest to highest):**
-
-1. The hardcoded dataclass defaults in `otto.host.options`.
-2. The host's own `*_options` table and `term`/`transfer` pin in
-   `lab.json` (the `valid_*` menu hard-gates selections).
-3. `[host_preferences]` from each project — product values **win over**
-   `lab.json`.  Projects are applied in `OTTOPATH` order (later project
-   wins); within a project, selectors are applied in definition order (later
-   selector wins on the same key).
-4. CLI `--term` / `--transfer` — final word, applied at invocation time.
+**Precedence.** `[host_preferences]` values win over `lab.json`, and its term
+and transfer choice yields to the command line's `--term` / `--transfer`;
+{ref}`precedence` gives every layer. Projects are applied in `OTTOPATH` order (later project wins); within a
+project, selectors are applied in definition order (later selector wins on the
+same key).
 
 (selection-rule)=
 **Which term, transfer and impairer a host gets.** The selection is the

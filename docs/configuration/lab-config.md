@@ -13,7 +13,7 @@ in — and it joins by **pattern**, so one element can serve a whole family of
 labs named by a scheme.  A host entry is one addressable portion of its
 element: a board, a console, a management interface.
 
-This page starts with a minimal lab and lists the reference pages, one per
+This page starts with a minimal lab and lists the pages, one per
 area, that cover all four levels: the `labs` table, the element entry, the
 host entry, and the declared link.  For project-level
 settings (paths, libs, init modules) see {doc}`settings`; for how a project
@@ -108,7 +108,7 @@ host, `hosts: [{ ... } + host]`, and pass each devbox its own pin as
 {doc}`Ubuntu VMs <../developing/bed-case-study/defining-hosts/index>` are
 written this way.
 
-{doc}`lab/templating` is the reference: when otto renders a template, a
+{doc}`lab/templating` has the rest: when otto renders a template, a
 {ref}`simple example <lab-templating-simple>` that makes several labs of
 this shape, one that makes one lab per site from inventory records, what a
 template may read, and how to see what it renders. This lab's inline
@@ -120,13 +120,21 @@ see its hosts with `--list-hosts` and `--show-lab` instead.
 
 ```{toctree}
 :maxdepth: 1
+:caption: How-to guides
+
+lab/probing-hosts
+lab/templating
+lab/migrating
+```
+
+```{toctree}
+:maxdepth: 1
+:caption: Reference
 
 lab/files-and-membership
 lab/elements
 lab/host-fields
-lab/probing-hosts
 lab/inventory-references
-lab/templating
 lab/host-identity
 lab/network-interfaces
 lab/power
@@ -138,20 +146,25 @@ lab/links
 lab/docker
 lab/host-preferences
 lab/project-scope
-lab/migrating
 ```
+
+How-to guides:
+
+- {doc}`lab/probing-hosts`: probing every Unix host and pasting the pin it
+  prints.
+- {doc}`lab/templating`: rendering labs from inventory records with a Jsonnet
+  template.
+- {doc}`lab/migrating`: moving a lab from the old `hosts` array.
+
+Reference:
 
 - {doc}`lab/files-and-membership`: where lab data lives, splitting a lab
   across files, and the `labs` table that declares a lab.
 - {doc}`lab/elements`: the element entry and how it joins labs by pattern.
 - {doc}`lab/host-fields`: every per-host field, the host type, and option
   tables.
-- {doc}`lab/probing-hosts`: probing every Unix host and pasting the pin it
-  prints.
 - {doc}`lab/inventory-references`: pointing a host entry at an inventory
   record.
-- {doc}`lab/templating`: rendering labs from inventory records with a Jsonnet
-  template.
 - {doc}`lab/host-identity`: how a host's id is formed and kept unique.
 - {doc}`lab/network-interfaces`: a host's named interfaces.
 - {doc}`lab/power`: power control.
@@ -165,7 +178,6 @@ lab/migrating
 - {doc}`lab/host-preferences`: a project's per-host preferences for terms,
   transfers and options.
 - {doc}`lab/project-scope`: the labs and hosts a project targets.
-- {doc}`lab/migrating`: moving a lab from the old `hosts` array.
 
 ## Example
 

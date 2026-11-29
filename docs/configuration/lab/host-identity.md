@@ -2,6 +2,8 @@
 
 # Host identity & naming
 
+*Reference.*
+
 There is no `id` field on a host entry.  The **element's `name`** is the id
 source.  Every portion is **slugged** — lower-cased, every run of characters
 outside `[a-z0-9]` (spaces, punctuation, `_`) collapsed to one `-`, ends

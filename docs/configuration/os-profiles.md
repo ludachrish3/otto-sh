@@ -1,4 +1,7 @@
 # OS profiles
+
+*Reference.*
+
 The `os_type` field in a `lab.json` entry is a *selector* that resolves to an
 `OsProfile`.  A profile names a registered host class (its `base`) and carries
 an optional bundle of raw field defaults merged beneath each host's own fields.

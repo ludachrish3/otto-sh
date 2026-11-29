@@ -1,5 +1,7 @@
 # Migrating from the hosts array
 
+*How-to guide.*
+
 Before v2, a `lab.json` carried a top-level `hosts` array, and each host entry
 declared its own `element`, `element_id`, and `labs` (and, then as now, its
 own `resources`).  That shape
