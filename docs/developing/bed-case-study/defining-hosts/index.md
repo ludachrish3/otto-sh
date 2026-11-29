@@ -71,7 +71,8 @@ their number: `test<n>` is `10.10.200.(10+n)`. Written out by hand, that is
 four copies of one entry to keep in step. So the lab file is a template, in
 [Jsonnet](https://jsonnet.org): a function writes the shared entry once, and
 each VM states only what makes it different
-({doc}`../../../configuration/lab/templating` is the reference, and its
+({doc}`../../../configuration/lab/templating-reference` is the reference, and
+{doc}`../../../configuration/lab/templating`'s
 {ref}`simple example <lab-templating-simple>` makes whole labs this way).
 
 ```{literalinclude} ../../../examples/getting-started/lab_data/lab.jsonnet

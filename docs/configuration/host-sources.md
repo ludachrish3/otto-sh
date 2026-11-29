@@ -75,7 +75,7 @@ inventory file is an inventory, rendered into records
 
 The built-in `jsonnet` backend renders lab documents from Jsonnet templates
 over the inventories' records. Its keys (`paths`, `inventories`, `scope`,
-`overrides`, `import_paths`) are on {doc}`lab/templating`, under
+`overrides`, `import_paths`) are on {doc}`lab/templating-reference`, under
 {ref}`The source's settings <the-sources-settings>`.
 
 (lab-data-across-files)=

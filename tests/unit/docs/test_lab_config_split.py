@@ -67,6 +67,7 @@ AREA_PAGES = {
     "project-scope",
     "snmp",
     "templating",
+    "templating-reference",
     "toolchain-tools",
 }
 
