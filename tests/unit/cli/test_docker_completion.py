@@ -7,6 +7,7 @@ import pytest
 
 from otto.cli import docker as docker_cli
 from otto.config.completion_cache import ObservedDockerState
+from tests._fixtures.clickctx import chain
 
 NAMES = {
     "hosts": ["test3", "alt2", "local"],
@@ -20,7 +21,11 @@ NAMES = {
 
 
 def _ctx(**params):
-    return SimpleNamespace(params=params, parent=None, resilient_parsing=True)
+    """A completion context with *params* on the leaf and no selection on otto's root."""
+    ctx = chain("otto", "docker", "leaf", root_params={})
+    ctx.params = params
+    ctx.resilient_parsing = True
+    return ctx
 
 
 @pytest.fixture(autouse=True)

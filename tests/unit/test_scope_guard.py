@@ -54,7 +54,7 @@ _CORE = "orchestration core (§3.7: walk input, driving project, dependency clos
 _OPT_OUT = "opt-out command or recorded-file reader"
 _LIST_LABS = "--list-labs' per-project lab filter (§4.1)"
 _LAB_BUILD = "lab build and reservation configuration (bootstrap())"
-_COMPLETION = "completion payload or cache, phase 3"
+_COMPLETION = "completion collects every project, then filters by the selection"
 _HOP = "a hop and class discovery need only lab membership (§3.8, Q29)"
 _OTTO_STATE = "state otto created is found lab-wide (Q8)"
 _SAFETY = "a safety guard or a lookup diagnostic reads the whole lab (Q12)"
@@ -62,6 +62,12 @@ _CANONICAL = "canonical-lab writes and docker facts"
 _BUILDS_LAB = "builds a canonical Lab"
 
 _READERS: dict[str, dict[str, str]] = {
+    # Resolution.unscoped: a command recorded "scoped": false offers every
+    # project's entries and values, the shim's mirror of
+    # otto.cli.invoke.scoping_applies.
+    "otto._shim_complete": {
+        "unscoped": _OPT_OUT,
+    },
     "otto.cli.completers": {
         "get_projects": _COMPLETION,
     },
@@ -81,10 +87,12 @@ _READERS: dict[str, dict[str, str]] = {
         "get_projects": _PARTICIPATION,
     },
     # bootstrap: the pre-lab gates; get_projects: a lab-free command's owner,
-    # judged over every parsed project before any lab.
+    # judged over every parsed project before any lab; published_result: otto
+    # run's menu asks the composed projects who owns an entry.
     "otto.cli.invoke": {
         "bootstrap": _LAB_BUILD,
         "get_projects": _PARTICIPATION,
+        "published_result": _COMPLETION,
     },
     "otto.cli.lab": {
         "get_projects": _OPT_OUT,

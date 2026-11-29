@@ -312,6 +312,12 @@ def _resolve_short_types(app, env, node, contnode):
 _INTERNAL_ALIASES = {
     # otto.host.remote_host
     "OsType": "otto.host.remote_host.OsType",
+    # otto.pre_lab_scope: the per-project scope record alias, named bare in the
+    # string annotations of the leaf and of otto.config.scope.
+    "ScopeRecord": "otto.pre_lab_scope.ScopeRecord",
+    # The pre-lab reason alias, named bare in the string annotations of
+    # otto.config.scope and otto.session.projects (imported for annotations only).
+    "PreLabReason": "otto.pre_lab_scope.PreLabReason",
     # otto.host.construction: HostContext.preferences names the alias in a
     # string annotation, which autodoc renders bare.
     "FlatPreferences": "otto.host.construction.FlatPreferences",

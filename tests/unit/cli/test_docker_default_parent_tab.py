@@ -16,6 +16,7 @@ def stored_names(tmp_path, monkeypatch):
     """Write a real cache carrying the map, read it back, install it as the TAB snapshot."""
     monkeypatch.setenv("OTTO_HOME", str(tmp_path))
     project = MagicMock()
+    project.name = "sut"  # a scope record stores the name
     project.root = tmp_path / "sut"
     project.root.mkdir()
     touch_settings(project.root)

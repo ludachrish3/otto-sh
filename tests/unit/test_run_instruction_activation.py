@@ -72,3 +72,64 @@ async def test_the_refusal_comes_before_option_validation(ran):
     with pytest.raises(InstructionInactiveError):
         await run_instruction(_ctx(exclude=("acme",)), name="blink", opts=[Stray()])
     assert ran == []
+
+
+# ── A project instruction no participating project contributes ─────────────────
+
+
+def _walk_ctx(*, exclude: "tuple[str, ...]" = ()) -> OttoContext:
+    """``a`` (no loaded lab applies) and ``b`` (taking part); *exclude* switches one off."""
+    from tests._fixtures.scoping import verdict
+
+    ctx = OttoContext(
+        lab=Lab(name="t"),
+        exclude_projects=exclude,
+        bootstrap=fake_bootstrap_result([fake_project("b"), fake_project("a")]),
+    )
+    seed_scope_verdicts(ctx, {"a": verdict("a", excluded=True), "b": verdict("b")})
+    return ctx
+
+
+@pytest.fixture
+def flashed() -> "list[str]":
+    """Register ``a``'s ``a-flash`` and ``b``'s ``b-flash``; each body appends its project."""
+    from otto.instructions import instruction
+    from otto.project import ProjectActions, register_project_actions
+
+    calls: list[str] = []
+
+    class AActions(ProjectActions):
+        @instruction()
+        async def a_flash(self) -> None:
+            calls.append(self.project.name)
+
+    class BActions(ProjectActions):
+        @instruction()
+        async def b_flash(self) -> None:
+            calls.append(self.project.name)
+
+    for project, cls in (("a", AActions), ("b", BActions)):
+        with registering_project(project):
+            register_project_actions(cls)
+    return calls
+
+
+async def test_no_participating_contributor_refuses_in_the_library(flashed):
+    with pytest.raises(InstructionInactiveError) as exc:
+        await run_instruction(_walk_ctx(), name="a-flash")
+    assert (exc.value.instruction, exc.value.owner, exc.value.project) == ("a-flash", "a", "a")
+    assert exc.value.reason == "out_of_lab_scope"
+    assert exc.value.lab_patterns == ["a-lab"]
+    assert flashed == []
+
+
+async def test_a_switched_off_contributor_refuses_for_its_switch(flashed):
+    with pytest.raises(InstructionInactiveError) as exc:
+        await run_instruction(_walk_ctx(exclude=("b",)), name="b-flash")
+    assert (exc.value.owner, exc.value.reason) == ("b", "excluded")
+    assert flashed == []
+
+
+async def test_a_participating_contributor_runs_in_the_library(flashed):
+    await run_instruction(_walk_ctx(), name="b-flash")
+    assert flashed == ["b"]

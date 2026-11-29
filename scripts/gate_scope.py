@@ -249,6 +249,9 @@ UNIT_TREES = {
         "tests/unit/test_lab_facade.py",
         "tests/unit/test_monitor_service_reads_no_lab.py",
         "tests/unit/test_scoped_lab.py",
+        # it tests otto.pre_lab_scope, not otto.lab; it sits here because its name
+        # carries the lab token, which the package-token rule matches
+        "tests/unit/test_pre_lab_scope.py",
     ],
     "session": ["tests/unit/session", "tests/integration/host"],
     "logger": ["tests/unit/logger", "tests/integration/logger"],
@@ -298,6 +301,10 @@ UNIT_TREES = {
     "version": ["tests/unit"],
     "declared": ["tests/unit"],
     "lab_view": ["tests/unit"],
+    # the stdlib pre-lab scope rule, imported lazily by the CLI, otto.config, otto.models,
+    # otto.session, otto.params, the instruction catalog and the shim's filter: the scope
+    # decisions it makes are tested across the whole unit tree
+    "pre_lab_scope": ["tests/unit"],
     "__main__": ["tests/unit"],
 }
 

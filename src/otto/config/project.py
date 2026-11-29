@@ -517,23 +517,28 @@ class Project:
                 parts.append(Text(f"{symbol} {dep.name} ({detail})", style=style))
         return Text(" · ").join(parts)
 
-    def get_instructions_panel(self) -> "Panel":
-        """Build a Rich panel listing all instructions contributed by this project.
+    def get_instructions_panel(self, *, names: "Sequence[str] | None" = None) -> "Panel":
+        """Build a Rich panel listing *names*, the instructions this project's panel shows.
 
-        Instructions are attributed to this project by matching each registered
-        instruction's module against the module prefixes in :attr:`init`.
+        ``otto run --list-instructions`` hands the listing's answer
+        (:func:`otto.cli.run.listed_instructions`: the ones this project owns
+        or contributes that the run admits). With no *names*, every
+        instruction this project owns or contributes, whatever a run would
+        select: each name whose contributors
+        (:func:`~otto.instruction_catalog.contributing_projects`, over this
+        project alone) include it, in registration order.
         """
         from rich.text import Text
 
-        from ..instruction_catalog import INSTRUCTIONS  # lazy import — keeps project import-light
+        if names is None:
+            from ..instruction_catalog import INSTRUCTIONS, contributing_projects
 
-        instruction_names: list[str] = [
-            entry.name
-            for _, entry in INSTRUCTIONS.items()
-            if any(entry.module == m or entry.module.startswith(m + ".") for m in self.init)
-        ]
-
-        lines = [f"• {n}" for n in instruction_names]
+            names = [
+                name
+                for name in INSTRUCTIONS.names()
+                if self.name in contributing_projects(name, [self])
+            ]
+        lines = [f"• {n}" for n in names]
         content = Text("\n".join(lines)) if lines else Text("no instructions found", style="dim")
         return self._make_test_panel(f"{self.name} {self.version}", content)
 

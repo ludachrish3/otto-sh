@@ -8,7 +8,7 @@ instances; the listings pytest collects are pinned in
 
 import io
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from rich.console import Console
@@ -168,64 +168,24 @@ class TestListMarkers:
 
 
 class TestGetInstructionsPanel:
-    def _fake_registry(self, *entries: tuple[str, str]) -> MagicMock:
-        """Build a fake INSTRUCTIONS-shaped registry from (cmd_name, module) pairs.
+    """The panel renders the names the listing hands it; which names is not its decision.
 
-        Mirrors ``otto.instruction_catalog.InstructionEntry``'s ``.name`` / ``.module``
-        fields consumed by ``get_instructions_panel``.
-        """
-        items = []
-        for cmd_name, module in entries:
-            entry = MagicMock()
-            entry.name = cmd_name
-            entry.module = module
-            items.append((cmd_name, entry))
-        registry = MagicMock()
-        registry.items.return_value = items
-        return registry
+    Who lists what is ``otto.cli.run.listed_instructions``'s
+    (``tests/unit/cli/test_project_instruction_commands.py`` drives it).
+    """
 
-    def test_shows_command_from_matching_module(self, tmp_path):
+    def test_shows_the_names_it_is_given(self, tmp_path):
         root = _make_project_root(tmp_path, extra_toml='init = ["my_instructions"]\n')
         project = Project(root=root)
-        fake = self._fake_registry(("do-something", "my_instructions.cmd"))
-        with patch("otto.instruction_catalog.INSTRUCTIONS", fake):
-            text = _render(project.get_instructions_panel())
-        assert "do-something" in text
+        text = _render(project.get_instructions_panel(names=["do-something", "explicit-name"]))
+        assert "• do-something" in text
+        assert "• explicit-name" in text
+        assert "no instructions found" not in text
 
-    def test_excludes_command_from_other_module(self, tmp_path):
+    def test_empty_when_given_no_names(self, tmp_path):
         root = _make_project_root(tmp_path, extra_toml='init = ["my_instructions"]\n')
         project = Project(root=root)
-        fake = self._fake_registry(("foreign-command", "other_project.cmd"))
-        with patch("otto.instruction_catalog.INSTRUCTIONS", fake):
-            text = _render(project.get_instructions_panel())
-        assert "foreign-command" not in text
-        assert "no instructions found" in text
-
-    def test_explicit_cmd_name_takes_priority_over_func_name(self, tmp_path):
-        """The registered name is already the explicit/derived name at registration time."""
-        root = _make_project_root(tmp_path, extra_toml='init = ["my_instructions"]\n')
-        project = Project(root=root)
-        fake = self._fake_registry(("explicit-name", "my_instructions.cmd"))
-        with patch("otto.instruction_catalog.INSTRUCTIONS", fake):
-            text = _render(project.get_instructions_panel())
-        assert "explicit-name" in text
-        assert "func-name" not in text
-
-    def test_matches_top_level_init_module(self, tmp_path):
-        """Module name exactly equal to an init entry (not just a prefix) should match."""
-        root = _make_project_root(tmp_path, extra_toml='init = ["my_instructions"]\n')
-        project = Project(root=root)
-        fake = self._fake_registry(("top-level-cmd", "my_instructions"))
-        with patch("otto.instruction_catalog.INSTRUCTIONS", fake):
-            text = _render(project.get_instructions_panel())
-        assert "top-level-cmd" in text
-
-    def test_empty_when_no_groups(self, tmp_path):
-        root = _make_project_root(tmp_path, extra_toml='init = ["my_instructions"]\n')
-        project = Project(root=root)
-        fake = self._fake_registry()
-        with patch("otto.instruction_catalog.INSTRUCTIONS", fake):
-            text = _render(project.get_instructions_panel())
+        text = _render(project.get_instructions_panel(names=[]))
         assert "no instructions found" in text
 
 

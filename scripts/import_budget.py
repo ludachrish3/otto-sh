@@ -954,7 +954,12 @@ SURFACES: list[Surface] = [
     ),
     # The built-in `local` host stands in for the ~30 host subverbs that run a
     # shell command: every one is a `@cli_exposed` method on the same class.
-    _verb_surface("host_local_exec", ["otto", "host", "local", "exec", "true"], target_ratio=4.54),
+    # 4.55 (was 4.54): settings validation calls the one PEP 503 project-name
+    # normaliser (`otto.pre_lab_scope`, shared with the completion shim), +4
+    # file ops: 2836 against 4.55 * 624 = 2839.2 (4.54 gave 2832.96; check_ratio
+    # compares the floats).
+    # Maintainer-approved 2026-11-28.
+    _verb_surface("host_local_exec", ["otto", "host", "local", "exec", "true"], target_ratio=4.55),
     _verb_surface(
         "host_local_put",
         ["otto", "host", "local", "put", "{root}/payload.txt", "{root}/put-dest"],

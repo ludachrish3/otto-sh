@@ -153,7 +153,8 @@ never a daemon socket.
 (docker-completion)=
 ## Completion
 
-TAB always offers the names a project declares: the images in `[[docker.images]]`,
+TAB offers the names each project that takes part declares
+({ref}`project-scope-help`): the images in `[[docker.images]]`, the use-cases,
 the services of the use-case already on the line, the project names, and the
 lab's container host ids. It adds what a docker daemon last said, once a verb
 has asked it: `ps`, `compose ps`, `compose up` and `compose down` record that
@@ -162,7 +163,10 @@ host's containers, `image ls`/`images`, `image rm`, `image prune`, `build` and
 `logs CONTAINER` ({doc}`logs`) and `build --tag` ({doc}`build`) for the parent the
 verb would use: the host `--parent` names, or without it the default of
 {ref}`Which host <docker-which-host>`. Where that rule refuses, TAB offers none — the
-verb would refuse too. `image rm IMAGE` ({doc}`image/rm`) runs on every docker-capable
+verb would refuse too. TAB judges that default over the whole lab and every
+project, while the verb judges it over the hosts the run's projects target, so
+when the two differ TAB reads another host's names; name the host with
+`--parent` then ([#1457](https://github.com/ludachrish3/otto-sh/issues/1457)). `image rm IMAGE` ({doc}`image/rm`) runs on every docker-capable
 host without `--parent`, so after the declared images its TAB offers what any of them
 last listed: the references of each docker-capable host of the selected labs, each
 reference once. With `--parent` it offers that host's alone. It never consults the
@@ -223,8 +227,9 @@ Which projects get these ids is judged from the loaded labs and the `-I` /
 lab's `lab_patterns`, or switched off with `-E`, gets none, and
 `-I <project>` brings one back. So a project whose `host_patterns` match no
 host in the loaded lab still gets ids, under the parent another project puts
-in scope, though it does not take part in the run
-({ref}`project-scope-active`) and the docker verbs do not deploy it.
+in scope. It takes part while the lab is built, and stops taking part once its
+hosts are known to match none, so the docker verbs do not deploy it
+({ref}`project-scope-active`).
 
 Using a container whose stack is not running fails at once, because otto
 never starts a container for you ({ref}`docker-start-first`).

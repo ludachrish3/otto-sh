@@ -1195,9 +1195,7 @@ def register_declared_container_hosts(
         for compose in settings.composes:
             # One parent, the lab's default by the one rule, the same one the
             # use-case walk uses, so both agree on which container hosts exist
-            # before the first `up`. The completion cache's mirror of these
-            # ids still derives the parent over the whole lab, with no
-            # switches, until completion reads the scope too.
+            # before the first `up`.
             for service in compose.services:
                 placeholder = DockerContainerHost(
                     parent=parent,

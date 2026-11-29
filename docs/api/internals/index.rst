@@ -39,6 +39,7 @@ of these pages.
    monitor/index
    output_dir
    params
+   pre_lab_scope
    project
    registry
    reservations

@@ -24,7 +24,8 @@ def owner_refusal(
     The one judgement of a project-owned entry at dispatch. ``None`` for no
     owner (otto's own) and for an owner that takes part. An owner that does
     not take part is refused for its reason, unless a project that does take
-    part requires it (:func:`otto.session.projects.required_by_active`).
+    part requires it (:func:`otto.session.projects.required_by_active`, over
+    the edges :func:`otto.config.scope.required_edges` extracts).
 
     *projects* is the full list the run parsed, and participation is decided
     once over it, by :func:`otto.config.scope.participating` with exactly one of

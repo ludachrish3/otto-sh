@@ -258,7 +258,7 @@ def test_list_commands_includes_cached_third_party_names(monkeypatch):
         lambda: {"commands": [{"name": "cached-tool", "help": "Cached.", "lab_free": False}]},
     )
     group = _OttoGroup(name="otto")
-    names = group.list_commands(None)
+    names = group.list_commands(typer.Context(group))
     assert "cached-tool" in names
 
 
@@ -271,7 +271,7 @@ def test_get_command_serves_cached_third_party_as_stub(monkeypatch):
         lambda: {"commands": [{"name": "cached-tool", "help": "Cached.", "lab_free": False}]},
     )
     group = _OttoGroup(name="otto")
-    cmd = group.get_command(None, "cached-tool")
+    cmd = group.get_command(typer.Context(group), "cached-tool")
     assert cmd is not None
     assert cmd.name == "cached-tool"
 
@@ -327,7 +327,7 @@ def test_list_commands_dedupes_registry_over_cache(monkeypatch):
             lambda: {"commands": [{"name": "both-tool", "help": "Stale.", "lab_free": False}]},
         )
         group = _OttoGroup(name="otto")
-        names = group.list_commands(None)
+        names = group.list_commands(typer.Context(group))
         assert names.count("both-tool") == 1
     finally:
         CLI_COMMANDS.unregister(name="both-tool")
@@ -360,7 +360,7 @@ def test_cached_stub_group_serves_children(monkeypatch):
         },
     )
     group = _OttoGroup(name="otto")
-    cmd = group.get_command(None, "cached-grp")
+    cmd = group.get_command(typer.Context(group), "cached-grp")
     assert cmd is not None
     assert {"ping", "sub"} <= set(cmd.commands)
     assert "deep" in cmd.commands["sub"].commands
@@ -392,7 +392,7 @@ def test_cached_stub_leaf_serves_option_flags(monkeypatch):
         },
     )
     group = _OttoGroup(name="otto")
-    cmd = group.get_command(None, "cached-leaf")
+    cmd = group.get_command(typer.Context(group), "cached-leaf")
     assert cmd is not None
     assert not hasattr(cmd, "commands")  # a leaf, not a group
     flag_decls = [opt for p in cmd.params for opt in getattr(p, "opts", [])]
@@ -581,7 +581,8 @@ def test_a_cached_stub_group_rebuilds_its_own_parameters_and_arguments(monkeypat
 
     _cached(monkeypatch, [_CACHED_GROUP], _COVERING)
     assert "--verbose" in complete("otto cached-grp --")
-    cmd = _OttoGroup(name="otto").get_command(None, "cached-grp")
+    group = _OttoGroup(name="otto")
+    cmd = group.get_command(typer.Context(group), "cached-grp")
     [target] = cmd.commands["refuses"].params
     assert (target.param_type_name, target.name) == ("argument", "target")
     assert "--target" not in complete("otto cached-grp refuses --")

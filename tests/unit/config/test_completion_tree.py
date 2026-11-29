@@ -62,7 +62,7 @@ def test_root_options_and_commands_are_serialised_in_menu_order():
         "multiple": True,
         "nargs": 1,
         "sep": "+",
-        "source": {"kind": "payload", "key": "labs", "sort": True, "sep": "+"},
+        "source": {"kind": "payload", "key": "offered_labs", "sort": True, "sep": "+"},
     }
     pair = next(p for p in tree["params"] if "--field" in p["flags"])
     assert pair["flags"] == ["--field", "--debug"]
@@ -158,3 +158,54 @@ def test_user_options_are_host_scoped_login_sources_per_verb_and_family():
     assert source("unix", "put") == direct
     assert source("embedded", "get") == {"kind": "none"}
     assert source("zephyr", "put") == {"kind": "none"}
+
+
+def test_broken_instruction_fallback_node_keeps_its_owners(monkeypatch):
+    """A child that cannot be built completes by name only, and keeps who owns it."""
+    from otto.cli.main import _completion_collectors
+    from otto.config import completion_tree
+    from otto.errors import OttoError
+    from otto.instructions import instruction
+    from otto.registry import registering_project
+    from tests._fixtures.bootstrap_seam import fake_bootstrap_result, install_composed
+    from tests._fixtures.fake_project import fake_project
+
+    projects = [fake_project("a")]
+    install_composed(monkeypatch, fake_bootstrap_result(projects))
+    with registering_project("a"):
+
+        @instruction("a-tool")
+        async def a_tool() -> None: ...  # pragma: no cover — never run
+
+    real = completion_tree._child
+
+    def broken(group, ctx, name, pending_key):
+        if name == "a-tool":
+            raise OttoError("a-tool cannot be built")
+        return real(group, ctx, name, pending_key)
+
+    monkeypatch.setattr(completion_tree, "_child", broken)
+    cli = _completion_collectors(projects)
+    tree = serialize_tree(
+        _cli(), pending_key=PENDING_SUBCMD_ARGS_KEY, entry_scope=cli.entry_scope
+    ).tree
+    assert tree["commands"]["run"]["commands"]["a-tool"] == {
+        "name": "a-tool",
+        "params": [],
+        "commands": {},
+        "group": False,
+        "admission": "owner",
+        "owners": ["a"],
+    }
+
+
+def test_the_writers_contexts_carry_the_whole_universe_marker():
+    """Every synthetic context the serialiser builds is marked, for the readers that filter."""
+    from otto.config.completion_tree import _context
+    from otto.pre_lab_scope import WHOLE_UNIVERSE_KEY
+
+    cli = _cli()
+    root = _context(cli, "otto", None)
+    child = _context(cli, "otto", root)
+    assert root.meta[WHOLE_UNIVERSE_KEY] is True
+    assert child.meta[WHOLE_UNIVERSE_KEY] is True

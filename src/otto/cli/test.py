@@ -211,7 +211,7 @@ would cost each one; a test holds the two equal.
 
 
 @completion_source(kind="tests")
-def _names_completer(ctx: typer.Context, incomplete: str) -> list[str]:  # noqa: ARG001 — required by Typer autocompletion callback signature
+def _names_completer(ctx: typer.Context, incomplete: str) -> list[str]:
     """Completion source for ``NAMES``: the names pytest collected, from each project's table.
 
     Every test base name, every class around a test and each
@@ -229,7 +229,10 @@ def _names_completer(ctx: typer.Context, incomplete: str) -> list[str]:  # noqa:
 
     Reads the table itself rather than the ``names`` section every other
     completer reads: test names are not in it, so ``otto ho<TAB>`` never
-    validates the test tree.
+    validates the test tree. Only the tables of the projects taking part
+    are read (:func:`~otto.cli.completers.offered_roots`): a dropped
+    project's names are not offered, and its table is never checked or
+    waited for.
     """
     # The composition root: importing it installs the initiator that composes
     # the projects this reads (spec 2026-10-11 placement-and-phases §3.12).
@@ -238,19 +241,22 @@ def _names_completer(ctx: typer.Context, incomplete: str) -> list[str]:  # noqa:
     del bootstrap
     from ..config.collected_tests import completion_view
     from ..declared import get_projects
+    from .completers import offered_roots
 
-    names = completion_view(get_projects()).names
+    names = completion_view(get_projects(), roots=offered_roots(ctx)).names
     return [name for name in names if name.startswith(incomplete)]
 
 
 @completion_source(kind="markers")
-def _markers_completer(ctx: typer.Context, incomplete: str) -> list[str]:  # noqa: ARG001 — required by Typer autocompletion callback signature
+def _markers_completer(ctx: typer.Context, incomplete: str) -> list[str]:
     """Completion source for ``-m``/``--markers``: the markers pytest knows, and otto's own.
 
     Every marker pytest registered when it last collected the whole tree
     (declared in a pytest config file, by a conftest or by a plugin), every
     marker a recorded test applies, and :data:`otto.suite.markers.OTTO_MARKERS`;
-    read, seeded and refreshed exactly as ``NAMES`` is. The expression rule
+    read, seeded and refreshed exactly as ``NAMES`` is, over the same
+    projects' tables. otto's own markers are offered whichever projects take
+    part, none included. The expression rule
     (:func:`otto.utils.complete_marker_expression`) completes the identifier
     being typed and keeps the rest of the expression.
     """
@@ -263,8 +269,9 @@ def _markers_completer(ctx: typer.Context, incomplete: str) -> list[str]:  # noq
     from ..declared import get_projects
     from ..suite.markers import OTTO_MARKERS
     from ..utils import complete_marker_expression
+    from .completers import offered_roots
 
-    markers = {*completion_view(get_projects()).markers, *OTTO_MARKERS}
+    markers = {*completion_view(get_projects(), roots=offered_roots(ctx)).markers, *OTTO_MARKERS}
     return complete_marker_expression(sorted(markers), incomplete)
 
 

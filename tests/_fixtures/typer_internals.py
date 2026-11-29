@@ -26,6 +26,10 @@ from typer._click import _compat as click_compat
 # the reader in whatever module defined the prompt it is handed.
 from typer._click import termui
 
+# Builds the contexts a TAB descends into, as click's completion does before it
+# asks a completer: a test asks what the deepest one would tell a completer.
+from typer._click.shell_completion import _resolve_context as resolve_completion_context
+
 # Registers Typer's completion classes in click's registry, which a real
 # ``otto`` invocation does at startup; the differential test builds the bash
 # completer from that registry.
@@ -43,4 +47,10 @@ def runner_invokes(cmd: Any) -> AbstractContextManager[Any]:
     return mock.patch.object(typer.testing, "_get_command", return_value=cmd)
 
 
-__all__ = ["click_compat", "completion_init", "runner_invokes", "termui"]
+__all__ = [
+    "click_compat",
+    "completion_init",
+    "resolve_completion_context",
+    "runner_invokes",
+    "termui",
+]

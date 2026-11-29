@@ -123,7 +123,7 @@ def test_the_key_rides_the_names_section_and_read_cache_serves_it(projects_two_l
     from otto.cli.main import _completion_collectors
     from otto.config.cache_sections import _collect_names
 
-    payload = _collect_names(projects_two_labs, _completion_collectors())
+    payload = _collect_names(projects_two_labs, _completion_collectors(projects_two_labs))
     assert payload["docker_default_parent_by_lab"] == {"east": "test3"}
     cc.write_cache(
         projects_two_labs,
@@ -139,6 +139,7 @@ def test_the_key_rides_the_names_section_and_read_cache_serves_it(projects_two_l
 def test_read_cache_rejects_a_malformed_default_parent_map(tmp_path, monkeypatch):
     monkeypatch.setenv("OTTO_HOME", str(tmp_path))
     mock_project = MagicMock()
+    mock_project.name = "sut"  # a scope record stores the name
     mock_project.root = tmp_path / "sut"
     mock_project.root.mkdir()
     touch_settings(mock_project.root)

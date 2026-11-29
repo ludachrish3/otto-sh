@@ -49,7 +49,7 @@ import typer
 from rich import print as rprint
 from rich.text import Text
 
-from .completers import completion_source
+from .completers import completion_source, offered_values
 from .invoke import fail, print_error
 
 if TYPE_CHECKING:
@@ -149,7 +149,7 @@ def _docker_host_completer(ctx: typer.Context, incomplete: str) -> list[str]:
 
 
 @completion_source(kind="payload", key="docker_use_cases", sort=True)
-def _use_case_completer(ctx: typer.Context, incomplete: str) -> list[str]:  # noqa: ARG001 — required by Typer autocompletion callback signature
+def _use_case_completer(ctx: typer.Context, incomplete: str) -> list[str]:
     """Shell-completion source for the ``USE_CASE`` positional.
 
     Mirrors :func:`_docker_host_completer`'s cache/fallback shape exactly:
@@ -157,7 +157,8 @@ def _use_case_completer(ctx: typer.Context, incomplete: str) -> list[str]:  # no
     through to a live scan of the active projects' ``[[docker.use_cases]]`` on a
     miss so first-run completion still works. Not lab-scoped, unlike the host
     completer: a use-case is declared by PROJECTS, and which lab is selected
-    decides where its fragments land, not whether it exists.
+    decides where its fragments land, not whether it exists; but one no
+    project taking part declares is not offered (:func:`~otto.cli.completers.offered_values`).
     """
     # The composition root: importing it installs the initiator that composes
     # the projects this reads (spec 2026-10-11 placement-and-phases §3.12).
@@ -174,7 +175,9 @@ def _use_case_completer(ctx: typer.Context, incomplete: str) -> list[str]:  # no
     else:
         names = collect_docker_use_case_names(get_projects())
 
-    return sorted(n for n in names if n.startswith(incomplete))
+    return sorted(
+        n for n in offered_values(ctx, "docker_use_cases", names) if n.startswith(incomplete)
+    )
 
 
 def _names_or(key: str, collect: "Callable[[], Any]") -> Any:
@@ -188,8 +191,12 @@ def _names_or(key: str, collect: "Callable[[], Any]") -> Any:
 
 
 @completion_source(kind="payload", key="docker_images", sort=True)
-def _image_completer(ctx: typer.Context, incomplete: str) -> list[str]:  # noqa: ARG001 — required by Typer autocompletion callback signature
-    """Shell-completion source for ``IMAGE``: every declared ``[[docker.images]]`` name."""
+def _image_completer(ctx: typer.Context, incomplete: str) -> list[str]:
+    """Shell-completion source for ``IMAGE``: the declared ``[[docker.images]]`` names on offer.
+
+    Every name a project taking part declares
+    (:func:`~otto.cli.completers.offered_values`).
+    """
     # The composition root: importing it installs the initiator that composes
     # the projects this reads (spec 2026-10-11 placement-and-phases §3.12).
     from .. import bootstrap
@@ -200,7 +207,9 @@ def _image_completer(ctx: typer.Context, incomplete: str) -> list[str]:  # noqa:
 
     try:
         names = _names_or("docker_images", lambda: collect_docker_image_names(get_projects()))
-        return sorted(n for n in names if n.startswith(incomplete))
+        return sorted(
+            n for n in offered_values(ctx, "docker_images", names) if n.startswith(incomplete)
+        )
     except Exception:  # noqa: BLE001 — completion never crashes the shell
         return []
 
@@ -212,7 +221,9 @@ def _service_completer(ctx: typer.Context, incomplete: str) -> list[str]:
     """Shell-completion source for ``SERVICE``: the services of the ``USE_CASE`` on the line.
 
     Nothing is offered until a use-case is on the line (the services of an
-    unnamed use-case would be a guess).
+    unnamed use-case would be a guess). A service is offered while a project
+    taking part declares it in that use-case
+    (:func:`~otto.cli.completers.offered_values`, by use-case).
     """
     # The composition root: importing it installs the initiator that composes
     # the projects this reads (spec 2026-10-11 placement-and-phases §3.12).
@@ -232,14 +243,21 @@ def _service_completer(ctx: typer.Context, incomplete: str) -> list[str]:
             "docker_services_by_use_case",
             lambda: collect_docker_services_by_use_case(get_projects()),
         )
-        return sorted(s for s in by_use_case.get(use_case, []) if s.startswith(incomplete))
+        services = offered_values(
+            ctx, "docker_services_by_use_case", by_use_case.get(use_case, []), qualifier=use_case
+        )
+        return sorted(s for s in services if s.startswith(incomplete))
     except Exception:  # noqa: BLE001 — completion never crashes the shell
         return []
 
 
 @completion_source(kind="payload", key="active_projects", sort=True)
-def _active_project_completer(ctx: typer.Context, incomplete: str) -> list[str]:  # noqa: ARG001 — required by Typer autocompletion callback signature
-    """Shell-completion source for ``--project``: every active project's name."""
+def _active_project_completer(ctx: typer.Context, incomplete: str) -> list[str]:
+    """Shell-completion source for ``--project``: every active project's name that takes part.
+
+    A project the selection drops is not offered
+    (:func:`~otto.cli.completers.offered_values`).
+    """
     # The composition root: importing it installs the initiator that composes
     # the projects this reads (spec 2026-10-11 placement-and-phases §3.12).
     from .. import bootstrap
@@ -250,7 +268,9 @@ def _active_project_completer(ctx: typer.Context, incomplete: str) -> list[str]:
 
     try:
         names = _names_or("active_projects", lambda: collect_active_project_names(get_projects()))
-        return sorted(n for n in names if n.startswith(incomplete))
+        return sorted(
+            n for n in offered_values(ctx, "active_projects", names) if n.startswith(incomplete)
+        )
     except Exception:  # noqa: BLE001 — completion never crashes the shell
         return []
 
@@ -362,7 +382,8 @@ def _tag_completer(ctx: typer.Context, incomplete: str) -> list[str]:
 def _image_ref_completer(ctx: typer.Context, incomplete: str) -> list[str]:
     """Shell-completion source for ``image rm IMAGE``: declared names, then observed references.
 
-    The declared ``[[docker.images]]`` names sorted (what a build tags), then
+    The declared ``[[docker.images]]`` names on offer, sorted (what a build
+    tags; ``_image_completer``'s, so a dropped project's are not), then
     the references the daemons last listed, each offered once. With
     ``--parent``, that host's daemon. Without it the verb runs on every
     docker-capable host, so TAB offers the union over the selected labs'

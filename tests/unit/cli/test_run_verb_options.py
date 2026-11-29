@@ -468,11 +468,12 @@ def _serialized_cli() -> "tuple[dict, dict]":
     from otto.cli.main import PENDING_SUBCMD_ARGS_KEY, _completion_collectors, app
     from otto.config.completion_tree import serialize_tree
 
-    cli = _completion_collectors()
+    cli = _completion_collectors([])
     tree = serialize_tree(
         typer.main.get_command(app),
         pending_key=PENDING_SUBCMD_ARGS_KEY,
         leaf_candidates=cli.leaf_candidates,
+        entry_scope=cli.entry_scope,
     ).tree
     return tree, cli.option_candidates()
 

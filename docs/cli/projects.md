@@ -167,6 +167,12 @@ project's load errors fatal.
 First-party instructions and commands (`status`, `install`, `otto inventory`
 and the rest of the built-ins) have no owning project and are never refused.
 
+Help and tab completion follow the same rule before the command runs:
+`otto --lab bench run --help` does not list `flash-radio`, and
+`otto --lab bench run <TAB>` does not offer it. Only the listing hides it;
+typed in full, it reaches the refusal above. What help and TAB offer, and how
+to see a hidden entry, is in {ref}`project-scope-help`.
+
 ### Tests and listings search only the active projects
 
 `otto test`, `--list-tests`, the dry run and `--list-markers` look only in the
@@ -335,7 +341,10 @@ in play.  When none does, the empty-scope refusal comes first; every command's
 outcome, `otto run cleanup`'s skip line included, is in
 {ref}`the forced-on table <project-scope-forced-on>`.
 
-**Help and completion always list every instruction.** Activation is decided
-per invocation, and `otto run -h` is not an invocation of any instruction — so
-`flash-radio` is listed under `--lab bench` even though running it there is
-refused.
+**Help and completion are decided before the lab loads.** They read only `-l`,
+`-I`, `-E` and `lab_patterns`, never `host_patterns`. If radio-fw's
+`host_patterns` match no host in `radio`, `otto --lab radio run --help` still
+lists `flash-radio`, though running it there is refused: with the empty-scope
+refusal when no other project puts a host in play, else naming the patterns
+([the third shape](#instruction-dispatch-refuses-and-tells-you-how-to-undo-it)).
+The rest of what help and TAB offer is in {ref}`project-scope-help`.

@@ -6,11 +6,14 @@ Host-id completion must be lab-scoped everywhere host ids are accepted —
 live here rather than in any one subapp.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import typer
+
+if TYPE_CHECKING:
+    from ..config.project import Project
 
 _F = TypeVar("_F", bound=Callable[..., Any])
 
@@ -56,6 +59,101 @@ def selected_lab_names(ctx: typer.Context) -> list[str]:
     return list(scope_selection(ctx).labs)
 
 
+def offered_values(
+    ctx: typer.Context,
+    key: str,
+    values: Iterable[str],
+    *,
+    qualifier: "str | None" = None,
+    projects: "Callable[[], Sequence[Project]] | None" = None,
+) -> list[str]:
+    """Return the payload *values* of ``names`` key *key* the invocation *ctx* offers, in order.
+
+    THE filter of an owned payload's TAB (each key of
+    ``otto.config.completion_cache.PAYLOAD_OWNERS``): a value is offered
+    when it is unowned (no owner, or the user file's ``None``) or one of its
+    owners takes part in the walk (:data:`~otto.pre_lab_scope.ADMIT_WALK`
+    under :func:`~otto.cli.invoke.offered_scope`), through the menus' own
+    loop, :func:`~otto.cli.invoke.offered_names`. *values* come back as
+    they are when :func:`payloads_filtered` says nothing is filtered.
+
+    The owners are the installed cache's ``owners[key]`` (validated before it
+    was installed: an ``owners`` missing an owned key is not installed), one
+    level down under *qualifier* for a nested key (a service's use-case);
+    with no cache, that key's attributed enumeration alone, over *projects*
+    (the composed projects when not given; a completer that must not run
+    init code passes discovery's).
+    """
+    from .invoke import offered_names
+
+    listed = list(values)
+    if not payloads_filtered(ctx):
+        return listed
+    from ..instruction_catalog import InstructionAdmission
+    from ..pre_lab_scope import ADMIT_WALK
+
+    owners = _payload_owners(key, qualifier, projects)
+
+    def admission_of(value: str) -> "InstructionAdmission | None":
+        named = owners.get(value)
+        return InstructionAdmission(ADMIT_WALK, list(named)) if named else None
+
+    return offered_names(ctx, listed, admission_of)
+
+
+def _payload_owners(
+    key: str, qualifier: "str | None", projects: "Callable[[], Sequence[Project]] | None"
+) -> "dict[str, list[str | None]]":
+    """Return *key*'s owner map, under *qualifier* when given: the cache's, else its collector's.
+
+    An installed cache's ``owners`` holds every owned key
+    (``otto.pre_lab_scope.valid_owners``), so it is read as it is.
+    """
+    from ..registry import get_completion_names
+
+    cached = (get_completion_names() or {}).get("owners")
+    if isinstance(cached, dict):
+        table = cached[key]
+    else:
+        from ..config.completion_cache import PAYLOAD_OWNERS
+
+        if projects is None:
+            from ..declared import get_projects
+
+            projects = get_projects
+        table = PAYLOAD_OWNERS[key](projects())
+    if qualifier is not None:
+        table = table.get(qualifier, {})
+    return table if isinstance(table, dict) else {}
+
+
+def payloads_filtered(ctx: typer.Context) -> bool:
+    """Say whether the invocation *ctx* filters what its projects declare: payloads, test names.
+
+    THE gate of :func:`offered_values` and :func:`offered_roots` (the shim's
+    ``_filtering`` mirrors it): something can be dropped
+    (:func:`~otto.cli.invoke.offered_scope` keeps a set: a ``-l``,
+    ``OTTO_LAB`` or ``-E``) and the command is scoped
+    (:func:`~otto.cli.invoke.scoping_applies`: not ``scoped=False``, nor
+    ``__cli_scoped__ = False``).
+    """
+    from .invoke import offered_scope, scoping_applies
+
+    return offered_scope(ctx).kept is not None and scoping_applies(ctx)
+
+
+def offered_roots(ctx: typer.Context) -> "list[str] | None":
+    """Return the roots of the projects whose tests the invocation *ctx* offers; ``None``: all.
+
+    :func:`~otto.cli.invoke.kept_roots` (the projects the walk visits: a
+    test belongs to the project whose table holds it), or ``None`` when
+    :func:`payloads_filtered` says nothing is filtered, as :func:`offered_values`.
+    """
+    from .invoke import kept_roots
+
+    return kept_roots(ctx) if payloads_filtered(ctx) else None
+
+
 def lab_scoped_host_ids(ctx: typer.Context) -> list[str]:
     """Every completable host id, scoped to the selected lab when one is chosen.
 
@@ -66,8 +164,15 @@ def lab_scoped_host_ids(ctx: typer.Context) -> list[str]:
     Prefers the completion-cache entry populated by the slow path (same file
     that backs suite/instruction completion, wiped by ``otto cache clear``).
     Falls through to a live ``lab.json`` scan on cache miss so first-run
-    completion still works.
+    completion still works. A declared container id is offered only while a
+    project declaring it takes part (:func:`offered_values`, key ``hosts``);
+    a physical or built-in host is unowned, so always.
     """
+    return offered_values(ctx, "hosts", _host_ids_in_lab(ctx))
+
+
+def _host_ids_in_lab(ctx: typer.Context) -> list[str]:
+    """Every host id the selected labs (else the fleet) hold, before any project is dropped."""
     # The composition root: importing it installs the initiator that composes
     # the projects this reads (spec 2026-10-11 placement-and-phases §3.12).
     from .. import bootstrap

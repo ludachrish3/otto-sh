@@ -12,7 +12,7 @@ when it is the one handed in. It lets ``entry`` write the cache in a child
 process (the way a user's ``otto --help`` does) and requires the stored
 ``names`` and ``shim`` payloads to equal what the sections collect from the
 same collectors, per section key. A writer that bypasses the collectors, or
-passes the real app or key, stores something else and fails here. So does one
+passes the real app, key or scope seams, stores something else and fails here. So does one
 that passes its own project list: of the two projects, the second's required
 dependency is missing, so the dependency-ordered list (``bootstrap()``'s
 ``ordered_projects``) leaves it out while discovery, the list the sections read,
@@ -63,15 +63,18 @@ def root():
     pass
 
 
-def marked():
-    cli = real()
+def marked(projects):
+    cli = real(projects)
     return CliCollectors(
-        instructions=lambda: [*cli.instructions(), {"name": "zz-parity-instruction"}],
-        commands=lambda: [*cli.commands(), {"name": "zz-parity-command"}],
+        instructions=lambda scope: [*cli.instructions(scope), {"name": "zz-parity-instruction"}],
+        commands=lambda scope: [*cli.commands(scope), {"name": "zz-parity-command"}],
         app=toy,
         pending_key=KEY,
         option_candidates=cli.option_candidates,
         leaf_candidates=cli.leaf_candidates,
+        node_admission=cli.node_admission,
+        node_scoped=lambda path, callback: path != ("zz-parity-app",),
+        builtin_markers=cli.builtin_markers,
     )
 
 
@@ -86,7 +89,7 @@ from otto.config.project import discover
 from otto.config.cache_sections import section_by_name
 
 projects = discover().projects
-cli = marked()
+cli = marked(projects)
 print(json.dumps({
     "names": section_by_name("names").collect(projects, cli),
     "shim": section_by_name("shim").collect(projects, cli),
@@ -130,6 +133,8 @@ def test_entry_stores_what_the_sections_collect(project_env):
     assert {"name": "zz-parity-command"} in names["commands"]
     assert set(names["option_candidates"]) == {"rows", "uses"}
     assert list(shim["tree"]["commands"]) == ["zz-parity-app"]  # the toy app, under its key
+    assert shim["tree"]["commands"]["zz-parity-app"]["scoped"] is False  # the handed-in seam
+    assert len(names["project_scopes"]) == 2  # the dependency-skipped project's record too
     assert len(shim["tables"]) == 2  # the dependency-skipped project too
     for section, payload in [["names", names], ["shim", shim]]:
         assert sorted(payload) == sorted(collected[section]), section

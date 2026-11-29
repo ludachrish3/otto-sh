@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 from typing_extensions import final
 
-from ..config.scope import PreLabReason
+from ..config.scope import required_edges
 from .errors import ProjectLoadError, ProjectSelectionError
 
 if TYPE_CHECKING:
@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from ..config.project import Project
     from ..config.scope import BootstrapError
     from ..declared import BootstrapResult
+    from ..pre_lab_scope import PreLabReason
 
 
 @final
@@ -39,7 +40,7 @@ class DemotedProject:
     """The project's name as discovered."""
     normalized_name: str
     """The project's normalised name, the spelling the project switches take."""
-    reason: PreLabReason
+    reason: "PreLabReason"
     labs: list[str] = dataclasses.field(default_factory=list)
     """The lab selection an ``"out_of_scope"`` verdict was made against."""
 
@@ -70,7 +71,7 @@ class RequiredProject:
     """The project's name as discovered."""
     normalized_name: str
     """The project's normalised name, the spelling the project switches take."""
-    reason: PreLabReason
+    reason: "PreLabReason"
     """Why the project is inactive on its own, switched off or outside the labs."""
     required_by: list[str]
     """The active projects that require it, directly or transitively, by discovered name."""
@@ -85,7 +86,7 @@ class RequiredProject:
 
 
 def _inactive_reason_text(
-    reason: PreLabReason,
+    reason: "PreLabReason",
     normalized_name: str,
     labs: list[str],
     *,
@@ -179,9 +180,9 @@ def classify_load_errors(
     job, at the CLI and ``open_context`` boundary.
     """
     from ..config.scope import pre_lab_inactive_reason
-    from ..models.dependencies import normalize_name
+    from ..pre_lab_scope import normalize
 
-    def inactive_reason(project: "Project") -> PreLabReason | None:
+    def inactive_reason(project: "Project") -> "PreLabReason | None":
         return pre_lab_inactive_reason(project, labs=labs, include=include, exclude=exclude)
 
     by_dir = {str(project.root): project for project in result.projects}
@@ -197,7 +198,7 @@ def classify_load_errors(
         if project is None:
             fatal.append(err)
             continue
-        name = normalize_name(project.name)
+        name = normalize(project.name)
         reason = inactive_reason(project)
         if reason is None:
             fatal.append(err)
@@ -227,28 +228,20 @@ def _required_by(active: "list[Project]", projects: "list[Project]") -> dict[str
     """Map each normalised name *active* reach through required dependencies to its requirers.
 
     The walk is transitive, and the requirers are the *active* projects'
-    discovered names, in *active*'s order. It follows only the edges the
-    dependency pass found satisfied: an unsatisfied required dependency names
-    no project that could be reached, and its dependent already carries its
-    own error. A name is walked at most once per active project, so a required
-    cycle terminates.
+    discovered names, in *active*'s order. It follows only the edges
+    :func:`otto.config.scope.required_edges` extracts, the ones the dependency
+    pass found satisfied. A name is walked at most once per active project, so
+    a required cycle terminates.
     """
-    from ..models.dependencies import normalize_name
+    from ..pre_lab_scope import normalised_edges, normalize, required_by
 
-    by_name: dict[str, list[Project]] = {}
-    for project in projects:
-        by_name.setdefault(normalize_name(project.name), []).append(project)
+    edges = normalised_edges(required_edges([*projects, *active]).items())
+    kept = list(dict.fromkeys(normalize(project.name) for project in active))
+    reached = required_by(kept, edges)
     requirers: dict[str, list[str]] = {}
-    for root in active:
-        reached: set[str] = set()
-        stack = [root]
-        while stack:
-            for dep in stack.pop().dependencies:
-                if dep.required and dep.status == "satisfied" and dep.normalized not in reached:
-                    reached.add(dep.normalized)
-                    stack.extend(by_name.get(dep.normalized, []))
-        for name in reached:
-            requirers.setdefault(name, []).append(root.name)
+    for name, roots in reached.items():
+        wanted = set(roots)
+        requirers[name] = [p.name for p in active if normalize(p.name) in wanted]
     return requirers
 
 
@@ -267,18 +260,20 @@ def required_by_active(
     its requirements count. Once the lab is built that project is inactive,
     and what it requires no longer counts.
     """
-    from ..models.dependencies import normalize_name
+    from ..pre_lab_scope import normalize
 
-    return normalize_name(owner) in _required_by(list(active), list(projects))
+    return normalize(owner) in _required_by(list(active), list(projects))
 
 
 def _normalised(names: list[str]) -> list[str]:
     """PEP 503-normalise *names*, dropping repeats, keeping first-seen order."""
-    from ..models.dependencies import normalize_name
+    if not names:
+        return []  # nothing to normalise: a run with no -I/-E never loads the scope leaf
+    from ..pre_lab_scope import normalize
 
     out: list[str] = []
     for name in names:
-        norm = normalize_name(name)
+        norm = normalize(name)
         if norm not in out:
             out.append(norm)
     return out
@@ -326,13 +321,13 @@ def select_projects_with_refused(
     """
     import difflib
 
-    from ..models.dependencies import normalize_name
+    from ..pre_lab_scope import known_names
 
     check_project_overlap(include=include, exclude=exclude)
     inc, exc = _normalised(include), _normalised(exclude)
     if not (inc or exc):
         return ProjectSelection()
-    known = sorted({normalize_name(project.name) for project in projects} | set(refused))
+    known = sorted(known_names(project.name for project in projects) | set(refused))
     for field, names in (("include_projects", inc), ("exclude_projects", exc)):
         for name in names:
             if name in known:
@@ -359,7 +354,7 @@ def check_projects(
     it, when an active project requires it (directly or through a chain of
     required dependencies), or when no discovered project owns it (a
     ``settings.toml`` that failed to parse). Inactivity is the pre-lab projection
-    (:func:`otto.config.scope.inactive_before_lab`): the explicit switches plus
+    (:func:`otto.config.scope.pre_lab_inactive_reason`): the explicit switches plus
     lab-name inference. A project that is inactive only because it is
     host-starved cannot be seen before the lab, so its errors stay fatal.
     Bootstrap warnings never gate.

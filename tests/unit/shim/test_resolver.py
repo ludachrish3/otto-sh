@@ -72,7 +72,7 @@ def _tree():
                 "labs",
                 multiple=True,
                 sep="+",
-                source={"kind": "payload", "key": "labs", "sort": True, "sep": "+"},
+                source={"kind": "payload", "key": "offered_labs", "sort": True, "sep": "+"},
             ),
             _param(["--field", "--debug"], "debug", takes_value=False),
             _param(
@@ -178,7 +178,7 @@ def _tree():
 NAMES = {
     "hosts": ["a1", "local", "z1"],
     "hosts_by_lab": {"east": ["a1"], "west": ["z1"]},
-    "labs": ["east", "west"],
+    "offered_labs": ["east", "west"],
     "term_backends": ["ssh", "telnet"],
     "host_classes_by_id": {"z1": "zephyr", "a1": "unix"},
     "logins_by_host": {

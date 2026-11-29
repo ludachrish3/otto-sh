@@ -25,6 +25,7 @@ from .builtin_commands import register_builtin_commands
 from .invoke import prepare_command_target
 
 if TYPE_CHECKING:
+    from ..config.cache_sections import EntryPath, EntryScope
     from ..declared import BootstrapResult
     from ..params import Registration
 
@@ -412,6 +413,20 @@ def _accepts_beneath(spec: CommandSpec, command: Any) -> bool:
     return any(_accepts_beneath(spec, child) for child in children.values())
 
 
+def _whole_universe_context(group: Any) -> Any:
+    """Return a context for *group* that lists every child, whatever the invocation selects.
+
+    Marked :data:`~otto.pre_lab_scope.WHOLE_UNIVERSE_KEY`, as the
+    completion-cache writer's contexts are: whether an entry names a command
+    is a fact of the registrations, never of one run's ``-l``/``-I``/``-E``.
+    """
+    from ..pre_lab_scope import WHOLE_UNIVERSE_KEY
+
+    ctx = typer.Context(group)
+    ctx.meta[WHOLE_UNIVERSE_KEY] = True
+    return ctx
+
+
 def _beneath_group_error(spec: CommandSpec, name: str, group: Any) -> str | None:
     """Judge *name* beneath the resolved *group* of *spec*: it exists, and it accepts."""
     children = getattr(group, "commands", None)
@@ -419,7 +434,7 @@ def _beneath_group_error(spec: CommandSpec, name: str, group: Any) -> str | None
         return f"otto {spec.name} is a single command, with no command {name!r} beneath it"
     child = children.get(name)
     if child is None:
-        if name in group.list_commands(typer.Context(group)):
+        if name in group.list_commands(_whole_universe_context(group)):
             # A child the group builds only when asked (an instruction under
             # `run`, judged from its table above): building it here would
             # import project code.
@@ -627,7 +642,14 @@ def refuse_bad_entries(
 # _completion_collectors). They are not public and stay out of __all__.
 
 
-def collect_current_commands() -> list[dict[str, Any]]:
+def _scope_of(
+    entry_scope: "EntryScope | None", path: "EntryPath", callback: object
+) -> dict[str, Any]:
+    """Return the scope fields *entry_scope* gives the entry at *path*; none without one."""
+    return {} if entry_scope is None else entry_scope(path, callback)
+
+
+def collect_current_commands(entry_scope: "EntryScope | None" = None) -> list[dict[str, Any]]:
     """Read the currently-registered instructions with their own options.
 
     Must be called after :func:`otto.bootstrap.bootstrap` has finished
@@ -660,7 +682,8 @@ def collect_current_commands() -> list[dict[str, Any]]:
         callback = app.registered_commands[0].callback if app.registered_commands else None
         options = serialize_options(callback, command_name=name) if callback else []
         accepts = leaf_accepts_options(spec, callback, beneath_group=True)
-        out.append({"name": name, "options": options, "accepts_options": accepts})
+        row = {"name": name, "options": options, "accepts_options": accepts}
+        out.append({**row, **_scope_of(entry_scope, (INSTRUCTION_GROUP, name), callback)})
     return out
 
 
@@ -790,7 +813,9 @@ def _typer_children(app: typer.Typer) -> list[_TyperChild]:
     return children
 
 
-def _serialize_cli_children(app: Any, spec: CommandSpec) -> list[dict[str, Any]]:
+def _serialize_cli_children(
+    app: Any, spec: CommandSpec, path: "EntryPath", entry_scope: "EntryScope | None"
+) -> list[dict[str, Any]]:
     """Serialize a third-party Typer group's children for the cache.
 
     Children reuse the instruction/suite option schema (rebuilt by
@@ -804,7 +829,9 @@ def _serialize_cli_children(app: Any, spec: CommandSpec) -> list[dict[str, Any]]
     a sub-app added with a name stays a group whatever it holds (Typer
     flattens only the top-level app, ``_typer_app_flattens``); one added
     with no name has its commands merged into its parent's, as Typer merges
-    them.
+    them. With *entry_scope* each child carries the scope fields of its
+    command path beneath *path*: a leaf's asked with its callback, a group's
+    with none, as the tree's nodes are.
     """
     from ..config.completion_cache import serialize_options
     from .invoke import leaf_accepts_options
@@ -812,6 +839,7 @@ def _serialize_cli_children(app: Any, spec: CommandSpec) -> list[dict[str, Any]]
     children: list[dict[str, Any]] = []
     for child in _typer_children(app):
         info = child.info
+        where = (*path, child.name)
         if not child.is_group:
             children.append(
                 {
@@ -821,6 +849,7 @@ def _serialize_cli_children(app: Any, spec: CommandSpec) -> list[dict[str, Any]]
                     "accepts_options": leaf_accepts_options(
                         spec, info.callback, beneath_group=True
                     ),
+                    **_scope_of(entry_scope, where, info.callback),
                 }
             )
             continue
@@ -831,15 +860,16 @@ def _serialize_cli_children(app: Any, spec: CommandSpec) -> list[dict[str, Any]]
             {
                 "name": child.name,
                 "help": ghelp,
-                "commands": _serialize_cli_children(sub, spec),
+                "commands": _serialize_cli_children(sub, spec, where, entry_scope),
                 "options": serialize_options(callback, command_name=child.name) if callback else [],
                 "accepts_options": _accepts_beneath(spec, typer.main.get_group(sub)),
+                **_scope_of(entry_scope, where, None),
             }
         )
     return children
 
 
-def collect_cli_commands() -> list[dict[str, Any]]:
+def collect_cli_commands(entry_scope: "EntryScope | None" = None) -> list[dict[str, Any]]:
     """Snapshot third-party top-level CLI commands for the completion cache.
 
     Reads the live :data:`otto.cli.registry.CLI_COMMANDS` registry and
@@ -862,6 +892,11 @@ def collect_cli_commands() -> list[dict[str, Any]]:
     ``"pkg.mod:attr"`` loader's module: a slow-path-only, once-per-cache-
     refresh cost, contained per command (a broken loader degrades that entry
     to name+help and real dispatch still reports the import error loudly).
+
+    With *entry_scope* (``otto.config.cache_sections.CliCollectors.entry_scope``)
+    every entry, children included, carries the scope fields its tree node
+    carries: a single command's asked with its callback, a group's and a
+    broken loader's with none.
     """
     import logging
 
@@ -880,6 +915,7 @@ def collect_cli_commands() -> list[dict[str, Any]]:
             "lab_free": spec.lab_free,
             "accepts_options": leaf_accepts_options(spec, None, beneath_group=False),
         }
+        leaf: object = None  # the single command's callback; None for a group
         try:
             loader = spec.loader
             if isinstance(loader, str):
@@ -889,15 +925,17 @@ def collect_cli_commands() -> list[dict[str, Any]]:
             if isinstance(loader, typer.Typer):
                 if _typer_app_flattens(loader):
                     cmd_info = loader.registered_commands[0]
+                    leaf = cmd_info.callback
                     options = serialize_options(cmd_info.callback, command_name=spec.name)
                 else:
-                    commands = _serialize_cli_children(loader, spec)
+                    commands = _serialize_cli_children(loader, spec, (name,), entry_scope)
                     if commands:
                         entry["commands"] = commands
                     callback = _group_callback(loader)
                     if callback is not None:
                         options = serialize_options(callback, command_name=spec.name)
             elif callable(loader):
+                leaf = loader
                 options = serialize_options(loader, command_name=spec.name)
             if options:
                 entry["options"] = options
@@ -914,7 +952,7 @@ def collect_cli_commands() -> list[dict[str, Any]]:
             if not is_containable(e):
                 raise
             log.debug(f"completion-cache: no child metadata for {spec.name!r}: {e!r}")
-        out.append(entry)
+        out.append({**entry, **_scope_of(entry_scope, (name,), leaf)})
     return out
 
 

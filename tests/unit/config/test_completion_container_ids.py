@@ -120,3 +120,25 @@ def test_a_fragment_naming_an_unknown_handle_is_skipped_not_raised(tmp_path):
 
     assert "server47.soak.api" in ids, "the resolvable fragment still completes"
     assert not any(".integration." in i for i in ids)
+
+
+def test_an_id_two_projects_declare_names_both_owners(tmp_path):
+    """One use-case and service in two projects is one id, owned by both, once each."""
+    from otto.config.completion_cache import collect_host_ids_by_lab, container_ids_by_owner
+
+    def docker():
+        return DockerSettings(
+            composes=(_compose("core", "api"),),
+            use_cases=(DockerUseCase(name="integration", composes=("core",)),),
+        )
+
+    (tmp_path / "one").mkdir()
+    (tmp_path / "two").mkdir()
+    projects = [
+        _project(tmp_path / "one", name="acme", docker=docker()),
+        _project(tmp_path / "two", name="beta", docker=docker()),
+    ]
+    owners = container_ids_by_owner(projects)
+    assert owners == {"server47.integration.api": ["acme", "beta"]}, "physical hosts are absent"
+    assert "server47" in collect_host_ids(projects)
+    assert set(owners) <= set(collect_host_ids_by_lab(projects)["east"])

@@ -5,7 +5,9 @@
 A lab database can describe every host an organization owns; a given project
 usually cares about a fraction of them.  The `[project]` table in
 `.otto/settings.toml` is where a project declares its **fleet of interest** — the
-labs it applies to, and the hosts it targets inside them.
+labs it applies to, and the hosts it targets inside them.  The same declaration
+decides which projects take part in a run, and with them what help and tab
+completion offer ({ref}`project-scope-help`).
 
 ```toml
 # .otto/settings.toml
@@ -27,7 +29,9 @@ lab is applicable **and any** `host_patterns` entry matches its id.
 `lab_patterns`
 : The labs this project applies to.  There is **no default**, and leaving the
   key out of a `[project]` table you did write is not "every lab" — it compiles
-  to no patterns, which matches nothing.  Every-lab is spelled `[".*"]`.
+  to no patterns, which matches nothing.  Every-lab is spelled `[".*"]`.  A
+  project with no `[project]` table at all is different: it applies to every
+  lab ({ref}`project-scope-active`).
 
 `host_patterns`
 : The hosts of interest within those labs.  Defaults to `[".*"]` — every host
@@ -37,8 +41,10 @@ lab is applicable **and any** `host_patterns` entry matches its id.
 ```{warning}
 Writing `[project]` **without** `lab_patterns` declares a project that applies to
 no lab at all.  That is not a quiet no-op: the project is excluded, and if it is
-the project driving the run, every project-layer verb aborts naming the loaded
-labs and your patterns.  A `[project]` table with only `host_patterns` in it is
+the project driving the run (the first `OTTOPATH` entry), every project
+instruction (`install`, `status` and the rest) aborts naming the loaded labs and
+your patterns ([When a declaration and the loaded lab
+disagree](../../cli/run/defaults.md#when-a-declaration-and-the-loaded-lab-disagree)).  A `[project]` table with only `host_patterns` in it is
 the shape that hits this.
 ```
 
@@ -92,7 +98,8 @@ part in an invocation is left out of what the surfaces below search or show.
 Who takes part is the activation rule in {doc}`../../cli/projects` (an
 explicit `-E` or `-I` first, then
 `lab_patterns` and `host_patterns` against the loaded labs); a project with no
-`[project]` table always takes part.
+`[project]` table always takes part.  That page calls a project that takes
+part *active*; the two words mean the same.
 
 A lab is *selected* with `-l` / `--lab` (one option, two spellings) or the
 `OTTO_LAB` environment variable.  Two tiers decide who takes part, by what the
@@ -105,7 +112,8 @@ surface knows when it runs:
   are known, so only the lab axis can decide.  A host-starved project still
   takes part here, since its hosts cannot be seen before the lab loads.  That
   is the one difference between the tiers.  It applies to a lab-free command
-  ({doc}`../../cli/projects`), and to the placement of declared docker
+  ({doc}`../../cli/projects`), to help and tab completion
+  ({ref}`project-scope-help`), and to the placement of declared docker
   containers while the lab is built: a host-starved project still gets
   container ids it does not deploy ({ref}`docker-container-hosts`).
 
@@ -119,14 +127,15 @@ stderr:
 no lab selected, showing every project; -l <lab> narrows
 ```
 
-These surfaces show or search only the projects that take part:
+These surfaces leave out a project that does not take part:
 
 | Surface | What is left out |
 | ------- | ---------------- |
 | `otto --list-labs` | labs the project's `lab_patterns` do not match |
 | `otto test`, `--list-tests`, `-n test` | the project's tests, never collected |
 | `otto test --list-markers` | the project's marker panel |
-| `otto run --list-instructions` | the project's instructions panel |
+| `otto run --list-instructions` | the project's instructions panel, unless a project that takes part requires it: then the panel lists only its standalone instructions, which still run |
+| `otto --help`, `otto run --help` and tab completion | the project's root commands and instructions, and the names it declares ({ref}`project-scope-help`) |
 | `--list-products`, `--list-tools` | the project's rows |
 | `otto docker` builds, image lists and use-cases | the project's images and use-case fragments |
 | `otto inventory` | the project's `[inventory]` table |
@@ -135,6 +144,86 @@ These surfaces show or search only the projects that take part:
 
 A name only a left-out project holds is refused with a line saying why that
 project was not searched; {ref}`the three not-searched forms <not-searched-lines>` are listed there.
+
+(project-scope-help)=
+
+## What help and tab completion offer
+
+Help menus and tab completion offer only what the projects that take part
+contribute.  Say the project `radio-fw` declares `lab_patterns = ["radio"]`
+and registers the instruction `flash-radio`:
+
+- `otto --lab radio run --help` lists `flash-radio`, and
+  `otto --lab radio run <TAB>` offers it.
+- `otto --lab bench run --help` does not list it, and
+  `otto --lab bench run <TAB>` does not offer it: radio-fw takes no part
+  under `bench`.
+- `otto -E radio-fw run --help` does not list it either: `-E` switched
+  radio-fw off.
+
+With no lab selected, only `-E` leaves a project out.
+
+Help and completion are decided as when no lab is loaded yet
+({ref}`project-scope-active`): from the lab selection (`-l` or `OTTO_LAB`),
+`-I`, `-E` and each project's `lab_patterns`.  `host_patterns` play no part,
+so a host-starved project's entries are still offered, though running one
+can then be refused or skipped.
+
+A project *requires* another when it lists it under `[dependencies]`
+`required` ([declaring dependencies](../settings.md#declaring-dependencies-between-projects)).
+Only a project that takes part makes its requirements count.  Say
+`radio-app` requires `lib`, and `lib` takes no part on its own: while
+`radio-app` takes part, `lib`'s root commands and standalone instructions are
+offered, because they run then; under `-E radio-app`, they are not.
+
+| Entry or value | Offered when |
+| -------------- | ------------ |
+| a project's root command (`otto --help`, `otto <TAB>`) | its project takes part, or a project that takes part requires it: the command runs then ([dispatch](../../cli/projects.md#instruction-dispatch-refuses-and-tells-you-how-to-undo-it)) |
+| a project's standalone instruction (`otto run --help`, `otto run <TAB>`) | the same |
+| an instruction several projects implement, such as `deploy` ([project instructions](../../setup/project-instructions.md#project-instructions)) | a project that implements it, in its own actions class or one it inherits, takes part |
+| a name a project declares: its test names and markers, docker use-cases, services and images, `--project` names, `--inventory` names, declared container ids | a project that declares it takes part; being required is not enough, since a run skips a project that only another one requires |
+| otto's own commands, instructions and markers, a lab's hosts other than declared containers, and the inventories your [user-level settings](../settings.md#user-level-settings) declare | always |
+
+Five rules go with the table:
+
+- **`-l <TAB>` follows `-I` but not `-E`.**  It offers the labs some project's
+  `lab_patterns` match.  It offers every lab the lab sources define
+  ({doc}`../host-sources`) while any project has no `[project]` table, and
+  once `-I` names a project: either project takes part under any lab, so
+  every lab is one the line accepts.  `otto -I radio-fw -l <TAB>` offers
+  `bench` too.  `-E` never changes what it offers.  `-I <TAB>` and
+  `-E <TAB>` offer every discovered project ({ref}`project-scope-exceptions`).
+- **Only the listing hides.**  A name left out is still found when you type
+  it in full, but its project still takes no part.
+  `otto --lab bench run flash-radio --help` prints its help;
+  `otto --lab bench run flash-radio` is refused with the activation hint
+  ({doc}`../../cli/projects`).  A mistyped name gets a "Did you mean" only
+  for an offered name, so `otto --lab bench run flsh-radio` does not
+  suggest `flash-radio`.
+- **To run a hidden entry, bring its project in**: `-I radio-fw`
+  (`otto --lab bench -I radio-fw run flash-radio`), or a lab its
+  `lab_patterns` match.  `-I` lists it in help and TAB too.  Typing its name
+  alone gets you only its `--help`.
+- **An unscoped command offers everything beneath it.**  Below a command
+  registered `scoped=False`, or a leaf marked `__cli_scoped__ = False`
+  ({ref}`extending-cli-scope`), help and TAB offer every project's entries
+  and values.  The command's own name in the root menu still follows its
+  project: being unscoped decides what a command sees, not who may run it.
+  No setting keeps a project's root command listed whatever the run: it is
+  listed whenever its project takes part, so a project with no `[project]`
+  table, or with `lab_patterns = [".*"]`, lists it under every lab, and only
+  `-E` hides it.
+- **Help checks the switches.**  `otto -I radio-fww --help` and
+  `otto -I radio-fww run --help` exit 2 with the unknown-name error, as a
+  command does ({doc}`../../cli/projects`).  A TAB never exits.  A lab name
+  no source declares (`otto -l nosuchlab --help`) filters by the name as
+  typed: a project stays when its `lab_patterns` match it, when it has no
+  `[project]` table, or when `-I` forces it on.  Running a command is what
+  refuses an unknown lab.
+
+A project's option flags on a command follow the same projects in
+`--help`; what TAB offers for them is in [When a project is out of
+scope](../../setup/options-advanced.md#when-a-project-is-out-of-scope).
 
 (project-scope-hosts)=
 
@@ -338,7 +427,7 @@ the declarations say:
 | a link with an endpoint the loaded lab does not hold | `otto link list` still shows a link to a host that is not loaded, as not impairable; only an endpoint that is loaded and outside the scope hides a link |
 | `otto host <id>`'s verb menu | the host's class is found lab-wide; whether the verb may run is decided separately |
 | `-I` / `-E` completion and did-you-mean | they must offer every project |
-| tab completion | it is a hint: it may offer an id or name the command then refuses |
+| host ids at TAB | completion loads no lab, so `host_patterns` never narrow it: it offers each selected lab's hosts (a declared container only while its project takes part), and may offer one the command then refuses ({ref}`project-scope-help`) |
 
 A plugin command opts out the same way otto's own unscoped commands do
 ({ref}`extending-cli-scope`).

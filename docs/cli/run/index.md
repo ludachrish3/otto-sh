@@ -84,10 +84,15 @@ otto run --list-instructions
 
 | Option | Description |
 | ------ | ----------- |
-| `--list-instructions` | List the available instructions, one panel per project that takes part ({ref}`project-scope`), and exit |
+| `--list-instructions` | List the available instructions, otto's panel first and then one per project that takes part ({ref}`project-scope-active`), and exit |
 
 Each instruction defines its own options via Typer annotations.  Use
 `otto run <instruction> --help` to see them.
+
+`otto run --help` and `otto run <TAB>` offer only the instructions the
+projects taking part contribute. An instruction left out is refused when you
+run it, unless you bring its project in with `-I`; its `--help` still prints
+({ref}`project-scope-help`).
 
 The seven first-party project instructions (`install`, `uninstall`, `cleanup`,
 `get-logs`, `install-tools`, `uninstall-tools`, `status`) walk each project's

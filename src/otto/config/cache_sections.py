@@ -54,7 +54,7 @@ until edited and the digest would never move.
 """
 
 import hashlib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -163,6 +163,40 @@ def writer_key_paths(section: "Section", projects: list[Project]) -> list[Path]:
     return [*own, *lab_key_paths(projects)] if section.lab_keyed else own
 
 
+EntryPath = tuple[str, ...]
+"""A command's path beneath ``otto``: ``()`` the root, ``("run", "flash")`` an instruction."""
+
+NodeAdmission = Callable[[EntryPath], "tuple[str, Sequence[str | None]] | None"]
+"""For a command path, how its entry is admitted, ``(kind, owners)``, or ``None`` when unowned."""
+
+NodeScoped = Callable[[EntryPath, object], bool]
+"""For a command path and its leaf's callback (``None`` for a group), whether it is scoped."""
+
+EntryScope = Callable[[EntryPath, object], dict[str, Any]]
+"""For a command path and its leaf's callback, the scope fields its row or node carries."""
+
+
+def scope_fields(
+    admission: "tuple[str, Sequence[str | None]] | None", scoped: bool
+) -> dict[str, Any]:
+    """Return the scope fields a cached row or tree node carries, as the readers expect them.
+
+    ``admission`` (``"walk"`` / ``"owner"``) and ``owners`` (raw names, ``None``
+    for otto) when the entry is owned, both absent when it is not;
+    ``"scoped": False`` only for an unscoped entry, absent when scoped. The one
+    spelling of the fields: rows and nodes alike are written through
+    :meth:`CliCollectors.entry_scope`, which calls this.
+    """
+    fields: dict[str, Any] = {}
+    if admission is not None:
+        kind, owners = admission
+        fields["admission"] = kind
+        fields["owners"] = list(owners)
+    if not scoped:
+        fields["scoped"] = False
+    return fields
+
+
 @dataclass(frozen=True)
 class CliCollectors:
     """What only the CLI can supply to a cache rebuild: walks of its own command tree.
@@ -175,11 +209,11 @@ class CliCollectors:
     to it).
     """
 
-    instructions: Callable[[], list[dict[str, Any]]]
-    """Each registered instruction with its own options."""
+    instructions: Callable[[EntryScope], list[dict[str, Any]]]
+    """Each registered instruction with its own options, each row's scope fields by the seam."""
 
-    commands: Callable[[], list[dict[str, Any]]]
-    """The third-party top-level commands."""
+    commands: Callable[[EntryScope], list[dict[str, Any]]]
+    """The third-party top-level commands, each row (children too) with its scope fields."""
 
     app: Any
     """The root Typer app the ``shim`` section's tree is serialised from."""
@@ -200,17 +234,48 @@ class CliCollectors:
     ``[]`` for a command that offers no registered options class's flags.
     The ``shim`` section's tree records the answer on each leaf's node."""
 
+    node_admission: NodeAdmission
+    """How the entry at a command path is admitted: ``(kind, owners)``, ``None`` when unowned.
+
+    A root verb a project registered and an instruction beneath ``otto run``
+    are owned; nothing else is. The CLI answers it from the registries, by
+    the readers dispatch uses."""
+
+    node_scoped: NodeScoped
+    """Whether the entry at a command path is scoped, given its leaf's callback.
+
+    A group passes ``None``, so a group's answer is its registration's alone
+    and an attribute on its callback never counts."""
+
+    builtin_markers: Callable[[], list[str]]
+    """otto's own pytest marker names, sorted: the ``names`` payload's ``builtin_markers``.
+
+    The CLI's to supply because the table (``otto.suite.markers.OTTO_MARKERS``)
+    sits above ``otto.config``. The shim offers them beside the project
+    tables' markers; Python reads the table itself."""
+
+    def entry_scope(self, path: EntryPath, callback: object) -> dict[str, Any]:
+        """Return the scope fields of the entry at *path* (:func:`scope_fields` over the seams).
+
+        *callback* is a leaf's callback, ``None`` for a group or an entry
+        whose command could not be built. The instruction rows, the command
+        rows and the tree's nodes all take their fields from here.
+        """
+        return scope_fields(self.node_admission(path), self.node_scoped(path, callback))
+
 
 def _collect_names(projects: list[Project], cli: CliCollectors) -> dict[str, Any]:
     """Assemble the ``names`` payload from the live registries, *projects* and the CLI's walks.
 
-    Key-for-key the view :func:`completion_cache.read_cache` serves — the
-    writer's keywords must match this key set (pinned by
-    ``tests/unit/config/test_cache_sections.py``).
+    Key-for-key, in order, :data:`completion_cache.NAMES_KEYS`, the view
+    :func:`completion_cache.read_cache` serves (pinned with the keyword writer
+    and ``otto.cli.main``'s two key sets by
+    ``tests/unit/config/test_cache_sections.py``). The scope records and the
+    rows' scope fields are every project's: the writer reads no selection.
     """
     backends = _cc.collect_backend_names()
     return {
-        "instructions": cli.instructions(),
+        "instructions": cli.instructions(cli.entry_scope),
         "hosts": _cc.collect_host_ids(projects),
         "hosts_by_lab": _cc.collect_host_ids_by_lab(projects),
         "host_drops": _cc.collect_host_drops(projects),
@@ -222,7 +287,7 @@ def _collect_names(projects: list[Project], cli: CliCollectors) -> dict[str, Any
         "term_backends": backends["term_backends"],
         "transfer_backends": backends["transfer_backends"],
         "usernames": _cc.collect_reservation_usernames(projects),
-        "commands": cli.commands(),
+        "commands": cli.commands(cli.entry_scope),
         "labs": _cc.collect_lab_names(projects),
         "host_classes_by_id": _cc.collect_host_classes_by_id(projects),
         "projects": _cc.collect_project_names(projects),
@@ -231,6 +296,10 @@ def _collect_names(projects: list[Project], cli: CliCollectors) -> dict[str, Any
         "docker_default_parent_by_lab": _cc.collect_docker_default_parent_by_lab(projects),
         "inventory_names": _cc.collect_inventory_names(projects),
         "option_candidates": cli.option_candidates(),
+        "project_scopes": _cc.collect_project_scopes(projects),
+        "owners": _cc.collect_payload_owners(projects),
+        "offered_labs": _cc.collect_offered_lab_names(projects),
+        "builtin_markers": cli.builtin_markers(),
     }
 
 
@@ -238,7 +307,11 @@ def _collect_shim(projects: list[Project], cli: CliCollectors) -> dict[str, Any]
     from .completion_tree import build_shim_payload  # lazy: the cold write path only
 
     return build_shim_payload(
-        projects, app=cli.app, pending_key=cli.pending_key, leaf_candidates=cli.leaf_candidates
+        projects,
+        app=cli.app,
+        pending_key=cli.pending_key,
+        leaf_candidates=cli.leaf_candidates,
+        entry_scope=cli.entry_scope,
     )
 
 

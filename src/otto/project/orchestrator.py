@@ -53,13 +53,12 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from ..errors import OttoError
-from ..instruction_catalog import PROJECT_INSTRUCTIONS
+from ..instruction_catalog import PROJECT_INSTRUCTIONS, registered_actions_class
 from ..params import OptionsSource
 from ..result import Result
 from ..utils import Status
 from .actions import (
     _REQUIRE_PRODUCT_LOGS_CONTRADICTION,
-    PROJECT_ACTIONS,
     ProjectActions,
     _reduce_results,
     _reported,
@@ -89,7 +88,7 @@ if TYPE_CHECKING:
 
     from ..config.dependencies import ResolvedDependency
     from ..config.project import Project
-    from ..config.scope import ProjectScope, ProjectScopeError
+    from ..config.scope import Participation, ProjectScope, ProjectScopeError
     from ..host.host import Host
     from ..instruction_catalog import ProjectInstructionBody
     from ..labs.loader import Lab
@@ -177,15 +176,15 @@ def _enforce_current_scope(ctx: "OttoContext") -> None:
     require_driving_scope(ctx)
 
 
-def _applicable(
+def _participation(
     ctx: "OttoContext",
     projects: "Iterable[Project]",
     verb: str,
     *,
     require_dependencies: bool,
     announce: bool = True,
-) -> "list[Project]":
-    """Return the projects this run applies to, announcing every one it drops (D3's skip).
+) -> "Participation":
+    """Return the walk's verdict on *projects*, announcing every one it drops (D3's skip).
 
     THE DEPENDENCY HALF OF D3. A project whose declaration admits no host in this
     run has nothing here to act on, so every walk below leaves it out -- and
@@ -277,7 +276,10 @@ def _applicable(
             dispatch; the refusal still raises either way.
 
     Returns:
-        The projects to walk, in the order they arrived.
+        The verdict: ``kept`` is the projects to walk, in the order they
+        arrived, and ``dropped`` the rest, each with its reason. A walk that
+        must say why it visited nothing reads that reason here, from the one
+        verdict it walked by (:func:`_walk_order`).
 
     Raises:
         InactiveRequiredDependencyError: *require_dependencies* and a kept
@@ -313,7 +315,25 @@ def _applicable(
                 require_dependencies=require_dependencies,
                 announce=announce,
             )
-    return keep
+    return verdict
+
+
+def _applicable(
+    ctx: "OttoContext",
+    projects: "Iterable[Project]",
+    verb: str,
+    *,
+    require_dependencies: bool,
+    announce: bool = True,
+) -> "list[Project]":
+    """Return the projects this run applies to: :func:`_participation`'s ``kept``.
+
+    For a walk that needs only the projects to visit; the arguments, the
+    announcements and the refusal are :func:`_participation`'s.
+    """
+    return _participation(
+        ctx, projects, verb, require_dependencies=require_dependencies, announce=announce
+    ).kept
 
 
 def _announce_dropped_provider(
@@ -328,7 +348,7 @@ def _announce_dropped_provider(
 ) -> None:
     """Say what a kept *project* losing *provider* means -- or refuse the run over it.
 
-    Split out of :func:`_applicable` so the arms read as arms of one decision
+    Split out of :func:`_participation` so the arms read as arms of one decision
     rather than as nesting inside two loops; which arm applies, and why
     *require_dependencies* gates the only one that raises, is in that
     function's docstring.
@@ -503,17 +523,23 @@ def _walk_order(
     resolve their projects through this -- same order (copied before
     ``spec.walk == "reverse"`` reverses it, since ``projects`` may be the
     caller's own list, and an in-place ``.reverse()`` would leave that caller
-    walking backwards), same applicability filter (:func:`_applicable`, so a project no
+    walking backwards), same applicability filter (:func:`_participation`, so a project no
     loaded lab applies to is silently skipped, not reported as an absence),
     and the same body resolved per project (:func:`actions_for` +
     ``entry.body_for``) -- so a bad value raises from the identical project, in
     the identical position, whichever caller is walking.
 
-    ``require_dependencies`` is threaded straight to :func:`_applicable` and is
-    the ONE thing that can make this raise rather than return: a walk that
-    requires its dependencies refuses a kept project whose required provider the
-    labs dropped. *announce* is threaded there too: False keeps a walk that
-    precedes the acting one from logging each skip a second time.
+    It raises in two cases, and returns otherwise. ``require_dependencies`` is
+    threaded straight to :func:`_participation`: a walk that requires its
+    dependencies refuses a kept project whose required provider the labs
+    dropped. And a walk that visits NO project because every project that
+    contributes *name* was dropped refuses with that project's reason
+    (:func:`_refuse_unwalked`). *announce* is threaded to the verdict too: False
+    keeps a walk that precedes the acting one from logging each skip a second
+    time.
+
+    Both callers pass through this, so the CLI's preparation, the library's
+    and a real run's walk refuse alike, before any body runs.
     """
     entry = PROJECT_INSTRUCTIONS.get(name)
     spec = entry.spec
@@ -521,19 +547,53 @@ def _walk_order(
     if spec.walk == "reverse":
         ordered.reverse()
     triples: "list[tuple[Project, ProjectActions, ProjectInstructionBody]]" = []
-    kept = _applicable(
+    verdict = _participation(
         ctx, ordered, name, require_dependencies=spec.require_dependencies, announce=announce
     )
-    for project in kept:
+    for project in verdict.kept:
         actions = actions_for(project=project, ctx=ctx)
         body = entry.body_for(type(actions))
-        # Unreachable: every registered actions class descends from
-        # ProjectActions, whose own bodies are in the table, so the MRO walk
-        # body_for performs always finds one.
-        if body is None:  # pragma: no cover
+        # A project instruction otto has no body for: a kept project whose
+        # class declares none contributes nothing to walk.
+        if body is None:
             continue
         triples.append((project, actions, body))
+    if not triples:
+        _refuse_unwalked(name, ordered, verdict)
     return triples
+
+
+def _refuse_unwalked(name: str, projects: "list[Project]", verdict: "Participation") -> None:
+    """Refuse *name* when its walk is empty because the run dropped a project that contributes it.
+
+    Called only for a walk that visits no project. Who contributes is
+    :func:`~otto.instruction_catalog.contributing_projects`' answer, and why a
+    contributor is out is *verdict*'s, the one the walk was decided by. Otto's
+    seven never refuse: otto's body is every project's, so their empty walk
+    means no project takes part, which the walk reports with its skip lines.
+    Nor does a name no project in *projects* contributes (a class registered
+    under a name no discovered project has): every project is kept or dropped,
+    and a kept contributor is walked, so nothing that contributes was left
+    out, and the walk skips as it always has.
+
+    Raises:
+        InstructionInactiveError: For the first contributor, in walk order,
+            that *verdict* dropped, built from its reason. Its project is the
+            one ``-I`` would bring in.
+    """
+    from ..instruction_catalog import contributing_projects
+
+    reasons = {dropped.project.name: dropped.reason for dropped in verdict.dropped}
+    for contributor in contributing_projects(name, projects):
+        if contributor is None:
+            return  # otto's body: ``[None]`` is the whole answer
+        reason = reasons.get(contributor)
+        if reason is not None:
+            from ..session.errors import InstructionInactiveError
+
+            raise InstructionInactiveError.from_record(
+                instruction=name, owner=contributor, reason=reason
+            )
 
 
 async def _run_bodies(
@@ -652,10 +712,20 @@ def project_instruction_body_options(
 
     The instances are built from *source*; with none, from the values in
     force with *kwargs* handed over them (as :func:`run_project_instruction`
-    builds). A body with no options class contributes nothing. Raises whatever
-    ``_applicable`` raises for a build-shaped walk with an unmet, required,
-    lab-inactive dependency (:class:`InactiveRequiredDependencyError`) --
-    exactly as a real run's walk would, before either builds anything.
+    builds). A body with no options class contributes nothing.
+
+    Raises:
+        InactiveRequiredDependencyError: A walk that requires its dependencies
+            keeps a project whose required provider the run dropped
+            (``_participation``, threaded through ``_walk_order``).
+        otto.session.InstructionInactiveError: The walk visits no project because every
+            project that contributes *name* was dropped: the first such
+            contributor's reason (``_refuse_unwalked``, over
+            :func:`~otto.instruction_catalog.contributing_projects` and the
+            walk's own participation verdict).
+
+    Both are raised by the one walk, ``_walk_order``, exactly as a real
+    run's walk raises them, before either builds anything.
     """
     if source is None:
         source = _handed_source(kwargs)
@@ -1212,7 +1282,7 @@ def _counts(actions: ProjectActions) -> bool:
     subclass is always counted -- it opted into having an opinion, and its
     ``status()`` may well be computed from something otto cannot see.
     """
-    return actions.owns_products or actions.project.name in PROJECT_ACTIONS
+    return actions.owns_products or registered_actions_class(actions.project.name) is not None
 
 
 async def status(*, opts: "StatusOptions | OptionsSource | None" = None) -> ProjectStatus:

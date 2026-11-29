@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 from typing_extensions import final
 
+from ..config.scope import compose_for_handle
 from ..host.docker_host import DockerContainerHost, parent_staging_root
 from ..host.errors import HostCommandError
 from ..host.host import exec_own, is_dry_run
@@ -146,9 +147,9 @@ def _compose_entry(project: "Project", handle: str) -> "DockerCompose":
     ``settings.toml`` — where the same mistake would otherwise surface as a
     ``StopIteration`` deep inside the render.
     """
-    for compose in project.docker_settings.composes:
-        if compose.name == handle:
-            return compose
+    compose = compose_for_handle(project.docker_settings, handle)
+    if compose is not None:
+        return compose
     known = sorted(c.name for c in project.docker_settings.composes) or ["<none>"]
     raise UseCaseResolutionError(
         f"project {project.name!r}: a use-case fragment names compose handle {handle!r}, "

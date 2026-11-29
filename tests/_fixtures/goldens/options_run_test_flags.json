@@ -374,7 +374,10 @@
             "--b-level",
             "--help"
           ],
-          "--markers ": [],
+          "--markers ": [
+            "ensure",
+            "retry"
+          ],
           "--seed ": [],
           "--iterations ": [],
           "--duration ": [],
@@ -1306,7 +1309,10 @@
             "--b-level",
             "--help"
           ],
-          "--markers ": [],
+          "--markers ": [
+            "ensure",
+            "retry"
+          ],
           "--seed ": [],
           "--iterations ": [],
           "--duration ": [],
@@ -2190,7 +2196,10 @@
             "--b-level",
             "--help"
           ],
-          "--markers ": [],
+          "--markers ": [
+            "ensure",
+            "retry"
+          ],
           "--seed ": [],
           "--iterations ": [],
           "--duration ": [],
@@ -3122,7 +3131,10 @@
             "--b-level",
             "--help"
           ],
-          "--markers ": [],
+          "--markers ": [
+            "ensure",
+            "retry"
+          ],
           "--seed ": [],
           "--iterations ": [],
           "--duration ": [],

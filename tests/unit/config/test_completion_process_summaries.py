@@ -29,7 +29,7 @@ def _summary(host_id, labs=(), patterns=(), *, ip="10.0.0.1", cap=False, pri=0):
 @pytest.fixture
 def two_projects(monkeypatch):
     """Two projects whose summaries and declared lab names the test sets."""
-    a, b = SimpleNamespace(root="a"), SimpleNamespace(root="b")
+    a, b = (SimpleNamespace(root=n, name=n, project_scope=None) for n in ("a", "b"))
     state = {"summaries": {"a": [], "b": []}, "names": {"a": [], "b": []}}
     monkeypatch.setattr(cc, "_profiles", lambda projects: None)
     monkeypatch.setattr(

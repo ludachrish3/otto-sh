@@ -47,16 +47,17 @@ where a project keeps its settings file (``SETTINGS_FILENAME``,
 ``TOML_SETTINGS_PATH``), the context suffixes docker reads as an archive
 (:data:`ARCHIVE_SUFFIXES`), and the frozen dataclasses the settings specs build
 (:class:`DockerImage`, :class:`DockerCompose`, :class:`DockerUseCase`,
-:class:`DockerSettings`, :class:`MonitorSettings`), with
-:func:`declared_use_case_names`, the one reading of which use-cases they
-declare. :mod:`otto.config.project` holds them in every project it loads, and
-:mod:`otto.models.settings` builds them; this module is below both and already
-loaded wherever the project loader is, so the loader reads them at module scope
-(its annotations resolve at runtime) and the specs read them inside the
-functions that build them, and neither loads more than it did. The four
-``otto.config`` exports (:class:`DockerImage`, :class:`DockerCompose`,
-:class:`DockerSettings`, :class:`MonitorSettings`) keep that public path; otto
-imports the rest from this module directly.
+:class:`DockerSettings`, :class:`MonitorSettings`), with the one reading of
+which use-cases, images and services they declare and which projects declare
+each (:func:`declared_use_cases_by_owner`, :func:`declared_images_by_owner`,
+:func:`declared_services_by_owner`). :mod:`otto.config.project` holds them in
+every project it loads, and :mod:`otto.models.settings` builds them; this
+module is below both and already loaded wherever the project loader is, so the
+loader reads them at module scope (its annotations resolve at runtime) and the
+specs read them inside the functions that build them, and neither loads more
+than it did. The four ``otto.config`` exports (:class:`DockerImage`,
+:class:`DockerCompose`, :class:`DockerSettings`, :class:`MonitorSettings`) keep
+that public path; otto imports the rest from this module directly.
 """
 
 # Spec: docs/superpowers/specs/2026-08-18-project-lab-host-scoping-design.md §5.
@@ -76,6 +77,7 @@ if TYPE_CHECKING:
 
     from ..host.host import Host
     from ..models.settings import ProjectScopeSpec
+    from ..pre_lab_scope import OfferScope, PreLabReason, ScopeRecord
     from ..run_context import OttoContext
     from .project import Project
 
@@ -499,9 +501,9 @@ def applies_to_lab(scope: "ProjectScopeConfig | None", lab_name: str) -> bool:
     >>> applies_to_lab(scope, "bench"), applies_to_lab(scope, "bench-overflow")
     (True, False)
     """
-    if scope is None:
-        return True
-    return any(p.fullmatch(lab_name) for p in scope.lab_patterns)
+    from ..pre_lab_scope import admits_lab
+
+    return admits_lab(None if scope is None else scope.lab_patterns, lab_name)
 
 
 def applies_to_any(scope: "ProjectScopeConfig | None", lab_names: "Iterable[str]") -> bool:
@@ -780,7 +782,7 @@ def active(project_name: str, ctx: "OttoContext") -> bool:
     """Report whether *project_name* participates in this invocation — THE authority.
 
     Every enforcement point (bootstrap-error demotion via
-    :func:`inactive_before_lab`'s projection, the orchestrator walks,
+    :func:`pre_lab_inactive_reason`'s projection, the orchestrator walks,
     instruction dispatch) consults this one predicate, so the resolution
     order is stated once: explicit switch > lab inference > default-on.
     Pure over ``(ctx.include_projects, ctx.exclude_projects, scopes_of(ctx))``;
@@ -863,54 +865,33 @@ def _not_switched_off(
     return [scope for scope in scopes if normalize_name(scope.project_name) not in switched]
 
 
-def inactive_before_lab(
-    scope: "ProjectScopeConfig | None", lab_selection: "Sequence[str] | None"
-) -> bool:
-    """Report whether *scope* is inactive on the LAB AXIS alone, for seams that run pre-lab.
-
-    The lab-axis projection of :func:`active`.
-    Bootstrap-error demotion fires before the lab is built, so it cannot ask
-    for a :class:`ProjectScope` verdict; what it CAN know is the ``-l``
-    selection (already split into component names) and the project's declared
-    ``lab_patterns``. This is deliberately the narrower test: a project that is
-    inactive only because it is host-starved is NOT detected here, and its
-    bootstrap errors stay fatal (plan deviation 1).
-    """
-    if not lab_selection or scope is None:
-        return False
-    return not applies_to_any(scope, lab_selection)
-
-
-PreLabReason = Literal["excluded", "out_of_scope"]
-# Why a project is inactive before the lab is built: switched off, or outside the ``-l`` labs.
-
-
 def pre_lab_inactive_reason(
     project: "Project",
     *,
     labs: "Sequence[str] | None",
     include: "Sequence[str]",
     exclude: "Sequence[str]",
-) -> PreLabReason | None:
+) -> "PreLabReason | None":
     """Say why *project* is inactive before the lab is built, or ``None`` when it is active.
 
-    THE pre-lab verdict: the switches (PEP 503-normalised, as ``_switched``
-    does), an ``exclude`` beating an ``include``, then the lab axis
-    (:func:`inactive_before_lab`) for a project no ``include`` forces on.
-    *labs* is the ``-l`` selection already split into component names; empty
-    or ``None`` means no lab axis. The host axis needs the built lab and is
-    not judged here.
+    THE pre-lab verdict for a :class:`~otto.config.project.Project`:
+    :func:`otto.pre_lab_scope.pre_lab_reason` over its name and declared
+    ``lab_patterns``, which decides it (the switches PEP 503-normalised, an
+    ``exclude`` beating an ``include``, then the lab axis for a project no
+    ``include`` forces on). *labs* is the ``-l`` selection already split into
+    component names; empty or ``None`` means no lab axis. The host axis needs
+    the built lab and is not judged here.
     """
-    from ..models.dependencies import normalize_name
+    from ..pre_lab_scope import pre_lab_reason
 
-    name = normalize_name(project.name)
-    if name in _switched(tuple(exclude)):
-        return "excluded"
-    if name not in _switched(tuple(include)) and inactive_before_lab(
-        project.project_scope, labs or None
-    ):
-        return "out_of_scope"
-    return None
+    scope = project.project_scope
+    return pre_lab_reason(
+        project.name,
+        None if scope is None else scope.lab_patterns,
+        labs=labs,
+        include=include,
+        exclude=exclude,
+    )
 
 
 InactiveKind = Literal["excluded", "out_of_lab_scope", "host_starved"]
@@ -988,7 +969,7 @@ def inactive_reason(project_name: str, ctx: "OttoContext") -> "InactiveReason | 
 
 
 def pre_lab_reason_record(
-    project: "Project", reason: PreLabReason, *, labs: "Sequence[str]"
+    project: "Project", reason: "PreLabReason", *, labs: "Sequence[str]"
 ) -> InactiveReason:
     """Record an already-decided pre-lab *reason* for *project* as an :class:`InactiveReason`.
 
@@ -1119,6 +1100,82 @@ def participating(
         else:
             dropped.append(DroppedProject(project, reason))
     return Participation(kept, dropped, "lab" if ctx is not None else "pre_lab")
+
+
+def required_edges(projects: "Sequence[Project]") -> dict[str, list[str]]:
+    """Map each project's raw name to the raw names of its satisfied required dependencies.
+
+    THE extraction of the required edges, which the required closure walks
+    (load-error classification, the owner exemption at dispatch, the offer
+    scope and the scope records all read it). The dependency pass recorded a
+    status per declared dependency in ``Project.dependencies``: only a required
+    one it found satisfied names a project that can be reached (an unsatisfied
+    one's dependent already carries its own error), and an optional one never
+    makes its provider required. Names stay as written; a reader normalises.
+    A name listed twice keeps both projects' edges.
+    """
+    edges: dict[str, list[str]] = {}
+    for project in projects:
+        edges.setdefault(project.name, []).extend(
+            dep.name for dep in project.dependencies if dep.required and dep.status == "satisfied"
+        )
+    return edges
+
+
+def scope_record(project: "Project") -> "ScopeRecord":
+    """Return *project*'s :data:`~otto.pre_lab_scope.ScopeRecord`, from memory alone.
+
+    The name and root, the declared ``lab_patterns`` as source strings
+    (``None`` when the project declares no ``[project]`` table) and the
+    required edges (:func:`required_edges`). Nothing is read from disk or a lab
+    source: the record is what the project already holds.
+    """
+    declared = project.project_scope
+    return {
+        "name": project.name,
+        "root": str(project.root),
+        "lab_patterns": None if declared is None else [p.pattern for p in declared.lab_patterns],
+        "requires": required_edges([project])[project.name],
+    }
+
+
+def scope_records(projects: "Sequence[Project]") -> "list[ScopeRecord]":
+    """Return each of *projects*' :func:`scope_record`, in order: THE records of a project list.
+
+    The completion cache stores them (``project_scopes``), and a reader with
+    no cache installed judges a pre-lab offer over them.
+    """
+    return [scope_record(project) for project in projects]
+
+
+def offer_scope_of(records: "Sequence[ScopeRecord]", selection: ScopeSelection) -> "OfferScope":
+    """Return the pre-lab :class:`~otto.pre_lab_scope.OfferScope` of *records* under *selection*.
+
+    :func:`~otto.pre_lab_scope.offer_scope` over the ``-l`` names and the
+    switches of *selection*: the one mapping of a selection onto records,
+    for the CLI's offer (``otto.cli.invoke.offered_scope``, over the cached
+    records or the projects' own) and the projects' own records alike
+    (:func:`scope_records`). The completion shim makes the same computation
+    from the cached records.
+    """
+    from ..pre_lab_scope import offer_scope
+
+    return offer_scope(
+        records, labs=selection.labs, include=selection.include, exclude=selection.exclude
+    )
+
+
+def offer_scope_from(participation: Participation, projects: "Sequence[Project]") -> "OfferScope":
+    """Return the :class:`~otto.pre_lab_scope.OfferScope` of a verdict already reached.
+
+    Tier L or tier P alike: ``kept`` is *participation*'s kept projects, and
+    ``visible`` adds what they require, over the required edges of every
+    project in *projects* (:func:`required_edges`). A listing that answered
+    :func:`participating` admits by this, so its offer and its verdict agree.
+    """
+    from ..pre_lab_scope import kept_scope
+
+    return kept_scope((p.name for p in participation.kept), required_edges(projects).items())
 
 
 def _skip_message(reason: "InactiveReason", verb: str) -> str:
@@ -1861,20 +1918,93 @@ class DockerSettings:
     """`[[docker.use_cases]]` fragments this project contributes."""
 
 
+def compose_for_handle(settings: DockerSettings, handle: str) -> "DockerCompose | None":
+    """Return the ``[[docker.composes]]`` entry of *settings* a fragment's *handle* names.
+
+    ``None`` when none does. The one handle lookup: deploying resolves a
+    fragment's handles through it (refusing a ``None``), and the
+    declared-services enumeration (:func:`declared_services_by_owner`) skips a
+    ``None``. Settings parsing refuses a fragment naming a handle its project
+    does not declare, so ``None`` reaches only a ``Project`` assembled in code.
+    """
+    return next((compose for compose in settings.composes if compose.name == handle), None)
+
+
+def _add_owner(owners: "list[str]", project: "Project") -> None:
+    """Append *project*'s name to *owners* unless it is already there."""
+    if project.name not in owners:
+        owners.append(project.name)
+
+
+def declared_use_cases_by_owner(projects: "Iterable[Project]") -> "dict[str, list[str]]":
+    """Return every use-case name *projects* declare, each to the projects declaring it.
+
+    The one answer to "which use-cases are declared, and by whom": fragments
+    sharing a name, in one project or across several, are one use-case (spec
+    §3.1), so a name is one key, in declaration order, and each declaring
+    project is named once, in *projects* order. Pure and settings-only (no
+    lab, no host, no bootstrap), so the completion fast path may call it.
+    :func:`declared_use_case_names` is its keys.
+    """
+    out: dict[str, list[str]] = {}
+    for project in projects:
+        for fragment in project.docker_settings.use_cases:
+            _add_owner(out.setdefault(fragment.name, []), project)
+    return out
+
+
 def declared_use_case_names(projects: "Iterable[Project]") -> list[str]:
     """Return every use-case name *projects* declare, each once, in declaration order.
 
-    The one answer to "which use-cases are declared": fragments sharing a name,
-    in one project or across several, are one use-case (spec §3.1), so a name
-    counts once. Pure and settings-only (no lab, no host, no bootstrap), so the
-    completion fast path may call it; a caller that wants another order sorts
-    the result.
+    The keys of :func:`declared_use_cases_by_owner`, the one enumeration of
+    the declared use-cases; a caller that wants another order sorts the
+    result.
     """
-    return list(
-        dict.fromkeys(
-            fragment.name for project in projects for fragment in project.docker_settings.use_cases
-        )
-    )
+    return list(declared_use_cases_by_owner(projects))
+
+
+def declared_images_by_owner(projects: "Iterable[Project]") -> "dict[str, list[str]]":
+    """Return every ``[[docker.images]]`` name *projects* declare, each to its declarers.
+
+    In declaration order, one owner entry per declaration, so a name two
+    projects declare has two owners: the clash the build verbs refuse, as an
+    image name is the name docker sees. Settings parsing keeps a project's
+    own names unique. Pure and settings-only, like
+    :func:`declared_use_cases_by_owner`.
+    """
+    out: dict[str, list[str]] = {}
+    for project in projects:
+        for image in project.docker_settings.images:
+            out.setdefault(image.name, []).append(project.name)
+    return out
+
+
+def declared_services_by_owner(
+    projects: "Sequence[Project]",
+) -> "dict[str, dict[str, list[str]]]":
+    """Return each declared use-case to the services its fragments' composes declare, with owners.
+
+    ``{use_case: {service: [project, ...]}}``. The keys are
+    :func:`declared_use_cases_by_owner`'s, so a use-case whose composes
+    declare no service maps to ``{}``. A use-case shared by several projects
+    is one use-case (spec §3.1), so its services are the union of its
+    fragments', each service naming every project whose fragment brings it
+    (once, in *projects* order). A handle its project does not declare
+    (:func:`compose_for_handle` gives ``None``) contributes
+    nothing. Pure and settings-only.
+    """
+    out: dict[str, dict[str, list[str]]] = {
+        name: {} for name in declared_use_cases_by_owner(projects)
+    }
+    for project in projects:
+        settings = project.docker_settings
+        for fragment in settings.use_cases:
+            services = out[fragment.name]
+            for handle in fragment.composes:
+                compose = compose_for_handle(settings, handle)
+                for service in compose.services if compose is not None else ():
+                    _add_owner(services.setdefault(service, []), project)
+    return out
 
 
 @final

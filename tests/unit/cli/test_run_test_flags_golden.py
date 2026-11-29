@@ -15,8 +15,7 @@ parameter name, so they pin which flag is which, not how otto knows it.
 
 Where the shim and the fast path disagree today, the golden records the
 disagreement as it is: the fast path offers no values for a registered
-class's enum flag where the shim and a cold TAB do (#1385), and the shim
-offers nothing for ``otto test --markers`` where the fast path does (#1386).
+class's enum flag where the shim and a cold TAB do (#1385).
 
 ``python -m tests.unit.cli.test_run_test_flags_golden`` rewrites the golden
 from the code as it stands, so a red test here needs a ruling on the change,

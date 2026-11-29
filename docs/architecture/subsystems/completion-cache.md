@@ -101,9 +101,12 @@ from a test file.
 register something. Its payload keys are `instructions`, `option_candidates`,
 `hosts`, `hosts_by_lab`, `host_drops`, `docker_hosts`, `docker_use_cases`,
 `docker_images`, `docker_services_by_use_case`, `active_projects`, `term_backends`, `transfer_backends`, `usernames`, `commands`, `labs`,
-`host_classes_by_id`, `projects`, `links`, `logins_by_host` and
-`docker_default_parent_by_lab` (each lab to the parent the docker verbs default to by the one rule;
-a lab the rule refuses is absent, and the container ids in `hosts` and `hosts_by_lab` sit under that parent only).
+`host_classes_by_id`, `projects`, `links`, `logins_by_host`,
+`docker_default_parent_by_lab` (each lab to the parent the docker verbs default
+to by the one rule, judged over the whole lab and every project; a lab the rule
+refuses is absent), `inventory_names`, and the scope metadata: `project_scopes`,
+`owners`, `offered_labs` and `builtin_markers` (below). The `NAMES_KEYS` table
+in `otto.config.completion_cache` is the one list of them.
 
 - `option_candidates` is every options class a command may offer, described
   at the rebuild so that a TAB imports none of them: `rows`, each class's
@@ -127,9 +130,40 @@ a lab the rule refuses is absent, and the container ids in `hosts` and `hosts_by
   `stub_param_from_row`), through the command's attached parameters. They union and never merge, so a collision that
   stops the live command cannot fail a TAB. The fast path rebuilds no value
   completer for a row; the shim answers a row's declared source as it
-  answers any other site. TAB does not yet follow the selection: every
-  project's candidates are offered whatever `-l`, `-I` and `-E` say, which
-  over-offers and never hides a flag the live command accepts.
+  answers any other site. Unlike the entries and values below, the
+  candidates do not yet follow the selection at TAB: every project's
+  candidates are offered whatever `-l`, `-I` and `-E` say, which over-offers
+  and never hides a flag the live command accepts.
+- The scope metadata lets a TAB, which loads no lab, offer only what the
+  run's projects contribute ({ref}`project-scope-help`). `project_scopes`
+  holds one record per discovered project: its raw `name`, its `root`, its
+  declared `lab_patterns` (`null` when it has no `[project]` table) and the
+  raw names of its satisfied required dependencies (`requires`). `owners`
+  maps each owned payload (`docker_use_cases`, `docker_images`,
+  `docker_services_by_use_case`, one level deeper by use-case,
+  `active_projects`, `inventory_names`, and `hosts` for the declared
+  container ids) to each value's owning projects, `null` for a value no
+  project owns. `otto.pre_lab_scope.OWNED_PAYLOAD_KEYS` is that list, and
+  `PAYLOAD_OWNERS` holds each key's enumeration. Every key must be present: a
+  cache whose `owners` lacks one is not installed, and the shim hands it
+  over. `offered_labs` is what
+  `-l <TAB>` offers, computed at the rebuild, while `labs` stays every lab,
+  which `-l <TAB>` offers instead once `-I` names a project
+  ({ref}`project-scope-help`). `builtin_markers` is otto's own markers, offered
+  whichever projects take part. Each `instructions` and `commands` row, and
+  each node of the `shim` tree, records who owns it: `admission` (`walk`
+  for a project instruction, `owner` for a standalone instruction or a root
+  command), `owners`, and `"scoped": false` on an unscoped command, omitted
+  when it is scoped. An entry with no `admission` (a static child, a command
+  of otto's) is always offered, and so is one whose `owners` hold `null`:
+  otto's seven project instructions are `walk` rows with `owners: [null]`,
+  and a standalone instruction registered outside any project is an `owner`
+  row with `[null]`.
+- The rebuild records every project and every entry, whatever `-l`, `-I` and
+  `-E` the refreshing command had, so one cache serves every selection; the
+  readers filter. The validators are `otto.pre_lab_scope`'s, which the shim
+  reads through too. Malformed scope metadata is a miss: Python does not
+  install the payload, and the shim hands over as stale.
 - Its readers are {func}`otto.cli.main.entry`, which installs it for the
   completers and for the root help screen, the shim, which reads its values
   when a TAB completes one of them, and `otto cache info`, which reads
@@ -307,9 +341,15 @@ Three things are not part of that promise about host ids:
   neighbour narrowing of `otto tunnel`, the default docker parent and its
   container ids, and `--user`. For such an id a suggestion can be narrower or
   wider than what dispatch uses.
-- **A lab's container ids follow its default docker parent.** A host that now
-  joins a lab can tie with the parent that lab had, and a lab with no single
-  default parent offers no container ids, as `--lab` decides it.
+- **A lab's container ids follow the parents a run may place them on.** A
+  declared container id sits under the lab's default docker parent and under
+  each other docker-capable host of the lab that some project's `[project]`
+  scope targets (`_placeholder_parents_by_lab`), since a TAB loads no lab and
+  cannot tell which of them a scoped run picks. Each id is owned by the
+  projects declaring it (`owners.hosts`), so a TAB offers it only while one of
+  them takes part. A host that now joins a lab can tie with the parent that
+  lab had, and a lab with no default parent and no host a project targets
+  offers no container ids.
 - **A names read that times out** leaves that project's labs, and other
   projects' hosts under them, out until the next rebuild. That is the
   deadline's own limit
@@ -365,6 +405,13 @@ resolves to the same parent; one refusing lab, or two different parents, offers
 nothing, so TAB never offers what the verb would reject. With no lab
 selected, TAB answers the map's only distinct value: two labs that map to the
 same host still answer it, two different hosts answer nothing.
+
+That map is judged over the whole lab and every project, but a scoped run's
+verb picks its default among the docker-capable hosts its projects target. When
+the two differ, a TAB at `CONTAINER` or `--tag` reads the observed names of
+a different host from the one the verb then uses, or none at all. This is a
+known gap ([#1457](https://github.com/ludachrish3/otto-sh/issues/1457));
+naming the host with `--parent` avoids it.
 
 `image rm IMAGE` is the exception, because the verb runs on every
 docker-capable host when `--parent` is not given. Its TAB offers the declared
@@ -503,8 +550,10 @@ It is used in three ways:
 - **The live view, with the cache off.** There are no tables to read, so
   every test-name or `-m` TAB on the full path starts the child with
   `_OTTO_DUMP_TEST_NAMES=live` (`DUMP_TESTS_LIVE`) and waits for it, under
-  the same deadline and kill. That child (`live_collect_main`) collects each
-  whole tree, stores nothing and takes no lock, and prints one JSON object,
+  the same deadline and kill. That child (`live_collect_main`) collects the
+  whole tree of each project the run keeps (the roots arrive in
+  `COLLECT_ROOTS_ENV_VAR`; with none kept, no child starts), stores nothing
+  and takes no lock, and prints one JSON object,
   `{"names": [...], "markers": [...]}`, which is the answer, through
   {func}`~otto.utils.answer_channel`. It starts in a
   scratch directory removed afterwards. A project it could not collect
@@ -595,10 +644,10 @@ digraph cache_paths {
 | Invocation | Answered from | Validates and rebuilds |
 | --- | --- | --- |
 | `otto --version` | nothing | nothing |
-| bash TAB answered by the shim | `shim` and `names`; at a test-name or `-m` site also each project's table | compares the stored `names` triples (unless the marker vouches for them) and, at a test-name or `-m` site, each table's `env`; never rebuilds; starts the detached collect child once the check window has lapsed |
+| bash TAB answered by the shim | `shim` and `names`; at a test-name or `-m` site also the table of each project the run keeps (every project when nothing can drop one) | compares the stored `names` triples (unless the marker vouches for them) and, at a test-name or `-m` site, each table's `env`; never rebuilds; starts the detached collect child once the check window has lapsed |
 | bash TAB handed over because the cache is stale (`Handover.stale`), a cold table included | no section: it skips the `names` fast path and bootstraps | validates both sections and rebuilds on a miss; skipped with no projects, no home or an uncacheable inventory |
 | bash TAB handed over for any other reason, or a zsh/fish TAB | `names` | on a `names` miss, bootstraps, validates both sections and rebuilds on a miss |
-| test-name or `-m` TAB that reached the full path | `names`, then each project's table | like any handed-over TAB for the sections; checks each table's `env` as the shim does; a cold one waits once for the collect child, and once the check window has lapsed the child starts detached after the answer |
+| test-name or `-m` TAB that reached the full path | `names`, then the table of each project the run keeps | like any handed-over TAB for the sections; checks each of those tables' `env` as the shim does; a cold one waits once for the collect child (a dropped project's cold table never waits), and once the check window has lapsed the child starts detached after the answer |
 | root `otto --help` | `names` | on a `names` miss, bootstraps, validates both sections and rebuilds on a miss |
 | an `otto test` run | each project's table | never a section; classifies every table before any session, and writes each table from its own sessions |
 | `otto test --list-tests`, `otto -n test` | each project's table | never a section; collect as a run would, with `--collect-only`, and write each table from those sessions |
@@ -654,7 +703,7 @@ change a cached flag. The schema history is in the comments above
 payload when `otto test` became a single command, 22 added `test_options`,
 and 23 removed the `tests` section, whose static scan of the test files was
 the last thing in a rebuild that read one. 26 added
-`docker_default_parent_by_lab`, and 34 added `option_candidates`, whose rows replace `test_options`.
+`docker_default_parent_by_lab`, 34 added `option_candidates`, whose rows replace `test_options`, and 35 added the scope metadata (`project_scopes`, `owners`, `offered_labs`, `builtin_markers`, and each row's and node's `admission`, `owners` and `scoped`).
 
 ## What it costs, and the guards that hold it
 
