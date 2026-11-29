@@ -1,5 +1,7 @@
 # otto docker image ls
 
+*Reference.*
+
 Print `docker image ls` from every docker-capable host in the lab, exactly as
 docker printed it. `otto docker images` is the same command, the way
 `docker images` is docker's own alias for `docker image ls`.

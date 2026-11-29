@@ -1,5 +1,7 @@
 # otto run
 
+*Reference.*
+
 `otto run` executes **instructions** -- async functions that have full access
 to the lab's hosts.  Each instruction becomes its own subcommand with typed
 CLI options.

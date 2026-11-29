@@ -1,5 +1,7 @@
 # otto env show
 
+*Reference.*
+
 Report this workspace's orchestration environment and what is in it.
 
 ```text

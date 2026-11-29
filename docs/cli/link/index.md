@@ -1,5 +1,7 @@
 # otto link
 
+*Reference.*
+
 `otto link` inspects and impairs the lab's **static links** — the topology
 edges declared in `lab.json`'s `links` section, or derived from each host's
 management `hop` (see {ref}`lab-links`). A link is

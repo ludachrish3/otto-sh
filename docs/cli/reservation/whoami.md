@@ -1,5 +1,7 @@
 # otto reservation whoami
 
+*Reference.*
+
 ```bash
 otto reservation whoami
 ```

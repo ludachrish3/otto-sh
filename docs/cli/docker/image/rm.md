@@ -1,5 +1,7 @@
 # otto docker image rm
 
+*Reference.*
+
 Run `docker image rm` on every docker-capable host in the lab, and print
 what docker printed on each.
 

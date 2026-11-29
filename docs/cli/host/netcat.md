@@ -1,5 +1,7 @@
 # Netcat transfers
 
+*Reference.*
+
 Netcat (`nc`) is otto's most customizable file-transfer backend. Unlike SCP/SFTP/
 FTP — standard tools otto drives directly — the netcat backend has to *find a free
 port* on the remote and *verify the listener is ready*, both with configurable,

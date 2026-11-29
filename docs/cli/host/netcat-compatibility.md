@@ -6,6 +6,8 @@
 
 # Netcat compatibility
 
+*Reference.*
+
 Which netcat to put in `nc_options.exec_name`, and which port and listener
 strategies work with it. Everything below comes from the test bed. The
 strategies themselves, and how to pin one, are on {doc}`netcat`.

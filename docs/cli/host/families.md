@@ -5,6 +5,8 @@
 
 # Host families
 
+*Reference.*
+
 otto ships several kinds of host, and they do not all answer the four verbs the
 same way. A serial console has no second user to become; a container has no
 credentials for one; a unix box has both. Each row below is what that family's

@@ -1,6 +1,8 @@
 (coverage-tickets)=
 # Per-ticket coverage
 
+*Reference.*
+
 Otto can answer, for every ticket named in the project's commit history, how
 much of the code it wrote is covered and exactly which lines still aren't —
 the report's tickets page, a per-line gutter chip on the file page, and the

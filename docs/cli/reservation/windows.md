@@ -1,5 +1,7 @@
 # Reservation times
 
+*Reference.*
+
 Every reservation otto reads carries the times of the booking that holds it.
 There is no opt-in and no capability to check: a backend returns
 [`Reservation`](../../api/reservations.rst) records, and each one has a

@@ -1,6 +1,8 @@
 (coverage-store-json)=
 # The coverage store (`store.json`)
 
+*Reference.*
+
 `store.json` is the canonical, versioned artifact `otto cov report`
 writes for downstream consumers — external tooling, a foreign report
 viewer — to read back; the in-process renderer consumes the same store

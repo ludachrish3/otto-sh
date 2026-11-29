@@ -1,4 +1,7 @@
 # otto host
+
+*Reference.*
+
 `otto host` provides direct access to host operations from the command line --
 running commands, transferring files, opening an interactive shell, and invoking
 host capabilities -- without writing a test or an instruction.
@@ -188,7 +191,7 @@ otto --lab my_lab --dry-run host router1 exec "make install"
 Add `--probe` to also learn whether the host is up before committing to a real
 run.  That opens a connection and nothing else — no command is issued over it,
 and an unreachable host is reported rather than treated as a failure.  See
-{doc}`../index` for the full rules.
+{ref}`dry-run-probe` for the full rules.
 
 (host-exit-codes)=
 ## Exit codes

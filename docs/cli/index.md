@@ -1,5 +1,7 @@
 # CLI Reference
 
+*Reference.*
+
 `otto` is one command with fifteen subcommand groups. This page covers what is
 true of all of them — how an invocation is shaped, the options the top-level
 command owns, the environment variables that back them, and where each run

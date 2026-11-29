@@ -1,5 +1,7 @@
 # otto docker compose down
 
+*Reference.*
+
 Tear a use-case's stack down and unregister its container hosts.
 
 ```text

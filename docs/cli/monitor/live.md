@@ -1,5 +1,7 @@
 # Live mode
 
+*Reference.*
+
 `--live` is the explicit opt-in that touches hardware; it is never the
 default. By default it polls every real host in the lab:
 

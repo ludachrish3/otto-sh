@@ -1,5 +1,7 @@
 # Exclusion rules
 
+*Reference.*
+
 An exclusion rule removes lines and branches from the **measured** data.
 The excluded records are deleted from the merged store before any
 percentage is computed, so an excluded line leaves the denominator

@@ -1,6 +1,8 @@
 (coverage-report-thresholds)=
 # Report thresholds
 
+*Reference.*
+
 `otto cov report` colors every coverage percentage cell it renders —
 the project summary, each tier's column, the sortable file table, and
 every per-file page — against gcovr-style cutoffs: a cell at or above

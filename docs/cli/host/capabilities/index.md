@@ -1,4 +1,7 @@
 # Host capabilities
+
+*Reference.*
+
 Beyond the four core commands, hosts expose **capabilities** — richer behaviors
 like power control, product lifecycle, privilege elevation, and on-host file
 operations. Many are also `otto host` verbs (auto-exposed from `@cli_exposed`

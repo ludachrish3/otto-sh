@@ -1,5 +1,7 @@
 # otto test
 
+*Reference.*
+
 `otto test` runs your projects' pytest tests, chosen by name or by marker
 expression. Each
 [project](../../overview.md#projects-project-roots-and-ottopath)

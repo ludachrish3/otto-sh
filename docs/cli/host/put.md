@@ -1,5 +1,7 @@
 # otto host put
 
+*Reference.*
+
 Transfer local files to a remote host with `put`:
 
 ```bash

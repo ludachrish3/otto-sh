@@ -1,5 +1,7 @@
 # otto link check
 
+*Reference.*
+
 ```text
 otto link check <link> [--live] [--feature <name>[,<name>...]] [--from <host>]
                         [--report <path>] [--verbose]

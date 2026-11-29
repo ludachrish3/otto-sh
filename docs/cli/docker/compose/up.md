@@ -1,5 +1,7 @@
 # otto docker compose up
 
+*Reference.*
+
 Deploy a use-case: one merged compose stack on the parent, with every
 resulting container registered as a lab host.
 

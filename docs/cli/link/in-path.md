@@ -1,5 +1,7 @@
 # In-path impairment
 
+*Reference.*
+
 By default (**endpoint mode**) a link's two directions land on the netem
 placement resolved by their own physical endpoint — the {ref}`lab-links`
 `endpoints[].interface`. A link can instead declare an `impair` field: a

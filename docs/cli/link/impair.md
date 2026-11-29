@@ -1,5 +1,7 @@
 # otto link impair
 
+*Reference.*
+
 ```text
 otto link impair <link> [--delay <time>] [--jitter <time>] [--loss <percent>] [--rate <rate>]
                          [--corrupt <percent>] [--duplicate <percent>] [--reorder <percent>]

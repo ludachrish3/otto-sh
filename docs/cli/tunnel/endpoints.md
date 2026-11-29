@@ -1,5 +1,7 @@
 # Endpoints & host requirements
 
+*Reference.*
+
 ## Docker container endpoints
 
 A Docker container host may be a tunnel **endpoint** — the first or last
@@ -21,7 +23,7 @@ A container entry never takes `@iface` — containers have no modeled
 launch through the **container's own** command execution (a `docker exec`
 by way of the parent), and because containers have no systemd user
 manager, the launch always falls back to the `setsid`-detached path (see
-*Old-OS portability* below) rather than `systemd-run --user`.
+[Old-OS portability](portability.md#old-os-portability)) rather than `systemd-run --user`.
 
 ```bash
 otto --lab unix tunnel add --hosts test2,test1@eth2,test1.compose.web --port 8080

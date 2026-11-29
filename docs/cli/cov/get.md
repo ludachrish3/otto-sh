@@ -1,5 +1,7 @@
 # otto cov get
 
+*Reference.*
+
 `otto cov get` is the single retrieval command.  It walks every host matched
 by `[coverage].hosts`, and on each one every **product** whose build is
 instrumented — Unix hosts over the network, embedded boards over the console.

@@ -1,5 +1,7 @@
 # Kernel modules
 
+*Reference.*
+
 Full signatures: {class}`~otto.host.unix_host.UnixHost`.
 
 Unix hosts manage kernel modules with three verbs:
@@ -11,7 +13,7 @@ Unix hosts manage kernel modules with three verbs:
 | `await host.unload(name)` | `rmmod` the module. Idempotent: unloading a module that is not resident succeeds. |
 
 `load` and `unload` elevate automatically — the `insmod`/`rmmod` runs under
-`sudo` unless the session is already root (see `current_user` below).
+`sudo` unless the session is already root (see [`current_user`](privilege.md#inspecting-the-effective-user-current_user)).
 As `otto host` verbs:
 
 ```text

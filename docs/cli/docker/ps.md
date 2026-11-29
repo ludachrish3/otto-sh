@@ -1,5 +1,7 @@
 # otto docker ps
 
+*Reference.*
+
 Print `docker ps` from every docker-capable host in the lab, exactly as
 docker printed it.
 

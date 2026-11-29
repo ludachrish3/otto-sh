@@ -1,5 +1,7 @@
 # Connection control
 
+*Reference.*
+
 How otto reaches a host for a single invocation: route through SSH jump hosts with
 `--hop`, and override the terminal or file-transfer protocol with `--term` /
 `--transfer`. (For *persistent* connection tuning in `lab.json`, see

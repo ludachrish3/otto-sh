@@ -1,5 +1,7 @@
 # otto host exec
 
+*Reference.*
+
 Run one command on a host with `exec`:
 
 ```bash

@@ -1,5 +1,7 @@
 # Embedded hosts
 
+*Reference.*
+
 An embedded host is a firmware or RTOS target reached over a serial console —
 typically via a telnet connection, often through an SSH hop.  Shell I/O is
 wrapped in a *command frame* that encodes each command and parses the

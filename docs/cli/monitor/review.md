@@ -1,5 +1,7 @@
 # Reviewing a capture
 
+*Reference.*
+
 The positional `<SOURCE>` argument serves a previously captured run without
 touching any hosts — no reservation gate, no collection, and no `--lab`:
 

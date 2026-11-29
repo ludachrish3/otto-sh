@@ -1,5 +1,7 @@
 # Portability & host-down behavior
 
+*Reference.*
+
 `otto tunnel` is best-effort and transparent about failure, never silently
 wrong:
 

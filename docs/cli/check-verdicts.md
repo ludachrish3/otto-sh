@@ -1,5 +1,7 @@
 # Check verdicts and reports
 
+*Reference.*
+
 otto's setup checks survey your lab and tell you which of otto's features
 work there. There are two: {doc}`otto link check <link/check>` for one link's
 impairments, and {doc}`otto tunnel check <tunnel/check>` for one tunnel

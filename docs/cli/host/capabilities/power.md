@@ -1,5 +1,7 @@
 # Power and reboot
 
+*Reference.*
+
 Full signatures: {class}`~otto.host.host.BaseHost`.
 
 ## Power control

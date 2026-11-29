@@ -1,5 +1,7 @@
 # otto inventory
 
+*Reference.*
+
 Read-only helpers over the configured host inventory — the tool-agnostic layer
 beneath `lab.json`, described in
 {doc}`../../configuration/inventory`. `lookup` and `list` debug the join

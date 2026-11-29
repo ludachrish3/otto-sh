@@ -1,5 +1,7 @@
 # otto docker compose ps
 
+*Reference.*
+
 Print `docker compose ps` for a use-case's compose project on each docker-capable
 host, exactly as docker printed it.
 
