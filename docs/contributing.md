@@ -2303,7 +2303,7 @@ Parts of the Configuration tree and the host pages are tied to the code or to
 test fixtures, so edit them with the tie in mind:
 
 - **The inventory worked example mirrors a fixture.** The four blocks on
-  `docs/configuration/inventory.md` marked
+  `docs/configuration/adopting-an-inventory.md` marked
   `<!-- fixture: tech1-inventory/<file> -->` mirror
   `tests/_fixtures/lab_data/tech1-inventory/`
   (`tests/unit/docs/test_inventory_worked_example.py`): the three JSON blocks

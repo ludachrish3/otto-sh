@@ -21,7 +21,7 @@ from tests._fixtures.labdata import lab_data_dir
 from tests._fixtures.marked_blocks import marked_blocks
 from tests._fixtures.paths import CHECKOUT_ROOT
 
-_PAGE = CHECKOUT_ROOT / "docs" / "configuration" / "inventory.md"
+_PAGE = CHECKOUT_ROOT / "docs" / "configuration" / "adopting-an-inventory.md"
 _FIXTURE = "tech1-inventory"
 _EXPECTED = {"inventory.json", "creds.json", "lab.json", "user-settings.toml"}
 

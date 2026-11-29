@@ -5,7 +5,7 @@ Ubuntu VMs come from one Jsonnet function, ``testN`` at ``10.10.200.(10+N)``.
 It must render exactly the lab its hand-written JSON file declared, frozen
 as :data:`tests._fixtures.paths.TECH1_GOLDEN` (an edit to the bed edits
 both). ``tech1-inventory`` keeps its hand-written files
-(``docs/configuration/inventory.md``'s worked example) and gains a templated
+(``docs/configuration/adopting-an-inventory.md``'s worked example) and gains a templated
 twin: ``inventory.jsonnet`` renders the three records from one function, and
 ``lab.jsonnet`` lays the labs out over them with ``otto.libsonnet``. The twin
 composes the same labs as the hand-written pair.

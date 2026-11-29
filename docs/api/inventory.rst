@@ -7,8 +7,9 @@ interfaces, credentials, versions, location — from a backend selected by
 it to the otto-specific host entry in ``lab.json`` with
 :func:`otto.inventory.resolve_host_entry`.
 
-For configuration, the JSON and NetBox backends, and the adoption path, see
-:doc:`../configuration/inventory`; for writing a backend of your own,
+For configuration and the JSON and NetBox backends, see
+:doc:`../configuration/inventory`; for the adoption path,
+:doc:`../configuration/adopting-an-inventory`; for writing a backend of your own,
 :doc:`../extend/inventory-backends`.
 
 .. automodule:: otto.inventory
