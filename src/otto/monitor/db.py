@@ -445,14 +445,20 @@ class MetricDB:
             raise
 
     async def close(self) -> None:
-        """Close the persistent DB connection and release the file lock."""
-        if self._conn is not None:
-            await self._conn.close()
-            self._conn = None
-        if self._lock_fd is not None:
-            fcntl.flock(self._lock_fd, fcntl.LOCK_UN)
-            os.close(self._lock_fd)
-            self._lock_fd = None
+        """Close the persistent DB connection and release the file lock.
+
+        The lock is released even when closing the connection fails or is
+        cancelled.
+        """
+        try:
+            if self._conn is not None:
+                conn, self._conn = self._conn, None
+                await conn.close()
+        finally:
+            if self._lock_fd is not None:
+                fcntl.flock(self._lock_fd, fcntl.LOCK_UN)
+                os.close(self._lock_fd)
+                self._lock_fd = None
 
     async def finalize(self, end: datetime) -> None:
         """Stamp this session's ``end`` timestamp. No-op if not open."""
