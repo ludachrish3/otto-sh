@@ -95,9 +95,9 @@ Three things that code relies on:
 
 - **The options class must be, or inherit, `InstallOptions`** — the first-party
   class for this instruction, exported from `otto.project` along with one for
-  each of the other five. otto refuses an override whose class does not; the rule,
-  and what each body then receives, is in [Your project's flags on a
-  default](../cli/run/defaults.md#your-projects-flags-on-a-default).
+  each of the other six. otto refuses an override whose class does not; the rule,
+  and what each body then receives, is in [Project
+  instructions](project-instructions.md#project-instructions).
 - **`super()` keeps the default behavior.** The body above does its own work
   and then calls up; otto's body reads only the fields otto declared.
 - **`self.ctx` is this project's view of the lab** — `self.ctx.all_hosts()` is
@@ -161,8 +161,9 @@ class BedActions(ProjectActions):  # one registered class per project -- the sam
 
 `otto run deploy` now exists, walks every project that has a `deploy` body in
 dependency order, and stops at the first failure. A second project declaring
-`deploy` supplies its own body and its own options class, and **may not restate
-the walk keywords** — the first declaration fixed them, so a project can never
+`deploy` supplies its own body and its own options class, and **may not change
+the walk keywords** (restating the same value is accepted) — the first
+declaration fixed them, so a project can never
 reshape otto's own seven, which otto declared first. A project's own new instruction has no
 first-party class to inherit, so `DeployOpts` above inherits nothing.
 

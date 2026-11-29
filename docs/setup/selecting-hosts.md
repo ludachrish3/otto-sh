@@ -145,26 +145,17 @@ value with `isinstance(value, BaseException)` before using it. The
 (what-the-fleet-holds)=
 ## What the fleet holds
 
-`all_hosts()` walks the run's fleet of interest: the hosts the active
-projects' `[project]` declarations admit, or the whole loaded lab when none
-declared one. The built-in `local` host and Docker container hosts are left
-out unless asked for with `include_local=True` (on `all_hosts()` and
-`do_for_all_hosts()`) or `include_containers=True`.
-A walk through a project's own view (`self.ctx.all_hosts()` in a
-`ProjectActions` override) also yields the containers that project owns,
-without `include_containers=True`
-({ref}`a project's own containers <fleet-owned-containers>`).
-{doc}`../configuration/lab/project-scope` covers what decides the fleet, and
-[The fleet of interest](../cli/run/defaults.md#the-fleet-of-interest) how the
-run's flags change it. {doc}`host-scopes` is about something else: how widely
-a host's connection is shared.
-
-When the run's declared fleet, the union over the projects that declared a
-scope, admits no host, the walk raises
-{class}`~otto.bootstrap.ProjectScopeError` rather than quietly touching
-nothing. Through a project's own view (`self.ctx.all_hosts()`), the walk
-raises when that project's own scope admits no host, even if another
-project's does.
+`all_hosts()` walks the run's fleet of interest, which leaves out the built-in
+`local` host and Docker container hosts. `all_hosts()` and
+`do_for_all_hosts()` both take `include_local=True` and
+`include_containers=True` to add them. A walk through a project's own view
+(`self.ctx.all_hosts()` in a `ProjectActions` override) also yields the
+containers that project owns, without the flag. When the fleet admits no host,
+the walk raises {class}`~otto.bootstrap.ProjectScopeError` rather than
+touching nothing. {ref}`project-scope-hosts` says which hosts are in the fleet,
+and [The fleet of interest](../cli/run/defaults.md#the-fleet-of-interest) how
+a walk reaches them. {doc}`host-scopes` is about something else: how widely a
+host's connection is shared.
 
 ## One specific host
 

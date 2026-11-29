@@ -81,8 +81,14 @@ fleet and supplies the `owner=`. Constructing `ProjectActions(project=project, c
 hand with a plain `OttoContext` raises `TypeError`.
 ```
 
-A project registers **at most one** `ProjectActions`; a second registration from
-the same project fails loud. Different projects each registering their own is the
+**One actions class per project.** `register_project_actions` keys the class by
+the project whose init import registers it, and refuses a call made anywhere
+else. Registering a second class for the same project is refused unless the call
+passes `overwrite=True`, which replaces the class and every body it declared:
+a name the new class no longer declares loses that project's body, and when that
+project was the name's first declarer, the walk shape
+([Project instructions](#project-instructions)) comes from the next declarer
+instead. Different projects each registering their own is the
 intended composition, not a collision. A project that registers nothing gets
 `ProjectActions` itself.
 
@@ -140,22 +146,65 @@ What the decorator on a method does differently:
   standalone command.
 - The body is project-scoped through `self.ctx` and `self.project`, so nothing is
   handed to it beyond its options.
-- The walk-shape keywords — `walk`, `continue_on_failure`,
-  `require_dependencies`, `dry_run_preview`, `combine_results` and `render` — are fixed by the
-  **first** declaration of the name (`dry_run_preview` is honoured only for
-  otto's `install`, `uninstall`, `cleanup`, `install-tools` and
-  `uninstall-tools`, and refused on any other name). otto's seven instructions are fixed before a project can speak; a project restating one of them fails at init, naming the keyword. A project
-  declaring a new name sets them, and the next project to declare that name
-  inherits them. Each keyword's meaning is tabulated under [Your project's flags on
-  a default](../cli/run/defaults.md#your-projects-flags-on-a-default).
-- An override of a first-party name **must** pass an `options=` class that
-  inherits the first-party class for that name
-  (`InstallOptions` and its six siblings, all
-  exported from `otto.project`); registration refuses anything else. A project's
-  own new name has no base and declares freely.
+- The walk-shape keywords are fixed by the **first** declaration of the name
+  (the table below).
 
-`otto run <name>` exposes the union of every registered body's fields, and each
-body receives its own class. Which fields merge into one flag, what a
+Three rules govern an override of one of the seven:
+
+- **The options class must be, or inherit, the first-party class for that name.**
+  `InstallOptions`,
+  `UninstallOptions`,
+  `CleanupOptions`,
+  `GetLogsOptions`,
+  `InstallToolsOptions`,
+  `UninstallToolsOptions` and
+  `StatusOptions` are exported from
+  `otto.project` for exactly this. An override whose class does not inherit
+  the right one is refused at registration, naming the project, the instruction
+  and the class it must inherit.
+- **Each body receives its own class**, constructed from the parsed flags its
+  class declares and validated by pydantic. A body never sees another project's
+  fields, so its type annotation is exact.
+- **The lab-wide steps read the same instance.** `--debug-logs`,
+  `--reset-impairments` and `--remove-tunnels` are fields on otto's options
+  class, so a project's `CleanupOpts(CleanupOptions)` carries them by
+  inheritance and the orchestrator reads them off the project's instance. The CLI
+  and a converge cannot disagree about them.
+
+Two of otto's bodies call another one — `cleanup`'s product half calls
+`uninstall`, and `is_uninstalled()` probes `status` — and **your override is
+what runs**, handed an instance of your own options class. Otto rebuilds the
+instance it was holding as that class by the same declaring-class rule: fields
+you share with otto's class arrive (`otto run cleanup --no-product-logs`
+reaches your `uninstall` body's `product_logs`), and the fields you added take
+their defaults.
+
+A field you added with **no default** is the one shape that cannot work:
+`cleanup` holds a `CleanupOptions` and `is_uninstalled()` holds nothing at all,
+so there is no value to pass and none to fall back on. Otto refuses it by name
+— the class, the field and the method to override. Give the field a default,
+or override `cleanup` / `is_uninstalled` as well and call your own body from
+there.
+
+An override supplies `options=` and a body; it does **not** need to restate the
+walk shape: for otto's seven, otto fixed those six keywords first. A project that restates one
+with the same value is accepted; a project that restates one with a **different**
+value fails at init, naming the keyword:
+
+| Keyword | What it fixes |
+| ------- | ------------- |
+| `walk` | `"forward"` (a dependency before its dependents) or `"reverse"` (the order a teardown wants). |
+| `continue_on_failure` | `True` attempts every project and reports the first failure seen; `False` stops the walk at the first failing project. |
+| `require_dependencies` | `True` refuses to start when a kept project's required dependency was dropped by the loaded lab; `False` walks whatever is present. |
+| `combine_results` | Folds `{project name: that body's return}` into the instruction's single return value; the default reports the first failure, else the first decline (a step that answered `Skipped`), with the project name stamped into the message. |
+| `render` | Turns that combined value into what the command prints and exits on; `None` leaves the leaf's ordinary handling in place. |
+| `dry_run_preview` | `True` makes `otto -n run <name>` print the plan of what the instruction would do before the dry-run block ({ref}`the lab-level verbs <dry-run-lab-verbs>`). Honoured only for `install`, `uninstall`, `cleanup`, `install-tools` and `uninstall-tools`, otto's own; declaring it on any other name is refused at init. |
+
+A project declaring a name otto has never heard of *is* the first declaration, so
+it sets all six, and a second project declaring the same name inherits them.
+Its options class has no first-party base to inherit.
+
+`otto run <name>` exposes the union of every registered body's fields. Which fields merge into one flag, what a
 cross-project collision looks like, and where a shared base class belongs are in
 [One command, every project's flags](../cli/run/defaults.md#one-command-every-projects-flags).
 
