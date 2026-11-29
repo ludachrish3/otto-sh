@@ -74,7 +74,7 @@ def test_a_tab_is_typed_after_literal_next_at_a_terminal():
 def test_a_tab_is_written_bare_to_a_pipe():
     """A pipe has no line reader: the command's bytes are written as they are."""
     written = render_payload(BashFrame(), "printf 'a\tb'", m=M, exec_input=None, terminal=False)
-    assert "printf 'a\tb'" in written
+    assert "printf '\\''a\tb'\\''" in written
     assert LITERAL_NEXT not in written
 
 
@@ -95,6 +95,6 @@ async def test_run_refuses_before_the_session_is_asked_to_run_anything():
 
 def test_a_comment_indented_with_a_tab_is_framed_as_a_comment():
     """The frame reads the command as written, so a TAB-led comment still gets its placeholder."""
-    bare = render_payload(BashFrame(), "\t# note", m=M, exec_input=None, terminal=False)
+    bare = BashFrame().frame("\t# note", m=M)
     typed = render_payload(BashFrame(), "\t# note", m=M, exec_input=None, terminal=True)
     assert typed == bare.replace("\t", LITERAL_NEXT + "\t")

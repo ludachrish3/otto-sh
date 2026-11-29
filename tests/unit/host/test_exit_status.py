@@ -123,18 +123,31 @@ async def test_an_exec_that_kills_its_own_shell_ends_the_session_on_either_host(
 
 
 @pytest.mark.asyncio
-async def test_an_invalid_command_ends_the_session_without_the_shells_diagnostic(piped_exec_host):
-    # Typed bare into the session's shell, a syntax error ends that shell: the
-    # first statement ran, the diagnostic went with the shell. Declared.
-    r = await piped_exec_host.exec("echo a; echo )")
-    assert (r.status, r.retcode) == (Status.Error, -1)
-    assert r.value.startswith("Session died unexpectedly"), r.value
-    assert (await piped_exec_host.exec("echo ok")).value == "ok", "the next exec gets a new shell"
+async def test_an_invalid_command_gives_the_shells_verdict_and_runs_nothing(piped_exec_host):
+    # The command reaches the shell as one quoted word, so the shell parses it
+    # whole before running any of it, and its syntax error is the command's own
+    # status, with the shell's diagnostic: the session's shell lives on.
+    r = await piped_exec_host.exec("echo a; echo )", terminal=False)
+    assert r.status is Status.Failed
+    assert r.retcode not in (0, -1)
+    assert not r.timed_out
+    assert "a" not in [line.strip() for line in r.value.splitlines()], "nothing ran"
+    assert ")" in r.value, f"the shell's diagnostic is the value: {r.value!r}"
+    assert (await piped_exec_host.exec("echo ok")).value == "ok"
 
 
+@pytest.mark.parametrize(
+    "cmd",
+    ["echo 'oops", "cat <<EOF\nhi", "if true; then echo in"],
+    ids=["open-quote", "open-here-document", "open-if"],
+)
 @pytest.mark.asyncio
-async def test_an_incomplete_command_waits_out_its_timeout(piped_exec_host):
-    # An unclosed quote swallows the frame's tail, so no end is ever seen. Declared.
-    r = await piped_exec_host.exec("echo 'oops", timeout=1)
-    assert r.timed_out
-    assert (await piped_exec_host.exec("echo ok")).value == "ok", "the next exec gets a new shell"
+async def test_an_incomplete_command_gives_the_shells_verdict_at_once(piped_exec_host, cmd: str):
+    # The open construct is closed by the quoted word's own end, so it cannot
+    # take in otto's frame: the call answers at once, with the shell's verdict
+    # (bash runs a here-document its end of input closes, and says so).
+    r = await piped_exec_host.exec(cmd, terminal=False, timeout=10)
+    assert not r.timed_out
+    assert r.retcode != -1, r.value
+    assert r.value, "the shell's diagnostic is the value"
+    assert (await piped_exec_host.exec("echo ok")).value == "ok"

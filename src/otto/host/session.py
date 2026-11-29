@@ -645,9 +645,18 @@ def render_payload(
     :meth:`~otto.host.command_frame.CommandFrame.own_body`'s text in its
     place, so no alias of the session's reaches it. The identity guard and
     :meth:`~otto.host.command_frame.CommandFrame.typed` still wrap the result.
+
+    A user's command written to a pipe (not *terminal*) is handed
+    :meth:`~otto.host.command_frame.CommandFrame.quoted_body`'s text instead,
+    so the shell parses it whole first: an invalid or incomplete command gives
+    the shell's own verdict at once rather than taking in the frame. A pipe has
+    no typed-line budget for the quoting to spend; at a terminal the command
+    goes as written.
     """
     if owned:
         cmd = frame.own_body(cmd=cmd)
+    elif not terminal:
+        cmd = frame.quoted_body(cmd=cmd)
     if exec_input is None:
         payload = frame.frame(cmd, m=m)
     else:
