@@ -496,6 +496,31 @@ def test_list_labs_and_dispatch_agree_on_a_snapshot_served_inventory(tmp_path, o
     assert lab_problems(check(sut.root, catalog(sut))) == []
 
 
+def test_list_labs_and_dispatch_name_the_declared_inventory_that_failed(tmp_path, otto_home):
+    """An unreachable input inventory is named as the user declared it, in both places."""
+    from otto.inventory.registry import register_inventory_backend
+    from otto.models.base import OttoModel
+    from tests._fixtures.named_inventory import FakeDiscoveryInventory
+
+    class _NoKeys(OttoModel, frozen=True):
+        pass
+
+    down = FakeDiscoveryInventory(records("east"), fail="unreachable")
+    register_inventory_backend("fake:down", config=_NoKeys, factory=lambda c: down)
+    root = tmp_path / "sut"
+    write(entry_path(root), sites_entry())
+    settings = table(
+        "[[inventories]]", name="physical", backend="fake:down", cache_ttl="0"
+    ) + jsonnet_source(paths=[str(entry_path(root))], inventories=["physical"])
+    sut = project(root, settings)
+    named = f"inventory 'physical': {down.label}"
+    listed = " ".join(" ".join(_panel_text([sut])).split())
+    assert named in listed, listed
+    refused = " ".join(_dispatch_error([sut], "site-east").split())
+    assert named in refused, refused
+    assert listed == f"⚠ host source unavailable: {refused}", "the two read different reasons"
+
+
 # --------------------------------------------------------------------------- #
 # One templated read, and every dispatch error a row.
 # --------------------------------------------------------------------------- #

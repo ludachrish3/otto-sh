@@ -139,7 +139,7 @@ def _assert_fails_naming_netbox(
     assert result.returncode != 0, _output(result)
     said = " ".join((result.stdout + result.stderr).split())
     assert f"Lab '{_LAB}' is unavailable: source {_SOURCE} failed" in said, _output(result)
-    assert f"netbox inventory {project.stub.base}" in said, _output(result)
+    assert f"inventory 'physical': netbox inventory {project.stub.base}" in said, _output(result)
     _assert_no_secret(result)
 
 
@@ -200,6 +200,7 @@ def test_templated_lab_lists_renders_explains_and_fails_scoped(project: _Templat
     listed = project.otto("--list-labs")
     assert listed.returncode == 0, _output(listed)
     assert re.search(rf"• {re.escape(_LAB)} — unavailable: ", listed.stdout), _output(listed)
+    assert "inventory 'physical': " in " ".join(listed.stdout.split()), _output(listed)
     assert re.search(r"• bench\b(?! — unavailable)", listed.stdout), _output(listed)
 
     bench = project.otto("-l", "bench", "--list-hosts")
