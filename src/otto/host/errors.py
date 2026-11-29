@@ -397,6 +397,19 @@ class StageCollisionError(OttoError, ValueError):
     """
 
 
+class HostDirectoryError(OttoError, ValueError):
+    """A host directory the lab or an entry declared cannot be used as given.
+
+    Raised by :mod:`otto.host.product` for a relative ``stage_dir``,
+    ``cov_dir`` or ``default_dest_dir``, and for a host with no login home
+    when nothing else names where to stage. Each is a value the reader has to
+    go and edit, so it is an :class:`~otto.errors.OttoError` the CLI prints as
+    one line, and a ``ValueError`` as it always was, so lab-load callers and
+    tests that catch one still do. :class:`StageCollisionError` is its sibling
+    for two entries that share one directory.
+    """
+
+
 class UnsupportedOptionError(OttoError, NotImplementedError):
     """An option of ``run``, ``exec`` or a session that this host cannot honour.
 

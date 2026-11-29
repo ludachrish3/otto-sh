@@ -106,6 +106,23 @@ async def nodash() -> None:
     server._dist_index_path()
 
 
+@cli_command(name="stagerefuse")
+async def stagerefuse(case: str) -> None:
+    # The staging refusals a lab's own values cause, each reached the way
+    # an install reaches it.
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from otto.host.product import resolve_stage_dir
+
+    stage, default = {
+        "no-home": (Path(), Path()),
+        "relative-default": (Path(), Path("stage")),
+        "relative-stage": (Path("stage"), Path()),
+    }[case]
+    await resolve_stage_dir(stage, SimpleNamespace(id="board1", default_dest_dir=default))
+
+
 @cli_command(name="logexc")
 async def logexc() -> None:
     try:
@@ -273,6 +290,25 @@ def test_a_missing_dashboard_build_is_one_error_line_not_a_crash(workspace):
     assert len(lines) == 1, out
     assert lines[0].startswith("error: "), out
     assert "make web" in out, out
+
+
+@pytest.mark.parametrize(
+    ("case", "says"),
+    [
+        ("no-home", "no login home to fall back on"),
+        ("relative-default", "'default_dest_dir' is 'stage', which is not absolute"),
+        ("relative-stage", "'stage_dir' must be an absolute path"),
+    ],
+)
+def test_a_staging_refusal_from_the_lab_is_one_error_line_not_a_crash(workspace, case, says):
+    """The lab's staging values are the user's to edit: a refusal, not a crash (#1280)."""
+    p, _ = _otto(workspace, "stagerefuse", case)
+
+    out = p.stdout + p.stderr
+    assert p.returncode == 1, out
+    assert "Traceback" not in out, out
+    assert "error: " in out, out
+    assert says in " ".join(out.split()), out
 
 
 def test_an_otto_error_writes_its_traceback_even_at_log_level_critical(workspace):
