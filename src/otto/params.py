@@ -930,11 +930,12 @@ def covering(
 
     *among* defaults to :func:`registrations`. A registration is kept when
     one of its entries covers *path* (:func:`entry_covers`) and its project
-    is ``None`` (a registration no project owns always applies) or in
-    *kept*; ``kept=None`` keeps every project. *kept* holds normalised
-    names (``otto.cli.invoke.kept_projects``'), and a registration's raw
-    project is normalised to meet it (:func:`otto.pre_lab_scope.normalize`),
-    so ``My_Proj`` and ``my-proj`` are one project. Nothing is resolved or
+    is kept by the scope rule's walk admission
+    (:func:`otto.pre_lab_scope.admitted` with ``ADMIT_WALK``: no project, or
+    one in *kept*); ``kept=None`` keeps every project. *kept* holds
+    normalised names (``otto.cli.invoke.kept_projects``'), and a
+    registration's raw project is normalised to meet it, so ``My_Proj`` and
+    ``my-proj`` are one project. Nothing is resolved or
     imported, so a caller can tell which classes a command takes before it
     pays for any of them.
 
@@ -951,9 +952,10 @@ def covering(
     ]
     if kept is None:
         return covers
-    from .pre_lab_scope import normalize
+    from .pre_lab_scope import ADMIT_WALK, OfferScope, admitted
 
-    return [r for r in covers if r.project is None or normalize(r.project) in kept]
+    scope = OfferScope(frozenset(kept), None)
+    return [r for r in covers if admitted((r.project,), scope, kind=ADMIT_WALK)]
 
 
 def resolve_registration(registration: Registration) -> OptionsOrigin:

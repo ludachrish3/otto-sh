@@ -189,3 +189,16 @@ def test_a_library_process_installs_no_checker_and_judges_no_first_word():
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "ok"
+
+
+@pytest.mark.parametrize("project", [None, "a", "My_Proj", "my-proj", "b"])
+@pytest.mark.parametrize("kept", [None, frozenset(), {"a"}, {"my-proj"}])
+def test_covering_keeps_what_the_walk_admission_keeps(project, kept):
+    from otto.pre_lab_scope import ADMIT_WALK, OfferScope, admitted
+
+    path = ("run", "install")
+    registration = Registration(key="nowhere:One", entries=("run",), project=project)
+    expected = kept is None or admitted(
+        (project,), OfferScope(frozenset(kept), None), kind=ADMIT_WALK
+    )
+    assert bool(covering(path, kept=kept, among=[registration])) == expected
