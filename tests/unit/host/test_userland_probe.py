@@ -44,6 +44,7 @@ from otto.host.os_profile import OsProfile, ProfileContext
 from otto.host.specs import UnixHostSpec
 from otto.host.userland import (
     _APPLET_CONTROL,
+    _PIN_DESTINATION,
     _RESOLVE_BUDGET_S,
     _RETRY_COOLDOWN_S,
     PROBED_APPLETS,
@@ -898,3 +899,17 @@ async def test_a_published_project_table_named_busybox_withholds_the_verbs_hint(
     published = SimpleNamespace(projects=[Project(root=root)])
     monkeypatch.setattr("otto.declared.published_result", lambda: published)
     assert not hinted(await probe())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("applets", [list(PROBED_APPLETS), None], ids=["settled", "some-unasked"])
+async def test_the_pin_advice_names_a_lab_entry_any_lab_source_has(applets):
+    """A host may come from a Jsonnet template, which has no ``lab.json`` to edit.
+
+    Every sentence that tells the reader where the pin goes says it through
+    :data:`_PIN_DESTINATION`, so the legend and each closing line read alike.
+    """
+    lines = await _report(_userland(applets=applets))
+    text = " ".join(" ".join(str(line).split()) for line in lines if isinstance(line, (str, Text)))
+    assert "lab.json" not in text, text
+    assert text.count(_PIN_DESTINATION) >= 2, text  # the legend and the closing advice

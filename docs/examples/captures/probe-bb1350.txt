@@ -37,13 +37,13 @@ INFO     Connection closed to <Peer 127.0.0.1 <port>>
 │ timeout_style   │ coreutils │ declared │
 ╰─────────────────┴───────────┴──────────╯
 
-declared = already pinned in this host's lab.json entry, and never re-probed. probed = the device
-answered, so this one is worth pinning. assumed = otto could not ask, so the value is only what otto
-did before it asked anything -- and it is left out of the pin for that reason, because inside a JSON
-payload a guess is indistinguishable from a measurement.
+declared = already pinned in this host's entry in its lab file or template, and never re-probed.
+probed = the device answered, so this one is worth pinning. assumed = otto could not ask, so the
+value is only what otto did before it asked anything -- and it is left out of the pin for that
+reason, because inside a JSON payload a guess is indistinguishable from a measurement.
 
-Every capability is declared in this host's lab.json entry already, so none of them needed a probe.
-This is the pin in force:
+Every capability is declared in this host's entry in its lab file or template already, so none of
+them needed a probe. This is the pin in force:
 
 "command_frame": "ash",
 "userland_options": {

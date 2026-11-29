@@ -47,16 +47,16 @@ INFO     @test1   | export APP_ENV=lab
 │ timeout_style   │ coreutils │ probed │
 ╰─────────────────┴───────────┴────────╯
 
-declared = already pinned in this host's lab.json entry, and never re-probed. probed = the device
-answered, so this one is worth pinning. assumed = otto could not ask, so the value is only what otto
-did before it asked anything -- and it is left out of the pin for that reason, because inside a JSON
-payload a guess is indistinguishable from a measurement.
+declared = already pinned in this host's entry in its lab file or template, and never re-probed.
+probed = the device answered, so this one is worth pinning. assumed = otto could not ask, so the
+value is only what otto did before it asked anything -- and it is left out of the pin for that
+reason, because inside a JSON payload a guess is indistinguishable from a measurement.
 
 sudo_form is the answer sudo gave as 'vagrant'; sudoers answers per user, so another login may need
 the other form.
 
-Every capability settled. Pin these into this host's lab.json entry and the next connection to this
-device issues no probe at all:
+Every capability settled. Pin these into this host's entry in its lab file or template and the next
+connection to this device issues no probe at all:
 
 "command_frame": "bash",
 "userland_options": {
