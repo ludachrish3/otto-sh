@@ -310,7 +310,7 @@ def b_wide(use_case: UseCase = "") -> None:
     """b's verb registered scoped=False: it sees every project's use-cases."""
 
 
-otto.register_cli_command("b-wide", b_wide, lab_free=True, scoped=False)
+otto.register_cli_command("b-wide", b_wide, lab_free=True, scoped=False, accepts_options=True)
 
 grp = typer.Typer(help="b's scoped group.")
 
@@ -328,8 +328,20 @@ def b_closed(use_case: UseCase = "") -> None:
     """A scoped leaf beside it."""
 
 
-otto.register_cli_command("b-grp", grp, lab_free=True)
+otto.register_cli_command("b-grp", grp, lab_free=True, accepts_options=True)
 '''
+
+_SCOPED_LEVEL = """
+
+@otto.options
+class {title}Level:
+    {name}_level: Annotated[{kind}, typer.Option("--{name}-level")] = {default}
+
+
+otto.register_options({title}Level, verbs=["run", "b-wide", "b-grp"])
+"""
+"""What each scoped project's init ends with: an options class of its own, registered for
+``run`` and b's two opt-outs. ``a``'s takes a value; ``b``'s and ``lib``'s are flags."""
 
 
 _SCOPED_PROJECT_TABLE = '\n[project]\nlab_patterns = ["{pattern}"]\nhost_patterns = [".*"]\n'
@@ -343,7 +355,9 @@ def make_scoped_shim_workspace(root: Path, *, undeclared: "tuple[str, ...]" = ()
 
     ``a`` (``alpha.*``) requires ``lib`` (``gamma.*``); ``b`` (``beta.*``) also
     registers ``b-wide`` (``scoped=False``) and ``b-grp``, whose ``open`` leaf
-    is ``__cli_scoped__ = False``. Each project declares an image, a compose
+    is ``__cli_scoped__ = False``; both accept registered options. Each of
+    the three registers ``--<name>-level`` for ``run``, ``b-wide`` and
+    ``b-grp`` (``a``'s takes a value). Each project declares an image, a compose
     (whose ``web`` service every project shares) and a use-case, and one test
     file, ``tests/test_<name>.py``, marked ``<name>mark``. ``a`` holds the labs.
     """
@@ -365,7 +379,16 @@ def make_scoped_shim_workspace(root: Path, *, undeclared: "tuple[str, ...]" = ()
             tests=["tests"],
             extra=settings,
             files={
-                f"pylib/{name}_init/__init__.py": init + (_B_OPT_OUTS if name == "b" else ""),
+                f"pylib/{name}_init/__init__.py": (
+                    init
+                    + (_B_OPT_OUTS if name == "b" else "")
+                    + _SCOPED_LEVEL.format(
+                        name=name,
+                        title=name.capitalize(),
+                        kind="int" if name == "a" else "bool",
+                        default="0" if name == "a" else "False",
+                    )
+                ),
                 f"tests/test_{name}.py": (
                     f"import pytest\n\n\n@pytest.mark.{name}mark\ndef test_in_{name}():\n    pass\n"
                 ),

@@ -130,10 +130,11 @@ in `otto.config.completion_cache` is the one list of them.
   `stub_param_from_row`), through the command's attached parameters. They union and never merge, so a collision that
   stops the live command cannot fail a TAB. The fast path rebuilds no value
   completer for a row; the shim answers a row's declared source as it
-  answers any other site. Unlike the entries and values below, the
-  candidates do not yet follow the selection at TAB: every project's
-  candidates are offered whatever `-l`, `-I` and `-E` say, which over-offers
-  and never hides a flag the live command accepts.
+  answers any other site. Like the entries and values below, the
+  candidates follow the selection at TAB: the readers keep a use only when
+  its `project` is one the run keeps: the in-process reader through
+  `otto.params.covering`, the shim through `otto.pre_lab_scope.admitted` with
+  `ADMIT_WALK`, the same rule.
 - The scope metadata lets a TAB, which loads no lab, offer only what the
   run's projects contribute ({ref}`project-scope-help`). `project_scopes`
   holds one record per discovered project: its raw `name`, its `root`, its

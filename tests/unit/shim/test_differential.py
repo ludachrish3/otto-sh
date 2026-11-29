@@ -303,7 +303,7 @@ def _node_cases(add, path: list[str], node: dict, candidates: dict | None) -> No
     A command's parameters are the shim's: its own, then the candidate rows its
     node names (``sc._params``).
     """
-    params = sc._params(node, candidates)
+    params = sc._params(node, sc.Resolution(node, candidates=candidates))
     for frag in ("", "-", "--", "="):
         add(path, frag)
     for name in node["commands"]:
@@ -1500,6 +1500,7 @@ SCOPED_LINES = [
     "",
     "run ",
     "run a-flash -",
+    "run a-flash --",
     "-l ",
     "docker compose up ",
     "docker compose up a-stack ",
@@ -1513,9 +1514,15 @@ SCOPED_LINES = [
     "b-wide --use-case ",
     "b-grp open --use-case ",
     "b-grp closed --use-case ",
+    "b-wide --",
+    "b-grp open --",
+    "b-grp closed --",
 ]
 """Each surface the run's projects filter: the root and ``run`` menus, ``-l``, every owned
-payload, the test tables and markers, and the two opt-outs."""
+payload, the test tables and markers, the two opt-outs, and the registered flags of a scoped
+command and of both opt-outs. The value tail of ``a``'s ``--a-level`` is
+:func:`test_a_value_tail_hands_over_exactly_where_its_flag_is_dropped`'s: where ``a`` takes no
+part the shim hands it over."""
 
 
 def test_the_scoped_shim_equals_typer_over_every_selection(scoped_world, monkeypatch):
@@ -1529,6 +1536,68 @@ def test_the_scoped_shim_equals_typer_over_every_selection(scoped_world, monkeyp
     answered, reasons = _compare(scoped_world, cases, monkeypatch, envs=SCOPED_ENVS)
     assert reasons == {}, reasons
     assert answered == len(cases) * len(SCOPED_ENVS)
+
+
+def test_a_value_tail_hands_over_exactly_where_its_flag_is_dropped(scoped_world, monkeypatch):
+    """``run a-flash --a-level <TAB>``, and the words after its value, under every selection
+    and ``OTTO_LAB``.
+
+    Where the shim's ``--`` answer on the same command offers ``--a-level``
+    (that answer is the differential's, equal to Typer's), the value tail and
+    the word after the value are answered as Typer answers them; where it does
+    not, ``a`` takes no part, the walk reads the flag as unknown, as Typer
+    refuses it, and the shim hands over.
+    """
+    seen = set()
+    for selection, env in itertools.product(SELECTIONS, SCOPED_ENVS):
+        offered = f"otto {selection}run a-flash --"
+        flags, reason = _shim(offered, int(bash_tab(offered)["COMP_CWORD"]), env)
+        assert flags is not None, reason
+        kept = "--a-level" in flags.split()
+        seen.add(kept)
+        # the value itself, then the word after the value and an option name there
+        for after in ("", "3 ", "3 -"):
+            tail = f"otto {selection}run a-flash --a-level {after}"
+            cword = int(bash_tab(tail)["COMP_CWORD"])
+            got, reason = _shim(tail, cword, env)
+            if kept:
+                assert got is not None, (tail, env, reason)
+                assert got == _typer(scoped_world, tail, cword, env, monkeypatch), (tail, env)
+            else:
+                assert got is None, (tail, env)
+                assert reason == "unknown option '--a-level'", (tail, env)
+    assert seen == {True, False}
+
+
+def test_the_out_of_scope_projects_flag_is_not_offered_by_the_shim(scoped_world, monkeypatch):
+    """``b`` takes no part under ``alpha1``: ``b-wide``, ``scoped=False`` though it is, offers
+    no ``--b-level``. Flags follow the run's projects whatever the command's ``scoped``; ``lib``,
+    which ``a`` requires but no lab here admits, offers none either."""
+    for line in ("b-wide --", "b-grp open --", "b-grp closed --", "run a-flash --"):
+        flags = set(_both(scoped_world, f"otto -l alpha1 {line}", monkeypatch).split())
+        assert "--a-level" in flags, line
+        assert not {"--b-level", "--lib-level"} & flags, line
+    every = set(_both(scoped_world, "otto b-wide --", monkeypatch).split())
+    assert {"--a-level", "--b-level", "--lib-level"} <= every
+
+
+def test_include_brings_it_back_on_a_later_tab(scoped_world, monkeypatch):
+    """The same line once ``-I b`` is typed: ``b`` takes part, and its flag is offered again."""
+    assert "--b-level" not in _both(scoped_world, "otto -l alpha1 b-wide --", monkeypatch).split()
+    back = _both(scoped_world, "otto -l alpha1 -I b b-wide --", monkeypatch).split()
+    assert {"--a-level", "--b-level"} <= set(back)
+
+
+def test_an_out_of_scope_flag_on_the_line_hands_over(scoped_world, monkeypatch):
+    """``--b-level`` typed under ``-E b``: unknown on the walk, as Typer refuses it."""
+    words = "otto -E b run a-flash --b-level x "
+    got, reason = _shim(words, int(bash_tab(words)["COMP_CWORD"]), {})
+    assert got is None
+    assert reason == "unknown option '--b-level'"
+    # the positive control: with b taking part the same word parses
+    given = _both(scoped_world, "otto run a-flash --b-level --", monkeypatch).split()
+    assert "--a-level" in given
+    assert "--b-level" not in given
 
 
 SEVEN = {

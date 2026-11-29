@@ -209,8 +209,10 @@ Five rules go with the table:
 - **An unscoped command offers everything beneath it.**  Below a command
   registered `scoped=False`, or a leaf marked `__cli_scoped__ = False`
   ({ref}`extending-cli-scope`), help and TAB offer every project's entries
-  and values.  The command's own name in the root menu still follows its
+  and values (hosts, services and the like).  The command's own name in the root menu still follows its
   project: being unscoped decides what a command sees, not who may run it.
+  Registered option flags are the one exception: they always follow the
+  run's projects.
   No setting keeps a project's root command listed whatever the run: it is
   listed whenever its project takes part, so a project with no `[project]`
   table, or with `lab_patterns = [".*"]`, lists it under every lab, and only
@@ -223,8 +225,8 @@ Five rules go with the table:
   `[project]` table, or when `-I` forces it on.  Running a command is what
   refuses an unknown lab.
 
-A project's option flags on a command follow the same projects in
-`--help`; what TAB offers for them is in [When a project is out of
+A project's registered option flags on a command follow the same projects in
+`--help` and TAB; see [When a project is out of
 scope](../../setup/options-advanced.md#when-a-project-is-out-of-scope).
 
 (project-scope-hosts)=

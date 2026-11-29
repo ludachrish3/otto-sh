@@ -226,10 +226,77 @@ def test_an_unknown_include_name_is_reported_before_the_flag_and_by_help(scope_w
 
 
 def test_a_completion_parse_validates_nothing_and_never_raises(monkeypatch, scope_world):
-    asked = _calls(monkeypatch, "kept_projects")
+    validated = _calls(monkeypatch, "validate_project_switches")
     words = complete("otto -I acm flash erase --", ENV)
+    # ``-I`` alone drops nothing: every project's flag is still offered.
     assert {"--a-level", "--b-level", "--lib-level", "--free"} <= set(words)
-    assert asked == []
+    assert validated == []
+
+
+# --- a TAB offers the flags of the projects that take part ---------------------------
+
+
+PROJECT_FLAGS = {"--a-level", "--b-level", "--lib-level"}
+"""The flash flags the world's projects register; ``--free`` is no project's."""
+
+
+@pytest.mark.parametrize(
+    ("selection", "offered"),
+    [
+        ([], PROJECT_FLAGS),
+        (["-l", "alpha1"], {"--a-level"}),
+        (["-l", "beta1"], {"--b-level"}),
+        (["-I", "b"], PROJECT_FLAGS),
+        (["-E", "a"], {"--b-level", "--lib-level"}),
+    ],
+    ids=["no_selection", "lab_alpha", "lab_beta", "inclusion", "exclusion"],
+)
+def test_the_completion_offers_the_kept_projects_flags(selection, offered, scope_world):
+    words = set(complete(" ".join(["otto", *selection, "flash", "erase", "--"]), ENV))
+    assert "--free" in words  # no project owns it: every selection offers it
+    assert PROJECT_FLAGS & words == offered, (selection, words)
+
+
+@pytest.mark.parametrize("argv", [["-E", "lib"], ["-l", "alpha1"]], ids=["excluded", "lab"])
+def test_a_required_library_out_of_scope_offers_no_flag_under_tab(argv, scope_world):
+    scope_world.register(LibRun, ["run"], project="lib")
+    scope_world.override_install(LibInstall, project="lib")
+    everything = set(complete("otto run install --", ENV))
+    assert {"--lib-run", "--lib-variant"} <= everything  # what the selection takes away
+
+    flash = set(complete(" ".join(["otto", *argv, "flash", "erase", "--"]), ENV))
+    assert "--lib-level" not in flash
+    assert "--a-level" in flash
+    install = set(complete(" ".join(["otto", *argv, "run", "install", "--"]), ENV))
+    assert "--lib-run" not in install
+    assert "--lib-variant" not in install
+    assert "--ensure" in install  # otto's own body class is always offered
+
+
+def test_a_recorded_use_whose_project_is_not_a_name_gives_a_warm_tab_no_candidate():
+    """A malformed cache costs the TAB its recorded candidates, never a traceback."""
+    uses = [{"key": "k:K", "entries": ["flash"], "project": 7}]
+    with pytest.raises(TypeError, match="project 7"):
+        invoke.recorded_registrations(uses)
+    recorded = {"rows": {"k:K": []}, "uses": uses}
+    path = ["flash", "erase"]
+    assert invoke._cached_candidates(path, recorded, None, covered=True, kept={"a"}) == []
+
+
+@pytest.mark.parametrize(
+    "selection", [[], ["-I", "b"], ["-E", "b"]], ids=["no_selection", "inclusion", "exclusion"]
+)
+def test_two_kept_classes_that_share_a_spelling_offer_it_once(selection, scope_world, otto_cli):
+    """``a`` and ``b`` both spell ``--level``: the live command stops, a TAB offers it once.
+
+    With ``b`` excluded nothing collides, and the TAB still offers ``--level`` once.
+    """
+    scope_world.register(ALevel, ["flash"], project="a")
+    scope_world.register(BLevel, ["flash"], project="b")
+    live = otto_cli([*selection, "flash", "erase"])
+    assert live.code == (0 if "-E" in selection else 1), live
+    words = complete(" ".join(["otto", *selection, "flash", "erase", "--"]), ENV)
+    assert words.count("--level") == 1, words
 
 
 def test_the_flags_follow_the_lab_names_not_the_loaded_lab(

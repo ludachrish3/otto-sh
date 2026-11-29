@@ -1306,7 +1306,6 @@
             "--a-loud",
             "--no-a-loud",
             "--a-token",
-            "--b-level",
             "--help"
           ],
           "--markers ": [
@@ -1330,7 +1329,9 @@
             "hot"
           ],
           "--a-token ": [],
-          "--b-level ": []
+          "--b-level ": {
+            "handed_over": "unknown option '--b-level'"
+          }
         },
         "fast_path": {
           "--": [
@@ -1364,7 +1365,6 @@
             "--a-loud",
             "--no-a-loud",
             "--a-token",
-            "--b-level",
             "--help"
           ],
           "--markers ": [
@@ -1463,7 +1463,6 @@
             "--a-loud",
             "--no-a-loud",
             "--a-run-level",
-            "--b-level",
             "--help"
           ],
           "--times ": [],
@@ -1472,7 +1471,9 @@
             "hot"
           ],
           "--a-run-level ": [],
-          "--b-level ": []
+          "--b-level ": {
+            "handed_over": "unknown option '--b-level'"
+          }
         },
         "fast_path": {
           "--": [
@@ -1481,7 +1482,6 @@
             "--a-loud",
             "--no-a-loud",
             "--a-run-level",
-            "--b-level",
             "--help"
           ],
           "--times ": [],
@@ -1566,7 +1566,6 @@
             "--a-loud",
             "--no-a-loud",
             "--a-run-level",
-            "--b-level",
             "--help"
           ],
           "--a-count ": [],
@@ -1575,7 +1574,9 @@
             "hot"
           ],
           "--a-run-level ": [],
-          "--b-level ": []
+          "--b-level ": {
+            "handed_over": "unknown option '--b-level'"
+          }
         },
         "fast_path": {
           "--": [
@@ -1584,7 +1585,6 @@
             "--a-loud",
             "--no-a-loud",
             "--a-run-level",
-            "--b-level",
             "--help"
           ],
           "--a-count ": [],
@@ -1668,7 +1668,6 @@
             "--a-loud",
             "--no-a-loud",
             "--a-run-level",
-            "--b-level",
             "--help"
           ],
           "--label ": [],
@@ -1677,7 +1676,9 @@
             "hot"
           ],
           "--a-run-level ": [],
-          "--b-level ": []
+          "--b-level ": {
+            "handed_over": "unknown option '--b-level'"
+          }
         },
         "fast_path": {
           "--": [
@@ -1686,7 +1687,6 @@
             "--a-loud",
             "--no-a-loud",
             "--a-run-level",
-            "--b-level",
             "--help"
           ],
           "--label ": [],
@@ -1783,21 +1783,23 @@
             "--no-ensure",
             "--recover-partial",
             "--no-recover-partial",
-            "--b-variant",
             "--a-flavour",
             "--a-loud",
             "--no-a-loud",
             "--a-run-level",
-            "--b-level",
             "--help"
           ],
-          "--b-variant ": [],
+          "--b-variant ": {
+            "handed_over": "unknown option '--b-variant'"
+          },
           "--a-flavour ": [
             "mild",
             "hot"
           ],
           "--a-run-level ": [],
-          "--b-level ": []
+          "--b-level ": {
+            "handed_over": "unknown option '--b-level'"
+          }
         },
         "fast_path": {
           "--": [
@@ -1805,12 +1807,10 @@
             "--no-ensure",
             "--recover-partial",
             "--no-recover-partial",
-            "--b-variant",
             "--a-flavour",
             "--a-loud",
             "--no-a-loud",
             "--a-run-level",
-            "--b-level",
             "--help"
           ],
           "--b-variant ": [],
@@ -3128,7 +3128,6 @@
             "--a-loud",
             "--no-a-loud",
             "--a-token",
-            "--b-level",
             "--help"
           ],
           "--markers ": [
@@ -3152,7 +3151,9 @@
             "hot"
           ],
           "--a-token ": [],
-          "--b-level ": []
+          "--b-level ": {
+            "handed_over": "unknown option '--b-level'"
+          }
         },
         "fast_path": {
           "--": [
@@ -3186,7 +3187,6 @@
             "--a-loud",
             "--no-a-loud",
             "--a-token",
-            "--b-level",
             "--help"
           ],
           "--markers ": [
@@ -3285,7 +3285,6 @@
             "--a-loud",
             "--no-a-loud",
             "--a-run-level",
-            "--b-level",
             "--help"
           ],
           "--times ": [],
@@ -3294,7 +3293,9 @@
             "hot"
           ],
           "--a-run-level ": [],
-          "--b-level ": []
+          "--b-level ": {
+            "handed_over": "unknown option '--b-level'"
+          }
         },
         "fast_path": {
           "--": [
@@ -3303,7 +3304,6 @@
             "--a-loud",
             "--no-a-loud",
             "--a-run-level",
-            "--b-level",
             "--help"
           ],
           "--times ": [],
@@ -3388,7 +3388,6 @@
             "--a-loud",
             "--no-a-loud",
             "--a-run-level",
-            "--b-level",
             "--help"
           ],
           "--a-count ": [],
@@ -3397,7 +3396,9 @@
             "hot"
           ],
           "--a-run-level ": [],
-          "--b-level ": []
+          "--b-level ": {
+            "handed_over": "unknown option '--b-level'"
+          }
         },
         "fast_path": {
           "--": [
@@ -3406,7 +3407,6 @@
             "--a-loud",
             "--no-a-loud",
             "--a-run-level",
-            "--b-level",
             "--help"
           ],
           "--a-count ": [],
@@ -3490,7 +3490,6 @@
             "--a-loud",
             "--no-a-loud",
             "--a-run-level",
-            "--b-level",
             "--help"
           ],
           "--label ": [],
@@ -3499,7 +3498,9 @@
             "hot"
           ],
           "--a-run-level ": [],
-          "--b-level ": []
+          "--b-level ": {
+            "handed_over": "unknown option '--b-level'"
+          }
         },
         "fast_path": {
           "--": [
@@ -3508,7 +3509,6 @@
             "--a-loud",
             "--no-a-loud",
             "--a-run-level",
-            "--b-level",
             "--help"
           ],
           "--label ": [],
@@ -3605,21 +3605,23 @@
             "--no-ensure",
             "--recover-partial",
             "--no-recover-partial",
-            "--b-variant",
             "--a-flavour",
             "--a-loud",
             "--no-a-loud",
             "--a-run-level",
-            "--b-level",
             "--help"
           ],
-          "--b-variant ": [],
+          "--b-variant ": {
+            "handed_over": "unknown option '--b-variant'"
+          },
           "--a-flavour ": [
             "mild",
             "hot"
           ],
           "--a-run-level ": [],
-          "--b-level ": []
+          "--b-level ": {
+            "handed_over": "unknown option '--b-level'"
+          }
         },
         "fast_path": {
           "--": [
@@ -3627,12 +3629,10 @@
             "--no-ensure",
             "--recover-partial",
             "--no-recover-partial",
-            "--b-variant",
             "--a-flavour",
             "--a-loud",
             "--no-a-loud",
             "--a-run-level",
-            "--b-level",
             "--help"
           ],
           "--b-variant ": [],

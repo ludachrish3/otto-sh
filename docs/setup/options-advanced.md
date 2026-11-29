@@ -414,19 +414,19 @@ Two limits:
 
 ## When a project is out of scope
 
-A class's flags are offered only when the project that registered it takes
-part in the command. Which projects take part is decided by the lab you
+A class's registered option flags are offered only when the project that
+registered it takes part in the command. Which projects take part is decided by the lab you
 select and each project's `lab_patterns`, and by `-I` and `-E`
 ({ref}`project-scope-active`). A project's instruction bodies follow the
-same rule: the flags of its `install` body's class are not on
+same rule: the registered option flags of its `install` body's class are not on
 `otto run install` while the project is out of scope. otto's own classes,
 and a class registered outside any project, are always offered.
 
 When a project is out of scope:
 
-- Its flags are not offered: they are not in `--help`, and typing one is the
-  parser's `No such option`, which names no project. TAB can still offer
-  them, since it completes every project's flags whatever is selected.
+- Its registered option flags are not offered: they are not in `--help`, and typing one is the
+  parser's `No such option`, which names no project. TAB does not offer
+  them either.
 - A field declared with `typer.Option(envvar=...)` does not read its
   environment variable, since the flag that reads it is not there. Nothing
   reports it: a read returns the class's default.

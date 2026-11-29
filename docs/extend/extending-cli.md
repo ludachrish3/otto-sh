@@ -257,7 +257,8 @@ A command is scoped unless it opts out.  What to set:
 
 `scoped=False` opts the whole command out: `ctx.lab` is the whole
 {class}`~otto.labs.loader.Lab`, `get_host` resolves any lab host, and its help
-and TAB offer every project's entries and values.  otto's
+and TAB offer every project's entries and values (registered option
+flags excepted, below).  otto's
 own `init`, `env`, `cache` and `lab` are registered that way, because they
 diagnose every source.  One leaf opts out alone by setting
 `__cli_scoped__ = False` on its callback right after the function:
@@ -275,12 +276,17 @@ audit.__cli_scoped__ = False
 A host verb ({doc}`cli-exposed-verbs`) opts out the same way: set the
 attribute on the `@cli_exposed` method, and `otto host <id> <verb>` then runs
 on a lab host the scope does not admit, while the host's other verbs still
-refuse it.  Three things stay scoped under an opt-out:
+refuse it.  Four things stay scoped under an opt-out:
 
 - **Who may run the command.**  A plugin command registered by a project
   that does not take part in the run is refused, `scoped=False` or not
   ({ref}`project-scope-active`), and `otto --help` and `otto <TAB>` leave it
   out ({ref}`project-scope-help`).
+- **Registered option flags.**  A project's registered option flags on the
+  command are offered, in `--help` and TAB, only while that project takes
+  part in the run, `scoped=False` or not; a dropped flag typed is refused
+  ([When a project is out of
+  scope](../setup/options-advanced.md#when-a-project-is-out-of-scope)).
 - **Docker placement.**  The lab is built once, with placement judged by the
   run's scope, so a `scoped=False` command that picks a docker parent from
   the whole lab may choose a different parent than the one its declared
