@@ -345,7 +345,7 @@ The project declares three tiers:
 `shout` write their counters in the container. `banner` writes them under its `cov_dir`, which the bind mount
 puts on the parent, so the parent is where they are fetched from.
 
-Collect the tiers in this order. {doc}`../../cli/cov/tiers` explains the
+Collect the tiers in this order. {doc}`../../cli/cov/three-tiers` explains the
 order, and {doc}`../../cli/cov/report` the rules the report applies. The
 stack must be up whenever coverage is fetched
 ({ref}`coverage-container-host-example`).
@@ -425,7 +425,7 @@ instead (below).
 
 The report reads `banner`'s binary from its container (below), running or
 stopped, so a container you stopped to flush a long-running process's
-counters needs no restart ({ref}`coverage-container-stop-to-flush`).
+counters needs no restart ({ref}`coverage-container-stopped-read`).
 
 Your unit run's counters are already in `build/`, from the unit test
 section. Report all three tiers ({doc}`../../cli/cov/report`):

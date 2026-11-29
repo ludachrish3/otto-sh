@@ -227,10 +227,12 @@ clean
 :hidden:
 
 tiers
+three-tiers
 tickets
 exclusions
 thresholds
 during-tests
+long-running
 store
 instrumenting/index
 ```

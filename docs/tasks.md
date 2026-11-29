@@ -91,6 +91,8 @@ line links to the one place that answers it.
 - build my product for coverage — [Instrument the build](setup/coverage.md#instrument-the-build)
 - turn coverage on or off for a run — {ref}`Auto, on, off <coverage-tristate>`
 - get an HTML coverage report — {doc}`cli/cov/report`
+- report manual, e2e and unit coverage together — {doc}`cli/cov/three-tiers`
+- zero or collect coverage from a daemon or a container's long-running process — {doc}`cli/cov/long-running`
 - collect coverage from a kernel module — {ref}`A kernel module <coverage-kernel-module>`
 - collect coverage from a container — [A container image](setup/coverage.md#a-container-image)
 - leave third-party code out of the numbers — {doc}`cli/cov/exclusions`

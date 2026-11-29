@@ -358,7 +358,7 @@ The project declares three tiers:
 `hosts` selects the lab hosts coverage walks ({ref}`[coverage] hosts
 <coverage-configuration>`), here the board.
 
-Collect them in this order. {doc}`../../cli/cov/tiers` explains the order,
+Collect them in this order. {doc}`../../cli/cov/three-tiers` explains the order,
 and {doc}`../../cli/cov/report` the rules the report applies.
 
 First, zero the extension's counters on the board ({doc}`../../cli/cov/clean`):
