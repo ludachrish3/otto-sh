@@ -233,6 +233,11 @@ file), every lab load fails,
 naming the source. A source with a `scope` fails only the labs inside it, and
 otto asks it for no lab outside it ({ref}`source-failure-scope`).
 
+When a source failed because an input inventory could not answer, its reason
+names that inventory as `[[inventories]]` declares it, ahead of the backend's
+own message: `inventory 'physical': netbox inventory http://…: ConnectionError …`.
+Dispatch (`Lab '…' is unavailable: …`) and `--list-labs` give the same reason.
+
 otto holds a scoped source to its scope on what it renders:
 
 - every lab the document declares is inside the scope, and

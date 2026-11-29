@@ -35,7 +35,7 @@ from ..models.inventory import INVENTORY_V2_FORMAT, InventoryInstance, Inventory
 from ..utils import annotation_is_subclass, atomic_write_bytes
 from .creds import below_creds_overlay
 from .discovery import Discovery, discover_inventory
-from .errors import InventoryDataError
+from .errors import InventoryDataError, InventoryError, InventoryUnreachableError
 from .json_backend import is_comment_key, parse_discovery_document
 
 if TYPE_CHECKING:
@@ -356,6 +356,23 @@ def _roles_by_key(*, instances: "Mapping[str, InventoryInstance]") -> dict[str, 
     return found
 
 
+def _named_failure(*, name: str, error: "InventoryError") -> "InventoryError":
+    """Return *error* reworded to lead with inventory *name*, the name the user declared.
+
+    A backend's message names its own label (a URL, a path), which does not
+    say which ``[[inventories]]`` declaration to fix when several share a
+    backend. The D2 class is kept (and an unreachable error's ``max_stale``),
+    so a caller deciding by class decides as it did; any other subclass, whose
+    constructor this cannot know, becomes its D2 base.
+    """
+    message = f"inventory {name!r}: {error}"
+    if isinstance(error, InventoryUnreachableError):
+        return InventoryUnreachableError(message, max_stale=error.max_stale)
+    if isinstance(error, InventoryDataError):
+        return InventoryDataError(message)
+    return InventoryError(message)
+
+
 def template_inputs(*, view: "InventoryView", names: Sequence[str], project: str) -> dict[str, Any]:
     """Return what a template reads: *project*, and each inventory in *names*, credential-free.
 
@@ -396,9 +413,11 @@ def template_inputs(*, view: "InventoryView", names: Sequence[str], project: str
             raise RenderCancelled(
                 f"inventory {name!r}: the operation was cancelled before its discovery started"
             )
-        discovery = discover_inventory(
-            inventory=below_creds_overlay(inventory=view.select_name(name=name))
-        )
+        selected = below_creds_overlay(inventory=view.select_name(name=name))
+        try:
+            discovery = discover_inventory(inventory=selected)
+        except InventoryError as e:
+            raise _named_failure(name=name, error=e) from e
         declared = (
             None
             if discovery.instances is None
