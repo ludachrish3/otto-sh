@@ -143,6 +143,7 @@ from otto.link.manage import (
 from otto.monitor.archive_edit import ArchiveLockedError
 from otto.monitor.db import UnsupportedDBError
 from otto.monitor.errors import (
+    DashboardBuildMissingError,
     MonitorInputError,
     MonitorTlsError,
     NoMonitorableHostsError,
@@ -315,6 +316,7 @@ CASES: list[tuple[type[BaseException], type[BaseException]]] = [
     (PowerConstructionError, ValueError),
     (ArchiveLockedError, RuntimeError),
     (UnsupportedDBError, RuntimeError),
+    (DashboardBuildMissingError, RuntimeError),
     (EventValidationError, ValueError),
     (EventChanged, Exception),
     (IdsExhausted, ValueError),
