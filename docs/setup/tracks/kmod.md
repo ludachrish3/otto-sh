@@ -260,7 +260,7 @@ The tests write to the module on `dut` through one helper:
 :caption: tests/test_wordcount.py
 ```
 
-[`ensure("installed")`](../writing-tests.md#declaring-lab-state-the-ensure-marker)
+[`ensure("installed")`](../test-reference.md#declaring-lab-state-the-ensure-marker)
 loads the module before the first test when it is not loaded. The class's
 teardown unloads it, so the counters of its exit routine reach the run; that
 leaves the module uninstalled, and the coverage section below puts it back

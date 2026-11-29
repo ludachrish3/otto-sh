@@ -191,7 +191,7 @@ is the root `--field`/`--debug` flag ({ref}`product-variants`), and it reaches
 for every `ensure("installed")` test.
 
 The test side of the marker is in
-[Declaring lab state](writing-tests.md#declaring-lab-state-the-ensure-marker);
+[Declaring lab state](test-reference.md#declaring-lab-state-the-ensure-marker);
 the declaration rules on this page have their home in
 {doc}`project-instructions`,
 and the composition rules in {doc}`../cli/run/defaults`.

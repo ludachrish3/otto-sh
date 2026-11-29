@@ -143,7 +143,7 @@ is logged, just as an auto `otto test` behaves. A broken `[coverage].hosts`
 selector is one example.
 
 In a test, read it from the
-[`ctx` fixture](../../setup/writing-tests.md#what-every-test-gets).
+[`ctx` fixture](../../setup/test-reference.md#what-every-test-gets).
 The usual case is a teardown that would otherwise erase the counters before
 the post-run fetch. Here the product keeps its `cov_dir` under its install
 tree, so wiping the tree waits for a run without coverage:

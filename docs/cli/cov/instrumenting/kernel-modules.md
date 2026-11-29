@@ -554,7 +554,7 @@ back, and a coverage run wants the second. `otto run install --ensure`
 run: before `otto test --cov`, a loaded module loses its init routine
 ({ref}`kmod-init-coverage`). For a coverage run, leave the module unloaded
 and mark the test `@pytest.mark.ensure("installed")`
-([Declaring lab state](../../../setup/writing-tests.md#declaring-lab-state-the-ensure-marker)):
+([Declaring lab state](../../../setup/test-reference.md#declaring-lab-state-the-ensure-marker)):
 it converges the lab after the pre-run reset. Either one loads the library
 on demand, at the module's own `install`. The
 {doc}`kernel-module track <../../../setup/tracks/kmod>` runs both halves.

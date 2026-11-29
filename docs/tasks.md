@@ -76,7 +76,7 @@ line links to the one place that answers it.
 - repeat a test to chase an intermittent failure — [Repeating a test](cli/test/index.md#repeating-a-test)
 - move over from plain pytest — [Coming from pytest](cli/test/index.md#coming-from-pytest)
 - write my first test — [A test](setup/running-tests.md#a-test)
-- make sure products are installed before a test runs — [Declaring lab state: the ensure marker](setup/writing-tests.md#declaring-lab-state-the-ensure-marker)
+- make sure products are installed before a test runs — [Declaring lab state: the ensure marker](setup/test-reference.md#declaring-lab-state-the-ensure-marker)
 - give my tests command-line flags — [Flags for your tests](setup/running-tests.md#flags-for-your-tests)
 - check every host in a group in one test — [Check every host in a group](setup/test-recipes.md#check-every-host-in-a-group)
 - keep a test going after a failed check — [Non-fatal assertions with expect](setup/test-recipes.md#non-fatal-assertions-with-expect)

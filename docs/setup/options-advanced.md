@@ -154,7 +154,7 @@ command alone, such as `verbs=["run install"]`
 ### Which flags reach an install body under `otto test`
 
 A test marked `@pytest.mark.ensure("installed")` runs each project's `install`
-body before it ([the `ensure` marker](writing-tests.md#declaring-lab-state-the-ensure-marker)).
+body before it ([the `ensure` marker](test-reference.md#declaring-lab-state-the-ensure-marker)).
 Under `otto test` that body's options class is built from `otto test`'s own
 flags by name, as `otto run install` builds it from its flags. A flag the user
 typed arrives by name; a flag left unset leaves the class its own default. A

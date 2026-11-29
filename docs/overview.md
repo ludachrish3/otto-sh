@@ -217,7 +217,8 @@ otto test --iterations 10 --threshold 95 TestDevice
 
 Tests get pytest markers (`timeout`, `retry`, `parametrize`, `integration`),
 non-fatal assertions via the `expect` fixture, per-test artifact directories,
-and built-in monitoring; see {doc}`setup/writing-tests`.
+and built-in monitoring; see {doc}`setup/writing-tests` and
+[What every test gets](setup/test-reference.md#what-every-test-gets).
 
 An options class is declared in an init module (a module listed in your
 `init` setting), with the verbs whose flags it joins:

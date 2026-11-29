@@ -207,7 +207,7 @@ what was collected so far, and logs a WARNING once per run, whichever way it
 was reached (`ensure("clean")`, a project's cleanup, or a test's own
 `await host.cleanup()`): a coverage suite
 marks itself `ensure("uninstalled")` rather than `ensure("clean")`
-({doc}`../setup/writing-tests`). A cleanup from another invocation while a run
+({doc}`../setup/test-reference`). A cleanup from another invocation while a run
 on the same lab is still collecting is a user error that the bed lease and
 reservations exist to prevent; otto does not detect it.
 
