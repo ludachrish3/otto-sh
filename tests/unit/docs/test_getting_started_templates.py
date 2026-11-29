@@ -38,7 +38,7 @@ from typing import Any
 import pytest
 
 from otto.config.project import Project
-from otto.models.base import strip_comment_keys
+from otto.models.base import REDACTED, strip_comment_keys
 from scripts._lab_document import read_cell_document
 from tests._fixtures.gs_example import EXAMPLE
 from tests._fixtures.lab_projection import lab_projection, register_fixture_host_extensions
@@ -140,3 +140,24 @@ def test_a_page_template_renders_its_golden(name: str, tmp_path: Path, otto_home
     write(root / "lab_data" / "lab.jsonnet", template)
     golden = json.loads((GOLDENS / "pages" / f"{name}.json").read_text())
     assert _rendered(root) == _comment_free(golden)
+
+
+def test_the_getting_started_lab_renders_with_its_passwords_redacted(otto_home: Path) -> None:
+    """The shipped lab writes the bed's passwords inline; ``otto lab render`` prints it redacted."""
+    from otto.inventory import build_inventory_view
+    from otto.labs.inspect import render_entry
+
+    projects = [Project(root=EXAMPLE)]
+    rendered = render_entry(
+        entry=EXAMPLE / "lab_data" / "lab.jsonnet",
+        source=None,
+        projects=projects,
+        view=build_inventory_view(projects=projects),
+    )
+    secret = re.compile(r'"(?:password|passphrase)": (?!null\b)')
+    held = len(secret.findall(json.dumps(rendered.document)))
+    assert held, "the example no longer holds a password: this test pins nothing"
+    printed = json.dumps(rendered.printed)
+    assert rendered.redacted == held
+    assert len(re.findall(r'"(?:password|passphrase)": "<redacted>"', printed)) == held
+    assert printed.count(REDACTED) == held
