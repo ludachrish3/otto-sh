@@ -108,7 +108,7 @@ inventory no longer holds are all named before any host is contacted
 The JSON inventory is stage one of three. Stage two is NetBox — the same
 `supplies` rule, the fields NetBox natively holds, and `otto inventory
 export`/`diff` to migrate — and stage three is keeping NetBox otto-healthy.
-{doc}`../../../configuration/inventory` walks all three under *Adoption
-path*; this page does not repeat it. When the answer is neither JSON nor
+{doc}`../../../configuration/adopting-an-inventory` walks all three; this
+page does not repeat it. When the answer is neither JSON nor
 NetBox, {doc}`../../../extend/inventory-backends` is the contract a backend
 implements and the conformance test it must pass.

@@ -9,8 +9,8 @@ register from your own project, because your source of record is a CMDB, an asse
 database, or a service nobody else has.
 
 This page is the contract. The user-facing side — the partition rule, the
-settings table, the adoption path — lives in
-{doc}`../configuration/inventory`.
+settings table — lives in {doc}`../configuration/inventory`, and the adoption
+path in {doc}`../configuration/adopting-an-inventory`.
 
 ## The protocol
 

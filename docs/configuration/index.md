@@ -13,6 +13,7 @@ Everything else here refines one of those two.
 :caption: How-to guides
 
 team-setup
+adopting-an-inventory
 host-keys-in-ci
 ```
 
