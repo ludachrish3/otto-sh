@@ -67,7 +67,7 @@ the registry machinery behind this and every other way otto can be extended.
 ## Accessing hosts
 
 Inside an instruction body, walk the lab's hosts with `all_hosts()` and
-narrow them with a list comprehension, or reach one device with `get_host()`:
+narrow them with a `filter=` function, or reach one device with `get_host()`:
 
 ```python
 from otto.host import UnixHost
@@ -78,7 +78,7 @@ from otto.lab import all_hosts, get_host
 @instruction()
 async def survey() -> None:
     # Every Unix host the run's fleet holds
-    for host in [h for h in all_hosts() if isinstance(h, UnixHost)]:
+    for host in all_hosts(filter=lambda h: isinstance(h, UnixHost)):
         await host.run("uname -a")
 
     # One specific host, by ID
@@ -86,8 +86,8 @@ async def survey() -> None:
     version = (await router.run("show version")).only.value
 ```
 
-{doc}`selecting-hosts` is the home for the rest: `pattern=` and its
-full-match rule, grouping recipes, fanning work out with
+{doc}`selecting-hosts` is the home for the rest: narrowing with a `filter=`
+function or a `pattern=` id regex, grouping recipes, fanning work out with
 {func}`~otto.fleet.run_on_all_hosts` and {func}`~otto.fleet.do_for_all_hosts`,
 and what the {term}`fleet` holds.
 

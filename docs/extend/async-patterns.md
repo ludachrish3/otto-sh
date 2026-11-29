@@ -96,16 +96,15 @@ others.  Per-host failures are always isolated — a host that raises
 contributes its exception as that host's dict value instead of propagating,
 so every value is either the callable's result or an exception.  That is
 why the examples below `isinstance`-check (or `match` on) each value before
-using it.  Both helpers accept a compiled regex `pattern=` filter matched
-against each host's `id`, so you can target a subset of the lab without
-pre-filtering yourself; see
-[Narrowing further: `pattern=`](../cli/run/defaults.md#narrowing-further-pattern)
-for the matching rule.
+using it.  Both helpers take the same selection options as `all_hosts()` (a
+`filter=` function, the `pattern=` id regex, `include_containers=` and
+`include_local=`) and reach exactly the hosts it would yield, so you can
+target a subset of the lab without pre-filtering yourself; see
+{doc}`../setup/selecting-hosts` for the rules.
 
 ### `run_on_all_hosts` — one or more commands, everywhere
 
 ```python
-import re
 from otto.lab import run_on_all_hosts
 
 
@@ -123,7 +122,7 @@ async def check_routers_only():
     """Target just hosts whose id starts with 'router'."""
     results = await run_on_all_hosts(
         ["uname -a", "uptime"],
-        pattern=re.compile(r"router.*"),
+        filter=lambda h: h.id.startswith("router"),
     )
     ...
 ```

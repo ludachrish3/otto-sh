@@ -41,6 +41,7 @@ from otto.project import (
 )
 from otto.registry import registering_project
 from otto.result import Result
+from otto.run_context import WALK_SELECTION
 from otto.utils import Status
 from tests._fixtures.fake_project import fake_project
 
@@ -174,7 +175,7 @@ class _FakeCtx:
         self.policy = RunPolicy()
         self.cov_decision = None
 
-    def all_hosts(self, _scope_owner=None):
+    def all_hosts(self, *, _scope_owner=None, **_selection):
         self.scope_owners.append(_scope_owner)
         return iter(self.hosts)
 
@@ -193,6 +194,9 @@ class _FakeCtx:
         against the double -- the dispatch helpers land on the recorded fleet
         verbs below, and the owned-dev-tool walkers on its product/tool lists.
         """
+        # The walk's selection options are the walk's, never the method's.
+        for option in WALK_SELECTION:
+            kwargs.pop(option, None)
         self.scope_owners.append(_scope_owner)
         out = {}
         for host in self.hosts:

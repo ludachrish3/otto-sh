@@ -375,8 +375,10 @@ network, so this runs as-is:
 ... ]]
 >>> lab = Lab(name="unix", hosts={h.id: h for h in hosts})
 >>> token = set_context(OttoContext(lab=lab))
->>> [h.element.name for h in all_hosts(pattern=re.compile("test2"))]
+>>> [h.element.name for h in all_hosts(filter=lambda h: h.element.name == "test2")]
 ['test2']
+>>> [h.element.name for h in all_hosts(pattern=re.compile("test1"))]  # the id-regex shorthand
+['test1']
 >>> get_host("test1").element.name
 'test1'
 >>> reset_context(token)

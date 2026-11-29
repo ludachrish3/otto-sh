@@ -32,13 +32,11 @@ Walk the group inside the test and check each host with the `expect` fixture
 (below), so one failing host doesn't hide the rest:
 
 ```python
-import re
-
 from otto.lab import all_hosts
 
 
 async def test_servers_keep_time(expect) -> None:
-    servers = list(all_hosts(pattern=re.compile(r"server.*")))
+    servers = list(all_hosts(filter=lambda h: h.id.startswith("server")))
     for host in servers:
         clock = (await host.run("date +%s")).only.value
         expect(clock.strip().isdigit(), msg=f"{host.id} has no clock")
@@ -48,7 +46,8 @@ async def test_servers_keep_time(expect) -> None:
 Call `all_hosts()` inside the test or a fixture, never at module level or in
 a `parametrize` list: `otto test --list-tests`, `--list-markers` and TAB
 completion collect tests without loading the lab, so a module that reads the
-lab at import fails to collect there. A pattern that matches nothing raises
+lab at import fails to collect there. A filter or pattern that selects
+nothing raises
 {class}`otto.lab.EmptySelectionError <otto.config.scope.EmptySelectionError>`
 and fails the test. Narrowing and grouping recipes are on
 {doc}`selecting-hosts`.
@@ -129,13 +128,11 @@ a mixed lab narrow the walk first, as in the by-kind recipe on
 {doc}`selecting-hosts`.
 
 ```python
-import re
-
 from otto.lab import all_hosts, get_host
 
 
 async def test_performance_under_load(monitor) -> None:
-    hosts = list(all_hosts(pattern=re.compile(r"server.*")))
+    hosts = list(all_hosts(filter=lambda h: h.id.startswith("server")))
     hosts.append(get_host("gateway1"))  # plus one device named outright
     await monitor.start(hosts=hosts)  # collection only: no dashboard, no URL
 

@@ -53,6 +53,7 @@ def select_monitor_hosts(*, pattern: "str | re.Pattern[str] | None") -> "list[Re
         NoMonitorableHostsError: the selection holds no host otto can sample.
     """
     from ..fleet import all_hosts
+    from ..host.remote_host import RemoteHost
     from .factory import partition_monitorable
 
     if isinstance(pattern, str):
@@ -61,8 +62,10 @@ def select_monitor_hosts(*, pattern: "str | re.Pattern[str] | None") -> "list[Re
         except ValueError as exc:
             raise MonitorInputError(str(exc), field="hosts") from exc
     # Materialized inside the call: all_hosts is a generator and raises its
-    # empty-selection refusal at the first next().
-    walked = list(all_hosts(pattern=pattern))
+    # empty-selection refusal at the first next(). Without include_containers
+    # or include_local the walk yields only remote hosts, so the isinstance
+    # narrows the type for the monitor and drops nothing.
+    walked = [host for host in all_hosts(pattern=pattern) if isinstance(host, RemoteHost)]
     selection = partition_monitorable(hosts=walked)
     if not selection.hosts:
         raise NoMonitorableHostsError([h.id for h in walked])

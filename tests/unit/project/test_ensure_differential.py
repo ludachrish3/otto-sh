@@ -30,6 +30,7 @@ from otto.project import (
 )
 from otto.registry import registering_project
 from otto.result import Result
+from otto.run_context import WALK_SELECTION
 from otto.utils import Status
 from tests._fixtures.bootstrap_seam import seed_scope_verdicts
 from tests._fixtures.fake_project import fake_project
@@ -75,10 +76,13 @@ class _FakeCtx:
         """The double's whole universe: its own project lists, as the context's are."""
         return self
 
-    def all_hosts(self, _scope_owner=None):
+    def all_hosts(self, *, _scope_owner=None, **_selection):
         return iter(self.hosts)
 
     async def do_for_all_hosts(self, method, *args, _scope_owner=None, **kwargs):
+        # The walk's selection options are the walk's, never the method's.
+        for option in WALK_SELECTION:
+            kwargs.pop(option, None)
         out = {}
         for host in self.hosts:
             try:

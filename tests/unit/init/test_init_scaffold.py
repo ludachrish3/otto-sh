@@ -365,7 +365,7 @@ def test_the_conftest_shows_the_fleet_beside_one_host(tmp_path: Path) -> None:
         conftest,
         '# @pytest.fixture(scope="class")',
         "# def fleet():",
-        "#     return [h for h in all_hosts() if",
+        "#     return list(all_hosts(filter=lambda h:",
     )
 
 

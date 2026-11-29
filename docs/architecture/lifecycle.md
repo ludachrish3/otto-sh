@@ -387,7 +387,9 @@ methods are the canonical host accessors:
 
 - {meth}`~otto.context.OttoContext.get_host` — look up one host by id and
   apply per-call option overrides.
-- {meth}`~otto.context.OttoContext.all_hosts` — iterate the fleet. The
+- {meth}`~otto.context.OttoContext.all_hosts` — iterate the fleet, narrowed
+  by a `filter=` function or a `pattern=` id regex
+  ({doc}`/setup/selecting-hosts`). The
   built-in `local` host and Docker container hosts are excluded unless opted
   in (`include_local=True` / `include_containers=True`): deploy, monitor, and
   coverage sweeps must never silently operate on the runner itself. A walk

@@ -78,6 +78,7 @@ from otto.project import (
 from otto.project.orchestrator import InactiveRequiredDependencyError
 from otto.registry import registering_project
 from otto.result import CommandNotRunError, Result
+from otto.run_context import WALK_SELECTION
 from otto.tunnel import (
     DiscoveredTunnel,
     DryRunPlan,
@@ -214,7 +215,7 @@ class _FakeCtx:
         """The double's whole universe: its own lab and project lists, as the context's are."""
         return self
 
-    def all_hosts(self, _scope_owner=None):
+    def all_hosts(self, *, _scope_owner=None, **_selection):
         return iter(self.hosts)
 
     def empty_scope_refusal(self):
@@ -240,6 +241,9 @@ class _FakeCtx:
         production walks did not honour, and hid that bug from every gate.
         Second, exceptions are CAPTURED as values rather than propagated.
         """
+        # The walk's selection options are the walk's, never the method's.
+        for option in WALK_SELECTION:
+            kwargs.pop(option, None)
         out = {}
         for host in self.hosts:
             try:

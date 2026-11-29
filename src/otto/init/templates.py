@@ -614,7 +614,7 @@ def project_marker() -> str:
 #     await host.close()
 #
 # get_host() is for one particular device. To act on a group, walk the fleet
-# with all_hosts() and narrow it with a comprehension (or pattern=re.compile(...),
+# with all_hosts() and narrow it with a filter function (or pattern=re.compile(...),
 # a full match on the host id). The code stays the same whatever the lab holds.
 # See https://otto-sh.readthedocs.io/en/stable/setup/selecting-hosts.html
 #
@@ -622,7 +622,7 @@ def project_marker() -> str:
 # def fleet():
 #     from otto.lab import all_hosts
 #
-#     return [h for h in all_hosts() if h.id.startswith("router")]
+#     return list(all_hosts(filter=lambda h: h.id.startswith("router")))
 #
 # A test class pinned to a loop of its own, @pytest.mark.asyncio(loop_scope="class"),
 # can't use a host the session loop already owns.
