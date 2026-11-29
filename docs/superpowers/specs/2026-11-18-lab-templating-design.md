@@ -538,9 +538,20 @@ so the second engine shapes the public contract. Marked as my call.
 - **`otto lab render <entry-file> [--source NAME]`** prints the rendered lab
   document before source composition, membership filtering or host
   construction. It works even when the document then fails validation. It
-  refuses to print a document containing a recognized literal secret, using
-  the one secret recognizer (`SECRET_DATA_KEYS`, `src/otto/models/base.py`),
-  rather than printing an altered one.
+  prints every recognized literal secret replaced by one placeholder, using
+  the one secret recognizer (`SECRET_DATA_KEYS`, `src/otto/models/base.py`).
+  stdout stays the JSON document, and a one-line notice on stderr says how
+  many values were replaced, since the printed document is then not a
+  loadable copy of the lab.
+
+  *Re-ruled 2026-11-29 (maintainer, #1269).* This section first had render
+  refuse a document holding a literal secret rather than print an altered
+  one. The shipped getting-started lab writes its hosts inline with the
+  bed's well-known passwords, so it could not be rendered at all, and the
+  refusal's remedy did not exist for it: no credentials store can hold an
+  inline host's secret (`[creds]` is keyed by inventory key). A redacted
+  render keeps the secret off the screen and makes the command usable on
+  every lab.
 - **`otto -l NAME lab explain <host-id>`** takes the lab from the global `-l`
   option like every other verb, with no reservation gate (read-only), and
   prints, for one selected lab:
