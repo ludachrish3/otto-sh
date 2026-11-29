@@ -1,6 +1,8 @@
 (coverage-clang)=
 # Clang products
 
+*Reference.*
+
 Products compiled with ``clang --coverage`` emit gcov-*compatible*
 counters in a GCC file format: GCC 4.8's up to clang 20 (stamped
 ``408*``) and GCC 11.1's from clang 21 (stamped ``B11*``). otto reads both

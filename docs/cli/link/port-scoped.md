@@ -1,5 +1,7 @@
 # Port-scoped impairments
 
+*Reference.*
+
 {doc}`impair` impairs a placement's **entire interface** —
 every packet traversing that netdev, degraded the same way. `--port` narrows
 one `impair` call to one port or a range of ports, leaving everything else on

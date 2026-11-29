@@ -1,5 +1,7 @@
 # Metrics & data sources
 
+*Reference.*
+
 What otto samples, and where the numbers come from: the built-in metrics
 every Unix host reports, values otto reads out of files the host already
 writes, and SNMP. To add a metric of your own, write a parser

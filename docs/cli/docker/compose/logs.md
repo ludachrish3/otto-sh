@@ -1,5 +1,7 @@
 # otto docker compose logs
 
+*Reference.*
+
 Print `docker compose logs` for a use-case's compose project on the parent, exactly as
 docker printed it.
 

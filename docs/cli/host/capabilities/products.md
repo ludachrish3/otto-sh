@@ -1,5 +1,7 @@
 # Products and lifecycle
 
+*Reference.*
+
 Full signatures: {class}`~otto.host.host.BaseHost` and the `Product` classes.
 
 Every host carries a list of **products** — units of software-under-test it

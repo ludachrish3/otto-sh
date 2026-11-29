@@ -1,5 +1,7 @@
 # Tunnel identity & discovery
 
+*Reference.*
+
 ## Tunnel identity
 
 Every tunnel gets an id of the form `tun-<hex>-<port>` — `--hosts

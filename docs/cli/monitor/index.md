@@ -1,5 +1,7 @@
 # otto monitor
 
+*Reference.*
+
 `otto monitor` collects CPU, memory, disk, and network metrics from remote
 hosts, and serves a web dashboard for reviewing what it collected.
 

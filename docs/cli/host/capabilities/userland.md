@@ -2,6 +2,8 @@
 
 # Userland capabilities
 
+*Reference.*
+
 Setting up a lab? {doc}`../../../configuration/lab/probing-hosts` is the step
 to follow; this page is the reference behind it.
 

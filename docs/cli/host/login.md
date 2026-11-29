@@ -1,5 +1,7 @@
 # otto host login and logout
 
+*Reference.*
+
 Open a fully interactive shell on a remote host with `login`:
 
 ```bash

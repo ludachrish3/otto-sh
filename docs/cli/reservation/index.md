@@ -1,5 +1,7 @@
 # otto reservation
 
+*Reference.*
+
 Otto runs commands against real lab hardware.  If two people kick off
 work against the same rack at the same time, the results of both runs
 are compromised.  The reservation subsystem is a gate that refuses to

@@ -1,5 +1,7 @@
 # otto tunnel
 
+*Reference.*
+
 `otto tunnel` creates, lists, and removes **host-resident bidirectional
 tunnels** — an ordered chain of `socat` processes, tagged and spawned
 directly on lab hosts, that carries a service's traffic end-to-end across

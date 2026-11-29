@@ -1,5 +1,7 @@
 # Identity and overrides
 
+*Reference.*
+
 By default otto queries the backend using `getpass.getuser()` — i.e.
 your shell login.  Pass `--holder` on the top-level callback to query
 as someone else:

@@ -1,5 +1,7 @@
 # Web dashboard
 
+*Reference.*
+
 In both modes, `otto monitor` serves a web server: it binds an OS-assigned
 free port and logs the dashboard URL at startup (`Server running at
 http://<ip>:<port>`, one URL per non-loopback interface).

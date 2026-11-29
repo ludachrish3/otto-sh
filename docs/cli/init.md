@@ -1,5 +1,7 @@
 # otto init
 
+*Reference.*
+
 `otto init` scaffolds a new otto project — or validates and fills in an existing
 one. It is the first command you run in a fresh checkout, and the one you run
 again after upgrading otto to refresh the generated editor schemas.

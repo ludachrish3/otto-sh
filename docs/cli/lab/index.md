@@ -1,5 +1,7 @@
 # otto lab
 
+*Reference.*
+
 `otto lab` shows what otto's lab sources make of their files. No verb touches
 a host: every verb is read-only and creates no output directory.
 

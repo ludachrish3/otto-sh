@@ -1,5 +1,7 @@
 # Dry runs
 
+*Reference.*
+
 **A dry run never runs a command on any device.** By default it validates and
 stops at the CLI seam, and a command may opt in to a deeper,
 configuration-only preview. Neither contacts a device. The one thing that does

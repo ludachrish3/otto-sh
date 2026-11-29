@@ -1,5 +1,7 @@
 # otto host get
 
+*Reference.*
+
 Retrieve files from a remote host with `get`:
 
 ```bash

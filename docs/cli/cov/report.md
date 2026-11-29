@@ -1,5 +1,7 @@
 # otto cov report
 
+*Reference.*
+
 ```bash
 otto --lab my_lab cov report <output_dir> --dir ./my_report
 ```

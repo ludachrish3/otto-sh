@@ -1,5 +1,7 @@
 # Safety rules
 
+*Reference.*
+
 Three refusals guard `impair` against degrading the path otto reaches the bed
 through. The first two are enforced on **every** resolved placement, in both
 endpoint and in-path mode, and apply regardless of `--expire`. Neither is

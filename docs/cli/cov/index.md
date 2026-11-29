@@ -1,5 +1,7 @@
 # otto cov
 
+*Reference.*
+
 Otto collects gcov coverage data from remote hosts and renders
 multi-tier HTML coverage reports.  Coverage tiers — `system` (e2e),
 `unit`, `manual`, or any other name — are declared in

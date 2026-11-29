@@ -1,5 +1,7 @@
 # otto docker image prune
 
+*Reference.*
+
 Run `docker image prune` on every docker-capable host in the lab, and print
 what docker printed on each.
 

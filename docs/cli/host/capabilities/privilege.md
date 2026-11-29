@@ -1,5 +1,7 @@
 # Privilege elevation
 
+*Reference.*
+
 Privilege elevation is Python-only — there are no CLI verbs for `as_user` or
 `switch_user`. Full signatures: {class}`~otto.host.host.BaseHost`.
 

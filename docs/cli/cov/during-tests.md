@@ -1,5 +1,7 @@
 # Coverage during a test run
 
+*Reference.*
+
 ```bash
 otto test TestMyDevice
 ```

@@ -1,5 +1,7 @@
 # otto docker logs
 
+*Reference.*
+
 Print one container's `docker logs`, exactly as docker printed it.
 
 ```text

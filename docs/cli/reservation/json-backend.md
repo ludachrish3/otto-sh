@@ -1,5 +1,7 @@
 # The JSON backend
 
+*Reference.*
+
 The built-in JSON backend is the fastest way to experiment and, for
 small teams, a perfectly adequate production setup.
 

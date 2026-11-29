@@ -1,5 +1,7 @@
 # Choosing tests
 
+*Reference.*
+
 `otto test` runs the tests its names and `-m` select, across every project
 that takes part in the run. A project that does not is not searched and not
 listed; [what the command says about it](../projects.md#tests-and-listings-search-only-the-active-projects)
