@@ -1,9 +1,9 @@
 # Embedded track: a Zephyr extension
 
-This track builds a small loadable extension for a Zephyr board from end to
+This {term}`track` builds a small loadable extension for a Zephyr board from end to
 end: a clamp-and-divide library, compiled with coverage. You build it, load it
 onto the board over its console, test it there and its logic on the build
-machine, and end with one coverage report that combines three tiers — the
+machine, and end with one coverage report that combines three {term}`tiers <coverage tier>` — the
 end-to-end tests, the unit tests and a call made by hand.
 
 ## You need
@@ -101,7 +101,7 @@ these fields with your own:
 they are board tuning, so leave them until a load overruns the console
 ([Host options](../../configuration/host-options.md)).
 
-The captures on this page were made through a hop, so their log lines show a
+The captures on this page were made through a {term}`hop`, so their log lines show a
 connection to a local address. Your lab may need none; a console otto
 reaches directly is declared without one, and
 {doc}`../../configuration/lab/hops-and-embedded` covers the case that does.
@@ -238,7 +238,7 @@ above lists, so the git repository stays clean.
 
 ## Declare the extension
 
-The extension is a product, of kind `embedded`:
+The extension is a product, of {term}`kind` `embedded`:
 
 ```{literalinclude} ../../examples/quickstart-embedded/.otto/settings.toml
 :language: toml
@@ -486,7 +486,7 @@ otto --lab example_lab run cleanup
 ```
 
 `cleanup` acts on the whole lab, not only this project: it also resets every
-impairment and removes every otto tunnel in it. On a lab you share, add the
+impairment and removes every otto {term}`tunnel` in it. On a lab you share, add the
 flags {ref}`the teardown recipe <teardown-recipe>` gives.
 
 ## Next

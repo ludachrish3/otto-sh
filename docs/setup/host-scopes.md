@@ -1,7 +1,7 @@
 # Sharing host connections across tests
 
 Opening a host connection costs a login: an SSH handshake, plus one more for
-every hop or console server in the way. Tests that open a connection once
+every {term}`hop` or console server in the way. Tests that open a connection once
 and reuse it pay that cost once. This page shows how widely a host is shared
 under `otto test`, how to narrow that to one class or one test, and the rule
 that decides which of those works.

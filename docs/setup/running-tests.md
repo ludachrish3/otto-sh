@@ -17,7 +17,7 @@ pytest's terms and covers what otto adds.
 
 ## Flags for your tests
 
-A test's flags come from an **options class**, declared in the project's init
+A test's flags come from an **{term}`options class`**, declared in the project's init
 module: the module otto imports at startup for every command. The scaffold's
 is `pylib/acme_instructions/__init__.py`, and it already declares one,
 `ProjectOptions`, whose `--message` flag every `otto test` and `otto run`
@@ -46,7 +46,7 @@ class DeviceOptions:
 ```
 
 `verbs=["test"]` registers the class for `otto test`, which puts
-`--firmware` and `--retries` on it. The class has to live in the init module,
+`--firmware` and `--retries` on it. The class has to live in the {term}`init module`,
 or in a module the init module imports, never in a test module or
 `conftest.py`
 ([why](options-advanced.md#registering-a-class-for-a-verb)).
@@ -97,7 +97,7 @@ how names and markers select tests.
 `@otto.options` is otto's name for **pydantic's** dataclass decorator, so an
 options class's fields are validated when it is built, before any test runs:
 `otto --lab example_lab test TestExample --retries -1` fails with a clean CLI
-error (exit code 2). The same classes give `otto run` instructions their
+error (exit code 2). The same classes give `otto run` {term}`instructions <instruction>` their
 flags. See {doc}`options-classes` for the full picture,
 and {doc}`writing-tests` for everything else a test can
 use. The validation itself, in Python:

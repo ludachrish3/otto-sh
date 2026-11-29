@@ -20,6 +20,7 @@ line links to the one place that answers it.
 - build my project's Python environment — {doc}`cli/env/index`
 - find where a run wrote its output — [Output directories](cli/index.md#output-directories)
 - set otto up for my whole team — {ref}`Team setup checklist <team-setup-checklist>`
+- look up a word these docs use, such as "declared product" or "fleet" — {doc}`glossary`
 
 ## Describe my lab
 

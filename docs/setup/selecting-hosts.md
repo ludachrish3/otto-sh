@@ -1,6 +1,6 @@
 # Selecting hosts
 
-An instruction or a test reaches the lab's hosts through two calls from
+An {term}`instruction` or a test reaches the lab's hosts through two calls from
 {mod}`otto.lab`: {func}`~otto.fleet.all_hosts` for a group, and
 {func}`~otto.lab.get_host` for one particular device.
 
@@ -17,14 +17,14 @@ async def uptime_everywhere() -> None:
 
 Prefer this to naming each host. The code is the same whatever the lab holds:
 a lab with two routers and a lab with twenty run it unchanged, and a host
-added later is picked up without an edit. "Every host" means the fleet: the
+added later is picked up without an edit. "Every host" means the {term}`fleet`: the
 hosts this run's projects select from the lab ([What the fleet
 holds](#what-the-fleet-holds) has the detail).
 
 ## Narrowing by id
 
 `pattern=` takes a compiled regex that is fully matched against each host's
-id. A host's id is composed from its lab entry's element, board and slot
+id. A {term}`host's id <host id>` is composed from its lab entry's {term}`element`, board and slot
 ({ref}`host-identity` shows how), and `host.id` is what patterns match;
 `host.name` is only a display name:
 
@@ -177,7 +177,7 @@ async def reboot_dut() -> None:
 
 Use `get_host()` when you mean that device: a test pinned to one board. It
 reaches any host the run may target, and `get_host("local")` always resolves
-the local host. A lab host outside the run's scope raises
+the {term}`local host`. A lab host outside the run's scope raises
 `otto.lab.HostOutOfScopeError`, a `KeyError` naming the settings file to widen
 ({ref}`project-scope-hosts`). An id the lab does not hold raises
 `UnknownHostError`, also a `KeyError`, naming the ids the run may target.

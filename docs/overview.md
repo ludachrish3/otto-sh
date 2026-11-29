@@ -94,7 +94,8 @@ paths (`otto -> hop1 -> hop2 -> target`).  All file transfer protocols
 (SCP, SFTP, FTP, netcat) work through hops.
 Set the `hop` field in a host's JSON definition or use `--hop` on the CLI.
 
-A **Lab** is a JSON file that describes a set of hosts and their topology.
+A **lab** is a named set of hosts and their topology, described in one or
+more `lab.json` files.
 Otto loads labs at startup (via `--lab` or the `OTTO_LAB` environment
 variable) and makes every host available to instructions, tests, and
 the monitor.  Multiple labs can be merged by combining their names with `+`

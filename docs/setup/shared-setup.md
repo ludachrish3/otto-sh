@@ -1,7 +1,7 @@
 # First lab and first command
 
-Every project starts here. By the end of this page otto knows your project,
-your lab has one host in it, and otto has run a command on that host.
+Every {term}`project` starts here. By the end of this page otto knows your project,
+your {term}`lab` has one {term}`host` in it, and otto has run a command on that host.
 
 ## Scaffold
 
@@ -15,7 +15,7 @@ otto init --all --name acme --path .
 ```
 
 `otto init` scaffolds a runnable project — settings, an
-example lab host, example tests, an example instruction — and prints the
+example lab host, example {term}`tests <test>`, an example {term}`instruction` — and prints the
 next steps:
 
 ```{literalinclude} ../examples/captures/init-all.txt
@@ -64,7 +64,7 @@ Use the address and credentials of a machine you can reach over SSH:
 }
 ```
 
-The host's id is its element's `name`, `dut`. The scaffold also wrote an
+The {term}`host's id <host id>` is its {term}`element`'s `name`, `dut`. The scaffold also wrote an
 `[inventory]` and a `[creds]` table in `.otto/settings.toml`, plus
 `lab_data/inventory.json` and `lab_data/creds.json`; they serve hosts that
 *reference* an inventory instead of carrying their own address. When every
@@ -119,7 +119,7 @@ every host in those labs. The hosts they admit also bound what
 ## Next
 
 - {doc}`tracks/shell` — a complete project: two command-line tools, tests, three-tier coverage and a custom metric.
-- {doc}`tracks/kmod` — a kernel module: the module as a product, an e2e test, a GoogleTest unit test of its logic, and optional three-tier coverage.
+- {doc}`tracks/kmod` — a kernel module: the module as a {term}`product`, an e2e test, a GoogleTest unit test of its logic, and optional three-tier coverage.
 - {doc}`tracks/embedded` — a Zephyr extension: its coverage runtime, an e2e test, a GoogleTest unit test of its logic, and three-tier coverage.
 - {doc}`tracks/docker` — tools in containers: two in a compose service, one in an image of its own, with tests and three-tier coverage.
 - {doc}`defining-products-and-tools` — put your products on the host.
