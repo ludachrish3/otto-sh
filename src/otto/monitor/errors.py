@@ -32,6 +32,17 @@ misconfiguration and a wall of ids nobody reads.
 """
 
 
+class DashboardBuildMissingError(OttoError, RuntimeError):
+    """The monitor server's React dashboard has not been built.
+
+    Only a source checkout where ``make web`` never ran meets this; a wheel
+    ships the build. An :class:`~otto.errors.OttoError` so the CLI prints the
+    remedy as one line instead of a traceback; a ``RuntimeError`` as well,
+    the type this refusal had before, so an existing ``except RuntimeError``
+    still catches it.
+    """
+
+
 class MonitorInputError(FieldError):
     """A monitor input refusal; ``field`` is the parameter at fault.
 

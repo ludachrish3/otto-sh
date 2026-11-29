@@ -85,7 +85,7 @@ from . import event_ops, review_source
 from .archive_edit import ArchiveLockedError
 from .broadcast import ENDED, LAPSED, end_queue
 from .collector import MetricCollector, observed_now
-from .errors import ReviewSourceError
+from .errors import DashboardBuildMissingError, ReviewSourceError
 from .event_ops import EventValidationError, merge_update, resolve_create
 from .events import MonitorEvent
 from .export import build_live_export, document_json
@@ -205,7 +205,7 @@ def _dist_index_path() -> Path:
     """
     dist_index = _STATIC_DIR / "dist" / "index.html"
     if not dist_index.exists():
-        raise RuntimeError(
+        raise DashboardBuildMissingError(
             f"React dashboard build not found at {dist_index} — run `make web` "
             "to build the web/ frontend before starting the monitor server."
         )

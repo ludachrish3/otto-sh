@@ -93,6 +93,19 @@ async def refuse() -> None:
     refuse_in_a_command(LIST_MARKER)
 
 
+@cli_command(name="nodash")
+async def nodash() -> None:
+    # A monitor server over a checkout where `make web` never ran: the
+    # dashboard directory exists and holds no build.
+    import os
+    import pathlib
+
+    import otto.monitor.server as server
+
+    server._STATIC_DIR = pathlib.Path(os.environ["ACME_EMPTY_STATIC"])
+    server._dist_index_path()
+
+
 @cli_command(name="logexc")
 async def logexc() -> None:
     try:
@@ -239,6 +252,27 @@ def test_an_otto_error_writes_its_traceback_to_both_log_files(workspace):
     # The terminal is unchanged: the clean error line, and no traceback below DEBUG.
     assert "error: the refusal message" in p.stdout + p.stderr
     assert "Traceback" not in p.stdout + p.stderr
+
+
+def test_a_missing_dashboard_build_is_one_error_line_not_a_crash(workspace):
+    """No built dashboard is a refusal with a remedy, not a traceback (#1439).
+
+    The traceback with locals once ran to 64 KB on stderr, enough to fill a
+    pipe and wedge a parent reading it.
+    """
+    tmp_path, env = workspace
+    empty = tmp_path / "static"
+    empty.mkdir()
+    env["ACME_EMPTY_STATIC"] = str(empty)
+    p, _ = _otto(workspace, "nodash")
+
+    out = p.stdout + p.stderr
+    assert p.returncode == 1, out
+    assert "Traceback" not in out, out
+    lines = [line for line in out.splitlines() if "React dashboard build not found" in line]
+    assert len(lines) == 1, out
+    assert lines[0].startswith("error: "), out
+    assert "make web" in out, out
 
 
 def test_an_otto_error_writes_its_traceback_even_at_log_level_critical(workspace):
