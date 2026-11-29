@@ -72,9 +72,10 @@ takes; the command contract does not check a container's `exec` yet:
 Trailing spaces and tabs are kept, and so are the program's own carriage
 returns. stderr arrives in the same stream as stdout, in the order the
 command wrote the two: a session's shell writes both to one pipe or one
-terminal, an ssh session without a terminal included. In a container the
-command's two streams pass through the docker daemon, which can forward them
-in its own order. The bytes are decoded as UTF-8, with any invalid byte
+terminal, an ssh session without a terminal included. A container's
+command without a terminal joins the two inside the container, before the
+docker daemon copies them: otto runs it as `sh -c 'exec 2>&1; <command>'`,
+so the image needs `sh`, as it always has. The bytes are decoded as UTF-8, with any invalid byte
 replaced.
 
 The Zephyr frames (`zephyr` and `zephyr-serial`, and the `zephyr-inline`

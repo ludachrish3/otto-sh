@@ -1024,11 +1024,19 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
     async def _docker_exec(
         self, cmd: str, *, interactive: bool = False, user: "str | None" = None
     ) -> str:
-        """Build the ``docker exec`` invocation that runs *cmd* inside the container."""
+        """Build the ``docker exec`` invocation that runs *cmd* inside the container.
+
+        Without a terminal the container's shell joins its stderr to its
+        stdout before *cmd* runs. Otherwise the command writes two pipes, the
+        docker daemon copies each from its own reader, and the value arrives
+        in the daemon's order rather than the written order. With a terminal
+        (``-it``) the tty already carries both as one stream.
+        """
         await self._ensure_running()
         flags = "-i" if not interactive else "-it"
         u = f" -u {shlex.quote(user)}" if user is not None else ""
-        return f"docker exec {flags}{u} {self.container_id} sh -c {shlex.quote(cmd)}"
+        body = cmd if interactive else f"exec 2>&1; {cmd}"
+        return f"docker exec {flags}{u} {self.container_id} sh -c {shlex.quote(body)}"
 
     @override
     @cli_exposed

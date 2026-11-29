@@ -124,6 +124,28 @@ async def test_compose_up_idempotent(parent, lab_with_parent, project1, built_im
         await compose_down(project=project1, lab=lab_with_parent, parent=parent.id)
 
 
+_ALTERNATING = "; ".join(f"echo e{i} >&2; echo o{i}" for i in range(1, 6))
+"""Five stderr/stdout pairs: without the join the daemon's order came back the
+written one 3 times in 300 on the bed (#1327)."""
+
+
+@pytest.mark.asyncio
+async def test_container_exec_returns_output_and_errors_in_the_written_order(
+    parent, lab_with_parent, project1, built_image
+):
+    """A container ``exec`` through an ssh parent with no terminal keeps the written order."""
+    hosts = await compose_up(project=project1, lab=lab_with_parent, parent=parent.id)
+    try:
+        api = hosts["api"]
+        written = [w for i in range(1, 6) for w in (f"e{i}", f"o{i}")]
+        for _ in range(30):
+            result = await api.exec(_ALTERNATING)
+            assert result.status == Status.Success, result
+            assert result.value.split() == written, result.value
+    finally:
+        await compose_down(project=project1, lab=lab_with_parent, parent=parent.id)
+
+
 @pytest.mark.asyncio
 async def test_bind_mount_reachable_through_parent(
     parent, lab_with_parent, project1, built_image, tmp_path
