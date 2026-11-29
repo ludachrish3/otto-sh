@@ -568,6 +568,21 @@ class CommandFrame(ABC):
         """
         return cmd
 
+    def quoted_body(self, *, cmd: str) -> str:
+        """Return *cmd* as a command the shell parses whole before it runs any of it.
+
+        The returned text is a complete command :meth:`frame` and
+        :meth:`frame_exec` may place where a command goes. On it, a *cmd*
+        that is not valid shell runs nothing and gives the shell's own
+        status and diagnostic, and one left open (an unclosed quote,
+        here-document or ``if``) cannot take in the frame's tail. The
+        default changes nothing; a dialect whose shell parses a line as it
+        runs overrides it. :meth:`own_body` builds on it, and
+        :func:`otto.host.session.render_payload` places it for a session that
+        writes to a pipe, where no typed-line budget is spent.
+        """
+        return cmd
+
     def own_body(self, *, cmd: str) -> str:
         """Return *cmd*, a command otto wrote, as a frame places it so no alias reaches it.
 
@@ -1138,13 +1153,26 @@ class BashFrame(CommandFrame):
         return cmd.replace("\t", LITERAL_NEXT + "\t")
 
     @override
-    def own_body(self, *, cmd: str) -> str:
-        r"""Return ``( \unalias -a 2>&- || :; \eval '<body>' )`` for an own command *cmd*.
+    def quoted_body(self, *, cmd: str) -> str:
+        r"""Return ``\eval '<body>'``: the body both frames place (``_frame_body``), as one word.
 
-        The body is the one both frames place (``_frame_body``), written inside single quotes, so a
-        quote in it becomes ``'\''``. Each piece: the backslash before
-        ``unalias`` and ``eval`` stops an alias of that name from being
-        expanded in their place; ``unalias -a`` clears every alias, in the
+        Inside the single quotes a quote of the body becomes ``'\''``. The
+        shell reads the whole word before ``eval`` parses it, so a syntax
+        error is ``eval``'s own status, in the session's shell, and the
+        word's closing quote ends any construct the body left open. The
+        backslash stops an alias named ``eval`` from being expanded in its
+        place; the body's own words still meet the session's aliases.
+        """
+        body = self._frame_body(cmd).replace("'", "'\\''")
+        return f"\\eval '{body}'"
+
+    @override
+    def own_body(self, *, cmd: str) -> str:
+        r"""Return ``( \unalias -a 2>&- || :; <quoted_body> )`` for an own command *cmd*.
+
+        The command is :meth:`quoted_body`'s word. Each piece: the backslash before
+        ``unalias`` stops an alias of that name from being
+        expanded in its place; ``unalias -a`` clears every alias, in the
         subshell only, so the session's own are kept; ``2>&-`` and ``|| :``
         let a shell with no ``unalias`` carry on; the outer ``( )`` is that
         subshell; the literal is always quoted, even a single word, so a
@@ -1157,8 +1185,7 @@ class BashFrame(CommandFrame):
         would form ``((``, which a shell reads as arithmetic: it must put a
         space or newline there.
         """
-        body = self._frame_body(cmd).replace("'", "'\\''")
-        return f"( \\unalias -a 2>&- || :; \\eval '{body}' )"
+        return f"( \\unalias -a 2>&- || :; {self.quoted_body(cmd=cmd)} )"
 
     @override
     def frame(self, cmd: str, *, m: SessionMarkers) -> str:
@@ -1170,11 +1197,12 @@ class BashFrame(CommandFrame):
         # call waited out its timeout (#678). The newline ends the command
         # however it ends. The shell reads the whole group before running
         # BEGIN, so a continuation prompt prints BEFORE the BEGIN marker,
-        # never inside the output. A user's command is not `eval '<cmd>'`:
-        # quoting would make its typed length depend on its quotes. otto's own
-        # command is (own_body), and every sizer of an owned line renders it
-        # rather than adding a fixed overhead. The body is _frame_body's, the
-        # one rule frame_exec applies too.
+        # never inside the output. A user's command typed at a terminal is not
+        # `eval '<cmd>'`: quoting would make its typed length depend on its
+        # quotes. On a pipe it is (quoted_body, placed by render_payload), and
+        # so is otto's own command everywhere (own_body); every sizer of an
+        # owned line renders it rather than adding a fixed overhead. The body
+        # is _frame_body's, the one rule frame_exec applies too.
         return f'echo "{m.begin}"; {{ {self._frame_body(cmd)}\n}}; echo "{m.end_prefix}$?__"\n'
 
     @override

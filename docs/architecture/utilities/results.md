@@ -367,15 +367,32 @@ signal still reports `128 + N`.
 
 (incomplete-or-invalid-command)=
 A command that is not complete or valid shell, on a session whose shell
-reads a pipe (an ssh `exec(..., terminal=False)`, every local `exec`), is typed
-into that shell as it is. An incomplete one (an unclosed quote, here-document
-or `if`) takes in the end of otto's frame, so the call waits out its whole
-timeout and gives the timed-out result (below). An invalid one
-(`echo a; echo )`) runs what comes before the error, then the shell exits on
-it: the call gives the error result above, `retcode` `-1`, `Session died
-unexpectedly`, without the shell's diagnostic. The next call runs on a fresh
-session either way. A caller that builds a command and wants the shell's
-verdict checks it first with `sh -n`.
+reads a pipe (any call with no terminal: ssh or a container with
+`terminal=False`, every local call), gets the shell's own verdict at once. otto
+hands the command to that shell as one quoted word for `eval`, which parses it
+whole before it runs any of it. An invalid one (`echo a; echo )`) runs nothing:
+the call gives a failed result whose `retcode` is the shell's status for a
+syntax error (2 on bash, dash and BusyBox ash, 1 on mksh and zsh, 3 on ksh93)
+and whose `value` is the shell's diagnostic. An unclosed quote or `if` is
+closed by the word's own end, so it cannot take in otto's frame: the shell
+reports it the same way. An unclosed here-document is closed there too and
+runs: bash warns, dash, BusyBox ash, ksh93 and zsh run it silently with status
+0, and mksh refuses it.
+
+An `exec`'s shell reads on. A `run` parses in the session's own shell, and a
+POSIX shell (dash, BusyBox ash, mksh) exits on a syntax error inside `eval`:
+that call still runs nothing and answers at once, with the error result above,
+and the next call runs on a fresh session. bash, ksh93 and zsh read on.
+
+Because the command runs inside `eval`, the shell's messages about it may name
+`eval` and number its lines differently, `set -x` traces the `eval` line too,
+and an `ERR` trap can fire for the `eval` as well as for the command.
+
+At a terminal (telnet, a console, an ssh call with a terminal) the command is
+typed as it is, since quoting it would spend the typed line's budget. There an
+incomplete command takes in the end of otto's frame, so the call waits out its
+whole timeout and gives the timed-out result (below). A caller that builds a
+command and wants the shell's verdict there checks it first with `sh -n`.
 
 `otto.host.exit_status.gave_no_exit_status` is what otto's own code asks
 before it parses a `value`: it holds for a timed-out result and for one with
