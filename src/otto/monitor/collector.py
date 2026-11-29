@@ -362,12 +362,18 @@ class MetricCollector:
         Must be awaited before the surrounding event loop exits — otherwise
         subprocess transports owned by LocalSession are GC'd after the loop
         is closed and raise "Event loop is closed" from __del__.
+
+        The archive is closed even when the host closes are cancelled. Its
+        connection runs on a thread that is not a daemon, so an archive left
+        open keeps the process from exiting (#1435).
         """
-        await asyncio.gather(
-            *(t.host.close() for t in self._targets),
-            return_exceptions=True,
-        )
-        await self.close_db()
+        try:
+            await asyncio.gather(
+                *(t.host.close() for t in self._targets),
+                return_exceptions=True,
+            )
+        finally:
+            await self.close_db()
 
     # ------------------------------------------------------------------
     # Live collection
