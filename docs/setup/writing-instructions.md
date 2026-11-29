@@ -242,7 +242,7 @@ registered one is refused when the command is built.
   {term}`project instructions <project instruction>` and the collision error are in {doc}`project-instructions`;
   {doc}`customizing-project-instructions` walks through an override.
 - **Declaring lab state in tests.** The `ensure` marker is in
-  [Declaring lab state](writing-tests.md#declaring-lab-state-the-ensure-marker).
+  [Declaring lab state](test-reference.md#declaring-lab-state-the-ensure-marker).
 - **Calling an instruction by name from Python.** See
   [Calling an instruction by name](../extend/python-library.md#calling-an-instruction-by-name).
 - **Log modes.** How `log=` keeps a command's I/O off the console or out of

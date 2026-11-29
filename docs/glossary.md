@@ -40,7 +40,7 @@ ensure marker
   `@pytest.mark.ensure("installed")` and its siblings: a marker that brings the
   lab to a state before a test runs, through the same project instruction
   bodies `otto run install`, `uninstall` and `cleanup` run. See
-  [Declaring lab state](setup/writing-tests.md#declaring-lab-state-the-ensure-marker).
+  [Declaring lab state](setup/test-reference.md#declaring-lab-state-the-ensure-marker).
 
 fleet
   The hosts a run acts on: those the run's projects admit in their `[project]`

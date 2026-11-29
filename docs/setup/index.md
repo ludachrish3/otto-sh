@@ -39,6 +39,7 @@ host-scopes
 
 options-advanced
 project-instructions
+test-reference
 ```
 
 ## Where to go next

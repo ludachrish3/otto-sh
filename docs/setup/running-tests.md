@@ -14,8 +14,8 @@ test of your own and runs it with `otto test`.
 This page hand-writes a more realistic test.
 
 otto tests are pytest tests, and everything pytest documents about writing
-them applies. {doc}`writing-tests` names the parts in
-pytest's terms and covers what otto adds.
+them applies. {doc}`test-reference` names the parts in
+pytest's terms and lists what otto adds.
 
 ## Flags for your tests
 
@@ -101,8 +101,8 @@ options class's fields are validated when it is built, before any test runs:
 `otto --lab example_lab test TestExample --retries -1` fails with a clean CLI
 error (exit code 2). The same classes give `otto run` {term}`instructions <instruction>` their
 flags. See {doc}`options-classes` for the full picture,
-and {doc}`writing-tests` for everything else a test can
-use. The validation itself, in Python:
+and {doc}`writing-tests` and {doc}`test-reference` for everything else a
+test can use. The validation itself, in Python:
 
 ```{doctest}
 >>> from typing import Annotated

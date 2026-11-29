@@ -140,7 +140,7 @@ The implications in this table are the library's:
 `otto test` also takes the flags of every options class a project registers for
 the `test` verb, and `otto test --help` lists them with the rest. A test
 reads their values with
-[`ctx.options(Cls)`](../../setup/writing-tests.md#what-every-test-gets); see
+[`ctx.options(Cls)`](../../setup/test-reference.md#what-every-test-gets); see
 {doc}`../../setup/options-classes`. A value that fails the
 class's validation stops the run with exit code 2 before any test runs.
 
@@ -242,7 +242,7 @@ Each run writes into its own output directory,
 `<xdir>/test/<timestamp>/` ([Output directories](../index.md#output-directories)),
 called `<run dir>` on this page, and prints the path when it ends. The run's
 logs and `junit.xml` sit at the top. Below them, the directories the
-[`module_dir` and `test_dir` fixtures](../../setup/writing-tests.md#what-every-test-gets)
+[`module_dir` and `test_dir` fixtures](../../setup/test-reference.md#what-every-test-gets)
 hand out mirror each test's pytest ID:
 
 ```text
@@ -397,7 +397,7 @@ run:
 
 `@pytest.mark.ensure("installed")`
 : Converge the lab through the named steps before the test; see
-  [Declaring lab state](../../setup/writing-tests.md#declaring-lab-state-the-ensure-marker).
+  [Declaring lab state](../../setup/test-reference.md#declaring-lab-state-the-ensure-marker).
 
 `@pytest.mark.parametrize("arg", [values])`
 : Run the test once per value.  Each parameter combination gets its own
