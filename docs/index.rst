@@ -12,12 +12,16 @@ otto
      <p><em>Our Trusty Testing Orchestrator</em> — deploy products to remote hosts, run tests on them, and watch them while they run.</p>
    </div>
 
+Know what you want to do but not where the docs keep it? Start at
+:doc:`I want to… <tasks>`: common goals, each linked to the section that answers it.
+
 .. toctree::
    :caption: Start here
    :maxdepth: 2
 
    overview
    installation
+   tasks
 
 .. toctree::
    :caption: Set up a project
