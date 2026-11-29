@@ -39,6 +39,7 @@ line links to the one place that answers it.
 ## Install my products
 
 - tell otto what to install — [A product](setup/defining-products-and-tools.md#a-product)
+- decide whether a change goes on the product or in the install action — {ref}`Which do I change? <which-do-i-change>`
 - install a tool such as a debugger beside my product — [A dev tool](setup/defining-products-and-tools.md#a-dev-tool)
 - install a different build or command on some hosts — {ref}`Several products, several hosts <several-products>`
 - run an extra install step that needs a value from each host — [When a command string is not enough](setup/defining-products-and-tools.md#when-a-command-string-is-not-enough)
