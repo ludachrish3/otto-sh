@@ -296,9 +296,9 @@ play ({ref}`fleet-of-interest`).
 
 - **Fleet walks are bounded by it.**  `ctx.all_hosts()`,
   `ctx.do_for_all_hosts(...)` and `ctx.run_on_all_hosts(...)` iterate the
-  declared universe rather than the whole loaded lab.  See
-  {doc}`../../cli/run/defaults` for the walk semantics, the union across projects, and
-  the whole-lab fallback for projects that declare nothing.
+  declared universe rather than the whole loaded lab
+  ({ref}`project-scope-hosts`); {ref}`fleet-of-interest` has the walk
+  semantics.
 - **Listings and `otto test` show only the projects that take part**; see
   {ref}`project-scope-active`.  `otto --list-labs` lists only the labs
   `lab_patterns` admit ({ref}`listing-labs`).

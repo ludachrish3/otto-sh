@@ -81,7 +81,8 @@ The other six follow the same shape:
 | `status` | `--full` (off) | reads only; changes nothing |
 
 Every one of those is a `--flag / --no-flag` pair, as usual. A project adds its own
-flags to any of these by overriding the body — see [Your project's flags on a
+flags to any of these by registering an options class, or by overriding the
+body — see [Your project's flags on a
 default](#your-projects-flags-on-a-default) — and `--help` shows the union across
 every configured project.
 
@@ -165,81 +166,10 @@ host method, a test. No override is involved; the example is
 
 A project changes what one of the seven does by declaring that method on its
 `ProjectActions` subclass, with otto's options class for it or one that
-inherits it:
-
-```{literalinclude} ../../examples/getting-started/libs/gs_example/actions.py
-:language: python
-:start-after: "# doc: begin actions"
-:end-before: "# doc: end actions"
-```
-
-`otto run install` now carries `--ensure`, `--recover-partial` **and**
-`--channel`. The body above receives the first two on its own class and reads
-the third from `BedChannel`, the class registered for `"run install"`.
-
-Three rules govern that:
-
-- **The options class must be, or inherit, the first-party class for that name.**
-  `InstallOptions`,
-  `UninstallOptions`,
-  `CleanupOptions`,
-  `GetLogsOptions`,
-  `InstallToolsOptions` and
-  `StatusOptions` are exported from
-  `otto.project` for exactly this. An override whose class does not inherit
-  the right one is refused at registration, naming the project, the instruction
-  and the class it must inherit.
-- **Each body receives its own class**, constructed from the parsed flags its
-  class declares and validated by pydantic. A body never sees another project's
-  fields, so its type annotation is exact.
-- **The lab-wide steps read the same instance.** `--debug-logs`,
-  `--reset-impairments` and `--remove-tunnels` are fields on otto's options
-  class, so a project's `CleanupOpts(CleanupOptions)` carries them by
-  inheritance and the orchestrator reads them off the project's instance. The CLI
-  and a converge cannot disagree about them.
-
-Two of otto's bodies call another one — `cleanup`'s product half calls
-`uninstall`, and `is_uninstalled()` probes `status` — and **your override is
-what runs**, handed an instance of your own options class. Otto rebuilds the
-instance it was holding as that class by the same declaring-class rule: fields
-you share with otto's class arrive (`otto run cleanup --no-product-logs`
-reaches your `uninstall` body's `product_logs`), and the fields you added take
-their defaults.
-
-A field you added with **no default** is the one shape that cannot work:
-`cleanup` holds a `CleanupOptions` and `is_uninstalled()` holds nothing at all,
-so there is no value to pass and none to fall back on. Otto refuses it by name
-— the class, the field and the method to override. Give the field a default,
-or override `cleanup` / `is_uninstalled` as well and call your own body from
-there.
-
-An override supplies `options=` and a body; it does **not** need to restate the
-walk shape. Those six keywords are fixed by the *first* declaration of a name —
-for the six, by otto, before any project is imported. A project that restates one
-with the same value is accepted; a project that restates one with a **different**
-value fails at init, naming the keyword:
-
-| Keyword | What it fixes |
-| ------- | ------------- |
-| `walk` | `"forward"` (a dependency before its dependents) or `"reverse"` (the order a teardown wants). |
-| `continue_on_failure` | `True` attempts every project and reports the first failure seen; `False` stops the walk at the first failing project. |
-| `require_dependencies` | `True` refuses to start when a kept project's required dependency was dropped by the loaded lab; `False` walks whatever is present. |
-| `combine_results` | Folds `{project name: that body's return}` into the instruction's single return value; the default reports the first failure, else the first decline (a step that answered `Skipped`), with the project name stamped into the message. |
-| `render` | Turns that combined value into what the command prints and exits on; `None` leaves the leaf's ordinary handling in place. |
-| `dry_run_preview` | `True` makes `otto -n run <name>` print the plan of what the instruction would do before the dry-run block ({ref}`the lab-level verbs <dry-run-lab-verbs>`). Honoured only for `install`, `uninstall`, `cleanup`, `install-tools` and `uninstall-tools`, otto's own; declaring it on any other name is refused at init. |
-
-A project declaring a name otto has never heard of *is* the first declaration, so
-it sets all six, and a second project declaring the same name inherits them.
-
-**One actions class per project.** `register_project_actions` keys the class by
-the project whose init import registers it, and refuses a call made anywhere
-else. Registering a second class for the same project is refused unless the call
-passes `overwrite=True`, which replaces the class and every body it declared:
-a name the new class no longer declares loses that project's body, and when that
-project was the name's first declarer, the walk shape comes from the next
-declarer instead. See
-[Project instructions](../../setup/project-instructions.md#project-instructions)
-for the declaration in full.
+inherits it. The rules for that override, and the walk keywords a
+declaration fixes, are in
+[Project instructions](../../setup/project-instructions.md#project-instructions);
+{doc}`../../setup/customizing-project-instructions` works one through.
 
 (fleet-of-interest)=
 
@@ -249,27 +179,14 @@ Step 3 above says the walk fans out across "the fleet". The fleet is not
 automatically the whole loaded lab: it is the set of hosts the projects in this
 run declared an interest in.
 
-A project declares that in the `[project]` table of its `.otto/settings.toml` —
-`lab_patterns` and `host_patterns`, both matched with `re.fullmatch` (see
-{ref}`project-scope` for the schema):
-
-```toml
-[project]
-lab_patterns  = ["bench.*"]
-host_patterns = ["sensor-.*"]
-```
-
-From there, which hosts a walk reaches is decided by **which object the call
-goes through**, never by an argument the call site has to remember:
+A project declares that in the `[project]` table of its `.otto/settings.toml`
+({ref}`project-scope`). From there, which hosts a walk reaches is decided by
+**which object the call goes through**, never by an argument the call site has to remember:
 
 | Walk goes through | Base set |
 | ----------------- | -------- |
 | `self.ctx` inside a `ProjectActions` (the project's view) | that project's universe |
-| the plain context (`otto.context.get_context()`, host-global steps) | the hosts in play ({ref}`project-scope-hosts`) |
-
-The hosts in play are the union of the declaring projects' hosts, less
-`-E`; when no project declares `[project]` they are the whole loaded lab.
-{ref}`project-scope-hosts` is the one home of that rule.
+| the plain context (`otto.context.get_context()`, host-global steps) | the {ref}`hosts in play <project-scope-in-play>` |
 
 Two things are **outside** the fleet: the built-in `local` host (pass
 `include_local=True`) and Docker containers (`include_containers=True`).
@@ -396,12 +313,14 @@ The consequence depends on **whose** declaration it is:
   ```
 
 - **Every project's declaration excluding every host** fails the fleet walk itself
-  with the same class of error, naming the loaded labs and each declaring project
-  still contributing.
-  Under the whole-lab fallback the same emptiness stays silent: an empty walk
-  over an undeclared fleet means the *lab* itself is empty.
-  When `-E` is what emptied it, the error names the switch instead
-  ({ref}`projects-excluded-hosts-leave-play`).
+  with the same class of error, {class}`~otto.bootstrap.ProjectScopeError`,
+  naming the loaded labs and each declaring project still contributing,
+  rather than quietly touching nothing. Under the whole-lab fallback the same
+  emptiness stays silent: an empty walk over an undeclared fleet means the
+  *lab* itself is empty. When `-E` is what emptied it, the error names the
+  switch instead ({ref}`projects-excluded-hosts-leave-play`). Through a
+  project's own view (`self.ctx.all_hosts()`), the walk raises when that
+  project's own scope admits no host, even if another project's does.
 
 `otto run status --full` prints the resolved answer for every project — the labs
 it applies to, and the hosts it targets:

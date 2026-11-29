@@ -98,12 +98,10 @@ run it, unless you bring its project in with `-I`; its `--help` still prints
 
 The seven first-party project instructions (`install`, `uninstall`, `cleanup`,
 `get-logs`, `install-tools`, `uninstall-tools`, `status`) walk each project's
-{ref}`fleet of interest <project-scope>` rather than the whole loaded lab.  A
-project whose declaration admits no host in this run — no loaded lab applies to
-it, or none of their hosts match its `host_patterns` — is skipped with a
-`WARNING` and reported by `otto run status` as `not applicable` or
-`no matching hosts`; if it is the project driving the run, the verb aborts
-instead.  See {doc}`defaults`.
+{ref}`fleet of interest <fleet-of-interest>` rather than the whole loaded lab;
+what happens to a project whose declaration admits no host in this run is in
+[When a declaration and the loaded lab
+disagree](defaults.md#when-a-declaration-and-the-loaded-lab-disagree).
 
 ```{toctree}
 :caption: Topics
