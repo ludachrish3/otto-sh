@@ -1,6 +1,8 @@
 (coverage-tier-kinds)=
 # Coverage tiers
 
+*Reference.*
+
 ![The report's directory tree with one coverage column per tier — System,
 Unit, Manual, Bench — beside each directory's and file's combined line and
 branch percentages](../../_static/generated/coverage-tiers.png)
@@ -67,86 +69,17 @@ for example two manual tiers, `manual_qa` and `manual_dev`, both
 A settings file with no `[coverage.tiers]` section gets an implicit
 `system` tier (`kind = "e2e"`, precedence 1).
 
-## Three-tier walkthrough
+## The unit tier
 
-Collect the three tiers in this order, which is the order `otto cov report`
-accepts:
-
-1. Build your products and unit tests with coverage instrumentation (the
-   commands are in the **unit** block below), then commit, since each capture
-   records the commit it was taken at.
-2. Install the build on the target, then zero its counters with
-   `otto cov clean`.
-3. Exercise the target by hand, then retrieve that session with
-   `otto cov get --tier manual --ticket …`.
-4. Commit the manual store.
-5. Run your tests with `otto test --cov`.
-6. Run the unit tests, then `otto cov report`
-   ([Report all three tiers](#report-all-three-tiers) has the command). The
-   unit run can come any time after the build: its counters stay in the build
-   tree, which `otto cov clean` never touches.
-
-The manual tier comes first because committing its store moves `HEAD`, and a
-report refuses an e2e capture taken at any commit but `HEAD`
-({ref}`the report's commit rule <coverage-capture-commit>`). So that commit
-comes before the e2e run, never between the e2e run and its report.
-
-**manual** — install the build on the target, zero its counters
-({doc}`clean`), and exercise it by hand. Then retrieve and anchor that session
-against the instrumented target, attaching a ticket, and commit it:
-
-```bash
-otto --lab my_lab cov clean
-# ... exercise the target by hand ...
-otto --lab my_lab cov get --tier manual --ticket PROJ-123 --note "verified failover via GDB"
-git add .otto/coverage/manual/
-git commit -m "cov: manual verification for PROJ-123"
-```
-
-**e2e** — run your tests with coverage on:
-
-```bash
-otto --lab my_lab test --cov TestMyDevice
-```
-
-**unit** — the unit tier counts only the sources of your project's
-products, so it needs those products declared ({doc}`../../setup/defining-products-and-tools`)
-in the lab you report with, and built with coverage instrumentation **on this
-machine, under the project root** — otto reads which files each one is built
-from out of its notes (`.gcno`). The lab matters even though the unit tier runs
-nothing on its hosts (a `docker_image` named by reference is the exception: its
-object list is read from its container — running, stopped, or, with none, its
-image): the products counted are the
-ones the lab's hosts carry. Build your
-unit tests with coverage instrumentation too and run them as you always have.
-A unit test binary writes each object's `.gcda` beside that object's `.gcno`,
-wherever the object was built, so a library's counters land in the library's
-own object directory, not the test binary's. One of the tier's views
-({ref}`below <coverage-unit-views>`) must reach that directory. The build is
-step 1 of the order above; running the unit tests is step 6, or any time
-after the build:
-
-```bash
-cmake -DCMAKE_C_FLAGS="--coverage" -DCMAKE_CXX_FLAGS="--coverage" \
-      -DCMAKE_EXE_LINKER_FLAGS="--coverage" -B build ..
-cmake --build build          # the products and the unit tests
-./build/my_unit_tests
-```
-
-The unit tests' `.gcda` files add up across runs, like any counters
-([clean the counters](instrumenting/gcc.md#clean-the-counters-after-a-rebuild)),
-and `otto cov clean` zeroes only the lab's hosts. To report one unit run
-alone, delete the old counters before it:
-
-```bash
-find build -name '*.gcda' -delete
-```
-
-No lcov invocation and no `--tier unit=...` flag are needed — as long
-as a view under `[coverage.tiers.unit.products]` reaches `build`, `otto cov
-report` finds and merges the counters itself, keeping only product sources
-({ref}`coverage-unit-filter`). Without `--lab`, or with a lab that declares
-none of the project's products, the report is refused.
+A `unit`-kind tier runs nothing on the lab: `otto cov report` sweeps its views'
+build directories on this machine at report time, so no lcov invocation and no
+`--tier unit=...` flag are needed. A unit test binary writes each object's
+`.gcda` beside that object's `.gcno`, wherever the object was built, so a
+library's counters land in the library's own object directory, not the test
+binary's; one of the tier's views must reach that directory. The counters add
+up across runs, like any counters, and `otto cov clean` zeroes only the lab's
+hosts. To collect a unit tier alongside an e2e and a manual tier, follow
+{doc}`three-tiers`.
 
 (coverage-unit-views)=
 ### Distinct unit views
@@ -389,21 +322,6 @@ paths are printed absolute; `<project>` below is the project root:
 | *unit tier unit/core: the tool found on PATH at /opt/my tools/lcov cannot be run by lcov: …* | The default tool found on `PATH` sits at a path with white space or a shell metacharacter | Install it at a plain path, or set the key the message names | `1` |
 | *unit tier unit/core: the capture of \<project\>/build/tests with … recorded no source file* | The reader read nothing — one of another compiler's data that its name did not reveal | Check `coverage_tool` | `1` |
 | *unit tier unit/core: capturing \<project\>/build/tests failed; if the counter reader is the wrong one, set …* | lcov itself failed; its own first error and last lines follow | Fix what lcov says, or name the right reader | `1` |
-
-### Report all three tiers
-
-With every tier collected, report them together. `--overwrite-dir` is
-there because the {doc}`coverage walkthrough <../../setup/coverage>` already
-left a report at `./cov_report`:
-
-```bash
-otto --lab my_lab cov report path/to/e2e_run_output/ --dir ./cov_report --overwrite-dir
-```
-
-`otto cov report` reads the e2e capture(s) from the given output
-directory, harvests each unit view from the current
-build tree, and loads every committed manual capture automatically —
-no path arguments needed for the unit or manual tiers.
 
 (coverage-validity)=
 ## Staleness and aging

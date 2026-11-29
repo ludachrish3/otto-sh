@@ -193,7 +193,7 @@ The project declares three tiers:
 `hosts` selects the lab hosts coverage walks ({ref}`[coverage] hosts
 <coverage-configuration>`), here `dut`.
 
-Collect them in this order. {doc}`../../cli/cov/tiers` explains the order,
+Collect them in this order. {doc}`../../cli/cov/three-tiers` explains the order,
 and {doc}`../../cli/cov/report` the rules the report applies.
 
 First, zero the counters on the host ({doc}`../../cli/cov/clean`):

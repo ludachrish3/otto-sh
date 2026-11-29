@@ -114,6 +114,51 @@ So is a `--cov-report-dir` that is, or contains, `--cov-dir`'s `PATH/cov`:
 clearing the report would clear the coverage data it reports on. A report
 beside it (`PATH/cov_report`) is fine.
 
+A `--cov` refusal is **one line plus a table** of every product it examined and what
+it concluded.  An excerpt, at a narrow terminal:
+
+```text
+        coverage instrumentation
+╭───────┬─────────┬──────────────╮
+│ host  │ product │ instrumented │
+├───────┼─────────┼──────────────┤
+│ test1 │ agent   │ no           │
+│ test2 │ agent   │ unknown      │
+╰───────┴─────────┴──────────────╯
+ unknown = the product cannot tell: override Product.instrumented(),
+        or set `instrumented = true` on the [[products]] entry
+
+error: otto test --cov: no instrumented product — coverage cannot be collected.
+```
+
+A refusal is printed on the console only.  What the run log records is the
+*auto* decision: retrieval switching itself on, staying off, or proceeding
+with some products missing, each with the verdicts as a plain listing.
+
+Three verdicts:
+
+- **yes** — the artifact carries the compiler's coverage markers.
+- **no** — it was scanned and carries none.
+- **unknown** — otto could not tell: the artifact is missing, unreadable, or
+  an archive the scan cannot see inside. An unknown counts as *not*
+  instrumented. It is the only verdict with a remedy, and the table's
+  caption, shown only when an unknown is present, names it: override
+  `Product.instrumented()`, or set `instrumented = true` on the
+  `[[products]]` entry.
+
+A product whose artifact the tests themselves build at run time is therefore
+`unknown` at decision time, which is before the build: build it first, or
+declare it instrumented.
+
+When no product on any coverage host exists at all, the refusal says so
+directly rather than listing an empty table. When *some* products are
+instrumented and others are not, retrieval proceeds and warns, naming the
+ones that will contribute nothing.
+
+In auto mode a broken `[coverage].hosts` selector is one warning: coverage
+stays off and the tests still run. Under `--cov` the same selector is an
+error.
+
 (coverage-awareness)=
 ## Coverage awareness: `ctx.cov`
 
@@ -168,51 +213,6 @@ class TestProduct:
 
 {ref}`instruction-coverage` shows the same for an instruction.
 
-The refusal is **one line plus a table** of every product it examined and what
-it concluded.  An excerpt, at a narrow terminal:
-
-```text
-        coverage instrumentation
-╭───────┬─────────┬──────────────╮
-│ host  │ product │ instrumented │
-├───────┼─────────┼──────────────┤
-│ test1 │ agent   │ no           │
-│ test2 │ agent   │ unknown      │
-╰───────┴─────────┴──────────────╯
- unknown = the product cannot tell: override Product.instrumented(),
-        or set `instrumented = true` on the [[products]] entry
-
-error: otto test --cov: no instrumented product — coverage cannot be collected.
-```
-
-A refusal is printed on the console only.  What the run log records is the
-*auto* decision: retrieval switching itself on, staying off, or proceeding
-with some products missing, each with the verdicts as a plain listing.
-
-Three verdicts:
-
-- **yes** — the artifact carries the compiler's coverage markers.
-- **no** — it was scanned and carries none.
-- **unknown** — otto could not tell: the artifact is missing, unreadable, or
-  an archive the scan cannot see inside. An unknown counts as *not*
-  instrumented. It is the only verdict with a remedy, and the table's
-  caption, shown only when an unknown is present, names it: override
-  `Product.instrumented()`, or set `instrumented = true` on the
-  `[[products]]` entry.
-
-A product whose artifact the tests themselves build at run time is therefore
-`unknown` at decision time, which is before the build: build it first, or
-declare it instrumented.
-
-When no product on any coverage host exists at all, the refusal says so
-directly rather than listing an empty table. When *some* products are
-instrumented and others are not, retrieval proceeds and warns, naming the
-ones that will contribute nothing.
-
-In auto mode a broken `[coverage].hosts` selector is one warning: coverage
-stays off and the tests still run. Under `--cov` the same selector is an
-error.
-
 ```{note}
 This `otto test --cov` tail calls the async library function
 `collect_coverage()`; `otto cov get` calls `otto.coverage.get.get_coverage()`,
@@ -230,7 +230,7 @@ a custom pipeline), see the *Collecting coverage from Python* section of
 | `--cov-dir PATH` | Stage coverage in `PATH/cov` instead of `<run>/cov/` (implies `--cov`). PATH stands in for the run dir: counters land in `PATH/cov/<host_id>/<product>/`, and `otto cov report PATH` reads them |
 | `--overwrite-cov-dir` | Allow `--cov-dir` to clear a non-empty `PATH/cov` (nothing else under PATH) |
 | `--cov-clean / --no-cov-clean` | Reset every instrumented product's counters before the run — the same reset {doc}`clean` performs — on by default; `.gcda` counters are additive. See {ref}`coverage-cov-clean-failures` |
-| `--cov-report, -r` | Also render the HTML report inline after the run (implies `--cov`). A run whose tests stop a `docker_image` container named by reference gets a warning instead: that report needs the container running ({ref}`coverage-container-stop-to-flush`) |
+| `--cov-report, -r` | Also render the HTML report inline after the run (implies `--cov`). A `docker_image` container the tests stopped is read stopped ({ref}`coverage-container-stop-to-flush`) |
 | `--cov-report-dir PATH` | Explicit destination for the inline HTML report (implies `--cov-report`) |
 | `--cov-tickets-json PATH` | Also write the per-ticket coverage summary to PATH after the run (implies `--cov-report`). Needs `[coverage.tickets]` configured, checked before any test runs — see {ref}`coverage-tickets-json` |
 

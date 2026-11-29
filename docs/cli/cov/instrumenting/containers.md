@@ -1,5 +1,7 @@
 # Container-image products
 
+*Reference.*
+
 A `kind = "docker_image"` product is a docker image, installed with `docker
 run -d` and removed with `docker rm -f -v` instead of copied onto the host and
 run directly. Its coverage story reuses the ordinary `GCOV_PREFIX` machinery
@@ -47,54 +49,18 @@ image's `CMD`, and each `docker exec` the tests run, which inherits the
 container's environment and so adds nothing. An entrypoint script that exports
 its own value still overrides otto's, so leave both variables to otto.
 
-(coverage-container-stop-to-flush)=
-### A long-running process: stop it to flush
+(coverage-container-stopped-read)=
+### Reading a stopped container
 
-A process the image's `CMD` starts runs for as long as the container does,
-and writes its counters only when it exits
-({ref}`how it must exit <coverage-process-exit>`). An exec-form `CMD`
-(`CMD ["prog", ...]`) runs as the container's PID 1, which ignores a SIGTERM
-it does not handle, so `docker stop` kills it with SIGKILL after its timeout
-and nothing is written. `uninstall` is no way out: its `docker rm -f -v` writes
-nothing either. One coverage run of such a product goes in this order:
+A product whose image's `CMD` runs for the container's lifetime writes its
+counters only when its process exits; {ref}`coverage-container-stop-to-flush`
+gives the order for a coverage run of one. An exec-form `CMD` runs as PID 1,
+which ignores a SIGTERM it does not handle, and `uninstall`'s `docker rm -f -v`
+writes nothing.
 
-1. Make the `CMD` handle SIGTERM by calling `exit()`.
-2. Stop the container in a fixture's teardown. Its process exits and writes
-   its counters under `cov_dir`, which the bind mount puts on the parent:
-
-   ```python
-   from collections.abc import AsyncIterator
-
-   import pytest_asyncio
-
-   from otto.lab import get_host
-
-
-   class TestMyImage:
-       @pytest_asyncio.fixture(scope="class", autouse=True)
-       @classmethod
-       async def _stop_after(cls) -> AsyncIterator[None]:
-           """Stop the container after the class: its process writes its counters."""
-           yield
-           result = await get_host("<parent>").exec("docker stop <container_name>")
-           if not result.is_ok:
-               raise RuntimeError(f"docker stop failed: {result.value}")
-   ```
-
-3. Let the run end. Its tail fetches the counters from the parent, then
-   clears them.
-4. Report, and leave the container stopped:
-   `otto --lab <lab> cov report <run dir>`. For an image named by reference,
-   the unit tier reads the product's objects from its container whether it
-   is running or stopped ({ref}`the unit filter <coverage-unit-filter>`), so
-   `otto test --cov --cov-report`, which reports inline, works too.
-5. When you next need the product running, install it again: install
-   replaces the stopped container ({ref}`docker-image-kind`). The process it
-   starts holds its own counts from then on, and a clean cannot zero them
-   while it runs: before the next coverage run, stop it as
-   {ref}`zeroing a running process <coverage-clean-running-process>` says.
-
-A stopped container is read through a short-lived copy of it, so what the
+For an image named by reference, the report reads the product's objects from
+its container, running or stopped ({ref}`coverage-unit-filter`). A stopped
+container is read through a short-lived copy of it, so what the
 stopped container no longer has is not read: its tmpfs mounts and anything
 its process mounted at runtime. A dead or removing container is refused,
 with its remedy. The read leaves nothing behind: the copy's `otto-scan:*`

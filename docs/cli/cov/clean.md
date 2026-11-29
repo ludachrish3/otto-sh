@@ -1,5 +1,7 @@
 # otto cov clean
 
+*Reference.*
+
 `otto cov clean` zeroes counters on every one of the lab's coverage hosts
 without fetching anything — useful ahead of a manual session when the
 previous capture has already been retrieved:
@@ -59,29 +61,10 @@ with the writer's own owner and umask, which fails when the writer may not
 create it. Keep any file in such a `cov_dir` (a `.keep`, say) and the clean
 always leaves it in place.
 
-(coverage-clean-running-process)=
-Deleting `.gcda` files does not zero a process that is still running. It
-holds its counts in memory and writes all of them when it exits
-({ref}`how it must exit <coverage-process-exit>`), so a daemon or a
-container's `CMD` that ran before the clean still reports that work. Zero a
-long-running Unix or container product in this order:
-
-1. Stop its process, so it writes what it holds.
-2. Clean: `otto cov clean`, or the clean `otto test` runs before its first
-   test ({doc}`during-tests`).
-3. Start the process again.
-
-Restarting it after the clean instead (`docker restart`, say) does not work:
-the stop writes the old counts into the directory the clean just emptied. A
-process that exits while the clean runs can also lose its counts outright: if
-the clean removes a directory between gcov recreating it and opening the
-counter inside it, that counter is never written.
-Around `otto test`, stop the process before the run and start it in a
-fixture's setup, which runs after the run's clean. On a compose container
-host the clean runs inside the container, so stop the product's process
-there, not the container: a stopped container fails the clean. A kernel
-module's or a board's reset zeroes the counters in memory and needs no
-restart.
+A process that is still running keeps its counts in memory, so deleting its
+`.gcda` files does not zero it; {ref}`coverage-clean-running-process` gives the
+order that does. A process that exits while the clean runs can lose its counts
+outright.
 
 The command prints one line per host and product it reset — `test1/myapp:
 counters cleared` — and exits `1` when any reset failed, naming the host,
