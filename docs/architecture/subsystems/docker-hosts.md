@@ -31,8 +31,12 @@ is refused with a `TypeError`. The parent owns:
   works" with no special-casing in the docker code path
 
 `exec(cmd)` on a container sends
-`docker exec -i {ctr} sh -c {shlex.quote(cmd)}` to the parent's `exec` as a
-command otto wrote ({ref}`otto-own-exec`).
+`docker exec -i {ctr} sh -c {shlex.quote('exec 2>&1; ' + cmd)}` to the
+parent's `exec` as a command otto wrote ({ref}`otto-own-exec`). The
+`exec 2>&1` joins the command's stderr to its stdout inside the container:
+without a terminal the daemon copies the two pipes from separate readers and
+would deliver them in its own order, not the order written
+({doc}`../utilities/results`).
 `login()` opens a PTY-backed `docker exec -it ctr /bin/sh` over the
 parent's SSH conn (we extended `run_ssh_login()` with an optional
 `command=` kwarg). `get`/`put` are two-step: `parent.put` to a per-call
@@ -56,7 +60,7 @@ machine that runs docker:
   as for a command of the parent's own ({ref}`command-output-log`).
 
 The parent host logs one record for the command, at DEBUG: the line it
-really ran, `docker exec -i <container id> sh -c '<your command>'`. It logs
+really ran, `docker exec -i <container id> sh -c 'exec 2>&1; <your command>'`. It logs
 none of the output. That line appears only with `--log-level DEBUG`, and
 then on the console and in both log files ({doc}`../utilities/logging`).
 The first command otto sends to a container in a run is preceded by a
@@ -73,7 +77,7 @@ INFO     @test3:api > | main.py
 and at DEBUG, in addition:
 
 ```text
-DEBUG    @test3       | docker exec -i 3f2a9c… sh -c 'ls /app'
+DEBUG    @test3       | docker exec -i 3f2a9c… sh -c 'exec 2>&1; ls /app'
 ```
 
 **If you filter logs by host,** select the container to see what its

@@ -368,8 +368,51 @@ async def test_exec_without_a_terminal_is_the_exec_a_container_always_had(termin
     h = _make_container(parent)
     await h.exec("id", terminal=terminal)
     sent = parent.exec.await_args
-    assert sent.args[0] == f"docker exec -i {h.container_id} sh -c id"
+    assert sent.args[0] == f"docker exec -i {h.container_id} sh -c 'exec 2>&1; id'"
     assert "terminal" not in sent.kwargs
+
+
+_ALTERNATING = "echo e1 >&2; echo o1; echo e2 >&2; echo o2; echo e3 >&2; echo o3"
+
+
+@pytest.mark.parametrize("user", [None, "app"])
+@pytest.mark.asyncio
+async def test_a_command_without_a_terminal_joins_its_streams_inside_the_container(user):
+    """Without a terminal the container's two pipes would reach the daemon apart (#1327)."""
+    h = _make_container(_mock_parent())
+    h._ensure_running = AsyncMock()
+    u = f" -u {user}" if user else ""
+    wrapped = await h._docker_exec("echo err >&2; echo out", user=user)
+    assert (
+        wrapped == f"docker exec -i{u} {h.container_id} sh -c 'exec 2>&1; echo err >&2; echo out'"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_command_with_a_terminal_keeps_its_command_line():
+    """A tty already carries both streams as one: nothing is put in front."""
+    h = _make_container(_mock_parent())
+    h._ensure_running = AsyncMock()
+    wrapped = await h._docker_exec("echo out", interactive=True)
+    assert wrapped == f"docker exec -it {h.container_id} sh -c 'echo out'"
+
+
+@pytest.mark.asyncio
+async def test_the_built_command_writes_the_written_order_on_one_pipe():
+    """The ``sh -c`` argument, run by a local ``sh`` with two separate pipes read
+    concurrently (as the daemon reads a container's), puts everything on stdout
+    in the order written and nothing on stderr."""
+    h = _make_container(_mock_parent())
+    h._ensure_running = AsyncMock()
+    argv = shlex.split(await h._docker_exec(_ALTERNATING))
+    assert argv[-3:-1] == ["sh", "-c"]
+    proc = await asyncio.create_subprocess_exec(
+        "sh", "-c", argv[-1], stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+    )
+    out, err = await proc.communicate()
+    assert proc.returncode == 0
+    assert out.decode().split() == ["e1", "o1", "e2", "o2", "e3", "o3"]
+    assert err == b""
 
 
 @pytest.mark.parametrize(
@@ -1489,7 +1532,7 @@ async def test_put_chowns_landed_files_as_root():
     chown_calls = [c for c in cmds if "chown" in c]
     assert len(chown_calls) == 1, cmds
     assert chown_calls[0] == (
-        f"docker exec -i -u root {h.container_id} sh -c 'chown postgres /data/a.bin'"
+        f"docker exec -i -u root {h.container_id} sh -c 'exec 2>&1; chown postgres /data/a.bin'"
     )
 
 
@@ -1563,7 +1606,7 @@ async def test_put_mode_and_user_chmods_as_root():
     chmod_calls = [c for c in cmds if "chmod" in c]
     assert len(chmod_calls) == 1, cmds
     assert chmod_calls[0] == (
-        f"docker exec -i -u root {h.container_id} sh -c 'chmod 644 -- /data/a.bin'"
+        f"docker exec -i -u root {h.container_id} sh -c 'exec 2>&1; chmod 644 -- /data/a.bin'"
     )
     chown_calls = [c for c in cmds if "chown" in c]
     assert len(chown_calls) == 1, cmds
@@ -1583,8 +1626,10 @@ async def test_put_chown_precedes_chmod_to_preserve_setuid():
 
     assert status == Status.Success
     cmds = [c.args[0] for c in parent.exec.call_args_list]
-    chown_cmd = f"docker exec -i -u root {h.container_id} sh -c 'chown app /data/a.bin'"
-    chmod_cmd = f"docker exec -i -u root {h.container_id} sh -c 'chmod 4755 -- /data/a.bin'"
+    chown_cmd = f"docker exec -i -u root {h.container_id} sh -c 'exec 2>&1; chown app /data/a.bin'"
+    chmod_cmd = (
+        f"docker exec -i -u root {h.container_id} sh -c 'exec 2>&1; chmod 4755 -- /data/a.bin'"
+    )
     assert chown_cmd in cmds, cmds
     assert chmod_cmd in cmds, cmds
     assert cmds.index(chown_cmd) < cmds.index(chmod_cmd), cmds
@@ -2535,7 +2580,7 @@ async def test_a_container_exec_logs_on_the_container_under_the_stricter_mode(
     from tests.conformance._log import records_containing
 
     cmd = f"echo {_CMD_TOK}"
-    wire = f"docker exec -i abc123def456 sh -c 'echo {_CMD_TOK}'"
+    wire = f"docker exec -i abc123def456 sh -c 'exec 2>&1; echo {_CMD_TOK}'"
     parent, _ = await _scripted_parent({wire: (_OUT_TOK, 0)}, log=parent_log)
     container = _make_container(parent)
     container.log = ctr_log
@@ -2571,7 +2616,7 @@ async def test_a_shell_command_s_own_mode_decides_a_container_exec_s_log(monkeyp
     from tests.conformance._log import records_containing
 
     cmd = f"echo {_CMD_TOK}"
-    wire = f"docker exec -i abc123def456 sh -c 'echo {_CMD_TOK}'"
+    wire = f"docker exec -i abc123def456 sh -c 'exec 2>&1; echo {_CMD_TOK}'"
     parent, _ = await _scripted_parent({wire: (_OUT_TOK, 0)}, log=LogMode.NORMAL)
     container = _make_container(parent)
     container.log = LogMode.NORMAL
@@ -2848,8 +2893,8 @@ async def test_two_containers_on_one_parent_keep_their_own_lines_and_modes(monke
     from otto.logger.mode import LogMode
     from tests.unit.host._session_feed import _completion
 
-    wire_n = "docker exec -i nnn sh -c 'echo cmdtok-n'"
-    wire_q = "docker exec -i qqq sh -c 'echo cmdtok-q'"
+    wire_n = "docker exec -i nnn sh -c 'exec 2>&1; echo cmdtok-n'"
+    wire_q = "docker exec -i qqq sh -c 'exec 2>&1; echo cmdtok-q'"
     parent, sessions = await _scripted_parent(
         {"echo plain": ("plain-out", 0)}, log=LogMode.NORMAL, hang=frozenset({wire_n, wire_q})
     )
@@ -2955,7 +3000,9 @@ async def test_direct_parent_calls_carry_no_context_and_own_helpers_do(monkeypat
     staged.put.assert_awaited_once()
     staged.get.assert_awaited_once()
     # The no-user chmod goes through the container's own exec: delegated, its log the container's.
-    assert [c for c, _ in delegated] == ["docker exec -i abc123 sh -c 'chmod 644 -- /data/a.bin'"]
+    assert [c for c, _ in delegated] == [
+        "docker exec -i abc123 sh -c 'exec 2>&1; chmod 644 -- /data/a.bin'"
+    ]
     assert delegated[0][1].log_command == container._log_command
 
     public.clear()
@@ -2965,13 +3012,13 @@ async def test_direct_parent_calls_carry_no_context_and_own_helpers_do(monkeypat
     rooted_steps = [c for c, _ in public if "chown" in c or "chmod" in c]
     in_root = f"docker exec -i -u root {rooted.container_id} sh -c"
     assert rooted_steps == [
-        f"{in_root} 'chown postgres /data/a.bin'",
-        f"{in_root} 'chmod 644 -- /data/a.bin'",
+        f"{in_root} 'exec 2>&1; chown postgres /data/a.bin'",
+        f"{in_root} 'exec 2>&1; chmod 644 -- /data/a.bin'",
     ], public
     assert delegated == [], "root chown and chmod are the parent's own calls"
 
     await container.exec("echo own")
-    assert [c for c, _ in delegated] == ["docker exec -i abc123 sh -c 'echo own'"]
+    assert [c for c, _ in delegated] == ["docker exec -i abc123 sh -c 'exec 2>&1; echo own'"]
     assert delegated[-1][1].command == "echo own"
 
 
