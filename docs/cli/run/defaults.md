@@ -213,10 +213,17 @@ treat it differently:
 Host-global steps (the debug-log sweep, the toolchain, impairments and
 tunnels) and `otto monitor` still walk without containers.
 
-### Narrowing further: `pattern=`
+### Narrowing further: `filter=` and `pattern=`
 
-`pattern=` picks a **subset** of that base set, never a superset, and it is a
-full match:
+A walk narrows that base set with a `filter=` function or with `pattern=`, its
+id-regex shorthand ({doc}`/setup/selecting-hosts` is the home for both). Either
+picks a **subset**, never a superset:
+
+```python
+await self.ctx.do_for_all_hosts(_dispatch_install, filter=lambda h: h.id.startswith("sensor-"))
+```
+
+`pattern=` says the same by id alone, and is a full match:
 
 ```python
 import re

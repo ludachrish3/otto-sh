@@ -23,12 +23,31 @@ added later is picked up without an edit. "Every host" means the {term}`fleet`: 
 hosts this run's projects select from the lab ([What the fleet
 holds](#what-the-fleet-holds) has the detail).
 
-## Narrowing by id
+## Narrowing with a filter function
 
-`pattern=` takes a compiled regex that is fully matched against each host's
-id. A {term}`host's id <host id>` is composed from its lab entry's {term}`element`, board and slot
-({ref}`host-identity` shows how), and `host.id` is what patterns match;
-`host.name` is only a display name:
+`filter=` takes a function that receives each host and returns whether to keep
+it. It can read anything the host carries: its class, products, resources,
+element or id:
+
+```python
+from otto.lab import all_hosts
+
+routers = list(all_hosts(filter=lambda h: h.id.startswith("router")))
+gpu_hosts = list(all_hosts(filter=lambda h: "gpu" in h.resources))
+```
+
+A filter that rejects every host the walk would otherwise yield raises
+{class}`otto.lab.EmptySelectionError <otto.config.scope.EmptySelectionError>`
+instead of yielding an empty walk, naming the filter function as the thing to
+change. The filter is called once for every candidate host before the walk
+yields its first host, so it must not depend on the walk's progress.
+
+## Narrowing by id regex
+
+`pattern=` is the id-regex shorthand: a compiled regex fully matched against
+each host's id. A {term}`host's id <host id>` is composed from its lab entry's
+{term}`element`, board and slot ({ref}`host-identity` shows how), and
+`host.id` is what patterns match; `host.name` is only a display name:
 
 ```python
 import re
@@ -41,13 +60,19 @@ routers = list(all_hosts(pattern=re.compile(r"router.*")))
 The match is `re.fullmatch`, never `re.search`: `router` selects only the host
 whose id is exactly `router`, so write `router.*` to select by prefix. A
 pattern that matches nothing in a non-empty fleet raises
-{class}`otto.lab.EmptySelectionError <otto.config.scope.EmptySelectionError>`
-instead of yielding an empty walk, and so does one whose every match is held
-out by `include_containers` or `include_local` (see
+{class}`~otto.config.scope.EmptySelectionError` too, and so does one whose
+every match is held out by `include_containers` or `include_local` (see
 [What the fleet holds](#what-the-fleet-holds)).
 
-A list comprehension that keeps nothing is not an error; it is an empty list.
-A test that needs at least one host says so:
+Both may be given; a host must pass both. The walk applies its options in one
+order: the fleet, then `pattern=`, then `include_containers` /
+`include_local`, then `filter=`, so the filter sees exactly the hosts the walk
+would otherwise yield.
+
+A list comprehension over `all_hosts()` selects the same hosts, with one
+difference: a comprehension that keeps nothing is not an error, only an empty
+list. Prefer `filter=`, which refuses an empty selection for you; code that
+filters by hand says so itself:
 
 ```python
 from otto.lab import all_hosts
@@ -56,10 +81,10 @@ servers = [h for h in all_hosts() if h.id.startswith("server")]
 assert servers, "this test needs at least one server in the lab"
 ```
 
-## Grouping with list comprehensions
+## Grouping recipes
 
-`all_hosts()` yields hosts, and a comprehension can read their
-attributes. Each recipe below is a short block over the same walk.
+A `filter=` function can read any attribute of a host. Each recipe below is
+one walk with one filter.
 
 By kind:
 
@@ -67,7 +92,7 @@ By kind:
 from otto.host import UnixHost
 from otto.lab import all_hosts
 
-unix_hosts = [h for h in all_hosts() if isinstance(h, UnixHost)]
+unix_hosts = list(all_hosts(filter=lambda h: isinstance(h, UnixHost)))
 ```
 
 By element, the device a host belongs to ({doc}`../configuration/lab/elements`
@@ -76,7 +101,7 @@ defines elements in the lab file):
 ```python
 from otto.lab import all_hosts
 
-gateway_hosts = [h for h in all_hosts() if h.element.name == "gateway"]
+gateway_hosts = list(all_hosts(filter=lambda h: h.element.name == "gateway"))
 ```
 
 By element metadata, the free-form table the lab author wrote on the element
@@ -85,10 +110,10 @@ By element metadata, the free-form table the lab author wrote on the element
 ```python
 from otto.lab import all_hosts
 
-rev2 = [h for h in all_hosts() if h.element.metadata.get("hw_version") == "rev2"]
+rev2 = list(all_hosts(filter=lambda h: h.element.metadata.get("hw_version") == "rev2"))
 ```
 
-Two groups from one walk:
+Two groups from one walk, where a plain loop is the simpler tool:
 
 ```python
 from otto.lab import all_hosts
@@ -98,8 +123,8 @@ for h in all_hosts():
     (servers if h.id.startswith("server") else others).append(h)
 ```
 
-A regex and a comprehension together, the regex narrowing by id and the
-comprehension by anything else:
+A regex and a filter together, the regex narrowing by id and the filter by
+anything else:
 
 ```python
 import re
@@ -107,8 +132,15 @@ import re
 from otto.host import UnixHost
 from otto.lab import all_hosts
 
-unix_servers = [h for h in all_hosts(pattern=re.compile(r"server.*")) if isinstance(h, UnixHost)]
+unix_servers = list(
+    all_hosts(pattern=re.compile(r"server.*"), filter=lambda h: isinstance(h, UnixHost))
+)
 ```
+
+`all_hosts()` is annotated as yielding {class}`~otto.host.host.Host`: with the
+flags it can yield a container or the built-in `local` host as well as a
+remote host. Type-checked code that uses an attribute only a remote host has
+narrows with `isinstance(h, RemoteHost)` (or `UnixHost`) first.
 
 `h.element` is set on every host of the default walk. A walk that opts in to
 `local` or containers, or one through a project's own view (below), can yield
@@ -120,20 +152,19 @@ a host with no element, so guard the recipes that read it:
 {func}`~otto.fleet.run_on_all_hosts` runs the same commands on every matching
 host concurrently, and {func}`~otto.fleet.do_for_all_hosts` calls any async
 host method the same way (`UnixHost.exec` below is passed unbound, and runs
-one command on a connection the host does not keep). Both narrow with
-`pattern=`; neither takes a list you filtered yourself, so to act on a
-comprehension's result, loop over it as in the `for` loop of the first
-section:
+one command on a connection the host does not keep). Both take the same
+selection options as `all_hosts()` (`filter=`, `pattern=`,
+`include_containers=`, `include_local=`) and reach exactly the hosts it would
+yield; neither takes a list you built yourself, so to act on one, loop over
+it as in the `for` loop of the first section:
 
 ```python
-import re
-
 from otto.host import UnixHost
 from otto.lab import do_for_all_hosts, run_on_all_hosts
 
 
 async def survey() -> None:
-    versions = await run_on_all_hosts("uname -r", pattern=re.compile(r"router.*"))
+    versions = await run_on_all_hosts("uname -r", filter=lambda h: h.id.startswith("router"))
     uptimes = await do_for_all_hosts(UnixHost.exec, "uptime")
 ```
 
@@ -146,9 +177,9 @@ value with `isinstance(value, BaseException)` before using it. The
 ## What the fleet holds
 
 `all_hosts()` walks the run's fleet of interest, which leaves out the built-in
-`local` host and Docker container hosts. `all_hosts()` and
-`do_for_all_hosts()` both take `include_local=True` and
-`include_containers=True` to add them. A walk through a project's own view
+`local` host and Docker container hosts. `all_hosts()`,
+`do_for_all_hosts()` and `run_on_all_hosts()` all take `include_local=True`
+and `include_containers=True` to add them. A walk through a project's own view
 (`self.ctx.all_hosts()` in a `ProjectActions` override) also yields the
 containers that project owns, without the flag. When the fleet admits no host,
 the walk raises {class}`~otto.bootstrap.ProjectScopeError` rather than

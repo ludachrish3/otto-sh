@@ -183,13 +183,11 @@ In a test, hosts don't come from the `ctx` fixture: a test or fixture calls
 number:
 
 ```python
-import re
-
 from otto.lab import all_hosts
 
 
 async def test_routers_answer() -> None:
-    for host in all_hosts(pattern=re.compile(r"router.*")):
+    for host in all_hosts(filter=lambda h: h.id.startswith("router")):
         assert (await host.run("echo ok")).only.value.strip() == "ok"
 ```
 

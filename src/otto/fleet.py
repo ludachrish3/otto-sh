@@ -2,7 +2,7 @@
 
 import logging
 import re
-from collections.abc import Awaitable, Callable, Generator
+from collections.abc import Awaitable, Callable, Iterator
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from typing_extensions import Unpack
 
     from .config.project import Project
-    from .host.remote_host import RemoteHost
+    from .host.host import Host
     from .host.unix_host import UnixHost
     from .lab_view import LabView
     from .result import Results
@@ -29,11 +29,12 @@ logger = logging.getLogger(__name__)
 def all_hosts(
     *,
     pattern: re.Pattern[str] | None = None,
+    filter: "Callable[[Host], bool] | None" = None,  # noqa: A002 — the public name the walks share (WALK_SELECTION)
     include_containers: bool = False,
     include_local: bool = False,
     **overrides: "Unpack[HostOverrides]",
-) -> Generator["RemoteHost", Any, Any]:
-    """Yield this run's fleet of interest, optionally narrowed by regex.
+) -> "Iterator[Host]":
+    """Yield this run's fleet of interest, optionally narrowed by a filter function or an id regex.
 
     This is the *fleet* generator: it yields every network-reached
     :class:`~otto.host.remote_host.RemoteHost` the active project universe
@@ -50,8 +51,10 @@ def all_hosts(
     live per walk. When no project declares ``[project]`` it *is* the whole
     loaded lab, so product-less projects see no change. Everything here
     delegates to :meth:`otto.context.OttoContext.all_hosts`, which owns the
-    rules and their two loud failures — see it for the empty-fleet and
-    empty-selection errors.
+    rules and their loud failures — see it for the empty-fleet and
+    empty-selection errors, and for the order the selection options apply in:
+    the scoped base set, then *pattern*, then the membership flags, then
+    *filter*.
 
     The built-in ``local`` host (the machine otto itself runs on, injected
     into every lab for targeted ``otto host local`` use) is likewise NOT part
@@ -60,7 +63,7 @@ def all_hosts(
     ``include_local=True`` to opt it into fleet iteration.
 
     Args:
-        pattern: Compiled regex matched against each host's ``id`` via
+        pattern: The id-regex shorthand: a compiled regex matched against each host's ``id`` via
             ``pattern.fullmatch()`` — never ``search`` (D6), so ``sensor``
             does not select ``sensor-1``; write ``sensor.*``. A pattern that
             fullmatches none of the base set raises
@@ -69,8 +72,19 @@ def all_hosts(
             ``include_containers``/``include_local`` then holds back — same
             class, and it names the flag instead of the regex. When *None*
             (the default), the whole base set is yielded.
+        filter: A host predicate, ``filter(host) -> bool``, called with each
+            host the rules above leave, exactly as it would be yielded; the
+            walk keeps the hosts it returns a true value for. It can read any
+            attribute of the host (its class, products, resources, lab or id).
+            It is called once for every candidate host before the walk yields
+            its first host, so it must not depend on the walk's progress. A
+            filter that rejects every host that reached it raises
+            :class:`~otto.config.scope.EmptySelectionError`. Both *pattern*
+            and *filter* may be given; a host must pass both.
         include_containers: When ``True``, also yield
             :class:`~otto.host.docker_host.DockerContainerHost` entries. Defaults to ``False``.
+        include_local: When ``True``, also yield the built-in ``local`` host.
+            Defaults to ``False``.
         **overrides: The per-call host overrides of
             :class:`~otto.context.HostOverrides` — ``term`` / ``transfer``
             to switch the active protocol, and the ``*_options`` tables. When
@@ -89,13 +103,21 @@ def all_hosts(
             Hop resolution is internal and is *not* affected by overrides.
 
     Yields:
-        RemoteHost: Each matching :class:`~otto.host.unix_host.UnixHost` or
-        :class:`~otto.host.embedded_host.EmbeddedHost` from the lab configuration.
+        Host: Each matching :class:`~otto.host.host.Host`: a
+        :class:`~otto.host.unix_host.UnixHost` or
+        :class:`~otto.host.embedded_host.EmbeddedHost` from the lab
+        configuration, and with the flags a container or the built-in
+        ``local`` host. Code that needs a ``RemoteHost``-only attribute
+        narrows with ``isinstance``.
 
     Examples:
-        Narrow the fleet by id pattern — a FULL match, so the trailing
-        ``.*`` is what makes this a prefix (see :doc:`/extend/python-library` for a
-        runnable, in-memory example)::
+        Narrow the fleet with a filter function (see :doc:`/extend/python-library`
+        for a runnable, in-memory example)::
+
+            routers = list(all_hosts(filter=lambda h: h.id.startswith("router")))
+
+        Or by id pattern — a FULL match, so the trailing ``.*`` is what makes
+        this a prefix::
 
             import re
 
@@ -105,6 +127,7 @@ def all_hosts(
 
     yield from get_context().all_hosts(
         pattern=pattern,
+        filter=filter,
         include_containers=include_containers,
         include_local=include_local,
         **overrides,
@@ -115,6 +138,7 @@ async def do_for_all_hosts(
     method: Callable[..., Awaitable[T]],
     *args: Any,
     pattern: re.Pattern[str] | None = None,
+    filter: "Callable[[Host], bool] | None" = None,  # noqa: A002 — the public name the walks share (WALK_SELECTION)
     concurrent: bool = True,
     include_containers: bool = False,
     include_local: bool = False,
@@ -122,10 +146,19 @@ async def do_for_all_hosts(
 ) -> dict[str, T | BaseException]:
     """Call an async host method on every matching host.
 
+    The hosts are exactly the ones :func:`all_hosts` yields for the same
+    selection options; this function forwards them to it and selects nothing
+    itself.
+
     Args:
-        method: Unbound async method (e.g. ``UnixHost.exec``).
+        method: Async callable called as ``method(host, *args, **kwargs)``
+            with each :class:`~otto.host.host.Host` the walk yields, e.g. an
+            unbound method such as ``UnixHost.exec``.
         *args: Positional arguments forwarded to *method* after the host.
-        pattern: Compiled regex filter passed to :func:`all_hosts`.
+        pattern: Compiled id regex, forwarded to :func:`all_hosts`.
+        filter: Host predicate, forwarded to :func:`all_hosts`. Like every
+            name in ``otto.run_context.WALK_SELECTION`` it is the walk's own
+            and never reaches *method*.
         concurrent: When ``True`` (default), run all calls via
             ``asyncio.gather`` with ``return_exceptions=True``.
             When ``False``, execute serially.
@@ -145,13 +178,12 @@ async def do_for_all_hosts(
     Examples:
         Call an unbound async method on every matching host::
 
-            import re
             from otto.host import UnixHost
 
             results = await do_for_all_hosts(
                 UnixHost.exec,
                 "uname -a",
-                pattern=re.compile(r"router.*"),
+                filter=lambda h: h.id.startswith("router"),
             )
     """
     from .run_context import get_context
@@ -160,6 +192,7 @@ async def do_for_all_hosts(
         method,
         *args,
         pattern=pattern,
+        filter=filter,
         concurrent=concurrent,
         include_containers=include_containers,
         include_local=include_local,
@@ -171,25 +204,30 @@ async def run_on_all_hosts(
     cmds: list[str] | str,
     *,
     pattern: re.Pattern[str] | None = None,
+    filter: "Callable[[Host], bool] | None" = None,  # noqa: A002 — the public name the walks share (WALK_SELECTION)
     concurrent: bool = True,
     timeout: float = DEFAULT_COMMAND_TIMEOUT,
     include_containers: bool = False,
+    include_local: bool = False,
     **overrides: "Unpack[HostOverrides]",
 ) -> "dict[str, Results | BaseException]":
     """Run commands on every matching host via :meth:`~otto.host.host.BaseHost.run`.
 
     Convenience wrapper around :func:`do_for_all_hosts` for the most
-    common use case.
+    common use case; the selection options are forwarded to it unchanged.
 
     Args:
         cmds: Command string or list of command strings.
-        pattern: Compiled regex filter passed to :func:`all_hosts`.
+        pattern: Compiled id regex, forwarded to :func:`all_hosts`.
+        filter: Host predicate, forwarded to :func:`all_hosts`.
         concurrent: When ``True`` (default), run all calls via
             ``asyncio.gather``.  When ``False``, execute serially.
         timeout: Per-host timeout forwarded to ``run``. Defaults to
             :data:`~otto.host.host.DEFAULT_COMMAND_TIMEOUT`.
         include_containers: Forwarded to :func:`do_for_all_hosts`. When
             ``False`` (default), container hosts are excluded.
+        include_local: Forwarded to :func:`do_for_all_hosts`. When ``False``
+            (default), the built-in ``local`` runner host is excluded.
         **overrides: The per-call host overrides of
             :class:`~otto.context.HostOverrides`, forwarded to
             :func:`do_for_all_hosts`.
@@ -202,15 +240,21 @@ async def run_on_all_hosts(
         Run a command on every matching host::
 
             results = await run_on_all_hosts("uname -a")
+
+        Or only on the hosts a filter function selects::
+
+            results = await run_on_all_hosts("nvidia-smi", filter=lambda h: "gpu" in h.resources)
     """
     from .run_context import get_context
 
     return await get_context().run_on_all_hosts(
         cmds,
         pattern=pattern,
+        filter=filter,
         concurrent=concurrent,
         timeout=timeout,
         include_containers=include_containers,
+        include_local=include_local,
         **overrides,
     )
 

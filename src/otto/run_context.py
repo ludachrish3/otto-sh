@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from .config.project import Project
     from .config.scope import ProjectScope, ProjectScopeError, ScopeSelection
     from .declared import BootstrapResult
+    from .host.host import Host
     from .host.options import (
         FtpOptions,
         NcOptions,
@@ -208,6 +209,19 @@ class HostOverrides(TypedDict, total=False):
 
 HOST_OVERRIDE_KEYS: frozenset[str] = frozenset(HostOverrides.__annotations__)
 """The keys of :class:`HostOverrides`: what a dispatch entry claims out of ``**kwargs``."""
+
+
+WALK_SELECTION: tuple[str, ...] = ("pattern", "filter", "include_containers", "include_local")
+"""The selection options every fleet walk takes, named once.
+
+:meth:`OttoContext.all_hosts` decides what they select; ``do_for_all_hosts``
+and ``run_on_all_hosts`` take the same keywords, with the same defaults, in
+all three spellings (``otto.fleet``, :class:`OttoContext`,
+:class:`ProjectContextView`), and forward them unchanged to the walk below.
+Each spelling restates them as explicit keywords so they stay visible in its
+signature and docs; a parity test holds the nine signatures to this tuple, so
+an option added here and forgotten in one of them fails instead of drifting.
+"""
 
 
 def _apply_option_overrides(host: "RemoteHost", **overrides: Unpack[HostOverrides]) -> "RemoteHost":
@@ -1271,12 +1285,19 @@ class OttoContext:
         self,
         *,
         pattern: "re.Pattern[str] | None" = None,
+        filter: "Callable[[Host], bool] | None" = None,  # noqa: A002 — the public name the walks share (WALK_SELECTION)
         include_containers: bool = False,
         include_local: bool = False,
         _scope_owner: "str | None" = None,
         **overrides: Unpack[HostOverrides],
-    ) -> "Iterator[RemoteHost]":
-        """Yield this run's fleet of interest, optionally narrowed by *pattern*.
+    ) -> "Iterator[Host]":
+        """Yield this run's fleet of interest, optionally narrowed by *filter* and *pattern*.
+
+        This is the one place a walk's selection is decided: the scoped base
+        set, then *pattern*, then the two membership flags, then *filter*.
+        :meth:`do_for_all_hosts`, :meth:`run_on_all_hosts` and every other
+        spelling of the three walks forward the options of
+        ``WALK_SELECTION`` here unchanged.
 
         The base set is the ambient project universe (spec §6) — the hosts some
         project's ``[project]`` declaration admits, re-derived live — and *not*
@@ -1312,9 +1333,24 @@ class OttoContext:
         that happens to hold only containers is the long-standing "empty lab,
         empty walk" case, not a selection anyone typed and got wrong.
 
+        *filter* is a predicate over the host objects that are left: it is
+        called once with each host exactly as the walk would yield it (after
+        any ``**overrides`` are applied), and the walk keeps the hosts it
+        returns a true value for. The filter is called once for every
+        candidate host before the walk yields its first host, so it must not
+        depend on the walk's progress; an exception it raises propagates
+        unchanged. A filter that rejects every host that reached it raises
+        :class:`~otto.config.scope.EmptySelectionError` with the third of its
+        messages, naming the function. When nothing reaches the filter (an
+        empty base set, or a pattern the rules above already refused), the
+        filter is not blamed: those cases behave exactly as without it.
+
         Args:
             pattern: Compiled regex fullmatched against each host's ``id``.
                 ``None`` (the default) yields the whole base set.
+            filter: Host predicate applied last; ``None`` (the default) keeps
+                every host the rules above select. Both *pattern* and
+                *filter* may be given; a host must pass both.
             include_containers: Also yield
                 :class:`~otto.host.docker_host.DockerContainerHost` entries.
             include_local: Also yield the built-in ``local`` host (and, with
@@ -1337,15 +1373,18 @@ class OttoContext:
                 ``_apply_option_overrides``.
 
         Yields:
-            RemoteHost: Each selected host. Nothing registers until it
-            connects; then it registers with the event loop it connects on,
-            and that loop's cleanup closes it.
+            Host: Each selected host: a :class:`~otto.host.remote_host.RemoteHost`,
+            or with the flags a container or the built-in ``local`` host.
+            Nothing registers until it connects; then it registers with the
+            event loop it connects on, and that loop's cleanup closes it.
 
         Raises:
             otto.config.scope.EmptySelectionError: *pattern* is not ``None`` and
                 either fullmatches nothing in the base set, or fullmatches only
                 hosts ``include_containers``/``include_local`` hold out of the
-                walk. The instance's ``excluded_by`` tells the two apart.
+                walk; or *filter* rejected every host that reached it. The
+                instance's ``excluded_by`` and ``rejected_by`` tell the three
+                apart.
             otto.bootstrap.ProjectScopeError: The base set is empty while some
                 project declared a ``[project]`` scope.
         """
@@ -1356,6 +1395,7 @@ class OttoContext:
         # body runs at first `next()` — which is when the walk actually happens
         # and therefore when the lab's host mapping is the one being walked.
         selected = self.admissible_ids(owner=_scope_owner)
+        base_size = len(selected)
         if pattern is not None and selected:
             # `and selected`: with an EMPTY base set the pattern is not what
             # went wrong, and blaming it would send the reader to fix a regex
@@ -1365,7 +1405,6 @@ class OttoContext:
             # long-standing "an empty lab yields an empty walk" behavior every
             # lab-less CLI path (e.g. `otto cov get` reaching its own
             # validation) still depends on.
-            base_size = len(selected)
             matched = {host_id for host_id in selected if pattern.fullmatch(host_id)}
             if not matched:
                 raise EmptySelectionError(pattern.pattern, base_size=base_size)
@@ -1390,24 +1429,41 @@ class OttoContext:
                     matched_size=len(matched),
                 )
             selected = matched
-        for host in self._lab.hosts.values():
-            if host.id not in selected:
-                continue
-            held_out_by = _flag_holding_out(
+        walked = (
+            _apply_option_overrides(cast("Any", host), **overrides)
+            for host in self._lab.hosts.values()
+            if host.id in selected
+            and _flag_holding_out(
                 host,
                 include_containers=include_containers,
                 include_local=include_local,
                 owner=_scope_owner,
             )
-            if held_out_by is not None:
-                continue
-            yield _apply_option_overrides(cast("Any", host), **overrides)
+            is None
+        )
+        if filter is None:
+            yield from walked
+            return
+        # Every candidate is judged before the first yield: an empty selection
+        # must refuse before a sweep starts, never after half of one ran.
+        candidates = list(walked)
+        kept = [host for host in candidates if filter(host)]
+        if candidates and not kept:
+            raise EmptySelectionError(
+                None if pattern is None else pattern.pattern,
+                base_size=base_size,
+                matched_size=len(candidates),
+                rejected_by=filter,
+                held_out=len(selected) - len(candidates),
+            )
+        yield from kept
 
     async def do_for_all_hosts(
         self,
         method: "Callable[..., Awaitable[T]]",
         *args: Any,
         pattern: "re.Pattern[str] | None" = None,
+        filter: "Callable[[Host], bool] | None" = None,  # noqa: A002 — the public name the walks share (WALK_SELECTION)
         concurrent: bool = True,
         include_containers: bool = False,
         include_local: bool = False,
@@ -1421,8 +1477,15 @@ class OttoContext:
         captured as values rather than propagated. When ``False``, hosts are
         called sequentially and exceptions are likewise captured. Fleet
         membership follows :meth:`all_hosts` in full — the ambient project
-        universe, ``pattern`` as a fullmatch within it, its empty-selection
-        guard, and the ``local`` exclusion unless ``include_local=True``.
+        universe, ``pattern`` as a fullmatch within it, the ``local`` and
+        container exclusions unless asked for, ``filter`` last, and the
+        empty-selection guard. The options of ``WALK_SELECTION`` are
+        forwarded to it unchanged; this method selects nothing itself. Those
+        four names are the walk's own and never reach *method*: a per-host
+        method with a parameter named ``filter`` (or ``pattern``) cannot be
+        handed it through this call.
+        *method* is called as ``method(host, *args, **kwargs)`` with each
+        :class:`~otto.host.host.Host` the walk yields.
 
         ``**kwargs`` holds two things told apart by name: the per-call host
         overrides of :class:`~otto.context.HostOverrides` (``HOST_OVERRIDE_KEYS``), which
@@ -1441,6 +1504,7 @@ class OttoContext:
         hosts = list(
             self.all_hosts(
                 pattern=pattern,
+                filter=filter,
                 include_containers=include_containers,
                 include_local=include_local,
                 _scope_owner=_scope_owner,
@@ -1466,18 +1530,21 @@ class OttoContext:
         cmds: "list[str] | str",
         *,
         pattern: "re.Pattern[str] | None" = None,
+        filter: "Callable[[Host], bool] | None" = None,  # noqa: A002 — the public name the walks share (WALK_SELECTION)
         concurrent: bool = True,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
         _scope_owner: "str | None" = None,
         include_containers: bool = False,
+        include_local: bool = False,
         **overrides: Unpack[HostOverrides],
     ) -> "dict[str, Results | BaseException]":
         """Run one or more shell commands on every matching host and return a results mapping.
 
         Accepts a single command string or a list of commands executed in
-        sequence on each host. Delegates concurrency and filtering to
-        ``do_for_all_hosts``; exceptions from individual hosts are captured as
-        values rather than propagated.
+        sequence on each host. Delegates concurrency and host selection to
+        ``do_for_all_hosts``, forwarding the options of ``WALK_SELECTION``
+        unchanged; exceptions from individual hosts are captured as values
+        rather than propagated.
 
         ``_scope_owner`` is the internal seam :meth:`all_hosts` documents,
         forwarded verbatim so :class:`ProjectContextView` can bound this
@@ -1486,15 +1553,17 @@ class OttoContext:
         """
         cmd_list = [cmds] if isinstance(cmds, str) else cmds
 
-        async def _run_list(host: "UnixHost") -> "Results":
+        async def _run_list(host: "Host") -> "Results":
             return await host.run(cmd_list, timeout=timeout)
 
         return await self.do_for_all_hosts(
             _run_list,
             pattern=pattern,
+            filter=filter,
             concurrent=concurrent,
             _scope_owner=_scope_owner,
             include_containers=include_containers,
+            include_local=include_local,
             **overrides,
         )
 
@@ -1650,22 +1719,43 @@ class ProjectContextView:
         """
         return self._ctx.options(cls)
 
-    def all_hosts(self, *args: Any, **kwargs: Any) -> "Iterator[RemoteHost]":
+    def all_hosts(
+        self,
+        *args: Any,
+        pattern: "re.Pattern[str] | None" = None,
+        filter: "Callable[[Host], bool] | None" = None,  # noqa: A002 — the public name the walks share (WALK_SELECTION)
+        include_containers: bool = False,
+        include_local: bool = False,
+        **kwargs: Any,
+    ) -> "Iterator[Host]":
         """Yield this project's fleet of interest — :meth:`OttoContext.all_hosts`, bound.
 
-        Every argument is forwarded unchanged; only the base set differs.
+        Every argument is forwarded unchanged; only the base set differs, and
+        *filter* composes after it like every other selection option.
         Overriding this surface separately from :meth:`do_for_all_hosts` is
         load-bearing rather than tidy: ``status``/``is_clean``/``owns_products``
         read the iteration surface directly, and a view that bound only its
         dispatch seam would answer those about the whole union.
         """
-        return self._ctx.all_hosts(*args, _scope_owner=self._project_name, **kwargs)
+        return self._ctx.all_hosts(
+            *args,
+            pattern=pattern,
+            filter=filter,
+            include_containers=include_containers,
+            include_local=include_local,
+            _scope_owner=self._project_name,
+            **kwargs,
+        )
 
     async def do_for_all_hosts(
         self,
         method: "Callable[..., Awaitable[T]]",
         *args: Any,
         with_owner: bool = True,
+        pattern: "re.Pattern[str] | None" = None,
+        filter: "Callable[[Host], bool] | None" = None,  # noqa: A002 — the public name the walks share (WALK_SELECTION)
+        include_containers: bool = False,
+        include_local: bool = False,
         **kwargs: Any,
     ) -> "dict[str, T | BaseException]":
         """Call *method* on this project's fleet, with ``owner=`` supplied for it.
@@ -1673,6 +1763,12 @@ class ProjectContextView:
         Args:
             method: The dispatch helper, called as ``method(host, ...)``.
             *args: Positional arguments forwarded to *method*.
+            pattern: Forwarded to :meth:`OttoContext.do_for_all_hosts`.
+            filter: Forwarded to :meth:`OttoContext.do_for_all_hosts`; like
+                every ``WALK_SELECTION`` name it is the walk's own and never
+                reaches *method*.
+            include_containers: Forwarded to :meth:`OttoContext.do_for_all_hosts`.
+            include_local: Forwarded to :meth:`OttoContext.do_for_all_hosts`.
             with_owner: Whether to supply ``owner=<project>`` to *method*. Pass
                 ``False`` for a host verb that takes no owner — see the class
                 docstring for why this is a flag and not a signature check.
@@ -1702,11 +1798,24 @@ class ProjectContextView:
                 )
             kwargs["owner"] = self._project_name
         return await self._ctx.do_for_all_hosts(
-            method, *args, _scope_owner=self._project_name, **kwargs
+            method,
+            *args,
+            pattern=pattern,
+            filter=filter,
+            include_containers=include_containers,
+            include_local=include_local,
+            _scope_owner=self._project_name,
+            **kwargs,
         )
 
     async def run_on_all_hosts(
-        self, *args: Any, **kwargs: Any
+        self,
+        *args: Any,
+        pattern: "re.Pattern[str] | None" = None,
+        filter: "Callable[[Host], bool] | None" = None,  # noqa: A002 — the public name the walks share (WALK_SELECTION)
+        include_containers: bool = False,
+        include_local: bool = False,
+        **kwargs: Any,
     ) -> "dict[str, Results | BaseException]":
         """Run commands on this project's fleet — :meth:`OttoContext.run_on_all_hosts`, bound.
 
@@ -1715,7 +1824,15 @@ class ProjectContextView:
         bound them — and it is the surface a subclass reaches for when no host
         verb fits. No owner is stamped: ``host.run`` takes none.
         """
-        return await self._ctx.run_on_all_hosts(*args, _scope_owner=self._project_name, **kwargs)
+        return await self._ctx.run_on_all_hosts(
+            *args,
+            pattern=pattern,
+            filter=filter,
+            include_containers=include_containers,
+            include_local=include_local,
+            _scope_owner=self._project_name,
+            **kwargs,
+        )
 
 
 def record_options(ctx: OttoContext, recorded: "RecordedOptions") -> None:

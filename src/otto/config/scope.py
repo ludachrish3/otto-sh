@@ -73,7 +73,7 @@ from ..errors import OttoError, _UnquotedKeyError
 
 if TYPE_CHECKING:
     import logging
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
     from ..host.host import Host
     from ..models.settings import ProjectScopeSpec
@@ -170,14 +170,16 @@ class BootstrapWarning:
 class EmptySelectionError(OttoError, ValueError):
     """A runtime host pattern selected no host to walk (D6).
 
-    Two ways a selection ends up empty, one class, two messages. The pattern
-    fullmatched nothing in the base set; or it fullmatched hosts that a
-    membership flag (``include_containers`` / ``include_local``) then removed,
-    leaving the walk just as empty. They stay one class because the caller's
-    handling is identical — the selection is empty, refuse — and split into two
-    messages because the READER's next edit is not: one goes to the regex, the
-    other to the flag. A caller that wants to tell them apart reads the
-    instance's ``excluded_by``.
+    Three ways a selection ends up empty, one class, three messages. The
+    pattern fullmatched nothing in the base set; or it fullmatched hosts that a
+    membership flag (``include_containers`` / ``include_local``) then removed;
+    or the walk's ``filter=`` function rejected every host that reached it.
+    They stay one class because the caller's handling is identical — the
+    selection is empty, refuse — and split into three messages because the
+    READER's next edit is not: one goes to the regex, one to the flag, one to
+    the filter function. A caller that wants to tell them apart reads the
+    instance: ``rejected_by`` is the filter function in the third case (else
+    ``None``), and ``excluded_by`` names the flags in the second (else empty).
 
     A sibling of :class:`ProjectScopeError` rather than a subclass, and the
     difference is what each one is ABOUT. ``ProjectScopeError`` is a
@@ -199,20 +201,24 @@ class EmptySelectionError(OttoError, ValueError):
 
     def __init__(
         self,
-        pattern: str,
+        pattern: "str | None",
         *,
         base_size: int,
         excluded_by: "list[str] | None" = None,
         matched_size: int = 0,
+        rejected_by: "Callable[..., object] | None" = None,
+        held_out: int = 0,
     ) -> None:
-        """Frame the arguments into whichever of the two D6 messages applies.
+        """Frame the arguments into whichever of the three messages applies.
 
         Both messages are built HERE, not at the call sites, so the fullmatch
         explanation, the ``.*`` hint and the flag names cannot drift between
         the context method and the module-level generator that delegates to it.
 
         Args:
-            pattern: The regex source that was fullmatched, as the user typed it.
+            pattern: The regex source that was fullmatched, as the user typed it;
+                ``None`` only when *rejected_by* is given and the walk took no
+                pattern.
             base_size: How many hosts the run could have walked before the
                 pattern was applied — the denominator both messages quote.
             excluded_by: Membership-flag names (``include_containers`` /
@@ -220,13 +226,29 @@ class EmptySelectionError(OttoError, ValueError):
                 ``None`` means the pattern simply matched nothing, which is the
                 original D6 message. Keyword-only, so the two-argument call
                 the plain case makes still reads as the whole story.
-            matched_size: How many hosts the pattern did fullmatch. Only the
-                hidden-by-flag message quotes it; the plain case matched zero
-                by definition.
+            matched_size: How many hosts the pattern did fullmatch, or, with
+                *rejected_by*, how many hosts reached the filter. The plain
+                case matched zero by definition.
+            rejected_by: The walk's ``filter=`` function, when it rejected
+                every one of the *matched_size* hosts the walk would otherwise
+                have yielded. It is named by its ``__qualname__`` (never its
+                repr, whose memory address means nothing to a reader); a
+                lambda or a callable without a useful name reads "the filter".
+            held_out: With *rejected_by*: how many hosts the pattern left that
+                the membership flags then removed before the filter, so the
+                message says what narrowed the hosts the filter saw.
         """
         self.excluded_by = sorted(excluded_by or [])
         self.matched_size = matched_size
-        if self.excluded_by:
+        self.rejected_by = rejected_by
+        self.held_out = held_out
+        if rejected_by is not None:
+            message = _REJECTED_BY_FILTER.format(
+                name=_filter_name(rejected_by),
+                matched=matched_size,
+                reached=_filter_reached(pattern, base_size=base_size, held_out=held_out),
+            )
+        elif self.excluded_by:
             message = _HIDDEN_BY_FLAGS.format(
                 pattern=pattern,
                 size=base_size,
@@ -255,6 +277,8 @@ class EmptySelectionError(OttoError, ValueError):
                 well names the walk itself (``"coverage"``), which reads true
                 for both.
         """
+        # The filter case names no keyword: a filter is library code, and the
+        # edit it asks for is to that code wherever the reader stands.
         if not self.excluded_by:
             return str(self)
         what = " or ".join(_NOT_WALKED.get(flag, flag) for flag in self.excluded_by)
@@ -318,6 +342,48 @@ Deliberately opens by saying what DIDN'T go wrong. The reader arrives holding a
 pattern that matched, and the first instinct on any empty-selection error is to
 loosen the regex — which here changes nothing, twice, before anyone suspects a
 flag they never typed."""
+
+
+_REJECTED_BY_FILTER = """\
+{name} rejected all {matched} host(s) the walk would have yielded,
+so the selection is empty and nothing would be contacted. {reached}
+
+The filter function is the next edit: it returned a false value for every host
+it was given.\
+"""
+"""The third empty selection: the hosts were there and the filter turned them all
+down. It sends the reader to the function, not to the regex or the flags, which
+did their part."""
+
+
+def _filter_reached(pattern: "str | None", *, base_size: int, held_out: int) -> str:
+    """Say which hosts reached the filter: the whole fleet, or what narrowed it."""
+    if pattern is not None:
+        narrowed = f"pattern {pattern!r}"
+        if held_out:
+            narrowed += " and the include_containers / include_local flags"
+        return f"They are what {narrowed} left of the {base_size} host(s) this run may walk."
+    if held_out:
+        return (
+            f"They are what the include_containers / include_local flags left of the"
+            f" {base_size} host(s) this run may walk."
+        )
+    return f"They are every one of the {base_size} host(s) this run may walk."
+
+
+def _filter_name(function: "Callable[..., object]") -> str:
+    """Name a filter function for a reader: ``the filter 'name'``, else ``the filter``.
+
+    The ``__qualname__`` when it is a dotted path a reader can find; for a
+    function defined inside another, whose qualname runs through
+    ``<locals>``, the plain ``__name__``.
+    """
+    name = getattr(function, "__qualname__", None)
+    if not isinstance(name, str) or "<locals>" in name:
+        name = getattr(function, "__name__", None)
+    if not isinstance(name, str) or "<lambda>" in name:
+        return "the filter"
+    return f"the filter {name!r}"
 
 
 _HIDDEN_FROM_COMMAND = """\
