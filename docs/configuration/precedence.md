@@ -24,7 +24,7 @@ From lowest to highest, a higher layer's value replacing a lower one's:
    ({doc}`inventory`).
 4. **The lab file or the template**: the host entry itself, written in a
    `lab.json` ({doc}`lab-config`) or rendered by a Jsonnet template
-   ({doc}`lab/templating`). The two are one layer: a rendered entry is read
+   ({doc}`lab/templating-reference`). The two are one layer: a rendered entry is read
    exactly as a written one.
 5. **`[host_preferences]`**: a project's per-host option values and its
    term, transfer and impairer preferences ({doc}`lab/host-preferences`).

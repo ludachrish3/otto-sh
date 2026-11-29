@@ -57,7 +57,7 @@ entries that pin the login order, and the `sudo-root` route from
 the files rather than living in exactly one of them.
 
 A record added to `inventory.json` becomes a new element in the `unix` lab,
-with no edit to the template. {doc}`../../../configuration/lab/templating`
+with no edit to the template. {doc}`../../../configuration/lab/templating-reference`
 is the reference for templates that read inventories.
 
 The record behind the key, in `inventory.json`, holds the machine facts and

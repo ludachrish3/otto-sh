@@ -108,10 +108,11 @@ host, `hosts: [{ ... } + host]`, and pass each devbox its own pin as
 {doc}`Ubuntu VMs <../developing/bed-case-study/defining-hosts/index>` are
 written this way.
 
-{doc}`lab/templating` has the rest: when otto renders a template, a
+{doc}`lab/templating` has the rest: a
 {ref}`simple example <lab-templating-simple>` that makes several labs of
-this shape, one that makes one lab per site from inventory records, what a
-template may read, and how to see what it renders. `otto lab render` prints
+this shape, one that makes one lab per site from inventory records, and how
+to see what it renders; when otto renders a template and what it may read
+are on {doc}`lab/templating-reference`. `otto lab render` prints
 this lab's inline password redacted
 ({ref}`Passwords print redacted <lab-render-secrets>`).
 
@@ -145,14 +146,15 @@ lab/links
 lab/docker
 lab/host-preferences
 lab/project-scope
+lab/templating-reference
 ```
 
 How-to guides:
 
 - {doc}`lab/probing-hosts`: probing every Unix host and pasting the pin it
   prints.
-- {doc}`lab/templating`: rendering labs from inventory records with a Jsonnet
-  template.
+- {doc}`lab/templating`: writing a templated lab: a simple example, one over
+  inventory records, and replacing a hand-written element on purpose.
 - {doc}`lab/migrating`: moving a lab from the old `hosts` array.
 
 Reference:
@@ -177,6 +179,8 @@ Reference:
 - {doc}`lab/host-preferences`: a project's per-host preferences for terms,
   transfers and options.
 - {doc}`lab/project-scope`: the labs and hosts a project targets.
+- {doc}`lab/templating-reference`: a `jsonnet` source's settings, what a
+  template reads, `otto.libsonnet`, and the checks and limits.
 
 ## Example
 

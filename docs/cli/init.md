@@ -207,7 +207,7 @@ guide.
 ### Templated labs
 
 The doctor's own checks never render a template. For a `jsonnet` source
-({doc}`../configuration/lab/templating`), it asks the functions
+({doc}`../configuration/lab/templating-reference`), it asks the functions
 `otto --list-labs` and `--lab` call instead, so it reports what those commands
 would:
 

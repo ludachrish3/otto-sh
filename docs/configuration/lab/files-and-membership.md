@@ -105,7 +105,7 @@ What *is* fine is a `labs` entry in a file that holds none of that lab's
 elements — another file, or another source, supplies them.
 
 **A template is the one exception to writing the declaration by hand.** A
-`jsonnet` source ({doc}`templating`) derives its `labs` table, its elements
+`jsonnet` source ({doc}`templating-reference`) derives its `labs` table, its elements
 and their `resources` from inventory records each time it renders. What it
 renders is still a declaration, read by this page's rules: a lab exists only
 when the rendered `labs` table declares it, and the rendered elements join it
