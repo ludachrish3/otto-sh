@@ -441,3 +441,16 @@ def test_the_user_settings_file_is_a_shim_key_only(projects):
     keys = [triple[0] for triple in payload["keys"]]
     assert keys.count(str(path)) == 1
     assert keys == sorted(keys)
+
+
+def test_every_candidate_names_a_project_the_cache_describes_or_none(scope_world):
+    from otto.cli.main import _completion_collectors
+    from otto.config.cache_sections import section_by_name
+    from otto.pre_lab_scope import known_names, normalize
+
+    projects = scope_world.projects
+    names = section_by_name("names").collect(projects, _completion_collectors(projects))
+    known = known_names(r["name"] for r in names["project_scopes"])
+    owners = [use["project"] for use in names["option_candidates"]["uses"]]
+    assert any(owner is not None for owner in owners)
+    assert all(owner is None or normalize(owner) in known for owner in owners)
