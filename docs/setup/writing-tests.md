@@ -1,5 +1,7 @@
 # Writing tests
 
+*How-to guide.*
+
 otto tests are pytest tests. Everything pytest documents about writing tests
 applies to them unchanged, so pytest's documentation is the reference for
 pytest itself. This page covers only what otto adds: its fixtures, the
@@ -298,6 +300,36 @@ step stops the run at collection. What each {term}`project instruction` does, an
 a project customizes it, is {doc}`../cli/run/defaults`; which of `otto test`'s
 flags reach an install body is in
 [Which flags reach an install body under `otto test`](options-advanced.md#which-flags-reach-an-install-body-under-otto-test).
+
+What each step reads, and what it costs:
+
+- **Function-scoped**: the guarantee is per test *case*. When the state already
+  holds, the cost is one probe of it — but not the same probe for all three.
+  `installed` and `uninstalled` ask `status()`, which counts the
+  *counted* projects' products. `clean` asks `is_clean()` instead, and that
+  is much the heavier sweep: **every** project is asked (not only the counted
+  ones), dev tools are probed alongside products, each host is asked once more
+  for `toolchain_tools_absent()`, every impairable {term}`link`'s netem state is read,
+  and the lab is scanned for {term}`tunnel` processes.
+- **`is_clean()` answers for exactly what `cleanup` removes**: a lab dirty
+  only in tunnels is not clean, and `otto run cleanup` is what the step runs
+  to fix it. A *foreign* qdisc leaves the lab "clean", because `cleanup` will
+  not remove one.
+- **A state that could not be read is an error, never an answer.** A host that
+  did not respond to the toolchain probe, a link whose impairment could not be
+  read, a tunnel scan that reached nobody: each raises out of `is_clean()`
+  rather than being counted clean or dirty. On every one of those axes, if the
+  sweep *did* read one link carrying netem, or find one tunnel, before it ran
+  out of hosts, the lab is dirty and says so — an unreachable host does not
+  undo an answer otto already has. That holds within an axis. Once one of them
+  cannot answer, the axes after it are not read at all.
+- **`otto run status --full` asks the same probes and never raises.** It
+  prints an `unknown` cell where `is_clean()` refuses to answer; see
+  [Reading `status`](../cli/run/defaults.md#reading-status).
+- **`status()` never moves for either of them.** An impaired link and a live
+  tunnel are lab infrastructure; the tri-state install answer stays a count of
+  products, so a lab under test with 200 ms of injected delay still reads
+  INSTALLED.
 
 ## Setup and teardown as fixtures
 

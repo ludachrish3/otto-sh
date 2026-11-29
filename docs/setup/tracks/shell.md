@@ -1,5 +1,7 @@
 # Shell track: command-line tools
 
+*Tutorial.*
+
 This {term}`track` builds a small project from end to end: a text library and two
 command-line tools that use it, all compiled with coverage. You install the
 tools on one Linux host, test them there and on the build machine, and end

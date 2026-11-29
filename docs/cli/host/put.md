@@ -60,3 +60,60 @@ $ otto host web1 put -r ./build /opt
 $ otto host web1 get -r /var/log ./logs
 ```
 The same argument shapes apply to {doc}`get`.
+
+## From Python
+
+From an instruction or a test, `put` and `get` map to
+{meth}`~otto.host.unix_host.UnixHost.put` and
+{meth}`~otto.host.unix_host.UnixHost.get`:
+
+```python
+from pathlib import Path
+
+# Upload
+res = await host.put(
+    src_files=[Path("firmware.bin")],
+    dest_dir=Path("/tmp"),
+)
+if not res:
+    logger.error(f"upload failed: {res.msg}")
+
+# Download
+res = await host.get(
+    src_files=[Path("/var/log/syslog")],
+    dest_dir=Path("./logs"),
+)
+if not res:
+    logger.error(f"download failed: {res.msg}")
+```
+
+`put` takes an optional `mode` -- the permission bits the uploaded files
+should end up with:
+
+```python
+res = await host.put(
+    src_files=[Path("app.bin")],
+    dest_dir=Path("/opt/bin"),
+    mode=0o755,
+)
+```
+
+If the transfer succeeds but the batched `chmod` fails, those
+files are reported as errors that still carry their destination path -- so a
+caller can tell "never arrived" apart from "arrived with the wrong
+permissions".
+
+```{note}
+`put` and `get` are available on all host types, with per-class semantics:
+{class}`~otto.host.local_host.LocalHost` copies files within the local
+filesystem, {class}`~otto.host.unix_host.UnixHost` transfers between the
+local machine and the remote host, and `EmbeddedHost` provides its own
+console/tftp transfer path; see {doc}`embedded`.
+
+`mode` follows the same split: it is honoured by
+{class}`~otto.host.local_host.LocalHost`, every
+{class}`~otto.host.unix_host.UnixHost` backend (`scp`, `sftp`, `ftp`, `nc`),
+and `DockerContainerHost`.  `EmbeddedHost` has no permission model -- a FAT or
+LittleFS device has no permission bits to set -- so passing `mode` to one
+fails before any bytes move rather than being silently ignored.
+```

@@ -6,6 +6,7 @@ Install otto first: {doc}`../installation` (the quick install is three commands)
 Then scaffold a project and reach your first {term}`host`: {doc}`shared-setup`.
 
 ```{toctree}
+:caption: Tutorials
 :maxdepth: 1
 
 shared-setup
@@ -13,18 +14,31 @@ tracks/shell
 tracks/kmod
 tracks/embedded
 tracks/docker
-defining-products-and-tools
 running-tests
 running-instructions
+```
+
+```{toctree}
+:caption: How-to guides
+:maxdepth: 1
+
+defining-products-and-tools
 customizing-project-instructions
 coverage
 selecting-hosts
 writing-tests
 writing-instructions
 options-classes
-options-advanced
 test-recipes
 host-scopes
+```
+
+```{toctree}
+:caption: Reference
+:maxdepth: 1
+
+options-advanced
+project-instructions
 ```
 
 ## Where to go next

@@ -2111,6 +2111,22 @@ internals belong in `architecture/` — when a change alters how a
 subsystem works (not just what it does), update the matching
 architecture page in the same PR.
 
+Every page is exactly one [Diátaxis](https://diataxis.fr) type, except a
+section's index page, `glossary.md`, `tasks.md` and the pages under
+`architecture/`, `superpowers/`, `release-notes/`, `api/` and `developing/`.
+The type is named by one line directly under the page's title, exactly
+`*Tutorial.*`, `*How-to guide.*`, `*Reference.*` or `*Explanation.*`, and by
+the captioned toctree that lists the page in its section index. Where a
+section's toctree captions are already structural (`cli/`'s Subcommands,
+Topics and Commands, which tests pin), the type line alone names the type. A
+**tutorial** walks a newcomer through one worked project in order. A **how-to
+guide** gets a reader who knows the basics through one task. **Reference**
+states rules, fields, flags and errors for lookup, with no walkthrough.
+**Explanation** says why. When a page needs material of another type, link to
+that type's page and do not restate it; if that page does not exist, create it
+in the same change. A how-to may carry the one rule its steps depend on in a
+sentence, with a link to the reference.
+
 ### User pages cite only what a reader has
 
 A page outside Developing otto must not require otto's maintainer checkout or

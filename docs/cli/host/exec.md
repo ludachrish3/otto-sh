@@ -76,9 +76,40 @@ What a timed-out command reports, how its output and exit code come back on
 each kind of host, and how long one command line can be are on
 {ref}`the exec contract page <command-contract-exec>`.
 
+## From Python
+
+```{doctest}
+>>> from asyncio import run
+>>> from otto.host import LocalHost
+>>> host = LocalHost()
+>>> result = run(host.run(["echo hello", "echo world"]))
+>>> result.status
+<Status.Success: 0>
+>>> [cr.value for cr in result]
+['hello', 'world']
+```
+
+### Log modes
+
+`host.run(...)` — and each per-command `ShellCommand` inside it — accepts a
+`log` mode: `normal`, `quiet`, or `never`. It controls how that command's I/O
+reaches the console and the log files.
+
+- `normal` — the default: the command and its output appear on the console and
+  in every log file.
+- `quiet` — keeps the command's I/O off the console; it is still recorded in
+  `verbose.log`.
+- `never` — redacts the I/O from every sink.
+
+Warnings and errors are never suppressed by the log mode, whichever one you
+pass.
+
+An instruction's own log messages follow the same rules as
+{ref}`a test's <log-markup>`, including styling one with Rich markup.
+
 ## Upgrading from 0.15.0 (Python callers)
 
 The Python `exec` takes the command positionally and everything else by
-keyword: `exec(cmd, *, expects, timeout, log, sudo, user)`. A 0.15.0 call of
-the form `host.exec(cmd, 10.0)` raises `TypeError`; pass `timeout=` by
-keyword.
+keyword: `exec(cmd, *, expects, timeout, log, sudo, user)`. A 0.15.0 call
+that passes the timeout as a second positional argument raises `TypeError`;
+pass `timeout=` by keyword.

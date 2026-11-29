@@ -1,7 +1,9 @@
 # Running instructions
 
+*Tutorial.*
+
 This page works in the project `otto init --all` scaffolded in
-{doc}`shared-setup`, not the bed project: it writes a
+{doc}`shared-setup`: it writes a
 **standalone instruction**, a command of your own under `otto run` (a project
 instruction such as `install` is customized instead — see
 {doc}`customizing-project-instructions`).

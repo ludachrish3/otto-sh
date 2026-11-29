@@ -1,4 +1,4 @@
-"""docs/setup/writing-instructions.md quotes otto's collision error word for word.
+"""docs/setup/project-instructions.md quotes otto's collision error word for word.
 
 The page's "The collision error" section shows the message a project gets when
 a standalone instruction takes a project instruction's name. This test raises
@@ -14,7 +14,7 @@ from otto.instructions import instruction
 from otto.registry import registering_project
 from tests._fixtures.paths import CHECKOUT_ROOT
 
-_PAGE = CHECKOUT_ROOT / "docs" / "setup" / "writing-instructions.md"
+_PAGE = CHECKOUT_ROOT / "docs" / "setup" / "project-instructions.md"
 _HEADING = "## The collision error"
 
 

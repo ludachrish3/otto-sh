@@ -1,5 +1,7 @@
 # Customizing project instructions
 
+*How-to guide.*
+
 The seven commands the previous pages gave you for free — `install`,
 `uninstall`, `cleanup`, `get-logs`, `install-tools`, `uninstall-tools` and
 `status` — are **project instructions**: each is one name with one fixed walk
@@ -22,7 +24,7 @@ standalone instruction named `install`. otto refuses that one at startup,
 naming the project, the {term}`instruction` and the guide page that spells the override
 out ({doc}`../cli/run/defaults`); the message and the two
 ways to migrate an existing `install` instruction are in
-[The collision error](writing-instructions.md#the-collision-error).
+[The collision error](project-instructions.md#the-collision-error).
 
 `otto run install`, a script calling `await otto.project.install()`, and a
 test marked `@pytest.mark.ensure("installed")` all run the same bodies.
@@ -191,5 +193,5 @@ for every `ensure("installed")` test.
 The test side of the marker is in
 [Declaring lab state](writing-tests.md#declaring-lab-state-the-ensure-marker);
 the declaration rules on this page have their home in
-{doc}`writing-instructions` under *Project instructions*,
+{doc}`project-instructions`,
 and the composition rules in {doc}`../cli/run/defaults`.
