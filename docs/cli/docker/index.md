@@ -1,5 +1,7 @@
 # otto docker
 
+*Reference.*
+
 `otto docker` builds container images and deploys **use-case** stacks on the
 lab's docker-capable hosts. The containers it brings up become first-class lab
 hosts: they appear in `--list-hosts` and accept every `otto host` verb.
@@ -17,72 +19,6 @@ configuration and is not gated.
 ```{raw} html
 :file: ../../_static/generated/termynal/help-docker.html
 ```
-
-(docker-first-deploy)=
-## First deploy
-
-The smallest project otto can deploy declares one image, one compose file
-and one use-case that names it:
-
-```{code-block} toml
-:caption: .otto/settings.toml
-
-[[docker.images]]
-name = "app"
-dockerfile = "docker/app/Dockerfile"
-context = "docker/app"
-
-[[docker.composes]]
-name = "app"
-path = "docker/app/compose.yml"
-services = ["app"]
-
-[[docker.use_cases]]
-name = "demo"
-composes = ["app"]
-```
-
-`docker/app/compose.yml` names the image as `app:latest`, the tag every
-build gives it:
-
-```{code-block} yaml
-:caption: docker/app/compose.yml
-
-services:
-  app:
-    image: app:latest
-```
-
-The image has its own subfolder so the build context holds only what the image
-needs. Each key is documented in {doc}`../../configuration/settings`, and
-what a use-case is in {doc}`use-cases`.
-
-A lab must be selected (`--lab` or `OTTO_LAB`) with a docker-capable host
-({doc}`../../configuration/lab/docker`). Check what is declared, then preview
-the build and the deployment. A dry run contacts no host and prints the exact
-`docker` commands:
-
-```bash
-otto docker use-cases demo
-otto -n docker compose build demo
-otto -n docker compose up demo
-```
-
-Then build and deploy:
-
-```bash
-otto docker compose build demo
-otto docker compose up demo
-```
-
-Both run on one parent: `--parent HOST`, or the lab's default
-({ref}`Which host <docker-which-host>`). The service is now a lab host,
-`<parent>.demo.app` ([Container hosts](#container-hosts)). otto never
-starts it for you: a later session or test run brings it up first
-({ref}`docker-start-first`). Remove it with `otto docker compose down demo`.
-
-{doc}`../../setup/tracks/docker` deploys a complete project this way, from its
-declaration to a coverage report.
 
 (docker-verbs)=
 ## Verbs
@@ -250,48 +186,16 @@ otto never starts a container because you used it. A container host whose
 stack is not running, declared but not brought up by this process, fails with a
 {class}`~otto.host.errors.ContainerNotRunningError` that names the container
 and the ways to start it, and nothing is brought up. Start the stack
-explicitly, before anything touches its containers. A container that stops
+explicitly (`otto docker compose up <use-case>`), before anything touches its containers. A container that stops
 after its id is cached fails from `docker exec` itself. If the `docker ps`
 probe fails on the parent (the daemon down, no permission on the socket), the
 same error carries Docker's own text. If the parent cannot complete the probe
 at all, the error is a {class}`~otto.host.errors.HostUnreachableError` naming
 the container and its parent.
 
-From the shell, deploy the use-case:
-
-```text
-otto docker compose up --build integration
-```
-
-From a test run, deploy it once for the whole run in a session-scoped
-fixture, in the `conftest.py` at the root of your tests directory. The fixture
-runs under `otto test`, whose event loop is session-scoped (see
-{doc}`../../setup/host-scopes`):
-
-```python
-import pytest_asyncio
-
-from otto.docker import deploy
-
-
-@pytest_asyncio.fixture(scope="session")
-async def integration():
-    return await deploy("integration", build=True)
-```
-
-A test that names the fixture gets the
-{class}`~otto.docker.deployment.UseCaseStack`, and its containers are hosts
-like any other:
-
-```python
-async def test_api_answers(integration):
-    await integration.hosts["api"].run("./run-tests")
-```
-
-`deploy` leaves the stack running when the run ends; use
-{func}`~otto.docker.deployment.deployed` instead to tear it down again (see
-{doc}`../../setup/test-recipes`). A project whose compose files are not part of
-a use-case starts its own stack with {func}`~otto.docker.compose.compose_up`.
+Deploying the use-case from the shell, or once for a whole test run from a
+fixture, is in
+[Deploy a use-case for a test run](../../setup/test-recipes.md#deploy-a-use-case-for-a-test-run).
 
 (docker-persistent-shell-state)=
 ## Persistent shell state
@@ -503,5 +407,6 @@ compose/logs
 :caption: Topics
 :hidden:
 
+first-deploy
 use-cases
 ```

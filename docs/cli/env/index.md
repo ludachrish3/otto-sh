@@ -33,23 +33,9 @@ on the **discovered** project set rather than the active one: an environment
 belongs to a workspace, so the labs a command loads do not change what goes
 into it (see {doc}`../projects`).
 
-## The three environments
-
-There are three, and only the second is otto's business:
-
-1. **A project's own venv** — for single-project development. Each project manages it
-   with its own tools from its own `pyproject.toml`. otto does not touch it.
-2. **The orchestration venv** — where multi-project runs happen. One per user
-   per workspace, and it must be a **superset**: it satisfies the glue imports
-   of every active project at once. This is what `otto env` builds.
-3. **Anything else otto happens to run from** — legal for single-project work,
-   discouraged for multi-project work.
-
-If you already use a [uv workspace](https://docs.astral.sh/uv/concepts/projects/workspaces/)
-across your member projects, you have the same thing by another route: one
-lockfile, one environment, no otto involvement needed. `otto env` exists for
-the common case where the projects are independent checkouts that were never
-designed to share a lockfile.
+`otto env` builds the orchestration venv, the one environment every project's
+code runs in; the other two, and the uv-workspace alternative, are in
+[Multi-project workspaces](../../installation.md#multi-project-workspaces).
 
 ## Where it lives
 
