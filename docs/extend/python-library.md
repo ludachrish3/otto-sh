@@ -344,6 +344,10 @@ A host's connection belongs to the event loop that opened it. Using the host
 from a different event loop while that one is still running raises
 {class}`~otto.host.loop_owner.HostLoopError`; close the host on its own loop
 first. Once the loop that opened it has closed, the next use simply reconnects.
+After a forced interrupt (a second Ctrl-C, or the teardown deadline), host work
+on that command's loop raises {class}`~otto.host.loop_owner.HostLoopForcedError`
+instead; see
+[Interrupts](../architecture/lifecycle.md#interrupts-two-stages-one-exit-code).
 
 `open_context` applies the reservation gate the way `otto --lab …` does: when a
 project's `[reservations]` configures a backend and you do not hold what the lab

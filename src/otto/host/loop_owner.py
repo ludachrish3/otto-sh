@@ -12,6 +12,7 @@ import asyncio
 import weakref
 
 from ..errors import OttoError
+from ..invocation import _ForcedLoopRefusal
 
 LOOP_LABELS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, str]" = (
     weakref.WeakKeyDictionary()
@@ -74,4 +75,23 @@ class HostLoopError(OttoError, RuntimeError):
         )
 
 
-__all__ = ["LOOP_LABELS", "HostLoopError", "loop_label"]
+class HostLoopForcedError(_ForcedLoopRefusal, OttoError, RuntimeError):
+    """A host was used on an event loop whose run was forced to stop.
+
+    Raised by the host's first connection-touching step, before any I/O,
+    once a second interrupt or the teardown deadline abandoned the run's
+    cleanup (``otto.invocation.Boundary.force``). The run dropped every
+    host's connections on that loop; a new dial would start work the exit
+    does not wait for. Closing the host stays allowed, and so does using it
+    on another loop.
+    """
+
+    def __init__(self, host_id: str, *, loop: asyncio.AbstractEventLoop) -> None:
+        super().__init__(
+            f"host {host_id!r} was used on {loop_label(loop)} after its run was forced to "
+            "stop (a second interrupt, or the teardown deadline): otto abandoned the hosts "
+            "on that loop and opens no new connection there"
+        )
+
+
+__all__ = ["LOOP_LABELS", "HostLoopError", "HostLoopForcedError", "loop_label"]

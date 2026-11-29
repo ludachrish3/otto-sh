@@ -49,7 +49,7 @@ from .telnet import (
     single_client,
 )
 from .telnet import retries_failed_open as telnet_retries_failed_open
-from .transport import teardown_ssh_connection
+from .transport import abort_ssh_connection, teardown_ssh_connection
 
 if TYPE_CHECKING:
     import aioftp
@@ -1438,16 +1438,72 @@ class ConnectionManager:
             console.abort()
 
     def abandon(self) -> None:
-        """Release, synchronously, what this manager holds beyond its target.
+        """Release, synchronously, everything this manager holds, with no I/O.
 
-        For a caller dropping this manager unclosed (a rebuild): the console
-        line (:meth:`abandon_console`) and every hop transport, the console
-        server's and the host's own. Those reach a box the rebuild did not
-        touch, so nothing else would ever close them; the target's own
-        transports are left to die with it or with their loop.
+        For a caller dropping this manager unclosed (a rebuild, a forced
+        run's abandonment): every cached slot is detached first, so a close
+        that runs on this manager afterwards finds nothing, and then each is
+        disposed of without a drain. The target's primary and per-user ssh
+        connections are aborted, its telnet and console clients release their
+        line, its ftp client's socket is closed, and last every hop transport,
+        the console server's and the host's own, is aborted. A disposal of the
+        target's own connections that fails is logged at debug level and
+        never skips the ones behind it: on a closed loop the socket is then
+        closed when it is garbage-collected. A hop's abort is a teardown step
+        (:func:`teardown_step`), whose failure is a warning.
         """
-        self.abandon_console()
+        self._dispose_now(self._detach())
         self._abort_hops()
+
+    def _detach(self) -> "_Detached":
+        """Take every cached connection out of its slot, with no await: one inventory.
+
+        :meth:`close` and :meth:`abandon` both start here, so a slot either of
+        them took is never seen again by a later close or abandonment.
+        """
+        held = _Detached(
+            sftp=self._sftp_conn,
+            ssh=self._ssh_conn,
+            ftp=self._ftp_conn,
+            telnet=self._telnet_conn,
+            console=self._console_conn,
+            user_sftp=self._user_sftp_conns,
+            user_ssh=self._user_ssh_conns,
+        )
+        self._sftp_conn = self._ssh_conn = None
+        self._ftp_conn = self._telnet_conn = self._console_conn = None
+        self._user_sftp_conns, self._user_ssh_conns = {}, {}
+        self._user_locks = {}
+        return held
+
+    def _dispose_now(self, held: "_Detached") -> None:
+        """Dispose of detached connections synchronously, each on its own guard.
+
+        No drain and no logout: telnet and console clients release their
+        line at once (a client whose release another closer already took is
+        left to it), ssh connections are aborted (:func:`abort_ssh_connection`)
+        and the ftp client's socket is closed. The sftp clients ride their ssh
+        connection and go with it.
+        """
+        # (step, connection, how to dispose of it): the method is looked up under
+        # the guard too, so a double or backend lacking it cannot skip the rest.
+        steps: "list[tuple[str, Any, Callable[[Any], None]]]" = [
+            ("telnet", held.telnet, lambda client: client.abort()),
+            ("console", held.console, lambda client: client.abort()),
+            *(
+                (f"ssh-as-{login}", conn, abort_ssh_connection)
+                for login, conn in held.user_ssh.items()
+            ),
+            ("ssh", held.ssh, abort_ssh_connection),
+            ("ftp", held.ftp, lambda client: client.close()),
+        ]
+        for what, conn, dispose in steps:
+            if conn is None:
+                continue
+            try:
+                dispose(conn)
+            except Exception as exc:  # noqa: BLE001 — one disposal never skips the rest
+                logger.debug(f"{self._name}: {what} abort failed (non-fatal): {exc!r}")
 
     def _owned_hops(self) -> "list[tuple[str, HopTransport]]":
         """Name the hop transports this manager owns, in release order.
@@ -1516,18 +1572,13 @@ class ConnectionManager:
 
         ``CancelledError`` is not guarded: a force-abandoned teardown stops
         the chain, loudly. Nothing closes this manager afterwards, so on the
-        way out it aborts the telnet and console clients it detached, without
-        a drain (one whose release was already under way, or already ended,
-        is left to it), then its hops.
+        way out it disposes of everything it detached as :meth:`abandon`
+        does, without a drain (a telnet or console client whose release was
+        already under way, or already ended, is left to it), then aborts its
+        hops.
         """
-        sftp, self._sftp_conn = self._sftp_conn, None
-        ssh, self._ssh_conn = self._ssh_conn, None
-        ftp, self._ftp_conn = self._ftp_conn, None
-        telnet, self._telnet_conn = self._telnet_conn, None
-        console, self._console_conn = self._console_conn, None
-        user_sftp, self._user_sftp_conns = self._user_sftp_conns, {}
-        user_ssh, self._user_ssh_conns = self._user_ssh_conns, {}
-        self._user_locks = {}
+        held = self._detach()
+        sftp, ssh, ftp, telnet, console = held.sftp, held.ssh, held.ftp, held.telnet, held.console
 
         try:
             if telnet:
@@ -1538,11 +1589,11 @@ class ConnectionManager:
                 with teardown_step(self._name, "console"):
                     await console.close()
 
-            for login, client in user_sftp.items():
+            for login, client in held.user_sftp.items():
                 with teardown_step(self._name, f"sftp-as-{login}"):
                     client.exit()
 
-            for login, conn in user_ssh.items():
+            for login, conn in held.user_ssh.items():
                 with teardown_step(self._name, f"ssh-as-{login}"):
                     await teardown_ssh_connection(conn)
 
@@ -1563,11 +1614,10 @@ class ConnectionManager:
                 with teardown_step(self._name, what):
                     await hop.close()
         except asyncio.CancelledError:
-            # Each client's ``abort()`` is sync and a no-op once its stream
-            # is taken, so this frees only what no release has reached.
-            for client in (telnet, console):
-                if client is not None:
-                    client.abort()
+            # Each disposal is sync and a no-op on what a step above already
+            # released (a taken stream, a closed connection), so this frees
+            # only what no step has reached.
+            self._dispose_now(held)
             self._abort_hops()
             raise
 
@@ -1583,6 +1633,19 @@ class ConnectionManager:
         # unrelated tests — firing their ``__del__`` and letting pytest's
         # ``[unraisable]`` plugin escalate those warnings into a flake on
         # whatever test happens to be calling ``close()``.
+
+
+@dataclass(frozen=True)
+class _Detached:
+    """The connections :meth:`ConnectionManager._detach` took out of their slots."""
+
+    sftp: "SFTPClient | None"
+    ssh: "SSHClientConnection | None"
+    ftp: "aioftp.Client | None"
+    telnet: "TelnetClient | None"
+    console: "ConsoleClient | None"
+    user_sftp: "dict[str, SFTPClient]"
+    user_ssh: "dict[str, SSHClientConnection]"
 
 
 class _UserConnections:

@@ -415,6 +415,8 @@ class _Registry:
     def __init__(self) -> None:
         self.records: dict[int, HostRegistration] = {}
         self.state: Literal["open", "draining", "shut"] = "open"
+        self.forced = False
+        """Set for good by :meth:`Boundary.force`: no host may claim this loop again."""
         self.held = 0
         self.changed: "asyncio.Event | None" = None
         self.waiters: "list[asyncio.Future[None]]" = []
@@ -436,8 +438,15 @@ def _forget_if_idle(loop: "asyncio.AbstractEventLoop", registry: _Registry) -> N
     behind; the next use of the loop makes a fresh one. A shut registry is
     kept, so its loop keeps refusing boundaries until it closes; the next
     registration, boundary acquisition or shutdown on any loop then prunes it.
+    A forced registry is kept the same way, so its loop keeps refusing hosts.
     """
-    if registry.state != "open" or registry.held or registry.records or registry.waiters:
+    if (
+        registry.state != "open"
+        or registry.forced
+        or registry.held
+        or registry.records
+        or registry.waiters
+    ):
         return
     if _REGISTRIES.get(loop) is registry:
         _forget_registry(loop)
@@ -454,6 +463,26 @@ def register(loop: "asyncio.AbstractEventLoop", record: HostRegistration) -> Non
     registry = _REGISTRIES.setdefault(loop, _Registry())
     registry.records[record.key] = record
     registry.poke()
+
+
+def is_forced(loop: "asyncio.AbstractEventLoop") -> bool:
+    """Whether a forced run abandoned *loop*'s hosts (:meth:`Boundary.force`).
+
+    The one admission decision for host work after a force: a host asks it
+    before it claims *loop*, and refuses when it is true. Stays true until
+    the loop closes; another loop is never affected.
+    """
+    registry = _REGISTRIES.get(loop)
+    return registry is not None and registry.forced
+
+
+class _ForcedLoopRefusal(Exception):  # noqa: N818 — a private base, named for what it marks
+    """Base of the errors that refuse work on a loop whose run was forced.
+
+    The layer that refuses raises a subclass of its own; the lifecycle, which
+    sits below that layer, matches this base to report the refusal in one
+    line instead of a shutdown traceback.
+    """
 
 
 def _prune_closed_loops(loop: "asyncio.AbstractEventLoop") -> None:
@@ -520,6 +549,39 @@ class Boundary:
             )
         finally:
             _forget_if_idle(self.loop, registry)
+
+    def force(self, *, label: str) -> list[str]:
+        """Abandon every host on this boundary's loop now, with no await, and refuse new ones.
+
+        A forced run's step (a second interrupt, or the teardown deadline),
+        taken whether or not :meth:`release` has begun. Each host registered
+        on the loop is abandoned through its record, which drops its
+        connections with no I/O, so a close that the run's own code awaits
+        afterwards finds nothing left to drain. The loop is marked forced for
+        good (``is_forced``): no host may claim it again, so nothing dials
+        anew while the run exits. A drain already running is not cut: its
+        closes keep their own bounds, and the loop's shutdown cancels them.
+
+        Idempotent. Logs one warning naming the hosts whose connections it
+        dropped, and nothing when there were none. Returns their ids.
+        """
+        registry = _REGISTRIES.get(self.loop)
+        if registry is None:
+            if self.loop.is_closed():
+                return []
+            registry = _REGISTRIES.setdefault(self.loop, _Registry())
+        registry.forced = True
+        # A host's abandon unregisters its own record: iterate over a copy.
+        stuck = list(registry.records.values())
+        dropped = [record.display_id for record in stuck if _abandon_one(self.loop, record)]
+        registry.records.clear()
+        registry.poke()
+        if dropped:
+            logger.warning(
+                f"otto: cleanup of {label} was abandoned; dropped the connections of "
+                f"{', '.join(dropped)} without closing them"
+            )
+        return dropped
 
 
 def refuse_inside_a_sweep(what: str) -> None:
@@ -932,6 +994,8 @@ def _abandon_outstanding(
     stuck += [r for r in cut if r.key not in registry.records]
     dropped = [record.display_id for record in stuck if _abandon_one(loop, record)]
     registry.records.clear()
+    if registry.forced and not dropped:
+        return  # the force already abandoned these hosts, and said so
     ids = ", ".join(dropped) or "none"
     logger.warning(
         f"otto: closing hosts at end of {label} {why}; gave up after "

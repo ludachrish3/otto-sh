@@ -518,11 +518,12 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         on the loop it runs on.
 
         The old manager is dropped, not closed (its transports may belong to
-        a dead loop or a rebooted device), except for what it holds beyond
-        the device, released at once (``ConnectionManager.abandon``): a
-        cached console client, since the console server serves one client
-        and a client left holding it would refuse every dial the new manager
-        makes, and its hop transports, which nothing else would close.
+        a dead loop or a rebooted device), and everything it holds is
+        released at once, with no I/O (``ConnectionManager.abandon``): the
+        device's own transports are aborted, a cached console client gives
+        its line back, since the console server serves one client and a
+        client left holding it would refuse every dial the new manager makes,
+        and its hop transports, which nothing else would close, are aborted.
         """
         abandon = getattr(self._connections, "abandon", None)
         if abandon is not None:

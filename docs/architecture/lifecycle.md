@@ -236,6 +236,18 @@ raising). Both
 stages land on the same exit code; only how much cleanup happened differs, so
 a supervisor reads the interrupt identically either way.
 
+Abandoning drops every host on the command's loop at once, with no I/O
+(`otto.invocation.Boundary.force`): each host's transports are aborted rather
+than drained or logged out of, and a local host's shells have their process
+groups killed, so nothing outlives otto. A warning names the hosts it dropped.
+A body's own `await host.close()` that runs after the force then returns at
+once. New host work on that loop — a command in a `finally`, a fresh dial —
+raises {class}`~otto.host.loop_owner.HostLoopForcedError` before any I/O, and
+the run reports it on stderr in one line
+(`otto: cleanup abandoned — host work after the forced interrupt refused`)
+rather than a shutdown traceback. Only that loop refuses: the same host
+object reconnects on another loop.
+
 A cleanup that runs *because* its body was interrupted (an `as_user` undo,
 `composed()`'s compose down and `deployed()`'s teardown, a compose or deploy
 rollback, a link impair or tunnel add rollback, the tunnel check teardown, a
@@ -465,7 +477,9 @@ When a loop's hosts close is decided by **cleanup boundaries**
   open when the deadline expires, or when a second interrupt cuts the drain
   short, is abandoned before anyone else is let in: its connections are
   dropped with no I/O, so a close still running can no longer touch them,
-  and it reconnects on its next use.
+  and it reconnects on its next use — except on a loop whose run was forced,
+  where its next use is refused
+  ([Interrupts](#interrupts-two-stages-one-exit-code)).
 - **Runner shutdown.** Just before pytest-asyncio closes a runner's loop,
   otto shuts that loop's registry down: every host on it closes whatever the
   count, and the loop refuses new boundaries. So under `otto test` an
