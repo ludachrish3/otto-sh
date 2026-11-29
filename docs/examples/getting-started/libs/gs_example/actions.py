@@ -30,7 +30,7 @@ from otto.result import Result
 class BedChannel:
     """The one flag this project adds to ``otto run install``."""
 
-    channel: Annotated[str, typer.Option(help="Agent release channel to install.")] = "stable"
+    channel: Annotated[str, typer.Option(help="Channel to record on every host.")] = "stable"
 
 
 @register_project_actions
