@@ -110,4 +110,5 @@ instead.  See {doc}`defaults`.
 :hidden:
 
 defaults
+taking-a-lab-down
 ```

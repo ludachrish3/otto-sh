@@ -7,22 +7,10 @@ Full signatures: {class}`~otto.host.host.BaseHost`.
 ## Power control
 
 Power is driven from outside the host, by a pluggable `PowerController`. The
-built-in `command` controller runs commands on a *controller* host:
+built-in `command` controller runs commands on a *controller* host; its
+`power_control` block in `lab.json` is in {doc}`../../../configuration/lab/power`.
 
-```json
-{
-    "power_control": {
-        "type": "command",
-        "controller": "hypervisor1",
-        "on_cmd": "virsh start {name}",
-        "off_cmd": "virsh destroy {name}",
-        "status_cmd": "virsh domstate {name}",
-        "status_on": "running"
-    }
-}
-```
-
-Then:
+With a controller configured:
 
     await host.power("on")     # or "off"
     await host.power()         # toggle (needs status_cmd)

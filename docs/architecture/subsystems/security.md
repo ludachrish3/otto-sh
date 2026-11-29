@@ -106,10 +106,10 @@ one new monitor machine means re-training every viewer to click through
 another warning. A shared CA turns that into a one-time trust decision per
 viewer, forever.
 
-See [Securing the dashboard](../../cli/monitor/serving.md#serving-the-dashboard)
-in the guide for the operational steps — creating the CA, installing viewer
-trust, issuing and installing a leaf cert, and the `[monitor]` settings
-syntax.
+See {doc}`../../cli/monitor/tls-certificates` for the operational steps —
+creating the CA, installing viewer trust, issuing and installing a leaf cert —
+and [Enabling TLS](../../cli/monitor/serving.md#enabling-tls) for the
+`[monitor]` settings syntax.
 
 ## Where the code lives
 

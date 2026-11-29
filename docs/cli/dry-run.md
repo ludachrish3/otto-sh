@@ -54,24 +54,9 @@ the tests the run would run, from the run's own pytest collection with
 `--collect-only`. Parametrizations are expanded and a `-m` expression is
 evaluated. Collecting imports the test files and conftests it reaches, so
 their module-level code runs, as it does for `--list-tests`; no test,
-fixture or host is touched:
+fixture or host is touched. [Dry run](test/index.md#dry-run) shows the output.
 
-```console
-$ otto --lab my_lab -n test TestExample
-dry run: no command body was run and no device was contacted
-  would run: otto test TestExample
-  options:
-    ProjectOptions: message='hello from acme'
-  lab: my_lab (2 hosts)
-dry run: pytest collected these tests; nothing ran
-acme 0.1.0
-└── test_example.py
-    └── TestExample
-        ├── test_logs_message
-        └── test_expect_and_artifacts
-```
-
-The tree is the active projects' only; a project left out has none, and the
+The listing is the active projects' only; a project left out has none, and the
 command names it ([Tests and listings search only the active
 projects](projects.md#tests-and-listings-search-only-the-active-projects)).
 
@@ -84,8 +69,8 @@ and `otto test` are the common case. Under `run` they sit alongside
 each command's own options: a standalone `@instruction`, and every one of
 otto's seven project instructions (`install`, `uninstall`, `cleanup`,
 `get-logs`, `install-tools`, `uninstall-tools`, `status`) alike. `otto test` has no options class
-of its own, only the registered ones, as the `otto -n test` example above
-shows. A dry run pays for them exactly as a real run would: the command's own
+of its own, only the registered ones. A dry run pays for them exactly as
+a real run would: the command's own
 options class and every class that covers the command build and validate from
 the flags you gave, so a bad value fails here with the identical exit-2 error
 a real run would give — and, once everything validates, the block shows the

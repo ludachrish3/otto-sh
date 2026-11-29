@@ -104,8 +104,8 @@ otto --lab my_lab monitor --live --interval 2.0
 
 The 1-second floor is enforced at every human-facing boundary that names an
 interval — `otto monitor --interval` above, `otto test --monitor-interval`
-(see [Monitoring during a test
-run](during-tests.md#monitoring-during-a-test-run)), and
+(see [Monitoring a
+run](../test/index.md#monitoring-a-run)), and
 a test's `monitor.start()` (see [Monitoring from a
 test](../../setup/test-recipes.md#monitoring-from-a-test)) all
 reject anything lower. On `otto monitor`, a lower value is a usage error
