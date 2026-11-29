@@ -1,4 +1,6 @@
-# Options classes: the details
+# Options classes: reference
+
+*Reference.*
 
 {doc}`options-classes` shows the common case: one class, one flag, read with
 `otto.get_options` where a product is installed. This page holds the rest.

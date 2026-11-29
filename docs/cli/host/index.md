@@ -222,7 +222,8 @@ plain values print and exit 0.
 
 Every verb here is a method on {class}`~otto.host.host.BaseHost` first (see
 {doc}`../../api/host/index`) — calling
-them from an instruction or a test is {doc}`../../setup/writing-instructions`.
+them from an instruction or a test is shown under *From Python* on {doc}`exec`
+and {doc}`put`.
 Hosts are also otto's most extensible area: register new connection or transfer
 backends ({doc}`../../extend/extending-backends`) and bring up embedded
 targets otto doesn't ship support for

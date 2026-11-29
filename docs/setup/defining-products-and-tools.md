@@ -1,5 +1,7 @@
 # Defining products and tools
 
+*How-to guide.*
+
 Hosts are the machines otto can reach. This page defines what goes **on**
 them. Its examples come from the worked example: otto's own test bed, whose
 hosts {doc}`../developing/bed-case-study/index` defines.
@@ -141,19 +143,9 @@ uninstall-tools` or `otto run cleanup`, never with `otto run uninstall`, and
 ## What you get for free
 
 With products declared and nothing else written, seven commands already work
-against the lab. Each walks every configured project in dependency order:
-
-| Command | What it does |
-| ------- | ------------ |
-| `otto run install` | Installs every project's products, dependencies first, stopping at the first failure. |
-| `otto run uninstall` | Takes the products off, dependents first, best-effort, hauling logs off first. |
-| `otto run cleanup` | Uninstall, plus each project's dev tools, the files staged for them, each host's shared {term}`toolchain tools <toolchain tool>`, and the lab's own leftovers (network impairments, otto's {term}`tunnels <tunnel>`). |
-| `otto run get-logs` | Gathers every project's product logs, then sweeps each host's debug logs once. |
-| `otto run install-tools` | Installs each project's dev tools (and, when asked, each host's shared toolchain tools). |
-| `otto run uninstall-tools` | Removes each project's dev tools, dependents first, best-effort (and, when asked, each host's shared toolchain tools); products stay. |
-| `otto run status` | Reports each project's install state and the lab's, and exits on it. |
-
-Two of them are worth trying first.
+against the lab, walking every configured project in dependency order:
+`otto run install`, `uninstall`, `cleanup`, `get-logs`, `install-tools`,
+`uninstall-tools` and `status`. Two of them are worth trying first.
 
 `otto run status` reads and changes nothing. It exits `0` when every
 [counted](../cli/run/defaults.md#reading-status) project is installed, `1`

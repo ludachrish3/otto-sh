@@ -1,5 +1,7 @@
 # Kernel-module track: a loadable module
 
+*Tutorial.*
+
 This {term}`track` builds a small kernel module from end to end: a word counter you
 write lines to and read counts back from. You build the module for one Linux
 host, load it there, test it there and its logic on the build machine, and end

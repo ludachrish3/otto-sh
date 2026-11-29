@@ -34,7 +34,7 @@ never by defining a standalone instruction of its own named `install`.
 
 A standalone instruction that tries to claim a project instruction's name — any
 of them, not only otto's seven — is refused at registration; see
-[The collision error](../../setup/writing-instructions.md#the-collision-error).
+[The collision error](../../setup/project-instructions.md#the-collision-error).
 
 ## Zero effort: one project, one command
 
@@ -236,7 +236,7 @@ passes `overwrite=True`, which replaces the class and every body it declared:
 a name the new class no longer declares loses that project's body, and when that
 project was the name's first declarer, the walk shape comes from the next
 declarer instead. See
-[Project instructions](../../setup/writing-instructions.md#project-instructions)
+[Project instructions](../../setup/project-instructions.md#project-instructions)
 for the declaration in full.
 
 (fleet-of-interest)=

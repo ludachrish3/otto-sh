@@ -1,5 +1,7 @@
 # First lab and first command
 
+*Tutorial.*
+
 Every {term}`project` starts here. By the end of this page otto knows your project,
 your {term}`lab` has one {term}`host` in it, and otto has run a command on that host.
 
@@ -122,6 +124,6 @@ every host in those labs. The hosts they admit also bound what
 - {doc}`tracks/kmod` — a kernel module: the module as a {term}`product`, an e2e test, a GoogleTest unit test of its logic, and optional three-tier coverage.
 - {doc}`tracks/embedded` — a Zephyr extension: its coverage runtime, an e2e test, a GoogleTest unit test of its logic, and three-tier coverage.
 - {doc}`tracks/docker` — tools in containers: two in a compose service, one in an image of its own, with tests and three-tier coverage.
-- {doc}`defining-products-and-tools` — put your products on the host.
 - {doc}`running-tests` — write and run a test.
+- {doc}`defining-products-and-tools` — put your products on the host.
 - {doc}`coverage` — measure what the tests exercised.

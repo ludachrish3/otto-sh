@@ -1,5 +1,7 @@
 # Options classes
 
+*How-to guide.*
+
 Say your product supports a debug level. You want `--debug-level 3` on the
 command line to reach the function that installs the product on a host.
 This page shows how, in three steps.

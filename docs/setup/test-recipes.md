@@ -1,5 +1,7 @@
 # Test recipes
 
+*How-to guide.*
+
 Common patterns for writing otto tests. {doc}`writing-tests` is
 the guide these build on; {doc}`selecting-hosts` covers choosing the
 hosts. Recipes that take a `dut` use the session-scoped fixture from

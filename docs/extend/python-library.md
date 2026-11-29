@@ -173,6 +173,38 @@ project requires, and the dependency preflight's warnings. Because otto attaches
 when the block never runs: `ProjectLoadError.demoted` and
 `DependencyRefusedError.warnings`.
 
+## Calling an instruction by name
+
+An `@instruction` function is an ordinary async function: call it directly
+with its own signature. To dispatch by name instead, with the same options
+binding `otto run` applies, use {func}`~otto.instructions.run_instruction`.
+For a standalone instruction, the list holds its own options instance and
+any registered `run` class you want to set; for a project instruction, it
+holds its bodies' own options instances and any registered `run` class.
+Either way, an omitted registered class takes its defaults, and the return
+value is the handler's -- nothing is printed and no exit code is derived.
+An instruction whose project is inactive for the run is refused with
+{class}`~otto.session.InstructionInactiveError`, as `otto run` refuses it.
+
+```python
+import asyncio
+
+import otto
+from acme_instructions.deploy import _DeployOpts
+from otto.instructions import run_instruction
+
+
+async def main():
+    async with otto.open_context(lab="bench") as ctx:
+        await run_instruction(ctx, name="deploy", opts=[_DeployOpts(debug=True)])
+
+
+asyncio.run(main())
+```
+
+`_DeployOpts` is the options class of the `deploy` example in
+[An instruction's own options class](../setup/writing-instructions.md#an-instructions-own-options-class).
+
 ## Bring-your-own-CLI: lower-level primitives
 
 `open_context` runs these steps, and each is public, so you can run them
@@ -255,8 +287,7 @@ fine-grained control — for instance, when a framework drives the event loop
 and you cannot use `async with` at the top level.
 
 To dispatch a registered instruction by name instead of importing and calling
-it directly, see "Calling an instruction by name" in
-{doc}`../setup/writing-instructions`.
+it directly, see [Calling an instruction by name](#calling-an-instruction-by-name).
 
 ## Host lifetimes
 

@@ -1,6 +1,8 @@
 # Collecting coverage
 
-The previous page put a product on a host. This one makes that product report
+*How-to guide.*
+
+The previous pages put a product on a host. This one makes that product report
 which of its lines the lab actually executed.
 
 Coverage in otto is **per product**. A product says where its counters land,

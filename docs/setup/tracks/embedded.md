@@ -1,5 +1,7 @@
 # Embedded track: a Zephyr extension
 
+*Tutorial.*
+
 This {term}`track` builds a small loadable extension for a Zephyr board from end to
 end: a clamp-and-divide library, compiled with coverage. You build it, load it
 onto the board over its console, test it there and its logic on the build

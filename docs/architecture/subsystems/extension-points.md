@@ -40,7 +40,7 @@ inside `otto test`'s pytest session, so they may register nothing
 | a link impairer | `register_impairer` | {doc}`../../extend/network-api` |
 | a tunnel carrier | `register_carrier` | {doc}`../../extend/network-api` |
 | a compose adapter (per docker use case) | `register_compose_adapter` | {doc}`../../cli/docker/use-cases` |
-| a project's `ProjectActions` (project instructions) | `register_project_actions` | {doc}`../../setup/writing-instructions` |
+| a project's `ProjectActions` (project instructions) | `register_project_actions` | {doc}`../../setup/project-instructions` |
 | per-host monitor parsers | `register_host_parsers` | {doc}`../../extend/custom-parsers` |
 | project-level monitor parsers | `register_parsers` | {doc}`../../extend/custom-parsers` |
 | SNMP metric descriptors | `register_snmp_metric` | {doc}`../../extend/custom-parsers` |

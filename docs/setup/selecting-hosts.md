@@ -1,5 +1,7 @@
 # Selecting hosts
 
+*How-to guide.*
+
 An {term}`instruction` or a test reaches the lab's hosts through two calls from
 {mod}`otto.lab`: {func}`~otto.fleet.all_hosts` for a group, and
 {func}`~otto.lab.get_host` for one particular device.
