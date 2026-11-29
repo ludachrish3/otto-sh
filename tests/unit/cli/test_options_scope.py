@@ -340,6 +340,34 @@ def test_the_flags_follow_the_lab_names_not_the_loaded_lab(
     assert recording_repository.reads, "the preamble never read the lab source"
 
 
+@pytest.mark.parametrize("how", ["registered_scoped", "registered_unscoped", "leaf_unscoped"])
+def test_a_scoped_false_plugin_command_offers_the_same_flags(how, monkeypatch, scope_world):
+    """``scoped`` is about the run's scope preamble, never about which flags a command offers.
+
+    A command registered ``scoped=False`` and a leaf marked ``__cli_scoped__ = False``
+    offer, refuse and complete exactly what a scoped one does under ``-l alpha1``.
+    """
+    if how == "registered_unscoped":
+        CLI_COMMANDS.unregister(name="flash")
+        register_cli_command(
+            "flash", plugin_commands.flash_app, lab_free=True, accepts_options=True, scoped=False
+        )
+    elif how == "leaf_unscoped":
+        monkeypatch.setattr(plugin_commands.erase, invoke.SCOPED_ATTR, False, raising=False)
+
+    _no_such_option(["-l", "alpha1", "flash", "erase", "--b-level", "1"])
+    _ok(["-l", "alpha1", "flash", "erase", "--a-level", "1"])
+    assert [r.command for r in plugin_commands.RECEIVED] == ["flash erase"]
+
+    shown = _ok(["-l", "alpha1", "flash", "erase", "--help"]).output
+    assert "--a-level" in shown
+    assert "--b-level" not in shown
+
+    words = set(complete("otto -l alpha1 flash erase --", ENV))
+    assert PROJECT_FLAGS & words == {"--a-level"}, words
+    assert "--free" in words
+
+
 # --- one process, three invocations (§6 item 19) ------------------------------------
 
 
