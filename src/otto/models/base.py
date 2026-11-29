@@ -187,35 +187,7 @@ SECRET_DATA_KEYS = frozenset({"password", "passphrase"})
 Exactly the fields :func:`otto.params.sensitive_field_names` reports across
 otto's models (``CredSpec.password``, ``SshOptionsSpec.passphrase``); the
 secret-fields guard (``tests/unit/models/test_secret_fields_guard.py``) fails
-when the two disagree. :func:`secret_locations` reads it."""
-
-
-@final
-@dataclass(frozen=True, kw_only=True, eq=False)
-class SecretLocation:
-    """Where one secret value sits in a parsed document: what names it, never the value."""
-
-    path: str
-    """The value's place in the document, such as ``elements[0].creds[1].password``."""
-
-    parent: "dict[Any, Any]" = field(repr=False)
-    """The table that holds the value; left out of the repr, which would show the value."""
-
-    key: str
-    """The value's key in :attr:`parent`, one of :data:`SECRET_DATA_KEYS`."""
-
-
-def secret_locations(data: object) -> "Iterator[SecretLocation]":
-    """Yield each value under a :data:`SECRET_DATA_KEYS` key in *data* that is not ``None``.
-
-    In document order. *data* is a parsed JSON document (or record), walked
-    at every depth (``_secret_slots``, the one walk): a ``creds`` entry's
-    ``password`` and an ``ssh_options`` table's ``passphrase`` alike. Any
-    value under a secret key is yielded, a string or not (``1234``, a list, a
-    table), and a table under a secret key is then walked into as well.
-    """
-    for slot in _secret_slots(data):
-        yield SecretLocation(path=_path(slot), parent=slot.parent, key=slot.key)
+when the two disagree. ``_secret_slots``, the one walk, reads it."""
 
 
 @final
@@ -241,13 +213,13 @@ class _SecretSlot:
 def _secret_slots(data: object) -> "Iterator[_SecretSlot]":
     """Walk *data* once, stopping at each non-``None`` value under a :data:`SECRET_DATA_KEYS` key.
 
-    THE one walk of a parsed document's secrets, which :func:`secret_locations`
-    and :func:`wrap_secret_values` both read. It keeps its own stack, so a
+    THE one walk of a parsed document's secrets, which :func:`wrap_secret_values`
+    and :func:`redacted_copy` both read. It keeps its own stack, so a
     document deeper than the recursion limit is still walked, and it
     allocates nothing per key or item: one cursor for the walk, and one
-    iterator per container. No path is built here; :func:`_path` builds one
-    from the cursor only for a location that is reported. A reader may
-    replace the value in the cursor's ``parent`` before asking for the next.
+    iterator per container. A reader may replace the value in the cursor's
+    ``parent`` before asking for the next; a table or list so replaced is
+    still walked into, and its own secrets are yielded under it.
     """
     if not isinstance(data, (dict, list)):
         return
@@ -270,33 +242,11 @@ def _secret_slots(data: object) -> "Iterator[_SecretSlot]":
             parents.pop()
 
 
-def _path(slot: _SecretSlot) -> str:
-    """Return how a location names *slot*'s place: ``elements[0].creds[1].password``.
-
-    Each open container's key in its parent is found by identity, so the
-    walk itself never tracks keys.
-    """
-    from itertools import pairwise
-
-    keys: list[object] = []
-    for outer, inner in pairwise(slot.parents):
-        pairs = outer.items() if isinstance(outer, dict) else enumerate(outer)
-        keys.append(next(k for k, v in pairs if v is inner))
-    keys.append(slot.key)
-    parts: list[str] = []
-    for key in keys:
-        if isinstance(key, int):
-            parts.append(f"[{key}]")
-        else:
-            parts.append(f".{key}" if parts else str(key))
-    return "".join(parts)
-
-
 def wrap_secret_values(data: object) -> None:
     """Wrap, in place, each ``str`` under a :data:`SECRET_DATA_KEYS` key in *data* as ``SecretStr``.
 
     *data* is a parsed JSON document (or record), walked at every depth
-    (``_secret_slots``, the walk :func:`secret_locations` reads): a
+    (``_secret_slots``, the one walk): a
     ``creds`` entry's ``password`` and an ``ssh_options`` table's
     ``passphrase`` alike. A value that is not a string is left as it is, for
     the models to refuse. Every loader of creds-bearing data calls this on
@@ -308,6 +258,51 @@ def wrap_secret_values(data: object) -> None:
         value = slot.parent[slot.key]
         if isinstance(value, str):
             slot.parent[slot.key] = SecretStr(value)
+
+
+REDACTED = "<redacted>"
+"""The placeholder :func:`redacted_copy` puts where a printed document held a secret value.
+
+The same text ``otto docker`` prints for a hidden environment value
+(``_REDACTED`` in ``otto/docker/deployment.py``, which may not import this
+module), so a user meets one spelling for "otto left this value out"."""
+
+
+@dataclass(frozen=True)
+class RedactedCopy:
+    """A document as it may be printed, and how many of its values were replaced."""
+
+    document: object
+    """The copy, each secret replaced by :data:`REDACTED`."""
+    count: int
+    """The placeholders the copy shows; ``0`` for a document with no secret."""
+
+
+def redacted_copy(data: object) -> RedactedCopy:
+    """Return a copy of *data* with each secret replaced by :data:`REDACTED`, and the count.
+
+    *data* is a decoded JSON document (no ``SecretStr`` in it), left
+    untouched: the copy is a JSON round trip, which reaches any depth the
+    decode that built *data* reached. Every value the one walk
+    (``_secret_slots``) stops at is replaced, a string or not (``1234``, a
+    list, a table); a ``null`` is not a secret and stays. A secret nested in a
+    table that is itself under a secret key is replaced with its table, so it
+    is not counted again: the count is the placeholders the copy shows.
+    """
+    import json
+
+    doc = json.loads(json.dumps(data))
+    gone: dict[int, object] = {}  # held, so no id is reused while the walk runs
+    count = 0
+    for slot in _secret_slots(doc):
+        if any(id(p) in gone for p in slot.parents):
+            continue  # inside a value already replaced: not in the copy any more
+        value = slot.parent[slot.key]
+        if isinstance(value, (dict, list)):
+            gone[id(value)] = value
+        slot.parent[slot.key] = REDACTED
+        count += 1
+    return RedactedCopy(document=doc, count=count)
 
 
 def load_toml_settings(text: str) -> dict[str, Any]:

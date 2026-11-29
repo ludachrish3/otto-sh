@@ -69,10 +69,10 @@ def render(
 
     The entry renders exactly as its `jsonnet` lab source renders it for a
     load, with the inventories the source declares, and prints before any
-    validation, so a document otto would refuse to load still shows. A
-    document that holds a literal password or passphrase is not printed: the
-    command names where the secret is and exits 1. Errors never print the
-    document.
+    validation, so a document otto would refuse to load still shows. Each
+    password or passphrase prints as `<redacted>`, and a warning on stderr
+    says how many were replaced: the output is then not a loadable copy of the
+    lab. Errors never print the document.
     """
     # The composition root: importing it installs the initiator that composes
     # the projects this reads (spec 2026-10-11 placement-and-phases §3.12).
@@ -96,13 +96,10 @@ def render(
         )
     except LISTING_ERRORS as e:
         fail(str(e), soft_wrap=True)
-    if rendered.secret_at is not None:
-        fail(
-            f"refusing to print {entry}: it holds a literal secret at {rendered.secret_at}; "
-            "move it to the credentials store",
-            soft_wrap=True,
-        )
-    typer.echo(json.dumps(rendered.document, indent=2))
+    typer.echo(json.dumps(rendered.printed, indent=2))
+    if rendered.redaction_notice is not None:
+        # stderr, so stdout stays the document a pipe to jq reads
+        typer.echo(f"warning: {rendered.redaction_notice}", err=True)
 
 
 @lab_app.command("explain")

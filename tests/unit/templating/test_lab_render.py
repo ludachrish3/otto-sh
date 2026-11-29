@@ -1,8 +1,8 @@
-"""``otto lab render``: a Jsonnet entry's rendered document, before validation, never a secret.
+"""``otto lab render``: a Jsonnet entry's rendered document, before validation, secrets redacted.
 
 :func:`~otto.labs.inspect.render_entry` is driven directly over real projects
-(``_lab_project``); what the user sees (the printed document, the refusal and
-every error) is driven through ``otto lab``'s Typer app, over a project
+(``_lab_project``); what the user sees (the printed document, its redacted
+secrets and every error) is driven through ``otto lab``'s Typer app, over a project
 ``OTTOPATH`` names.
 """
 
@@ -22,6 +22,7 @@ from otto.labs import LabRepositoryError
 from otto.labs.inspect import render_entry
 from otto.labs.jsonnet_source import _JsonnetLabRepository
 from otto.labs.sources import build_lab_sources
+from otto.models.base import REDACTED
 from otto.templating.errors import RenderCancelled
 
 from ._lab_project import CREDS, inventory, json_source, jsonnet_source, project, write
@@ -97,7 +98,6 @@ def test_render_prints_before_validation(tmp_path, cli):
     sut, entry = _sut(tmp_path / "sut", BARE)
     rendered = _render(entry, [sut])
     assert rendered.source_label == "sut/jsonnet#1"
-    assert rendered.secret_at is None
     assert rendered.document == {
         "labs": {"bench": {}},
         "elements": [{"name": "dut", "labs": ["bench"], "hosts": [{"inventory": "edge-17"}]}],
@@ -114,39 +114,84 @@ def test_render_prints_before_validation(tmp_path, cli):
     assert result.stdout == json.dumps(rendered.document, indent=2) + "\n"
 
 
-def test_render_refuses_a_literal_secret_naming_its_path_not_value(tmp_path, cli):
-    sut, entry = _sut(tmp_path / "sut", SECRET)
-    rendered = _render(entry, [sut])
-    assert rendered.secret_at == "elements[0].hosts[0].creds[1].password"
-    assert SENTINEL not in repr(rendered)  # a traceback's locals never show the document
-    result = cli([sut.root], "render", str(entry))
-    assert result.exit_code == 1
-    assert result.output == (
-        f"refusing to print {entry}: it holds a literal secret at "
-        "elements[0].hosts[0].creds[1].password; move it to the credentials store\n"
+def _notice(count: int) -> str:
+    """The one stderr line ``otto lab render`` prints when it replaced *count* secrets."""
+    values = "value" if count == 1 else "values"
+    return (
+        f"warning: {count} secret {values} printed as {REDACTED!r}; "
+        "this output is not a loadable copy of the lab\n"
     )
 
 
+def test_render_prints_a_literal_secret_redacted(tmp_path, cli):
+    """A lab that holds a password prints, exit 0, the password replaced (it was refused)."""
+    sut, entry = _sut(tmp_path / "sut", SECRET)
+    rendered = _render(entry, [sut])
+    assert SENTINEL not in repr(rendered)  # a traceback's locals never show the document
+    result = cli([sut.root], "render", str(entry))
+    assert result.exit_code == 0, result.output
+    assert SENTINEL not in result.stdout
+    printed = json.loads(result.stdout)
+    assert printed["elements"][0]["hosts"][0]["creds"] == [
+        {"login": "a"},
+        {"login": "b", "password": REDACTED},
+    ]
+    assert result.stdout == json.dumps(printed, indent=2) + "\n"
+    assert result.stderr == _notice(1)
+    # the document the render returned, which a load in the same operation shares, is intact
+    assert rendered.document["elements"][0]["hosts"][0]["creds"][1]["password"] == SENTINEL
+
+
+NESTED = (
+    "function(otto) { labs: { bench: {} }, elements: [{ name: 'dut', labs: ['bench'], hosts: [{ "
+    f"ip: '10.0.0.9', creds: [{{ login: 'a', password: '{SENTINEL}-1' }}, "
+    f"{{ login: 'b', password: '{SENTINEL}-2' }}, {{ login: 'c', password: null }}], "
+    f"ssh_options: {{ passphrase: '{SENTINEL}-3' }}, "
+    f"hop: {{ ip: '10.0.0.1', creds: [{{ login: 'h', password: '{SENTINEL}-4' }}] }} "
+    "}] }] }"
+)
+"""Four secrets in creds, a hop's creds and ``ssh_options``, and one ``null`` password."""
+
+
+def test_render_redacts_every_nested_secret_and_leaves_a_null_password(tmp_path, cli):
+    sut, entry = _sut(tmp_path / "sut", NESTED)
+    result = cli([sut.root], "render", str(entry))
+    assert result.exit_code == 0, result.output
+    assert SENTINEL not in result.stdout
+    [host] = json.loads(result.stdout)["elements"][0]["hosts"]
+    assert [c.get("password") for c in host["creds"]] == [REDACTED, REDACTED, None]
+    assert host["ssh_options"]["passphrase"] == REDACTED
+    assert host["hop"]["creds"][0]["password"] == REDACTED
+    assert result.stderr == _notice(4)
+
+
 @pytest.mark.parametrize(
-    ("value", "shown"),
-    [("1234", "1234"), (f"['{SENTINEL}']", SENTINEL), (f"{{ v: '{SENTINEL}' }}", SENTINEL)],
+    "value",
+    ["1234", f"['{SENTINEL}']", f"{{ v: '{SENTINEL}', password: '{SENTINEL}' }}"],
     ids=["int", "list", "table"],
 )
-def test_render_refuses_a_secret_that_is_not_a_string(value, shown, tmp_path, cli):
+def test_render_redacts_a_secret_that_is_not_a_string(value, tmp_path, cli):
     """An off-type secret is one a load refuses, which is exactly when ``render`` is used."""
     text = (
         "function(otto) { labs: { bench: {} }, elements: [{ name: 'dut', labs: ['bench'], "
         f"hosts: [{{ ip: '10.0.0.9', ssh_options: {{ passphrase: {value} }} }}] }}] }}"
     )
     sut, entry = _sut(tmp_path / "sut", text)
-    assert _render(entry, [sut]).secret_at == "elements[0].hosts[0].ssh_options.passphrase"
     result = cli([sut.root], "render", str(entry))
-    assert result.exit_code == 1
-    assert result.output == (
-        f"refusing to print {entry}: it holds a literal secret at "
-        "elements[0].hosts[0].ssh_options.passphrase; move it to the credentials store\n"
-    )
-    assert shown not in result.output
+    assert result.exit_code == 0, result.output
+    assert SENTINEL not in result.stdout
+    assert "1234" not in result.stdout
+    host = json.loads(result.stdout)["elements"][0]["hosts"][0]
+    assert host["ssh_options"] == {"passphrase": REDACTED}
+    assert result.stderr == _notice(1)  # a table's own secret goes with it, counted once
+
+
+def test_render_of_a_document_without_secrets_prints_no_notice(tmp_path, cli):
+    sut, entry = _sut(tmp_path / "sut", BARE)
+    result = cli([sut.root], "render", str(entry))
+    assert result.exit_code == 0, result.output
+    assert result.stdout == json.dumps(_render(entry, [sut]).document, indent=2) + "\n"
+    assert result.stderr == ""
 
 
 def test_render_error_output_holds_no_secret(tmp_path, cli, caplog, capfd):

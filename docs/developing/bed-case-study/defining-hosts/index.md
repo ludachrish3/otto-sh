@@ -133,13 +133,9 @@ To see the hosts the template made, with their addresses, show the lab:
 ([Inspecting what a lab holds](../../../cli/index.md#inspecting-what-a-lab-holds)).
 `otto --lab unix --list-hosts` lists their ids.
 
-`otto lab render lab_data/lab.jsonnet` refuses this lab. Its hosts carry the
-bed's well-known passwords as literals, and `lab render` refuses to print a
-document that holds a password
-({ref}`What otto checks in a rendered document <lab-templating-checks>`).
-For a lab whose hosts are written inline, use `--show-lab` and `--list-hosts`
-instead. [#1269](https://github.com/ludachrish3/otto-sh/issues/1269) tracks
-a way to render such a lab.
+To see the document the template renders, run
+`otto lab render lab_data/lab.jsonnet`; the bed's passwords print redacted
+({ref}`Passwords print redacted <lab-render-secrets>`).
 
 ## What otto finds out
 

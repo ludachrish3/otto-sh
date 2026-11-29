@@ -4,7 +4,8 @@
 file renders to, as the ``jsonnet`` lab source that reads it renders it for a
 load. It is the same evaluation (:func:`~otto.labs.documents.render_outcome`,
 through the operation's render memo), stopped before the section contract,
-so a document the load would refuse still shows.
+so a document the load would refuse still shows, its secrets
+redacted.
 
 Importing this module is light: the sources, the renderer and the models
 load when a function runs.
@@ -45,15 +46,35 @@ class RenderedEntry:
 
     Left out of the repr, so a traceback's locals never show it."""
 
-    secret_at: "str | None"
-    """Where the document's first literal secret is (``elements[0].creds[0].password``).
+    printed: object = field(repr=False)
+    """What ``otto lab render`` prints: a copy of :attr:`document` with every
+    secret replaced by :data:`~otto.models.base.REDACTED`.
 
     Any value under a ``password`` or ``passphrase`` key that is not
-    ``null`` counts, a string or not (``1234``, a list, a table), as
-    :func:`~otto.models.base.secret_locations` finds them. ``None`` when the
-    document holds none. A rendered document's secrets belong in the
-    credentials store, so the CLI refuses to print a document that holds one,
-    naming this path and never the value."""
+    ``null`` is replaced, a string or not (``1234``, a list, a table), as
+    :func:`~otto.models.base.redacted_copy` finds them. A copy, because the
+    render's document is the one a load in the same operation reads."""
+
+    redacted: int
+    """How many secrets :attr:`printed` shows as the placeholder; ``0`` when
+    the document holds none, and then :attr:`printed` equals :attr:`document`."""
+
+    @property
+    def redaction_notice(self) -> "str | None":
+        """What to tell the reader of :attr:`printed` when it is not the lab; else ``None``.
+
+        Someone who saved the printed document as a lab file would turn
+        the placeholder into a real password, so the notice says it is no copy.
+        """
+        if not self.redacted:
+            return None
+        from ..models.base import REDACTED
+
+        values = "value" if self.redacted == 1 else "values"
+        return (
+            f"{self.redacted} secret {values} printed as {REDACTED!r}; "
+            "this output is not a loadable copy of the lab"
+        )
 
 
 @final
@@ -99,7 +120,7 @@ def render_entry(
         LabSourceConstructionError: A source's options do not parse.
         InventoryError: An inventory the render reads cannot answer.
     """
-    from ..models.base import secret_locations
+    from ..models.base import redacted_copy
     from .composite import project_view
 
     reader = _reader(entry=entry, source=source, projects=projects)
@@ -107,11 +128,9 @@ def render_entry(
     document = reader.inputs.rendered_document(
         reader.file, view=project_view(view=view, project_root=env.project_root)
     )
-    first = next(secret_locations(document), None)
+    copy = redacted_copy(document)
     return RenderedEntry(
-        source_label=env.label,
-        document=document,
-        secret_at=None if first is None else first.path,
+        source_label=env.label, document=document, printed=copy.document, redacted=copy.count
     )
 
 

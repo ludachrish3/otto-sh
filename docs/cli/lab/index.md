@@ -25,7 +25,7 @@ standard output:
 otto lab render lab_data/layouts/router.jsonnet
 ```
 
-A refusal or an error prints on standard output too, so redirecting the output
+An error prints on standard output too, so redirecting the output
 to a file hides a failure in that file. To keep the document in a file and
 still see a failure, show the file when the command fails:
 
@@ -50,20 +50,27 @@ Without `--source`, the error lists the labels of every source that reads the
 file. A file that no source names fails with the labels of the `jsonnet`
 sources there are.
 
-````{important}
-**A rendered document never prints a password.** When the document holds a
-`password` or `passphrase` key at any depth whose value is anything but
-`null` (a string, a number, a list or a table), `render` prints none of the
-document and exits 1 with one line naming where the value is, never the
-value:
+(lab-render-secrets)=
+
+### Passwords print redacted
+
+A rendered document never prints a password. Every `password` or
+`passphrase` key, at any depth, whose value is anything but `null` (a
+string, a number, a list or a table) prints as `"<redacted>"`, and one line
+on standard error says how many values were replaced:
 
 ```text
-refusing to print lab_data/layouts/router.jsonnet: it holds a literal secret at elements[0].hosts[0].creds[0].password; move it to the credentials store
+warning: 2 secret values printed as '<redacted>'; this output is not a loadable copy of the lab
 ```
 
-Passwords belong in {ref}`the credentials store <credentials-layered>`, which a
-template never reads.
-````
+Standard output is still the whole document as valid JSON, so it can be
+piped to `jq`. Do not save it as a lab file: the placeholder would load as
+the password. A document with no password prints with no warning.
+
+Passwords belong in {ref}`the credentials store <credentials-layered>` where
+an inventory supplies the hosts; a lab whose hosts are written inline, such
+as the bed case study's, keeps them in the template, and `render` shows it
+redacted all the same.
 
 Every failure exits 1 and never shows the document. A Jsonnet error names the
 file and line where evaluation stopped.

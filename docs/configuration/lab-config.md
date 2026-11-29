@@ -111,10 +111,9 @@ written this way.
 {doc}`lab/templating` is the reference: when otto renders a template, a
 {ref}`simple example <lab-templating-simple>` that makes several labs of
 this shape, one that makes one lab per site from inventory records, what a
-template may read, and how to see what it renders. This lab's inline
-password makes `otto lab render` refuse it
-({ref}`What otto checks in a rendered document <lab-templating-checks>`), so
-see its hosts with `--list-hosts` and `--show-lab` instead.
+template may read, and how to see what it renders. `otto lab render` prints
+this lab's inline password redacted
+({ref}`Passwords print redacted <lab-render-secrets>`).
 
 ## The pages
 

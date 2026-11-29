@@ -72,9 +72,8 @@ scheme, edit `subnet` or `sshPortBase`.
 
 A real lab's hosts need credentials, either inline `creds` in the lab file or
 an inventory's creds store ({ref}`credentials-layered`), which the advanced
-example uses. An inline literal password makes `otto lab render` refuse the
-document ({ref}`What otto checks in a rendered document <lab-templating-checks>`), and
-[#1269](https://github.com/ludachrish3/otto-sh/issues/1269) tracks that.
+example uses. `otto lab render` prints an inline password redacted
+({ref}`Passwords print redacted <lab-render-secrets>`).
 
 Point otto at the project, from inside `benches/`. otto finds projects
 through `OTTOPATH`, never through the current directory
@@ -486,8 +485,9 @@ failing the source and naming the entry file:
   ({ref}`Scope <lab-templating-scope>`).
 
 A document may carry a literal password, as a lab file may, but keep
-passwords in the credentials store ({ref}`credentials-layered`):
-`otto lab render` refuses to print a document that holds one.
+passwords in the credentials store ({ref}`credentials-layered`) where
+an inventory supplies the hosts. `otto lab render` prints each one redacted
+({ref}`Passwords print redacted <lab-render-secrets>`).
 
 (lab-templating-scope)=
 
