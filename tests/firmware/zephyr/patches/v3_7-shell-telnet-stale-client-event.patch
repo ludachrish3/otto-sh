@@ -1,0 +1,56 @@
+diff --git a/subsys/shell/backends/shell_telnet.c b/subsys/shell/backends/shell_telnet.c
+--- a/subsys/shell/backends/shell_telnet.c
++++ b/subsys/shell/backends/shell_telnet.c
+@@ -30,6 +30,11 @@
+ #define TELNET_TIMEOUT   CONFIG_SHELL_TELNET_SEND_TIMEOUT
+ 
+ #define TELNET_MIN_COMMAND_LEN 2
++
++/* otto bed patch: how long a restart waits for its port (50 x 100 ms). */
++#define TELNET_RESTART_ATTEMPTS 50
++#define TELNET_RESTART_WAIT_MS  100
++
+ #define TELNET_WILL_DO_COMMAND_LEN 3
+ 
+ #define SOCK_ID_IPV4_LISTEN 0
+@@ -401,7 +406,19 @@
+ 		sh_telnet->fds[SOCK_ID_CLIENT].fd = -1;
+ 	}
+ 
+-	ret = telnet_init(sh_telnet);
++	/* otto bed patch: the listener closed just above may not have released
++	 * its port yet, and the bind then fails with -EADDRINUSE. Stock code
++	 * gave up at once and left the device with no telnet server until it
++	 * was restarted. telnet_init() closes what it opened when it fails, so
++	 * it can simply be called again.
++	 */
++	for (int attempt = 0; attempt < TELNET_RESTART_ATTEMPTS; attempt++) {
++		ret = telnet_init(sh_telnet);
++		if (ret != -EADDRINUSE) {
++			break;
++		}
++		k_sleep(K_MSEC(TELNET_RESTART_WAIT_MS));
++	}
+ 	if (ret < 0) {
+ 		LOG_ERR("Telnet fatal error, failed to restart server (%d)", ret);
+ 		(void)net_socket_service_unregister(&telnet_server);
+@@ -473,6 +490,19 @@
+ 		return;
+ 	}
+ 
++	/* otto bed patch: an event can arrive for a client socket this backend
++	 * has already closed (a failed send ends the client connection, and the
++	 * socket service still delivers the closed descriptor's POLLNVAL). That
++	 * descriptor matches none of ours any more, and stock code then treats
++	 * it as a fatal error on an unknown socket and restarts the server,
++	 * closing a healthy listener. Such an event concerns nothing we hold.
++	 */
++	if (evt->event.fd != sh_telnet->fds[SOCK_ID_IPV4_LISTEN].fd &&
++	    evt->event.fd != sh_telnet->fds[SOCK_ID_IPV6_LISTEN].fd &&
++	    evt->event.fd != sh_telnet->fds[SOCK_ID_CLIENT].fd) {
++		return;
++	}
++
+ 	if ((evt->event.revents & ZSOCK_POLLERR) ||
+ 	    (evt->event.revents & ZSOCK_POLLNVAL)) {
+ 		(void)zsock_getsockopt(evt->event.fd, SOL_SOCKET,
