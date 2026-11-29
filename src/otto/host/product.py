@@ -221,7 +221,9 @@ def _refuse_relative(
     value: "Path | str", who: str, *, field: str = "stage_dir", remedy: str = _STAGE_DIR_REMEDY
 ) -> NoReturn:
     """Refuse a host directory *field* that is not absolute, naming *who* declared it."""
-    raise ValueError(
+    from .errors import HostDirectoryError  # function-local: off the product import path
+
+    raise HostDirectoryError(
         f"{who}: {field!r} must be an absolute path on the host, got {str(value)!r}. {remedy}"
     )
 
@@ -256,7 +258,9 @@ def _declared_or_default(stage_dir: Path, host: "Host", who: str) -> Path | None
     if str(default) in ("", "."):
         return None
     if not default.is_absolute():
-        raise ValueError(
+        from .errors import HostDirectoryError  # function-local: off the product import path
+
+        raise HostDirectoryError(
             f"host {getattr(host, 'id', '?')}: 'default_dest_dir' is {str(default)!r}, which is "
             "not absolute, so it cannot be used as a staging directory — the transfer joins a "
             "relative value onto the login directory while a command resolves it against the "
@@ -301,8 +305,8 @@ async def resolve_stage_dir(stage_dir: Path, host: "Host", who: str = "product")
 
     Raises
     ------
-    ValueError
-        If a declared value is relative, if ``default_dest_dir`` is relative,
+    ~otto.host.errors.HostDirectoryError
+        A ``ValueError``. If a declared value is relative, if ``default_dest_dir`` is relative,
         or if the host has no login-home concept at all (an embedded target
         with no filesystem) and declares no ``default_dest_dir`` — there is
         then nothing this could honestly answer. ``ValueError`` because every
@@ -317,7 +321,9 @@ async def resolve_stage_dir(stage_dir: Path, host: "Host", who: str = "product")
         return known
     discover = getattr(host, "login_home", None)
     if discover is None:
-        raise ValueError(
+        from .errors import HostDirectoryError  # function-local: off the product import path
+
+        raise HostDirectoryError(
             f"host {getattr(host, 'id', '?')}: cannot stage an artifact — this host has no "
             "login home to fall back on. Declare an absolute 'default_dest_dir' on the host, "
             "or an absolute 'stage_dir' on the entry."
