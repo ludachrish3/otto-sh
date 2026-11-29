@@ -2,6 +2,8 @@
 
 # Project scope: the labs and hosts a project targets
 
+*Reference.*
+
 A lab database can describe every host an organization owns; a given project
 usually cares about a fraction of them.  The `[project]` table in
 `.otto/settings.toml` is where a project declares its **fleet of interest** — the

@@ -1,5 +1,7 @@
 # Declaring toolchain tools in lab data
 
+*Reference.*
+
 Toolchain tools are host-wide artifacts (a cross-built `gdbserver`, a runtime
 `.so`), declared alongside the coverage toolchain in the host's `lab.json`
 entry:

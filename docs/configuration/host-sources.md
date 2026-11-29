@@ -1,5 +1,7 @@
 # Host sources
 
+*Reference.*
+
 Otto builds its lab — the set of hosts a command can touch — from an ordered
 list of **host sources**. Each project declares its own list as `[[lab.sources]]`
 entries in `.otto/settings.toml`: the built-in `json` backend reading
@@ -10,7 +12,7 @@ one `labs` table entry) at a time.
 
 ```{note}
 Choosing a host source is a one-time, team-level decision — part of setting otto
-up for your team. See the {ref}`team-setup-checklist` in {doc}`settings`.
+up for your team. See {ref}`team-setup-checklist`.
 ```
 
 Otto is strictly a consumer of host data. It reads hosts; it never writes back

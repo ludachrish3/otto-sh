@@ -1,5 +1,7 @@
 # SNMP monitoring
 
+*Reference.*
+
 The optional `snmp` block configures SNMP polling for a host's metrics — add
 it to a host entry in `lab.json` and `otto monitor` starts collecting for that
 host.  See {doc}`../../cli/monitor/metrics` for what otto does with the readings.

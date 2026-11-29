@@ -74,7 +74,24 @@ value by hand: a pinned value is never re-probed, so a guess would stick.
 `LocalHost`, `DockerContainerHost`, and `EmbeddedHost` build no capability resolver at all, so
 `probe` on those reports that plainly instead of printing a pin.
 
+(userland-when-otto-asks)=
+
+## When otto asks again
+
+The answers are cached in memory for the host object's lifetime, which is
+normally one otto command, and nothing persists between commands, so the next
+command that needs one asks the device again. Capabilities that got no answer
+may be asked again after a cooldown. `sudo_form` is measured separately, once
+per login ({ref}`below <sudo-form>`).
+
+A declared value is never measured again, not even by `probe`. Pinning stops
+the userland probes for the values you pin, and only those: it does not turn off
+other discovery, such as `$HOME` discovery for staging or terminal calibration
+when a session opens. Ordinary commands never repeat the protocol survey; only
+`probe` runs it.
+
 (sudo-form)=
+
 ## How `exec(sudo=True)` elevates: `sudo_form`
 
 An `exec(sudo=True)` that otto types into a shell session on a host that

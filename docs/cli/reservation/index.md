@@ -13,7 +13,7 @@ authoritative.
 
 ```{note}
 Wiring up reservations is a one-time, team-level decision. See the
-{ref}`team-setup-checklist` in {doc}`../../configuration/settings` for the full onboarding map.
+{ref}`team-setup-checklist` for the full onboarding map.
 ```
 
 See {doc}`../../architecture/subsystems/reservations` for what makes

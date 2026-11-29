@@ -1,5 +1,7 @@
 # Host options
 
+*Reference.*
+
 Persistent per-host connection tuning, declared in `lab.json`. (For
 per-invocation overrides, see {doc}`../cli/host/connections`; for the custom netcat backend,
 see {doc}`../cli/host/netcat`.)
@@ -274,37 +276,8 @@ key; otto never records a certificate.
 
 #### Host keys in CI
 
-Where the runner keeps its home directory decides the problem. A runner
-whose home persists between jobs keeps `~/.ssh/known_hosts` too, so after
-a lab is rebuilt its old entries are still there and every rebuilt host is
-refused as a changed key. A runner whose home is fresh each job has the
-opposite gap: every key is accepted at first use, so nothing is ever
-checked against a known key. Choose one:
-
-- **A workspace file**, for the persistent home. Point `known_hosts` at a
-  path inside the job's workspace, for every host. The file starts empty
-  with each fresh workspace, so a rebuilt lab is simply recorded again. A
-  relative path is resolved against the current working directory, not
-  `--xdir`:
-
-  ```toml
-  [host_preferences.".*".ssh_options]
-  known_hosts = "ci/known_hosts"
-  ```
-
-- **A pre-seeded file**, to check every key against a known one. Commit a
-  `known_hosts` file holding each host's key under its host ID and point
-  `known_hosts` at it. The simplest way to produce it is to run otto once
-  against a writable copy (any command that connects to each host, such as
-  `otto host <id> exec true`) and commit what it recorded. From
-  `ssh-keyscan`, rewrite the address at the start of each line to the
-  host ID: `router1` for port 22, `[router1]:2222` for another port. The
-  file may be read-only: otto writes only to record a host that has no
-  entry, so a key that differs from the file fails the job instead of
-  being accepted.
-- **No checking**, for a throwaway lab rebuilt for each job:
-  `verify_host_key = false` under `".*"` turns checking off for the whole
-  project.
+A CI runner needs one of three `known_hosts` setups, chosen by whether its
+home directory persists between jobs: {doc}`host-keys-in-ci`.
 
 #### Port forwarding
 
@@ -1123,52 +1096,12 @@ readings.
 service listens elsewhere, prints the fragment to paste here — see
 {doc}`../cli/host/capabilities/protocols`.
 
-(per-host-toolchain)=
-
 ## Per-host toolchain
 
-Each host can specify a **toolchain** that tells otto which ``gcov`` and
-``lcov`` binaries to use for coverage report generation.  This is
-essential when hosts run products built with different cross-compilers.
-
-Add an optional ``toolchain`` object to the host entry in ``lab.json``:
-
-```json
-{
-    "ip": "10.10.200.12",
-    "board": "arm-board",
-    "creds": [{ "login": "admin", "password": "secret" }],
-    "toolchain": {
-        "sysroot": "/opt/arm-toolchain"
-    }
-}
-```
-
-Tool paths (``gcov``, ``lcov``) are resolved **relative to the sysroot**.
-The defaults are ``usr/bin/gcov`` and ``usr/bin/lcov``, so setting just
-``sysroot`` is sufficient when the toolchain follows the standard layout.
-
-For non-standard layouts, override individual paths.  A host whose
-product is built with ``clang --coverage`` points ``gcov`` at an
-``llvm-cov`` binary — otto substitutes the one-word ``llvm-cov gcov``
-wrapper that ``lcov`` requires at capture time:
-
-```json
-{
-    "toolchain": {
-        "sysroot": "/usr/lib/llvm-18",
-        "gcov": "bin/llvm-cov",
-        "lcov": "/usr/bin/lcov"
-    }
-}
-```
-
-### Resolution order
-
-See {ref}`coverage-gcov-resolution` on the coverage page for the order
-otto uses to pick a host's `gcov` when this object does not name one, and
-for what happens when the resolved tool cannot actually read the build's
-counters.
+A host can name the ``gcov`` and ``lcov`` binaries otto uses for its
+coverage reports in a ``toolchain`` object; the fields and examples are on
+{doc}`lab/coverage-toolchain`, and {ref}`coverage-gcov-resolution` gives the
+order otto uses to pick a host's `gcov` when that object does not name one.
 
 
 (nc-options-reference)=

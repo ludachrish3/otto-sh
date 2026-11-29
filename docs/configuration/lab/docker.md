@@ -1,5 +1,7 @@
 # Docker-capable hosts
 
+*Reference.*
+
 Mark hosts that can host containers.  `docker_capable` is a *host* field, so
 it goes on the host entry inside its element, and `docker_priority` sits beside
 it:

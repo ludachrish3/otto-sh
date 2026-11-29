@@ -1,5 +1,7 @@
 # Referencing the inventory
 
+*Reference.*
+
 A host entry may name an **inventory key** instead of carrying the machine's
 own facts:
 

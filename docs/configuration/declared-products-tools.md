@@ -1,5 +1,7 @@
 # Declared products and dev tools
 
+*Reference.*
+
 `[[products]]` and `[[dev_tools]]` entries in `.otto/settings.toml` attach
 products and dev tools to hosts without writing a provider. The two arrays
 share one schema and one behavior; only the seam differs. Code providers ({doc}`../extend/product-providers`) are for products

@@ -2,6 +2,8 @@
 
 # Links
 
+*Reference.*
+
 A `links` entry in `lab.json` declares a data-plane route between two hosts —
 distinct from the `hop` field's SSH/telnet *management* path. It is resolved
 into a runtime `Link` object (`otto.link`) at lab-load time: the edge that
