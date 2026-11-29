@@ -883,6 +883,11 @@ Vagrant.configure("2") do |config|
                 #     socket's callback, so the telnet backend blocked reading
                 #     the connected client once it had refused a second one.
                 #     4.4's socket service no longer has that code.
+                #   - v3_7-shell-telnet-stale-client-event: after a failed send
+                #     3.7's telnet backend took the closed client socket's last
+                #     event for a fatal error, restarted its server, and gave
+                #     up for good when the immediate bind returned -112. The
+                #     event is dropped and the bind is tried again.
                 # The glob is version-gated, so each iteration finds only its
                 # own version's patches.
                 #

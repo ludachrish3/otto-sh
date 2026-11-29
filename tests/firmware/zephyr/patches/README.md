@@ -103,3 +103,49 @@ With the patch the guest logs one `Telnet client already connected` line
 for every refused connection and no `Telnet accept error` or `Out of
 buffers` line. The patch applies cleanly to the `v3.7-branch` tree both
 provisioners use and passes the reverse-check path.
+
+## `v3_7-shell-telnet-stale-client-event.patch`
+
+Keeps Zephyr 3.7's telnet shell backend
+(`subsys/shell/backends/shell_telnet.c`) from shutting its own server down
+for good after a failed send (otto issue 1283).
+
+When a write to the client fails, the backend closes the client socket and
+forgets its descriptor. The socket service can still hold one more event for
+that descriptor, now an error because it is closed. Stock 3.7 asks "is this
+the client?" by comparing with the descriptor it has just forgotten, decides
+the event belongs to an unknown socket, and restarts the whole server: it
+closes the healthy listening socket and binds again at once. That bind can
+fail with `-112` (address in use), and stock code then unregisters the
+service. The guest stays up and answers ping, but accepts no telnet
+connection until its unit is restarted. On the bed that happened once
+(2026-11-23, `zephyr37_fat`) and turned every later test on the guest red.
+
+The patch makes two changes:
+
+- an event for a descriptor that is neither listening socket nor the
+  current client is dropped, so a closed client's last event no longer
+  restarts the server;
+- a restart whose bind returns `-EADDRINUSE` tries again for up to five
+  seconds (50 tries, 100 ms apart) before it gives up.
+
+Zephyr 4.4 has the same code in both places. Its guest is left stock: the
+failure was never seen there, and its socket service does not replay events
+the way 3.7's did.
+
+Verification (2026-11-29 UTC, both 3.7 telnet guests on the bed, rebuilt
+and restarted):
+
+| Check | Stock 3.7 | Patched |
+|---|---|---|
+| A client asks for a lot of output and is reset mid-write, 12 rounds | server survives; failed sends logged | 6 rounds on each guest: the same |
+| The same while four more clients connect, 25 rounds | server survives (58 failed sends) | 12 rounds on each guest: survives (62 failed sends in all) |
+| `tests/integration/host/test_embedded_host_integration.py` | passes | 29 passed |
+
+The fatal order itself could not be produced on demand: in 37 rounds on the
+stock guest a failed send was never followed by the closed socket's event.
+So the patch is verified by reading the code against the journal of the one
+occurrence, and by the patched guests behaving as the stock ones did in
+every case above. The patch applies cleanly to the `v3.7-branch` tree both
+provisioners use, on top of the other `v3_7-` patches, and passes the
+reverse-check path.
