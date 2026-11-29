@@ -94,6 +94,10 @@ data gets custom behaviour. Products that must be computed — one per version,
 one per run variant — are providers, in
 {doc}`../extend/product-providers`.
 
+Not sure whether a change belongs on the product or in the project's `install`
+action? [Which do I change?](customizing-project-instructions.md#which-do-i-change)
+compares the options in one table.
+
 ### A kernel module
 
 A Linux kernel module is a product of `kind = "kmod"`. It needs no command

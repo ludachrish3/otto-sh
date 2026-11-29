@@ -27,6 +27,29 @@ ways to migrate an existing `install` instruction are in
 `otto run install`, a script calling `await otto.project.install()`, and a
 test marked `@pytest.mark.ensure("installed")` all run the same bodies.
 
+(which-do-i-change)=
+
+## Which do I change?
+
+Most install changes do not need an override. Pick the row that matches the
+change; each links to its own page:
+
+| You want to | Change | Where |
+| --- | --- | --- |
+| Run a different install command on some hosts | Several `[[products]]` entries with one `name`, each with its own `match` | {ref}`several-products` |
+| Pass a value that differs per host (lab metadata, say) to a product's install | A `class` entry: a `DeclaredProduct` subclass that overrides `install(self, host)` | [When a command string is not enough](defining-products-and-tools.md#when-a-command-string-is-not-enough) |
+| Install a different build under `--field` than under `--debug` | A `variant` key on each entry | {ref}`product-variants` |
+| Give each host a computed set of products (one per version in its metadata, say) | A provider | {doc}`../extend/product-providers` |
+| Declare many products of one shape | A custom kind | {ref}`custom-kinds` |
+| Let the user pass a value that a product's install reads | An options class registered for the command | [A flag of your own](#a-flag-of-your-own) |
+| Change the lab-wide flow: a step before or after every product, a record for the whole run | A `ProjectActions.install` override that calls `super()`; `otto host <id> install` does not run it | [Changing what the action does](#changing-what-the-action-does) |
+
+A change to how a product installs on a host belongs on the product, not in
+the action: `otto host <id> install` and a script's `await host.install()`
+install a host's products directly and never run the project's `install`
+body, so only code on the product reaches every way of installing. The action
+is for what happens once per run, for the project's hosts.
+
 ## A flag of your own
 
 A flag for one of the seven is an options class registered for that command,
@@ -59,6 +82,12 @@ the channel where it needs it:
 :start-after: "# doc: begin actions"
 :end-before: "# doc: end actions"
 ```
+
+The channel write sits in the action, not on the product: it writes the same
+value on every host, chosen once for the run, before any product installs, and
+the agent's install never reads it. `otto host <id> install` passing it over
+loses nothing the agent needs
+([Which do I change?](#which-do-i-change)).
 
 Three things that code relies on:
 
@@ -150,7 +179,7 @@ class TestAgent:
 ```
 
 `otto test` has no `--channel`, so under `otto test` the body reads the class's
-default, `"stable"`, and installs that channel. How to set it from `otto test` as
+default, `"stable"`, and records that channel. How to set it from `otto test` as
 well is in
 [Which flags reach an install body under `otto test`](options-advanced.md#which-flags-reach-an-install-body-under-otto-test).
 
