@@ -49,7 +49,7 @@ otto for a team:
    needs it. A team owner creates a CA once and distributes trust to
    viewers; each machine that runs `otto monitor` then gets its own leaf
    cert, and the project's `settings.toml` gains a `[monitor]` table pointing
-   at it. {doc}`../cli/monitor/serving` gives the steps.
+   at it. {doc}`../cli/monitor/tls-certificates` gives the steps.
 
 Each backend choice is verifiable: otto ships conformance helpers
 (`otto.testing.assert_lab_repository_conforms` /

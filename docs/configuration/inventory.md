@@ -610,8 +610,8 @@ and against nothing else: there is no bundle-path key and no way to switch
 verification off. An inventory error ending in `SSLError: …` therefore means
 the operating system does not trust the instance. Install your organisation's
 CA (or, for a self-signed instance, its own certificate) in the OS store with
-the same steps a dashboard viewer uses — see [each viewer trusts the
-CA](../cli/monitor/serving.md#creating-the-certificates) — and the error goes
+the same steps a dashboard viewer uses — see step 2 of
+{doc}`../cli/monitor/tls-certificates` — and the error goes
 away with no settings change. On Linux without root, set `SSL_CERT_FILE` to
 the certificate (or `SSL_CERT_DIR` to a hashed directory); these are
 OpenSSL's own overrides and `curl`, `git` and otto all honour them — on

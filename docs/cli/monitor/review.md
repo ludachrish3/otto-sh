@@ -17,8 +17,8 @@ never resolves, loads, or even looks for a lab.
 
 `SOURCE` must be a `.db` session archive written by `--live --db`, or a
 `.json` export — either downloaded from a running dashboard's **⋯ →
-Export**, or written by `otto test --monitor` (see [Monitoring during a
-test run](during-tests.md#monitoring-during-a-test-run)). Anything else is a fast,
+Export**, or written by `otto test --monitor` (see [Monitoring a
+run](../test/index.md#monitoring-a-run)). Anything else is a fast,
 clear CLI error — there is no silent partial load:
 
 - An **unrecognized suffix**, or a `.json`/`.db` that **doesn't parse as a

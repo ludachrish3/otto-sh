@@ -75,6 +75,6 @@ live
 review
 dashboard
 serving
+tls-certificates
 metrics
-during-tests
 ```

@@ -336,7 +336,12 @@ never moves either way.
 `--monitor` samples every host — or those `--monitor-hosts` matches — on a
 fixed interval for the whole run, emitting per-test start and end events
 automatically. At the end a `format:1` JSON snapshot of every metric and event
-is written to `<run dir>/monitor.json`, loadable with `otto monitor <path>`.
+is written to `<run dir>/monitor.json`, loadable with `otto monitor <path>`
+([Reviewing a capture](../monitor/review.md#reviewing-a-capture)):
+
+```bash
+otto --lab my_lab test --monitor --monitor-interval 2 --monitor-hosts router TestPerformance
+```
 
 `--monitor-output` overrides that destination and infers the format from the
 suffix: `.json` writes the self-contained snapshot, `.db` a SQLite session

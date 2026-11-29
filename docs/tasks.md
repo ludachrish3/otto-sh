@@ -100,7 +100,7 @@ line links to the one place that answers it.
 ## Monitor a run
 
 - watch CPU and memory on my hosts live — {doc}`cli/monitor/live`
-- monitor hosts while my tests run — {doc}`cli/monitor/during-tests`
+- monitor hosts while my tests run — [Monitoring a run](cli/test/index.md#monitoring-a-run)
 - open a capture someone sent me — {doc}`cli/monitor/review`
 - mark an event on the charts — [Marking events](cli/monitor/dashboard.md#marking-events)
 - chart numbers from my own log files — [CSV metric files](cli/monitor/metrics.md#csv-metric-files)
