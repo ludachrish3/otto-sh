@@ -2077,6 +2077,7 @@ PyPI, so it is not part of `make docs-lint` or the local gate; CI's
 docs/
 ├── overview.md               # Start here: what otto is
 ├── installation.md           # Start here: install flows, air-gapped, teams, offline docs
+├── tasks.md                  # Start here: goals, each linked to the section that answers it
 ├── setup/                    # Set up a project: scaffold, products, tests, coverage
 ├── use/                      # Use a project: driving a project someone else set up
 ├── extend/                   # Extend otto: custom products, hosts, parsers, backends, library use
