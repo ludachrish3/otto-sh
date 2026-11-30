@@ -3593,6 +3593,7 @@ member	otto.init:InitConfig.__eq__	method	sync	PK:other:-
 member	otto.init:InitConfig.__hash__	method	sync	-
 member	otto.init:InitConfig.embedded_gcov_dir	field
 member	otto.init:InitConfig.embedded_gcov_path	property:g--
+member	otto.init:InitConfig.field_prefix	property:g--
 member	otto.init:InitConfig.for_project	classmethod	sync	PK:root:- KO:name:S:"" KO:version:S:"0.1.0" KO:kmodcov_dir:S:"third_party/otto_kmodcov" KO:embedded_gcov_dir:S:"third_party/embedded-gcov-patch" KO:inline_hosts:B:false
 member	otto.init:InitConfig.init_module	property:g--
 member	otto.init:InitConfig.inline_hosts	field
@@ -3600,6 +3601,8 @@ member	otto.init:InitConfig.kmodcov_dir	field
 member	otto.init:InitConfig.kmodcov_path	property:g--
 member	otto.init:InitConfig.module_base	property:g--
 member	otto.init:InitConfig.name	field
+member	otto.init:InitConfig.option_prefix	property:g--
+member	otto.init:InitConfig.require_option_prefix	method	sync	-
 member	otto.init:InitConfig.root	field
 member	otto.init:InitConfig.version	field
 abstract	otto.init:InitConfig	@final @manifest:subclass=false

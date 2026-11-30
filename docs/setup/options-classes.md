@@ -29,9 +29,9 @@ startup for every command. In a project made by `otto init`, that is
 `pylib/<name>_instructions/__init__.py`, where `<name>` is the project's name
 with dashes turned into underscores (`my-lab` gives `my_lab_instructions`).
 That file already has a class `ProjectOptions` registered with
-`verbs=["run", "test"]`. Adding the `debug_level` field to it is all this
-step needs for `otto run` and `otto test`; change its `verbs=` to
-`otto.EVERY_VERB`, as above, to have the flag on `otto host` commands too.
+`verbs=otto.EVERY_VERB`, and three more that name fewer commands
+({doc}`../cli/init`). Adding the `debug_level` field to `ProjectOptions` is
+all this step needs.
 The class name is yours to choose: this page says `Acme`, and in
 a generated project you would write `otto.get_options(ProjectOptions)`. In a
 project you made by hand, the init module is the one named in the `init`

@@ -28,6 +28,11 @@ for every project."""
 _REFRESHABLE = {"schemas", "kmodcov", "embedded-gcov"}
 """Otto-owned areas an explicit request refreshes even when present."""
 
+_PREFIXED = {"tests", "instructions"}
+"""The areas whose files spell :attr:`~otto.init.config.InitConfig.option_prefix`:
+the init module's options classes and instructions, and the sample tests that
+read them. Only these refuse a name that gives an empty prefix."""
+
 _NEEDS = {"tests": ["instructions"]}
 """The example tests import ``ProjectOptions`` from the init module the instructions area writes."""
 
@@ -157,6 +162,8 @@ def scaffold(config: InitConfig, *, areas: list[str]) -> ScaffoldReport:
     present_before = set(detect_areas(root=root))
     prerequisites = _prerequisites(areas, present_before)
     ordered = [name for name in AREA_NAMES if name in {*areas, *prerequisites}]
+    if _PREFIXED.intersection(ordered):
+        config.require_option_prefix()
     notices = [_prerequisite_notice(name, areas) for name in prerequisites]
     writes: list[FileWrite] = []
     for name in ordered:
@@ -167,9 +174,11 @@ def scaffold(config: InitConfig, *, areas: list[str]) -> ScaffoldReport:
         # otto reads no init module to see what it declares, so it names the
         # module the tests import from and exactly what that module must hold.
         module = tests_init_module(root, config)
+        field = config.field_prefix
         notices.append(
-            f"the example tests import ProjectOptions from {module}: make sure {module} "
-            'declares @otto.options(verbs=["run", "test"]) class ProjectOptions with a '
-            "`message: str` field (the instructions area otto scaffolds does)."
+            f"the example tests import ProjectOptions and SuiteOptions from {module} and "
+            f"read ProjectOptions.{field}_message and SuiteOptions.{field}_note: make sure "
+            f"{module} declares both, as options classes registered for `otto test` "
+            "(the instructions area otto scaffolds does)."
         )
     return ScaffoldReport(ordered, prerequisites, writes, notices)

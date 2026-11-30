@@ -82,3 +82,42 @@ def test_for_project_still_refuses_a_missing_root(tmp_path: Path) -> None:
     with pytest.raises(InitInputError) as caught:
         InitConfig.for_project(tmp_path / "nope")
     assert caught.value.field == "root"
+
+
+@pytest.mark.parametrize(
+    ("name", "option_prefix", "field_prefix"),
+    [
+        ("widget", "widget", "widget"),
+        ("my-project 2.0", "my-project-2-0", "my_project_2_0"),
+        ("My_Proj", "my-proj", "my_proj"),
+        ("1x", "1x", "_1x"),
+    ],
+)
+def test_the_prefix_is_the_project_name_normalised_as_otto_normalises_it(
+    tmp_path: Path, name: str, option_prefix: str, field_prefix: str
+) -> None:
+    """The scaffold's flag and instruction prefix is otto's own project-name normalisation."""
+    from otto.pre_lab_scope import normalize
+
+    cfg = InitConfig(tmp_path, name, "0.1.0")
+    assert (cfg.option_prefix, cfg.field_prefix) == (option_prefix, field_prefix)
+    assert cfg.option_prefix == normalize(cfg.option_prefix)
+
+
+@pytest.mark.parametrize("name", ["___", "-.-", "  ", "---"])
+def test_a_name_with_no_letter_or_digit_still_makes_a_config(tmp_path: Path, name: str) -> None:
+    """Such a name has an empty prefix, but it is refused only where a prefix is written.
+
+    0.20.0 accepted it, and an existing project so named keeps every area
+    that writes no prefixed name (``tests/unit/init/test_init_scaffold.py``).
+    """
+    assert InitConfig(tmp_path, name, "0.1.0").option_prefix == ""
+
+
+@pytest.mark.parametrize("name", ["___", "-.-", "  "])
+def test_a_name_with_no_letter_or_digit_is_refused_naming_name(tmp_path: Path, name: str) -> None:
+    """Asked for its prefix, such a name refuses: each flag and instruction would begin ``-``."""
+    with pytest.raises(InitInputError) as caught:
+        InitConfig(tmp_path, name, "0.1.0").require_option_prefix()
+    assert caught.value.field == "name"
+    assert repr(name) in str(caught.value)

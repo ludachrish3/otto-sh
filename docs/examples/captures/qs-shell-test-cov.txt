@@ -60,7 +60,7 @@ INFO     @dut   | GCOV_PREFIX=/tmp/shout GCOV_PREFIX_STRIP=3 /tmp/quickstart/sho
 INFO     @dut > | HELLO WORLD
 
 ------------- generated xml file: /tmp/otto-gs/xdir/test/<run>/junit.xml -------------
-=== 4 passed, 1 deselected in <t>s ===
+=== 4 passed, 2 deselected in <t>s ===
 INFO     Archiving .gcda for wordcount on dut:/tmp/wordcount
 INFO     @dut   | { __otto_d=/tmp/wordcount; while ! test -e "$__otto_d" && ! test -L "$__otto_d";
          do __otto_d=${__otto_d%/*}; __otto_d=${__otto_d:-/}; done; test "$__otto_d" !=

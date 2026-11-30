@@ -13,10 +13,10 @@ otto for a team:
    {doc}`settings`) with every optional section present but commented out, the
    generated editor schemas
    (`.otto/schemas/` + `.vscode` wiring, see {doc}`../cli/schema/editors`), an example
-   lab host, and a `ProjectOptions` class that the example instructions module
-   registers for both `otto run` and `otto test`, and that the example tests
-   read — so `otto test TestExample` and `otto run smoke` share a `--message`
-   flag out of the box. `otto init --all`
+   lab host, and an example instructions module whose `ProjectOptions` class is
+   registered for every command and read by the example tests — so in the
+   `acme` project `otto test TestExample` and `otto run acme-smoke` share an
+   `--acme-message` flag out of the box. `otto init --all`
    scaffolds everything with no prompts; bare `otto init` asks per missing
    area; `otto init --schemas` also *refreshes* the generated schemas after an
    otto upgrade. See {doc}`../installation` and {doc}`../cli/index`.

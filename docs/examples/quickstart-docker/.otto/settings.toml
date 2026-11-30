@@ -6,6 +6,7 @@ version = "0.1.0"
 
 # doc: begin libs
 libs = ["pylib"]
+init = ["quickstart_docker"]
 tests = ["tests"]
 # doc: end libs
 

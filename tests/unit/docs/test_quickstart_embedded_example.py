@@ -193,7 +193,9 @@ ARCHIVE_MEMBERS = [
     "ext/src/ext.c",
     "ext/src/cov_entry.c",
     "pylib/quickstart_embedded/__init__.py",
+    "pylib/quickstart_embedded/options.py",
     "tests/test_mathops.py",
+    "tests/test_option_kinds.py",
     "tests/unit/CMakeLists.txt",
     "tests/unit/test_mathops.cpp",
 ]

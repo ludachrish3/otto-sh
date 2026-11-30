@@ -515,6 +515,9 @@ depends_on = [
     # otto.session.lab: the doctor builds the selected lab through build_lab,
     # the one lab-build decision `otto --lab X` and open_context share.
     "otto.session.lab",
+    # otto.pre_lab_scope: normalize, the project-name normalisation the
+    # scaffold's flag and instruction prefix is (InitConfig.option_prefix).
+    "otto.pre_lab_scope",
 ]
 
 [[modules]]

@@ -306,7 +306,12 @@ where `otto test` finds this page's tests ({doc}`../../configuration/settings`):
 ```{literalinclude} ../../examples/quickstart-shell/pylib/quickstart_shell/__init__.py
 :language: python
 :caption: pylib/quickstart_shell/\_\_init\_\_.py
+:end-before: "# doc: begin option-registrations"
 ```
+
+The rest of the init module registers the classes of the project's
+`options.py`, which shows the four kinds of options class, and defines two
+hostless instructions that read them ({doc}`../shared-setup`).
 
 A test monitors the lab's Unix hosts (here just `dut`, see
 {doc}`../selecting-hosts`) while `shout` runs, then checks that the metric

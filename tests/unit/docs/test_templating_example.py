@@ -24,10 +24,10 @@ from pathlib import Path
 
 import pytest
 import rich
-from typer.testing import CliRunner
 
 from otto import bootstrap
-from otto.cli.main import app, entry
+from otto.cli.main import entry
+from tests._fixtures.example_project import copy_project, invoke_app
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.templating import conftest as _templating
 
@@ -45,30 +45,17 @@ PAGE_HOME = "/home/me"
 """Where the page shows a project's directory, in place of the scratch copy's parent."""
 ENTRY = "lab_data/layouts/router-lab.jsonnet"
 
-runner = CliRunner()
-
-
-def _copy(project: Path, name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Copy *project* to ``tmp_path/name``, the only project ``OTTOPATH`` names, as the cwd."""
-    root = tmp_path / name
-    shutil.copytree(project, root)
-    monkeypatch.setenv("OTTOPATH", str(root))
-    monkeypatch.setenv("COLUMNS", "80")
-    monkeypatch.delenv("OTTO_LAB", raising=False)
-    monkeypatch.chdir(root)
-    return root
-
 
 @pytest.fixture
 def routers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, otto_home: Path) -> Path:
     """A scratch copy of the router example, as ``routers/``."""
-    return _copy(PROJECT, "routers", tmp_path, monkeypatch)
+    return copy_project(PROJECT, "routers", tmp_path, monkeypatch)
 
 
 @pytest.fixture
 def benches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, otto_home: Path) -> Path:
     """A scratch copy of the simple example, as ``benches/``."""
-    return _copy(SIMPLE, "benches", tmp_path, monkeypatch)
+    return copy_project(SIMPLE, "benches", tmp_path, monkeypatch)
 
 
 def _page_text(root: Path, text: str) -> str:
@@ -80,8 +67,7 @@ def _page_text(root: Path, text: str) -> str:
 
 def _otto(root: Path, *args: str) -> tuple[int, str]:
     """Run ``otto ARGS`` over a fresh composition root; return its exit code and its output."""
-    bootstrap._reset()  # the root conftest snapshot-restores bootstrap's caches
-    result = runner.invoke(app, list(args))
+    result = invoke_app(*args)
     return result.exit_code, _page_text(root, result.output)
 
 

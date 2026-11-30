@@ -546,7 +546,7 @@ import logging
 
 import pytest
 
-from {init_module} import ProjectOptions
+from {init_module} import ProjectOptions, SuiteOptions
 
 logger = logging.getLogger(__name__)
 
@@ -562,9 +562,9 @@ class TestExample:
         A fixture defined ON the class at class scope is a classmethod. Make it
         `async` and it runs on the run's one event loop, like every test — open
         host sessions here, `yield` them, and close them after the yield.
-        `ctx.options(ProjectOptions)` is this run's `--message`.
+        `ctx.options(ProjectOptions)` holds this run's `--{option_prefix}-message`.
         """
-        text = ctx.options(ProjectOptions).message
+        text = ctx.options(ProjectOptions).{field_prefix}_message
         logger.info("tests starting: %s", text)
         return text
 
@@ -574,10 +574,11 @@ class TestExample:
 
     async def test_expect_and_artifacts(self, ctx, expect, test_dir) -> None:
         """`expect` records a failure without stopping the test; `test_dir` is this
-        test's own artifact directory under the run's output dir."""
+        test's own artifact directory under the run's output dir. The file's name
+        is `--{option_prefix}-note`, a flag only `otto test` takes."""
         expect(len("otto") == 4, msg="four letters")
-        note = test_dir / "message.txt"
-        note.write_text(ctx.options(ProjectOptions).message)
+        note = test_dir / ctx.options(SuiteOptions).{field_prefix}_note
+        note.write_text(ctx.options(ProjectOptions).{field_prefix}_message)
         assert note.exists()
 
 
@@ -655,21 +656,63 @@ from otto.instructions import instruction
 logger = logging.getLogger(__name__)
 
 
-@otto.options(verbs=["run", "test"])
+# Options classes: `@otto.options` makes each a pydantic dataclass, so every
+# field is validated, and its `verbs=` names the commands that take its fields
+# as flags. A test reads the values with `ctx.options(<class>)`, importing the
+# class from this module; an instruction takes a parameter of the class. The
+# four below are the four kinds. Their flags and the instruction names start
+# with this project's name, so they never clash with another project's on the
+# same OTTOPATH. See
+# https://otto-sh.readthedocs.io/en/stable/setup/options-classes.html
+
+
+@otto.options(verbs=otto.EVERY_VERB)
 class ProjectOptions:
-    """Flags every `otto test` run and every `otto run` instruction takes.
+    """Flags every otto command takes: `otto test`, `otto run`, `otto host`, ..."""
 
-    `@otto.options` makes the class a pydantic dataclass, so every field is
-    validated, and `verbs=["run", "test"]` registers it for both verbs, so
-    every field is a flag on both. A test reads the values with
-    `ctx.options(ProjectOptions)`, importing the class from this module; an
-    instruction takes a `ProjectOptions` parameter. See
-    https://otto-sh.readthedocs.io/en/stable/setup/options-classes.html
-    """
-
-    message: Annotated[
-        str, typer.Option(help="Message the sample tests and instruction log.")
+    {field_prefix}_message: Annotated[
+        str,
+        typer.Option(
+            "--{option_prefix}-message", help="Message the sample tests and instructions log."
+        ),
     ] = "hello from {name}"
+
+
+@otto.options(verbs=["test"])
+class SuiteOptions:
+    """Flags only `otto test` takes."""
+
+    {field_prefix}_note: Annotated[
+        str,
+        typer.Option("--{option_prefix}-note", help="File the sample test writes the message to."),
+    ] = "message.txt"
+
+
+@otto.options(verbs=["run"])
+class RunOptions:
+    """Flags every `otto run` instruction takes."""
+
+    {field_prefix}_loud: Annotated[
+        bool,
+        typer.Option(
+            "--{option_prefix}-loud/--no-{option_prefix}-loud", help="Uppercase the message."
+        ),
+    ] = False
+
+
+@otto.options(verbs=["run {option_prefix}-smoke"])
+class SmokeOptions:
+    """Flags only `otto run {option_prefix}-smoke` takes."""
+
+    {field_prefix}_times: Annotated[
+        int, typer.Option("--{option_prefix}-times", help="Times to log the message.")
+    ] = 1
+
+
+# A product hook or a host method reads the same values under every command
+# that covers the class (`otto host <id> install` too):
+#
+#     otto.get_options(ProjectOptions).{field_prefix}_message
 
 
 # `install`, `uninstall`, `cleanup`, `get-logs`, `install-tools`,
@@ -705,17 +748,28 @@ class ProjectOptions:
 # See https://otto-sh.readthedocs.io/en/stable/cli/run/defaults.html
 
 
-@instruction()
-async def smoke(
-    opts: ProjectOptions,
-    loud: Annotated[bool, typer.Option(help="Uppercase the message.")] = False,
-) -> None:
+@instruction("{option_prefix}-smoke")
+async def smoke(project: ProjectOptions, run: RunOptions, opts: SmokeOptions) -> None:
     """Log the project-wide message — replace with your first real instruction.
 
-    `opts` is injected: ProjectOptions is registered for `run`, so `--message`
-    is already a flag here. `--loud` is this instruction's own.
+    Each parameter is injected with the values of its class's flags:
+    `--{option_prefix}-message` (every command), `--{option_prefix}-loud` (every
+    instruction) and `--{option_prefix}-times` (this instruction alone).
     """
-    logger.info(opts.message.upper() if loud else opts.message)
+    message = project.{field_prefix}_message
+    for _ in range(opts.{field_prefix}_times):
+        logger.info(message.upper() if run.{field_prefix}_loud else message)
+
+
+@instruction("{option_prefix}-wave")
+async def wave(project: ProjectOptions, run: RunOptions) -> None:
+    """Log the project-wide message once.
+
+    It takes `--{option_prefix}-message` and `--{option_prefix}-loud`;
+    `--{option_prefix}-times` is `{option_prefix}-smoke`'s alone.
+    """
+    message = project.{field_prefix}_message
+    logger.info(message.upper() if run.{field_prefix}_loud else message)
 
 
 # An instruction can walk every host the lab holds with all_hosts(), and narrow

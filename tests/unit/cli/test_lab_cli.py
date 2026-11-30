@@ -13,10 +13,10 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-from otto import bootstrap
 from otto.cli.main import app
 from otto.cli.registry import CLI_COMMANDS
 from tests._fixtures.cli_registry import builtin_command_names
+from tests._fixtures.example_project import invoke_app
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.templating import conftest as _templating
 from tests.unit.templating._lab_project import (
@@ -55,8 +55,7 @@ def test_lab_render_needs_no_lab(tmp_path, monkeypatch, otto_home):
     sut = project(tmp_path / "sut", jsonnet_source(paths=[str(entry)]))
     monkeypatch.setenv("OTTOPATH", str(sut.root))
     monkeypatch.delenv("OTTO_LAB", raising=False)
-    bootstrap._reset()  # the root conftest snapshot-restores bootstrap's caches
-    result = runner.invoke(app, ["lab", "render", str(entry)])
+    result = invoke_app("lab", "render", str(entry))
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == {"labs": {"bench": {}}}
 
@@ -86,14 +85,8 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, otto_home: Path) -> P
     return sut.root
 
 
-def _root(*args: str):
-    """Invoke the root app as ``otto`` with *args*, over a fresh composition root."""
-    bootstrap._reset()  # the root conftest snapshot-restores bootstrap's caches
-    return runner.invoke(app, list(args))
-
-
 def test_global_lab_option_explains_a_host(bench):
-    result = _root("-l", "bench", "lab", "explain", "dut")
+    result = invoke_app("-l", "bench", "lab", "explain", "dut")
     assert result.exit_code == 0, result.output
     assert "lab file" in result.stdout
     assert "source: sut/json#1" in result.stdout.splitlines()
@@ -101,7 +94,7 @@ def test_global_lab_option_explains_a_host(bench):
 
 def test_explain_unknown_host_names_the_lab_and_its_hosts(bench):
     """An id no host has prints the shared unknown-id message, unquoted, and exits 1."""
-    result = _root("-l", "bench", "lab", "explain", "ghost")
+    result = invoke_app("-l", "bench", "lab", "explain", "ghost")
     assert result.exit_code == 1, result.output
     assert "No host 'ghost' in lab 'bench'. Available: ['dut', 'local']" in result.output
     assert '"No host' not in result.output
@@ -121,7 +114,7 @@ def test_explain_presents_no_reservation_gate(bench, monkeypatch):
     )
     presented: list[Any] = []
     monkeypatch.setattr(invoke, "present_reservation_gate", presented.append)
-    result = _root("-l", "bench", "lab", "explain", "dut")
+    result = invoke_app("-l", "bench", "lab", "explain", "dut")
     assert result.exit_code == 0, result.output
     assert presented == []
     # The gate it would have presented is the session's, and it refuses.
@@ -130,20 +123,20 @@ def test_explain_presents_no_reservation_gate(bench, monkeypatch):
 
 
 def test_unknown_lab_fails_like_other_verbs(bench):
-    explained = _root("-l", "nosuch", "lab", "explain", "dut")
-    other = _root("-l", "nosuch", "host", "dut", "exec", "true")
+    explained = invoke_app("-l", "nosuch", "lab", "explain", "dut")
+    other = invoke_app("-l", "nosuch", "host", "dut", "exec", "true")
     assert explained.exit_code == other.exit_code == 1
     assert type(explained.exception) is type(other.exception)
     assert str(explained.exception) == str(other.exception)
     assert "nosuch" in str(explained.exception)
     assert (explained.output, other.output) == ("", "")
-    missing = _root("lab", "explain", "dut")
+    missing = invoke_app("lab", "explain", "dut")
     assert missing.exit_code == 2
     assert "Missing option '--lab' / '-l'" in missing.output
 
 
 def test_explain_lab_option_is_unknown(bench):
-    result = _root("lab", "explain", "dut", "--lab", "bench")
+    result = invoke_app("lab", "explain", "dut", "--lab", "bench")
     assert result.exit_code == 2
     assert "No such option: --lab" in result.output
 
@@ -169,7 +162,7 @@ def test_explain_reuses_the_session_lab_and_view(bench, monkeypatch):
 
     monkeypatch.setattr(session_lab, "build_lab_and_view", counting_build)
     monkeypatch.setattr(inspect, "explain_host", spy_explain)
-    result = _root("-l", "bench", "lab", "explain", "dut")
+    result = invoke_app("-l", "bench", "lab", "explain", "dut")
     assert result.exit_code == 0, result.output
     [built] = builds
     [call] = explained

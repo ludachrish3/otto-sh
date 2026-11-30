@@ -56,19 +56,20 @@ def test_init_then_full_verification_flow(tmp_path: Path) -> None:
     assert r.returncode == 0, r.stdout + r.stderr
 
     # Closes the gap left by Task B2: the scaffolded pylib/<name>_instructions
-    # module registers a `smoke` instruction via @instruction() — assert it is
+    # module registers a `widget-smoke` instruction via @instruction() — assert it is
     # actually importable and runnable through `otto run`, not just present on
     # disk. `otto run` is not lab_free either, so --lab is required here too.
-    r = run_otto(["run", "smoke"], xdir=xdir, roots=project, lab="example_lab")
+    r = run_otto(["run", "widget-smoke"], xdir=xdir, roots=project, lab="example_lab")
     assert r.returncode == 0, r.stdout + r.stderr
     assert "hello from widget" in (r.stdout + r.stderr)
 
-    # The project-wide ProjectOptions flag rides BOTH verbs (the init module
-    # registers it for run and test): an unknown flag would exit 2 at parse
-    # time, and the test writes the value it read via ctx.options into its
-    # test_dir, so the flag demonstrably reached the test.
+    # The project-wide ProjectOptions flag rides every command (the init module
+    # registers it with otto.EVERY_VERB), and SuiteOptions' --widget-note only
+    # otto test: an unknown flag would exit 2 at parse time, and the test
+    # writes the message it read via ctx.options into its test_dir, under the
+    # file name --widget-note gave, so both flags demonstrably reached the test.
     r = run_otto(
-        ["test", "TestExample", "--message", "hi-from-e2e"],
+        ["test", "TestExample", "--widget-message", "hi-from-e2e", "--widget-note", "note.txt"],
         xdir=xdir,
         roots=project,
         lab="example_lab",
@@ -76,7 +77,7 @@ def test_init_then_full_verification_flow(tmp_path: Path) -> None:
     assert r.returncode == 0, r.stdout + r.stderr
     notes = sorted(
         layout.command_output_dir(xdir, "test").glob(
-            "*/test_example/TestExample/test_expect_and_artifacts/message.txt"
+            "*/test_example/TestExample/test_expect_and_artifacts/note.txt"
         )
     )
     assert notes, sorted(
@@ -85,12 +86,17 @@ def test_init_then_full_verification_flow(tmp_path: Path) -> None:
     assert notes[-1].read_text() == "hi-from-e2e"
 
     r = run_otto(
-        ["run", "smoke", "--message", "hi-from-e2e"], xdir=xdir, roots=project, lab="example_lab"
+        ["run", "widget-smoke", "--widget-message", "hi-from-e2e"],
+        xdir=xdir,
+        roots=project,
+        lab="example_lab",
     )
     assert r.returncode == 0, r.stdout + r.stderr
     assert "hi-from-e2e" in (r.stdout + r.stderr)
 
-    r = run_otto(["run", "smoke", "--loud"], xdir=xdir, roots=project, lab="example_lab")
+    r = run_otto(
+        ["run", "widget-smoke", "--widget-loud"], xdir=xdir, roots=project, lab="example_lab"
+    )
     assert r.returncode == 0, r.stdout + r.stderr
     assert "HELLO FROM WIDGET" in (r.stdout + r.stderr)
 
@@ -127,7 +133,7 @@ def test_a_single_area_scaffold_runs(tmp_path: Path, area: str) -> None:
 
     if area == "--tests":
         r = run_otto(
-            ["test", "TestExample", "--message", "tests-alone"],
+            ["test", "TestExample", "--widget-message", "tests-alone"],
             xdir=xdir,
             roots=project,
             lab="example_lab",
@@ -140,7 +146,7 @@ def test_a_single_area_scaffold_runs(tmp_path: Path, area: str) -> None:
     else:
         assert not (project / "tests" / "test_example.py").exists()
         r = run_otto(
-            ["run", "smoke", "--message", "instructions-alone"],
+            ["run", "widget-smoke", "--widget-message", "instructions-alone"],
             xdir=xdir,
             roots=project,
             lab="example_lab",

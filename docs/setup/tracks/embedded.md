@@ -290,7 +290,13 @@ The tests call the extension's exported functions through one helper:
 ```{literalinclude} ../../examples/quickstart-embedded/pylib/quickstart_embedded/__init__.py
 :language: python
 :caption: pylib/quickstart_embedded/\_\_init\_\_.py
+:end-before: "# doc: begin option-registrations"
 ```
+
+The package is also the project's init module (`init` in `.otto/settings.toml`):
+the rest of it registers the classes of the project's `options.py`, which
+shows the four kinds of options class, and defines two hostless instructions
+that read them ({doc}`../shared-setup`).
 
 ```{literalinclude} ../../examples/quickstart-embedded/tests/test_mathops.py
 :language: python

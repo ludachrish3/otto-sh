@@ -467,7 +467,12 @@ page's tests ({doc}`../../configuration/settings`):
 ```{literalinclude} ../../examples/quickstart-kmod/pylib/quickstart_kmod/__init__.py
 :language: python
 :caption: pylib/quickstart_kmod/\_\_init\_\_.py
+:end-before: "# doc: begin option-registrations"
 ```
+
+The rest of the init module registers the classes of the project's
+`options.py`, which shows the four kinds of options class, and defines two
+hostless instructions that read them ({doc}`../shared-setup`).
 
 ```{literalinclude} ../../examples/quickstart-kmod/tests/test_monitoring.py
 :language: python

@@ -544,7 +544,9 @@ def test_doctor_and_next_steps_read_one_templated_outcome(tmp_path, otto_home, m
 
     monkeypatch.setattr(doctor, "templated_outcome", recording)
     assert lab_problems(check(sut.root, view)) == []
-    commands = try_it_commands(sut.root, "kmodcov", "egcov", cwd=sut.root, view=view)
+    commands = try_it_commands(
+        sut.root, "kmodcov", "egcov", cwd=sut.root, view=view, option_prefix="widget"
+    )
     assert commands == [f"otto --lab {EXAMPLE_LAB_NAME} --list-hosts"]
     [from_doctor, from_next_steps] = seen
     assert from_doctor.membership == from_next_steps.membership

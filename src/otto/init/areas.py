@@ -44,6 +44,8 @@ from .templates import (
 from .write_policy import FileWrite, append_block, write_file
 
 if TYPE_CHECKING:
+    import ast
+
     from ..labs.sources import LabSourceState
 
 
@@ -202,7 +204,7 @@ def _first_declared_module(root: Path) -> str | None:
 
 
 def tests_init_module(root: Path, config: InitConfig) -> str:
-    """The init module the example tests import ``ProjectOptions`` from.
+    """The init module the example tests import ``ProjectOptions`` and ``SuiteOptions`` from.
 
     The first declared init module — it is imported at startup and is the one
     a found instructions area holds — else the module the scaffold writes.
@@ -286,6 +288,67 @@ def template_tests_present(root: Path) -> bool:
         if TEMPLATE_TEST_CLASS in classes and TEMPLATE_TEST_FUNCTION in functions:
             return True
     return False
+
+
+def scaffolded_smoke(root: Path, option_prefix: str) -> str | None:
+    """Return the sample instruction *root*'s init modules register, else ``None``.
+
+    ``<option_prefix>-smoke``, the one the scaffold writes now, else
+    ``smoke``, the one a 0.20.0 scaffold wrote. *option_prefix* is the
+    scaffold's own (:attr:`~otto.init.config.InitConfig.option_prefix`),
+    given by the caller; an empty one asks for ``smoke`` alone. Read as
+    :func:`template_tests_present` reads the tests, without importing: each
+    declared init module that resolves is parsed, and an ``instruction``
+    decorator call on a top-level function names an instruction (its string
+    argument or ``name=``, else the function's name with ``_`` turned into
+    ``-``). An unreadable or unparsable module registers nothing here.
+    """
+    import ast
+
+    from ..config.project import find_init_module
+
+    libs = instruction_libs(root)
+    names: set[str] = set()
+    for module in declared_init(root) or []:
+        spec = find_init_module(module, libs) if _is_module_name(module) else None
+        if spec is None:
+            continue
+        path = _module_path(spec)
+        try:
+            tree = ast.parse(path.read_bytes(), filename=str(path))
+        except (SyntaxError, ValueError, OSError):
+            continue
+        names |= _instruction_names(tree)
+    wanted = [f"{option_prefix}-smoke"] if option_prefix else []
+    return next((name for name in [*wanted, "smoke"] if name in names), None)
+
+
+def _instruction_names(tree: "ast.Module") -> set[str]:
+    """Return the names the top-level ``@instruction(...)`` functions of *tree* register."""
+    import ast
+
+    found: set[str] = set()
+    for node in tree.body:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for deco in node.decorator_list:
+            if not isinstance(deco, ast.Call):
+                continue
+            callee = deco.func
+            called = (
+                callee.id
+                if isinstance(callee, ast.Name)
+                else callee.attr
+                if isinstance(callee, ast.Attribute)
+                else None
+            )
+            if called != "instruction":
+                continue
+            given = [*deco.args[:1], *(k.value for k in deco.keywords if k.arg == "name")]
+            named = [g.value for g in given if isinstance(g, ast.Constant)]
+            text = [n for n in named if isinstance(n, str)]
+            found.add(text[0] if text else node.name.replace("_", "-"))
+    return found
 
 
 def _detect_tests(root: Path) -> bool:
@@ -461,9 +524,17 @@ def _scaffold_lab(config: InitConfig, areas: list[str]) -> AreaWrite:  # noqa: A
 
 
 def _scaffold_tests(config: InitConfig, areas: list[str]) -> AreaWrite:  # noqa: ARG001 — uniform signature
-    """Write the example tests; they import ``ProjectOptions`` from :func:`tests_init_module`."""
+    """Write the example tests; they import their options classes from :func:`tests_init_module`.
+
+    Their fields carry :attr:`~otto.init.config.InitConfig.field_prefix`, as the
+    scaffolded init module's do.
+    """
     tests_dir = config.root / "tests"
-    example = TEST_EXAMPLE_TEMPLATE.format(init_module=tests_init_module(config.root, config))
+    example = TEST_EXAMPLE_TEMPLATE.format(
+        init_module=tests_init_module(config.root, config),
+        option_prefix=config.option_prefix,
+        field_prefix=config.field_prefix,
+    )
     return AreaWrite(
         [
             write_file(tests_dir / TEMPLATE_TEST_FILE, example, "user"),
@@ -506,7 +577,11 @@ def _scaffold_instructions(config: InitConfig, areas: list[str]) -> AreaWrite:  
     writes.append(
         write_file(
             base.joinpath(*parts, "__init__.py"),
-            INSTRUCTIONS_TEMPLATE.format(name=config.name),
+            INSTRUCTIONS_TEMPLATE.format(
+                name=config.name,
+                option_prefix=config.option_prefix,
+                field_prefix=config.field_prefix,
+            ),
             "user",
         )
     )

@@ -284,6 +284,10 @@ finds this page's tests ({doc}`../../configuration/settings`):
 :end-before: "# doc: end libs"
 ```
 
+`init` imports `quickstart_docker` at startup. It registers the classes of the
+project's `options.py`, which shows the four kinds of options class, and
+defines two hostless instructions that read them ({doc}`../shared-setup`).
+
 The tests run each tool through one helper:
 
 ```{literalinclude} ../../examples/quickstart-docker/pylib/quickstart_docker/tools.py

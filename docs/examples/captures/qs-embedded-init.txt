@@ -10,7 +10,7 @@ created third_party/embedded-gcov-patch-consumer/README.md
 │ schemas       │ not present │ no .otto/schemas/*.schema.json                       │
 │ lab           │ ✓           │                                                      │
 │ tests         │ ✓           │                                                      │
-│ instructions  │ not present │ no init modules declared                             │
+│ instructions  │ ✓           │                                                      │
 │ kmodcov       │ not present │ no kmodcov dev tool declared and no vendored library │
 │ embedded-gcov │ scaffolded  │                                                      │
 └───────────────┴─────────────┴──────────────────────────────────────────────────────┘

@@ -65,7 +65,7 @@ creds:     json:/tmp/otto-gs/acme/lab_data/creds.json
 │          otto test --list-tests                                              │
 │          otto --lab example_lab test TestExample                             │
 │          otto --lab example_lab test test_example_function                   │
-│          otto --lab example_lab run smoke                                    │
+│          otto --lab example_lab run acme-smoke                               │
 │                                                                              │
 │  4. Probe your hosts:                                                        │
 │                                                                              │
