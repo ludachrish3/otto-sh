@@ -26,9 +26,9 @@ _EXPORTS_WHEN_INACTIVE = 3
 
 
 def _render(root: Path, roots: str, *, width: int = 300) -> str:
-    """Print the block exactly as ``otto init`` does, on a *width*-column console."""
+    """Print the block as ``otto init --name widget`` does, on a *width*-column console."""
     console = Console(width=width, record=True, color_system=None)
-    steps = next_steps_panel(root, roots=roots, width=width)
+    steps = next_steps_panel(root, roots=roots, width=width, option_prefix="widget")
     console.print(steps.renderable, soft_wrap=steps.soft_wrap)
     return console.export_text()
 
@@ -176,7 +176,7 @@ def test_a_full_project_tries_the_example_lab_tests_and_instruction(tmp_path: Pa
         "otto test --list-tests",
         "otto --lab example_lab test TestExample",
         "otto --lab example_lab test test_example_function",
-        "otto --lab example_lab run smoke",
+        "otto --lab example_lab run widget-smoke",
     ]
 
 

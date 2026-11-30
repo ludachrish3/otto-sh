@@ -21,8 +21,9 @@ arguments, and `--list-tests` lists what they select.
 :file: ../../_static/generated/termynal/help-test.html
 ```
 
-The capture comes from the docs' example project, `acme`, so its `--message`
-default reads `hello from acme`; in a scaffolded project it names that project.
+The capture comes from the docs' example project, `acme`, so its flags are
+`--acme-message` and `--acme-note`, and the first's default reads
+`hello from acme`; in a scaffolded project they name that project.
 
 ## Synopsis
 

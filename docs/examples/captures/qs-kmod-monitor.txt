@@ -18,6 +18,6 @@ INFO     @dut   | cat /sys/module/qs_wordcount/parameters/words
 INFO     @dut > | 3
 
 ------------- generated xml file: /tmp/otto-gs/xdir/test/<run>/junit.xml -------------
-=== 1 passed, 3 deselected in <t>s ===
+=== 1 passed, 4 deselected in <t>s ===
 
 Output directory: /tmp/otto-gs/xdir/test/<run>

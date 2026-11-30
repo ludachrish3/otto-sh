@@ -19,13 +19,17 @@ def test_a_full_project_tries_the_example_lab_tests_and_instruction(tmp_path: Pa
         InitConfig(tmp_path, "widget", "0.1.0"), areas=["settings", "lab", "tests", "instructions"]
     )
     assert try_it_commands(
-        tmp_path, "third_party/otto_kmodcov", "third_party/embedded-gcov-patch", cwd=tmp_path
+        tmp_path,
+        "third_party/otto_kmodcov",
+        "third_party/embedded-gcov-patch",
+        cwd=tmp_path,
+        option_prefix="widget",
     ) == [
         "otto --lab example_lab --list-hosts",
         "otto test --list-tests",
         "otto --lab example_lab test TestExample",
         "otto --lab example_lab test test_example_function",
-        "otto --lab example_lab run smoke",
+        "otto --lab example_lab run widget-smoke",
     ]
 
 
@@ -38,20 +42,84 @@ def test_inline_hosts_offers_the_same_commands_as_the_three_file_lab(
         areas=["settings", "lab", "tests", "instructions"],
     )
     assert try_it_commands(
-        tmp_path, "third_party/otto_kmodcov", "third_party/embedded-gcov-patch", cwd=tmp_path
+        tmp_path,
+        "third_party/otto_kmodcov",
+        "third_party/embedded-gcov-patch",
+        cwd=tmp_path,
+        option_prefix="widget",
     ) == [
         "otto --lab example_lab --list-hosts",
         "otto test --list-tests",
         "otto --lab example_lab test TestExample",
         "otto --lab example_lab test test_example_function",
-        "otto --lab example_lab run smoke",
+        "otto --lab example_lab run widget-smoke",
     ]
+
+
+def test_next_steps_name_the_derived_smoke(tmp_path: Path) -> None:
+    """The instruction offered is the scaffold's own, named with the project's prefix."""
+    scaffold(
+        InitConfig(tmp_path, "My_Proj 2.0", "0.1.0"),
+        areas=["settings", "lab", "tests", "instructions"],
+    )
+    assert _tries(tmp_path, "my-proj-2-0")[-1] == "otto --lab example_lab run my-proj-2-0-smoke"
+
+
+def _init_module(root: Path) -> Path:
+    """The init module a ``widget`` scaffold wrote."""
+    return root / "pylib" / "widget_instructions" / "__init__.py"
+
+
+def test_a_0_20_0_scaffold_offers_its_own_smoke(tmp_path: Path) -> None:
+    """A project scaffolded by 0.20.0 registers ``smoke``: that is offered, not ``widget-smoke``."""
+    scaffold(
+        InitConfig(tmp_path, "widget", "0.1.0"), areas=["settings", "lab", "tests", "instructions"]
+    )
+    _init_module(tmp_path).write_text(
+        "from otto.instructions import instruction\n\n\n"
+        "@instruction()\nasync def smoke() -> None:\n    pass\n"
+    )
+    assert _tries(tmp_path, "widget")[-1] == "otto --lab example_lab run smoke"
+
+
+def test_no_sample_instruction_offers_none(tmp_path: Path) -> None:
+    """An init module with neither instruction gets no ``run`` line, whatever its prefix."""
+    scaffold(
+        InitConfig(tmp_path, "widget", "0.1.0"), areas=["settings", "lab", "tests", "instructions"]
+    )
+    _init_module(tmp_path).write_text(
+        "from otto.instructions import instruction\n\n\n"
+        '@instruction("deploy")\nasync def widget_smoke() -> None:\n    pass\n'
+    )
+    assert not any(" run " in line for line in _tries(tmp_path, "widget"))
+
+
+def test_the_prefix_offered_is_the_callers_not_the_settings_name(tmp_path: Path) -> None:
+    """Settings name ``bar``; this run scaffolds with ``--name foo``: ``foo-smoke`` is offered."""
+    from tests._fixtures.project_scaffold import make_project
+
+    make_project(
+        tmp_path,
+        name="bar",
+        extra=(
+            'libs = ["pylib"]\ninit = ["bar_instructions"]\n\n'
+            '[[lab.sources]]\nbackend = "json"\npaths = ["lab_data"]\n'
+        ),
+    )
+    scaffold(InitConfig(tmp_path, "foo", "0.1.0"), areas=["lab", "instructions"])
+    tried = _tries(tmp_path, "foo")
+    assert tried[-1] == "otto --lab example_lab run foo-smoke"
+    assert not any("bar-smoke" in line for line in tried)
 
 
 def test_a_kmodcov_only_project_gets_only_the_library_check(tmp_path: Path) -> None:
     scaffold(InitConfig(tmp_path, "widget", "0.1.0"), areas=["kmodcov"])
     assert try_it_commands(
-        tmp_path, "third_party/otto_kmodcov", "third_party/embedded-gcov-patch", cwd=tmp_path
+        tmp_path,
+        "third_party/otto_kmodcov",
+        "third_party/embedded-gcov-patch",
+        cwd=tmp_path,
+        option_prefix="widget",
     ) == ["otto cov kmodcov check third_party/otto_kmodcov"]
 
 
@@ -62,14 +130,22 @@ def test_the_library_path_is_absolute_when_the_cwd_is_elsewhere(tmp_path: Path) 
     elsewhere = tmp_path / "other"
     elsewhere.mkdir()
     assert try_it_commands(
-        root, "third_party/otto_kmodcov", "third_party/embedded-gcov-patch", cwd=elsewhere
+        root,
+        "third_party/otto_kmodcov",
+        "third_party/embedded-gcov-patch",
+        cwd=elsewhere,
+        option_prefix="widget",
     ) == [f"otto cov kmodcov check {root / 'third_party' / 'otto_kmodcov'}"]
 
 
 def test_an_empty_root_has_nothing_to_try(tmp_path: Path) -> None:
     assert (
         try_it_commands(
-            tmp_path, "third_party/otto_kmodcov", "third_party/embedded-gcov-patch", cwd=tmp_path
+            tmp_path,
+            "third_party/otto_kmodcov",
+            "third_party/embedded-gcov-patch",
+            cwd=tmp_path,
+            option_prefix="widget",
         )
         == []
     )
@@ -78,14 +154,22 @@ def test_an_empty_root_has_nothing_to_try(tmp_path: Path) -> None:
 def test_an_embedded_gcov_only_project_gets_only_the_patch_check(tmp_path: Path) -> None:
     scaffold(InitConfig(tmp_path, "widget", "0.1.0"), areas=["embedded-gcov"])
     assert try_it_commands(
-        tmp_path, "third_party/otto_kmodcov", "third_party/embedded-gcov-patch", cwd=tmp_path
+        tmp_path,
+        "third_party/otto_kmodcov",
+        "third_party/embedded-gcov-patch",
+        cwd=tmp_path,
+        option_prefix="widget",
     ) == ["otto cov embedded-gcov check third_party/embedded-gcov-patch"]
 
 
 def test_both_checks_are_offered_when_both_areas_are_present(tmp_path: Path) -> None:
     scaffold(InitConfig(tmp_path, "widget", "0.1.0"), areas=["kmodcov", "embedded-gcov"])
     assert try_it_commands(
-        tmp_path, "third_party/otto_kmodcov", "third_party/embedded-gcov-patch", cwd=tmp_path
+        tmp_path,
+        "third_party/otto_kmodcov",
+        "third_party/embedded-gcov-patch",
+        cwd=tmp_path,
+        option_prefix="widget",
     ) == [
         "otto cov kmodcov check third_party/otto_kmodcov",
         "otto cov embedded-gcov check third_party/embedded-gcov-patch",
@@ -99,7 +183,11 @@ def test_the_patch_path_is_absolute_when_the_cwd_is_elsewhere(tmp_path: Path) ->
     elsewhere = tmp_path / "other"
     elsewhere.mkdir()
     assert try_it_commands(
-        root, "third_party/otto_kmodcov", "third_party/embedded-gcov-patch", cwd=elsewhere
+        root,
+        "third_party/otto_kmodcov",
+        "third_party/embedded-gcov-patch",
+        cwd=elsewhere,
+        option_prefix="widget",
     ) == [f"otto cov embedded-gcov check {root / 'third_party' / 'embedded-gcov-patch'}"]
 
 
@@ -108,18 +196,22 @@ def test_a_custom_embedded_gcov_dir_is_the_one_checked(tmp_path: Path) -> None:
         InitConfig(tmp_path, "widget", "0.1.0", embedded_gcov_dir="vendor/egcov"),
         areas=["embedded-gcov"],
     )
-    assert try_it_commands(tmp_path, "third_party/otto_kmodcov", "vendor/egcov", cwd=tmp_path) == [
-        "otto cov embedded-gcov check vendor/egcov"
-    ]
+    assert try_it_commands(
+        tmp_path, "third_party/otto_kmodcov", "vendor/egcov", cwd=tmp_path, option_prefix="widget"
+    ) == ["otto cov embedded-gcov check vendor/egcov"]
 
 
 def _example_cmds(cmds: list[str]) -> list[str]:
     return [c for c in cmds if "TestExample" in c or "test_example_function" in c]
 
 
-def _tries(root: Path) -> list[str]:
+def _tries(root: Path, option_prefix: str = "") -> list[str]:
     return try_it_commands(
-        root, "third_party/otto_kmodcov", "third_party/embedded-gcov-patch", cwd=root
+        root,
+        "third_party/otto_kmodcov",
+        "third_party/embedded-gcov-patch",
+        cwd=root,
+        option_prefix=option_prefix,
     )
 
 
@@ -197,13 +289,13 @@ def test_next_steps_see_a_templated_example_lab(tmp_path: Path, monkeypatch) -> 
     view = _active_catalog(sut.root)
     assert view is not None
     args = (sut.root, "third_party/otto_kmodcov", "third_party/embedded-gcov-patch")
-    assert try_it_commands(*args, cwd=sut.root, view=view) == [
+    assert try_it_commands(*args, cwd=sut.root, view=view, option_prefix="widget") == [
         f"otto --lab {EXAMPLE_LAB_NAME} --list-hosts"
     ]
     assert probe_step_command(sut.root, view=view) == EXAMPLE_PROBE_COMMAND
     # Without the view, or outside the active projects, the entry declares nothing.
-    assert try_it_commands(*args, cwd=sut.root) == []
+    assert try_it_commands(*args, cwd=sut.root, option_prefix="widget") == []
     assert probe_step_command(sut.root) is None
     other = templated(tmp_path / "other", name="other", entry=entry)
     elsewhere = catalog(other)
-    assert try_it_commands(*args, cwd=sut.root, view=elsewhere) == []
+    assert try_it_commands(*args, cwd=sut.root, view=elsewhere, option_prefix="widget") == []

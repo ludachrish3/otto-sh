@@ -9,8 +9,9 @@ instruction such as `install` is customized instead — see
 {doc}`customizing-project-instructions`).
 
 `otto init --instructions` (or `--all`) scaffolds `pylib/<name>_instructions/`
-with one `smoke` {term}`instruction`, so `otto --lab example_lab run smoke` works as
-soon as `OTTOPATH` lists the {term}`project root`. Running an instruction needs a
+with two {term}`instructions <instruction>` named after the project, so in the
+`acme` project `otto --lab example_lab run acme-smoke` works as soon as
+`OTTOPATH` lists the {term}`project root`. Running an instruction needs a
 lab (`--lab` or `OTTO_LAB`); `otto run --list-instructions` does not. This
 page hand-writes a more realistic one.
 

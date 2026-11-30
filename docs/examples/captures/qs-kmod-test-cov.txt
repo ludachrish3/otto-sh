@@ -55,7 +55,7 @@ INFO     @dut   | SUDO_PROMPT='otto-sudo-<nonce>:' sudo -S rmmod qs_wordcount
 INFO     @dut   | qs_wordcount: uninstalled
 
 ------------- generated xml file: /tmp/otto-gs/xdir/test/<run>/junit.xml -------------
-=== 3 passed, 1 deselected in <t>s ===
+=== 3 passed, 2 deselected in <t>s ===
 INFO     Archiving .gcda for qs_wordcount on dut:/tmp/qs_wordcount
 INFO     @dut   | { __otto_d=/tmp/qs_wordcount; while ! test -e "$__otto_d" && ! test -L
          "$__otto_d"; do __otto_d=${__otto_d%/*}; __otto_d=${__otto_d:-/}; done; test "$__otto_d" !=

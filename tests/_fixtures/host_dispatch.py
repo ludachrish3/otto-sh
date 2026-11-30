@@ -10,13 +10,13 @@ nothing is written and no host is dialled beyond what its own session does.
 """
 
 import contextlib
-import contextvars
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
-import typer
 from typer.testing import CliRunner
+
+from tests._fixtures.entry_runner import run_entry
 
 if TYPE_CHECKING:
     from click.testing import Result
@@ -76,18 +76,4 @@ def invoke_host(
         stack.enter_context(patch("otto.logger.management.create_output_dir"))
         if not entry:
             return CliRunner().invoke(app, words)
-        return _through_entry(monkeypatch, words)
-
-
-def _through_entry(monkeypatch: Any, words: "list[str]") -> "Result":
-    """Run ``otto <words>`` through the console script's ``entry()``, in a fresh context."""
-    wrapper = typer.Typer()
-
-    @wrapper.command()
-    def otto_entry() -> None:
-        from otto.cli.main import entry
-
-        entry()
-
-    monkeypatch.setattr("sys.argv", ["otto", *words])
-    return contextvars.Context().run(CliRunner().invoke, wrapper, [])
+        return run_entry(monkeypatch, words)

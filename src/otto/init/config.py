@@ -6,6 +6,7 @@ from pathlib import Path
 
 from typing_extensions import final
 
+from ..pre_lab_scope import normalize
 from .area_dirs import DEFAULT_EMBEDDED_GCOV_DIR, DEFAULT_KMODCOV_DIR
 from .errors import InitInputError
 from .settings_file import existing_settings_name
@@ -25,6 +26,10 @@ class InitConfig:
       out, and ``"."`` / ``""`` collapse onto *root* itself, which would
       export into the project root and drop the consumer starter beside the
       project root. All are refused before any file is written.
+
+    A *name* with no letter or digit is accepted here, as it always was: its
+    :attr:`option_prefix` is empty, which only the areas that write prefixed
+    names refuse (:meth:`require_option_prefix`).
 
     Build one with :meth:`for_project` to get ``otto init``'s defaults.
     """
@@ -98,6 +103,44 @@ class InitConfig:
         """``name`` sanitized into a valid module-name base (``my-project`` -> ``my_project``)."""
         base = re.sub(r"\W", "_", self.name)
         return f"_{base}" if base[:1].isdigit() else base
+
+    @property
+    def option_prefix(self) -> str:
+        """The scaffold's flag and instruction prefix (``My_Proj 2.0`` -> ``my-proj-2-0``).
+
+        :attr:`module_base` as otto normalises a project name
+        (:func:`otto.pre_lab_scope.normalize`), so the scaffold's ``--acme-message``
+        and ``acme-smoke`` never collide with another scaffolded project's on one
+        ``OTTOPATH``.
+        """
+        return normalize(self.module_base).strip("-")
+
+    def require_option_prefix(self) -> None:
+        """Refuse a *name* whose :attr:`option_prefix` is empty, naming ``name``.
+
+        The scaffolder asks it before it writes an area that spells the prefix
+        (the init module, the sample tests): with an empty one every flag and
+        instruction name would start with ``-``. Every other area takes such a
+        name, as 0.20.0 did.
+
+        Raises:
+            InitInputError: *name* has no letter or digit (``field="name"``).
+        """
+        if not self.option_prefix:
+            raise InitInputError(
+                f"{self.name!r} has no letter or digit, so it names no flag or instruction",
+                field="name",
+            )
+
+    @property
+    def field_prefix(self) -> str:
+        """:attr:`option_prefix` as the start of a Python identifier (``1x`` -> ``_1x``).
+
+        The Python name only: the scaffold spells each field's flag from
+        :attr:`option_prefix` (``_1x_message`` is ``--1x-message``).
+        """
+        field = self.option_prefix.replace("-", "_")
+        return f"_{field}" if field[:1].isdigit() else field
 
     @property
     def init_module(self) -> str:

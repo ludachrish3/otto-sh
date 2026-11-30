@@ -306,8 +306,9 @@ def test_tests_scaffold_is_plain_pytest(tmp_path: Path) -> None:
     _scaffold(tmp_path, "tests")
     src = (tmp_path / "tests" / "test_example.py").read_text()
     assert "class TestExample:" in src
-    assert "ctx.options(ProjectOptions)" in src
-    assert "from widget_instructions import ProjectOptions" in src
+    assert "ctx.options(ProjectOptions).widget_message" in src
+    assert "ctx.options(SuiteOptions).widget_note" in src
+    assert "from widget_instructions import ProjectOptions, SuiteOptions" in src
     assert "logger = logging.getLogger(__name__)" in src
     assert '@pytest.fixture(scope="class", autouse=True)\n    @classmethod' in src
     assert "def test_example_function" in src
@@ -405,46 +406,128 @@ def test_the_tests_scaffold_writes_no_options_module(tmp_path: Path) -> None:
     assert not (tmp_path / "pylib" / "widget_options.py").exists()
 
 
-def test_the_init_module_declares_and_registers_project_options(tmp_path: Path) -> None:
-    """``ProjectOptions`` is declared in the init module, registered by its own decorator."""
-    created = _paths(_scaffold(tmp_path, "instructions"))
-    init_file = tmp_path / "pylib" / "widget_instructions" / "__init__.py"
-    assert [p for p in created if p.is_relative_to(tmp_path / "pylib")] == [init_file]
-    assert not (tmp_path / "pylib" / "widget_options.py").exists()
-    src = init_file.read_text()
-    assert '@otto.options(verbs=["run", "test"])\nclass ProjectOptions:' in src
-    assert "register_options" not in src
-    assert "hello from widget" in src
-    # The instruction receives the class by injection rather than inheriting it.
-    assert "@instruction()\nasync def smoke(\n    opts: ProjectOptions," in src
-    # The decorator rejects a sync handler, so scaffolding one would make
-    # `otto init` emit a project that cannot import.
-    assert "async def smoke" in src
+def _init_source(root: Path) -> str:
+    """Scaffold the instructions area for ``widget`` into *root*; return its init module."""
+    created = _paths(_scaffold(root, "instructions"))
+    init_file = root / "pylib" / "widget_instructions" / "__init__.py"
+    assert [p for p in created if p.is_relative_to(root / "pylib")] == [init_file]
+    return init_file.read_text()
 
 
-def test_importing_the_init_module_registers_project_options_for_both_verbs(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """Importing the scaffolded init module is what registers ``ProjectOptions``.
-
-    The root conftest's registry isolation drops the registration (and the
-    ``smoke`` instruction) when the test ends.
-    """
+def _import_init_module(
+    root: Path, monkeypatch: pytest.MonkeyPatch, module: str = "widget_instructions"
+):
+    """Import *root*'s scaffolded init *module* by path, as bootstrap would."""
     import importlib.util
     import sys
 
+    init_file = root / "pylib" / module / "__init__.py"
+    spec = importlib.util.spec_from_file_location(module, init_file)
+    assert spec is not None
+    assert spec.loader is not None
+    loaded = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, module, loaded)
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
+def test_the_init_module_declares_the_four_kinds(tmp_path: Path) -> None:
+    """One class per kind, each registered by its own decorator, and two prefixed instructions."""
+    src = _init_source(tmp_path)
+    assert not (tmp_path / "pylib" / "widget_options.py").exists()
+    for line in [
+        "@otto.options(verbs=otto.EVERY_VERB)\nclass ProjectOptions:",
+        '@otto.options(verbs=["test"])\nclass SuiteOptions:',
+        '@otto.options(verbs=["run"])\nclass RunOptions:',
+        '@otto.options(verbs=["run widget-smoke"])\nclass SmokeOptions:',
+        '@instruction("widget-smoke")',
+        '@instruction("widget-wave")',
+        "widget_message",
+    ]:
+        assert line in src, line
+    assert "register_options" not in src
+    assert "hello from widget" in src
+    # The decorator rejects a sync handler, so scaffolding one would make
+    # `otto init` emit a project that cannot import.
+    assert "\nasync def smoke(" in src
+    assert "\nasync def wave(" in src
+    # The host-level read is the one commented line.
+    assert "#     otto.get_options(ProjectOptions).widget_message" in src
+
+
+def test_importing_the_init_module_registers_the_four_kinds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Importing the scaffolded init module is what registers its four classes.
+
+    The root conftest's registry isolation drops the registrations (and the
+    two instructions) when the test ends.
+    """
+    import otto
     from otto.params import verbs_for
 
     _scaffold(tmp_path, "instructions")
-    init_file = tmp_path / "pylib" / "widget_instructions" / "__init__.py"
-    spec = importlib.util.spec_from_file_location("widget_instructions", init_file)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, "widget_instructions", module)
-    spec.loader.exec_module(module)
-    assert verbs_for(module.ProjectOptions) == ["run", "test"]
-    assert module.ProjectOptions().message == "hello from widget"
+    m = _import_init_module(tmp_path, monkeypatch)
+    assert [
+        verbs_for(c) for c in (m.ProjectOptions, m.SuiteOptions, m.RunOptions, m.SmokeOptions)
+    ] == [
+        [otto.EVERY_VERB],
+        ["test"],
+        ["run"],
+        ["run widget-smoke"],
+    ]
+    assert m.ProjectOptions().widget_message == "hello from widget"
+    assert m.SuiteOptions().widget_note == "message.txt"
+    assert m.RunOptions().widget_loud is False
+    assert m.SmokeOptions().widget_times == 1
+
+
+@pytest.mark.parametrize(("name", "prefix"), [("widget", "widget"), ("1x", "1x")])
+def test_the_scaffolds_fields_spell_no_host_command_parameter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, prefix: str
+) -> None:
+    """``ProjectOptions`` covers every ``otto host`` command: no field may spell its flags.
+
+    Each flag is spelled from the prefix, so a name that starts with a digit
+    (field ``_1x_message``) still gets ``--1x-message``.
+    """
+    from otto.cli.expose import iter_exposed_verbs
+    from otto.cli.param_synth import build_cli_binding
+    from otto.params import flag_spellings, options_params
+
+    cfg = InitConfig(tmp_path, name, "0.1.0")
+    scaffold(cfg, areas=["instructions"])
+    m = _import_init_module(tmp_path, monkeypatch, cfg.init_module)
+    flags = {
+        spelling
+        for c in (m.ProjectOptions, m.SuiteOptions, m.RunOptions, m.SmokeOptions)
+        for p in options_params(c)
+        for spelling in flag_spellings(p)
+    }
+    assert flags == {
+        f"--{prefix}-message",
+        f"--{prefix}-note",
+        f"--{prefix}-loud",
+        f"--no-{prefix}-loud",
+        f"--{prefix}-times",
+    }
+    spelled = {
+        cli_name: {s for p in build_cli_binding(fn).params for s in flag_spellings(p)}
+        for cli_name, _attr, _help, fn in iter_exposed_verbs()
+    }
+    assert "--timeout" in spelled["exec"]  # the reader sees a host command's own flags
+    assert {verb: flags & words for verb, words in spelled.items() if flags & words} == {}
+
+
+def test_the_notice_names_both_classes_the_tests_import(tmp_path: Path) -> None:
+    """Tests scaffolded beside an instructions area otto did not write name what they read."""
+    _scaffold(tmp_path, "settings")  # the settings template brings its init module
+    assert (tmp_path / "pylib" / "widget_instructions" / "__init__.py").is_file()
+    report = _scaffold(tmp_path, "tests")
+    (notice,) = [n for n in report.notices if "example tests import" in n]
+    assert "ProjectOptions.widget_message" in notice
+    assert "SuiteOptions.widget_note" in notice
+    assert "widget_instructions" in notice
 
 
 def test_module_names_are_sanitized_identifiers(tmp_path: Path) -> None:
@@ -926,6 +1009,52 @@ def test_an_unknown_area_is_refused_naming_areas(tmp_path: Path) -> None:
     assert caught.value.field == "areas"
     with pytest.raises(InitInputError):
         _scaffold(tmp_path, "labs")
+
+
+@pytest.mark.parametrize("areas", [("schemas",), ("schemas", "lab"), ("settings",)])
+def test_an_existing_project_with_no_prefix_scaffolds_every_area_that_writes_none(
+    tmp_path: Path, areas: "tuple[str, ...]"
+) -> None:
+    """``otto init --schemas`` in a project named ``---`` works, as it did in 0.20.0.
+
+    The name is the existing settings' (``InitConfig.for_project``, as the CLI
+    builds it); no area asked for spells the empty prefix.
+    """
+    make_project(tmp_path, name="---")
+    config = InitConfig.for_project(tmp_path)
+    assert (config.name, config.option_prefix) == ("---", "")
+    report = scaffold(config, areas=list(areas))
+    assert report.areas == list(areas)
+    assert report.writes
+
+
+@pytest.mark.parametrize(
+    ("existing", "area"),
+    [(False, "tests"), (False, "instructions"), (True, "tests"), (True, "instructions")],
+)
+def test_a_name_with_no_prefix_is_refused_where_a_prefixed_name_is_written(
+    tmp_path: Path, existing: bool, area: str
+) -> None:
+    """The init module and the sample tests spell the prefix; refused, naming ``name``, unwritten.
+
+    A new project too: its settings pull in the init module.
+    """
+    if existing:
+        make_project(tmp_path, name="---")
+    before = sorted(tmp_path.rglob("*"))
+    with pytest.raises(InitInputError) as caught:
+        scaffold(InitConfig(tmp_path, "---", "0.1.0"), areas=[area])
+    assert caught.value.field == "name"
+    assert "'---'" in str(caught.value)
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_a_new_project_with_no_prefix_is_refused_whatever_it_asks_for(tmp_path: Path) -> None:
+    """A new project's settings declare an init module, which spells the prefix."""
+    with pytest.raises(InitInputError) as caught:
+        _scaffold(tmp_path, "schemas", name="---")
+    assert caught.value.field == "name"
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_the_otto_owned_areas_refresh_when_present_others_do_not(tmp_path: Path) -> None:

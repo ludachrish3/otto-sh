@@ -21,16 +21,20 @@ pytest's terms and lists what otto adds.
 
 A test's flags come from an **{term}`options class`**, declared in the project's init
 module: the module otto imports at startup for every command. The scaffold's
-is `pylib/acme_instructions/__init__.py`, and it already declares one,
-`ProjectOptions`, whose `--message` flag every `otto test` and `otto run`
-command takes:
+is `pylib/acme_instructions/__init__.py`, and it already declares four. Two
+reach `otto test`: `ProjectOptions`, whose `--acme-message` flag every command
+takes, and `SuiteOptions`, whose `--acme-note` flag only `otto test` takes:
 
 ```python
-@otto.options(verbs=["run", "test"])
+@otto.options(verbs=otto.EVERY_VERB)
 class ProjectOptions: ...
+
+
+@otto.options(verbs=["test"])
+class SuiteOptions: ...
 ```
 
-Add a second class under it, for flags only `otto test` needs:
+Add a class of your own under them, for flags only `otto test` needs:
 
 ```python
 from pydantic import Field  # the one new import; Annotated, typer and otto are already there

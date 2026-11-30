@@ -69,7 +69,7 @@ def test_tests_pull_in_the_init_module_that_registers_their_options(tmp_path: Pa
     result = _invoke(["--tests", "--name", "widget", "--path", str(tmp_path)])
     assert result.exit_code == 0, result.output
     init_module = tmp_path / "pylib" / "widget_instructions" / "__init__.py"
-    assert '@otto.options(verbs=["run", "test"])' in init_module.read_text()
+    assert "@otto.options(verbs=otto.EVERY_VERB)" in init_module.read_text()
     assert "instructions area is a prerequisite" in result.output
 
 
@@ -95,8 +95,9 @@ def test_tests_beside_an_existing_instructions_area_name_the_registration(tmp_pa
 
     assert result.exit_code == 0, result.output
     assert (tmp_path / "tests" / "test_example.py").is_file()
-    assert "import ProjectOptions from widget_instructions" in result.output
-    assert '@otto.options(verbs=["run", "test"])' in result.output
+    assert "import ProjectOptions and SuiteOptions from widget_instructions" in result.output
+    assert "ProjectOptions.widget_message" in result.output
+    assert "SuiteOptions.widget_note" in result.output
     assert "prerequisite" not in result.output
 
 
@@ -121,11 +122,11 @@ def test_tests_beside_an_init_module_of_another_name_import_from_it(tmp_path: Pa
 
     assert result.exit_code == 0, result.output
     test_src = (tmp_path / "tests" / "test_example.py").read_text()
-    assert "from foo import ProjectOptions" in test_src
+    assert "from foo import ProjectOptions, SuiteOptions" in test_src
     assert "widget_instructions" not in test_src
-    assert "import ProjectOptions from foo" in result.output
-    assert '@otto.options(verbs=["run", "test"])' in result.output
-    assert "message" in result.output
+    assert "import ProjectOptions and SuiteOptions from foo" in result.output
+    assert "ProjectOptions.widget_message" in result.output
+    assert "SuiteOptions.widget_note" in result.output
     assert "widget_instructions" not in result.output
     assert not (tmp_path / "pylib" / "widget_instructions").exists()
 
@@ -174,7 +175,7 @@ def test_epilogue_prints_next_steps(tmp_path: Path) -> None:
     assert EXAMPLE_PROBE_COMMAND in result.output
     assert "otto --lab example_lab test TestExample" in result.output
     assert "otto --lab example_lab test test_example_function" in result.output
-    assert "otto --lab example_lab run smoke" in result.output
+    assert "otto --lab example_lab run widget-smoke" in result.output
 
 
 def test_epilogue_skips_project_roots_when_already_set(tmp_path: Path, monkeypatch) -> None:
@@ -269,3 +270,18 @@ def test_settings_is_pulled_in_when_declined_but_another_area_is_chosen(tmp_path
     assert result.exit_code == 0, result.output
     assert (tmp_path / ".otto" / "settings.toml").is_file()
     assert "project marker" in result.output
+
+
+def test_schemas_flag_works_in_a_project_whose_name_gives_no_prefix(tmp_path: Path) -> None:
+    """0.20.0 refreshed a ``---`` project's schemas; an empty prefix refuses prefixed areas only."""
+    from tests._fixtures.project_scaffold import make_project
+
+    make_project(tmp_path, name="---")
+    result = _invoke(["--schemas", "--path", str(tmp_path)])
+    assert "letter or digit" not in result.output, result.output
+    assert (tmp_path / ".otto" / "schemas" / "settings.schema.json").is_file()
+    refused = _invoke(["--instructions", "--path", str(tmp_path)])
+    assert refused.exit_code == 2, refused.output
+    assert "--name" in refused.output
+    assert "'---' has no letter or digit" in refused.output
+    assert not (tmp_path / "pylib").exists()

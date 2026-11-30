@@ -16,6 +16,7 @@ from .areas import (
     lab_file_groups,
     library_present,
     patch_present,
+    scaffolded_smoke,
     template_tests_present,
 )
 from .templates import EXAMPLE_LAB_NAME, EXAMPLE_PROBE_COMMAND
@@ -97,6 +98,7 @@ def try_it_commands(
     *,
     cwd: Path,
     view: "InventoryView | None" = None,
+    option_prefix: str,
 ) -> list[str]:
     """Return the commands worth trying in *root*: only those whose lab, tests or library it has.
 
@@ -105,7 +107,11 @@ def try_it_commands(
     ``example_lab`` it does not have. The library check names *kmodcov_dir*, and
     the patch check *embedded_gcov_dir*, relative to *cwd* when it lies beneath
     it, else absolute. *view* is the active catalog, through which a
-    templated example lab counts (:func:`declares_lab`).
+    templated example lab counts (:func:`declares_lab`). The instruction offered
+    is the one the init module registers (:func:`~otto.init.areas.scaffolded_smoke`):
+    the scaffold's ``<option_prefix>-smoke``, *option_prefix* being the
+    caller's scaffold prefix (:attr:`~otto.init.config.InitConfig.option_prefix`),
+    else a 0.20.0 scaffold's ``smoke``; with neither, no instruction is offered.
     """
     areas = detect_areas(root=root)
     lab = declares_lab(root, EXAMPLE_LAB_NAME, view=view)
@@ -117,8 +123,9 @@ def try_it_commands(
         if lab and template_tests_present(root):
             commands.append(f"otto --lab {EXAMPLE_LAB_NAME} test {TEMPLATE_TEST_CLASS}")
             commands.append(f"otto --lab {EXAMPLE_LAB_NAME} test {TEMPLATE_TEST_FUNCTION}")
-    if lab and "instructions" in areas:
-        commands.append(f"otto --lab {EXAMPLE_LAB_NAME} run smoke")
+    smoke = scaffolded_smoke(root, option_prefix) if lab and "instructions" in areas else None
+    if smoke is not None:
+        commands.append(f"otto --lab {EXAMPLE_LAB_NAME} run {smoke}")
     library = root / kmodcov_dir
     if library_present(library):
         commands.append(f"otto cov kmodcov check {_shown(library, cwd)}")

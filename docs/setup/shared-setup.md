@@ -31,6 +31,33 @@ sections give it.
 {doc}`../cli/init` explains every scaffolded file and flag;
 {doc}`../configuration/settings` explains every key `settings.toml` accepts.
 
+## Options
+
+The scaffold's init module, and each track's example project, declares four
+options classes, one of each kind. A class's `verbs=` names the commands that
+take its fields as flags:
+
+| Kind | `verbs=` | The flags reach |
+| --- | --- | --- |
+| Every command that takes options | `otto.EVERY_VERB` | `otto test`, `otto run`, `otto host`, `otto cov`, ... |
+| `otto test` | `["test"]` | every `otto test` run |
+| Every instruction | `["run"]` | every `otto run <instruction>` |
+| One instruction | `["run <name>"]` | `otto run <name>` alone |
+
+The tracks' projects keep the classes in `pylib/<package>/options.py`. Here is
+the shell track's; its init module registers each class with the entries
+above, and its two instructions and one test read them:
+
+```{literalinclude} ../examples/quickstart-shell/pylib/quickstart_shell/options.py
+:language: python
+:caption: pylib/quickstart_shell/options.py
+:start-after: "# doc: begin option-kinds"
+:end-before: "# doc: end option-kinds"
+```
+
+{doc}`options-classes` explains how a test, an instruction or a product reads
+the values.
+
 ## Tell your shell where the project is
 
 ```bash

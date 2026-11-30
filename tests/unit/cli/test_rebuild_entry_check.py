@@ -16,7 +16,6 @@ read that finds no ``names`` payload, ``warm-stale`` the shim's hand-over of a T
 whose cache is stale (``entry(cache_stale=True)``).
 """
 
-import contextvars
 import logging
 import os
 import sys
@@ -24,8 +23,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import typer
-from typer.testing import CliRunner
 
 import otto
 from otto.config.env import is_otto_env_var
@@ -33,7 +30,7 @@ from otto.params import register_options
 from otto.registry import registering_project
 from tests._fixtures import bootstrap_seam
 from tests._fixtures.bootstrap_seam import fake_bootstrap_result, install_composed
-from tests._fixtures.entry_runner import bash_tab, complete
+from tests._fixtures.entry_runner import bash_tab, complete, run_entry
 from tests._fixtures.fake_project import fake_project
 from tests._fixtures.host_dispatch import invoke_host
 from tests.unit.cli.test_host import _make_host_with_session
@@ -88,17 +85,8 @@ def _entry(
     cache_stale: bool = False,
     env: "dict[str, str] | None" = None,
 ) -> Any:
-    """Run ``otto <argv>`` through ``entry(cache_stale=...)`` in a fresh context."""
-    wrapper = typer.Typer()
-
-    @wrapper.command()
-    def otto_entry() -> None:
-        from otto.cli.main import entry
-
-        entry(cache_stale=cache_stale)
-
-    monkeypatch.setattr("sys.argv", ["otto", *argv])
-    out = contextvars.Context().run(CliRunner().invoke, wrapper, [], env=env)
+    """Run ``otto <argv>`` through ``entry(cache_stale=...)``; raise what it raised but an exit."""
+    out = run_entry(monkeypatch, argv, env=env, cache_stale=cache_stale)
     if out.exception is not None and not isinstance(out.exception, SystemExit):
         raise out.exception
     return out

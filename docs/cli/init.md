@@ -109,7 +109,7 @@ The init module is the Python module `settings.toml`'s `init` key names (see
 - **`init` omitted or `[]` means the project has no init modules.** That is
   legitimate: the instructions area reads `not present`, and `--all` does not
   offer it. Asking for it explicitly (`--instructions`, or `--tests`, whose
-  example tests import `ProjectOptions` from it) writes the module under the
+  example tests import their options classes from it) writes the module under the
   first `libs` directory (`pylib/` when `libs` is empty) and prints the
   `init = [...]` line to set in `settings.toml`, plus the `libs` line when
   `libs` is empty; `otto init` never edits the file for you.
@@ -129,17 +129,26 @@ The init module is the Python module `settings.toml`'s `init` key names (see
 
 The files:
 
-- **`pylib/<name>_instructions/__init__.py`** (in a fresh project) declares `ProjectOptions` with
-  `@otto.options(verbs=["run", "test"])`, which puts its `--message` flag on
-  `otto test` and on every `otto run` command, and a `smoke` instruction that
-  reads it.
+- **`pylib/<name>_instructions/__init__.py`** (in a fresh project) declares
+  one options class of each kind ({doc}`../setup/options-classes`) and two
+  instructions. Every flag and instruction name starts with the project's
+  name, lowercased with each run of other characters turned into one `-`
+  (`acme` gives `--acme-message` and `acme-smoke`, `My_Proj 2.0` gives
+  `my-proj-2-0-smoke`), so two scaffolded projects on one `OTTOPATH` never
+  offer the same one. For `acme`:
+  - `ProjectOptions`, registered with `verbs=otto.EVERY_VERB`, puts `--acme-message` on every command.
+  - `SuiteOptions`, registered with `verbs=["test"]`, puts `--acme-note` on `otto test` alone.
+  - `RunOptions`, registered with `verbs=["run"]`, puts `--acme-loud` on every instruction.
+  - `SmokeOptions`, registered with `verbs=["run acme-smoke"]`, puts `--acme-times` on that one instruction.
+  - The instruction `acme-smoke` reads `ProjectOptions`, `RunOptions` and `SmokeOptions`.
+  - The instruction `acme-wave` reads `ProjectOptions` and `RunOptions`, so it refuses `--acme-times`.
 - **`tests/test_example.py`** holds the test class `TestExample` and the test
-  function `test_example_function`. The tests import `ProjectOptions` from the
-  init module and read it with `ctx.options(ProjectOptions)`. When the project
-  already has an init module, they import from the first one `init` names, and
-  `otto init` prints what that module must declare for them to run:
-  `@otto.options(verbs=["run", "test"]) class ProjectOptions` with a
-  `message: str` field.
+  function `test_example_function`. The tests import `ProjectOptions` and
+  `SuiteOptions` from the init module and read them with `ctx.options(...)`.
+  When the project already has an init module, they import from the first one
+  `init` names, and `otto init` prints what that module must declare for them
+  to run: `ProjectOptions` with an `acme_message` field and `SuiteOptions`
+  with an `acme_note` field, both registered for `otto test`.
 - **`tests/conftest.py`** holds a fixture every test under `tests/` can use.
 
 {doc}`../setup/options-classes` covers options classes, and
