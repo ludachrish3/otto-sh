@@ -149,13 +149,13 @@ def test_id_lowercased():
     assert h.id == "test3.project1.api"
 
 
-def test_only_container_class_has_parent():
-    """``DockerContainerHost`` is the one host class with a ``parent``.
+def _built_in_host_classes_with_parent() -> "set[str]":
+    """The qualified names of otto's own host classes that have a ``parent``.
 
-    Scope judges a host by ``getattr(host, "parent", None) or host`` (the
-    runner side and ``host_targeted`` alike), so a second class growing a
-    ``parent`` would be judged by that parent without anyone deciding it.
     Every ``otto.host`` module is imported, so every built-in class is seen.
+    Only classes otto defines count: a subclass a test defines inside its body
+    stays in ``__subclasses__()`` until a full garbage collection frees it, so
+    whether it is still there depends on which tests ran before on the worker.
     """
     import importlib
     import inspect
@@ -177,8 +177,32 @@ def test_only_container_class_has_parent():
             "parent" in inspect.get_annotations(klass) for klass in cls.__mro__
         )
 
-    with_parent = {cls.__qualname__ for cls in _subclasses(BaseHost) if _has_parent(cls)}
-    assert with_parent == {"DockerContainerHost"}
+    return {
+        cls.__qualname__
+        for cls in _subclasses(BaseHost)
+        if cls.__module__.startswith("otto.") and _has_parent(cls)
+    }
+
+
+def test_only_container_class_has_parent():
+    """``DockerContainerHost`` is the one host class with a ``parent``.
+
+    Scope judges a host by ``getattr(host, "parent", None) or host`` (the
+    runner side and ``host_targeted`` alike), so a second class growing a
+    ``parent`` would be judged by that parent without anyone deciding it.
+    """
+    assert _built_in_host_classes_with_parent() == {"DockerContainerHost"}
+
+
+def test_a_host_class_a_test_defines_is_not_counted_as_built_in():
+    """A test's own subclass, still alive, does not trip the guard above."""
+    from otto.host.docker_host import DockerContainerHost
+
+    class _Local(DockerContainerHost):
+        pass
+
+    assert _Local in DockerContainerHost.__subclasses__()
+    assert _built_in_host_classes_with_parent() == {"DockerContainerHost"}
 
 
 def test_is_virtual_default():
