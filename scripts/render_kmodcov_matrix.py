@@ -163,7 +163,7 @@ def render(matrix: dict, *, rendered_on: "dt.date | None" = None) -> str:
         "against each `gcc-N` column.",
         "",
         "What it does not claim: the compiler range the",
-        "[kernel-modules page](kernel-modules.md#another-kernel-isa-or-compiler) states is the",
+        "[kmodcov reference](kmodcov-reference.md#another-kernel-isa-or-compiler) states is the",
         "vendored table's own claim, and compilers this VM cannot run are not measured here",
         "and have no column.",
         "",

@@ -78,7 +78,7 @@ but that certifies an environment no user of that kernel has, and
 What is proven, and where: `make kmodcov` (which `make release` runs) rebuilds
 the fixture with gcc 9, 10, 11, 12, 13 and 14 and with clang 18 and runs
 the kernel-module coverage suite on the bed for each, then builds it for
-every kernel of the set under [Kernel versions](../cli/cov/instrumenting/kernel-modules.md#kernel-versions)
+every kernel of the set under [Kernel versions](../cli/cov/instrumenting/kmodcov-reference.md#kernel-versions)
 (`x86_64-cross`, `2.6.32`, `3.13`, `4.4`, `5.4`, `5.15`, `6.17`): each
 provisioned kernel inside the image of its own era described above, and
 the x86_64 cross build on the host with the VM's `x86_64-linux-gnu-gcc`
@@ -147,6 +147,6 @@ switch's `default:` arm (`demo_policy.c`'s `switch (q->policy)`), unreachable
 since the parser only ever admits the three named policies.
 
 Open proof work: the two untested arms of
-[Kernel versions](../cli/cov/instrumenting/kernel-modules.md#kernel-versions)
+[Kernel versions](../cli/cov/instrumenting/kmodcov-reference.md#kernel-versions)
 (issue #531), and proving a customised library against the matrix's own
 contracts (issue #406).

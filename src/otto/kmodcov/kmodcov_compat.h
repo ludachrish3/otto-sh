@@ -15,7 +15,7 @@
  * marked UNTESTED beside its code, so a user there builds and reads the
  * caveat where it applies, and a kmodcov_local.h override replaces an arm
  * that misbehaves. The supported range, the arm table and the column that
- * proves each arm are on the kernel-modules docs page ("Kernel versions");
+ * proves each arm are on the kmodcov reference docs page ("Kernel versions");
  * this header does not restate them.
  *
  * Three requirements the library relies on and never checks, so an override
