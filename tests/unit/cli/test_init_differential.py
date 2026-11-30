@@ -55,7 +55,11 @@ def test_area_flags_reach_scaffold_candidates_exactly(
         result = _invoke([*flags, "--path", str(tmp_path)])
     assert result.exit_code == 0, result.output
     candidates.assert_called_once_with(
-        tmp_path.resolve(), requested=requested, all_areas=all_areas, inline_hosts=False
+        tmp_path.resolve(),
+        requested=requested,
+        all_areas=all_areas,
+        inline_hosts=False,
+        user_lab_source=False,
     )
     (config,), scaffold_kwargs = scaffold.call_args
     chosen = scaffold_kwargs["areas"]
@@ -75,7 +79,11 @@ def test_inline_hosts_alone_reaches_the_library_and_never_prompts(tmp_path: Path
         result = _invoke(["--inline-hosts", "--path", str(tmp_path)], input="")
     assert result.exit_code == 0, result.output
     candidates.assert_called_once_with(
-        tmp_path.resolve(), requested=[], all_areas=False, inline_hosts=True
+        tmp_path.resolve(),
+        requested=[],
+        all_areas=False,
+        inline_hosts=True,
+        user_lab_source=False,
     )
     assert scaffold.call_args.args[0].inline_hosts is True
     assert "Scaffold the" not in result.output  # no prompt ran
@@ -90,9 +98,31 @@ def test_lab_and_inline_hosts_reach_the_config(tmp_path: Path) -> None:
         result = _invoke(["--lab", "--inline-hosts", "--path", str(tmp_path)])
     assert result.exit_code == 0, result.output
     candidates.assert_called_once_with(
-        tmp_path.resolve(), requested=["lab"], all_areas=False, inline_hosts=True
+        tmp_path.resolve(),
+        requested=["lab"],
+        all_areas=False,
+        inline_hosts=True,
+        user_lab_source=False,
     )
     assert scaffold.call_args.args[0].inline_hosts is True
+
+
+def test_lab_source_reaches_the_config_and_the_user_file_editor(tmp_path: Path) -> None:
+    from otto.config.user_settings import UserLabSourceWrite
+
+    wrote = UserLabSourceWrite(path=tmp_path / "u.toml", name="s", written=True, entry="")
+    with (
+        patch("otto.init.scaffolder.scaffold_candidates", return_value=[]) as candidates,
+        patch("otto.init.scaffolder.scaffold", return_value=_EMPTY) as scaffold,
+        patch("otto.init.doctor.check_project", return_value=_OK),
+        patch("otto.config.user_settings.add_user_lab_source", return_value=wrote) as add,
+    ):
+        result = _invoke(["--all", "--lab-source", f"s={tmp_path}", "--path", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert candidates.call_args.kwargs["user_lab_source"] is True
+    lab_source = scaffold.call_args.args[0].lab_source
+    assert (lab_source.name, lab_source.path) == ("s", str(tmp_path))
+    add.assert_called_once_with(name="s", path=str(tmp_path))
 
 
 def test_name_version_and_kmodcov_dir_reach_the_config(tmp_path: Path) -> None:
@@ -140,6 +170,11 @@ def test_embedded_gcov_dir_reaches_the_config(tmp_path: Path) -> None:
         (["--embedded-gcov", "--embedded-gcov-dir", "/etc/escape"], "--embedded-gcov-dir"),
         (["--embedded-gcov", "--embedded-gcov-dir", "../escape"], "--embedded-gcov-dir"),
         (["--path", "{tmp}/does-not-exist"], "--path"),
+        (["--all", "--lab-source", "Bad=x"], "--lab-source"),
+        (["--all", "--lab-source", "no-equals"], "--lab-source"),
+        (["--all", "--lab-source", "s={tmp}/nowhere"], "--lab-source"),
+        (["--lab", "--lab-source", "s={tmp}"], "--lab-source"),
+        (["--inline-hosts", "--lab-source", "s={tmp}"], "--lab-source"),
     ],
 )
 def test_the_real_config_refusals_reach_the_user_in_flag_spelling(

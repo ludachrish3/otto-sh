@@ -59,6 +59,8 @@ creds:     json:/tmp/otto-gs/acme/lab_data/creds.json
 │        Never put `otto --install-completion` itself in a startup file: it    │
 │        rewrites ~/.bashrc every time it runs.                                │
 │                                                                              │
+│        Shared lab data? otto init --lab-source NAME=PATH                     │
+│                                                                              │
 │  3. Try it:                                                                  │
 │                                                                              │
 │          otto --lab example_lab --list-hosts                                 │

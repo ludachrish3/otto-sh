@@ -766,7 +766,12 @@ layer = "sources"
 # holds lab names only). Both sit below this layer.
 # otto.lab_view: `Lab + view` refuses a scoped view before the merge changes
 # anything (refuse_view_merge). A foundation leaf, so the edge cannot cycle.
+# otto.config.user_settings: sources.py resolves a project's reference to a
+# user lab source (`key = "<name>"`) against the user settings file, read
+# through its one loader and memo. Function-local; that module sits in the
+# "specs" layer, below this one.
 depends_on = [
+    "otto.config.user_settings",
     "otto.registry",
     "otto.link",
     "otto.inventory",

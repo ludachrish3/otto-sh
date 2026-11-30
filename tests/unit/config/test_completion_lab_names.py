@@ -92,3 +92,47 @@ def test_with_no_declared_project_every_lab_is_offered(tmp_path, monkeypatch):
     projects = _real_projects(tmp_path, monkeypatch, declared=())
     assert collect_offered_lab_names(projects) == collect_lab_names(projects)
     assert collect_lab_names(projects) == ["alpha1", "alpha2", "beta1", "gamma"]
+
+
+def _user_entry_reading(user_file, where: str) -> None:
+    """The user file declares the json source ``s`` reading ``otto_home()/<where>``."""
+    user_file(f'[[lab.sources]]\nname = "s"\nbackend = "json"\npaths = ["{where}"]\n')
+
+
+def _referencing_project(tmp_path):
+    """Project ``p`` referencing ``s``; ``otto_home()/a`` holds lab_a, ``otto_home()/b`` lab_b."""
+    from otto.config.project import Project
+    from otto.home_root import otto_home
+    from tests._fixtures.project_scaffold import make_project
+    from tests._fixtures.user_lab import one_host_in
+
+    write_lab_json(otto_home() / "a" / "lab.json", one_host_in("lab_a"))
+    write_lab_json(otto_home() / "b" / "lab.json", one_host_in("lab_b"))
+    project = Project(
+        root=make_project(tmp_path / "p", name="p", extra='[[lab.sources]]\nkey = "s"\n')
+    )
+    project.parse_settings()
+    return project
+
+
+def test_second_load_follows_an_edited_user_entry(tmp_path, user_file):
+    """The in-process enumeration memo follows an edit that cleared the user-settings memo."""
+    _user_entry_reading(user_file, "a")
+    p = _referencing_project(tmp_path)
+    assert collect_lab_names([p]) == ["lab_a"]
+    _user_entry_reading(user_file, "./b")  # another size: the identity moves on any clock
+    assert collect_lab_names([p]) == ["lab_b"]
+
+
+def test_second_cold_tab_follows_an_edited_user_entry(tmp_path, user_file):
+    """The written names section goes stale with the user file; the rewrite reads the new paths."""
+    from otto.config.cache_sections import read_section, write_section
+
+    _user_entry_reading(user_file, "a")
+    p = _referencing_project(tmp_path)
+    write_section([p], "names", {"labs": collect_lab_names([p])})
+    assert read_section([p], "names") == {"labs": ["lab_a"]}
+    _user_entry_reading(user_file, "./b")  # another size: the identity moves on any clock
+    assert read_section([p], "names") is None
+    write_section([p], "names", {"labs": collect_lab_names([p])})
+    assert read_section([p], "names") == {"labs": ["lab_b"]}

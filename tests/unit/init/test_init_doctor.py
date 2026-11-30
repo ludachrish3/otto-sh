@@ -2619,3 +2619,60 @@ def test_doctor_uses_canonical_placement(monkeypatch):
     view = object()
     assert doctor._load_problem([], name="bench", view=view) == []  # ty: ignore[invalid-argument-type]
     assert calls == [{"labs": ["bench"], "view": view, "_unscoped_placement": True}]
+
+
+def _user_site(user_file, tmp_path, *, lab: str) -> Path:
+    from otto.home_root import otto_home
+    from tests._fixtures.labdata import write_lab_json
+    from tests._fixtures.user_lab import one_host_in
+
+    user_file('[[lab.sources]]\nname = "site"\nbackend = "json"\npaths = ["labs"]\n')
+    write_lab_json(otto_home() / "labs" / "lab.json", one_host_in("lab1"))
+    return make_project(tmp_path / "p", name="p", extra=lab)
+
+
+def test_doctor_lab_detail_names_the_user_source_and_its_files(tmp_path, user_file):
+    from otto.home_root import otto_home
+
+    root = _user_site(user_file, tmp_path, lab='[[lab.sources]]\nkey = "site"\n')
+    lab = next(v for v in check_project(root).verdicts if v.name == "lab")
+    assert lab.state == "ok", lab
+    assert lab.detail == f"p/site: user source 'site', reads {otto_home() / 'labs' / 'lab.json'}"
+
+
+def test_doctor_lab_detail_without_reference_is_unchanged(tmp_path, user_file):
+    from tests._fixtures.labdata import write_lab_json
+    from tests._fixtures.user_lab import one_host_in
+
+    root = _user_site(
+        user_file, tmp_path, lab='[[lab.sources]]\nbackend = "json"\npaths = ["lab"]\n'
+    )
+    write_lab_json(root / "lab" / "lab.json", one_host_in("lab1"))
+    lab = next(v for v in check_project(root).verdicts if v.name == "lab")
+    assert (lab.state, lab.detail) == ("ok", "")
+
+
+def test_doctor_prepares_a_project_without_reference_as_often_as_before(
+    tmp_path, user_file, monkeypatch
+):
+    """The user-source detail shares the deferred detail's one preparation: no extra pass."""
+    from otto.labs import sources
+    from tests._fixtures.labdata import write_lab_json
+    from tests._fixtures.user_lab import one_host_in
+
+    root = _user_site(
+        user_file, tmp_path, lab='[[lab.sources]]\nbackend = "json"\npaths = ["lab"]\n'
+    )
+    write_lab_json(root / "lab" / "lab.json", one_host_in("lab1"))
+    real = sources.prepare_lab_sources
+    calls: list[object] = []
+
+    def counting(pending, **kw):
+        calls.append(pending)
+        return real(pending, **kw)
+
+    monkeypatch.setattr(sources, "prepare_lab_sources", counting)
+    assert check_project(root).ok
+    # 4, the same as before user lab sources (measured against main's doctor):
+    # the user-source detail adds no preparation of its own.
+    assert len(calls) == 4

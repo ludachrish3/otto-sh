@@ -345,8 +345,11 @@ What otto does with it, and when:
   as they were written.
 - **After every project's `init` modules have run**, otto prepares each source:
   it calls the config model's `model_validate(options, context={"env": env})`
-  once. `env` is a {class}`~otto.labs.LabSourceEnv`: the declaring project's root
-  (`project_root`, where a relative path anchors), the source's `label`, its
+  once. `env` is a {class}`~otto.labs.LabSourceEnv`: the root of the project
+  the source belongs to (`project_root`, its identity), the directory a
+  relative path anchors to (`anchor`: the project root, or otto's home for a
+  user lab source), `user_source` (the user lab source's name, or `None` for
+  a project-declared source), the source's `label`, its
   `origin` (the settings file) and `profiles`, the selected projects'
   `[os_profiles]` tables as a {class}`~otto.host.ProfileContext`. Keep
   `profiles` and pass it as `profiles=` to every host helper you call
@@ -376,8 +379,10 @@ def example_lab_source(c: Configured[ExampleLabSourceConfig, LabSourceEnv]) -> E
 
 A CMDB source takes the server's URL and, optionally, a CA bundle file. The
 config model parses both, and its validator anchors a relative `ca_bundle`
-to the root of the project that declares the source, which it reads from
-`info.context["env"].project_root`:
+at `info.context["env"].anchor`. Anchor there, never at `project_root`: a
+source declared in the user's settings and referenced by a project
+({ref}`user-lab-sources`) belongs to that project but anchors at otto's home,
+so a backend that anchors at `anchor` works as a user source unchanged:
 
 ```python
 # my_lab_source.py  (listed in init = [...])
@@ -402,7 +407,7 @@ class CmdbConfig(OttoModel):
     def _anchor(cls, value: Path | None, info: ValidationInfo) -> Path | None:
         if value is None or value.is_absolute():
             return value
-        return info.context["env"].project_root / value
+        return info.context["env"].anchor / value
 
 
 def cmdb_source(c: Configured[CmdbConfig, LabSourceEnv]) -> CmdbLabRepository:
@@ -417,7 +422,9 @@ register_lab_repository("cmdb", config=CmdbConfig, factory=cmdb_source)
 `OttoModel` refuses an unknown key, so a typo in the source's options fails
 when the source is prepared, naming the field and the settings file. The
 anchored path is part of the parsed configuration, so the factory never
-needs `project_root` itself; when it does, it reads `c.env.project_root`.
+needs the anchor itself; when it does, it reads `c.env.anchor`.
+`c.env.project_root` stays the project the source belongs to, for anything
+keyed on the project rather than on a path.
 
 ### Files and the completion cache
 

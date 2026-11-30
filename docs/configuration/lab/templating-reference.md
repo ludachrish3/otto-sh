@@ -28,6 +28,31 @@ scope = { prefixes = ["router-lab."] }
 | `overrides` | `[]` | Element names whose replacement of another source's element with different machines is intended. See {ref}`Generated elements that replace others <lab-templating-overrides>`. |
 | `import_paths` | `["lab_data/lib"]` | The directories imports resolve under, in order, anchored at the project root. A directory that does not exist is allowed; nothing resolves there. See {ref}`Imports <lab-templating-imports>`. |
 
+A `jsonnet` source declared in your user settings ({ref}`user-lab-sources`)
+anchors `paths` and `import_paths` alike, at otto's home. The default
+`import_paths` would land there, in `~/.otto/lab_data/lib`, so a user-level
+`jsonnet` source must state `import_paths`, `[]` included, and is refused
+without it:
+
+```toml
+[[lab.sources]]
+name = "router-templates"
+backend = "jsonnet"
+paths = ["~/src/acme-labs/layouts/router-lab.jsonnet"]
+import_paths = ["~/src/acme-labs/lib"]
+inventories = ["physical", "virtual"]
+scope = { prefixes = ["router-lab."] }
+```
+
+A referenced user source renders with the referencing project's inventory
+view, so the names in `inventories` must be inventories that project sees:
+declare them in `~/.otto/settings.toml` to serve every referencing project,
+or in each project's own `[[inventories]]` ({ref}`named-inventories`).
+
+The import protections below apply wherever the paths lie. A shared lab
+repository that holds templates and lab files together keeps its lab files
+outside every import root, as any source must.
+
 ```{note}
 `scope` is a table, never a list: an exact name and a prefix are spelled
 apart, so `router-lab.east` in `names` is never read as a prefix.

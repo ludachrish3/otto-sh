@@ -1,15 +1,19 @@
 """[inventory] on both settings models; cache_ttl grammar (spec §8, §9.5)."""
 
+import re
 from datetime import timedelta
 
 import pytest
+import tomli
 from pydantic import ValidationError
 
 from otto.models.settings import (
     CredsConfigSpec,
     InventoryConfigSpec,
     SettingsModel,
+    UserLabConfigSpec,
     UserSettingsModel,
+    user_lab_source_entry,
 )
 from otto.utils import parse_cache_ttl
 
@@ -114,3 +118,29 @@ def test_creds_table_parses_in_both_models():
 def test_creds_file_on_the_inventory_table_is_refused_with_a_pointer():
     with pytest.raises(ValidationError, match=r"creds_file has moved: declare \[creds\]"):
         InventoryConfigSpec(backend="json", path="i.json", creds_file="c.json")
+
+
+def test_user_file_lab_table_is_kept_raw():
+    m = UserSettingsModel.model_validate({"lab": {"sources": [{"backend": "json"}], "junk": 1}})
+    assert m.lab == {"sources": [{"backend": "json"}], "junk": 1}
+
+
+@pytest.mark.parametrize(
+    ("sources", "needle"),
+    [
+        ([{"backend": "json", "paths": ["p"]}], "name"),
+        ([{"key": "site-labs"}], "reference"),
+        ([{"name": "a", "backend": "json", "paths": ["p"]}] * 2, "unique"),
+        ([{"name": "A b", "backend": "json", "paths": ["p"]}], "[a-z][a-z0-9_-]*"),
+    ],
+)
+def test_user_lab_config_refusals(sources, needle):
+    with pytest.raises(ValidationError, match=re.escape(needle)):
+        UserLabConfigSpec.model_validate({"sources": sources})
+
+
+def test_user_lab_source_entry_round_trips():
+    text = user_lab_source_entry(name="site-labs", path="<path to your clone>")
+    parsed = UserLabConfigSpec.model_validate(tomli.loads(text)["lab"])
+    assert parsed.sources[0].name == "site-labs"
+    assert parsed.sources[0].model_extra == {"paths": ["<path to your clone>"]}

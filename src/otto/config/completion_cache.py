@@ -154,7 +154,7 @@ if TYPE_CHECKING:
     from ..labs.composite import CompositeLabRepository
     from ..labs.drops import HostDrop
     from ..labs.protocol import HostSummary, LabScope
-    from ..labs.sources import LabSourceState
+    from ..labs.sources import DeclaredLabSource, LabSourceState, PendingLabSource
     from ..link.derive import DeclaredLinkEntry
     from .cache_sections import Section
     from .project import Project
@@ -683,20 +683,53 @@ def _tunnel_scope_key(projects: list["Project"]) -> str:
     A source whose backend is not registered reads files nobody can name, so
     it folds in as ``unknown:<label>`` instead: registering its backend later
     moves the key. That is a name lookup in the backend table, not a
-    preparation.
+    preparation. A project that references a user lab source takes that
+    source's options from the user settings file, so its identity
+    (:func:`~otto.config.user_settings.user_settings_identity`) folds in once,
+    and each reference is judged by the user entry it resolves to.
     """
     h = hashlib.sha256()
+    references = False
     for project in sorted(projects, key=lambda r: str(r.root)):
         hash_file(h, project.root / ".otto" / "settings.toml")
-        sources = getattr(project, "lab_sources", None) or []
-        if sources:
+        declared = getattr(project, "lab_sources", None) or []
+        if declared:
             from ..labs.registry import LAB_REPOSITORIES
 
-            for source in sources:
+            references = references or _has_reference(declared)
+            for source in _resolved_or_declared(declared):
                 if source.backend not in LAB_REPOSITORIES:
                     h.update(f"unknown:{source.label}\n".encode())
+    if references:
+        from .user_settings import user_settings_identity
+
+        h.update(f"user_settings:{user_settings_identity()}\n".encode())
     h.update(f"inventory:{_inventory_fingerprint(projects).text}\n".encode())
     return h.hexdigest()
+
+
+def _has_reference(declared: "Sequence[DeclaredLabSource]") -> bool:
+    """Whether *declared* holds a reference to a user lab source."""
+    # Loaded already: the settings parse that produced *declared* lives there.
+    from ..labs.sources import lab_source_references
+
+    return bool(lab_source_references(declared))
+
+
+def _resolved_or_declared(declared: "Sequence[DeclaredLabSource]") -> "list[PendingLabSource]":
+    """Return *declared* with its references resolved; its declared sources alone if one fails.
+
+    A failed reference fails the project's every lab load, so no tunnel ids
+    exist to key; the user file's identity (folded in by the caller) still
+    moves the key when the reference is fixed.
+    """
+    from ..labs.errors import LabRepositoryError
+    from ..labs.sources import PendingLabSource, resolve_lab_sources
+
+    try:
+        return resolve_lab_sources(declared)
+    except LabRepositoryError:
+        return [source for source in declared if isinstance(source, PendingLabSource)]
 
 
 @dataclass(frozen=True)
@@ -2042,25 +2075,32 @@ def _enumeration_key(
     profiles: "ProfileContext",
     *,
     kind: Literal["full", "names"],
-) -> "tuple[str, Hashable, ProfileContext, str]":
+) -> "tuple[str, Hashable, ProfileContext, str, str]":
     """Return the memo key of *project*'s *kind* of enumeration through *resolution*.
 
     Keyed on the (hashable) profiles themselves, not their digest: the memo
     is in-process only, and a digest of a profile holding a secret would
-    read, or create, the install's key on a TAB.
+    read, or create, the install's key on a TAB. The user settings file's
+    identity is the fifth element: a referenced user lab source's options
+    live there, and an edit to it (``otto init`` in the same process) clears
+    the user-settings memo but not this one.
     """
-    return (str(getattr(project, "root", project)), resolution.memo_key, profiles, kind)
+    from .user_settings import user_settings_identity
+
+    root = str(getattr(project, "root", project))
+    return (root, resolution.memo_key, profiles, kind, user_settings_identity())
 
 
 #: Per-process memo, keyed by project root, the inventory view's memo key, the
-#: data profiles (another project selection may resolve a host differently) and
-#: the kind of enumeration (the full one, or the names alone). Three collectors
+#: data profiles (another project selection may resolve a host differently),
+#: the kind of enumeration (the full one, or the names alone) and the user
+#: settings file's identity (a referenced user lab source). Three collectors
 #: enumerate the same project on one cache-write pass; without this a stalled
 #: backend cost three deadlines and — worse — could time out for one collector
 #: and not another, writing a cache where `otto host <TAB>` is full and
 #: `otto docker --parent <TAB>` is empty. Process-lifetime only, like the cache
 #: itself; nothing invalidates it because nothing lives long enough to need to.
-_SUMMARY_MEMO: "dict[tuple[str, Hashable, ProfileContext, str], ProjectEnumeration]" = {}
+_SUMMARY_MEMO: "dict[tuple[str, Hashable, ProfileContext, str, str], ProjectEnumeration]" = {}
 
 
 def _enumerate_lab_names(

@@ -665,6 +665,31 @@ class LoggingConfigSpec(OttoModel):
         return {name: level.upper() for name, level in v.items()}
 
 
+USER_LAB_SOURCE_NAME_PATTERN: str = r"[a-z][a-z0-9_-]*"
+"""The name a user lab source takes, and the ``key`` a project reference names it by."""
+
+
+def _lab_source_schema_shapes(schema: dict[str, Any]) -> None:
+    """Document a ``[[lab.sources]]`` entry's two shapes: a declaration or a reference.
+
+    Only the schema says so: the runtime keeps a reference unjudged at settings
+    parse and refuses a malformed one when it prepares the project's sources.
+    """
+    schema.setdefault("properties", {})["key"] = {
+        "type": "string",
+        "pattern": f"^{USER_LAB_SOURCE_NAME_PATTERN}$",
+        "description": (
+            "With no `backend`: this entry references the user lab source of this "
+            "name, declared in ~/.otto/settings.toml. Beside a `backend` it is that "
+            "backend's own option."
+        ),
+    }
+    schema["oneOf"] = [
+        {"required": ["backend"]},
+        {"required": ["key"], "not": {"required": ["backend"]}, "maxProperties": 1},
+    ]
+
+
 class LabSourceSpec(OttoModel):
     """One ``[[lab.sources]]`` entry: a host-data source declaration.
 
@@ -674,11 +699,17 @@ class LabSourceSpec(OttoModel):
     written (:func:`otto.labs.sources.compile_lab_sources`); the backend's
     registered config model parses them when otto prepares the source, after
     every project's init modules have run.
+
+    A project entry with no ``backend`` is a reference to a user lab source
+    (``key = "<name>"``). Settings parse keeps it unjudged, so a malformed
+    reference never stops the project's settings from loading; it is refused
+    when otto prepares the project's sources. The schema documents the two
+    shapes so an editor flags a malformed reference first.
     """
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", json_schema_extra=_lab_source_schema_shapes)
 
-    backend: str
+    backend: str | None = None
     name: str | None = None
 
 
@@ -709,6 +740,59 @@ class LabConfigSpec(OttoModel):
                     "entries or delete the table."
                 )
         return data
+
+
+class UserLabSourceSpec(OttoModel):
+    """One ``[[lab.sources]]`` entry of the user settings file: a named, declared source.
+
+    It takes the keys a project's entry takes, with ``name`` required. Its
+    options beyond ``name``/``backend`` are the backend's, kept as written.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    name: str = Field(pattern=f"^{USER_LAB_SOURCE_NAME_PATTERN}$")
+    backend: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_reference(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "backend" not in data:
+            raise ValueError(
+                "a user lab source needs a `backend`; a reference (`key` without "
+                "`backend`) belongs in a project's settings, not the user file"
+            )
+        return data
+
+
+class UserLabConfigSpec(OttoModel):
+    """The user settings file's ``[lab]`` table: ``sources`` only, names unique."""
+
+    sources: list[UserLabSourceSpec]
+
+    @field_validator("sources")
+    @classmethod
+    def _unique_names(cls, v: list[UserLabSourceSpec]) -> list[UserLabSourceSpec]:
+        names = [s.name for s in v]
+        dupes = sorted({n for n in names if names.count(n) > 1})
+        if dupes:
+            raise ValueError(f"user lab source names must be unique; duplicated: {dupes}")
+        return v
+
+
+def user_lab_source_entry(*, name: str, path: str) -> str:
+    """Render the user-file entry that declares *name* as a ``json`` source reading *path*.
+
+    Strings are written by the TOML writer, not ``json.dumps``: JSON escapes a
+    character above U+FFFF as a surrogate pair, which TOML forbids. Imported
+    here so loading the settings models never loads the writer.
+    """
+    import tomlkit
+
+    return (
+        f'[[lab.sources]]\nname = {tomlkit.string(name).as_string()}\nbackend = "json"\n'
+        f"paths = [{tomlkit.string(path).as_string()}]\n"
+    )
 
 
 def _iso8601_utc(value: object) -> object:
@@ -1404,8 +1488,8 @@ class UserSettingsModel(OttoModel):
     Spec 2026-08-28 host-inventory §8. A general per-user file —
     ``[inventory]`` is its first table, not its purpose. ``extra='forbid'``
     (inherited from :class:`~otto.models.base.OttoModel`) so a project-only table
-    pasted here (``[lab]``, ``[reservations]``) errors naming the key instead
-    of being silently ignored.
+    pasted here (``[reservations]``) errors naming the key instead of being
+    silently ignored.
     """
 
     inventory: InventoryConfigSpec | None = None
@@ -1413,6 +1497,12 @@ class UserSettingsModel(OttoModel):
     inventories: list[NamedInventorySpec] = Field(default_factory=list)
     """``[[inventories]]`` — the user's named inventories (#1176)."""
     cache: CacheSettingsSpec | None = None
+    lab: Any = None
+    """``[lab]`` — the user's named lab sources, kept raw.
+
+    Judged (by :class:`UserLabConfigSpec`) only when an active project
+    references one, so a mistake here cannot fail a project that references
+    nothing nor turn the cache off."""
 
     @model_validator(mode="after")
     def _check_inventory_declarations(self) -> "UserSettingsModel":

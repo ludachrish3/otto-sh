@@ -28,6 +28,11 @@ The capture's paths are the docs build's; yours are your own directory. Its
 **Try it** commands work once `example_lab` has a real host, which the next
 sections give it.
 
+If your team already keeps its lab files in a shared lab repository, reference
+it instead with `otto init --all --lab-source NAME=PATH`
+({ref}`init-lab-source`); {ref}`choosing-where-a-lab-source-lives` says which
+to pick. This page follows the scaffolded `lab_data` example.
+
 {doc}`../cli/init` explains every scaffolded file and flag;
 {doc}`../configuration/settings` explains every key `settings.toml` accepts.
 

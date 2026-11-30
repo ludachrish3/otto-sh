@@ -6,10 +6,51 @@ from pathlib import Path
 
 from typing_extensions import final
 
+from ..models.settings import USER_LAB_SOURCE_NAME_PATTERN
 from ..pre_lab_scope import normalize
+from ..utils import anchor_path
 from .area_dirs import DEFAULT_EMBEDDED_GCOV_DIR, DEFAULT_KMODCOV_DIR
 from .errors import InitInputError
 from .settings_file import existing_settings_name
+
+
+@final
+@dataclasses.dataclass(frozen=True)
+class LabSourceArg:
+    """``otto init --lab-source NAME=PATH``: the user lab source to reference, and what it reads."""
+
+    name: str
+    path: str
+    """The PATH written to the user file; a relative one is anchored to where otto ran."""
+
+    @classmethod
+    def parse(cls, text: str, *, cwd: Path) -> "LabSourceArg":
+        """Parse ``NAME=PATH``, refusing with :class:`~otto.init.errors.InitInputError`.
+
+        PATH is read as typed at a shell: a relative one is anchored to *cwd*
+        through :func:`~otto.utils.anchor_path`, keeping its symlink spelling
+        (written as typed, it would anchor to otto's home). ``~`` and absolute
+        values are kept as given. A PATH that does not exist is refused.
+        """
+        name, sep, path = text.partition("=")
+        if not sep or not path:
+            raise InitInputError(f"{text!r} is not NAME=PATH", field="lab_source")
+        if re.fullmatch(USER_LAB_SOURCE_NAME_PATTERN, name) is None:
+            raise InitInputError(
+                f"{name!r} is not a lab source name: it must match {USER_LAB_SOURCE_NAME_PATTERN}",
+                field="lab_source",
+            )
+        try:
+            where = anchor_path(Path(path), cwd)
+        except ValueError as e:
+            raise InitInputError(str(e), field="lab_source") from e
+        # Refused before anything is written: a mistyped PATH must not leave a
+        # user entry behind that a retry would then keep.
+        if not where.exists():
+            raise InitInputError(f"{where} does not exist", field="lab_source")
+        if not (path.startswith("~") or Path(path).is_absolute()):
+            path = str(where)
+        return cls(name=name, path=path)
 
 
 @final
@@ -26,6 +67,8 @@ class InitConfig:
       out, and ``"."`` / ``""`` collapse onto *root* itself, which would
       export into the project root and drop the consumer starter beside the
       project root. All are refused before any file is written.
+    * ``lab_source`` — given with ``inline_hosts``: a user lab source replaces the
+      example lab area that ``inline_hosts`` shapes.
 
     A *name* with no letter or digit is accepted here, as it always was: its
     :attr:`option_prefix` is empty, which only the areas that write prefixed
@@ -45,10 +88,19 @@ class InitConfig:
     """Write the lab area as one lab.json (mode 0o600) whose hosts are inline, and the
     settings' [inventory]/[creds] tables commented out. The default, False, is the
     three-file area."""
+    lab_source: LabSourceArg | None = None
+    """The user lab source the settings reference instead of the example ``lab_data`` source;
+    ``None`` scaffolds the example."""
 
     def __post_init__(self) -> None:
         if not self.root.is_dir():
             raise InitInputError(f"{self.root} is not a directory", field="root")
+        if self.lab_source is not None and self.inline_hosts:
+            raise InitInputError(
+                "a user lab source replaces the example lab area that inline hosts shape; "
+                "give one or the other",
+                field="lab_source",
+            )
         self._require_inside_root("kmodcov_dir", self.kmodcov_dir)
         self._require_inside_root("embedded_gcov_dir", self.embedded_gcov_dir)
 
@@ -72,6 +124,7 @@ class InitConfig:
         kmodcov_dir: str = DEFAULT_KMODCOV_DIR,
         embedded_gcov_dir: str = DEFAULT_EMBEDDED_GCOV_DIR,
         inline_hosts: bool = False,
+        lab_source: LabSourceArg | None = None,
     ) -> "InitConfig":
         """Build the config ``otto init`` uses for *root* (resolved).
 
@@ -86,6 +139,7 @@ class InitConfig:
             kmodcov_dir=kmodcov_dir,
             embedded_gcov_dir=embedded_gcov_dir,
             inline_hosts=inline_hosts,
+            lab_source=lab_source,
         )
 
     @property

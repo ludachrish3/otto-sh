@@ -675,3 +675,58 @@ def test_names_matching_patterns_skips_only_the_unusable_pattern(unusable: str) 
     declared = ["bench", "spare"]
     assert names_matching_patterns(patterns=[unusable, "spare"], names=declared) == ["spare"]
     assert names_matching_patterns(patterns=[unusable], names=declared) == []
+
+
+@pytest.mark.parametrize(
+    ("user_a", "user_b", "ip_b", "warns"),
+    [
+        ("s", "s", "10.0.0.1", False),  # one user entry, same machines: nothing to report
+        ("s", "s", "10.9.9.9", True),  # one user entry, different machines: a real override
+        ("s", "t", "10.0.0.1", True),  # two user entries
+        (None, None, "10.0.0.1", True),  # no user entry: as before
+    ],
+)
+def test_merge_skips_warning_only_for_same_user_entry_and_same_machines(
+    caplog, user_a, user_b, ip_b, warns
+) -> None:
+    comp = CompositeLabRepository(
+        [
+            LabSource(
+                label="a/site",
+                repository=ExampleLabRepository(labs={"site": [_element("alt1", "10.0.0.1")]}),
+                user_source=user_a,
+            ),
+            LabSource(
+                label="b/site",
+                repository=ExampleLabRepository(labs={"site": [_element("alt1", ip_b)]}),
+                user_source=user_b,
+            ),
+        ]
+    )
+    with caplog.at_level(logging.WARNING, logger="otto.labs.composite"):
+        lab = comp.load_lab("site")
+    assert lab.hosts["alt1"].ip == ip_b
+    element_warned = "element 'alt1' in lab 'site': b/site overrides a/site" in caplog.text
+    assert element_warned is warns
+    entry_warned = "labs entry 'site': b/site overrides a/site" in caplog.text
+    assert entry_warned is (user_a is None or user_a != user_b)
+
+
+def test_same_user_entry_with_a_different_lab_declaration_warns(caplog) -> None:
+    comp = CompositeLabRepository(
+        [
+            LabSource(
+                label=label,
+                repository=ExampleLabRepository(
+                    labs={"site": [_element("alt1", "10.0.0.1")]}, resources={"site": res}
+                ),
+                user_source="s",
+            )
+            for label, res in (("a/site", {"old"}), ("b/site", {"new"}))
+        ]
+    )
+    with caplog.at_level(logging.WARNING, logger="otto.labs.composite"):
+        lab = comp.load_lab("site")
+    assert lab.resources == {"new"}
+    assert "labs entry 'site': b/site overrides a/site" in caplog.text
+    assert "element 'alt1'" not in caplog.text

@@ -264,8 +264,9 @@ def test_a_file_the_user_settings_name_is_protected_on_that_path(cwd, home):
 def test_the_catalog_refuses_when_the_user_settings_cannot_be_read(cwd, home):
     """An unreadable user file leaves no complete catalog: a ``.jsonnet`` load renders nothing."""
     settings = home / "settings.toml"
-    # invalid: [lab] is a project table
-    settings.write_text('[lab]\nname = "s3cret"\n')  # scaffold-exempt: the unreadable USER file
+    # invalid: [reservations] is a project table
+    text = '[reservations]\nname = "s3cret"\n'
+    settings.write_text(text)  # scaffold-exempt: the unreadable USER file
     with pytest.raises(LabRepositoryError, match="cannot be read") as refused:
         load_lab("small", search_paths=[_entry(cwd)])
     assert str(settings) in str(refused.value)
@@ -274,11 +275,25 @@ def test_the_catalog_refuses_when_the_user_settings_cannot_be_read(cwd, home):
 
 def test_a_json_search_path_never_reads_the_user_settings(cwd, home):
     """The json route keeps its default view: an unreadable user file does not touch it."""
-    (home / "settings.toml").write_text('[lab]\nname = "x"\n')  # scaffold-exempt: as above
+    (home / "settings.toml").write_text('[reservations]\nname = "x"\n')  # scaffold-exempt: as above
     lab_file = cwd / "lab.json"
     lab_file.write_text(json.dumps({"labs": {"small": {}}, "elements": [_json_element()]}))
     lab = load_lab("small", search_paths=[lab_file])
     assert "h1" in lab.hosts
+
+
+@pytest.mark.parametrize("kind", ["json", "jsonnet"])
+def test_search_paths_load_reads_nothing_from_the_user_lab_table(cwd, home, kind):
+    """No project, no reference: even a malformed user ``[lab]`` table is never judged."""
+    malformed = '[lab]\nsources = "broken"\n'
+    (home / "settings.toml").write_text(malformed)  # scaffold-exempt: the USER file
+    clear_user_settings_memo()
+    if kind == "json":
+        entry = cwd / "lab.json"
+        entry.write_text(json.dumps({"labs": {"small": {}}, "elements": [_json_element()]}))
+    else:
+        entry = _entry(cwd)
+    assert "h1" in load_lab("small", search_paths=[entry]).hosts
 
 
 def _json_element() -> dict[str, object]:

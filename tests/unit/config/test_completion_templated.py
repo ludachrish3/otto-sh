@@ -438,7 +438,7 @@ def test_an_invalid_user_file_renders_nothing_in_the_fallback(tmp_path, otto_hom
     ) + table("[[lab.sources]]", backend="json", paths=[str(hand.parent)])
     sut = project(root, settings)
     (otto_home / "settings.toml").write_text(  # scaffold-exempt: the invalid USER file under test
-        f'[creds]\nbackend = "json"\npath = "{creds}"\n\n[lab]\nname = "a project table"\n'
+        f'[creds]\nbackend = "json"\npath = "{creds}"\n\n[reservations]\nname = "a project table"\n'
     )
     clear_user_settings_memo()
     assert cc.resolve_process_inventory([sut]).error is not None, "control: resolution fails"

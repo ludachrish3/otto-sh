@@ -14,8 +14,8 @@ again after upgrading otto to refresh the generated editor schemas.
 
 ```text
 otto init [--all | --schemas | --lab | --tests | --instructions] [--inline-hosts]
-          [--name NAME] [--version X.Y.Z] [--path DIR] [--kmodcov [--kmodcov-dir DIR]]
-          [--embedded-gcov [--embedded-gcov-dir DIR]]
+          [--lab-source NAME=PATH] [--name NAME] [--version X.Y.Z] [--path DIR]
+          [--kmodcov [--kmodcov-dir DIR]] [--embedded-gcov [--embedded-gcov-dir DIR]]
 ```
 
 `otto init` is **lab-free**: it needs no `--lab` and no `OTTOPATH`, and
@@ -27,6 +27,7 @@ it never creates an output directory.
 | `--schemas` | `False` | Scaffold (or refresh, if present) the schemas area: `.otto/schemas` + editor wiring + generated snippets |
 | `--lab` | `False` | Scaffold the lab area (`lab_data/lab.json` + `inventory.json` + `creds.json` + README) |
 | `--inline-hosts` | `False` | Scaffold the lab area as one `lab_data/lab.json` whose hosts carry their own `ip` and `creds`, with no `inventory.json` or `creds.json`. It implies `--lab`, and never prompts. `lab.json` is written with mode 0600, because it holds creds. A `settings.toml` written in the same run has its `[inventory]` and `[creds]` tables commented out; an existing one is kept as is, and init prints a notice to comment out its live tables. On a present lab area it changes nothing. Separate files are the preferred layout |
+| `--lab-source NAME=PATH` | none | Reference the user lab source `NAME` instead of scaffolding example lab files, and declare it in `~/.otto/settings.toml` as a `json` source reading `PATH` when that file has no source `NAME`. See {ref}`init-lab-source` |
 | `--tests` | `False` | Scaffold the tests area (example tests + conftest), plus the instructions area when it is missing; never overwrites an existing file |
 | `--instructions` | `False` | Scaffold the instructions area (the init module; `pylib/<name>_instructions/` in a fresh project) |
 | `--kmodcov` | `False` | Scaffold (or refresh) the kmodcov area: vendor the `otto_kmodcov` library at `--kmodcov-dir` (default `third_party/otto_kmodcov`), write a consumer starter beside it, and append a commented `[[dev_tools]]` entry to `.otto/settings.toml` when it has none. Never scaffolded by `--all` or the prompts |
@@ -171,6 +172,77 @@ applies to such a project, and its records then show as unreferenced in the
 doctor's warnings. {doc}`../configuration/inventory` covers both layouts and
 moving a host between them.
 
+(init-lab-source)=
+
+### Referencing a user lab source
+
+When the lab data lives outside the project (a lab repository several
+projects share), reference it instead of scaffolding example lab files:
+
+```console
+$ otto init --all --lab-source site-labs=~/src/acme-labs/labs
+wrote [[lab.sources]] name = "site-labs" to /home/you/.otto/settings.toml
+```
+
+The project's `.otto/settings.toml` gets the reference alone:
+
+```toml
+[[lab.sources]]
+key = "site-labs"
+```
+
+No `lab_data` directory and no example lab files are written. The example
+`lab_data` source follows the reference commented out, to add when the project
+has lab data of its own, and the `[inventory]` and `[creds]` tables are
+commented out as `--inline-hosts` leaves them. With no example lab, the "Try
+it" and probe steps that name `example_lab` drop out of the Next steps.
+
+In the user file, `otto init` adds a `json` entry named `NAME` reading
+`PATH` when the file declares no source of that name, and says what it wrote.
+An existing entry of that name is left alone, whatever it reads, and init
+says so:
+
+```text
+/home/you/.otto/settings.toml already declares lab source "site-labs"; left alone
+```
+
+When that entry reads other paths than the `PATH` you gave, the same line
+shows both and where to change it:
+
+```text
+/home/you/.otto/settings.toml already declares lab source "site-labs" reading ["/old/labs"], not ["/home/you/src/acme-labs/labs"]; left alone: edit /home/you/.otto/settings.toml to change it
+```
+
+The edit keeps the rest of the user file as written. A user file that does
+not parse, or whose `[lab]` table is malformed, is refused before anything is
+written, as an invalid value for `--lab-source`; so is a `NAME` that is not a
+valid source name, a value with no `=`, or a `PATH` that does not exist. A
+`[lab]` table whose `sources` is an inline array is refused too: convert it to
+`[[lab.sources]]` tables first. If `PATH` exists but holds no lab file, the
+entry is written and the doctor's lab row names the user file and the source.
+
+`PATH` is read as a path you typed at the shell: a relative `PATH` is joined
+to the directory you ran otto from before it is written (a relative path in
+the user file would anchor to `~/.otto`); `~` and absolute values are written
+as given. Whether your shell expands the `~` or not, the result is
+the same: otto writes the value it receives and expands `~` itself when it
+reads the source.
+
+An existing `.otto/settings.toml` is never rewritten. Init prints the
+reference for you to add:
+
+```text
+/path/to/project/.otto/settings.toml already exists; add this reference to it:
+[[lab.sources]]
+key = "site-labs"
+```
+
+`--lab-source` does not stop the prompts: the scripted form is
+`otto init --all --lab-source NAME=PATH`. It cannot be combined with `--lab` or
+`--inline-hosts`, which scaffold the example lab it replaces. Whether a source
+belongs to the user or the project is covered in
+{ref}`choosing-where-a-lab-source-lives`.
+
 Everything `otto init` writes is read back by the same loader every other
 command uses — see {doc}`../configuration/settings` for the settings schema and
 what happens to it at startup, and {doc}`../configuration/lab-config` for the
@@ -207,6 +279,8 @@ array.
 The snippets file is otto-owned and rewritten whenever the schemas area is —
 by `otto init --schemas`. It is *not* checked by the stale-schema check
 ([Upgrades and drift](schema/export.md#upgrades-and-drift)).
+
+(init-lab-doctor)=
 
 ## The lab doctor
 
@@ -383,7 +457,10 @@ box at your terminal's width (a long project-root path), the same steps print
 unboxed under a "Next steps" rule, so every command stays on one line you
 can copy. The panel repeats the completion
 commands; what they do and where to put them lives in
-{ref}`enabling-tab-completion`.
+{ref}`enabling-tab-completion`. A project that references no user lab source
+gets one line before the "Try it" step, `Shared lab data? otto init --lab-source
+NAME=PATH`: lab data several projects share belongs in a user lab source
+({ref}`init-lab-source`; the rule is {ref}`choosing-where-a-lab-source-lives`).
 
 ## As a library
 

@@ -49,7 +49,7 @@ from .protocol import (
 from .views import lab_scope_of, lab_statuses, load_contribution_through, load_lab_through
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from contextlib import AbstractContextManager
 
     from ..host.inventory_ref import MachineIdentity
@@ -83,6 +83,13 @@ class LabSource:
     sees it (:meth:`~otto.inventory.InventoryView.for_project`), so a project
     that refuses bare references (lab templating D1) refuses them in its own
     sources only."""
+
+    user_source: str | None = None
+    """The name of the user lab source (``~/.otto/settings.toml``) this source instantiates.
+
+    ``None`` for a source its project declares itself. Two projects referencing
+    one user source each build their own instance; when both contribute the
+    same thing, the later one replacing the earlier is not reported."""
 
 
 @final
@@ -418,6 +425,7 @@ class CompositeLabRepository:
             element_of[host_id] = key
             won_by[key] = first_label
         lab_entry_from = first_label if first_label in declared_by else None
+        user_sources = {source.label: source.user_source for source in self.sources}
         for label, lab in loaded[1:]:
             _merge_elements(
                 name=name,
@@ -427,9 +435,16 @@ class CompositeLabRepository:
                 element_of=element_of,
                 won_by=won_by,
                 policy=policies.get(label),
+                user_sources=user_sources,
             )
             if label in declared_by:
-                if lab_entry_from is not None:
+                same_declaration = (
+                    lab_entry_from is not None
+                    and _same_user_entry(label, lab_entry_from, user_sources)
+                    and set(lab.resources) == merged.resources
+                    and lab.metadata.get(name, {}) == merged.metadata.get(name, {})
+                )
+                if lab_entry_from is not None and not same_declaration:
                     logger.warning("labs entry %r: %s overrides %s", name, label, lab_entry_from)
                 # Wholesale: resources and metadata travel together, so an
                 # override never leaves half of the previous declaration behind.
@@ -843,6 +858,7 @@ def _merge_elements(
     element_of: "dict[str, _ElementKey]",
     won_by: "dict[_ElementKey, str]",
     policy: "frozenset[str] | None",
+    user_sources: "Mapping[str, str | None]",
 ) -> None:
     """Merge source *label*'s *lab* into *merged*, lab *name*, element by element, *label* winning.
 
@@ -850,6 +866,9 @@ def _merge_elements(
     *won_by* (which source owns each element) are the merge state, updated
     here. *policy* is the source's declared overrides when it has an override
     policy (:class:`~otto.labs.SupportsOverridePolicy`), else ``None``.
+    *user_sources* maps each source's label to the user lab source it
+    instantiates: a replacement between two instances of one user source that
+    hold the same machines is not reported.
 
     Raises
     ------
@@ -858,6 +877,7 @@ def _merge_elements(
         with a policy would replace different machines the policy does not
         declare.
     """
+    from ..host.inventory_ref import same_machines  # lazy: keep the composite import-light
     from ..host.remote_host import RemoteHost  # lazy: mirror Lab.add_host
 
     for host in lab.hosts.values():
@@ -878,7 +898,16 @@ def _merge_elements(
                     replaced=_identities(merged, host_ids=replaced),
                     incoming=_identities(lab, host_ids=list(hosts)),
                 )
-            logger.warning("element %r in lab %r: %s overrides %s", key, name, label, won_by[key])
+            # Machines only: membership (host ids, `labs` patterns) is deliberately
+            # not compared, as in the jsonnet override rule.
+            restated = _same_user_entry(label, won_by[key], user_sources) and same_machines(
+                replaced=_identities(merged, host_ids=replaced),
+                incoming=_identities(lab, host_ids=list(hosts)),
+            )
+            if not restated:
+                logger.warning(
+                    "element %r in lab %r: %s overrides %s", key, name, label, won_by[key]
+                )
             # The whole element goes, not just the ids being restated:
             # a four-board chassis overridden by a one-board entry is
             # one board, not three stale ones plus the new one.
@@ -895,6 +924,16 @@ def _merge_elements(
             merged._replace_host(host_id=host_id, other=lab)  # noqa: SLF001 — host and history together
             element_of[host_id] = key
         won_by[key] = label
+
+
+def _same_user_entry(a: str, b: str, user_sources: "Mapping[str, str | None]") -> bool:
+    """Return whether sources *a* and *b* (labels) instantiate one user lab source.
+
+    Never true for a project's own source: two projects naming one path each
+    declare their own source, and a replacement between them is reported.
+    """
+    entry = user_sources.get(a)
+    return entry is not None and entry == user_sources.get(b)
 
 
 def _identities(lab: "Lab", *, host_ids: "list[str]") -> "list[MachineIdentity]":

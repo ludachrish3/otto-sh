@@ -338,6 +338,9 @@ _INTERNAL_ALIASES = {
     # to the package; the pages document them under their defining modules.
     "check_project": "otto.init.doctor.check_project",
     "scaffold": "otto.init.scaffolder.scaffold",
+    # otto.labs.sources: the parsed [[lab.sources]] entry alias, named bare in
+    # the string annotations of otto.config.project and of its own module.
+    "DeclaredLabSource": "otto.labs.sources.DeclaredLabSource",
     # otto.coverage.reporter
     "TierSpec": "otto.coverage.reporter.TierSpec",
     # TYPE_CHECKING-only imports in the coverage capture code: merger.py's

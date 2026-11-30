@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .area_dirs import DEFAULT_EMBEDDED_GCOV_DIR, DEFAULT_KMODCOV_DIR
-from .config import InitConfig
+from .config import InitConfig, LabSourceArg
 from .settings_file import declared_init, settings_data, settings_path, settings_paths
 from .templates import (
     CONFTEST_TEMPLATE,
@@ -36,6 +36,8 @@ from .templates import (
     KMODCOV_STARTER_README_TEMPLATE,
     LAB_JSON_TEMPLATE,
     LAB_README_TEMPLATE,
+    LAB_SOURCE_REFERENCE_TEMPLATE,
+    PROJECT_LAB_SOURCE_TEMPLATE,
     SETTINGS_TEMPLATE,
     TEST_EXAMPLE_TEMPLATE,
     VSCODE_EXTENSIONS_TEMPLATE,
@@ -49,7 +51,7 @@ if TYPE_CHECKING:
     from ..labs.sources import LabSourceState
 
 
-def _lab_states(root: Path) -> "list[LabSourceState] | None":
+def lab_source_states(root: Path) -> "list[LabSourceState] | None":
     """Return this project's lab sources, each prepared against the backends registered now.
 
     ``None`` when there is no readable ``settings.toml``. Settings that parse
@@ -137,9 +139,18 @@ def lab_file_groups(root: Path) -> list[SourceFiles]:
     """
     from ..labs.sources import JSON_FILE_RULE
 
-    states = _lab_states(root)
+    states = lab_source_states(root)
     if states is None:
         return [SourceFiles(state=None, files=(root / "lab_data" / JSON_FILE_RULE.directory_file,))]
+    return file_groups(states)
+
+
+def file_groups(states: "list[LabSourceState]") -> list[SourceFiles]:
+    """Group the files of each known, file-backed source among *states*, in order.
+
+    The rule :func:`lab_file_groups` applies, for a caller that already holds
+    the prepared states (:func:`lab_source_states`) and must not prepare again.
+    """
     return [
         SourceFiles(state=state, files=tuple(state.lab_files()))
         for state in states
@@ -154,7 +165,11 @@ def deferred_lab_sources(root: Path) -> list[str]:
     here; otto checks it when it prepares the source, after init. Raises
     what :func:`lab_file_groups` raises.
     """
-    states = _lab_states(root) or []
+    return deferred_sources(lab_source_states(root) or [])
+
+
+def deferred_sources(states: "list[LabSourceState]") -> list[str]:
+    """Describe each source among *states* whose backend is not registered, in order."""
     return [
         f"{state.pending.label} (backend {state.pending.backend!r})"
         for state in states
@@ -425,19 +440,45 @@ def _commented(block: str) -> str:
     )
 
 
+def lab_source_reference(name: str) -> str:
+    """Return the ``[[lab.sources]]`` entry that references user lab source *name*."""
+    return f"[[lab.sources]]\nkey = {json.dumps(name)}\n"
+
+
+def lab_sources_block(lab_source: LabSourceArg | None) -> str:
+    """Return the settings' ``[[lab.sources]]`` block: the example source, or a reference.
+
+    With *lab_source* the reference stands alone, and the example source is
+    shown commented out, to add when the project has lab data of its own.
+    """
+    if lab_source is None:
+        return PROJECT_LAB_SOURCE_TEMPLATE
+    return LAB_SOURCE_REFERENCE_TEMPLATE.format(
+        name=lab_source.name,
+        reference=lab_source_reference(lab_source.name),
+        project_source=_commented(PROJECT_LAB_SOURCE_TEMPLATE),
+    )
+
+
 def _scaffold_settings(config: InitConfig, areas: list[str]) -> AreaWrite:
     """Write the settings template, plus the commented block of each coverage area in the run.
 
     With ``config.inline_hosts`` the ``[inventory]`` and ``[creds]`` tables are
     written commented out: the inline lab names no inventory or creds file.
+    With ``config.lab_source`` the settings reference that user lab source
+    alone (see :func:`lab_sources_block`), the same tables are commented out,
+    and no ``lab_data`` directory is made.
     """
+    # Both lab layouts other than the default name no inventory or creds file.
+    no_example_files = config.inline_hosts or config.lab_source is not None
     tables = (
-        _commented(INVENTORY_TABLES_TEMPLATE) if config.inline_hosts else INVENTORY_TABLES_TEMPLATE
+        _commented(INVENTORY_TABLES_TEMPLATE) if no_example_files else INVENTORY_TABLES_TEMPLATE
     )
     text = SETTINGS_TEMPLATE.format(
         name=config.name,
         version=config.version,
         init_module=config.init_module,
+        lab_sources=lab_sources_block(config.lab_source),
         inventory_tables=tables,
         example_host_id=EXAMPLE_HOST_ID,
     )
@@ -448,7 +489,7 @@ def _scaffold_settings(config: InitConfig, areas: list[str]) -> AreaWrite:
     write = write_file(settings_path(config.root), text, "user")
     # Pre-wired paths must exist so later areas (and bootstrap) never trip
     # over a missing conventional directory.
-    for directory in ("lab_data", "tests", "pylib"):
+    for directory in ("tests", "pylib") if config.lab_source else ("lab_data", "tests", "pylib"):
         (config.root / directory).mkdir(exist_ok=True)
     return AreaWrite([write])
 

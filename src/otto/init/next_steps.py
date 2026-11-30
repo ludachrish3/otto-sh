@@ -19,6 +19,7 @@ from .areas import (
     scaffolded_smoke,
     template_tests_present,
 )
+from .settings_file import settings_data
 from .templates import EXAMPLE_LAB_NAME, EXAMPLE_PROBE_COMMAND
 
 if TYPE_CHECKING:
@@ -29,6 +30,33 @@ PROBE_STEP_LEAD = (
     " (BusyBox included) and paste the pin it prints into its entry:"
 )
 """The prose that leads the panel's probe step, before :data:`EXAMPLE_PROBE_COMMAND`."""
+
+USER_LAB_SOURCE_HINT = "Shared lab data? otto init --lab-source NAME=PATH"
+"""The panel's one-line hint for a project that references no user lab source.
+
+Its explanation and the rule it follows live in the ``otto init`` docs.
+"""
+
+
+def references_user_lab_source(root: Path) -> bool:
+    """Return whether the settings of the project at *root* reference a user lab source.
+
+    Asked of the loader's own compile (:func:`otto.config.project.compile_settings`)
+    and its one test of a reference (:func:`otto.labs.sources.lab_source_references`).
+    Settings that do not read or compile reference nothing here: reporting
+    them is the doctor's job.
+    """
+    from ..config.project import compile_settings
+    from ..labs.sources import lab_source_references
+
+    data = settings_data(root)
+    if data is None:
+        return False
+    try:
+        declared = compile_settings(data, root).lab_sources
+    except ValueError:  # pydantic's ValidationError included
+        return False
+    return bool(lab_source_references(declared))
 
 
 def declares_lab(root: Path, name: str, *, view: "InventoryView | None" = None) -> bool:

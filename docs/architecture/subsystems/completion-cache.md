@@ -274,6 +274,12 @@ when any project has one of these:
 Each of these feeds completion data that the digest cannot track, so the TTL
 is the only thing that bounds it.
 
+Within one process, each project's host enumeration is memoized
+(`_SUMMARY_MEMO`), so the collectors of one rebuild share it. Its key includes
+the user settings file's identity: a referenced user lab source takes its
+paths from that file, so after an edit there (as `otto init` makes) the next
+enumeration reads the new paths.
+
 **A host source that missed its deadline** shortens the TTL too. Each
 project's host enumeration is bounded by `OTTO_COMPLETION_HOST_TIMEOUT`
 ({doc}`../../extend/lab-source-backends` gives its default and when to raise
@@ -390,7 +396,10 @@ and each has writers of its own:
   `otto tunnel list` and `otto tunnel remove` and expires after two minutes,
   because tunnels come and go without any file changing. It is keyed by a
   narrow *tunnel-scope key* (`_tunnel_scope_key`): the settings, one
-  `unknown:<label>` line per lab source whose backend is not registered, and
+  `unknown:<label>` line per lab source whose backend is not registered (a
+  reference to a user lab source is judged by the user entry it names), the
+  user settings file's identity when any project references a user lab
+  source (that source's options live there), and
   the inventory term, but no init modules, no pytest config and no test
   file. The lab files are the entry's own: like a section, it stores its
   `lab_key_paths` and their digest, which a reader re-stats. Tunnel ids are

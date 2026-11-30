@@ -199,3 +199,53 @@ def test_the_backend_reads_the_files_its_prepared_state_lists(tmp_path: Path) ->
     repository = _JsonFileLabRepository([tmp_path / p for p in paths])
     assert repository._find_lab_files() == state.lab_files() == [d / "lab.json", d / "extra.json"]
     assert set(repository.load_lab("veg").hosts) == {"alt1", "b"}
+
+
+def test_relative_path_anchors_to_env_anchor_not_project_root(tmp_path: Path) -> None:
+    from otto.host.os_profile import ProfileContext
+    from otto.labs.json_repository import JsonLabSourceConfig
+    from otto.labs.sources import LabSourceEnv
+
+    env = LabSourceEnv(
+        project_root=tmp_path / "proj",
+        anchor_dir=tmp_path / "home",
+        label="proj/x",
+        origin="o",
+        profiles=ProfileContext.empty(),
+    )
+    config = JsonLabSourceConfig.model_validate({"paths": ["labs"]}, context={"env": env})
+    assert config.paths == (tmp_path / "home" / "labs",)
+
+
+def test_env_anchor_defaults_to_project_root(tmp_path: Path) -> None:
+    from otto.host.os_profile import ProfileContext
+    from otto.labs.sources import LabSourceEnv
+
+    env = LabSourceEnv(
+        project_root=tmp_path, label="p/x", origin="o", profiles=ProfileContext.empty()
+    )
+    assert env.anchor == tmp_path
+    assert env.anchor_dir is None
+    assert env.user_source is None
+
+
+def test_no_anchor_and_project_root_anchor_parse_the_same(tmp_path: Path) -> None:
+    """An existing source (no anchor given) anchors exactly as an explicit project-root anchor."""
+    from otto.host.os_profile import ProfileContext
+    from otto.labs.json_repository import JsonLabSourceConfig
+    from otto.labs.sources import LabSourceEnv
+
+    raw = {"paths": ["labs", "a/*.json", "~/x.json", str(tmp_path / "abs")]}
+
+    def parsed(anchor_dir: "Path | None") -> "tuple[Path, ...]":
+        env = LabSourceEnv(
+            project_root=tmp_path,
+            anchor_dir=anchor_dir,
+            label="p/x",
+            origin="o",
+            profiles=ProfileContext.empty(),
+        )
+        return JsonLabSourceConfig.model_validate(raw, context={"env": env}).paths
+
+    assert parsed(None) == parsed(tmp_path)
+    assert parsed(None)[0] == tmp_path / "labs"

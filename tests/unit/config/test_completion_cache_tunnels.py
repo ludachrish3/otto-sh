@@ -124,3 +124,46 @@ def test_editing_a_lab_file_invalidates_cached_tunnel_ids(tmp_path, monkeypatch)
     os.utime(lab_json, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
 
     assert cc.read_tunnel_ids([project]) is None
+
+
+def _user_source_reading(user_file, where: str) -> None:
+    user_file(f'[[lab.sources]]\nname = "s"\nbackend = "json"\npaths = ["{where}"]\n')
+
+
+def _parsed(root, *, lab: str) -> Project:
+    project = Project(root=make_project(root, name=root.name, extra=lab))
+    project.parse_settings()
+    return project
+
+
+def test_tunnel_scope_key_moves_with_the_user_file(tmp_path, user_file):
+    """A referenced source's options live in the user file, so the key follows its identity."""
+    p = _parsed(tmp_path / "p", lab='[[lab.sources]]\nkey = "s"\n')
+    _user_source_reading(user_file, "a")
+    k1 = cc._tunnel_scope_key([p])
+    _user_source_reading(user_file, "bb")
+    assert cc._tunnel_scope_key([p]) != k1
+
+
+def test_tunnel_scope_key_without_reference_ignores_the_user_file(tmp_path, user_file):
+    p = _parsed(tmp_path / "p", lab='[[lab.sources]]\nbackend = "json"\npaths = ["lab"]\n')
+    _user_source_reading(user_file, "a")
+    k1 = cc._tunnel_scope_key([p])
+    _user_source_reading(user_file, "bb")
+    assert cc._tunnel_scope_key([p]) == k1
+
+
+def test_tunnel_scope_key_names_a_referenced_unregistered_backend(tmp_path, user_file):
+    """A referenced user entry's backend counts: registering it moves the key."""
+    from otto.labs import register_lab_repository
+    from otto.labs.registry import LAB_REPOSITORIES
+    from otto.models.base import OttoModel
+
+    p = _parsed(tmp_path / "p", lab='[[lab.sources]]\nkey = "s"\n')
+    user_file('[[lab.sources]]\nname = "s"\nbackend = "later"\n')
+    unknown = cc._tunnel_scope_key([p])
+    register_lab_repository("later", config=OttoModel, factory=lambda c: None)
+    try:
+        assert cc._tunnel_scope_key([p]) != unknown
+    finally:
+        LAB_REPOSITORIES.unregister(name="later")

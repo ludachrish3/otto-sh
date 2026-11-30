@@ -554,3 +554,40 @@ def test_enable_on_a_bare_cache_table_writes_the_key(tmp_path, monkeypatch):
     result = runner.invoke(cache_app, ["enable"])
     assert result.exit_code == 0, result.output
     assert _settings_text() == "[cache]\nenabled = true\n"
+
+
+def _lab_project(tmp_path, *, lab: str):
+    from otto.config.project import Project
+    from tests._fixtures.project_scaffold import make_project
+
+    project = Project(root=make_project(tmp_path / "p", name="p", extra=lab))
+    project.parse_settings()
+    return project
+
+
+def _described(project):
+    from otto.config.cache_sections import describe_lab_sources
+    from otto.host.os_profile import ProfileContext
+
+    return describe_lab_sources(project, profiles=ProfileContext.from_projects(projects=[project]))
+
+
+def test_cache_info_marks_a_user_source_and_lists_its_files(tmp_path, user_file):
+    from otto.home_root import otto_home
+    from tests._fixtures.labdata import write_lab_json
+    from tests._fixtures.user_lab import one_host_in
+
+    path = user_file('[[lab.sources]]\nname = "site"\nbackend = "json"\npaths = ["labs"]\n')
+    lab_json = write_lab_json(otto_home() / "labs" / "lab.json", one_host_in("lab1"))
+    project = _lab_project(tmp_path, lab='[[lab.sources]]\nkey = "site"\n')
+    assert _described(project) == [("p/site", f"user source 'site' ({path}): {lab_json}")]
+
+
+def test_cache_info_rows_of_project_sources_are_unchanged(tmp_path, user_file):
+    from tests._fixtures.labdata import write_lab_json
+    from tests._fixtures.user_lab import one_host_in
+
+    user_file('[[lab.sources]]\nname = "site"\nbackend = "json"\npaths = ["labs"]\n')
+    lab_json = write_lab_json(tmp_path / "p" / "lab" / "lab.json", one_host_in("lab1"))
+    project = _lab_project(tmp_path, lab='[[lab.sources]]\nbackend = "json"\npaths = ["lab"]\n')
+    assert _described(project) == [("p/json#1", str(lab_json))]

@@ -24,6 +24,7 @@ from otto.init import (
     scaffold_prerequisites,
 )
 from otto.init.templates import EXAMPLE_HOST_ID
+from tests._fixtures.paths import GOLDENS
 from tests._fixtures.project_scaffold import make_project
 
 
@@ -1461,3 +1462,26 @@ def test_init_writes_no_ignore_file_for_any_area(tmp_path: Path, areas: list[str
     assert existing.read_bytes() == b"build/\n*.o"
     written = {w.path.name for w in report.writes}
     assert not written & {".gitignore", ".dockerignore"}
+
+
+# Without --lab-source the scaffold is the one otto scaffolded before user lab
+# sources existed, byte for byte: the golden is that release's settings.toml for
+# "widget", rendered once from its template (never regenerated from today's).
+_SETTINGS_GOLDEN = GOLDENS / "init_settings_widget.toml"
+
+
+def test_without_the_flag_scaffold_is_byte_identical_to_today(tmp_path: Path) -> None:
+    report = _scaffold(tmp_path, *scaffold_candidates(tmp_path, all_areas=True))
+    assert "lab" in report.areas
+    written = (tmp_path / ".otto" / "settings.toml").read_bytes()
+    assert written == _SETTINGS_GOLDEN.read_bytes()
+    for name in ("lab.json", "inventory.json", "creds.json", "README.md"):
+        assert (tmp_path / "lab_data" / name).is_file(), name
+
+
+def test_user_lab_source_leaves_the_lab_area_out(tmp_path: Path) -> None:
+    assert "lab" in scaffold_candidates(tmp_path, all_areas=True)
+    assert "lab" not in scaffold_candidates(tmp_path, all_areas=True, user_lab_source=True)
+    with pytest.raises(InitInputError) as ei:
+        scaffold_candidates(tmp_path, requested=["lab"], user_lab_source=True)
+    assert ei.value.field == "lab_source"

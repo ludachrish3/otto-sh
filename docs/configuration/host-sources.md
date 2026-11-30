@@ -3,10 +3,10 @@
 *Reference.*
 
 Otto builds its lab — the set of hosts a command can touch — from an ordered
-list of **host sources**. Each project declares its own list as `[[lab.sources]]`
+list of **host sources**. Each project lists its sources as `[[lab.sources]]`
 entries in `.otto/settings.toml`: the built-in `json` backend reading
 `lab.json` files, a CMDB or inventory API you plug in by implementing one
-small interface, or several of them at once. Otto reads every declared source
+small interface, or several of them at once. Otto reads every listed source
 and combines them, later sources overriding earlier ones one **element** (or
 one `labs` table entry) at a time.
 
@@ -20,8 +20,113 @@ to your source of record.
 
 ## Declaring sources
 
-Sources are an ordered array of tables. One entry naming the built-in `json`
-backend is the everyday setup — and what `otto init` scaffolds:
+The everyday setup keeps the lab files in a **lab repository** of their own,
+which each user clones once and declares once, in their user-level settings
+(`~/.otto/settings.toml`):
+
+```toml
+[[lab.sources]]
+name = "site-labs"
+backend = "json"
+paths = ["~/src/acme-labs/labs"]
+```
+
+The example assumes the clone's `labs` directory holds a `lab.json`: a
+directory entry reads the `lab.json` inside it ({ref}`lab-data-across-files`).
+
+Each project that uses those labs **references** the source by its name:
+
+```toml
+name = "my_project"
+version = "1.0.0"
+
+[[lab.sources]]
+key = "site-labs"
+```
+
+The name is the only thing the project and the user agree on: where the clone
+lives is each user's business, so one lab repository serves every project and
+nobody's path is committed.
+
+(choosing-where-a-lab-source-lives)=
+
+### Choosing where a source lives
+
+Declare a source in your **user settings** and reference it from the project,
+unless its lab data is tied to this project and the product under test: lab
+files that change with the product's code, that a test in the repository
+needs at the same commit, or that describe machines the project itself
+deploys. Only such data is declared **in the project**, with its files
+committed beside the code ({ref}`project-declared-lab-sources`). One project
+may do both, in either order; the order of its entries is the override order
+([Ordering and overrides](#ordering-and-overrides)).
+
+(user-lab-sources)=
+
+### User lab sources and references
+
+A user file entry takes the keys a project's entry takes (below), with `name`
+**required**: a lowercase letter, then lowercase letters, digits, `_` or `-`,
+unique in the file. Its `backend` may be any registered backend, a custom one
+included. A relative path in its options anchors to otto's home (`~/.otto`),
+as every path in the user file does; `~` expands, so `~/src/...` is the usual
+spelling.
+
+A project entry with **no `backend`** and a `key` is a reference. It holds
+`key` and nothing else, a project references a name at most once, and a source
+the project declares itself may not take a name it also references. An entry
+that has a `backend` is never a reference: there `key` is the backend's own
+option.
+
+A referenced source behaves as if its entry were written in the project's file
+at the reference's position: it keeps that project's place in the override
+order, its inventory view, its data profiles and its project scope. Its label
+is `<project-name>/<name>` (`my_project/site-labs` above), and `otto init`'s
+doctor ({ref}`init-lab-doctor`) and `otto cache info` mark it as a user source. An error in the user
+entry's options names the user file; an error in the reference names the
+project file.
+
+Otto reads the user file's `[lab]` table only when an active project
+references one of its sources, and prepares only the sources referenced. An
+entry no project references is never read, so a mistake in it cannot turn the
+cache off or fail a project that references nothing.
+
+A reference otto cannot resolve is refused when otto prepares the project's
+sources, with one of these reasons:
+
+- **Not declared:** the user file has no source of that name. The error names
+  the project's source, your user file's real path, and prints the entry to
+  add, with `<path to your clone>` left for you to fill in.
+- **Matches no file:** a referenced `json` source whose `paths` match no file
+  at all. A project-declared `json` source skips a missing entry
+  ({ref}`lab-data-across-files`); a user source that reads nothing is a
+  wrong path or branch, so the error lists the paths it resolved.
+- **Malformed:** a reference with a key beside `key`, a name referenced twice,
+  a name both declared and referenced, or a reference or nameless entry in the
+  user file. Each names the key and the file.
+
+A refused reference fails the way a source whose options do not parse fails:
+`otto --help`, TAB and lab-free commands still work, `otto --list-labs` shows
+the error on that project's panel, and every lab load that selects the project
+fails. It never allows a partial lab load.
+
+A lab repository shared by several projects is read through each referencing
+project's inventory view ({doc}`lab/inventory-references`). A bare inventory
+reference in a shared lab file means each project's `default` inventory, and a
+project that refuses bare references drops those hosts. Use qualified
+references in a shared repository when its projects bind different
+inventories.
+
+A `jsonnet` user source must state `import_paths` (`[]` is allowed):
+{ref}`the-sources-settings` says why.
+
+(project-declared-lab-sources)=
+
+### A source declared in the project
+
+An entry with a `backend` declares a source in the project itself. Here it is
+the built-in `json` backend reading the lab files committed beside the code,
+which is what `otto init` scaffolds by default:
 
 ```toml
 name = "my_project"
@@ -32,19 +137,21 @@ backend = "json"
 paths = ["lab_data"]
 ```
 
-Every entry takes two otto-owned keys:
+Every entry, in a project or in the user file, takes two otto-owned keys:
 
 `backend`
-: **Required.** The name of a registered backend. `"json"` and `"jsonnet"`
-  ship with otto; any other name must be registered by an `init` module — see [Custom backends
+: **Required** (a project's reference has none). The name of a registered
+  backend. `"json"` and `"jsonnet"` ship with otto; any other name must be
+  registered by an `init` module — see [Custom backends
   as sources](#custom-backends-as-sources).
 
 `name`
-: Optional label for the source. The label otto prints in warnings and errors
-  is always `<project-name>/<name>`, project-qualified so two projects may each call a
-  source `"global"`. Omit it and the label defaults to `<backend>#<ordinal>`
-  (1-based position in *that project's* list), e.g. `my_project/json#1`. Two
-  entries in one project may not share an explicit `name`.
+: Optional label for a project's source (required in the user file). The
+  label otto prints in warnings and errors is always `<project-name>/<name>`,
+  project-qualified so two projects may each call a source `"global"`. Omit it
+  and the label defaults to `<backend>#<ordinal>` (1-based position in *that
+  project's* list), e.g. `my_project/json#1`. Two entries in one project may
+  not share an explicit `name`.
 
 Every remaining key belongs to the backend the entry selected. Settings
 parse checks only `backend` and `name`; the backend's own keys are parsed when
@@ -95,8 +202,8 @@ The files from all of a source's entries are combined into that one source
 ({ref}`one-source-several-files`).
 
 Entries resolve like every other settings path: `~` expands, a relative path
-anchors to the **project root** (never the directory you ran `otto` from), and an
-absolute path is used as written — so a file shared outside the project root is simply
+anchors to the **project root** (otto's home for a user source; never the
+directory you ran `otto` from), and an absolute path is used as written — so a file shared outside the project root is simply
 an absolute entry:
 
 ```toml
@@ -105,9 +212,10 @@ backend = "json"
 paths = ["lab_data", "/srv/lab/global-hosts.json"]
 ```
 
-An entry that resolves to no existing file is skipped rather than failing —
-an absent `lab.json`, or a glob that matches nothing — so an optional-by-design
-location costs nothing. `paths` is the *only* key the json backend accepts;
+In a project-declared source, an entry that resolves to no existing file is
+skipped rather than failing — an absent `lab.json`, or a glob that matches
+nothing — so an optional-by-design location costs nothing. A user source
+whose entries match no file at all is refused ({ref}`user-lab-sources`). `paths` is the *only* key the json backend accepts;
 anything else is a typo and fails loud at startup.
 
 #### Several files in one directory
@@ -316,6 +424,13 @@ With several projects on `OTTOPATH`, the process-wide list is every project's
 list concatenated in `OTTOPATH` order, and all of it is live. A later
 project's source overrides an earlier project's on a colliding element, with the same
 warning, its labels project-qualified.
+
+Two projects that reference the same user source each get their own copy of
+it, read through that project's inventory view and kept at that project's
+place in the order. Where both copies contribute the same thing (an element
+with the same machines, or the same `labs` declaration) the later replaces the earlier
+without a warning; a real difference between the two projects' views still
+warns.
 
 If *no* project declares a source, otto still starts and lab-free commands still
 work; the failure arrives where a lab is actually demanded (when no project was
@@ -630,6 +745,28 @@ registry machinery behind this and every other seam otto can be extended at.
   summary (completion, `--list-hosts`) records a drop when two elements at
   different ips compose one id, folding them when the ip is the same (one
   machine). The rule itself: {ref}`host-identity`.
+
+``LabSourceConstructionError: my_project/site-labs: `key = 'site-labs'` (/home/you/src/my_project/.otto/settings.toml) references a user lab source that /home/you/.otto/settings.toml does not declare; add it there:``
+: The project references a user lab source your user file does not declare,
+  the usual first error after cloning a project that uses a shared lab
+  repository ({ref}`user-lab-sources`). The message ends with the entry to
+  add:
+
+  ```toml
+  [[lab.sources]]
+  name = "site-labs"
+  backend = "json"
+  paths = ["<path to your clone>"]
+  ```
+
+  Add it to `~/.otto/settings.toml` with the path of your clone, or run
+  `otto init --lab-source site-labs=PATH`, which adds it for you
+  ({ref}`init-lab-source`).
+
+`LabSourceConstructionError: my_project/site-labs: /home/you/.otto/settings.toml (user lab source 'site-labs') matches no lab file; a user lab source that reads nothing is a wrong path or branch. Its entries resolve to: ...`
+: The user file declares the source, but none of its `paths` holds a lab
+  file. The message lists each resolved path: correct the entry's `paths`, or
+  check out the branch of the lab repository that holds the lab files.
 
 `LabNotFoundError: Lab '...' is not declared by any configured source (...)`
 : No source's `labs` table (or backend `list_labs`) declares that name. A lab

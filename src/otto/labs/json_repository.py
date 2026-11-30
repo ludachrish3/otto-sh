@@ -728,11 +728,12 @@ def _template_hint(search_paths: "list[Path]") -> str:
 def _anchored_entries(
     value: "tuple[Path, ...]", info: ValidationInfo, *, backend: str
 ) -> "tuple[Path, ...]":
-    """Anchor each relative entry of a path-list option to the declaring project's root.
+    """Anchor each relative entry of a path-list option to the source's anchor directory.
 
     The one anchoring of a lab source's paths, a source config model's
-    ``mode="after"`` validator: the root is the
-    :class:`~otto.labs.sources.LabSourceEnv` in the validation context, and
+    ``mode="after"`` validator: the root is the :attr:`~otto.labs.sources.LabSourceEnv.anchor`
+    of the env in the validation context (the project root unless the source anchors
+    elsewhere), and
     ``~`` is expanded (:func:`~otto.utils.anchor_path`). *backend* names the
     source in the error raised when no env is given.
     """
@@ -742,7 +743,7 @@ def _anchored_entries(
             f"a {backend} lab source is validated with its LabSourceEnv in the validation "
             'context (context={"env": env}); otto passes it when it prepares the source'
         )
-    return tuple(anchor_path(p, env.project_root, quote=False) for p in value)
+    return tuple(anchor_path(p, env.anchor, quote=False) for p in value)
 
 
 class JsonLabSourceConfig(OttoModel):

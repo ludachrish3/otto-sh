@@ -134,10 +134,12 @@ def describe_lab_sources(project: Project, *, profiles: "ProfileContext") -> lis
     reads files cannot be told. A source that is not file-backed says so, and
     so does a project whose sources do not prepare. *profiles* are the data
     profiles of every project the caller holds, so the preparation is the one
-    the cache writer shares.
+    the cache writer shares. A referenced user lab source's row names the
+    user source and the file that declares it before what it reads.
     """
     from ..labs.errors import LabRepositoryError
     from ..labs.sources import prepared_lab_sources
+    from .user_settings import user_settings_path
 
     try:
         states = prepared_lab_sources(project, profiles=profiles)
@@ -152,6 +154,8 @@ def describe_lab_sources(project: Project, *, profiles: "ProfileContext") -> lis
             files = f"not file-backed ({source.backend})"
         else:
             files = ", ".join(str(p) for p in state.lab_files()) or "no lab file found"
+        if source.user_source is not None:
+            files = f"user source {source.user_source!r} ({user_settings_path()}): {files}"
         lines.append((source.label, files))
     return lines
 
@@ -393,17 +397,10 @@ def _shared_tail(projects: list[Project]) -> list[str]:
     # The shim stats this file (it cannot read TOML), so the digest must move
     # with it too: whatever the shim's stat pass can fail on, the stale check
     # must fail on. Read from the settings load's own memoized stat: no syscall.
-    lines.append(f"user_settings:{_user_settings_identity()}")
+    from .user_settings import user_settings_identity
+
+    lines.append(f"user_settings:{user_settings_identity()}")
     return lines
-
-
-def _user_settings_identity() -> str:
-    """``<path>:<mtime_ns>:<size>`` of the user settings file, or ``<path>:missing``."""
-    from .user_settings import user_settings_path, user_settings_stat
-
-    st = user_settings_stat()
-    path = user_settings_path()
-    return f"{path}:missing" if st is None else f"{path}:{st.st_mtime_ns}:{st.st_size}"
 
 
 def section_digest(section: Section, projects: list[Project]) -> str:

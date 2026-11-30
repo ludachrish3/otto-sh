@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     # function-local import, except the import-free ``area_dirs`` leaf above.
     from rich.console import RenderableType
 
+    from ..config.user_settings import UserLabSourceWrite
     from ..init.config import InitConfig
     from ..init.doctor import DoctorReport
     from ..init.scaffolder import ScaffoldReport
@@ -30,6 +31,7 @@ _FLAGS = {
     "name": "--name",
     "kmodcov_dir": "--kmodcov-dir",
     "embedded_gcov_dir": "--embedded-gcov-dir",
+    "lab_source": "--lab-source",
 }
 """Field-to-flag spelling for usage_error_from. No "areas": every area flag names a fixed area."""
 
@@ -65,6 +67,19 @@ async def init_command(  # noqa: PLR0913, PLR0917 — one parameter per init fla
             ),
         ),
     ] = False,
+    lab_source: Annotated[
+        str,
+        typer.Option(
+            "--lab-source",
+            metavar="NAME=PATH",
+            help=(
+                "Reference the user lab source NAME from ~/.otto/settings.toml instead of "
+                "scaffolding example lab files, declaring it there as a json source reading "
+                "PATH when the user file has no source NAME. A relative PATH is taken from "
+                "the current directory."
+            ),
+        ),
+    ] = "",
     tests: Annotated[
         bool,
         typer.Option(
@@ -158,6 +173,7 @@ async def init_command(  # noqa: PLR0913, PLR0917 — one parameter per init fla
         config = _config(
             path,
             inline_hosts=inline_hosts,
+            lab_source=lab_source,
             name=name,
             version=version,
             kmodcov_dir=kmodcov_dir,
@@ -168,15 +184,18 @@ async def init_command(  # noqa: PLR0913, PLR0917 — one parameter per init fla
             requested=requested,
             all_areas=all_areas or interactive,
             inline_hosts=inline_hosts,
+            user_lab_source=config.lab_source is not None,
         )
         if interactive:
             answers = await _ask(config, candidates, name_given=bool(name))
             config, candidates = answers.config, answers.areas
+        user_entry = _declare_user_lab_source(config)
         report = scaffold(config, areas=candidates)
         catalog = _active_catalog(config.root)
         doctor = check_project(config.root, catalog=catalog)
     except InitInputError as e:
         raise usage_error_from(e, flags=_FLAGS) from e
+    _print_lab_source(config, user_entry, settings_written="settings" in report.areas)
     _print_report(report, config.root)
     _print_doctor(doctor, config.root, scaffolded=set(report.areas))
     from rich import get_console
@@ -219,10 +238,68 @@ def _active_catalog(root: Path) -> "InventoryView | None":
     return deferred_inventory_view(projects=projects)
 
 
-def _config(path: Path, *, inline_hosts: bool, **kwargs: str) -> "InitConfig":
-    from ..init.config import InitConfig
+def _config(path: Path, *, inline_hosts: bool, lab_source: str, **kwargs: str) -> "InitConfig":
+    from ..init.config import InitConfig, LabSourceArg
 
-    return InitConfig.for_project(path, inline_hosts=inline_hosts, **kwargs)
+    return InitConfig.for_project(
+        path,
+        inline_hosts=inline_hosts,
+        lab_source=LabSourceArg.parse(lab_source, cwd=Path.cwd()) if lab_source else None,
+        **kwargs,
+    )
+
+
+def _declare_user_lab_source(config: "InitConfig") -> "UserLabSourceWrite | None":
+    """Declare ``--lab-source``'s NAME in the user file unless it is; ``None`` without the flag.
+
+    The user file's one editor refuses a file it cannot read, or a malformed
+    ``[lab]`` table, with a :class:`ValueError` naming the file: the flag's
+    usage error, raised before the project is scaffolded.
+    """
+    if config.lab_source is None:
+        return None
+    from ..config.user_settings import add_user_lab_source
+    from ..init.errors import InitInputError
+
+    try:
+        return add_user_lab_source(name=config.lab_source.name, path=config.lab_source.path)
+    except ValueError as e:
+        raise InitInputError(str(e), field="lab_source") from e
+
+
+def _print_lab_source(
+    config: "InitConfig", entry: "UserLabSourceWrite | None", *, settings_written: bool
+) -> None:
+    """Say what ``--lab-source`` did to the user file, and the reference a kept settings needs."""
+    if entry is None:
+        return
+    import json
+
+    from rich import print as rprint
+    from rich.text import Text
+
+    from ..init.areas import lab_source_reference
+    from ..init.settings_file import settings_path
+
+    # Text, not markup: the paths and the TOML are printed literally.
+    if entry.written:
+        rprint(Text(f'wrote [[lab.sources]] name = "{entry.name}" to {entry.path}'))
+    else:
+        kept = f'{entry.path} already declares lab source "{entry.name}"'
+        if entry.differs:
+            rprint(
+                Text(
+                    f"{kept} reading {json.dumps(entry.declared_paths)}, "
+                    f"not {json.dumps(entry.requested_paths)}; "
+                    f"left alone: edit {entry.path} to change it"
+                )
+            )
+        else:
+            rprint(Text(f"{kept}; left alone"))
+    settings = settings_path(config.root)
+    if not settings_written and settings.is_file():
+        rprint(Text(f"{settings} already exists; add this reference to it:"))
+        rprint(Text(lab_source_reference(entry.name).rstrip("\n")))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -429,7 +506,13 @@ def _next_steps_lines(
 
     import textwrap
 
-    from ..init.next_steps import PROBE_STEP_LEAD, probe_step_command, try_it_commands
+    from ..init.next_steps import (
+        PROBE_STEP_LEAD,
+        USER_LAB_SOURCE_HINT,
+        probe_step_command,
+        references_user_lab_source,
+        try_it_commands,
+    )
 
     tried = try_it_commands(
         root,
@@ -478,6 +561,9 @@ def _next_steps_lines(
             "rewrites ~/.bashrc every time it runs.",
             style="yellow",
         ),
+        # Before the numbered steps that follow, so each step's commands stay
+        # together and a copyable command stays the panel's last line.
+        *([] if references_user_lab_source(root) else [blank, *prose(USER_LAB_SOURCE_HINT)]),
         *try_it,
         *probe_step,
     ]

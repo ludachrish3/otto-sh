@@ -11,6 +11,7 @@ version = "0.1.0"
 libs = ["../getting-started/libs"]
 init = ["gs_example"]
 
+# Project-declared, not a user lab source: the lab files ship here so the example runs as is.
 # doc: begin lab-sources
 # The template reads the records of `default`, the inventory [inventory] declares.
 [[lab.sources]]
