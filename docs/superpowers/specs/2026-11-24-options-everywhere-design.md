@@ -984,8 +984,8 @@ command, a standalone instruction's own class, and the own class of each project
 an exit-2 usage error. A class the command does not offer is built on first read.
 
 **Dry run.** `-n` builds and shows the same classes and fails the same way. A host command
-that carries registered classes becomes a self-finishing leaf, as project instructions are, so
-its options are validated and shown; a host command with none keeps today's stop before the
+that carries registered classes is served by the shared dry-run seam (§5.4's second moment
+prepares it before the seam), so its options are validated and shown in the dry-run block; a host command with none keeps today's stop before the
 leaf. "Carries" is this invocation's answer: a host command whose only covering class is out
 of scope carries none. The registered fields are taken out before the method is called, so the
 method receives only its own parameters.
@@ -1408,7 +1408,10 @@ common case hard to find. The rule for every page this work touches:
   today, and a test drives it, so the page cannot drift from code that works.
   `src/otto/examples/options.py` and the `otto init` scaffold carry the same example: a new
   project starts with the project-wide class live and the one-instruction class and the
-  host-level read as commented lines beside it.
+  host-level read as commented lines beside it. *Superseded for the scaffold by §10 item 3
+  (#1391, owner 2026-11-27): the scaffold defines the four classes live, with field and
+  instruction names derived from the project (owner, 2026-11-30); only the host-level read
+  stays a commented line.*
 - **Everything else moves to a second page, linked from the first.** A new
   `docs/setup/options-advanced.md` holds: naming commands instead of every command (`"run"`,
   `"run install"`, `"host install"`), what a later command can do to an every-command class and
@@ -1942,6 +1945,14 @@ included. Item 24 he ruled separately the same day, as it now reads.
     first read. The alternative, help that prints with the flags the mistyped selection
     leaves, hides the typo and shows a help screen that is missing flags for no stated
     reason.
+30. **Stage 3 rulings of 2026-11-30** (owner; §5.5, §8, §10 item 3). Three calls:
+    (a) a host command that carries registered classes is served by the shared dry-run seam,
+    not made a self-finishing leaf, so one decision serves every command; (b) the `otto init`
+    scaffold defines the four classes of §10 item 3 live (#1391), and only the host-level read
+    stays a commented line, which supersedes §8's commented-lines wording for the scaffold;
+    (c) the scaffold derives its field and instruction names from the project name
+    (`--<project>-message`, `<project>-smoke`), so two scaffolded projects on one `OTTOPATH`
+    both take part.
 
 ## 14. Review record
 
@@ -2224,3 +2235,10 @@ this document; the owner ruled on their findings). It changed:
   overrides the instruction; it was an unlisted difference from 0.20.0.
 - §6 item 21, §7 and §9, "a row never drops a flag": they said an enum's choices are absent
   from a row; the cache records what it can represent, choices included.
+
+**Stage 3 rulings, 2026-11-30** (owner). It changed:
+
+- §5.5, "Dry run": a host command with registered classes is served by the shared dry-run
+  seam, where the text made it a self-finishing leaf (§13 item 30).
+- §8: the scaffold's commented lines are superseded by §10 item 3's four live classes, with
+  project-derived names (§13 item 30).
