@@ -1,5 +1,7 @@
 # Creds-store backends
 
+*Reference.*
+
 Otto reads credentials through a **creds store**: a small class that answers
 "which logins does the machine with this inventory key accept?" with the same
 `creds` entries a lab file spells. One ships with otto, the `json` file

@@ -1,5 +1,7 @@
 # Extending otto with custom connection and transfer backends
 
+*Reference.*
+
 otto reaches a host over a **connection** (the interactive shell transport) and
 moves files with a **transfer** backend (the file-copy protocol). Both are
 selected by a registered string in lab data, and both are open the same way

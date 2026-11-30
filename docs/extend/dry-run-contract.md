@@ -1,5 +1,7 @@
 # The dry-run contract
 
+*Reference.*
+
 What `--dry-run` means to code you write — how a declined operation is
 reported, why reading its value raises, and how to adapt
 run-parse-branch code. For the CLI behaviour, see

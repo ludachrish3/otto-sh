@@ -1,5 +1,7 @@
 # Programmatic products: providers
 
+*How-to guide.*
+
 A `[[products]]` entry is one product. When the products a host carries must
 be computed — one per version in the host's metadata, a different artifact
 under `--field` than under `--debug`, a set a match table cannot express — the

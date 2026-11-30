@@ -1,5 +1,7 @@
 # Extending otto for new embedded targets
 
+*How-to guide.*
+
 otto's embedded-host support is built to be extended from your own project —
 the same way you register instructions and options classes. Three seams matter when you
 bring up a target otto doesn't ship support for:

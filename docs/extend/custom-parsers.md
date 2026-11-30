@@ -1,5 +1,7 @@
 # Custom monitor parsers
 
+*How-to guide.*
+
 Teaching `otto monitor` to collect values it has no built-in metric for:
 per-host and project-level parsers, their health reporting, custom SNMP
 descriptors, and using custom parsers from a test. For running the
