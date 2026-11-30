@@ -6,6 +6,7 @@ its tests, and read its results. Every command is documented in the
 timeout mean on each kind of host is on {ref}`Command contracts <command-contracts>`.
 
 ```{toctree}
+:caption: How-to guides
 :maxdepth: 1
 
 joining

@@ -28,7 +28,7 @@ dependencies = [
 TABLE_DOC = """\
 ## Dependencies reference
 
-### Direct runtime dependencies
+## Direct runtime dependencies
 
 | Package | Min version | Below | Purpose |
 | ------- | ----------- | ----- | ------- |
@@ -36,7 +36,7 @@ TABLE_DOC = """\
 | `pydantic` | 2.6 | 3 | Validation |
 | `typer` | 0.26 | 0.27 | CLI |
 
-### Native-extension transitive dependencies
+## Native-extension transitive dependencies
 
 | Package | Pulled in by | Notes |
 | ------- | ------------ | ----- |
@@ -115,7 +115,7 @@ def test_table_bound_that_differs_names_the_package_and_both_values():
 
 def test_old_three_column_table_fails_with_a_clear_message():
     doc = (
-        "### Direct runtime dependencies\n\n| Package | Min version | Purpose |\n"
+        "## Direct runtime dependencies\n\n| Package | Min version | Purpose |\n"
         "| --- | --- | --- |\n| `aioftp` | 0.27.2 | FTP |\n| `pydantic` | 2.6 | 3 |\n"
         "| `typer` | 0.26 | CLI |\n"
     )
@@ -133,7 +133,7 @@ def test_main_exits_1_on_drift(tmp_path):
     mod = _load()
     py = tmp_path / "pyproject.toml"
     py.write_text(PYPROJECT)
-    doc = tmp_path / "installation.md"
+    doc = tmp_path / "dependencies.md"
     doc.write_text(TABLE_DOC.replace("| `pydantic` | 2.6 |", "| `pydantic` | 2.5 |"))
     assert mod.main([str(py), str(doc)]) == 1
 
@@ -142,8 +142,8 @@ def test_main_reports_missing_section(tmp_path, capsys):
     mod = _load()
     py = tmp_path / "pyproject.toml"
     py.write_text(PYPROJECT)
-    doc = tmp_path / "installation.md"
-    doc.write_text(TABLE_DOC.replace("### Direct runtime dependencies", "### Renamed"))
+    doc = tmp_path / "dependencies.md"
+    doc.write_text(TABLE_DOC.replace("## Direct runtime dependencies", "## Renamed"))
     assert mod.main([str(py), str(doc)]) == 1
     assert "no rows found" in capsys.readouterr().out
 
@@ -309,9 +309,9 @@ def test_main_exits_1_on_a_missing_bound(tmp_path, capsys):
     py = tmp_path / "pyproject.toml"
     py.write_text('[project]\nname = "otto-sh"\ndependencies = ["rich>=15.0.0"]\n')
     (tmp_path / "uv.lock").write_text(_lock(rich="15.0.0"))
-    doc = tmp_path / "installation.md"
+    doc = tmp_path / "dependencies.md"
     doc.write_text(
-        "### Direct runtime dependencies\n\n| Package | Min version | Below | Purpose |\n"
+        "## Direct runtime dependencies\n\n| Package | Min version | Below | Purpose |\n"
         "| --- | --- | --- | --- |\n| `rich` | 15.0.0 | 16 | x |\n"
     )
     assert mod.main([str(py), str(doc)]) == 1
@@ -333,7 +333,7 @@ def test_names_are_compared_canonically_against_lock_and_table():
     deps = mod.parse_dependencies(py)
     assert mod.bound_problems(deps, mod.parse_locked(_lock(**{"foo-bar": "1.2.0"}))) == []
     table = mod.parse_table(
-        "### Direct runtime dependencies\n\n| Package | Min version | Below | Purpose |\n"
+        "## Direct runtime dependencies\n\n| Package | Min version | Below | Purpose |\n"
         "| --- | --- | --- | --- |\n| `foo-bar` | 1.0 | 2 | x |\n"
     )
     assert mod.diff(deps, table) == []

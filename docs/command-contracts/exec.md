@@ -9,6 +9,8 @@
 
 # `exec`: a one-off command
 
+*Reference.*
+
 `exec` runs a one-off command. On most hosts it runs on a session of its
 own and shares nothing with `run`. On a console it starts from what `run`
 left and leaves nothing behind. On an embedded host it shares `run`'s

@@ -1,5 +1,7 @@
 # Joining an existing project
 
+*How-to guide.*
+
 Someone handed you an otto project and a lab. These five commands tell you
 what you have and whether it is ready:
 

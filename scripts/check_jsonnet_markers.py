@@ -1,7 +1,7 @@
 """Check which Jsonnet binding ``pyproject.toml``'s markers install, per target and Python.
 
 otto declares two bindings, each behind a platform marker: the C++ ``jsonnet``
-and the Go ``gojsonnet`` (docs/installation.md, "Known gaps"). A marker sees
+and the Go ``gojsonnet`` (docs/dependencies.md, "Known gaps"). A marker sees
 the platform, the machine and the Python, never the libc, so whether a target
 gets a usable binding is a question only a resolver answers. :func:`resolve`
 asks ``uv pip compile`` for one target and one Python, binary wheels only, and

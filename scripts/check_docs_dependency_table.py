@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Fail if docs/installation.md's dependency table drifts from pyproject.toml.
+"""Fail if docs/dependencies.md's dependency table drifts from pyproject.toml.
 
-The table under "### Direct runtime dependencies" documents package names,
+The table under "## Direct runtime dependencies" documents package names,
 minimum versions and upper bounds by hand (the Purpose column is prose worth
 writing by hand); this gate keeps the hand-written half honest against
 ``[project] dependencies``. Both directions are drift: a dependency missing
@@ -18,7 +18,7 @@ Every entry is read once, by ``parse_dependencies`` with ``packaging``, and
 every mode below reads from that. Names are compared canonically
 (``packaging.utils.canonicalize_name``), so ``Foo_Bar`` is ``foo-bar``.
 
-Usage: python scripts/check_docs_dependency_table.py [pyproject.toml docs/installation.md]
+Usage: python scripts/check_docs_dependency_table.py [pyproject.toml docs/dependencies.md]
        python scripts/check_docs_dependency_table.py --floor NAME [pyproject.toml]
        python scripts/check_docs_dependency_table.py --constraints [pyproject.toml]
 
@@ -45,7 +45,7 @@ FLOOR_USAGE = "usage: check_docs_dependency_table.py --floor NAME [pyproject.tom
 CONSTRAINTS_USAGE = "usage: check_docs_dependency_table.py --constraints [pyproject.toml]"
 MAX_FLOOR_ARGS = 2
 USAGE_ERROR = 2
-SECTION_HEADING = "### Direct runtime dependencies"
+SECTION_HEADING = "## Direct runtime dependencies"
 BOUND_COLUMN = "Below"
 BOUND_CELL = 3  # name, floor, bound: the table's first three cells
 OTHER_UPPER_OPERATORS = frozenset({"~=", "==", "<=", "==="})
@@ -156,7 +156,7 @@ def parse_table(text: str) -> dict[str, TableRow]:
     has_bound = False
     in_section = False
     for line in text.splitlines():
-        if line.startswith("### "):
+        if line.startswith("## "):
             in_section = line.strip() == SECTION_HEADING
             continue
         if not in_section or not line.startswith("|"):
@@ -234,7 +234,7 @@ def main(argv: list[str]) -> int:
         print(floor_constraints(parse_dependencies(pyproject.read_text())), end="")
         return 0
     pyproject_path = Path(argv[0]) if argv else root / "pyproject.toml"
-    docs_path = Path(argv[1]) if len(argv) > 1 else root / "docs" / "installation.md"
+    docs_path = Path(argv[1]) if len(argv) > 1 else root / "docs" / "dependencies.md"
     dependencies = parse_dependencies(pyproject_path.read_text())
     table = parse_table(docs_path.read_text())
     problems = diff(dependencies, table)

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Fail if docs/installation.md's air-gap wheel claims drift from uv.lock.
+"""Fail if the docs' air-gap wheel claims drift from uv.lock.
+
+The download recipe is in docs/installation.md, the "Native-extension
+dependencies" table in docs/dependencies.md; the gate reads both.
 
 ``check_docs_dependency_table.py`` keeps the *direct runtime dependency* table
 honest against ``pyproject.toml``. This gate answers the harder, air-gap
@@ -28,7 +31,7 @@ surface until ``pip install --no-index`` runs on the isolated host, long after
 the media has crossed. Dev dependencies are deliberately out of scope -- they
 never enter the wheel bundle.
 
-Usage: python scripts/check_docs_wheel_matrix.py [uv.lock pyproject.toml docs/installation.md]
+Usage: python scripts/check_docs_wheel_matrix.py [uv.lock pyproject.toml DOCS...]
        python scripts/check_docs_wheel_matrix.py --minor 3.15 [uv.lock]
 
 ``--minor`` asks claim 4 alone of a Python otto does NOT declare yet: does
@@ -46,7 +49,7 @@ import tomli
 from packaging.markers import Marker
 
 ROOT_PACKAGE = "otto-sh"
-SECTION_HEADING = "### Native-extension dependencies"
+SECTION_HEADING = "## Native-extension dependencies"
 
 #: The air-gap recipe's documented default target. The gate checks this one
 #: matrix rather than every platform: it is the target the docs actually tell
@@ -344,12 +347,16 @@ def main(argv: list[str]) -> int:
         return 1 if gaps else 0
     lock_path = Path(argv[0]) if argv else root / "uv.lock"
     pyproject_path = Path(argv[1]) if len(argv) > 1 else root / "pyproject.toml"
-    docs_path = Path(argv[2]) if len(argv) > 2 else root / "docs" / "installation.md"  # noqa: PLR2004
+    docs_paths = [Path(arg) for arg in argv[2:]] or [
+        root / "docs" / "installation.md",
+        root / "docs" / "dependencies.md",
+    ]
 
-    docs_text = docs_path.read_text()
+    docs_text = "\n".join(path.read_text() for path in docs_paths)
     problems = audit(tomli.loads(lock_path.read_text()), pyproject_path.read_text(), docs_text)
     if not parse_native_table(docs_text):
-        problems.append(f"no rows found under {SECTION_HEADING!r} in {docs_path}")
+        names = ", ".join(str(path) for path in docs_paths)
+        problems.append(f"no rows found under {SECTION_HEADING!r} in {names}")
     for problem in problems:
         print(problem)
     return 1 if problems else 0
