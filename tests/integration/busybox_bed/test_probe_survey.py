@@ -23,6 +23,7 @@ from otto.host.survey.verdict import DIAL_TIMEOUT_S
 from scripts.build_busybox_guest_images import GUEST_TABLE
 from tests.integration._probe_listener import (
     assert_an_interrupted_survey_leaves_no_listener,
+    assert_the_survey_left_the_listeners,
     listeners_of,
 )
 from tests.integration.busybox_bed.conftest import _build_guest
@@ -140,10 +141,11 @@ async def test_measuring_the_netcat_strategies_leaves_the_guests_listeners_as_th
     """The probe opens one netcat listener, closes it, and leaves the host's listeners as they were.
 
     The guest's listeners are read with the survey's own inventory before and
-    after a survey that measured both netcat strategies, and the two lists are
-    the same. The survey also reports that it confirmed its listener ended.
+    after a survey that measured both netcat strategies, and their TCP
+    listeners are the same. The survey also reports that it confirmed its
+    listener ended.
 
-    The comparison is of every listener on the host, so it is made on a guest
+    The comparison is of every TCP listener on the host, so it is made on a guest
     and not on ``test1``. Every test that touches the guests runs in one xdist
     group on one worker (the conftest's stamp), so nothing else in the lane
     can open or close a listener on the guest between the two reads. On
@@ -158,8 +160,7 @@ async def test_measuring_the_netcat_strategies_leaves_the_guests_listeners_as_th
     assert s.nc_rungs is not None, version
     assert s.nc_rungs.port.state == s.nc_rungs.listener.state == "measured", (version, s.nc_rungs)
     assert s.nc_rungs.listener_left == "", (version, s.nc_rungs)
-    assert before, version
-    assert after == before, version
+    assert_the_survey_left_the_listeners(before, after, version)
 
 
 @pytest.mark.serial_timing

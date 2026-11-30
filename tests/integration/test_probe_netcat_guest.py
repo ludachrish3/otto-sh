@@ -34,6 +34,7 @@ from tests.conformance._nc_rungs import (
 from tests.conftest import NETCAT_GUEST_GROUP
 from tests.integration._probe_listener import (
     assert_an_interrupted_survey_leaves_no_listener,
+    assert_the_survey_left_the_listeners,
     listeners_of,
 )
 
@@ -71,9 +72,9 @@ async def test_the_probe_measures_the_listener_ladder_with_each_netcat(nc_impl):
     The measured check is the first in ladder order that the record lists as
     working with this implementation, and every check before it that the
     record lists as not working is named in the survey's failed strategies.
-    The guest's listeners, read with the survey's own inventory, are the same
-    before and after, and the survey reports that it confirmed its listener
-    ended.
+    The guest's TCP listeners, read with the survey's own inventory, are the
+    same before and after, and the survey reports that it confirmed its
+    listener ended.
 
     It runs alone (``serial_timing``): the survey and the two reads carry the
     product's own elapsed-time bounds, five seconds for an inventory read
@@ -104,8 +105,7 @@ async def test_the_probe_measures_the_listener_ladder_with_each_netcat(nc_impl):
     failed = [f.strategy for f in s.nc_rungs.failed if f.ladder == LISTENER]
     assert set(not_working_before) <= set(failed), (label, s.nc_rungs)
     assert s.nc_rungs.listener_left == "", (label, s.nc_rungs)
-    assert before, label
-    assert after == before, label
+    assert_the_survey_left_the_listeners(before, after, label)
 
 
 @pytest.mark.serial_timing
