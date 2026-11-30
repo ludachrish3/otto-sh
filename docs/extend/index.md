@@ -30,6 +30,7 @@ reservation-backends
 inventory-backends
 creds-backends
 cli-exposed-verbs
+extending-cli-reference
 dry-run-contract
 network-api
 ```

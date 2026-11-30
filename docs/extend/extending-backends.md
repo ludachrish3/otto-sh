@@ -51,8 +51,8 @@ register_transfer_backend("scp", MyHardenedScp, overwrite=True)
 Without `overwrite=True` this raises
 `DuplicateRegistration: transfer backend 'scp' is already registered by 'otto.host.transfer.registry'; ...`
 (a `ValueError`).
-CLI top-level commands follow the same rule; see {doc}`extending-cli`'s
-[Collisions](extending-cli.md#collisions) section.
+CLI top-level commands follow the same rule; see
+[Collisions](extending-cli-reference.md#collisions).
 
 A built-in may instead *yield* its name: your registration of that name
 replaces it without `overwrite=True`, and otto logs one warning naming both

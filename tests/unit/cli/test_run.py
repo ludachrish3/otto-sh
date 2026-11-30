@@ -644,7 +644,7 @@ class TestInstructionSeamGuard:
         @app.callback()
         def _cb() -> None:
             """Keep the app a GROUP: a single-command, callback-free Typer
-            flattens into a bare leaf on resolve (see extending-cli.md)."""
+            flattens into a bare leaf on resolve (see extending-cli-reference.md)."""
 
         return app
 

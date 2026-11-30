@@ -271,7 +271,7 @@ invoke wrapper detects the coroutine a plain `async def` leaf returned and
 bridges it through `run_command()`, so a third-party command gets a cleanup
 boundary, the two-stage policy, and the bounded teardown for free — the same
 policy the first-party commands run under
-({doc}`../extend/extending-cli`).
+([The command lifecycle comes free](../extend/extending-cli-reference.md#the-command-lifecycle-comes-free)).
 
 A phase that owns its *own* event loop cannot be wrapped that way, and
 {func}`otto.lifecycle.sync_phase` is its sibling: the same two stages, but

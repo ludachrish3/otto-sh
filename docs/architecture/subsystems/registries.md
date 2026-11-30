@@ -352,9 +352,9 @@ modules registered by string.
 registration that said nothing) and the leaf marker
 `__cli_accepts_options__` ({data}`~otto.cli.invoke.ACCEPTS_OPTIONS_ATTR`)
 are read by one function, {func}`~otto.cli.invoke.leaf_accepts_options`,
-which applies the rule the guide for adding a command states
+which applies the rule the reference for registered commands states
 ([A project's options on your
-command](../../extend/extending-cli.md#a-projects-options-on-your-command)).
+command](../../extend/extending-cli-reference.md#a-projects-options-on-your-command)).
 A top-level command is judged by its registration alone
 ({func}`~otto.cli.invoke.spec_accepts_options`), so it is known without
 importing the command. otto's own commands are registered through the same
@@ -444,7 +444,7 @@ again. See {doc}`../../extend/extending-cli` for the how-to.
 
 A duplicate command name raises `DuplicateRegistration` unless the second
 registration passes `overwrite=True`, as in every other registry; see
-[Collisions](../../extend/extending-cli.md#collisions).
+[Collisions](../../extend/extending-cli-reference.md#collisions).
 
 ### Lazy dispatch
 

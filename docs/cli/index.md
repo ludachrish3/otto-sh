@@ -429,7 +429,7 @@ read-only {doc}`host verbs <host/index>` such as `ls`, `exists`, `read-file`,
 explicit `--dir`) renders its HTML report to `cov_report/` underneath it, the
 same as `otto test --cov-report`.  Third-party commands control this with the
 `output_dir=` flag at registration — see
-{doc}`../extend/extending-cli`.
+[Metadata](../extend/extending-cli-reference.md#metadata).
 
 (run-tree)=
 ### Inside a run directory
