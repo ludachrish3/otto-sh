@@ -205,29 +205,8 @@ host record that names a
 ## Cross-compiled products
 
 A cross-GCC's `gcov` cannot be discovered from the stamp — it names a
-compiler major, never a target — so configure it per host entry in
-`lab.json`:
-
-```json
-{
-    "name": "target1",
-    "labs": ["unix"],
-    "hosts": [
-        {
-            "ip": "10.10.200.12",
-            "creds": [{ "login": "admin", "password": "secret" }],
-            "toolchain": {
-                "sysroot": "/opt/toolchains/arm-none-eabi",
-                "gcov": "bin/arm-none-eabi-gcov",
-                "lcov": "/usr/bin/lcov"
-            }
-        }
-    ]
-}
-```
-
-`lcov` is a host-side orchestrator, not part of the cross toolchain — point
-it at the otto host's own `lcov`.
+compiler major, never a target — so name it on the host entry's `toolchain`
+block in `lab.json` ({ref}`per-host-toolchain`, which has an example).
 
 (coverage-gcc-stamp-guard)=
 ## Stale deploys: the rebuilt-notes mismatch and the `.gcno` stamp guard

@@ -97,7 +97,7 @@ these fields with your own:
   SDK's cross-`gcov` that the report decodes counters with, and the build
   machine's `lcov` ({doc}`../../configuration/lab/coverage-toolchain` lists the
   fields; {ref}`Toolchain for embedded coverage <coverage-embedded-toolchain>`
-  shows them on a board).
+  names them for a board).
 
 `write_chunk_size` and `write_chunk_delay` pace a long line for the UART;
 they are board tuning, so leave them until a load overruns the console
@@ -494,6 +494,8 @@ flags {ref}`the teardown recipe <teardown-recipe>` gives.
 ## Next
 
 - {doc}`../../cli/cov/instrumenting/embedded` — instrumenting an extension of
-  your own, and the board and toolchain details behind this track.
+  your own, and the toolchain behind this track.
+- {doc}`../../cli/cov/instrumenting/embedded-reference` — the board's limits
+  and what install, collection and a reset do.
 - {doc}`kmod` — the kernel-module track.
 - {doc}`../writing-tests` — writing tests of your own.
