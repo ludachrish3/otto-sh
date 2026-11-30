@@ -19,11 +19,13 @@ from .area_dirs import DEFAULT_EMBEDDED_GCOV_DIR
 from .areas import (
     AREA_NAMES,
     SourceFiles,
-    deferred_lab_sources,
+    deferred_sources,
     detect_areas,
+    file_groups,
     instruction_libs,
     kmodcov_entries,
     lab_file_groups,
+    lab_source_states,
     tests_dirs,
 )
 from .errors import InitInputError
@@ -45,6 +47,7 @@ if TYPE_CHECKING:
     from ..labs.json_repository import LabDocument
     from ..labs.jsonnet_source import JsonnetSourceInputs
     from ..labs.protocol import LabStatus
+    from ..labs.sources import LabSourceState
     from ..vendoring import CheckResult
 
 VerdictState = Literal["ok", "failed", "absent", "blocked"]
@@ -189,7 +192,7 @@ def check_project(root: Path, *, catalog: "InventoryView | None" = None) -> Doct
         profiles = None if settings_problems else ProfileContext.from_projects(projects=[project])
     lab_blocked = bool(settings_problems)
     lab_unprepared = [] if lab_blocked else _lab_preparation_problems(root)
-    deferred = "" if lab_blocked or lab_unprepared else _deferred_detail(root)
+    deferred = "" if lab_blocked or lab_unprepared else _lab_detail(lab_source_states(root) or [])
     parsed = _ParsedLab() if lab_blocked or lab_unprepared else _parse_lab_documents(root)
     doctor = _view_for(root, cache, catalog=catalog, references=parsed.references())
     # The lab verdict reports every checked inventory that fails to build
@@ -293,10 +296,24 @@ def _lab_preparation_problems(root: Path) -> list[str]:
     return []
 
 
-def _deferred_detail(root: Path) -> str:
+def _lab_detail(states: "list[LabSourceState]") -> str:
+    """Return the lab area's detail, from ONE preparation of the project's sources (*states*)."""
+    return "; ".join(d for d in (_user_source_detail(states), _deferred_detail(states)) if d)
+
+
+def _user_source_detail(states: "list[LabSourceState]") -> str:
+    """Name each referenced user lab source and the files it reads, in source order."""
+    return "; ".join(
+        f"{group.state.pending.label}: user source {group.state.pending.user_source!r}, "
+        f"reads {', '.join(str(p) for p in group.files)}"
+        for group in file_groups(states)
+        if group.state is not None and group.state.pending.user_source is not None
+    )
+
+
+def _deferred_detail(states: "list[LabSourceState]") -> str:
     """Name each lab source the doctor cannot check: its backend registers in an init module."""
-    deferred = deferred_lab_sources(root)
-    return "; ".join(f"{source}: checked after init" for source in deferred)
+    return "; ".join(f"{source}: checked after init" for source in deferred_sources(states))
 
 
 def _instructions_verdict(root: Path) -> AreaVerdict:

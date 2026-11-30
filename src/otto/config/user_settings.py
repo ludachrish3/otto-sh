@@ -12,14 +12,25 @@ import os
 import stat as _stat
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import tomli
 from pydantic import ValidationError
 from typing_extensions import final
 
 from ..models.base import compact_validation_error, load_toml_settings
-from ..models.settings import CacheSettingsSpec, UserSettingsModel
+from ..models.settings import (
+    CacheSettingsSpec,
+    UserLabConfigSpec,
+    UserSettingsModel,
+    user_lab_source_entry,
+)
 from .home import otto_home
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    import tomlkit
 
 CACHE_TABLE = "cache"
 """The settings-file table (and :class:`UserSettingsModel` field) holding the cache setting."""
@@ -125,6 +136,19 @@ def user_settings_stat() -> "os.stat_result | None":
     return _stat_memo.get(key)
 
 
+def user_settings_identity() -> str:
+    """``<path>:<mtime_ns>:<size>`` of the user settings file, or ``<path>:missing``.
+
+    The one spelling of the file's identity every cache key folds in (the
+    completion sections' shared tail, the tunnel scope key, the in-process
+    enumeration memo), read from :func:`user_settings_stat`, so a memo hit
+    costs no syscall.
+    """
+    st = user_settings_stat()
+    path = user_settings_path()
+    return f"{path}:missing" if st is None else f"{path}:{st.st_mtime_ns}:{st.st_size}"
+
+
 def _read_user_settings(
     p: Path, st: "os.stat_result | None"
 ) -> "tuple[UserSettingsModel | None, str]":
@@ -181,6 +205,38 @@ def cache_enabled() -> CacheSetting:
     return CacheSetting(on=_cache_on(settings), source=f"settings.toml: {user_settings_path()}")
 
 
+def _edit_user_settings(
+    change: "Callable[[tomlkit.TOMLDocument, UserSettingsModel | None], bool]",
+) -> None:
+    """Edit the user settings file in place through *change*: the one read-modify-write.
+
+    The current file is validated first as a
+    :class:`~otto.models.settings.UserSettingsModel` (which keeps ``[lab]``
+    raw, so a table only the lab edit reads cannot block another edit): a
+    broken file raises its :class:`ValueError` and stays untouched. *change*
+    edits the parsed document and says whether anything changed. A changed
+    document keeps every other byte of the file (comments, order, spelling,
+    line endings), is validated again, and replaces the file atomically with
+    its permission bits, creating otto's home as needed. The memo is dropped
+    whether or not anything was written, since it may predate an edit made
+    behind its back.
+    """
+    import tomlkit  # only the edits use it; every read goes through tomli
+
+    from ..utils import atomic_write_bytes
+
+    path = user_settings_path()
+    st = _stat_file(path)  # ValueError propagates: nothing is written
+    current, text = _read_user_settings(path, st)
+    doc = tomlkit.parse(text)
+    if change(doc, current):
+        new_text = tomlkit.dumps(doc)
+        UserSettingsModel.model_validate(load_toml_settings(new_text))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_bytes(path, new_text.encode(), preserve=st)
+    clear_user_settings_memo()
+
+
 def set_cache_enabled(enabled: bool) -> CacheSetting:
     """Set ``[cache] enabled`` in the user settings file in place; return the new setting.
 
@@ -199,28 +255,111 @@ def set_cache_enabled(enabled: bool) -> CacheSetting:
     the returned :func:`cache_enabled` is what the next caller sees, even
     after an edit made behind the memo's back.
     """
-    import tomlkit  # only the verb edits TOML; every read goes through tomli
+    import tomlkit
 
-    from ..utils import atomic_write_bytes
-
-    path = user_settings_path()
-    st = _stat_file(path)  # ValueError propagates: nothing is written
-    current, text = _read_user_settings(path, st)
-    doc = tomlkit.parse(text)
-    table = doc.get(CACHE_TABLE)
-    # The state is the validated model's (pydantic coerces "false" to off). A coerced
-    # string is rewritten as a real boolean even when the state already matches, and
-    # a bare [cache] table gets the key written.
-    raw = table.unwrap().get(CACHE_ENABLED_KEY) if table is not None else None
-    if not (_cache_on(current) == enabled and (table is None or isinstance(raw, bool))):
+    def change(doc: "tomlkit.TOMLDocument", current: "UserSettingsModel | None") -> bool:
+        table = doc.get(CACHE_TABLE)
+        # The state is the validated model's (pydantic coerces "false" to off). A coerced
+        # string is rewritten as a real boolean even when the state already matches, and
+        # a bare [cache] table gets the key written.
+        raw = table.unwrap().get(CACHE_ENABLED_KEY) if table is not None else None
+        if _cache_on(current) == enabled and (table is None or isinstance(raw, bool)):
+            return False
         if table is None:
             table = tomlkit.table()
             doc[CACHE_TABLE] = table
         table[CACHE_ENABLED_KEY] = enabled
-        new_text = tomlkit.dumps(doc)
-        UserSettingsModel.model_validate(load_toml_settings(new_text))
-        path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_bytes(path, new_text.encode(), preserve=st)
-    # Written or not, the memo may predate an edit made behind its back.
-    clear_user_settings_memo()
+        return True
+
+    _edit_user_settings(change)
     return cache_enabled()
+
+
+@final
+@dataclass(frozen=True)
+class UserLabSourceWrite:
+    """What :func:`add_user_lab_source` did to the user settings file."""
+
+    path: Path
+    """The user settings file."""
+    name: str
+    """The lab source's name."""
+    written: bool
+    """``True`` when the entry was appended; ``False`` when *name* was already declared."""
+    entry: str
+    """The ``[[lab.sources]]`` entry for *name* as rendered (appended only when *written*)."""
+    declared_paths: object = None
+    """The kept entry's ``paths`` as the file has them; ``None`` when *written*."""
+
+    @property
+    def requested_paths(self) -> list[str]:
+        """The ``paths`` the rendered *entry* reads, spelled as it writes them."""
+        return tomli.loads(self.entry)["lab"]["sources"][0]["paths"]
+
+    @property
+    def differs(self) -> bool:
+        """Whether a kept entry reads other paths than the ones asked for."""
+        return not self.written and self.declared_paths != self.requested_paths
+
+
+def _user_lab_table(lab: object, path: Path) -> UserLabConfigSpec | None:
+    """Validate a raw user ``[lab]`` table, ``None`` when absent; a malformed one names *path*."""
+    if lab is None:
+        return None
+    try:
+        return UserLabConfigSpec.model_validate(lab)
+    except ValidationError as e:
+        raise ValueError(f"{path}: lab: {compact_validation_error(e)}") from e
+
+
+def add_user_lab_source(*, name: str, path: str) -> UserLabSourceWrite:
+    """Declare *name* as a ``json`` lab source reading *path* in the user settings file.
+
+    An entry already named *name* is left alone (``written`` is ``False``;
+    ``declared_paths`` holds what it reads).
+    The edit goes through the same editor as :func:`set_cache_enabled`, so the
+    rest of the file is kept byte for byte. Only this edit judges the ``[lab]``
+    table: a malformed one raises a :class:`ValueError` naming the file, and
+    nothing is appended to it.
+    """
+    import tomlkit
+    from tomlkit.items import AoT
+
+    file = user_settings_path()
+    entry = user_lab_source_entry(name=name, path=path)
+    written = False
+    declared: object = None
+
+    def change(doc: "tomlkit.TOMLDocument", current: "UserSettingsModel | None") -> bool:
+        nonlocal written, declared
+        lab = _user_lab_table(current.lab if current is not None else None, file)
+        kept = [s for s in lab.sources if s.name == name] if lab is not None else []
+        if kept:
+            declared = (kept[0].model_extra or {}).get("paths")
+            return False
+        new = tomlkit.parse(entry)["lab"]["sources"][0]
+        table = doc.get("lab")
+        if table is None:
+            table = tomlkit.table(is_super_table=True)
+            doc["lab"] = table
+        sources = table.get("sources")
+        if sources is not None and not isinstance(sources, AoT):
+            # Appending a table to an inline array writes TOML no reader accepts.
+            raise ValueError(
+                f"{file}: lab.sources is an inline array; convert it to [[lab.sources]] "
+                "tables so otto can add a source"
+            )
+        if sources is None:
+            sources = tomlkit.aot()
+            table["sources"] = sources
+        else:
+            new.trivia.indent = "\n"  # a blank line after the entry it follows
+        sources.append(new)
+        _user_lab_table(doc.unwrap().get("lab"), file)
+        written = True
+        return True
+
+    _edit_user_settings(change)
+    return UserLabSourceWrite(
+        path=file, name=name, written=written, entry=entry, declared_paths=declared
+    )

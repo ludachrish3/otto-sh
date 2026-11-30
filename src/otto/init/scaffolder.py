@@ -72,6 +72,7 @@ def scaffold_candidates(
     requested: list[str] | None = None,
     all_areas: bool = False,
     inline_hosts: bool = False,
+    user_lab_source: bool = False,
 ) -> list[str]:
     """Return the areas a run would scaffold, in :data:`AREA_NAMES` order, without prerequisites.
 
@@ -82,12 +83,21 @@ def scaffold_candidates(
     ``init`` (a project with no init modules is legitimate). ``inline_hosts``
     requests the lab area, as ``requested=["lab"]`` would: it is a candidate
     when missing, never when present (the lab is not refreshable).
+    ``user_lab_source`` (``otto init --lab-source``) leaves the lab area out:
+    the project reads a user lab source, not example lab files.
 
     Raises:
-        InitInputError: a requested name is not an area (``field="areas"``).
+        InitInputError: a requested name is not an area (``field="areas"``),
+            or ``user_lab_source`` beside a requested lab area
+            (``field="lab_source"``).
     """
     requested = list(requested or [])
     _check_names(requested)
+    if user_lab_source and "lab" in requested:
+        raise InitInputError(
+            "a user lab source replaces the example lab area; ask for one or the other",
+            field="lab_source",
+        )
     if inline_hosts and "lab" not in requested:
         requested.append("lab")
     present = set(detect_areas(root=root))
@@ -98,6 +108,7 @@ def scaffold_candidates(
         else:
             wanted = (
                 all_areas
+                and not (name == "lab" and user_lab_source)
                 and name not in present
                 and name not in _OPT_IN
                 and (name != "instructions" or _instructions_offered(root))

@@ -45,7 +45,7 @@ if TYPE_CHECKING:
     from ..declared import DeclaredEntry
     from ..inventory.view import InventoryView
     from ..labs.composite import LabStatusReport
-    from ..labs.sources import PendingLabSource
+    from ..labs.sources import DeclaredLabSource
     from ..models.dependencies import ParsedDependency
     from ..models.settings import OsProfileSpec, OttoEnvSettings
     from ..registry import RegistrationRefused
@@ -147,7 +147,7 @@ class CompiledSettings:
 
     name: str
     version: "otto.config.version.Version"
-    lab_sources: list["PendingLabSource"]
+    lab_sources: list["DeclaredLabSource"]
     project_scope: ProjectScopeConfig | None
     libs: list[Path]
     tests: list[Path]
@@ -316,11 +316,13 @@ class Project:
     version: "otto.config.version.Version" = field(init=False)
     """Product version"""
 
-    lab_sources: list["PendingLabSource"] = field(default_factory=list, init=False)
+    lab_sources: list["DeclaredLabSource"] = field(default_factory=list, init=False)
     """The ``[[lab.sources]]`` declarations, in declaration order, as settings parsing leaves them.
 
     Built by :func:`otto.labs.sources.compile_lab_sources` at parse, which
-    checks only each entry's envelope (its backend name and a unique label).
+    checks only each entry's envelope (its backend name and a unique label);
+    an entry with no ``backend`` is kept as an unjudged
+    :class:`~otto.labs.sources.LabSourceReference` to a user lab source.
     A source's own options are parsed when it is prepared, after every project's
     init modules have run (:func:`otto.labs.sources.prepared_lab_sources`),
     because its backend may be registered by any of them. The single input to

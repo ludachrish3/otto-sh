@@ -409,22 +409,19 @@ def prepare_source_for_paths(
         LabRepositoryError: *paths* mixes ``.jsonnet`` entries with others.
     """
     from ..host.os_profile import ProfileContext
-    from .registry import LAB_REPOSITORIES
-    from .sources import LabSourceEnv
+    from ..registry import FrozenMap
+    from .sources import PendingLabSource, prepare_source
 
     backend = paths_backend(paths)
-    return LAB_REPOSITORIES.prepare(
-        name=backend,
-        raw={"paths": [str(p) for p in paths]},
-        env=LabSourceEnv(
-            project_root=Path.cwd(),
-            label=backend,
-            origin="load_lab(search_paths=)",
-            profiles=ProfileContext.empty(),
-            project_name="",
-        ),
-        source="load_lab(search_paths=)",
+    source = PendingLabSource(
+        backend=backend,
+        label=backend,
+        raw=FrozenMap.freeze_json(value={"paths": [str(p) for p in paths]}),
+        origin="load_lab(search_paths=)",
+        project_root=Path.cwd(),
+        project_name="",
     )
+    return prepare_source(source, profiles=ProfileContext.empty())
 
 
 def search_paths_view() -> "InventoryView":

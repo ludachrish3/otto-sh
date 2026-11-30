@@ -10,6 +10,7 @@ init = ["quickstart_embedded"]
 tests = ["tests"]
 # doc: end libs
 
+# Project-declared, not a user lab source: the lab files ship here so the example runs as is.
 [[lab.sources]]
 backend = "json"
 paths = ["lab_data"]

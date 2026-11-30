@@ -229,7 +229,7 @@ def _user_creds_file(otto_home: Path, creds: Path, *, valid: bool) -> Path:
 
     text = f'[creds]\nbackend = "json"\npath = "{creds}"\n'
     if not valid:
-        text += '\n[lab]\nname = "a project-only table"\n'  # refused: extra='forbid'
+        text += '\n[no_such_table]\nname = "an unknown table"\n'  # refused: extra='forbid'
     clear_user_settings_memo()
     return write(otto_home / "settings.toml", text)
 

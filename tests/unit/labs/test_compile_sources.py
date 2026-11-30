@@ -4,10 +4,17 @@ from pathlib import Path
 
 import pytest
 
+from otto.config.project import validate_settings
 from otto.host.os_profile import ProfileContext
 from otto.labs.errors import LabRepositoryError, LabSourceConstructionError
-from otto.labs.sources import PendingLabSource, compile_lab_sources, prepare_lab_sources
+from otto.labs.sources import (
+    LabSourceReference,
+    PendingLabSource,
+    compile_lab_sources,
+    prepare_lab_sources,
+)
 from otto.models.settings import LabConfigSpec
+from tests._fixtures.project_scaffold import make_project
 
 PROJECT_ROOT = Path("/project")
 
@@ -16,7 +23,7 @@ def _cfg(*entries: dict) -> LabConfigSpec:
     return LabConfigSpec.model_validate({"sources": list(entries)})
 
 
-def _compile(cfg) -> list[PendingLabSource]:
+def _compile(cfg) -> list:
     return compile_lab_sources(cfg, project_name="r1", root=PROJECT_ROOT)
 
 
@@ -132,3 +139,55 @@ def test_no_config_no_sources() -> None:
     """No ``[lab]`` table at all — the only way to have zero sources, now that
     an empty one is a settings error (see test_settings.py)."""
     assert _compile(None) == []
+
+
+def test_reference_entry_compiles_to_a_reference(tmp_path: Path) -> None:
+    cfg = _cfg({"key": "site-labs"}, {"name": "virtual", "backend": "json", "paths": ["lab_data"]})
+    ref, declared = compile_lab_sources(cfg, project_name="proj", root=tmp_path)
+    assert isinstance(ref, LabSourceReference)
+    assert ref.key == "site-labs"
+    assert ref.label == "proj/site-labs"
+    assert ref.origin == str(tmp_path / ".otto" / "settings.toml")
+    assert isinstance(declared, PendingLabSource)
+    assert declared.label == "proj/virtual"
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [{"key": "site-labs", "paths": ["x"]}],  # key beside another key
+        [{"key": "Site Labs"}],  # bad name
+        [{"paths": ["x"]}],  # neither backend nor key
+        [{"key": "s"}, {"key": "s"}],  # referenced twice
+        [{"key": "v"}, {"name": "v", "backend": "json", "paths": ["d"]}],  # declared and referenced
+    ],
+)
+def test_malformed_reference_is_not_judged_at_settings_load(tmp_path: Path, entries) -> None:
+    cfg = LabConfigSpec.model_validate({"sources": entries})  # no raise
+    assert compile_lab_sources(cfg, project_name="p", root=tmp_path)  # no raise
+
+
+def test_malformed_reference_label_falls_back_to_its_ordinal(tmp_path: Path) -> None:
+    out = compile_lab_sources(
+        _cfg({"backend": "json", "paths": ["d"]}, {"key": "Site Labs"}),
+        project_name="p",
+        root=tmp_path,
+    )
+    assert isinstance(out[1], LabSourceReference)
+    assert out[1].label == "p/reference#2"
+
+
+def test_key_beside_backend_is_a_backend_option(tmp_path: Path) -> None:
+    cfg = _cfg({"backend": "cmdb", "key": "s3cr3t"})
+    (src,) = compile_lab_sources(cfg, project_name="proj", root=tmp_path)
+    assert isinstance(src, PendingLabSource)
+    assert src.raw.thaw_json() == {"key": "s3cr3t"}
+
+
+def test_project_with_malformed_reference_loads_its_settings(tmp_path: Path) -> None:
+    # The init doctor reads validate_settings: a malformed reference is refused
+    # when the project's sources are prepared, never as a settings failure.
+    root = make_project(
+        tmp_path / "p", name="p", extra='[[lab.sources]]\nkey = "s"\npaths = ["x"]\n'
+    )
+    assert validate_settings(root) == []

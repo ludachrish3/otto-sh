@@ -30,10 +30,10 @@ tests = ["tests"]
 init  = ["acme_instructions"]
 
 # Where otto's hosts come from, read in order — later sources override
-# earlier ones one element (or one labs table entry) at a time.
+# earlier ones one element (or one labs table entry) at a time.  This one is
+# the lab source of that name in your ~/.otto/settings.toml.
 [[lab.sources]]
-backend = "json"
-paths = ["../lab_data"]
+key = "site-labs"
 
 # Optional: product preferences applied to every host this project touches.
 # Selector = Python regex matched against the host id; ".*" = all hosts.
@@ -115,9 +115,11 @@ Drop the prefix: `"${sut_dir}/tests"` becomes `"tests"`, and
 
 Values otto hands on without interpreting them (`ssh_options`) must now be
 absolute.  A custom lab-source or reservation backend's options are parsed by
-its own config model, which receives the project root
-(`LabSourceEnv.project_root`, `ReservationEnv.project_root`) and can anchor a relative
-path there, as the built-in `[reservations.json] path` does — see
+its own config model. A lab-source backend anchors a relative path at
+`LabSourceEnv.anchor`, never `project_root`, which names the project the
+source belongs to ({ref}`lab-source-config-model`). A reservation backend
+receives `ReservationEnv.project_root` and can anchor a relative path there,
+as the built-in `[reservations.json] path` does — see
 {doc}`../cli/reservation/index`.
 
 ### Field reference
@@ -131,15 +133,19 @@ version
 
 \[\[lab.sources\]\]
 : Ordered array of **host-data source** declarations — where otto's hosts come
-  from.  Each entry names a registered `backend` (`"json"` ships with otto), an
+  from.  Each entry names a registered `backend` (`"json"` and `"jsonnet"` ship with otto), an
   optional `name` labelling it in warnings and errors, and that backend's own
   keys inline — for `json` that is `paths`, a non-empty list of directories
   (searched for `lab.json`), `.json` files, or globs.  Settings parse checks
   only `backend` and `name`; the backend's keys are checked when otto prepares
   the source, after `init`.  Every declared source is
   read, in order, and a later one overrides an earlier one one element (or one
-  `labs` table entry) at a time.  A project may declare none; the `[lab]` table
-  holds nothing but `sources`.  See {doc}`host-sources` for the full treatment.
+  `labs` table entry) at a time.  An entry with no `backend` and only
+  `key = "<name>"` references a user lab source instead (see
+  [User-level settings](#user-level-settings), and
+  {ref}`user-lab-sources` for the name rules and `key`).  A project may declare none;
+  the `[lab]` table holds nothing but `sources`.  See {doc}`host-sources` for
+  the full treatment.
 
 libs
 : List of Python package directories to add to `sys.path` at startup.
@@ -329,7 +335,7 @@ fails validation, naming the file and pointing here.
 One file sits outside every project root: `~/.otto/settings.toml`, otto's
 **user-level** settings.  It holds what is true of the person and the machine
 rather than of a project — today that is `[inventory]`, `[creds]`,
-`[[inventories]]` and `[cache]`:
+`[[inventories]]`, `[[lab.sources]]` and `[cache]`:
 
 ```toml
 [inventory]
@@ -342,14 +348,28 @@ path = "~/.otto/creds.json"
 
 [cache]
 enabled = false   # default true; false turns otto's cache off
+
+[[lab.sources]]
+name = "site-labs"   # a project references it with key = "site-labs"
+backend = "json"
+paths = ["~/src/acme-labs/labs"]
 ```
 
-Otto creates this file only for `otto cache disable` (which writes the
-`[cache]` table); otherwise you write it by hand, e.g. when you adopt an
-inventory.  It lives under otto's home, so `OTTO_HOME` relocates it along
+Otto writes this file in two cases: `otto cache disable` (the `[cache]`
+table), and `otto init --lab-source NAME=PATH` when the file declares no lab
+source `NAME` (one `[[lab.sources]]` entry, see {ref}`init-lab-source`). Both
+keep the rest of the file as written. Otherwise you write it by hand, e.g.
+when you adopt an inventory.  It lives under otto's home, so `OTTO_HOME` relocates it along
 with everything else there, and a relative path inside it anchors to that
 directory (`~/.otto`) rather than to any project.  A project-only table pasted into
 it is an error naming the key — this file is not a second `settings.toml`.
+
+`[[lab.sources]]` here declares **user lab sources**: each entry takes the keys
+a project's entry takes, with `name` required and unique in the file.  A
+project uses one by referencing its name (`key = "<name>"`); otto never reads
+an entry no active project references, so a mistake in one cannot turn the
+cache off or fail a project that references nothing.  When to declare a source
+here and when in a project is on {ref}`choosing-where-a-lab-source-lives`.
 
 `[[inventories]]` takes the same entries as in a project file, under the
 same rules, except one: the user file's `[creds]` beside named entries is

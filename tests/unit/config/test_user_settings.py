@@ -537,3 +537,105 @@ def test_an_error_without_a_location_reads_as_the_shared_compact_form(monkeypatc
     assert str(ei.value).endswith(
         "settings.toml: <entry>: Value error, cache and inventory disagree [type=value_error]"
     )
+
+
+# The lab-source edit: through the same one editor as the cache toggle.
+
+
+def test_add_user_lab_source_writes_once(user_file):
+    from otto.config.user_settings import add_user_lab_source
+    from otto.models.settings import UserLabConfigSpec
+
+    user_file("# mine\n[cache]\nenabled = true\n")
+    w = add_user_lab_source(name="site-labs", path="/srv/labs")
+    assert w.written
+    assert w.name == "site-labs"
+    assert w.path == user_settings_path()
+    assert user_settings_path().read_text().startswith("# mine\n[cache]\nenabled = true\n")
+    lab = load_user_settings().lab
+    assert UserLabConfigSpec.model_validate(lab).sources[0].model_extra == {"paths": ["/srv/labs"]}
+    assert add_user_lab_source(name="site-labs", path="/elsewhere").written is False
+    assert "/elsewhere" not in user_settings_path().read_text()
+
+
+def test_add_user_lab_source_creates_the_file(user_file):
+    from otto.config.user_settings import add_user_lab_source
+
+    assert not user_settings_path().exists()
+    w = add_user_lab_source(name="s", path="/p")
+    assert w.written
+    assert user_settings_path().read_text() == w.entry
+
+
+def test_add_user_lab_source_refuses_a_broken_file_untouched(user_file):
+    from otto.config.user_settings import add_user_lab_source
+
+    p = user_file("[[\n")
+    with pytest.raises(ValueError, match=r"settings\.toml"):
+        add_user_lab_source(name="s", path="/p")
+    assert p.read_text() == "[[\n"
+
+
+def test_add_user_lab_source_refuses_a_malformed_lab_table_untouched(user_file):
+    from otto.config.user_settings import add_user_lab_source
+
+    body = '[[lab.sources]]\nbackend = "json"\npaths = ["x"]\n'
+    p = user_file(body)
+    with pytest.raises(ValueError, match=r"settings\.toml") as ei:
+        add_user_lab_source(name="s", path="/p")
+    assert str(p) in str(ei.value)
+    assert p.read_text() == body
+
+
+def test_add_user_lab_source_clears_the_memo(user_file):
+    from otto.config.user_settings import add_user_lab_source
+
+    load_user_settings()
+    add_user_lab_source(name="s", path="/p")
+    assert load_user_settings().lab["sources"][0]["name"] == "s"
+
+
+def test_cache_toggle_works_beside_a_malformed_unreferenced_lab_table(user_file):
+    from otto.config.user_settings import set_cache_enabled
+
+    user_file("[lab]\nroots = 3\n")
+    assert set_cache_enabled(False).on is False
+    assert set_cache_enabled(True).on is True
+    assert "roots = 3" in user_settings_path().read_text()
+
+
+@pytest.mark.parametrize(
+    "weird",
+    [
+        '/srv/a "quoted" \\back slash/é',
+        "/tmp/😀",  # above U+FFFF: JSON would write a surrogate pair TOML forbids
+        "/srv/new\nline\ttab\x01ctl\x7fdel",
+    ],
+)
+def test_add_user_lab_source_round_trips_an_awkward_path(user_file, weird):
+    from otto.config.user_settings import add_user_lab_source
+
+    assert add_user_lab_source(name="s", path=weird).written
+    assert load_user_settings().lab["sources"][0]["paths"] == [weird]
+
+
+def test_add_user_lab_source_refuses_an_inline_sources_array(user_file):
+    from otto.config.user_settings import add_user_lab_source
+
+    body = '[lab]\nsources = [{name = "a", backend = "json", paths = ["x"]}]\n'
+    p = user_file(body)
+    with pytest.raises(ValueError, match=r"inline array; convert it to \[\[lab\.sources\]\]") as ei:
+        add_user_lab_source(name="b", path="/p")
+    assert str(p) in str(ei.value)
+    assert p.read_text() == body
+
+
+def test_a_kept_entry_reports_what_it_reads(user_file):
+    from otto.config.user_settings import add_user_lab_source
+
+    user_file('[[lab.sources]]\nname = "s"\nbackend = "json"\npaths = ["/a"]\n')
+    same = add_user_lab_source(name="s", path="/a")
+    assert (same.written, same.differs) == (False, False)
+    other = add_user_lab_source(name="s", path="/b")
+    assert other.differs
+    assert (other.declared_paths, other.requested_paths) == (["/a"], ["/b"])

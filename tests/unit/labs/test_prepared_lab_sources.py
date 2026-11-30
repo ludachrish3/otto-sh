@@ -169,3 +169,14 @@ def test_load_lab_with_no_search_paths_fails_loud_with_guidance():
 
     with pytest.raises(LabRepositoryError):
         load_lab("lab")
+
+
+def test_lab_source_env_is_constructed_in_one_function():
+    from pathlib import Path
+
+    import otto
+
+    package = Path(otto.__file__).parent
+    hits = [p for p in package.rglob("*.py") if "LabSourceEnv(" in p.read_text()]
+    assert hits == [package / "labs" / "sources.py"]
+    assert (package / "labs" / "sources.py").read_text().count("LabSourceEnv(") == 1

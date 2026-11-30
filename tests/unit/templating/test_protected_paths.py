@@ -505,9 +505,9 @@ def test_an_unreadable_user_file_gives_a_catalog_that_renders_nothing(tmp_path):
     from otto.templating.imports import ImportPolicy
 
     user_file = tmp_path / "settings.toml"
-    # invalid: [lab] is a project table
+    # invalid: the user file has no such table
     user_file.write_text(  # scaffold-exempt: the unreadable USER file is the subject
-        '[creds]\nbackend = "json"\npath = "creds.json"\n\n[lab]\nname = "s3cret"\n'
+        '[creds]\nbackend = "json"\npath = "creds.json"\n\n[no_such_table]\nname = "s3cret"\n'
     )
     view = deferred_inventory_view(
         projects=[_single_flight_project(tmp_path)], user_settings_path=user_file

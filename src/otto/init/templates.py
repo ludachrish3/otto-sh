@@ -27,15 +27,7 @@ tests = ["tests"]     # defines where test discovery happens
 libs = ["pylib"]      # added to sys.path at startup
 init = ["{init_module}"]           # modules imported at startup (register instructions)
 
-# Host-data sources, read in order — later sources override earlier ones per
-# host record (a warning names both). The built-in "json" backend reads
-# lab.json from directories, or a .json file directly; custom backends are
-# selected by registered name with their kwargs inline. See
-# https://otto-sh.readthedocs.io/en/stable/configuration/host-sources.html
-[[lab.sources]]
-backend = "json"
-paths = ["lab_data"]
-
+{lab_sources}
 # --- [dependencies] — other OTTOPATH projects this project depends on --------
 # Entries are "name" or "name <op> X.Y.Z[, <op> X.Y.Z ...]"; names match other
 # projects' `name` fields (case/punctuation-insensitive). Required deps must be
@@ -340,6 +332,33 @@ CREDS_JSON_TEMPLATE: dict[str, Any] = {
     ),
     EXAMPLE_INVENTORY_KEY: EXAMPLE_CREDS,
 }
+
+PROJECT_LAB_SOURCE_TEMPLATE = """\
+# Host-data sources, read in order — later sources override earlier ones per
+# host record (a warning names both). The built-in "json" backend reads
+# lab.json from directories, or a .json file directly; custom backends are
+# selected by registered name with their kwargs inline. See
+# https://otto-sh.readthedocs.io/en/stable/configuration/host-sources.html
+[[lab.sources]]
+backend = "json"
+paths = ["lab_data"]
+"""
+"""The settings' project-declared lab source, the ``{lab_sources}`` of ``SETTINGS_TEMPLATE``
+without ``--lab-source``: the example ``lab_data`` directory. It owns the newline that ends
+its last line and no blank line after it.
+"""
+
+LAB_SOURCE_REFERENCE_TEMPLATE = """\
+# "{name}" is a user lab source: declared once in your user settings file
+# (~/.otto/settings.toml) and shared by every project that references it. See
+# https://otto-sh.readthedocs.io/en/stable/configuration/host-sources.html#choosing-where-a-lab-source-lives
+{reference}
+# Add when you have lab data coupled to this project:
+{project_source}"""
+"""The ``{lab_sources}`` of ``SETTINGS_TEMPLATE`` under ``otto init --lab-source NAME=PATH``:
+``{reference}``, the entry referencing user lab source ``{name}``, then ``{project_source}``, the
+``PROJECT_LAB_SOURCE_TEMPLATE`` commented out. Ends as that block does.
+"""
 
 INVENTORY_TABLES_TEMPLATE = """\
 [inventory]

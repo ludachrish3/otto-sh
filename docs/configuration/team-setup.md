@@ -9,7 +9,8 @@ contributors then just clone and run. Work through this map once when adopting
 otto for a team:
 
 1. **Run `otto init`** — scaffolds `.otto/settings.toml` (`name`, `version`, a
-   json `[[lab.sources]]` entry, and the `libs` / `tests` / `init` paths —
+   `[[lab.sources]]` entry (an example json source by default, or a reference
+   to a user lab source with `--lab-source`), and the `libs` / `tests` / `init` paths —
    {doc}`settings`) with every optional section present but commented out, the
    generated editor schemas
    (`.otto/schemas/` + `.vscode` wiring, see {doc}`../cli/schema/editors`), an example
@@ -20,8 +21,13 @@ otto for a team:
    scaffolds everything with no prompts; bare `otto init` asks per missing
    area; `otto init --schemas` also *refreshes* the generated schemas after an
    otto upgrade. See {doc}`../installation` and {doc}`../cli/index`.
-2. **Choose your host sources** — `otto init` scaffolds one `[[lab.sources]]`
-   entry on the built-in `json` backend (commit `lab.json` under `lab_data/`).
+2. **Choose your host sources** — keep the team's lab files in a lab
+   repository of their own: each user clones it and declares it once in
+   `~/.otto/settings.toml`, and the project references it by name
+   (`key = "site-labs"`). Declare a source in the project only for lab data
+   tied to the project and the product under test
+   ({ref}`choosing-where-a-lab-source-lives`); that is the `json` entry
+   `otto init` scaffolds, reading `lab.json` under `lab_data/`.
    Add an entry for a CMDB or inventory API if you have one, and mind the
    order: sources are read in order and a later one overrides an earlier one,
    one element (or one `labs` table entry) at a time, which is how a project

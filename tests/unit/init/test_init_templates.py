@@ -20,6 +20,7 @@ from otto.init.templates import (
     INVENTORY_TABLES_TEMPLATE,
     LAB_JSON_TEMPLATE,
     LAB_README_TEMPLATE,
+    PROJECT_LAB_SOURCE_TEMPLATE,
     SETTINGS_TEMPLATE,
 )
 from otto.models.settings import (
@@ -68,6 +69,7 @@ def _uncommented() -> dict:
         name="widget",
         version="0.1.0",
         init_module="widget_instructions",
+        lab_sources=PROJECT_LAB_SOURCE_TEMPLATE,
         inventory_tables=INVENTORY_TABLES_TEMPLATE,
         example_host_id=EXAMPLE_HOST_ID,
     )
@@ -80,6 +82,7 @@ def test_the_settings_template_names_the_example_host_from_the_constant() -> Non
         name="widget",
         version="0.1.0",
         init_module="widget_instructions",
+        lab_sources=PROJECT_LAB_SOURCE_TEMPLATE,
         inventory_tables=INVENTORY_TABLES_TEMPLATE,
         example_host_id=EXAMPLE_HOST_ID,
     )
@@ -210,6 +213,7 @@ def test_commented_inventory_tables_uncomment_to_the_default_tables() -> None:
             name="widget",
             version="0.1.0",
             init_module="widget_instructions",
+            lab_sources=PROJECT_LAB_SOURCE_TEMPLATE,
             inventory_tables=tables,
             example_host_id=EXAMPLE_HOST_ID,
         )
@@ -224,3 +228,35 @@ def test_commented_inventory_tables_uncomment_to_the_default_tables() -> None:
 def test_the_settings_template_names_every_builtin_profile():
     for name in [*registered_host_specs(builtins_only=True), *BUILTIN_PROFILES]:
         assert f'"{name}"' in SETTINGS_TEMPLATE, name
+
+
+def test_settings_template_validates_both_ways() -> None:
+    # {lab_sources} filled each way: the example source, or a reference with the
+    # example commented out. Uncommented, the reference keeps the example after it.
+    from otto.init.areas import _commented, lab_sources_block
+    from otto.init.config import LabSourceArg
+
+    def model(lab_sources: str, tables: str) -> SettingsModel:
+        rendered = SETTINGS_TEMPLATE.format(
+            name="widget",
+            version="0.1.0",
+            init_module="widget_instructions",
+            lab_sources=lab_sources,
+            inventory_tables=tables,
+            example_host_id=EXAMPLE_HOST_ID,
+        )
+        assert tomli.loads(rendered)  # valid as written, too
+        text = "\n".join(_COMMENTED.sub("", line) for line in rendered.splitlines())
+        return SettingsModel.model_validate(tomli.loads(text))
+
+    assert lab_sources_block(None) == PROJECT_LAB_SOURCE_TEMPLATE
+    plain = model(lab_sources_block(None), INVENTORY_TABLES_TEMPLATE)
+    assert [s.backend for s in plain.lab.sources] == ["json"]
+    reference = lab_sources_block(LabSourceArg(name="site-labs", path="/srv/labs"))
+    written = tomli.loads(reference)
+    assert written == {"lab": {"sources": [{"key": "site-labs"}]}}
+    both = model(reference, _commented(INVENTORY_TABLES_TEMPLATE))
+    assert [(s.backend, s.model_extra) for s in both.lab.sources] == [
+        (None, {"key": "site-labs"}),
+        ("json", {"paths": ["lab_data"]}),
+    ]

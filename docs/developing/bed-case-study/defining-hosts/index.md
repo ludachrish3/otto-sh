@@ -39,6 +39,9 @@ where its lab data lives:
 below shows why. `paths` lists directories (each one's `lab.jsonnet`),
 `.jsonnet` files or globs, so lab data can be split across many files: see
 {ref}`The source's settings <the-sources-settings>`.
+The example declares its source in the project because it ships its lab
+files; a team's own labs usually live in a lab repository each user declares
+once ({ref}`choosing-where-a-lab-source-lives`).
 
 And where the project's own code lives: `libs` puts it on the import path,
 and `init` lists every module otto imports as it loads. The first is the

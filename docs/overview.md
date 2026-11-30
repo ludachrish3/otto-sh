@@ -144,14 +144,17 @@ tests = ["tests"]
 init  = ["my_instructions"]
 
 [[lab.sources]]
-backend = "json"
-paths = ["../lab_data"]
+key = "site-labs"
 ```
 
 Relative paths resolve against the project root — see
 {doc}`configuration/settings`.  The `init` list names Python modules that
 otto imports at startup — this is where you register your instructions and
-shared options.  `[[lab.sources]]` is an ordered list: declare several and
+shared options.  `key = "site-labs"` references a lab source each user
+declares once in `~/.otto/settings.toml`, pointing at their clone of the
+team's lab repository; a project declares its own source only for lab data
+tied to it ({ref}`choosing-where-a-lab-source-lives`).
+`[[lab.sources]]` is an ordered list: declare several and
 otto combines them, later sources overriding earlier ones one element (or one
 `labs` table entry) at a time (see {doc}`configuration/host-sources`).
 

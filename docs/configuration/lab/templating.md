@@ -50,7 +50,10 @@ The paths below are relative to `benches/`.
 
 The settings declare one `jsonnet` lab source
 ({ref}`The source's settings <the-sources-settings>`). It reads the
-`lab.jsonnet` of each directory its `paths` list.
+`lab.jsonnet` of each directory its `paths` list.  The example declares it in the
+project because it ships its template; a template in a lab repository every
+project shares is a user lab source instead
+({ref}`choosing-where-a-lab-source-lives`).
 
 ```{literalinclude} ../../examples/templating/simple/lab_data/lab.jsonnet
 :language: jsonnet

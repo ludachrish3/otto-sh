@@ -47,6 +47,7 @@ from otto.context import OttoContext
 from otto.labs.loader import Lab
 from tests._fixtures.bed_locks import BED_LOCK_ROOT_ENV
 from tests._fixtures.shard import shard_by_file
+from tests._fixtures.user_lab import user_file  # noqa: F401 — fixture, for the user lab source tests
 
 UNIT_REPEAT_SHARD_OPTION = "--unit-repeat-shard"
 """The option selecting one shard of the test-isolation guard: ``i/n``.

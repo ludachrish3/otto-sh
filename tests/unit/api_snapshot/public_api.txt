@@ -3594,11 +3594,12 @@ member	otto.init:InitConfig.__hash__	method	sync	-
 member	otto.init:InitConfig.embedded_gcov_dir	field
 member	otto.init:InitConfig.embedded_gcov_path	property:g--
 member	otto.init:InitConfig.field_prefix	property:g--
-member	otto.init:InitConfig.for_project	classmethod	sync	PK:root:- KO:name:S:"" KO:version:S:"0.1.0" KO:kmodcov_dir:S:"third_party/otto_kmodcov" KO:embedded_gcov_dir:S:"third_party/embedded-gcov-patch" KO:inline_hosts:B:false
+member	otto.init:InitConfig.for_project	classmethod	sync	PK:root:- KO:name:S:"" KO:version:S:"0.1.0" KO:kmodcov_dir:S:"third_party/otto_kmodcov" KO:embedded_gcov_dir:S:"third_party/embedded-gcov-patch" KO:inline_hosts:B:false KO:lab_source:N
 member	otto.init:InitConfig.init_module	property:g--
 member	otto.init:InitConfig.inline_hosts	field
 member	otto.init:InitConfig.kmodcov_dir	field
 member	otto.init:InitConfig.kmodcov_path	property:g--
+member	otto.init:InitConfig.lab_source	field
 member	otto.init:InitConfig.module_base	property:g--
 member	otto.init:InitConfig.name	field
 member	otto.init:InitConfig.option_prefix	property:g--
@@ -3636,7 +3637,7 @@ call	otto.init:detect_areas	sync	KO:root:-
 name	otto.init:scaffold	function
 call	otto.init:scaffold	sync	PK:config:- KO:areas:-
 name	otto.init:scaffold_candidates	function
-call	otto.init:scaffold_candidates	sync	PK:root:- KO:requested:N KO:all_areas:B:false KO:inline_hosts:B:false
+call	otto.init:scaffold_candidates	sync	PK:root:- KO:requested:N KO:all_areas:B:false KO:inline_hosts:B:false KO:user_lab_source:B:false
 name	otto.init:scaffold_prerequisites	function
 call	otto.init:scaffold_prerequisites	sync	KO:root:- KO:areas:-
 name	otto.instructions:instruction	function
@@ -4092,6 +4093,7 @@ member	otto.labs:LabSource.__eq__	method	sync	PK:other:-
 member	otto.labs:LabSource.label	field
 member	otto.labs:LabSource.project_root	field
 member	otto.labs:LabSource.repository	field
+member	otto.labs:LabSource.user_source	field
 abstract	otto.labs:LabSource	@final @manifest:subclass=false
 name	otto.labs:LabSourceConstructionError	class
 mro	otto.labs:LabSourceConstructionError	{otto.labs:LabRepositoryError} {otto.errors:OttoError} @builtin:builtins.ValueError @builtin:builtins.Exception @builtin:builtins.BaseException
@@ -4099,14 +4101,17 @@ call	otto.labs:LabSourceConstructionError	sync	@builtin:builtins.ValueError
 abstract	otto.labs:LabSourceConstructionError	-
 name	otto.labs:LabSourceEnv	class
 mro	otto.labs:LabSourceEnv	-
-call	otto.labs:LabSourceEnv	sync	KO:project_root:- KO:label:- KO:origin:- KO:profiles:- KO:project_name:N
+call	otto.labs:LabSourceEnv	sync	KO:project_root:- KO:label:- KO:origin:- KO:profiles:- KO:project_name:N KO:anchor_dir:N KO:user_source:N
 member	otto.labs:LabSourceEnv.__eq__	method	sync	PK:other:-
 member	otto.labs:LabSourceEnv.__hash__	method	sync	-
+member	otto.labs:LabSourceEnv.anchor	property:g--
+member	otto.labs:LabSourceEnv.anchor_dir	field
 member	otto.labs:LabSourceEnv.label	field
 member	otto.labs:LabSourceEnv.origin	field
 member	otto.labs:LabSourceEnv.profiles	field
 member	otto.labs:LabSourceEnv.project_name	field
 member	otto.labs:LabSourceEnv.project_root	field
+member	otto.labs:LabSourceEnv.user_source	field
 abstract	otto.labs:LabSourceEnv	@final @manifest:subclass=false
 name	otto.labs:LabSourceFacts	class
 mro	otto.labs:LabSourceFacts	-

@@ -1,0 +1,216 @@
+#:schema ./schemas/settings.schema.json
+# widget — otto project settings. Reference:
+# https://otto-sh.readthedocs.io/en/stable/configuration/settings.html
+# Lines starting "#key" or "#[section]" are optional settings: remove the
+# leading "#" to enable them. Your editor autocompletes every field from the
+# schema line above (regenerate with `otto schema export`).
+
+name = "widget"
+version = "0.1.0"
+
+# Where otto looks for things. Relative paths resolve against the project
+# root (the directory holding .otto/); "~" expands to your home directory.
+tests = ["tests"]     # defines where test discovery happens
+libs = ["pylib"]      # added to sys.path at startup
+init = ["widget_instructions"]           # modules imported at startup (register instructions)
+
+# Host-data sources, read in order — later sources override earlier ones per
+# host record (a warning names both). The built-in "json" backend reads
+# lab.json from directories, or a .json file directly; custom backends are
+# selected by registered name with their kwargs inline. See
+# https://otto-sh.readthedocs.io/en/stable/configuration/host-sources.html
+[[lab.sources]]
+backend = "json"
+paths = ["lab_data"]
+
+# --- [dependencies] — other OTTOPATH projects this project depends on --------
+# Entries are "name" or "name <op> X.Y.Z[, <op> X.Y.Z ...]"; names match other
+# projects' `name` fields (case/punctuation-insensitive). Required deps must be
+# present and compatible or this project fails to load; optional deps warn when
+# present but incompatible.
+#[dependencies]
+#required = ["other-project >= 1.0"]
+#optional = ["nice-to-have-project"]
+
+# --- [project] — which labs and hosts this project targets -------------------
+# Optional until this project registers a product/dev-tool provider; REQUIRED
+# after (bootstrap fails loud without it). Regexes are FULL matches: "bench"
+# does not match "bench-2"; write "bench.*" to prefix-match.
+#[project]
+#lab_patterns = ["example_lab"]   # labs this project applies to
+#host_patterns = [".*"]           # hosts of interest within those labs
+
+# --- [[products]] / [[dev_tools]] — attach things to hosts without a provider -
+# Same schema, different seam. See
+# https://otto-sh.readthedocs.io/en/stable/configuration/declared-products-tools.html
+#[[products]]
+#name = "firmware"
+#kind = "shell"
+#artifact = "build/fw.bin"
+#cov_dir = "/tmp/firmware"        # where it writes .gcda (GCOV_PREFIX); default /tmp/<name>
+#build_root = "build"             # where the build ran; default the project root
+#install = "GCOV_PREFIX={cov_dir} GCOV_PREFIX_STRIP={gcov_prefix_strip} ./fw.bin &"
+#match = { "metadata.hw_rev" = "rev2" }
+#[[dev_tools]]
+#name = "trace-probe"
+#kind = "shell"
+#artifact = "tools/probe.sh"
+
+# --- [logging.levels] — the per-library noise floor --------------------------
+# Nothing needs registering: otto configures the root logger, so every logger
+# in the process is already captured. This table only says what ENTERS otto's
+# sinks per logger; --log-level still decides what shows.
+#[logging.levels]
+#asyncssh = "DEBUG"               # un-quiet one of otto's defaults
+#noisy_vendor_sdk = "ERROR"       # quiet a library of your own
+
+# --- [host_preferences."<selector>"] — scoped term/transfer preferences ------
+# The quoted selector is a regex fullmatched against host ids; ".*" = all.
+# Ordered lists are intersected with each host's own menu at build time.
+#[host_preferences.".*"]
+#term = ["ssh", "telnet"]
+#transfer = ["scp", "sftp"]
+#impairer = ["tc"]
+# Option tables may also sit under a selector: ssh_options, telnet_options,
+# sftp_options, scp_options, ftp_options, nc_options, userland_options
+# (facts about the device, not a protocol), and reboot_options (the reboot
+# bounds). Their fields are not listed here — the schema autocompletes them.
+# Example:
+#[host_preferences.".*".ssh_options]
+#port = 22
+
+# --- [os_profiles.<name>] — named OS-profile bundles for lab.json hosts ------
+# `base` is the host class the profile builds on; any input the base's spec
+# accepts from lab data may follow as a default applied to every host that
+# selects this profile. See
+# https://otto-sh.readthedocs.io/en/stable/configuration/os-profiles.html
+# Built-in os_type values need no table: "unix" (the default), "busybox" (a
+# BusyBox userland: ash framing, no bash, the shell transfer first),
+# "embedded", "zephyr".
+#[os_profiles.my-os]
+#base = "unix"
+#valid_terms = ["ssh"]
+
+# --- [reservations] — reservation gate ---------------------------------------
+# Backend-specific settings live in [reservations.<backend>]. See
+# https://otto-sh.readthedocs.io/en/stable/cli/reservation/index.html
+#[reservations]
+#backend = "none"
+#url = ""
+
+# --- [inventory] + [creds] — where a referenced host's facts come from ------
+# A lab.json host that says "inventory": "<key>" gets the fields listed in
+# `supplies` from the inventory record under that key, and its creds from the
+# creds store under the same key. Creds layer by login: lab.json over the
+# inventory record over the creds store, field by field, and lab.json's order
+# is the login order. The usual home for both tables is ~/.otto/settings.toml
+# (declared once per user); a table here overrides it for this project. Grow
+# `supplies` as inventory.json takes over more fields.
+# See https://otto-sh.readthedocs.io/en/stable/configuration/inventory.html
+[inventory]
+backend = "json"
+path = "lab_data/inventory.json"
+supplies = ["ip"]
+
+# [creds] is optional: without it, creds come from inventory records and
+# lab.json alone. Other backends: netbox for [inventory] (below), and any
+# registered name for either table.
+[creds]
+backend = "json"
+path = "lab_data/creds.json"
+
+# A NetBox inventory instead of the json file — the token never sits in a file:
+#   backend = "netbox"
+#   url = "https://netbox.example"
+#   token_env = "NETBOX_TOKEN"
+#   filter = { site = "lab-a", status = "active" }
+#   cache_ttl = "24h"
+# More inventories, by name: a lab.json host reads one only by naming it,
+# "inventory": {"name": "virtual", "key": "<key>"}. An entry's creds store is
+# its own [inventories.creds] sub-table. An entry named "default" stands in
+# for [inventory]; declare one or the other.
+#[[inventories]]
+#name = "virtual"
+#backend = "json"
+#path = "lab_data/virtual.json"
+
+# --- [coverage] — coverage tiers + remote gcov collection --------------------
+# Embedded build settings live in [coverage.embedded] (see the coverage docs).
+#[coverage]
+#hosts = "example-device"
+## Each tier's `kind` decides which fields it may carry: `products` and
+## `toolchain` are unit-only, `max_age` is manual-only. One tier of each kind
+## below, so every field is shown where it is legal.
+#[coverage.tiers.nightly]
+#kind = "e2e"
+#precedence = 10
+#color = "#22c55e"
+## A unit tier harvests .gcda from the build tree at report time, one run
+## per `products` view. Name each build dir in ONE view, under the product it
+## tests: a dir that equals or sits inside another dir of the tier is refused
+## at load. Each view is named after a [[products]] entry (any other name is
+## refused), so one product filter shows its e2e and unit evidence together.
+## Each view needs its OWN build dir: .gcno sit beside the objects.
+## Only the products' own sources count: build the products on this machine,
+## under the project root, before `otto cov report` (it reads their notes).
+#[coverage.tiers.unit]
+#kind = "unit"
+#precedence = 20
+#[coverage.tiers.unit.products]
+#app = ["build/app-tests"]
+## The tools the unit captures run, all optional: unset, the build's own gcov
+## stamp picks the reader (gcov, gcov-<major> or llvm-cov) and `lcov` comes from
+## PATH. A bare name is looked up on PATH; a value with a `/` is a path, `~`
+## expanded and a relative one anchored at the project root. (A host's
+## `toolchain` is a different table.)
+#[coverage.tiers.unit.toolchain]
+#coverage_tool = "gcov-13"  # reads the build's .gcda counters: gcov, gcov-13, llvm-cov, ...
+#lcov = "lcov"
+#lcov_args = ["--rc", "geninfo_unexecuted_blocks=1"]
+#[coverage.tiers.manual]
+#kind = "manual"
+#precedence = 30
+#max_age = "180d"           # flag-only aging; never drops data
+#[[coverage.exclusions.rules]]
+#kind = "marker"
+#name = "GCOV_EXCL"          # family: _LINE / _START / _STOP
+#[[coverage.exclusions.rules]]
+#kind = "preprocessor"
+#macros = ["DEBUG_LOG"]
+#[[coverage.exclusions.rules]]
+#kind = "path"
+#patterns = ["vendor/**"]
+#[coverage.report]
+#high = 80
+#medium = 70
+#[coverage.tickets]
+#pattern = "[A-Z]{2,10}-[0-9]+"
+#url = "https://example.atlassian.net/browse/{0}"
+#[coverage.overrides]
+## Manual-testing override file (defaults to .otto/coverage-overrides.toml)
+#file = ".otto/coverage-overrides.toml"
+
+# --- [docker] — image builds + compose stacks --------------------------------
+#[docker]
+#[[docker.images]]
+#name = "widget-test"
+#dockerfile = "docker/Dockerfile"
+#context = "."
+#target = "test"
+#[docker.images.build_args]
+#PORT = 8080
+#[[docker.composes]]
+#path = "docker/compose.yaml"
+#services = ["widget-svc"]
+## Use-case fragments: what `otto docker compose up` deploys. Provider
+## competition (provides, priority) and env templating (env, pass_env):
+## https://otto-sh.readthedocs.io/en/stable/cli/docker/use-cases.html
+#[[docker.use_cases]]
+#name = "integration"
+#composes = ["compose"]
+
+# --- [monitor] — dashboard TLS (optional); see the monitor guide -------------
+# tls_key without tls_cert is rejected; tls_cert alone is fine (bundled PEM).
+#[monitor]
+#tls_cert = "~/.otto/tls/monitor-cert.pem"
+#tls_key = "~/.otto/tls/monitor-key.pem"

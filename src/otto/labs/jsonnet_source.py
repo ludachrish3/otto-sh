@@ -144,8 +144,30 @@ class JsonnetLabSourceConfig(OttoModel):
     @field_validator("paths", "import_paths", mode="after")
     @classmethod
     def _anchor(cls, value: tuple[Path, ...], info: ValidationInfo) -> tuple[Path, ...]:
-        """Anchor every relative entry to the root of the project that declares the source."""
+        """Anchor every relative entry to the source's anchor, by default the project root."""
         return _anchored_entries(value, info, backend="jsonnet")
+
+    @model_validator(mode="after")
+    def _user_source_states_import_paths(self, info: ValidationInfo) -> Self:
+        """Refuse a user lab source that leaves ``import_paths`` to its default.
+
+        A user source anchors to otto's home, where the project default
+        ``lab_data/lib`` names nothing the user chose. The source is told by
+        its env's ``user_source`` marker alone, never by comparing directories:
+        a project may be rooted at otto's home and keeps its default.
+        """
+        env = (info.context or {}).get("env")
+        stated = "import_paths" in self.model_fields_set
+        if env is not None and env.user_source is not None and not stated:
+            from ..config.user_settings import user_settings_path
+
+            raise ValueError(
+                f"user lab source {env.user_source!r} ({user_settings_path()}) must state "
+                "import_paths "
+                "(import_paths = [] is allowed): the default lab_data/lib would "
+                f"resolve under otto's home ({env.anchor / 'lab_data' / 'lib'})"
+            )
+        return self
 
     def override_spellings(self) -> dict[str, str]:
         """Return each ``overrides`` entry's element identity (its slug), by its first spelling.

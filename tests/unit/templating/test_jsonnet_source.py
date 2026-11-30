@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from otto.host.os_profile import ProfileContext
 from otto.inventory.config import ProtectedPaths
@@ -915,3 +916,87 @@ def test_no_binding_is_imported_by_settings_preparation_or_lab_listing(tmp_path)
     assert found["labs"] == ["bench"]
     assert found["keys"] >= 2
     assert found["loaded"] == []
+
+
+# --------------------------------------------------------------------------- #
+# A user-level jsonnet source states its import_paths.
+# --------------------------------------------------------------------------- #
+
+
+def _user_env(
+    tmp_path: Path,
+    *,
+    user_source: "str | None",
+    anchor_dir: "Path | None" = None,
+    root: "Path | None" = None,
+) -> LabSourceEnv:
+    return LabSourceEnv(
+        project_root=root or tmp_path / "proj",
+        anchor_dir=anchor_dir,
+        user_source=user_source,
+        label="p/s",
+        origin="o",
+        profiles=ProfileContext.empty(),
+        project_name="p",
+    )
+
+
+def test_user_jsonnet_source_without_import_paths_is_refused(tmp_path):
+    env = _user_env(tmp_path, user_source="s", anchor_dir=tmp_path / "home")
+    with pytest.raises(ValidationError, match="import_paths") as caught:
+        JsonnetLabSourceConfig.model_validate({"paths": ["labs"]}, context={"env": env})
+    assert "[]" in str(caught.value)
+    assert "lab_data/lib" in str(caught.value)
+    from otto.config.user_settings import user_settings_path
+
+    assert str(user_settings_path()) in str(caught.value)  # the file to edit
+
+
+def test_user_source_is_told_by_its_marker_even_when_anchor_equals_project_root(tmp_path):
+    # negative for path inference: a user source whose anchor is the project root
+    env = _user_env(tmp_path, user_source="s", anchor_dir=tmp_path, root=tmp_path)
+    with pytest.raises(ValidationError, match="import_paths"):
+        JsonnetLabSourceConfig.model_validate({"paths": ["labs"]}, context={"env": env})
+
+
+def test_project_source_rooted_at_otto_home_keeps_its_default(tmp_path):
+    env = _user_env(tmp_path, user_source=None, root=tmp_path)  # project_root == otto home
+    config = JsonnetLabSourceConfig.model_validate({"paths": ["labs"]}, context={"env": env})
+    assert config.import_paths == (tmp_path / "lab_data" / "lib",)
+
+
+def test_user_jsonnet_source_with_empty_import_paths_is_accepted(tmp_path):
+    env = _user_env(tmp_path, user_source="s", anchor_dir=tmp_path / "home")
+    config = JsonnetLabSourceConfig.model_validate(
+        {"paths": ["labs"], "import_paths": []}, context={"env": env}
+    )
+    assert config.import_paths == ()
+
+
+def test_user_jsonnet_imports_resolve_under_the_anchor_and_escape_is_refused(tmp_path, otto_home):
+    write(otto_home / "lib" / "name.libsonnet", "'from-home'")
+    write(otto_home / "secret.libsonnet", "'s3cret'")
+    good = write(
+        otto_home / "labs" / "good.jsonnet",
+        "function(otto) { labs: { [import 'name.libsonnet']: {} } }",
+    )
+    bad = write(
+        otto_home / "labs" / "bad.jsonnet",
+        "function(otto) { labs: { [import '../secret.libsonnet']: {} } }",
+    )
+    write(
+        otto_home / "settings.toml",
+        '[[lab.sources]]\nname = "s"\nbackend = "jsonnet"\npaths = ["labs/*.jsonnet"]\n'
+        'import_paths = ["lib"]\n',
+    )
+    sut = project(tmp_path / "sut", '[[lab.sources]]\nkey = "s"\n')
+    [state] = prepared_lab_sources(sut)
+    inputs = JsonnetSourceInputs.of_prepared(state.prepared)
+    assert inputs is not None
+    assert inputs.config.import_paths == (otto_home / "lib",)
+    view = catalogued_view(inventories={})
+    rendered = read_lab_document(good, render=inputs.render_inputs(view))
+    assert list(rendered.sections["labs"]) == ["from-home"]
+    with pytest.raises(LabRepositoryError, match=r"refused \(outside the import roots\)") as caught:
+        read_lab_document(bad, render=inputs.render_inputs(view))
+    assert "s3cret" not in str(caught.value)
