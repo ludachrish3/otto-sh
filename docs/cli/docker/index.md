@@ -9,7 +9,7 @@ hosts: they appear in `--list-hosts` and accept every `otto host` verb.
 A use-case is one named deployment that several active projects contribute
 fragments to; `compose build`, `compose up`, `compose down`, `compose ps` and
 `compose logs` all speak it.
-{doc}`use-cases` is the workflow home for that model; read it after
+{doc}`use-cases` is the reference for that model; read it after
 {ref}`First deploy <docker-first-deploy>` for the cross-project side.
 
 Every `otto docker` command that contacts a host runs the

@@ -151,7 +151,7 @@ own container once its stack is up, as the track does
 ({ref}`a project's own containers <fleet-owned-containers>`).
 `docker_image` is the opposite shape — the image *is* the deliverable, run
 as a product on a host that already exists.
-{doc}`../../docker/use-cases` is the compose workflow. Otto does not start a
+{doc}`../../docker/use-cases` is the compose reference. Otto does not start a
 process a compose service's `CMD` runs, so it sets no gcov variable for it;
 to have otto set them, make that image a `docker_image` product.
 

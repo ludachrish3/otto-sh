@@ -43,7 +43,7 @@ pause; any other failure, or that race twice in a row, is reported with
 docker's own text. Why it is safe to re-run is under "One compose
 implementation" in {doc}`../../../architecture/subsystems/docker-hosts`.
 
-{doc}`../use-cases` is the workflow home: which fragments take part, how the
+{doc}`../use-cases` is the reference for which fragments take part, how the
 env mapping is assembled, and what a `--dry-run` preview shows. Once the
 stack is running, its services are addressable as
 `<parent>.<usecase>.<service>` — see
