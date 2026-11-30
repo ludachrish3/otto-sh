@@ -32,6 +32,8 @@ from tests._fixtures.nc_listings import (
     SS_HEADER,
     TCP_HEADER,
     NoIpv6Error,
+    _ipv4_listener_beside,
+    _listening,
     listener_on_both_families,
     netstat_listing,
     one_port,
@@ -454,6 +456,18 @@ class TestRealListenersOfThisMachine:
         except NoIpv6Error as exc:
             pytest.skip(f"no IPv6 loopback on this machine: {exc}")
         assert count == "1\n", f"counted {count!r} for port {port} from this listing:\n{listing}"
+
+    def test_the_one_netcat_shape_never_joins_a_port_two_netcats_share(self):
+        # #1508: a sibling worker's two SO_REUSEPORT listeners held the port the
+        # IPv6 half picked, and an IPv4 half that also set SO_REUSEPORT joined
+        # them, so one netcat was counted 3. The IPv4 half must refuse that port.
+        with two_listeners_on_one_family() as port:
+            try:
+                v6 = _listening(socket.AF_INET6, "::1", port, shares_port=False)
+            except OSError as exc:
+                pytest.skip(f"no IPv6 loopback on this port: {exc}")
+            with v6:
+                assert _ipv4_listener_beside(v6) is None
 
     @pytest.mark.parametrize("rung", _real_rungs())
     def test_two_listeners_on_one_family_are_counted_twice(self, rung, tmp_path):

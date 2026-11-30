@@ -99,13 +99,24 @@ class NoIpv6Error(Exception):
     """This machine cannot hold an IPv6 listener on loopback."""
 
 
-def _listening(family: socket.AddressFamily, address: str, port: int) -> socket.socket:
-    """A listening socket of *family* on *address* and *port* that shares its port."""
+def _listening(
+    family: socket.AddressFamily, address: str, port: int, *, shares_port: bool
+) -> socket.socket:
+    """A listening socket of *family* on *address* and *port*.
+
+    With *shares_port* it sets ``SO_REUSEPORT``, as two netcats that hold one
+    port do. Linux then lets ANY socket of this user that also sets it join the
+    port, a sibling xdist worker's included. So a listener that stands for one
+    netcat never sets it: its bind must fail on a port another worker holds,
+    or the other worker's listeners are counted as its own (#1508: one
+    listener on both families was counted 3, beside a sibling's two).
+    """
     sock = socket.socket(family, socket.SOCK_STREAM)
     try:
         if family == socket.AF_INET6:
             sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        if shares_port:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
         sock.bind((address, port))
         sock.listen(1)
     except OSError:
@@ -121,7 +132,7 @@ _PORT_PICKS = 16
 def _ipv4_listener_beside(v6: socket.socket) -> socket.socket | None:
     """An IPv4 listener on *v6*'s port, or ``None`` when IPv4 already uses that port."""
     try:
-        return _listening(socket.AF_INET, "127.0.0.1", v6.getsockname()[1])
+        return _listening(socket.AF_INET, "127.0.0.1", v6.getsockname()[1], shares_port=False)
     except OSError as exc:
         if exc.errno != errno.EADDRINUSE:
             raise
@@ -137,7 +148,7 @@ def _one_port_on_both_families() -> list[socket.socket]:
     """
     for _ in range(_PORT_PICKS):
         try:
-            v6 = _listening(socket.AF_INET6, "::1", 0)
+            v6 = _listening(socket.AF_INET6, "::1", 0, shares_port=False)
         except OSError as exc:
             raise NoIpv6Error(str(exc)) from exc
         # The stack closes the IPv6 socket unless both are handed to the caller.
@@ -170,7 +181,7 @@ def listener_on_both_families() -> Iterator[int]:
 @contextmanager
 def two_listeners_on_one_family() -> Iterator[int]:
     """One port held by two IPv4 listeners, as two ``SO_REUSEPORT`` netcats hold it."""
-    with _listening(socket.AF_INET, "127.0.0.1", 0) as first:
+    with _listening(socket.AF_INET, "127.0.0.1", 0, shares_port=True) as first:
         port = first.getsockname()[1]
-        with _listening(socket.AF_INET, "127.0.0.1", port):
+        with _listening(socket.AF_INET, "127.0.0.1", port, shares_port=True):
             yield port
