@@ -358,7 +358,7 @@ whose `.report` lists each missing resource and its holders. `holder="name"`
 checks as another user (`--holder`); `skip_reservation_check=True` is the `-R`
 break-glass, and logs a loud warning. With no `[reservations]` anywhere, the
 gate does nothing. To build and present the gate in your own CLI, see
-{doc}`Using the reservation library in your own CLI <reservation-backends>`.
+{doc}`reservation-library`.
 
 ## In-memory labs (no lab file)
 

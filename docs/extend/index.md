@@ -14,6 +14,7 @@ custom-parsers
 https-clients
 extending-cli
 python-library
+reservation-library
 connection-options
 sessions
 async-patterns
