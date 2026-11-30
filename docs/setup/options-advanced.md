@@ -186,7 +186,7 @@ the narrower one.
 
 **Which commands accept registered options.** The rule is where a command
 is registered ([A project's options on your
-command](../extend/extending-cli.md#a-projects-options-on-your-command)).
+command](../extend/extending-cli-reference.md#a-projects-options-on-your-command)).
 Among otto's commands it gives:
 
 - `otto test`, every `otto run` command, `otto docker`, and `otto cov`

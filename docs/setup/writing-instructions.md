@@ -45,7 +45,7 @@ The function:
 - Must be `async` and return a `Result` (or `None`). A returned `Result`'s
   exit code is honored: a failing result exits the process non-zero, under
   the same "Return values" rules as any registered command
-  ({doc}`../extend/extending-cli`); `None` renders nothing. `async` is enforced, not
+  ({ref}`cli-return-values`); `None` renders nothing. `async` is enforced, not
   merely advised — a plain `def` raises `TypeError` at decoration, because
   only a coroutine reaches the lifecycle bridge that sweeps the instruction's
   hosts and turns an interrupt into a clean exit
