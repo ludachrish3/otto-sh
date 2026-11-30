@@ -167,6 +167,38 @@ command uses — see {doc}`../configuration/settings` for the settings schema an
 what happens to it at startup, and {doc}`../configuration/lab-config` for the
 `lab.json` schema.
 
+(init-editor-snippets)=
+
+## What it scaffolds: editor snippets
+
+The schemas say what is *wrong* once you have typed it; the snippets say what
+to type. `otto init --schemas` writes `.otto/schemas/` and, beside it,
+`.vscode/otto.code-snippets`: generated `lab.json` skeletons built from the
+same models. VS Code auto-loads any `.vscode/*.code-snippets` file, so there
+is nothing to wire up. Using them in an editor is in {doc}`schema/editors`.
+
+| Prefix | Inserts |
+|--------|---------|
+| `otto-lab` | A `labs` table entry: declared `resources` and `metadata` |
+| `otto-element` | An `elements` entry: `name`, `labs` patterns, `metadata`, an empty `hosts` array with the cursor inside it |
+| `otto-unix-host` | A Unix host entry with every required field, `os_type` and the `valid_*` menus pre-filled |
+| `otto-embedded-host` | The same for an embedded host |
+| `otto-cred` | One `creds` entry |
+
+A project that registers its own host classes gets a snippet per registered type,
+named the same way — the set follows the live registry, exactly as the schema
+export does.
+
+Hoisted keys never appear in a host-entry snippet: `element`, `element_id`,
+`labs` belong to the element. So the three snippets nest the way the file
+does — `otto-lab` in the `labs` table, `otto-element` in `elements`,
+`otto-unix-host` at the cursor the element snippet leaves inside its `hosts`
+array.
+
+The snippets file is otto-owned and rewritten whenever the schemas area is —
+by `otto init --schemas`. It is *not* checked by the stale-schema check
+([Upgrades and drift](schema/export.md#upgrades-and-drift)).
+
 ## The lab doctor
 
 Validating an existing lab area is more than checking that a `lab.json` is
@@ -254,11 +286,6 @@ A `.jsonnet` inventory file
 ([A Jsonnet inventory file](../configuration/inventory.md#a-jsonnet-inventory-file))
 is not rendered either: the inventory checks leave it unchecked, with one
 warning naming it, and leave the host entries that reference it unchecked too.
-
-Alongside the schemas, `otto init --schemas` writes
-`.vscode/otto.code-snippets` — generated `lab.json` skeletons for a `labs`
-entry, an element, a cred, and each registered host type.  See
-{doc}`schema/editors`.
 
 ## kmodcov
 

@@ -1,5 +1,7 @@
 # Editor setup
 
+*How-to guide.*
+
 otto can generate [JSON Schema](https://json-schema.org/) for the files you edit
 by hand — `lab.json`, `settings.toml`, the reservations JSON, and a `json`
 inventory file — so your editor offers field autocomplete and flags typos.
@@ -53,31 +55,12 @@ extension and add:
 
 ## Snippets
 
-The schemas say what is *wrong* once you have typed it; the snippets say what
-to type. `otto init` writes `.otto/schemas/` and, beside it,
-`.vscode/otto.code-snippets`, built from the same models. VS Code auto-loads
-any `.vscode/*.code-snippets` file, so there is nothing to wire up.
-
-| Prefix | Inserts |
-|--------|---------|
-| `otto-lab` | A `labs` table entry: declared `resources` and `metadata` |
-| `otto-element` | An `elements` entry: `name`, `labs` patterns, `metadata`, an empty `hosts` array with the cursor inside it |
-| `otto-unix-host` | A Unix host entry with every required field, `os_type` and the `valid_*` menus pre-filled |
-| `otto-embedded-host` | The same for an embedded host |
-| `otto-cred` | One `creds` entry |
-
-A project that registers its own host classes gets a snippet per registered type,
-named the same way — the set follows the live registry, exactly as the schema
-export does.
-
-Hoisted keys never appear in a host-entry snippet: `element`, `element_id`,
-`labs` belong to the element. So the three snippets nest the way the file
-does — `otto-lab` in the `labs` table, `otto-element` in `elements`,
-`otto-unix-host` at the cursor the element snippet leaves inside its `hosts`
-array.
-
-The snippets file is otto-owned and rewritten whenever the schemas area is —
-by `otto init --schemas`. It is *not* checked by the staleness doctor.
+In VS Code, type a snippet's prefix in `lab.json`, such as `otto-lab`,
+`otto-element` or `otto-unix-host`, and pick it from the completion list.
+`otto init --schemas` writes (or refreshes) them beside the schemas, and VS
+Code loads them on its own. Nest them the way the file does: `otto-element` inside `elements`,
+then a host snippet at the cursor it leaves in `hosts`. Every prefix, and what
+each inserts, is in {ref}`init-editor-snippets`.
 
 ## Neovim
 

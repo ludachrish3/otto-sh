@@ -1,5 +1,7 @@
 # Use-cases
 
+*Reference.*
+
 A **use-case** is a named, cross-project deployment: "bring up `integration`" is
 one command whatever combination of projects is currently active. `otto docker
 compose up`, `compose down` and `compose build` all speak use-cases, and so
@@ -42,8 +44,8 @@ Only `name` and `composes` are required. A fragment never names a host: the
 stack lands on one parent, chosen on the command line or by the lab
 ({ref}`Which host <docker-which-host>`).
 
-{doc}`../../configuration/settings` is the schema reference for every key
-above; this page is about what they *mean*.
+{doc}`../../configuration/settings` lists every key above and its type;
+this page states how otto acts on them.
 
 ## Seeing what is declared before deploying anything
 
@@ -80,7 +82,7 @@ The verb reports rather than raises: a lab whose parent the rule cannot pick
 prints its refusal in place of the host on every use-case (the refusal is
 lab-wide), and the listing still exits 0.
 
-## How templating works — the two-sided mechanism
+## Env templating: the compose side and the otto side
 
 Otto never templates a product's compose file. It has no template syntax over
 one, injects no variable of its own into one, and the compose file contains no
@@ -251,8 +253,7 @@ below the mapping, exactly as compose typed by hand on the parent would:
 ## Provider competition: swapping a mock for the real thing
 
 The examples from here on are a different deployment from the templating
-walkthrough above — `project1` and `project2`, rather than the walkthrough's
-`project-a`. Read each half on its own.
+examples above — `project1` and `project2`, rather than `project-a`. Read each half on its own.
 
 Two projects can offer the same thing. A project that owns the real edge service
 and a project that ships a mock of it both want to supply `edge` — and they must
