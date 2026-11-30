@@ -1402,8 +1402,7 @@ class ShellSession(ABC):
         arrived, and each piece once, including any the transport holds
         between reads (a buffer, a partly decoded character). Every transport
         implements it; the contract and what a wrong implementation breaks are
-        in the "Implementing a session transport" section of the sessions
-        extension page.
+        in :ref:`session-transport-hooks`.
         """
         ...
 
