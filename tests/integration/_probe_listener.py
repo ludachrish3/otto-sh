@@ -2,8 +2,9 @@
 
 ``otto host <id> probe`` opens one netcat listener on the host for a moment,
 asks each listener check to count it, and closes it. Two things are checked
-on a real guest: that a finished survey leaves the host's listeners as they
-were (:func:`listeners_of`, read before and after), and that a survey
+on a real guest: that a finished survey leaves the host's TCP listeners as
+they were (:func:`listeners_of`, read before and after, compared by
+:func:`assert_the_survey_left_the_listeners`), and that a survey
 cancelled while its listener is open still ends that listener within the
 backend's reap bound (:func:`assert_an_interrupted_survey_leaves_no_listener`).
 One spelling here, so a BusyBox guest and the Ubuntu guest are held to the
@@ -55,6 +56,25 @@ async def listeners_of(host: BaseHost, label: str) -> list:
     inv = await run_inventory(partial(_run_only, host), elevate=False)
     assert not inv.error, (label, inv)
     return sorted(inv.listeners, key=repr)
+
+
+def assert_the_survey_left_the_listeners(before: list, after: list, label: str) -> None:
+    """The TCP listeners of *after* are those of *before*: the survey left and closed none.
+
+    *before* and *after* are :func:`listeners_of` reads taken around one
+    survey. The survey's netcat listener is a TCP one, so the TCP listeners
+    are the ones it could leave behind or disturb. UDP sockets on a guest
+    belong to its own daemons, which open and close them on their own
+    schedule: the Ubuntu guest's DHCP client binds ``udp :68`` and an
+    ephemeral port around a lease renewal, and a whole-table comparison
+    failed whenever a renewal fell between the two reads (#1510).
+    """
+    assert before, label
+
+    def tcp(listeners: list) -> list:
+        return [listener for listener in listeners if listener.transport == "tcp"]
+
+    assert tcp(after) == tcp(before), label
 
 
 async def assert_an_interrupted_survey_leaves_no_listener(
