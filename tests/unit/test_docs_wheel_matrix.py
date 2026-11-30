@@ -1,4 +1,4 @@
-"""Guard the air-gap wheel claims in docs/installation.md.
+"""Guard the air-gap wheel claims in docs/installation.md and docs/dependencies.md.
 
 The gate under test answers one question: would the documented download
 recipe actually place, inside the air gap, a wheel for every non-pure runtime
@@ -294,7 +294,7 @@ def test_claim_4_skips_what_only_a_deselected_package_pulls_in():
 # --------------------------------------------------------------------------
 
 TABLE = """\
-### Native-extension dependencies
+## Native-extension dependencies
 
 | Package | Pulled in by | Wheel matrix | Notes |
 | ------- | ------------ | ------------ | ----- |
@@ -362,7 +362,7 @@ def _healthy_inputs(mod):
     )
     docs = (
         "```bash\nfor PYVER in 3.10 3.11; do\n    echo hi\ndone\n```\n\n"
-        "### Native-extension dependencies\n\n"
+        "## Native-extension dependencies\n\n"
         "| Package | Pulled in by | Wheel matrix | Notes |\n"
         "| ------- | ------------ | ------------ | ----- |\n"
         "| `cryptography` | asyncssh | abi3 | SSH encryption |\n"

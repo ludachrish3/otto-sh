@@ -3785,6 +3785,8 @@ def render_command_page(
         "",
         f"# {page.title}",
         "",
+        "*Reference.*",
+        "",
         *page.opening,
         "The rules every command shares -- what a contract is, what its promises",
         "mean, and how to read what is not promised -- are on",

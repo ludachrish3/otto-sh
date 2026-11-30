@@ -48,6 +48,7 @@ Know what you want to do but not where the docs keep it? Start at
    cli/index
    configuration/index
    glossary
+   dependencies
    api/index
    release-notes/index
    command-contracts/index

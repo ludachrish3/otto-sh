@@ -1,5 +1,7 @@
 # Overview
 
+*Explanation.*
+
 ![Supported Python versions](_static/generated/python-badge.svg)
 
 **otto** — Our Trusty Testing Orchestrator — is a framework for deploying
@@ -245,32 +247,21 @@ A test can also start a monitor of its own through the `monitor` fixture:
 collects without a dashboard; see
 [Monitoring from a test](setup/test-recipes.md#monitoring-from-a-test).
 
-## Quick-start example
+## What a session looks like
 
-1. **Set the environment** — point otto at your project and lab:
+A session points otto at a project, then runs instructions and tests on a
+lab's hosts and watches them:
 
-   ```bash
-   export OTTOPATH=/path/to/my_project
-   otto --lab my_lab --list-hosts          # verify hosts are visible
-   ```
+```bash
+export OTTOPATH=/path/to/my_project
+otto --lab my_lab --list-hosts
+otto -l my_lab run deploy --debug
+otto -l my_lab test TestDevice --firmware 2.1
+otto -l my_lab monitor --live
+```
 
-2. **Run an instruction:**
-
-   ```bash
-   otto -l my_lab run deploy --debug
-   ```
-
-3. **Run tests:**
-
-   ```bash
-   otto -l my_lab test TestDevice --firmware 2.1
-   ```
-
-4. **Monitor hosts** ({doc}`cli/monitor/index`):
-
-   ```bash
-   otto -l my_lab monitor --live
-   ```
+{doc}`use/joining` walks those commands on a project someone handed you, and
+{doc}`setup/index` starts a project of your own.
 
 ## Where to go next
 

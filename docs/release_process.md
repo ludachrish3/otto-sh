@@ -349,7 +349,7 @@ Pushing a `v*` tag fires [`.github/workflows/release.yml`](https://github.com/lu
   the package whose minimum another one outgrows, or a minimum that is a
   yanked release), or the smoke fails on an import that names the package.
   Raise that minimum to the lowest version that passes, run `uv lock`,
-  update the table in {doc}`installation`, and run `make wheel-smoke` again.
+  update the table in {doc}`dependencies`, and run `make wheel-smoke` again.
   Do not change the lock to fix it: the locked install was already green.
   If the failing package is not one `pyproject.toml` declares, a new release
   of a transitive dependency broke at the floors: this session resolves

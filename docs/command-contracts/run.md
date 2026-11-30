@@ -9,6 +9,8 @@
 
 # `run`: a command in the host's session
 
+*Reference.*
+
 `run` sends a command to the host's one persistent shell session, so what
 one command changes there (the working directory, a variable) is still
 there for the next. You call it from Python, as

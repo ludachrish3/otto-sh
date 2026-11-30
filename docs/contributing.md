@@ -2051,19 +2051,20 @@ one: `scripts/render_python_badge.py` draws it from `pyproject.toml`'s
 `Programming Language :: Python :: 3.X` classifiers, so adding or dropping a
 Python changes the badge with no docs edit.
 
-### Installation page gates
+### Dependency page gates
 
-Two tables on {doc}`installation` are gated rather than hand-maintained, both
+Two tables on {doc}`dependencies` are gated rather than hand-maintained, both
 in `make docs-lint` and `nox -s docs`. `scripts/check_docs_dependency_table.py`
 checks the *Direct runtime dependencies* table (floors and
 [upper bounds](#dependency-bounds)) against `pyproject.toml`.
 `scripts/check_docs_wheel_matrix.py` re-derives the *Native-extension
 dependencies* table — the package set, each wheel-matrix label, and the
-per-version wheel coverage — plus the air-gap download loop's Python list from
+per-version wheel coverage — plus the air-gap download loop's Python list on
+{doc}`installation`, from
 the committed `uv.lock` and `[project] classifiers`, and fails on drift, so a
 dependency that starts or stops shipping binary wheels breaks the docs build
 rather than the next air-gapped install.
-The page's *Known gaps* claims about the Jsonnet bindings are checked by
+Its *Known gaps* claims about the Jsonnet bindings are checked by
 `make check-jsonnet-markers` (`scripts/check_jsonnet_markers.py`): a binary-only
 `uv pip compile` per target platform and Python must install the binding the
 page names, and the two documented gaps must fail naming theirs. It reaches
@@ -2112,13 +2113,16 @@ subsystem works (not just what it does), update the matching
 architecture page in the same PR.
 
 Every page is exactly one [Diátaxis](https://diataxis.fr) type, except a
-section's index page, `glossary.md`, `tasks.md` and the pages under
-`architecture/`, `superpowers/`, `release-notes/`, `api/` and `developing/`.
+section's index page, `glossary.md`, `tasks.md`, the pages under
+`architecture/`, `superpowers/`, `release-notes/`, `api/` and `developing/`, and
+the two maintainer pages that the Developing otto toctree also lists,
+`contributing.md` and `release_process.md`.
 The type is named by one line directly under the page's title, exactly
 `*Tutorial.*`, `*How-to guide.*`, `*Reference.*` or `*Explanation.*`, and by
 the captioned toctree that lists the page in its section index. Where a
 section's toctree captions are already structural (`cli/`'s Subcommands,
-Topics and Commands, which tests pin), the type line alone names the type. A
+Topics and Commands, which tests pin) or name an audience (the root index's
+Start here), the type line alone names the type. A
 **tutorial** walks a newcomer through one worked project in order. A **how-to
 guide** gets a reader who knows the basics through one task. **Reference**
 states rules, fields, flags and errors for lookup, with no walkthrough.
