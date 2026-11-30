@@ -83,7 +83,8 @@ report. {doc}`attribution` answers a different question about the same
 committed history — not "is this evidence still valid" but "which ticket
 does this line belong to" — with its own git log walk and its own
 filesystem-operation budget. {doc}`renderer` is the last mile — an
-assembled store to a self-contained report directory.
+assembled store to a self-contained report directory. {doc}`kernel-modules`
+explains why a kernel module's coverage needs a runtime of its own.
 
 ```{toctree}
 :maxdepth: 1
@@ -93,6 +94,7 @@ merging
 manual
 attribution
 renderer
+kernel-modules
 ```
 
 ## What is unique about `cov`

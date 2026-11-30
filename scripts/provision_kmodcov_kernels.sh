@@ -9,7 +9,7 @@
 #   2. build the column's image, otto-kmodcov-kernel:<id>, from a base image pinned by
 #      digest -- a container of the kernel's OWN Ubuntu release with that release's gcc,
 #      make and kmod, because a kernel tree is coupled to the compilers of its era
-#      (docs/cli/cov/instrumenting/kernel-modules.md, "Another kernel, ISA or compiler");
+#      (docs/cli/cov/instrumenting/kmodcov-reference.md, "Another kernel, ISA or compiler");
 #   3. prepare the tree: `dpkg -x` for a headers pair; for the 2.6.32 source tree
 #      `make CC=gcc-4.7 HOSTCC=gcc-4.7 defconfig modules_prepare` INSIDE its image, so its
 #      host tools and its configuration come from the compiler that will build against it.

@@ -34,16 +34,16 @@ lets a build replace, one name at a time, any of the kernel-facing names
 `kmodcov_compat.h` isolates for it — mkdir, file read and write, the module-address
 range, allocation, the lock and the sysfs control files — the same header
 that holds the kernel version ladder; the supported range, the full name
-list and the override contract are on the kernel-modules guide page's
-[Kernel versions](https://otto-sh.readthedocs.io/en/stable/cli/cov/instrumenting/kernel-modules.html#kernel-versions)
+list and the override contract are on the kmodcov reference page's
+[Kernel versions](https://otto-sh.readthedocs.io/en/stable/cli/cov/instrumenting/kmodcov-reference.html#kernel-versions)
 section. See
 [the kernel-modules guide page](https://otto-sh.readthedocs.io/en/stable/cli/cov/instrumenting/kernel-modules.html#getting-the-library)
 for all of the above in more detail.
 
 `build.sh <build-dir> [<release>]` builds it out of tree; `KDIR`, `ARCH`,
 `CROSS_COMPILE`, `LLVM`, `CC` and `KMAKEFLAGS` pass through to kbuild — see
-the kernel-modules guide page's
-[Another kernel, ISA or compiler](https://otto-sh.readthedocs.io/en/stable/cli/cov/instrumenting/kernel-modules.html#another-kernel-isa-or-compiler)
+the kmodcov reference page's
+[Another kernel, ISA or compiler](https://otto-sh.readthedocs.io/en/stable/cli/cov/instrumenting/kmodcov-reference.html#another-kernel-isa-or-compiler)
 section.
 
 A consumer becomes coverage-instrumented in three steps:
@@ -71,8 +71,8 @@ instrumented object's `.gcda` file under the module's `cov_dir` parameter,
 first adding in the counts an earlier load left in that file; a write to
 `.../reset` zeroes the accumulated counters and stops that seed for the
 rest of the load. How a file that does not match, or cannot be read, is
-handled is on the kernel-modules guide page's
-[Counts across loads](https://otto-sh.readthedocs.io/en/stable/cli/cov/instrumenting/kernel-modules.html#counts-across-loads)
+handled is on the kmodcov reference page's
+[Counts across loads](https://otto-sh.readthedocs.io/en/stable/cli/cov/instrumenting/kmodcov-reference.html#counts-across-loads)
 section. The two files are
 sysfs, beside the `parameters/` directory the loader gives every module, so
 no `CONFIG_DEBUG_FS` is needed. The exit routine's own coverage is captured

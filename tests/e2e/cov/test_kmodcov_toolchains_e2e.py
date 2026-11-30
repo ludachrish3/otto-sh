@@ -75,7 +75,7 @@ _LIBRARY = "otto_kmodcov"
 _DEMO = "otto_kmod_demo"
 # The runtime symbol a library of the OTHER family does not export, one name
 # per family: what the loader's own refusal has to be about under the family
-# rule (kernel-modules.md, "Another kernel, ISA or compiler").
+# rule (kmodcov-reference.md, "Another kernel, ISA or compiler").
 _FAMILY_SYMBOLS = ("__gcov_init", "llvm_gcov_init")
 
 
@@ -245,7 +245,7 @@ class TestBuild:
         """The column's positive control: the library can say no.
 
         A green coverage row is evidence only if the instrument could have
-        failed. This builds the demo with the compiler kernel-modules.md says
+        failed. This builds the demo with the compiler kmodcov-reference.md says
         this column's library must refuse — the nearest other gcc major for a
         gcc column (the same-major rule), the system gcc for clang (the family
         rule) — loads THIS column's library on one bed host, tries the foreign

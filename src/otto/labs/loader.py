@@ -534,7 +534,7 @@ def load_lab(
         supplied. Directories, ``.json`` files and globs are read as
         written, as always: a directory contributes its ``lab.json``.
         ``.jsonnet`` entries (files, or globs ending in ``.jsonnet``) are
-        templates, rendered (:doc:`/configuration/lab/templating`); a
+        templates, rendered (:doc:`/configuration/lab/templating-reference`); a
         directory's ``lab.jsonnet`` is never read, so name the file. A list
         mixing the two kinds is refused. A rendered entry's ``otto.project``
         is the empty string, because no project declares the source, and

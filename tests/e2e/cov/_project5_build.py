@@ -300,8 +300,8 @@ def foreign_toolchain(name: str, names: "list[str]") -> Toolchain:
     """The compiler whose demo *name*'s library must REFUSE, from the lane's own list.
 
     The control has to exercise the rule the docs state for this column
-    (docs/cli/cov/instrumenting/kernel-modules.md, "Another kernel, ISA or
-    compiler"): for a ``gcc-N`` column the same-major rule, so the foreign
+    (docs/cli/cov/instrumenting/kmodcov-reference.md, "Another kernel, ISA
+    or compiler"): for a ``gcc-N`` column the same-major rule, so the foreign
     compiler is the nearest OTHER gcc major *names* holds; for the ``clang``
     column the family rule, so it is the system gcc. A gcc column in a list
     with no second gcc falls back to the family rule too (``clang``), and the

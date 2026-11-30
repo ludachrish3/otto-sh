@@ -37,7 +37,7 @@ tell which ones a module of your own would skip.
   A module loads only into the release it was built for. This track builds
   with the build machine's own toolchain, so the build machine and the host
   must also share an architecture; a cross build is on [Another kernel, ISA or
-  compiler](../../cli/cov/instrumenting/kernel-modules.md#another-kernel-isa-or-compiler).
+  compiler](../../cli/cov/instrumenting/kmodcov-reference.md#another-kernel-isa-or-compiler).
 - `make`, gcc and `modinfo` (the `kmod` package on Debian and Ubuntu) for the
   module, and CMake 3.24 or newer, g++, git and lcov for the unit tests and
   the report. [Coverage's
@@ -359,7 +359,7 @@ otto --lab example_lab cov get --tier manual --ticket QS-1 --tester-name docs --
 
 The `skipped` line counts a kernel header the module inlined, which is not the
 project's source; only `qs_main.c` and `wordcount.c` are measured ([what the
-report shows](../../cli/cov/instrumenting/kernel-modules.md#what-the-report-shows)).
+report shows](../../cli/cov/instrumenting/kmodcov-reference.md#what-the-report-shows)).
 
 `--tester-name` and `--tester-email` record who did the testing. Leave them
 out to record your own login and git email ({doc}`../../cli/cov/get`).

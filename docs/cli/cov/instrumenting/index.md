@@ -35,6 +35,7 @@ gcc
 clang
 embedded
 kernel-modules
+kmodcov-reference
 kmodcov-matrix
 containers
 ```
