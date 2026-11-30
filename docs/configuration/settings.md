@@ -227,7 +227,7 @@ init
   {doc}`../cli/cov/exclusions`; `[coverage.report]` in
   {doc}`../cli/cov/thresholds`; `[coverage.tickets]` and
   `[coverage.overrides]` in {doc}`../cli/cov/tickets`; `[coverage.embedded]`
-  in {doc}`../cli/cov/instrumenting/embedded`.
+  in [Embedded coverage configuration](../cli/cov/instrumenting/embedded-reference.md#embedded-coverage-configuration).
 
 \[reservations\]
 : Optional table enabling the **reservation gate** — otto refuses to start

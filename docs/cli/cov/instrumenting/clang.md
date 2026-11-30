@@ -16,16 +16,8 @@ with ``llvm-cov gcov``, chosen by the stamp
   the report fails naming the ``llvm`` package.
 - **Explicit config**: point the host toolchain's ``gcov`` at an
   ``llvm-cov`` binary; otto substitutes the required one-word
-  ``llvm-cov gcov`` wrapper for ``lcov --gcov-tool`` at capture time.
-
-```json
-{
-  "toolchain": {
-    "sysroot": "/usr/lib/llvm-18",
-    "gcov": "bin/llvm-cov"
-  }
-}
-```
+  ``llvm-cov gcov`` wrapper for ``lcov --gcov-tool`` at capture time
+  ({ref}`per-host-toolchain` has the example).
 
 (coverage-clang-b11)=
 ## Clang 21 and gcc 11.1.0

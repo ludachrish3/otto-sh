@@ -457,7 +457,7 @@ Zephyr gcov dump never uses `GCOV_PREFIX_STRIP`.
 The matched host must carry a **binary loader** — the object is pushed through
 `host.load`, and `is_installed` asks the loader's own list command what is
 resident. An `embedded` entry matched to a host without one is refused at lab
-load, naming the host. See {doc}`../cli/cov/instrumenting/embedded`.
+load, naming the host. See {doc}`../cli/cov/instrumenting/embedded-reference`.
 
 ```toml
 [[products]]

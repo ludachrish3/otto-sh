@@ -33,7 +33,24 @@ own toolchain on the host entry in ``lab.json``:
 ```
 
 With the default tool paths, setting just `sysroot` is enough when the
-toolchain follows the standard layout.
+sysroot carries both `usr/bin/gcov` and `usr/bin/lcov`.
+
+A cross toolchain does not ship `lcov`: it is a host-side Perl orchestrator,
+so set `lcov` to the otto host's own (for example `/usr/bin/lcov`), never a
+path under the sysroot. A cross toolchain's `gcov` usually carries the target's
+prefix, as on a Zephyr board built with the Zephyr SDK:
+
+```json
+{
+    "ip": "192.0.2.1",
+    "os_type": "zephyr",
+    "toolchain": {
+        "sysroot": "/opt/zephyr-sdk-0.16.8/arm-zephyr-eabi",
+        "gcov": "bin/arm-zephyr-eabi-gcov",
+        "lcov": "/usr/bin/lcov"
+    }
+}
+```
 
 For non-standard layouts, override individual paths.  A host whose
 product is built with `clang --coverage` points `gcov` at an
