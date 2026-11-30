@@ -1,9 +1,13 @@
 # CLI-exposed verbs
+
+*Reference.*
+
 Any method a host class exposes with {func}`~otto.utils.cli_exposed`
 becomes an `otto host <id> <verb>` subcommand, with its signature inferred
 into CLI arguments and options. This page is the authoring contract: how a
-method is exposed, how its parameters are inferred, and how a project registers
-the product and dev-tool providers whose verbs appear the same way.
+method is exposed and how its parameters are inferred. Registering the product
+and dev-tool providers whose verbs appear the same way is in
+{doc}`product-providers`.
 For what the resulting verbs *do*, see
 {doc}`../cli/host/capabilities/index`.
 ## Methods as CLI verbs
@@ -11,7 +15,7 @@ For what the resulting verbs *do*, see
 Any host coroutine method decorated with `@cli_exposed` is automatically an
 `otto host` subcommand, scoped to the host's class.  This includes all four
 core commands — `exec`, `put`, `get`, and `login` — as well as every capability
-verb listed above.  They all share the same signature-driven synthesizer with
+verb in {doc}`../cli/host/capabilities/index`.  They all share the same signature-driven synthesizer with
 no special casing.
 
 Example invocations:
@@ -190,108 +194,3 @@ log: Annotated[bool, Exclude] = True
 | `ls` | `PATH` (optional positional, default `.`) | `--all / --no-all` | |
 | `write-file` | `PATH` | `--data TEXT` (required), `--append / --no-append` | |
 | `load` | `FILE` | `--name NAME` (required on an embedded host; defaults to the file stem on a Unix host), `--params` | |
-## Registering products from a product project
-
-Products are **behavior**, so they're customized in code — never declared in lab
-data. A product project registers its products from a `.otto` init module, and
-otto applies them to each host as it is ingested from lab data:
-
-    from pathlib import Path
-    from otto.host import register_product_provider
-
-    def _provide(host):
-        if host.os_type in ("unix", "busybox"):
-            return [MyApp(artifact=Path("dist/myapp.tgz"), stage_dir=Path("/opt"))]
-        return None
-
-    register_product_provider(_provide)
-
-The provider runs once per lab-ingested host. `os_type` is the entry's
-selector, so a host on the built-in `busybox` profile reads `"busybox"`,
-not `"unix"`. Key on product-agnostic host
-attributes — `element.name`, `element.id`, `os_type`, `id`, `ip`, `source_lab`
-(the component lab the host came from), the two opaque tables `metadata` (the
-host entry's) and `element.metadata` (its element's), and the two reservation
-sets that ride beside them, `resources` (the host entry's) and
-`element.resources` (its element's) — both `frozenset[str]` — to decide which hosts
-get which products; source any per-host parameters (versions, artifact paths)
-from your own product-project config. Providers aggregate in registration order
-and dedupe by `Product.name`. The instances a provider returns must accept
-otto's attribute stamps ({ref}`the stamping rule <provider-instances-are-stamped>`).
-
-```{warning}
-**`host.lab_info` is not readable at provider time.** The factory stamps
-`source_lab` and the host's `element` immediately before it
-runs the providers, precisely so a provider can gate on them. `lab_info` is different: it is
-stamped by an attribution sweep *after* the whole lab has loaded, because it
-carries the lab's declared `resources` and `metadata`, which are only known
-once every source has contributed. Inside a provider it still holds the
-default `LabInfo()` — so `host.lab_info.metadata.get("site")` returns `None`
-for every host, silently and forever. Gate on `source_lab` instead; read
-`lab_info` later, from a test or instruction, where it is populated.
-```
-
-Code-constructed hosts (`UnixHost(..., products=[...])`) keep their explicit
-list; providers apply only to hosts built from lab data.
-
-(provider-scope-gate)=
-
-### A provider only runs inside its project's universe
-
-Registering a provider makes the `[project]` declaration in your
-`.otto/settings.toml` **required**: bootstrap refuses a project that registers
-products or dev tools without saying which labs it applies to (see
-{ref}`project-scope`).
-
-Once declared, that reach is enforced at ingest. A provider is **not called** —
-not called and then filtered, but never called — for a host its project's
-declaration does not target:
-
-```toml
-[project]
-lab_patterns  = ["bench.*"]
-host_patterns = ["sensor-.*"]
-```
-
-With that in place, `_provide` above never sees a host of lab `floor`, and
-never sees `gw-1` in `bench1` either.
-
-Two cases are admitted — the provider runs for them whatever the declaration says:
-
-- **A host with no lab attribution** — one built outside the lab loader by a
-  direct `create_host_from_dict` call, and the built-in `local` host.
-- **A registering project otto cannot resolve** — a provider carrying a project name
-  this process has no settings for.
-
-Skips are logged at DEBUG, naming the project, the host and the host's lab.
-## Registering dev tools from a project
-
-The dev-tool twin of the product provider above, and the same authoring model —
-a `DevTool` implements `stage`, `install`, `uninstall` and `is_installed`:
-
-    from otto.host import register_dev_tool_provider
-
-    def _provide(host):
-        if host.os_type in ("unix", "busybox"):
-            return [TraceHelper()]
-        return None
-
-    register_dev_tool_provider(_provide)
-
-Providers run once per lab-ingested host, aggregate in registration order, and
-dedupe by `DevTool.name`. Each attached tool is stamped with the registering
-project as its owner **unless it already names one** — a tool that arrives with
-`owner` already set keeps it, so one project can hand a tool to another's
-ownership deliberately.
-
-That stamp is what the **owner-scoped** walk reads: `otto run install-tools`
-runs per project and passes `owner=` down to `install_dev_tools`, so one project's
-tooling installs while another's is left alone. The host verb above is the
-host-wide one — `otto host <id> install-tools` (and `host.install_tools()`)
-takes no `owner=` and acts on every dev tool the host carries, whichever project
-registered it.
-
-Dev-tool providers are gated by the registering project's `[project]` declaration
-under exactly the rule and the carve-outs products use
-({ref}`provider-scope-gate`), applied separately, and registering either kind
-makes `lab_patterns` required.

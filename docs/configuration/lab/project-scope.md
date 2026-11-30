@@ -63,7 +63,7 @@ of it:
 ## Required once a project provides products or dev tools
 
 A project that registers a product or dev-tool provider (see
-{doc}`../../cli/host/capabilities/index`), or declares a non-empty `[[products]]`
+{doc}`../../extend/product-providers`), or declares a non-empty `[[products]]`
 or `[[dev_tools]]` array ({doc}`../declared-products-tools`), **must** declare
 `lab_patterns`.  The check runs at bootstrap, right after init modules have
 been imported.  It does not warn: otto prints the message below, prefixed
@@ -88,6 +88,35 @@ every provider or declared entry the project registers would be dead code.
 
 A project that registers no providers and declares no `[[products]]` or
 `[[dev_tools]]` entries needs no `[project]` table at all.
+
+(provider-scope-gate)=
+
+### Providers run only inside their project's universe
+
+Once declared, a providing project's reach is enforced at ingest. A provider is **not called** —
+not called and then filtered, but never called — for a host its project's
+declaration does not target:
+
+```toml
+[project]
+lab_patterns  = ["bench.*"]
+host_patterns = ["sensor-.*"]
+```
+
+With that in place, the project's providers never see a host of lab `floor`,
+and never see `gw-1` in `bench1` either.
+
+Two cases are admitted — the provider runs for them whatever the declaration says:
+
+- **A host with no lab attribution** — one built outside the lab loader by a
+  direct `create_host_from_dict` call, and the built-in `local` host.
+- **A registering project otto cannot resolve** — a provider carrying a project name
+  this process has no settings for.
+
+Skips are logged at DEBUG, naming the project, the host and the host's lab.
+
+Dev-tool providers are gated the same way, under the same carve-outs, and
+separately from product providers.
 
 (project-scope-active)=
 

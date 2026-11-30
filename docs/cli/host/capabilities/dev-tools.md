@@ -23,6 +23,24 @@ differently:
 | `await host.remove_toolchain_tools()` | Remove each declared tool (best-effort). |
 | `await host.toolchain_tools_absent()` | True iff none of them is present — the host-wide half of `is_clean()`. |
 
+(dev-tool-ownership)=
+
+## Ownership
+
+A dev tool a provider attaches is stamped with the registering project as its
+owner **unless it already names one** — a tool that arrives with `owner`
+already set keeps it, so one project can hand a tool to another's ownership
+deliberately ({ref}`dev-tool-providers`).
+
+That stamp is what the **owner-scoped** walk reads: `otto run install-tools`
+runs per project and passes `owner=` down to `install_dev_tools`, so one project's
+tooling installs while another's is left alone. The host verb is the
+host-wide one — `otto host <id> install-tools` (and `host.install_tools()`)
+takes no `owner=` and acts on every dev tool the host carries, whichever project
+registered it.
+
+## Installing and removing
+
 `install-tools` installs dev tools by default; toolchain tools only when asked
 for with `--toolchain`. `otto run uninstall-tools` is its removal twin across
 the lab; `otto run uninstall` leaves dev tools installed.
