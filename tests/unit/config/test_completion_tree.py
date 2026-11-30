@@ -1,5 +1,10 @@
 """The click tree, serialised for the shim: every site classified, nothing left silently live."""
 
+import json
+import time
+from pathlib import Path
+
+import pytest
 import typer
 
 from otto.cli.main import PENDING_SUBCMD_ARGS_KEY
@@ -209,3 +214,142 @@ def test_the_writers_contexts_carry_the_whole_universe_marker():
     child = _context(cli, "otto", root)
     assert root.meta[WHOLE_UNIVERSE_KEY] is True
     assert child.meta[WHOLE_UNIVERSE_KEY] is True
+
+
+# --- the host-class views carry their candidates ---------------------------------------
+
+
+def _written_cache(root: Path) -> "tuple[dict, dict[str, str], Path]":
+    """The shim project under *root*, its cache written by a real ``otto --help``.
+
+    Returns the cache as stored, the environment that wrote it, and its file.
+    """
+    from tests._fixtures.shim_project import make_shim_project
+    from tests._fixtures.warm_tab import cli_env, run_otto
+
+    env = cli_env(make_shim_project(root), root / "home")
+    written = run_otto(env, "--help")
+    assert written.returncode == 0, written.stdout + written.stderr
+    (path,) = (root / "home").rglob("completion_cache.json")
+    return json.loads(path.read_text()), env, path
+
+
+@pytest.fixture(scope="module")
+def shim_cache(tmp_path_factory):
+    """The shim project's written cache (read only: a test that changes it writes its own)."""
+    data, _env, _path = _written_cache(tmp_path_factory.mktemp("shim"))
+    return data
+
+
+def _classes_of(node: dict, data: dict) -> "set[str]":
+    """The class names of the candidate uses *node* names."""
+    uses = data["sections"]["names"]["payload"]["option_candidates"]["uses"]
+    return {uses[i]["key"].rpartition(":")[2] for i in node.get("candidates", [])}
+
+
+def test_a_host_class_views_verb_names_the_uses_that_cover_it(shim_cache):
+    """A view's verb names the uses covering ``host`` and ``host <verb>``, as the union does."""
+    tree = shim_cache["sections"]["shim"]["payload"]["tree"]
+    views = tree["host_classes"]
+    assert _classes_of(views["shimos"]["blink"], shim_cache) == {"_HostOpts", "_BlinkOpts"}
+    assert _classes_of(views["unix"]["exec"], shim_cache) == {"_HostOpts", "_HostExec"}
+    assert _classes_of(views["unix"]["install"], shim_cache) == {"_HostOpts", "_HostInstall"}
+    assert _classes_of(views["unix"]["put"], shim_cache) == {"_HostOpts"}
+    assert [name for name, verbs in views.items() if "blink" in verbs] == ["shimos"]
+    for verbs in views.values():  # every verb of every view is a host command: each is covered
+        for verb, node in verbs.items():
+            assert "_HostOpts" in _classes_of(node, shim_cache), verb
+            assert isinstance(node["candidates_at"], int), verb
+    union = tree["commands"]["host"]["commands"]
+    assert _classes_of(union["blink"], shim_cache) == {"_HostOpts", "_BlinkOpts"}
+
+
+def test_a_view_names_the_built_in_class_a_verb_is_inherited_from(shim_cache):
+    """``shimos`` inherits ``ls`` unchanged, overrides ``exec`` and adds ``blink``."""
+    views = shim_cache["sections"]["shim"]["payload"]["tree"]["host_classes"]
+    assert isinstance(views["shimos"]["ls"].get("inherits"), str)
+    assert "inherits" not in views["shimos"]["exec"]
+    assert "inherits" not in views["shimos"]["blink"]
+    assert all("inherits" not in node for node in views["unix"].values())  # a built-in class
+
+
+def test_the_inheritance_decision_is_identity_on_the_live_classes():
+    """Inherited, overridden and project-only verbs, decided on classes never registered."""
+    import inspect
+
+    from otto.cli.expose import builtin_verb_provider, collect_exposed_methods
+    from otto.host.os_profile import get_host_class
+    from otto.host.unix_host import UnixHost
+    from otto.utils import cli_exposed
+
+    class Project(UnixHost):
+        @cli_exposed(help_="Only this class has it.")
+        async def blink(self) -> None: ...
+
+        @cli_exposed(help_="An override.")
+        async def exec(self, cmd: str) -> None: ...  # ty: ignore[invalid-method-override]
+
+    provider = builtin_verb_provider(Project, "ls")
+    assert provider is not None
+    live = get_host_class(name=provider)
+    attr = collect_exposed_methods(Project)["ls"]
+    assert inspect.getattr_static(live, attr) is inspect.getattr_static(Project, attr)
+    assert builtin_verb_provider(Project, "exec") is None
+    assert builtin_verb_provider(Project, "blink") is None
+    assert builtin_verb_provider(Project, "no-such-verb") is None
+
+
+def test_a_built_in_name_a_project_replaced_is_never_named():
+    """``unix`` re-registered with a project's subclass is not otto's ``unix`` any more.
+
+    A warm TAB resolves ``unix`` to otto's own class, so a verb a class
+    inherits from the project's replacement (here its ``exec`` override)
+    must not be recorded as inherited from ``unix``: it is rebuilt from its
+    rows. Nor is a verb the replacement itself inherits from otto's class:
+    the name no longer holds otto's class, whatever the verb.
+    """
+    from otto.cli.expose import builtin_verb_provider
+    from otto.host.os_profile import register_host_class
+    from otto.host.unix_host import UnixHost
+    from otto.utils import cli_exposed
+
+    class MyUnix(UnixHost):
+        @cli_exposed(help_="An override.")
+        async def exec(self, cmd: str) -> None: ...  # ty: ignore[invalid-method-override]
+
+    class Child(MyUnix):
+        pass
+
+    assert builtin_verb_provider(Child, "ls") == "unix"  # otto's class still holds the name
+    register_host_class("unix", MyUnix, overwrite=True)  # undone by `_isolate_registries`
+    assert builtin_verb_provider(Child, "exec") is None
+    assert builtin_verb_provider(Child, "ls") != "unix"
+
+
+def test_a_view_holds_no_candidate_row(shim_cache):
+    """The rows live in ``names["option_candidates"]`` only: a view's verb names them by index."""
+    blink = shim_cache["sections"]["shim"]["payload"]["tree"]["host_classes"]["shimos"]["blink"]
+    flags = {f for p in blink["params"] for f in p["flags"]}
+    assert not {"--trace", "--color"} & flags
+    assert blink["candidates"]
+    assert all(isinstance(i, int) for i in blink["candidates"])
+    rows = shim_cache["sections"]["names"]["payload"]["option_candidates"]["rows"]
+    assert any(row["name"] == "trace" for row in rows["shimsut_init:_HostOpts"])
+
+
+def test_a_version_35_cache_is_not_served(tmp_path):
+    """A v35 cache's views carry no candidates: the shim refuses it, and the next run rebuilds."""
+    from otto import _shim_complete as sc
+    from tests._fixtures.warm_tab import run_otto, shim_answer
+
+    data, env, path = _written_cache(tmp_path)
+    data["schema"] = 35
+    path.write_text(json.dumps(data))
+    with pytest.raises(sc.Handover, match="schema") as raised:
+        sc.servable_shim(data, time.time())
+    assert raised.value.stale
+    assert shim_answer(env, "otto host dut2 blink --").items is None  # a miss
+    rebuilt = run_otto(env, "--help")
+    assert rebuilt.returncode == 0, rebuilt.stdout + rebuilt.stderr
+    assert json.loads(path.read_text())["schema"] == 36
+    assert "--trace" in (shim_answer(env, "otto host dut2 blink --").items or [])

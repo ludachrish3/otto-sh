@@ -11,7 +11,8 @@ with no extra wiring (the same first/third-party symmetry otto's own verbs use).
 import copy
 import inspect
 import sys
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import typer
@@ -219,7 +220,21 @@ def cached_host_class_for_id(host_id: str) -> type | None:
     TAB. A completion process is one-shot (it answers one TAB and exits), so
     the memo can never go stale in practice.
     """
-    global _discovered_host_classes  # noqa: PLW0603 — process-lifetime memo, see docstring
+    name = cached_host_class_name(host_id)
+    if name is None:
+        return None
+    from ..host.os_profile import get_host_class
+
+    return get_host_class(name=name)
+
+
+def cached_host_class_name(host_id: str) -> str | None:
+    """Return the registered name of *host_id*'s class from the cached class map, or ``None``.
+
+    The lookup half of :func:`cached_host_class_for_id`, which documents the
+    map, its cold-cache fallback and the process memo.
+    """
+    global _discovered_host_classes  # noqa: PLW0603 — process-lifetime memo, see cached_host_class_for_id
     from ..registry import get_completion_names
 
     cached = get_completion_names()
@@ -237,11 +252,152 @@ def cached_host_class_for_id(host_id: str) -> type | None:
                 return None
             _discovered_host_classes = mapping
     name = mapping.get(host_id)
-    if not isinstance(name, str):
-        return None
-    from ..host.os_profile import get_host_class
+    return name if isinstance(name, str) else None
 
-    return get_host_class(name=name)
+
+def cached_class_view(host_id: str) -> "dict[str, Any] | None":
+    """Return the cached verb view of *host_id*'s class, ``{verb: node}``, or ``None``.
+
+    Completion only. The view is the ``shim`` tree's
+    ``host_classes[<class>]`` (``otto.config.completion_tree``), installed
+    with the ``names`` snapshot
+    (:func:`otto.registry.get_completion_host_class_views`). ``HostGroup``
+    reads it when the class itself is not registered in this process -- a
+    project's class, on the fast path, where no init module ran -- so the
+    class's own verbs still complete. ``None`` on any miss.
+    """
+    from ..registry import get_completion_host_class_views
+
+    views = get_completion_host_class_views()
+    name = cached_host_class_name(host_id) if isinstance(views, dict) else None
+    view = views.get(name) if views is not None and name is not None else None
+    return view if isinstance(view, dict) else None
+
+
+def view_verb_command(verb: str, node: "dict[str, Any]") -> Any:
+    """Rebuild a cached view's verb *node* as a completion stub command named *verb*.
+
+    The verb's own parameters come back from their cached rows through the
+    one row-to-stub builder
+    (:func:`otto.config.completion_stubs.build_stub_command`, a ``"row"``
+    record per parameter), and the node's scope fields mark the stub's
+    callback as the cache marks every leaf stub
+    (``otto.cli.main._mark_leaf``). The flags of the classes that cover the
+    verb are attached as they are to any leaf, by its command path. The stub
+    is never dispatched: its callback raises if invoked.
+    """
+    from ..config.completion_stubs import build_stub_command
+    from .main import _mark_leaf
+
+    rows = node.get("params")
+    records = [
+        {"row": row} for row in (rows if isinstance(rows, list) else []) if isinstance(row, dict)
+    ]
+    # The rows are ALL the verb's own parameters, the help option and Typer's
+    # completion installers among them: converted as a group's child (never a
+    # root command, which would gain the installers a second time), the stub
+    # holds exactly them.
+    cmd: Any = typer.main.get_group(build_stub_command(verb, records)).commands[verb]
+    _mark_leaf(cmd.callback, node)
+    return cmd
+
+
+def _completion_view(ctx: Any) -> "dict[str, Any] | None":
+    """Completion only: the cached verb view of the host *ctx* names (:func:`cached_class_view`)."""
+    host_id = (ctx.params or {}).get("host_id")
+    if not host_id or not getattr(ctx, "resilient_parsing", False):
+        return None
+    return cached_class_view(host_id)
+
+
+def _scoped_menu(listed: list[str], dynamic: "set[str]", allowed: "Collection[str]") -> list[str]:
+    """Return a host's verb menu: *listed*'s commands it may run, then the verbs only it has.
+
+    The one menu rule, for a class this process has registered (*allowed*,
+    its exposed verbs) and for one it knows from its cached view (*allowed*,
+    the view's verbs) alike. *listed* is the group's own menu and *dynamic*
+    the verbs some registered class exposes: one *allowed* does not hold is
+    left out, a static command is kept, and a verb only *allowed* holds
+    follows.
+    """
+    return [
+        *(n for n in listed if n not in dynamic or n in allowed),
+        *(v for v in allowed if v not in listed),
+    ]
+
+
+def _scoped_resolve(
+    cmd_name: str,
+    dynamic: "set[str]",
+    allowed: "Collection[str]",
+    build: Callable[[str], Any],
+    known: Callable[[str], Any],
+) -> Any:
+    """Return what *cmd_name* resolves to for a host with *allowed* verbs (``None``: off its menu).
+
+    The one resolution rule beside :func:`_scoped_menu`: a verb the host has
+    is built for it (*build*), one only another class exposes (*dynamic*) is
+    not on its menu, and any other name resolves as the group's own lookup
+    (*known*) does.
+    """
+    if cmd_name in allowed:
+        return build(cmd_name)
+    if cmd_name in dynamic:
+        return None
+    return known(cmd_name)
+
+
+def _view_verb(view: "dict[str, Any]", verb: str, *, live: Callable[[type, str], Any]) -> Any:
+    """Build *verb* for a class known only from its cached *view*.
+
+    A verb the class inherits unchanged from a built-in class (the node's
+    ``"inherits"``) is that live class's real command (*live*, the group's
+    ``scoped_command``), its value completers included; any other (an
+    override, a verb only the class has, a node without the key, or one
+    naming a built-in a project re-registered in this process) is rebuilt
+    from its rows (:func:`view_verb_command`).
+    """
+    from ..host.os_profile import get_host_class, holds_builtin_class
+
+    node = view.get(verb)
+    node = node if isinstance(node, dict) else {}
+    owner = node.get("inherits")
+    named = isinstance(owner, str) and holds_builtin_class(owner)
+    provider = get_host_class(name=owner) if named else None
+    command = live(provider, verb) if provider is not None else None
+    return command if command is not None else view_verb_command(verb, node)
+
+
+def builtin_verb_provider(cls: type, verb: str) -> str | None:
+    """Return the name of a built-in host class whose *verb* is *cls*'s very method, else ``None``.
+
+    Decided by identity on the live classes, as the completion cache's
+    writer records it per host-class view verb (``"inherits"``): *cls*
+    exposes *verb* through the same attribute, resolving to the same
+    object, as the built-in class does. A built-in class is registered in
+    every process, so a warm TAB can resolve such a verb through it, with
+    its real parameters and completers, though *cls* itself was never
+    imported. An override, or a verb no built-in class has, gives ``None``;
+    so does a built-in name a project re-registered with its own class
+    (:func:`~otto.host.os_profile.holds_builtin_class`), which a warm TAB
+    resolves to otto's class instead.
+    """
+    from ..host.os_profile import HOST_CLASSES, holds_builtin_class
+    from ..registry import resolved
+
+    attr = collect_exposed_methods(cls).get(verb)
+    if attr is None:
+        return None
+    mine = inspect.getattr_static(cls, attr, None)
+    for name, entry in HOST_CLASSES.items():
+        if not holds_builtin_class(name):
+            continue
+        base = resolved(entry.cls)
+        if collect_exposed_methods(base).get(verb) != attr:
+            continue
+        if inspect.getattr_static(base, attr, None) is mine:
+            return name
+    return None
 
 
 def exposed_cli_names(cls: type | None) -> set[str]:
@@ -496,36 +652,39 @@ def _make_host_group() -> "type[TyperGroup]":
             return host_class_for_id(host_id)
 
         def scoped_names(self, ctx: Any, cls: type) -> list[str]:
-            """Return the verb menu for *cls*: static commands plus *cls*'s verbs, in menu order."""
+            """Return *cls*'s verb menu: static commands plus its verbs (:func:`_scoped_menu`)."""
             self._ensure_dynamic()
-            allowed = exposed_cli_names(cls)
-            return [
-                n
-                for n in super().list_commands(ctx)
-                if n not in self._dynamic_names or n in allowed
-            ]
+            listed = list(super().list_commands(ctx))
+            return _scoped_menu(listed, self._dynamic_names, collect_exposed_methods(cls))
 
         def scoped_command(self, ctx: Any, cls: type, cmd_name: str) -> Any:
             """Return what *cmd_name* resolves to for *cls* (``None`` if not on its menu).
 
-            The body is the former ``get_command`` tail moved here VERBATIM
-            (a verb the class exposes is built for it even when the name is
-            not in ``_dynamic_names`` yet) — do not "simplify" it.
+            A verb the class exposes is built from its own method, even when
+            the name is not in ``_dynamic_names`` yet (:func:`_scoped_resolve`).
             """
             self._ensure_dynamic()
             verbs = collect_exposed_methods(cls)
-            if cmd_name in self._dynamic_names and cmd_name not in verbs:
-                return None
-            if cmd_name in verbs:
-                return self._class_command(cls, cmd_name, verbs[cmd_name])
-            return super().get_command(ctx, cmd_name)
+            return _scoped_resolve(
+                cmd_name,
+                self._dynamic_names,
+                verbs,
+                lambda name: self._class_command(cls, name, verbs[name]),
+                partial(super().get_command, ctx),
+            )
+
+        def builtin_provider(self, cls: type, verb: str) -> str | None:
+            """Return which built-in class gave *cls* its *verb* (:func:`builtin_verb_provider`)."""
+            return builtin_verb_provider(cls, verb)
 
         @override
         def list_commands(self, ctx: Any) -> list[str]:
             self._ensure_dynamic()
             cls = self._class_for(ctx)
             if cls is None:
-                return list(super().list_commands(ctx))
+                listed = list(super().list_commands(ctx))
+                view = _completion_view(ctx)
+                return listed if view is None else _scoped_menu(listed, self._dynamic_names, view)
             names = self.scoped_names(ctx, cls)
             return _admitted_menu(
                 ctx, names, callback_of=lambda n: self.scoped_command(ctx, cls, n).callback
@@ -558,7 +717,12 @@ def _make_host_group() -> "type[TyperGroup]":
             self._ensure_dynamic()
             cls = self._class_for(ctx)
             if cls is None:
-                return super().get_command(ctx, cmd_name)
+                known = partial(super().get_command, ctx)
+                view = _completion_view(ctx)
+                if view is None:
+                    return known(cmd_name)
+                build = partial(_view_verb, view, live=partial(self.scoped_command, ctx))
+                return _scoped_resolve(cmd_name, self._dynamic_names, view, build, known)
             return self.scoped_command(ctx, cls, cmd_name)
 
     return HostGroup

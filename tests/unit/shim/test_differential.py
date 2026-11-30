@@ -18,6 +18,7 @@ import pytest
 from otto import _shim_complete as sc
 from otto import bootstrap as bs
 from otto import registry
+from otto.cli import expose
 from otto.cli.main import write_completion_cache
 from otto.config import completion_cache as cc
 from otto.config.project import PYTEST_CONFIG_NAMES
@@ -178,6 +179,10 @@ def _bootstrapped(monkeypatch, ottopath: str, home: Path, seed):
     monkeypatch.setenv("OTTOPATH", ottopath)
     monkeypatch.setenv("OTTO_HOME", str(home))
     monkeypatch.delenv("OTTO_LAB", raising=False)
+    # A cold TAB on `otto host <id> ...` memoises the discovered id -> class map for the
+    # process (one-shot in a shell); a world's ids are not another world's, so each
+    # world starts without it and leaves none behind.
+    monkeypatch.setattr(expose, "_discovered_host_classes", None)
     bs._reset()  # the bracket tests/unit/cli/test_default_instructions.py:198-202 uses
     try:
         with warnings.catch_warnings():
@@ -1396,6 +1401,38 @@ def test_the_shim_answers_those_sources_for_a_candidate_from_its_row(world, monk
     assert _both(cli, f"otto plug nest leaf {SHIM_KINDS[kind]} ", monkeypatch)
 
 
+@pytest.mark.parametrize(
+    ("line", "offered", "not_offered"),
+    [
+        # shimos: the class every host command takes and blink's own
+        ("otto host dut2 blink --", {"--trace", "--color"}, set()),
+        ("otto host dut2 blink --color ", {"fast", "slow"}, set()),  # an enum's choices
+        ("otto host dut2 blink --color slow ", set(), set()),  # the positional after it
+        # unix: the host-wide class, and exec's own, never blink's
+        (
+            "otto host dut1 exec --",
+            {"--trace", "--exec-only"},
+            {"--color", "--install-only", "--flavor"},
+        ),
+        # shimos overrides exec with an option of its own
+        ("otto host dut2 exec --", {"--flavor", "--trace", "--exec-only"}, {"--install-only"}),
+        # an id the cache does not know: the union menu's exec
+        ("otto host ghost exec --", {"--trace", "--exec-only"}, {"--install-only"}),
+        # a host id that spells a verb: the id is the id, the next word the verb
+        ("otto host install exec --", {"--trace", "--exec-only"}, {"--install-only"}),
+        ("otto host install install --", {"--trace", "--install-only"}, {"--exec-only"}),
+    ],
+)
+def test_a_host_command_flag_completes_from_the_shim_scoped_by_host_class(
+    world, monkeypatch, line, offered, not_offered
+):
+    """A host command's covering flags complete from the shim by the host's class, as in Typer."""
+    _project, cli = world
+    got = set(_both(cli, line, monkeypatch).split())
+    assert offered <= got, got
+    assert not (not_offered & got), got
+
+
 # --- the run's projects: a scoped workspace ------------------------------------------
 
 
@@ -1517,6 +1554,8 @@ SCOPED_LINES = [
     "b-wide --",
     "b-grp open --",
     "b-grp closed --",
+    "host alpha-dut exec --",
+    "host beta-dut exec --",
 ]
 """Each surface the run's projects filter: the root and ``run`` menus, ``-l``, every owned
 payload, the test tables and markers, the two opt-outs, and the registered flags of a scoped
@@ -1578,6 +1617,22 @@ def test_the_out_of_scope_projects_flag_is_not_offered_by_the_shim(scoped_world,
         assert "--a-level" in flags, line
         assert not {"--b-level", "--lib-level"} & flags, line
     every = set(_both(scoped_world, "otto b-wide --", monkeypatch).split())
+    assert {"--a-level", "--b-level", "--lib-level"} <= every
+
+
+def test_a_host_commands_flags_follow_the_runs_projects(scoped_world, monkeypatch):
+    """``otto host <id> exec --`` offers the kept projects' flags only, from both readers.
+
+    Each project registers ``--<name>-level`` for ``host``; under ``alpha1`` only
+    ``a`` takes part, so the host-class view drops ``b``'s and ``lib``'s flags as
+    the union menu and the tree leaves do.
+    """
+    for host_id in ("alpha-dut", "beta-dut", "ghost"):
+        line = f"otto -l alpha1 host {host_id} exec --"
+        flags = set(_both(scoped_world, line, monkeypatch).split())
+        assert "--a-level" in flags, line
+        assert not {"--b-level", "--lib-level"} & flags, line
+    every = set(_both(scoped_world, "otto host alpha-dut exec --", monkeypatch).split())
     assert {"--a-level", "--b-level", "--lib-level"} <= every
 
 

@@ -10,6 +10,7 @@ from typing import (
     TYPE_CHECKING,
     Annotated,
     Any,
+    NamedTuple,
     # override,     only available in Python >= 3.12
 )
 
@@ -50,6 +51,25 @@ if TYPE_CHECKING:
 # TODO: Should rich help menus be optional?
 # Uncomment the line below to remove rich help menu formatting globally
 # typer.core.HAS_RICH = False  # noqa: ERA001 — intentional documented escape-hatch example
+
+_resilient_judging: bool | None = None
+"""How a resilient resolution judges a group's entries this invocation: ``None`` not at all.
+
+:func:`entry` sets it once its bootstrap has run, to whether the invocation
+answers a TAB (the *quiet* of :func:`_judge_group_entries`), and clears it
+however the invocation ends. A resilient resolution (a TAB's parse, the
+completion-cache rebuild's walk) judges only then: with no bootstrap there is
+no published result to judge against, and finding that out would import the
+catalog on a path (``--help``'s resolution, the completion fast path) that
+imports nothing for the judgement.
+"""
+
+
+def _set_resilient_judging(quiet: bool | None) -> None:
+    """Set :data:`_resilient_judging` (``None`` stops the judging)."""
+    global _resilient_judging  # noqa: PLW0603 — the invocation's one switch, set and cleared by entry()
+    _resilient_judging = quiet
+
 
 _root_log_level: str | None = None
 """The ``--log-level`` value the root callback resolved, or None before it ran.
@@ -654,6 +674,10 @@ class _OttoGroup(QuietCompletionGroup):
 
                 refuse_a_disagreeing_marker(spec, real)
                 _judge_group_entries(spec, real)
+            elif _resilient_judging is not None:
+                # A resilient resolution after entry()'s bootstrap: the cache
+                # rebuild's walk, or a TAB's parse (quietly).
+                _judge_group_entries(spec, real, quiet=_resilient_judging)
             return real
         return self._stub(spec)
 
@@ -1153,23 +1177,30 @@ def _attach_cached_stubs(
         parent.add_typer(build_stub_command(name, entry.get("options") or []))
 
 
-def _judge_group_entries(spec: "CommandSpec", group: Any) -> None:
+def _judge_group_entries(spec: "CommandSpec", group: Any, *, quiet: bool = False) -> None:
     """Judge the entries under a just-resolved command; print each new error as a warning line.
 
-    Only a real parse resolves through here (a TAB never prints or fails),
-    and only after a bootstrap: with no published result (the completion
-    fast path) there is nothing to judge against. The startup printer has
-    already run, so a new error is printed here; it stays on the result,
-    where the command's gate judges it.
+    The one site where a group's two-word entries are judged
+    (``otto.cli.registry.check_group_entries``): :meth:`_OttoGroup.get_command`
+    calls it for every real resolution, a dispatch, a ``--help``, a TAB and
+    the completion-cache rebuild's walk alike, the last two (resilient) only
+    once :func:`entry` has bootstrapped (:data:`_resilient_judging`). Only
+    after a bootstrap: with no published result (the completion fast path)
+    there is nothing to judge against. The startup printer has already run,
+    so a new error is printed here; it stays on the result, where the
+    command's gate judges it. With *quiet* (an invocation that answers a
+    TAB) nothing is printed or appended: each error goes to the debug log,
+    and the next real parse of the group reports it.
     """
     from ..declared import published_result
-    from .registry import check_group_entries
 
     result = published_result()
     if result is None:
         return
+    from .registry import check_group_entries
+
     before = len(result.errors)
-    check_group_entries(result, spec, group)
+    check_group_entries(result, spec, group, quiet=quiet)
     for err in result.errors[before:]:
         typer.echo(f"warning: {err}", err=True)
 
@@ -1310,8 +1341,20 @@ imported, where today only the paths that read the cache import it.)
 """
 
 
-def _cached_names_payload(projects: "list[Project]") -> "dict[str, Any] | None":
-    """Return the ``names`` section's payload if it is safe to install.
+class CachedNames(NamedTuple):
+    """What a fast path installs from one read of the cache (``_cached_names_payload``)."""
+
+    names: "dict[str, Any]"
+    """The ``names`` section's payload, its raw-iterated keys checked."""
+
+    host_class_views: "dict[str, Any] | None"
+    """The ``shim`` tree's per-host-class verb views when that section was
+    servable in the same read, else ``None``: a project host class's own
+    verbs complete from them (``otto.cli.expose``'s ``HostGroup``)."""
+
+
+def _cached_names_payload(projects: "list[Project]") -> "CachedNames | None":
+    """Return the ``names`` section's payload, and the host-class views, if safe to install.
 
     THE ONE READER for both fast paths — root help and completion. They are
     siblings by construction (same section, same containment, same fallback),
@@ -1352,16 +1395,26 @@ def _cached_names_payload(projects: "list[Project]") -> "dict[str, Any] | None":
     every consumer of the rows immediately calls ``.get("name")`` on its items;
     a row's scope fields and the scope records pass the
     :mod:`otto.pre_lab_scope` validators the shim reads through.
-    """
-    from ..config.cache_sections import read_section
-    from ..config.completion_cache import names_key_valid
 
-    payload = read_section(projects, "names")
-    if payload is None:
+    The ``shim`` section is read in the same open as an optional one
+    (:func:`~otto.config.completion_cache.read_sections`): its digest is
+    composed from the ``names`` digest, so it costs no file operation, and
+    when it is not servable the views are ``None`` and ``names`` is served
+    alone. The views are not checked here: their one reader,
+    ``HostGroup``'s view lookup, checks each shape it reads.
+    """
+    from ..config.cache_sections import SHIM_SECTION
+    from ..config.completion_cache import names_key_valid, read_sections
+
+    payloads = read_sections(projects, ["names"], optional=[SHIM_SECTION])
+    if payloads is None:
         return None
+    payload = payloads["names"]
     if not all(names_key_valid(payload, key) for key in RAW_ITERATED_NAMES_KEYS):
         return None
-    return payload
+    tree = payloads.get(SHIM_SECTION, {}).get("tree")
+    views = tree.get("host_classes") if isinstance(tree, dict) else None
+    return CachedNames(payload, views if isinstance(views, dict) else None)
 
 
 def render_crash(exc: BaseException) -> None:
@@ -1621,7 +1674,7 @@ def entry(cache_stale: bool = False) -> None:
             with contextlib.suppress(Exception):
                 from ..config.project import discover
 
-                set_completion_names(_cached_names_payload(discover().projects))
+                set_completion_names(*(_cached_names_payload(discover().projects) or (None,)))
         elif not completion and sys.argv[1:] in ROOT_HELP_ARGV:
             # Root help: the same names, the same reader, contained the same way —
             # a broken cache must cost a full load, not a traceback in front of
@@ -1631,7 +1684,7 @@ def entry(cache_stale: bool = False) -> None:
             with contextlib.suppress(Exception):
                 from ..config.project import discover
 
-                set_completion_names(_cached_names_payload(discover().projects))
+                set_completion_names(*(_cached_names_payload(discover().projects) or (None,)))
 
         if get_completion_names() is None:
             try:
@@ -1657,6 +1710,10 @@ def entry(cache_stale: bool = False) -> None:
 
             check_option_entries(result)
             _emit_bootstrap_findings(result)
+            # From here a resilient resolution judges a group's entries too (the
+            # rebuild's walk below, a TAB's parse), quietly under a TAB.
+            _set_resilient_judging(completion)
+            answer.callback(_set_resilient_judging, None)
             if not completion:
                 # From here a registration is judged when it is made. Never
                 # under a TAB: a TAB never fails, and its lazy imports may register.

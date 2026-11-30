@@ -185,3 +185,103 @@ def test_completion_never_admits_or_opens_context(monkeypatch):
     )
     assert verb in names
     assert group.get_command(_ctx("z1"), verb) is not None
+
+
+def _viewed(monkeypatch, view: dict) -> None:
+    """Make ``p1`` a host of a class this process never registered, known by its cached *view*."""
+    monkeypatch.setattr(
+        "otto.registry.get_completion_names",
+        lambda: {"host_classes_by_id": {"p1": "projcls"}},
+    )
+    monkeypatch.setattr("otto.registry.get_completion_host_class_views", lambda: {"projcls": view})
+
+
+def test_a_cached_view_wins_over_the_union_even_where_the_spellings_agree(monkeypatch):
+    """A class known only by its view resolves an overridden verb from the view.
+
+    Its cached ``exec`` spells ``--user`` as the union's does, but as a flag
+    where the union's takes a value: names and spellings cannot tell the two
+    parses apart, so the view wins.
+    """
+    from otto.config._typer import Context, built_spellings, own_params
+    from otto.config.completion_tree import param_rows
+
+    group = HostGroup(name="host")
+    union = group.get_command(_ctx(None), "exec")
+    rows = param_rows(own_params(union, Context(union)))
+    rows["user"] = {**rows["user"], "takes_value": False}
+    _viewed(monkeypatch, {"exec": {"params": list(rows.values())}})
+
+    resolved = group.get_command(_ctx("p1"), "exec")
+
+    def shape(cmd: object) -> "list[tuple[str, tuple[str, ...]]]":
+        params = own_params(cmd, Context(cmd))
+        return sorted((str(p.name), tuple(built_spellings(p))) for p in params)
+
+    assert resolved is not union
+    assert shape(resolved) == shape(union)  # names and spellings agree
+    [union_user] = [p for p in union.params if p.name == "user"]
+    assert not union_user.is_flag  # the union's --user takes a value
+    [user] = [p for p in resolved.params if p.name == "user"]
+    assert user.is_flag  # the class's parse wins
+    assert group.get_command(_ctx("p1"), "ls") is None  # a union verb the view lacks
+    assert group.get_command(_ctx("p1"), "other") is None  # a name neither holds
+    menu = group.list_commands(_ctx("p1"))
+    assert "exec" in menu
+    assert "ls" not in menu
+
+
+def test_an_inherited_view_verb_names_no_built_in_a_project_replaced(monkeypatch):
+    """With ``unix`` re-registered by a project, ``"inherits": "unix"`` is rebuilt from its rows."""
+    from otto.host.os_profile import register_host_class
+
+    class MyUnix(UnixHost):
+        pass
+
+    register_host_class("unix", MyUnix, overwrite=True)  # undone by `_isolate_registries`
+    group = HostGroup(name="host")
+    _viewed(monkeypatch, {"ls": {"params": [], "inherits": "unix"}})
+    assert [p.name for p in group.get_command(_ctx("p1"), "ls").params] == []
+
+
+def test_a_lab_hosts_own_verb_is_on_its_menu_and_resolves(monkeypatch):
+    """A host whose class no registration names still offers, and runs, its own verb.
+
+    The class is read off the lab (``host_class_for_id``), not the registry,
+    so its verb is in no other class's menu; the scoped menu lists it after
+    the group's own, and it resolves to the class's own method.
+    """
+    from otto.utils import cli_exposed
+
+    class Winking(UnixHost):
+        @cli_exposed(help_="Wink the board's LED.")
+        async def wink(self) -> None: ...
+
+    def _never(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(expose_module, "host_class_for_id", lambda host_id: Winking)
+    monkeypatch.setattr("otto.cli.invoke.try_ensure_lab", _never)
+    monkeypatch.setattr("otto.cli.host_lookup.help_refusal", _never)
+    ctx = SimpleNamespace(resilient_parsing=False, params={"host_id": "w1"}, parent=None)
+    group = HostGroup(name="host")
+
+    assert "wink" not in group.list_commands(_ctx(None))  # no registered class has it
+    menu = group.list_commands(ctx)
+    assert "wink" in menu
+    assert "exec" in menu
+    wink = group.get_command(ctx, "wink")
+    assert wink is not None
+    assert wink.name == "wink"
+
+
+def test_an_inherited_view_verb_is_the_built_in_classs_own_command(monkeypatch):
+    """``"inherits"`` names a live built-in class: the verb is its real command, not a stub."""
+    group = HostGroup(name="host")
+    _viewed(
+        monkeypatch,
+        {"ls": {"params": [], "inherits": "unix"}, "exec": {"params": [], "inherits": "nosuch"}},
+    )
+    assert group.get_command(_ctx("p1"), "ls") is group.scoped_command(_ctx("p1"), UnixHost, "ls")
+    # an unknown provider, or none at all (an older cache), is rebuilt from the rows
+    assert [p.name for p in group.get_command(_ctx("p1"), "exec").params] == []

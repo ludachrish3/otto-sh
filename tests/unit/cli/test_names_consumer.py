@@ -22,6 +22,7 @@ from tests._fixtures.warm_tab import (
     cold_tab,
     run_otto,
     shim_tab,
+    tab_env,
     typer_tab,
     without_installers,
 )
@@ -965,3 +966,169 @@ def test_the_handed_over_tuple_line_completes_warm_as_it_does_cold(
     assert warm == cold
     if debug_given is not None:
         assert ("--debug" not in warm) is debug_given, warm
+
+
+_LOADED_AFTER_ENTRY = (
+    "import atexit, json, sys\n"
+    "atexit.register(lambda: sys.stderr.write("
+    "'\\nLOADED=' + json.dumps(sorted(m for m in sys.modules if m.startswith('shimsut')))))\n"
+    + TYPER_ENTRY
+)
+"""The fast path's entry, reporting at exit which of the project's modules it imported."""
+
+
+def _loaded_after_a_typer_tab(env: dict, line: str) -> "tuple[list[str], list[str]]":
+    """The words the Typer fast path gives *line*, and the project modules it imported."""
+    done = subprocess.run(
+        [sys.executable, "-c", _LOADED_AFTER_ENTRY],
+        env=tab_env(env, line),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Traceback" not in done.stderr, done.stderr
+    assert "LOADED=" in done.stderr, done.stderr
+    return done.stdout.split(), json.loads(done.stderr.rpartition("LOADED=")[2])
+
+
+@pytest.mark.parametrize(
+    ("line", "offered"),
+    [
+        # the class every host command takes, and blink's own class
+        ("otto host dut2 blink --", {"--trace", "--no-trace", "--color", "--help"}),
+        ("otto host dut2 ", {"blink", "exec"}),  # the class's menu holds its own verb
+        # a built-in verb: the host-wide class and exec's own
+        ("otto host dut1 exec --", {"--trace", "--exec-only"}),
+        # the project class overrides exec with an option of its own
+        ("otto host dut2 exec --", {"--flavor", "--trace", "--exec-only"}),
+    ],
+)
+def test_the_typer_fast_path_completes_a_host_command_flag_with_no_import(
+    shim_world, line, offered
+):
+    """A warm host-command TAB offers the verb's flags and covering flags with no import.
+
+    Through ``entry()``, no bootstrap: the init module, which defines the
+    project's host class and registers it and the options classes, is
+    neither run nor in ``sys.modules``. A project class's own verb
+    (``blink``) is rebuilt from that class's cached completion view.
+    """
+    env, marker = shim_world
+    words, loaded = _loaded_after_a_typer_tab(env, line)
+    assert offered <= set(words), words
+    assert loaded == []
+    assert not marker.exists(), "the TAB bootstrapped instead of reading the cache"
+
+
+def test_a_project_host_verbs_candidate_value_completes_as_any_commands_on_the_fast_path(
+    shim_world,
+):
+    """``--color``'s value completes on the warm Typer path as a plugin candidate's of its kind.
+
+    A differential, as for every command's candidate: both are enum
+    candidates rebuilt from the cache's rows, and neither imports a module.
+    """
+    env, marker = shim_world
+    words, loaded = _loaded_after_a_typer_tab(env, "otto host dut2 blink --color ")
+    assert words == typer_tab(env, "otto plug nest leaf --mode ")
+    # Today's answer: a stub's candidate row rebuilds no value completer, so the
+    # warm path offers no enum value where the shim offers both (#1504).
+    assert words == []
+    assert loaded == []
+    assert not marker.exists(), "the TAB bootstrapped instead of reading the cache"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "otto host dut2 blink --",
+        "otto host dut2 blink -",
+        "otto host dut2 blink --t",
+        "otto host dut2 blink --color slow --",
+        "otto host dut2 blink ",
+        "otto host dut2 ",
+        "otto host dut2 bl",
+        # a built-in verb the project class overrides with --flavor
+        "otto host dut2 exec --",
+        "otto host dut2 exec --fl",
+        "otto host dut2 exec --flavor ",
+        "otto host dut2 exec --flavor spicy --",
+        "otto host dut2 exec --flavor spicy ls --",
+        "otto host dut1 exec --",
+        "otto host dut2 mkdir --",
+        # a verb shimos inherits unchanged: the built-in class's real command
+        "otto host dut2 login --user ",
+        "otto host dut2 ls --",
+    ],
+)
+def test_the_warm_typer_path_and_the_shim_agree_on_a_project_host_verb(shim_world, line):
+    """A project host class's own verb completes alike from the shim and the warm Typer path.
+
+    The same words; their order is the shell's to sort (the warm path puts
+    the attached flags after every parameter its stub declares).
+    """
+    env, marker = shim_world
+    assert sorted(typer_tab(env, line)) == sorted(shim_tab(env, line))
+    assert not marker.exists(), "the TAB bootstrapped instead of reading the cache"
+
+
+def test_an_overridden_verbs_own_option_takes_its_value_on_the_fast_path(shim_world):
+    """``--flavor spicy`` is the class's option and its value; the union's ``exec`` has neither.
+
+    So the word after it is the command positional, the flags after that are
+    offered again but ``--flavor``, and a unix host's ``exec`` never offers it.
+    """
+    env, marker = shim_world
+    after = typer_tab(env, "otto host dut2 exec --flavor spicy --")
+    assert "--trace" in after, after
+    assert "--flavor" not in after, after
+    assert typer_tab(env, "otto host dut2 exec --flavor spicy ls ") == []
+    assert "--flavor" not in typer_tab(env, "otto host dut1 exec --")
+    assert not marker.exists(), "the TAB bootstrapped instead of reading the cache"
+
+
+def test_an_inherited_verb_keeps_its_value_completers_on_the_fast_path(shim_world):
+    """``shimos`` inherits ``login`` from a built-in class: its ``--user`` offers the logins.
+
+    The class itself is never imported; the verb is the built-in class's own
+    command, as in 0.20.0, and answers as the shim does.
+    """
+    env, marker = shim_world
+    words, loaded = _loaded_after_a_typer_tab(env, "otto host dut2 login --user ")
+    assert words == ["u"], words
+    assert words == shim_tab(env, "otto host dut2 login --user ")
+    assert loaded == []
+    assert not marker.exists(), "the TAB bootstrapped instead of reading the cache"
+
+
+def test_a_live_classs_verb_keeps_its_value_completers_on_the_fast_path(shim_world):
+    """A built-in class is live: ``dut1 exec --user`` is its real command, its users offered."""
+    env, marker = shim_world
+    words, loaded = _loaded_after_a_typer_tab(env, "otto host dut1 exec --user ")
+    assert words, words
+    assert words == shim_tab(env, "otto host dut1 exec --user ")
+    assert loaded == []
+    assert not marker.exists(), "the TAB bootstrapped instead of reading the cache"
+
+
+@pytest.mark.parametrize(
+    ("line", "has", "lacks"),
+    [
+        ("otto host install exec --", "--exec-only", "--install-only"),
+        ("otto host exec install --", "--install-only", "--exec-only"),
+    ],
+)
+def test_a_host_id_that_spells_a_verb_completes_by_the_leaf_on_the_fast_path(
+    shim_world, line, has, lacks
+):
+    """The word after ``otto host`` is the id whatever it spells; the verb's classes decide.
+
+    The shim's answer to the same lines is pinned by
+    ``tests/unit/shim/test_differential.py``.
+    """
+    env, marker = shim_world
+    got = typer_tab(env, line)
+    assert has in got, got
+    assert lacks not in got, got
+    assert not marker.exists(), "the TAB bootstrapped instead of reading the cache"

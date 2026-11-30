@@ -125,6 +125,28 @@ def test_a_missing_shim_section_makes_a_rebuild_worthwhile(tmp_path, monkeypatch
     )
 
 
+def test_an_optional_section_is_served_when_fresh_and_never_makes_a_miss(tmp_path, monkeypatch):
+    """``optional=`` serves the shim beside ``names`` from one read; a stale shim is left out."""
+    _, projects = _projects(tmp_path, monkeypatch)
+    cc.write_cache(
+        projects,
+        [],
+        [],
+        shim=build_shim_payload(projects, app=app, pending_key=PENDING_SUBCMD_ARGS_KEY),
+    )
+    both = cc.read_sections(projects, ["names"], optional=["shim"])
+    assert both is not None
+    assert set(both) == {"names", "shim"}
+    assert "host_classes" in both["shim"]["tree"]
+    path = cc._cache_path()
+    data = json.loads(path.read_text())
+    data["sections"]["shim"]["tainted"] = True
+    path.write_text(json.dumps(data))
+    alone = cc.read_sections(projects, ["names"], optional=["shim"])
+    assert alone is not None
+    assert set(alone) == {"names"}
+
+
 def test_require_widens_validation_never_the_merged_view(tmp_path, monkeypatch):
     """`require` makes `read_cache` also validate an extra section, but never merges it in.
 

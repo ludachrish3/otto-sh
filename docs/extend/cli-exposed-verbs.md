@@ -112,6 +112,22 @@ a usage error (exit 2) naming the option and the bad element (the whole
 Invalid value for '--ports': 'x': Input should be a valid integer, unable to parse string as an integer
 ```
 
+### A project's options on your verb
+
+A project's registered option flags reach a verb with no code of yours: a
+class registered for `"host"` or `otto.EVERY_VERB`, or for `"host <verb>"`, puts
+its flags on `otto host <id> <verb>`, validated before the verb runs, shown
+under `-n` and offered by TAB
+([Naming commands](../setup/options-advanced.md#naming-commands)). The verb
+reads them with `otto.get_options(Cls)`; its own parameters are unchanged.
+
+A verb's parameters share a namespace with those flags, and with the context
+parameter of the command otto builds around it: a project's field that is
+named or spelled like one of them stops that verb. Since `"host"` and
+`otto.EVERY_VERB` cover every verb, a new parameter on your verb can clash with
+a field a project already has
+([One flag per name on a command](../setup/options-advanced.md#one-flag-per-name-on-a-command)).
+
 ### Presentation markers: `Arg`, `Opt`, `Exclude`
 
 Import `Arg`, `Opt`, and `Exclude` from `otto.utils`:

@@ -17,7 +17,9 @@ from typing import (
     TYPE_CHECKING,
     Annotated,
     Any,
+    Final,
     ForwardRef,
+    Literal,
     TypeVar,
     cast,
     get_args,
@@ -44,6 +46,7 @@ if TYPE_CHECKING:
 T = TypeVar("T")
 
 __all__ = [
+    "EVERY_VERB",
     "OPTIONS",
     "OptionVerb",
     "OptionsCollisionError",
@@ -540,11 +543,23 @@ type alias it has always been.
 """
 
 
+EVERY_VERB: Final = "*"
+"""The ``verbs=`` value that names every command: ``verbs=otto.EVERY_VERB``.
+
+It stands alone, as the whole value or as the one entry of the list, and
+covers every command that accepts registered options, a command registered
+after the class included. It is stored and judged as any other entry; only
+the one test of whether an entry covers a command (``entry_covers``) knows
+that it covers every command path.
+"""
+
+
 class OptionsRegistrationError(OttoError, ValueError):
     """An options registration that otto refuses.
 
-    It named a bad verb list (not a list, empty, an entry that is not one or
-    two command names, or an entry repeated or covered by another), or a key
+    It named a bad verb list (neither a list nor ``otto.EVERY_VERB``, empty,
+    an entry that is not one or two command names, ``otto.EVERY_VERB``
+    beside another entry, or an entry repeated or covered by another), or a key
     that is not its class's own (a raw record under the wrong key, or a
     string naming a re-export); or a string registration did not import.
     """
@@ -610,13 +625,60 @@ _ENTRY_FORM = 'one or two command names joined by one space, such as "run" or "r
 """The accepted form of an entry, as every refusal of a mistyped one states it."""
 
 
-def _check_verbs(verbs: "list[OptionVerb]") -> None:
-    """Refuse a verb list that is not a list, before any record is built."""
+_FEWER_COMMANDS = (
+    "or name fewer commands in its verbs= "
+    "(a class registered with otto.EVERY_VERB then gives up the commands added later)"
+)
+"""The way out every collision with a command's own parameter shares, after its own remedy."""
+
+
+def _entries(verbs: "list[OptionVerb] | Literal['*']") -> "list[OptionVerb]":
+    """Return *verbs* as the list of entries to store, or refuse it before any record is built.
+
+    The one normaliser both registration forms call first: ``otto.EVERY_VERB``
+    itself is the list ``[EVERY_VERB]``; anything else must be a list, whose
+    entries :func:`_check_verb_values` judges.
+    """
+    if isinstance(verbs, str) and verbs == EVERY_VERB:
+        return [EVERY_VERB]
     if not isinstance(verbs, list):
         raise OptionsRegistrationError(
-            f'verbs must be a list of entries, such as ["run", "run install"]; got {verbs!r}'
+            f'verbs must be a list of entries, such as ["run", "run install"]; got {_given(verbs)} '
+            "(otto.EVERY_VERB, given alone, names every command)"
         )
     _check_verb_values(verbs)
+    return verbs
+
+
+def _named(entry: str) -> str:
+    """Return *entry* as a refusal names it: ``otto.EVERY_VERB`` by its name, any other quoted.
+
+    An entry that holds the constant among other text is spelled as the
+    expression that builds it (``"run *"`` is ``'run ' + otto.EVERY_VERB``),
+    so no refusal shows the constant's value.
+    """
+    if EVERY_VERB not in entry:
+        return repr(entry)
+    terms: list[str] = []
+    for index, piece in enumerate(entry.split(EVERY_VERB)):
+        if index:
+            terms.append("otto.EVERY_VERB")
+        if piece:
+            terms.append(repr(piece))
+    return " + ".join(terms)
+
+
+def _given(value: object) -> str:
+    """Return a refused ``verbs=`` *value* as a refusal shows it: each entry by :func:`_named`.
+
+    A tuple or a set keeps its brackets; any other value is its ``repr``.
+    """
+    if isinstance(value, (tuple, set, frozenset)) and value:
+        items = [_named(item) if isinstance(item, str) else repr(item) for item in value]
+        if isinstance(value, tuple):
+            return f"({', '.join(items)}{',' if len(items) == 1 else ''})"
+        return "{" + ", ".join(items) + "}"
+    return repr(value)
 
 
 def _check_verb_values(verbs: "Sequence[object]") -> None:
@@ -624,6 +686,8 @@ def _check_verb_values(verbs: "Sequence[object]") -> None:
 
     An entry is judged by its form alone: whether a command of that name
     exists is not known when a class registers, so ``["tset"]`` is kept.
+    ``otto.EVERY_VERB`` stands alone: beside another entry, or inside one, it
+    is refused.
     """
     if not verbs:
         raise OptionsRegistrationError("register_options(...) names no verbs")
@@ -632,13 +696,24 @@ def _check_verb_values(verbs: "Sequence[object]") -> None:
             raise OptionsRegistrationError(
                 f"verbs entry {entry!r} is not a string; write {_ENTRY_FORM}"
             )
+        if entry != EVERY_VERB and EVERY_VERB in entry:
+            raise OptionsRegistrationError(
+                f"verbs entry {_named(entry)} is not {_ENTRY_FORM}; otto.EVERY_VERB names every "
+                "command and stands alone, as verbs=otto.EVERY_VERB"
+            )
         words = entry.split()
         if not 1 <= len(words) <= _ENTRY_MAX_WORDS or " ".join(words) != entry:
             raise OptionsRegistrationError(f"verbs entry {entry!r} is not {_ENTRY_FORM}")
     entries = cast("Sequence[str]", verbs)
     for index, entry in enumerate(entries):
         if entries.index(entry) != index:
-            raise OptionsRegistrationError(f"verbs names {entry!r} twice")
+            raise OptionsRegistrationError(f"verbs names {_named(entry)} twice")
+    if EVERY_VERB in entries and len(entries) > 1:
+        others = ", ".join(repr(entry) for entry in entries if entry != EVERY_VERB)
+        raise OptionsRegistrationError(
+            f"otto.EVERY_VERB names every command and stands alone; drop {others}"
+        )
+    for entry in entries:
         path = tuple(entry.split())
         for other in entries:
             if other != entry and entry_covers(other, path):
@@ -653,8 +728,11 @@ def entry_covers(entry: str, path: "Sequence[str]") -> bool:
     A path is the top-level command's name, then the command names beneath
     it down to the leaf (``("run", "install")``); a host id is an argument
     and is not in it. ``"run"`` covers every ``otto run`` command,
-    ``"run install"`` that one.
+    ``"run install"`` that one, and ``otto.EVERY_VERB`` every path: this is
+    the one place that knows what it covers.
     """
+    if entry == EVERY_VERB:
+        return True
     words = entry.split()
     return tuple(path[: len(words)]) == tuple(words)
 
@@ -704,7 +782,10 @@ OPTIONS: "Registry[OptionsEntry]" = Registry(
 
 @registration_boundary
 def register_options(
-    cls_or_path: "type | str", *, verbs: "list[OptionVerb]", overwrite: bool = False
+    cls_or_path: "type | str",
+    *,
+    verbs: "list[OptionVerb] | Literal['*']",
+    overwrite: bool = False,
 ) -> None:
     """Register an options class for the commands whose flags it joins.
 
@@ -712,10 +793,14 @@ def register_options(
     after ``otto``, one or two command names joined by one space: ``"test"``,
     ``"run"`` (every ``otto run`` command), ``"run install"`` (that one), a
     plugin's ``"flash"``. An entry covers every command whose path starts
-    with it. A list that is not a list, is empty, holds an entry of another
-    form, or repeats an entry or one another covers (``["run", "run
-    install"]``) raises ``OptionsRegistrationError``; whether the command
-    exists is not judged here.
+    with it. ``verbs=otto.EVERY_VERB`` (or ``[otto.EVERY_VERB]``) names every
+    command that accepts registered options, a command registered later
+    included, and stands alone. A value that is neither a list nor
+    ``otto.EVERY_VERB``, an empty list, an entry of another form,
+    ``otto.EVERY_VERB`` beside another entry, or an entry repeated or
+    covered by another (``["run", "run install"]``) raises
+    ``OptionsRegistrationError``; whether the command exists is not judged
+    here.
 
     *cls_or_path* is the class, or a ``"package.module:Attr"`` string that is
     imported only when a command it covers needs it. Each class registers
@@ -728,12 +813,12 @@ def register_options(
     that names no command, or one that does not accept registered options,
     raises ``OptionsRegistrationError`` here with nothing recorded.
     """
-    _check_verbs(verbs)
+    entries = _entries(verbs)
     target: "type | Ref" = Ref(target=cls_or_path) if isinstance(cls_or_path, str) else cls_or_path
-    _judge_entries(options_key(target), verbs)
+    _judge_entries(options_key(target), entries)
     OPTIONS.register(
         name=options_key(target),
-        entry=OptionsEntry(target=target, verbs=tuple(verbs)),
+        entry=OptionsEntry(target=target, verbs=tuple(entries)),
         overwrite=overwrite,
     )
 
@@ -747,7 +832,7 @@ def options(
     cls: "type[T]",
     /,
     *,
-    verbs: "list[OptionVerb] | None" = ...,
+    verbs: "list[OptionVerb] | Literal['*'] | None" = ...,
     overwrite: bool = ...,
     **dataclass_kwargs: Any,
 ) -> "type[T]": ...
@@ -758,7 +843,7 @@ def options(
     cls: None = None,
     /,
     *,
-    verbs: "list[OptionVerb] | None" = ...,
+    verbs: "list[OptionVerb] | Literal['*'] | None" = ...,
     overwrite: bool = ...,
     **dataclass_kwargs: Any,
 ) -> "Callable[[type[T]], type[T]]": ...
@@ -770,16 +855,18 @@ def options(
     cls: "type | None" = None,
     /,
     *,
-    verbs: "list[OptionVerb] | None" = None,
+    verbs: "list[OptionVerb] | Literal['*'] | None" = None,
     overwrite: bool = False,
     **dataclass_kwargs: Any,
 ) -> Any:
     """Declare an options class (a pydantic dataclass); with *verbs*, also register it for them.
 
     ``@options`` alone registers nothing: use it for an instruction's own
-    options class or a shared base. ``@options(verbs=["run", "test"])`` is
-    ``register_options(Cls, verbs=[...])`` at the definition site (the same
-    entries, refused for the same reasons, the entry checker's included), which
+    options class or a shared base. ``@options(verbs=["run", "test"])`` (or
+    ``verbs=otto.EVERY_VERB``) is ``register_options(Cls, verbs=...)`` at the
+    definition site (the same entries, refused for the same reasons, the
+    entry checker's included; a bad ``verbs=`` is refused when
+    ``options(...)`` is called, before the class is built), which
     imports the module at startup; the string form of ``register_options``
     stays the lazy choice. The registration is credited to the module that
     applies the decorator; *overwrite* is ``register_options``'.
@@ -806,6 +893,7 @@ def options(
     ``register_options``'. A subclass of a built class is a new class and
     is decorated as usual.
     """
+    entries = None if verbs is None else _entries(verbs)
     if dataclass_kwargs.get("kw_only", True) is not True:
         raise OptionsRegistrationError(
             f"@options records are keyword-only; drop kw_only={dataclass_kwargs['kw_only']!r}"
@@ -842,12 +930,11 @@ def options(
         # the rule is not a default a caller can switch off.
         call_kwargs["kw_only"] = True
         built = cast("type", pydantic.dataclasses.dataclass(target, **call_kwargs))
-        if verbs is not None:
-            _check_verbs(verbs)
-            _judge_entries(options_key(built), verbs)
+        if entries is not None:
+            _judge_entries(options_key(built), entries)
             OPTIONS.register(
                 name=options_key(built),
-                entry=OptionsEntry(target=built, verbs=tuple(verbs)),
+                entry=OptionsEntry(target=built, verbs=tuple(entries)),
                 overwrite=overwrite,
             )
         setattr(built, _BUILT_MARKER, True)
@@ -908,18 +995,6 @@ def registrations() -> list[Registration]:
     ]
 
 
-def closed_to_options(command: str) -> bool:
-    """Whether the top-level *command*'s commands take no registered flags yet.
-
-    ``host`` is closed: nothing covers a path under it (:func:`covering`),
-    and an entry under it is accepted without being judged
-    (``otto.cli.registry.entry_error``; its resolved group is not judged
-    either), so a class may name it before its commands take the flags.
-    The one place that says so.
-    """
-    return command == "host"
-
-
 def covering(
     path: "Sequence[str]",
     *,
@@ -939,11 +1014,11 @@ def covering(
     imported, so a caller can tell which classes a command takes before it
     pays for any of them.
 
-    A path under a command closed to registered options
-    (:func:`closed_to_options`) is covered by nothing.
+    Every command's path is answered alike: ``("host", "install")`` (``otto
+    host <id> install``, whose host id is not in the path) is covered by a
+    ``"host"`` and a ``"host install"`` entry as ``("run", "install")`` is by
+    ``"run"`` and ``"run install"``.
     """
-    if path and closed_to_options(path[0]):
-        return []
     pool = registrations() if among is None else among
     covers = [
         registration
@@ -978,7 +1053,7 @@ def resolve_registration(registration: Registration) -> OptionsOrigin:
         except Exception as exc:  # any failure to import it, chained below
             # An OttoError, so a reader that walks every command can
             # contain it and `otto run` says it in one line.
-            entries = ", ".join(repr(entry) for entry in registration.entries)
+            entries = ", ".join(_named(entry) for entry in registration.entries)
             raise OptionsRegistrationError(
                 f"options class {key!r}, registered for {entries} by "
                 f"{_who(registration.project)}, cannot be imported: {exc}"
@@ -999,7 +1074,11 @@ def verb_option_classes(verb: str) -> list[OptionsOrigin]:
 
 
 def verbs_for(cls: type) -> "list[OptionVerb] | None":
-    """Return the entries *cls* is registered for, as registered, or ``None`` when it is not."""
+    """Return the entries *cls* is registered for, as stored, or ``None`` when it is not.
+
+    A class registered with ``verbs=otto.EVERY_VERB`` answers
+    ``[otto.EVERY_VERB]``, as one registered with that list does.
+    """
     key = options_key(cls)
     return list(OPTIONS.peek(name=key).verbs) if key in OPTIONS else None
 
@@ -1133,6 +1212,7 @@ def merge_option_params(
     what: str,
     reserved: dict[str, str] | None = None,
     reserved_flags: "Mapping[str, str] | None" = None,
+    registered: "Collection[OptionsOrigin] | None" = None,
 ) -> list[inspect.Parameter]:
     """One keyword-only parameter per field, merged across *origins* by declaring class.
 
@@ -1145,8 +1225,22 @@ def merge_option_params(
     share a word (``--debug``, ``--no-debug``, ``-d``) collide unless they are
     the one field of one declaring class, and so does a field spelled like a
     key of *reserved_flags*, which maps a spelling to who owns it (a command's
-    own parameter).
+    own parameter). Either collision with a command's own parameter ends
+    with its remedy (rename the field; respell the flag) and, for a class
+    that came from a registration, the one shared way out, whatever its
+    entries: or name fewer commands in its ``verbs=`` (and a class
+    registered with ``otto.EVERY_VERB`` then gives up the commands added
+    later). *registered* names the origins that came from one; ``None``
+    means every origin did. A class no registration brought (an
+    instruction's own or body class) has no ``verbs=`` to edit, so its
+    remedy stands alone.
     """
+
+    def way_out(remedy: str, origin: OptionsOrigin) -> str:
+        if registered is None or origin in registered:
+            return f"{remedy}, {_FEWER_COMMANDS}"
+        return remedy
+
     reserved = reserved or {}
     owned_flags: "dict[str, str]" = dict(reserved_flags or {})
     seen: dict[str, OptionsOrigin] = {}
@@ -1159,7 +1253,8 @@ def merge_option_params(
             owner = _owner(origin, declared, param.name)
             if param.name in reserved:
                 raise OptionsCollisionError(
-                    f"{what}: {owner} collides with {reserved[param.name]}; rename the field"
+                    f"{what}: {owner} collides with {reserved[param.name]}; "
+                    f"{way_out('rename the field', origin)}"
                 )
             if param.name in seen:
                 if declared_by[param.name] is not declared:
@@ -1175,7 +1270,7 @@ def merge_option_params(
                 if spelling in owned_flags:
                     raise OptionsCollisionError(
                         f"{what}: flag {spelling} of {owner} collides with "
-                        f"{owned_flags[spelling]}; respell the flag"
+                        f"{owned_flags[spelling]}; {way_out('respell the flag', origin)}"
                     )
                 if spelling in spelled_by:
                     raise OptionsCollisionError(

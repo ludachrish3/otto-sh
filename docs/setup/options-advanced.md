@@ -100,9 +100,11 @@ at startup, before otto builds any command's flags:
   (an `@instruction()`, a backend, a CLI command). A test module may still
   *import* a class that an init module registers, which is how a test reads
   it.
-- **Entries** name commands, such as `"run"`, `"test"` or `"run install"`
+- **Entries** name commands, such as `"run"`, `"test"` or `"run install"`,
+  or all of them, as `verbs=otto.EVERY_VERB`
   ([Naming commands](#naming-commands)). An empty list, an entry that is not
-  one or two command names, an entry named twice, or one covered by another
+  one or two command names, an entry named twice, one covered by another, or
+  `otto.EVERY_VERB` beside another entry
   raises {class}`~otto.params.OptionsRegistrationError` when the class
   registers. Whether an entry names a command that exists is checked once
   every project has loaded ([Errors](#errors)).
@@ -177,19 +179,25 @@ you type it after `otto`, with the dashes of the command's name:
 | `"run <name>"` | that one `otto run` command, for example `"run install"` or `"run get-logs"` |
 | `"<command>"` | another top-level command that accepts registered options (below): that command, or every command under it, for example `"cov"` or a plugin's `"flash"` |
 | `"<command> <name>"` | that one command beneath it, for example `"cov get"` or `"flash erase"` |
+| `"host"` | every `otto host` command, on any host that has it |
+| `"host <name>"` | that one host command. The host id is an argument, not part of the entry: `otto host r1 install` is `"host install"` |
+| `otto.EVERY_VERB` | every command that accepts registered options, the ones added later too |
 
 An entry is one or two words, and it covers every command whose words start
 with it: `"run"` covers `otto run install`, and a two-word entry that names a
 sub-group covers every command beneath that sub-group. An entry covered by
 another entry of the same list is refused (`["run", "run install"]`): drop
-the narrower one.
+the narrower one. `otto.EVERY_VERB` stands alone, as `verbs=otto.EVERY_VERB`
+or `verbs=[otto.EVERY_VERB]`, which are the same; beside another entry it is
+refused too.
 
 **Which commands accept registered options.** The rule is where a command
 is registered ([A project's options on your
 command](../extend/extending-cli-reference.md#a-projects-options-on-your-command)).
 Among otto's commands it gives:
 
-- `otto test`, every `otto run` command, `otto docker`, and `otto cov`
+- `otto test`, every `otto run` command, every `otto host` command,
+  `otto docker`, and `otto cov`
   except its commands that need no lab (`check-stamp`, `kmodcov export` and
   `check`, `embedded-gcov export`, `check` and `finish`);
 - not `otto link`, `otto tunnel`, `otto monitor`, or the commands that need
@@ -197,9 +205,16 @@ Among otto's commands it gives:
 
 A plugin's command says for itself. An entry that names a command that does
 not accept is an error, and an entry such as `"cov"` passes over the
-commands beneath it that do not accept, without an error. An entry under
-`host` (`"host"`, `"host install"`) is accepted and offers nothing yet:
-`otto host` commands offer no registered class's flags.
+commands beneath it that do not accept, without an error.
+
+Under `otto host <id> <command>`, the flags come after the command, and a
+class's flags are the ones its entries cover for that command: a class
+registered for `"host install"` is on `otto host r1 install` and on no other
+host command. The flags are validated before the command runs, shown under
+`-n` ({doc}`../cli/dry-run`), and offered by TAB for the host's own class and
+the projects that take part. `otto host`'s own options (`--hop`, `--term`,
+`--transfer`) are parsed before the command and are not reserved. See
+{doc}`../cli/host/index`.
 
 **A command of a plugin that may not be installed.** An entry that names a
 command otto does not have is an error, and otto cannot tell a plugin that is
@@ -214,6 +229,19 @@ from otto import register_options
 if find_spec("flash_tools") is not None:  # the plugin that adds `otto flash`
     register_options("acme_flash_options:AcmeFlash", verbs=["flash"])
 ```
+
+### Naming commands instead of every command
+
+`verbs=otto.EVERY_VERB` is the simple choice: the flag is on every command
+that accepts registered options, and on each command added later, by otto or
+by a plugin. Name commands instead when a field means something only to some
+of them, such as `verbs=["run", "test", "host install"]`, or when a plugin's
+command has a parameter you would rather not meet. An entry covers a command
+and everything beneath it, the ones added later included: `"run"` gets each
+new instruction and `"host"` each new host command. The price is that a class
+with named commands never gets a command added later outside those: a new
+top-level command, such as a plugin's, is not on it until you add the entry
+yourself.
 
 ## Which commands run which hook
 
@@ -248,7 +276,7 @@ cannot tell. That is often what you want: an `install` that reads
 not, the rule is: **offer a flag on every command where a user must be able
 to set what the hook reads, and say what the hook does with the default
 elsewhere.** For the `install` above, that is
-`verbs=["run install", "test"]`.
+`verbs=["run install", "test", "host install"]`, or `verbs=otto.EVERY_VERB`.
 
 ## Reading the values
 
@@ -490,7 +518,10 @@ The command's own flags take part too, by name and by spelling, and so do
 `--cov`, `-m`, ...), so a registered field named `iterations`, or one spelled
 `--random`, is the same error. For an `otto run` command they are the
 instruction's own `options=` class and its parameters. For a plugin's command
-they are the command's parameters. The error names both owners.
+they are the command's parameters. For an `otto host` command they are the
+host method's parameters. For every command, the command function's context
+parameter takes part by its name too: a field named `ctx`, where the function's
+context parameter is `ctx`, is the same error. The error names both owners.
 
 The error is found when that command's flags are built: when it runs, or
 when its `--help` is asked for. It stops that command before any test or
@@ -500,6 +531,34 @@ part are compared, so two projects that never take part in the same command
 do not collide; with no lab selected every project takes part, and they do.
 Names your project shares with others are safest with a prefix
 (`acme_debug_level`).
+
+### What a later command can do to an every-command class
+
+A class registered with `otto.EVERY_VERB` meets every command that accepts
+registered options, including one a new otto release or a plugin adds. If
+that command's own parameter is spelled like one of the class's fields,
+`otto.EVERY_VERB` has put the field on a command nobody checked it against.
+The command then stops, with an error naming both owners, as above, and no
+other command is affected. There are two ways out, and the error names them:
+
+- rename the field (`acme_debug_level`, below), or respell the flag, when
+  only the spelling clashes;
+- name fewer commands in `verbs=`: a class with named commands never
+  meets a command added later outside the ones it names, and gives up
+  those. A command added beneath a named one is still covered: `"host"`
+  meets each new host command, so the next section still applies.
+
+### One namespace with every host command
+
+`"host"` and `otto.EVERY_VERB` put a field beside the parameters of every
+`otto host` command, about forty of them, with names such as `user`, `force`,
+`timeout`, `sudo`, `owner` and `wait`, and the command function's context
+parameter. A host command added later can take a new parameter, so a short
+field name that is free today may clash with one. A prefix keeps the field
+yours: `acme_debug_level`, as in the advice above. A name you share with
+other projects needs it most: two projects that take part together, each
+with an every-command class, collide on every command that accepts both
+when they spell one name.
 
 ## Sharing fields by inheritance
 
@@ -581,9 +640,11 @@ Cannot run commands while a project fails to load (see warnings above).
 
 and exit status 1; otherwise the warning is all you see. The first word of
 every entry, and every `"run <name>"` entry, is checked at startup. Any
-other two-word entry is checked when its group is first used, by a command
-beneath it or by its `--help`, so a mistake in `"flash erase"` is seen only
-under `otto flash`.
+other two-word entry (`"flash erase"`, `"host instal"`) is checked when its
+group is first used, by a command beneath it or by its `--help`, and when
+the completion cache is rebuilt. On a cold cache, `otto --help` prints the
+warning for a bad two-word entry; under TAB it goes only to the debug log,
+since a TAB never prints.
 
 **A registration made after startup**, from a module that a command imports
 when it runs, is checked when it is made: a bad entry raises
@@ -595,7 +656,9 @@ for):
 
 - two fields that meet on the command with one name or one spelling raise
   {class}`~otto.params.OptionsCollisionError`
-  ([One flag per name on a command](#one-flag-per-name-on-a-command));
+  ([One flag per name on a command](#one-flag-per-name-on-a-command)),
+  which a class registered with `otto.EVERY_VERB` can meet on a command added
+  later ([What a later command can do](#what-a-later-command-can-do-to-an-every-command-class));
 - a class registered by string that cannot be imported stops the command,
   naming the class, its entries and its project:
   `options class 'acme_device_options:DeviceTestOptions', registered for 'test' by project 'acme', cannot be imported: ...`.

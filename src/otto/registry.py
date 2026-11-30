@@ -345,19 +345,27 @@ class _CompletionSnapshot:
     """The one record the snapshot lives on, so no function rebinds a module global."""
 
     names: "dict[str, Any] | None" = None
+    host_class_views: "dict[str, Any] | None" = None
 
 
 _COMPLETION_SNAPSHOT: _CompletionSnapshot = _CompletionSnapshot()
 
 
-def set_completion_names(names: "dict[str, Any] | None") -> None:
+def set_completion_names(
+    names: "dict[str, Any] | None", host_class_views: "dict[str, Any] | None" = None
+) -> None:
     """Install the completion-cache snapshot: the slot's installing write.
+
+    *names* is the ``names`` section's payload; *host_class_views* the
+    ``shim`` tree's per-host-class verb views (``{class name: {verb:
+    node}}``), when that section was servable in the same read.
 
     Only :mod:`otto.cli.main`'s entry calls it, on the completion fast path and
     for the root help screen; ``tests/unit/test_slot_installers.py`` fails on
     any other caller. :func:`clear_completion_names` is the one other write.
     """
     _COMPLETION_SNAPSHOT.names = names
+    _COMPLETION_SNAPSHOT.host_class_views = host_class_views
 
 
 def clear_completion_names() -> None:
@@ -368,6 +376,7 @@ def clear_completion_names() -> None:
     fails on any other caller.
     """
     _COMPLETION_SNAPSHOT.names = None
+    _COMPLETION_SNAPSHOT.host_class_views = None
 
 
 def get_completion_names() -> "dict[str, Any] | None":
@@ -391,6 +400,17 @@ def get_completion_names() -> "dict[str, Any] | None":
       prefers this over the live registry.
     """
     return _COMPLETION_SNAPSHOT.names
+
+
+def get_completion_host_class_views() -> "dict[str, Any] | None":
+    """Return the cached per-host-class verb views when the completion fast path has them.
+
+    ``{class name: {verb: node}}``, each node as the ``shim`` tree stores it
+    (``otto.config.completion_tree``): the verb's own parameter rows and the
+    uses that cover it. ``None`` when no snapshot is installed or its read
+    found no servable ``shim`` section.
+    """
+    return _COMPLETION_SNAPSHOT.host_class_views
 
 
 # ── Engine-wide state ───────────────────────────────────────────────────

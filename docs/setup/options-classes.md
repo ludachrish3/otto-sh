@@ -17,10 +17,12 @@ Declare the option once, as a field of an **options class**:
 ```
 
 The field becomes the flag `--debug-level`: underscores turn into dashes.
-`verbs=["run", "test"]` adds it to every `otto run` command
-(`otto run install`, `otto run status`, your own {term}`instructions <instruction>`, ...) and to
-`otto test`, and to no other command. A class can name other commands too
-([Naming commands](options-advanced.md#naming-commands)).
+`verbs=otto.EVERY_VERB` adds it to every command that [accepts registered
+options](options-advanced.md#naming-commands): `otto run install`, `otto run status`, your own
+{term}`instructions <instruction>`, `otto test`, each `otto host` command, ...
+It is on commands added later too, and if one of them has a parameter of the
+same name, otto reports the clash. A class can name only some commands
+instead ([Naming commands](options-advanced.md#naming-commands)).
 
 Put the class in your project's **init module**, which otto imports at
 startup for every command. In a project made by `otto init`, that is
@@ -28,7 +30,9 @@ startup for every command. In a project made by `otto init`, that is
 with dashes turned into underscores (`my-lab` gives `my_lab_instructions`).
 That file already has a class `ProjectOptions` registered with
 `verbs=["run", "test"]`. Adding the `debug_level` field to it is all this
-step needs. The class name is yours to choose: this page says `Acme`, and in
+step needs for `otto run` and `otto test`; change its `verbs=` to
+`otto.EVERY_VERB`, as above, to have the flag on `otto host` commands too.
+The class name is yours to choose: this page says `Acme`, and in
 a generated project you would write `otto.get_options(ProjectOptions)`. In a
 project you made by hand, the init module is the one named in the `init`
 list of `.otto/settings.toml` ({doc}`../configuration/settings`).
@@ -37,6 +41,7 @@ Now the flag works:
 
 ```bash
 otto run install --debug-level 3
+otto host router1 install --debug-level 3
 ```
 
 ## Using it on the host
@@ -64,7 +69,9 @@ list is in
 [Which commands run which hook](options-advanced.md#which-commands-run-which-hook).
 
 `otto run install --debug-level 3` runs
-`agent-install --log-level 3`. So does a test marked
+`agent-install --log-level 3`. So does
+`otto host router1 install --debug-level 3`, which installs the product on
+that one host. So does a test marked
 `@pytest.mark.ensure("installed")` (the test below): the marker installs the
 product before the test runs, with the value from the same command line:
 
@@ -101,7 +108,7 @@ In an instruction ({doc}`writing-instructions`):
 
 `otto.get_options` returns an `Acme`, so your editor knows that
 `debug_level` is an `int`. Under a command the class does not cover, such as
-`otto host`, it returns the class's defaults.
+`otto link`, it returns the class's defaults.
 
 ## An option for one instruction
 
@@ -140,7 +147,8 @@ otto run install --debug-level 3 --channel beta
 ```
 
 `install` also runs under other commands, such as `otto test` with the
-`ensure` marker, which have no `--channel` flag; there it reads the
+`ensure` marker and `otto host router1 install`, which have no `--channel`
+flag; there it reads the
 class's default, `"stable"`. Why a hook should read classes that cover every command
 it runs under is on the advanced page, in
 [Which commands run which hook](options-advanced.md#which-commands-run-which-hook).
@@ -160,7 +168,7 @@ from pydantic import Field
 import otto
 
 
-@otto.options(verbs=["run", "test"])
+@otto.options(verbs=otto.EVERY_VERB)
 class Acme:
     debug_level: Annotated[int, typer.Option(help="Product debug log level.")] = Field(
         default=0, ge=0

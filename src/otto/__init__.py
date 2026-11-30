@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from otto.host.app_shell import AppShell, Parsed
     from otto.host.login_proxy import Cred, register_login_proxy
     from otto.host.session_setup import SetupContext, register_session_setup
-    from otto.params import get_options, options, register_options, use_options
+    from otto.params import EVERY_VERB, get_options, options, register_options, use_options
     from otto.project.actions import ProjectActions, register_project_actions
     from otto.project.state import InstallState
     from otto.result import CommandResult, Result, Results, ShellResult
@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from .labs.loader import load_lab
 
 __all__ = [
+    "EVERY_VERB",
     "AppShell",
     "CommandResult",
     "Cred",
@@ -78,6 +79,7 @@ __all__ = [
 
 # name -> (source module, attribute) resolved on first access by __getattr__.
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "EVERY_VERB": ("otto.params", "EVERY_VERB"),
     "options": ("otto.params", "options"),
     "register_options": ("otto.params", "register_options"),
     "get_options": ("otto.params", "get_options"),

@@ -6,8 +6,8 @@ holds the dispatched command's mark over the dispatch, so a group callback's
 read raises; ``ensure_lab_context`` holds it over the lab build and moves it
 onto the context, and the lab-free leaf invoke holds it for the leaf.
 ``settle_options`` clears it for a leaf that records nothing (``otto host <id>
-<command>``: defaults, §6 item 8), and for a group that runs with no child; a
-command prepared when it is invoked records over it.
+<command>`` that no class covers: defaults, §6 item 8), and for a group that
+runs with no child; a command prepared when it is invoked records over it.
 """
 
 import contextvars
@@ -353,14 +353,8 @@ def test_a_lab_free_leaf_in_a_group_that_records_nothing_reads_defaults_in_its_b
 
 
 def test_a_host_command_body_reads_defaults(monkeypatch):
-    """Through the dispatch ``tests/unit/cli/test_host.py`` drives, with the real lab context."""
-    from unittest.mock import patch
-
-    from typer.testing import CliRunner
-
-    from otto.cli.main import app
-    from otto.inventory import InventoryView
-    from otto.session.lab import BuiltLab
+    """Through the host dispatch, with the real lab context: no class covers ``host exec``."""
+    from tests._fixtures.host_dispatch import invoke_host
     from tests.unit.cli.test_host import _make_host_with_session
 
     mock_host = _make_host_with_session([("", 0)])
@@ -371,19 +365,7 @@ def test_a_host_command_body_reads_defaults(monkeypatch):
         seen.append(otto.get_context().verb)
 
     mock_host.exec = exec_reading  # type: ignore[method-assign]
-    patch_bootstrap(monkeypatch, [])
-    monkeypatch.setattr(
-        "otto.session.lab.build_lab_and_view",
-        lambda projects, labs, **_kw: BuiltLab(
-            lab=Lab(name="x"), view=InventoryView.of_default(inventory=None)
-        ),
-    )
-    with (
-        patch("otto.cli.invoke.ensure_cli_session"),
-        patch("otto.logger.management.create_output_dir"),
-        patch("otto.fleet.get_host", return_value=mock_host),
-    ):
-        result = CliRunner().invoke(app, ["--lab", "x", "-R", "host", "router1", "exec", "ls"])
+    result = invoke_host(monkeypatch, {"router1": mock_host}, ["host", "router1", "exec", "ls"])
     assert seen == [Knobs(), "host"], (result.output, result.exception)
 
 

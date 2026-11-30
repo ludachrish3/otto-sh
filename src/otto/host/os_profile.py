@@ -848,7 +848,18 @@ def selects_builtin(*, name: str, data: ProfileContext) -> bool:
     layer = _answering_layer(name=name, data=data)
     if layer == "builtin":
         return True
-    if layer != "host_class" or name not in _BUILTIN_CLASS_NAMES:
+    return layer == "host_class" and holds_builtin_class(name)
+
+
+def holds_builtin_class(name: str) -> bool:
+    """Return whether host-class *name* is registered with otto's own built-in class.
+
+    False for a name otto does not build in, and for a built-in name a
+    project re-registered (``overwrite=True``) with a class of its own.
+    Compared by identity once both are resolved: a stored record changes
+    from ``Ref`` to class when read, so records are never compared.
+    """
+    if name not in _BUILTIN_CLASS_NAMES or name not in HOST_CLASSES:
         return False
     own = dict(_builtin_host_classes())[name].cls
     own_cls = own.resolve() if isinstance(own, Ref) else own

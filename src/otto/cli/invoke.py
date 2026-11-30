@@ -29,6 +29,7 @@ from ..config._typer import (
     attached_position,
     built_spellings,
     carrier,
+    context_param_name,
     get_current_context,
     own_params,
 )
@@ -3792,7 +3793,9 @@ def offered_options(ctx: typer.Context, spec: "CommandSpec") -> "Offer | None":
     classes are merged
     (:func:`~otto.params.merge_option_params`) with the command's other own
     parameters reserved by name and by spelling, ``-h``/``--help``
-    included. A collision raises ``OptionsCollisionError`` naming both
+    included, and the parameter its function takes the click context in
+    (``otto.config._typer.context_param_name``), which has no
+    spelling. A collision raises ``OptionsCollisionError`` naming both
     owners, and a class that cannot be imported ``OptionsRegistrationError``,
     from this command's own parse or ``--help`` only.
     """
@@ -3896,6 +3899,9 @@ def _offer(ctx: typer.Context, spec: "CommandSpec") -> "Offer | None":
         for param in mine
         if param.name and param.name not in own_fields
     }
+    context_name = context_param_name(command.callback)
+    if context_name is not None and context_name not in reserved:
+        reserved[context_name] = f"the context parameter {context_name!r} of {what}"
     reserved_flags = {
         word: reserved[param.name]
         for param in mine
@@ -3907,6 +3913,7 @@ def _offer(ctx: typer.Context, spec: "CommandSpec") -> "Offer | None":
         what=what,
         reserved=reserved,
         reserved_flags=reserved_flags,
+        registered=origins,
     )
     carried = carrier(merged)
     return Offer(

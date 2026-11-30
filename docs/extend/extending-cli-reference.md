@@ -278,7 +278,12 @@ otto's own completion sources.
 named or spelled like one of your command's parameters is an error on that
 command ([One flag per name on a command](../setup/options-advanced.md#one-flag-per-name-on-a-command)
 has the details). Adding a parameter to a command that projects already use
-can therefore break a project that spells the same name.
+can therefore break a project that spells the same name. A class a project
+registered with `otto.EVERY_VERB` reaches your command without naming it, so
+the names of your parameters, and of your function's context parameter, are
+names such a class should not spell; the error it gets says to rename the
+field (or respell the flag) or to name fewer commands instead
+([What a later command can do](../setup/options-advanced.md#what-a-later-command-can-do-to-an-every-command-class)).
 
 **A group's own callback cannot read them.** It runs before its command's
 flags are parsed. Your registration decides what a read there does, not the
