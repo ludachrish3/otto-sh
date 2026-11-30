@@ -322,7 +322,7 @@ To upgrade:
   `terminal=False` to `super().exec()` where the call can take it: no
   `sudo=`, no `expects=` and no user reached by switching. Whether the
   user's aliases reach those commands is the override's choice; how it opts
-  in is in {ref}`otto-own-exec`.
+  in is in {ref}`own-commands-in-an-override`.
 - (run-exec-owned)=
   A host class that overrides `_run_exec`: take the keyword `owned`
   (`owned: bool = False`) and pass it on, with `exec_input`, to the base
