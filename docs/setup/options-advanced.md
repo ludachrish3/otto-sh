@@ -422,6 +422,12 @@ same rule: the registered option flags of its `install` body's class are not on
 `otto run install` while the project is out of scope. otto's own classes,
 and a class registered outside any project, are always offered.
 
+Being required is not taking part. When `radio-app` requires `lib` and
+`lib`'s own `lab_patterns` do not match the selected lab, `lib`'s root
+commands and standalone instructions are offered because `radio-app` takes
+part ({ref}`project-scope-help`), but `lib`'s registered option flags are
+not: `lib` is out of scope, and everything below applies to it.
+
 When a project is out of scope:
 
 - Its registered option flags are not offered: they are not in `--help`, and typing one is the
