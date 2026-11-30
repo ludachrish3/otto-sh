@@ -130,4 +130,5 @@ line links to the one place that answers it.
 - support a device otto doesn't support yet — {doc}`extend/custom-host-classes`
 - chart metrics from my own command output — {doc}`extend/custom-parsers`
 - connect otto to my team's reservation system — {doc}`extend/reservation-backends`
+- check reservations from my own tool — {doc}`extend/reservation-library`
 - read hosts from my own inventory system — {doc}`extend/inventory-backends`

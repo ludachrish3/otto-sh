@@ -38,7 +38,7 @@ inverted "who holds this resource, and until when?" query implements
 ``holders``.  Both are detected structurally with ``isinstance`` — implement
 the method or don't.  Omitting ``holders`` degrades only the refusal message,
 which then reports the holders as unknown;
-:doc:`../extend/reservation-backends` is the implementer's guide to both.
+:doc:`../extend/reservation-backends` is the implementer's contract for both.
 
 Extension points for implementers
 ---------------------------------
