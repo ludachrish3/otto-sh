@@ -189,6 +189,37 @@ def test_a_field_named_like_an_otto_flag_collides():
         )
 
 
+def test_a_class_no_registration_brought_is_not_told_to_edit_its_verbs():
+    """An instruction's body class collides with a command's parameter: its remedy stands alone.
+
+    It has no ``verbs=``; a registered class keeps the shared way out.
+    """
+
+    @options
+    class Body:
+        iterations: int = 3
+
+    body = OptionsOrigin(Body, "project_a")
+    kwargs = {
+        "what": "otto run go",
+        "reserved": {"iterations": "parameter 'iterations' of otto run go"},
+    }
+    with pytest.raises(OptionsCollisionError) as alone:
+        merge_option_params([body], registered=[], **kwargs)
+    assert str(alone.value).endswith("; rename the field")
+    assert "verbs=" not in str(alone.value)
+    with pytest.raises(OptionsCollisionError) as shared:
+        merge_option_params([body], registered=[body], **kwargs)
+    assert str(shared.value).endswith(
+        "; rename the field, or name fewer commands in its verbs= "
+        "(a class registered with otto.EVERY_VERB then gives up the commands added later)"
+    )
+    flags = {"--iterations": "parameter 'iterations' of otto run go"}
+    with pytest.raises(OptionsCollisionError) as respelled:
+        merge_option_params([body], what="otto run go", reserved_flags=flags, registered=[])
+    assert str(respelled.value).endswith("; respell the flag")
+
+
 def test_flattening_instances_merges_fields_and_refuses_conflicting():
     register_options(ForTestOnly, verbs=["test"])
     register_options(RunOnly, verbs=["run", "test"])

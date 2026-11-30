@@ -117,9 +117,16 @@ def test_coverage_keeps_the_projects_it_is_handed_and_registrations_nobody_owns(
     assert [r.project for r in covering(path)] == ["a", "b", None]
 
 
-def test_coverage_under_host_is_empty_until_host_commands_take_flags():
+def test_coverage_under_host_is_the_coverage_of_any_path():
     register_options(A, verbs=["host install"])
-    assert covering(("host", "install")) == []
+    register_options(B, verbs=["host"])
+    key_a, key_b = otto.params.options_key(A), otto.params.options_key(B)
+    assert [r.key for r in covering(("host", "install"))] == [key_a, key_b]
+    assert [r.key for r in covering(("host", "ls"))] == [key_b]
+
+
+def test_closed_to_options_is_gone():
+    assert not hasattr(otto.params, "closed_to_options")
 
 
 def test_coverage_over_handed_registrations_asks_no_registry():

@@ -454,8 +454,7 @@ def entry_error(
     resolution and the checker of a late registration all call:
 
     - the first word must be a registered command (a close match is
-      suggested); an entry under a command closed to registered options
-      (``otto.params.closed_to_options``) passes;
+      suggested);
     - a one-word entry's registration must accept registered options
       (:func:`~otto.cli.invoke.spec_accepts_options`), judged without
       importing the command;
@@ -466,23 +465,28 @@ def entry_error(
       ``None`` while it is not resolved) must name a command or sub-group
       beneath it; a command must accept
       (:func:`~otto.cli.invoke.leaf_accepts_options`), and so must at least
-      one command under a sub-group. ``run`` is judged so too.
+      one command under a sub-group. ``run`` is judged so too, and so is
+      ``host``, against the verbs of every registered host class together
+      (its group lists them all when no host id is given).
+
+    ``otto.EVERY_VERB`` names no command, so it is never a bad entry: it
+    covers whichever commands accept, and passes over the rest.
 
     It imports no command module but :mod:`otto.cli.run`, and that only for
     a ``"run <name>"`` entry. It locates commands; it does not decide whether
     a command marks, attaches or completes registered flags.
     """
-    from ..params import _who, closed_to_options
+    from ..params import EVERY_VERB, _who
     from .invoke import spec_accepts_options
 
+    if entry == EVERY_VERB:
+        return None
     who = _who(registration.project)
     said = f"options class {registration.key!r}, registered for {entry!r} by {who}"
     words = entry.split()
     first = words[0]
     if first not in CLI_COMMANDS:
         return f"{said}: otto has no command {first!r}{_close(first, CLI_COMMANDS.names())}"
-    if closed_to_options(first):
-        return None
     spec = CLI_COMMANDS.peek(name=first)
     if len(words) == 1:
         if spec_accepts_options(spec):
@@ -520,6 +524,8 @@ class _Judged:
     """``(key, entry, at_resolution)`` for each entry judged: at startup, or with its group."""
     reported: "set[tuple[str, str]]" = field(default_factory=set)
     """``(key, entry)`` for each entry whose error is on the result."""
+    logged: "set[tuple[str, str]]" = field(default_factory=set)
+    """``(key, entry)`` for each entry judged quietly (logged, not reported) with its group."""
 
 
 _JUDGED = _Judged()
@@ -531,6 +537,7 @@ def _judged_for(result: "BootstrapResult") -> _Judged:
         _JUDGED.result = result
         _JUDGED.pairs.clear()
         _JUDGED.reported.clear()
+        _JUDGED.logged.clear()
     return _JUDGED
 
 
@@ -584,20 +591,26 @@ def check_option_entries(result: "BootstrapResult") -> None:
             _judge(result, registration, entry, group_of=lambda _: None)
 
 
-def check_group_entries(result: "BootstrapResult", spec: CommandSpec, group: Any) -> None:
+def check_group_entries(
+    result: "BootstrapResult", spec: CommandSpec, group: Any, *, quiet: bool = False
+) -> None:
     """Judge the two-word entries under *spec*'s name against its resolved *group*.
+
+    One judgement (:func:`entry_error`) for every group, ``run``, ``cov``,
+    ``host`` and a plugin's alike, called wherever the group is resolved for
+    real (``otto.cli.main._judge_group_entries``): a dispatch or a
+    ``--help``, a TAB, and the completion-cache rebuild's walk.
 
     Each error is appended to *result* as :func:`check_option_entries`
     appends one; an entry already judged against the group for *result*, or
-    one whose error is already on it, is not judged again. The group of a
-    command closed to registered options (``otto.params.closed_to_options``)
-    is not judged here. It locates commands; it does not decide whether a
-    command marks, attaches or completes registered flags.
+    one whose error is already on it, is not judged again. With *quiet* (an
+    invocation that answers a TAB, which never prints or fails) each error
+    goes to the debug log only, once per result: nothing is appended and the
+    entry is not recorded as judged, so the next real parse of the group
+    reports it. It locates commands; it does not decide whether a command
+    marks, attaches or completes registered flags.
     """
-    from ..params import closed_to_options, registrations
-
-    if closed_to_options(spec.name):
-        return
+    from ..params import registrations
 
     judged = _judged_for(result)
     for registration in registrations():
@@ -608,8 +621,40 @@ def check_group_entries(result: "BootstrapResult", spec: CommandSpec, group: Any
             pair = (registration.key, entry, True)
             if pair in judged.pairs or (registration.key, entry) in judged.reported:
                 continue
+            if quiet:
+                if (registration.key, entry) not in judged.logged:
+                    judged.logged.add((registration.key, entry))
+                    _log_quietly(_quiet_entry_error(registration, entry, group))
+                continue
             judged.pairs.add(pair)
             _judge(result, registration, entry, group_of=lambda _: group)
+
+
+def _quiet_entry_error(registration: "Registration", entry: str, group: Any) -> "str | None":
+    """:func:`entry_error` for an invocation that answers a TAB, which must never fail.
+
+    A group that cannot be judged (its ``list_commands`` raises, say) is
+    contained as the completion offer contains a body class that fails
+    (``otto.cli.invoke._body_origins``): the failure becomes the message
+    logged, and the next real parse of the group judges it out loud.
+    """
+    from ..errors import is_containable
+
+    try:
+        return entry_error(registration, entry, group_of=lambda _: group)
+    except BaseException as exc:
+        if not is_containable(exc):
+            raise
+        return f"{entry!r} of {registration.key!r} could not be judged: {exc!r}"
+
+
+def _log_quietly(message: "str | None") -> None:
+    """Send a bad entry's *message* to the debug log, for an invocation that prints nothing."""
+    if message is None:
+        return
+    import logging
+
+    logging.getLogger(__name__).debug(f"options entry, reported by the next real parse: {message}")
 
 
 def refuse_bad_entries(

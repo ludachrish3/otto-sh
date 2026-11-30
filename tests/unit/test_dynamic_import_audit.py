@@ -747,6 +747,7 @@ CYCLE_AT = {
 # "pkg.module:attr", or "pkg.module" for a module. Duplicates are separate sites.
 STRING_EDGES: list[tuple[str, str, str]] = [
     # The root facade, the module otto at entry.
+    ("otto/__init__.py", "otto.params:EVERY_VERB", FACADE_BINDING),
     ("otto/__init__.py", "otto.params:options", FACADE_BINDING),
     ("otto/__init__.py", "otto.params:register_options", FACADE_BINDING),
     ("otto/__init__.py", "otto.params:get_options", FACADE_BINDING),

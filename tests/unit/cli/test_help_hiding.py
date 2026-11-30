@@ -148,7 +148,11 @@ def _no_bootstrap(monkeypatch) -> "list[bool]":
 
 def _install_warm(monkeypatch, names: "dict[str, Any]") -> None:
     """Make ``entry()``'s cache read serve *names*, as a warm cache does."""
-    monkeypatch.setattr("otto.cli.main._cached_names_payload", lambda projects: names)
+    from otto.cli.main import CachedNames
+
+    monkeypatch.setattr(
+        "otto.cli.main._cached_names_payload", lambda projects: CachedNames(names, None)
+    )
     monkeypatch.setattr(
         "otto.config.project.discover", lambda *a, **k: SimpleNamespace(projects=[])
     )

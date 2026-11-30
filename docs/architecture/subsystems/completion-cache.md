@@ -113,8 +113,9 @@ in `otto.config.completion_cache` is the one list of them.
   flags as completion rows under its registry key, and `uses`, one per
   registration and per project-instruction body, each with its key, its
   project and its entries. A class that cannot be imported or described is
-  left out, alone. Each leaf of the `shim` tree that a use covers carries
-  `candidates`, the indexes of those uses, and `candidates_at`, the index in
+  left out, alone. Each leaf of the `shim` tree and of each host-class view
+  (`host_classes`, the verbs `otto host <id>` offers for a host of that
+  class) that a use covers carries `candidates`, the indexes of those uses, and `candidates_at`, the index in
   its `params` where their rows go: after the parameters the command's
   function declares and before what Typer appends (its completion options
   and the help option), the place `otto.config._typer.attached_position`
@@ -130,7 +131,25 @@ in `otto.config.completion_cache` is the one list of them.
   `stub_param_from_row`), through the command's attached parameters. They union and never merge, so a collision that
   stops the live command cannot fail a TAB. The fast path rebuilds no value
   completer for a row; the shim answers a row's declared source as it
-  answers any other site. Like the entries and values below, the
+  answers any other site. The fast path reads the host-class views too:
+  `entry()` reads the `shim` section in the same open as `names`, as an
+  optional section (one that is not servable leaves the views out, and
+  `names` is served alone), and for a host whose class this process has not
+  registered (a project's, whose init module a warm TAB never runs)
+  `otto host <id>` offers that class's view as its menu, and each verb the
+  view holds resolves one of two ways. A verb the class inherits unchanged
+  from a built-in class carries `inherits`, that class's name, which the
+  writer decides by identity on the live classes
+  (`otto.cli.expose.builtin_verb_provider`): it resolves through the
+  built-in class, which every process registers, so it is that class's real
+  command and completes its values as the command does. Every other verb, an
+  override or one only the class has, is rebuilt from its rows
+  (`otto.cli.expose.view_verb_command`, through `stub_param_from_row`): it
+  parses as the class's own command and offers its covering flags, but,
+  like every row the fast path rebuilds, it suggests no value (the shim
+  does, from the row's source; #1504). A view verb without `inherits` is
+  rebuilt from its rows. Nothing is imported either way. Like the entries
+  and values below, the
   candidates follow the selection at TAB: the readers keep a use only when
   its `project` is one the run keeps: the in-process reader through
   `otto.params.covering`, the shim through `otto.pre_lab_scope.admitted` with
@@ -704,7 +723,7 @@ change a cached flag. The schema history is in the comments above
 payload when `otto test` became a single command, 22 added `test_options`,
 and 23 removed the `tests` section, whose static scan of the test files was
 the last thing in a rebuild that read one. 26 added
-`docker_default_parent_by_lab`, 34 added `option_candidates`, whose rows replace `test_options`, and 35 added the scope metadata (`project_scopes`, `owners`, `offered_labs`, `builtin_markers`, and each row's and node's `admission`, `owners` and `scoped`).
+`docker_default_parent_by_lab`, 34 added `option_candidates`, whose rows replace `test_options`, and 35 added the scope metadata (`project_scopes`, `owners`, `offered_labs`, `builtin_markers`, and each row's and node's `admission`, `owners` and `scoped`), and 36 gave the host-class views their candidates.
 
 ## What it costs, and the guards that hold it
 

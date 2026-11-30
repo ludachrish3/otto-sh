@@ -303,7 +303,13 @@ CACHE_FILENAME = "completion_cache.json"
 #      records every project and entry; readers filter by them. A v34 entry
 #      has neither, so a reader would show everything under every selection:
 #      it is dropped.
-SCHEMA_VERSION = 35
+# v36: each verb of a host-class view (the tree's "host_classes") that a use
+#      covers carries "candidates" and "candidates_at", as a tree leaf does.
+#      A v35 view has none, so a TAB on a known host id would under-offer:
+#      it is dropped. A verb a class inherits unchanged from a built-in class
+#      carries "inherits", that class's name; a view verb without it is
+#      rebuilt from its rows (the key's absence is never an error).
+SCHEMA_VERSION = 36
 
 # A conftest holds no test of its own, but pytest loads it before collecting
 # anything under its directory, so the per-file tables watch every one.
@@ -967,6 +973,7 @@ def read_sections(
     names: "Collection[str]",
     *,
     digests: dict[str, str] | None = None,
+    optional: "Collection[str]" = (),
 ) -> dict[str, dict[str, Any]] | None:
     """Return the validated payload per requested section, or ``None``.
 
@@ -994,6 +1001,12 @@ def read_sections(
     paths (statted, never recomputed) and its TTL class (``ttl_seconds``,
     enforced against its own ``generated_at``), so a read never prepares a
     lab source or globs. An entry without them is a miss.
+
+    *optional* names further sections served from the SAME open when they
+    are servable and simply left out of the result when they are not: they
+    never turn the read into a miss. A derived section's digest is composed
+    from its children's, so an optional section derived from a requested one
+    costs no file operation.
     """
     from .cache_sections import (
         _StoredKeysMissingError,
@@ -1005,6 +1018,7 @@ def read_sections(
     # Resolve names FIRST: an unknown section is a caller bug and must raise
     # even when the cache file is absent, not read as a miss.
     chosen = [section_by_name(name) for name in names]
+    extra = [section_by_name(name) for name in optional if name not in names]
     if not projects:
         return None
     cache_path = _cache_path()
@@ -1021,23 +1035,31 @@ def read_sections(
         return None
 
     try:
-        fresh = section_digests(projects, chosen, known=digests, stored=stored)
+        fresh = section_digests(projects, [*chosen, *extra], known=digests, stored=stored)
     except _StoredKeysMissingError:
         return None
     if digests is not None:
         digests.update(fresh)
 
     now = time.time()
-    payloads: dict[str, dict[str, Any]] = {}
-    for section in chosen:
-        entry = stored.get(section.name)
+
+    def servable(name: str) -> "dict[str, Any] | None":
+        entry = stored.get(name)
         ttl = stored_ttl_seconds(entry)
         if ttl is None:
             return None
-        payload = _section_payload_if_fresh(entry, fresh[section.name], ttl=ttl, now=now)
+        return _section_payload_if_fresh(entry, fresh[name], ttl=ttl, now=now)
+
+    payloads: dict[str, dict[str, Any]] = {}
+    for section in chosen:
+        payload = servable(section.name)
         if payload is None:
             return None
         payloads[section.name] = payload
+    for section in extra:
+        payload = servable(section.name)
+        if payload is not None:
+            payloads[section.name] = payload
     return payloads
 
 

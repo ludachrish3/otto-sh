@@ -174,8 +174,27 @@ async def test_the_instruction_example_sets_the_level_on_every_host(example, mon
     assert [h.ran for h in hosts] == [["agent-ctl log-level 3"]] * 2
 
 
-def test_the_class_is_registered_for_run_and_test(example):
-    assert verbs_for(example.Acme) == ["run", "test"]
+def test_the_class_is_registered_for_every_command(example):
+    assert verbs_for(example.Acme) == [otto.EVERY_VERB]
+
+
+def test_it_covers_host_install_too(example):
+    assert [r.key for r in covering(("host", "install"))] == [options_key(example.Acme)]
+
+
+@pytest.mark.asyncio
+async def test_the_debug_level_reaches_the_install_hook_from_a_host_install_flag(
+    example, make_otto_context
+):
+    ctx = make_otto_context()
+    binding = set_context(ctx)
+    try:
+        ctx.bind_verb_options(verb="host", command="install", kwargs={"debug_level": 3})
+        host = _FakeHost()
+        await example.Agent().install(host)
+    finally:
+        reset_context(binding)
+    assert host.ran == ["agent-install --log-level 3 --channel stable"]
 
 
 def test_the_one_instruction_class_is_registered_for_run_install(example):

@@ -115,7 +115,7 @@ command, derived from `PROJECT_INSTRUCTIONS` (itself a view over
 | `FIRST_PARTY_ACTIONS` | otto's own `ProjectActions` class and its seven bodies, one row keyed `otto`: a slot the instruction tables read and never import | only `otto.project.actions`, when it is imported and from its `declare()` | `otto` |
 | `PROJECT_INSTRUCTIONS` (view) | project instruction (a `ProjectActions` method), derived from `FIRST_PARTY_ACTIONS` and `PROJECT_ACTIONS` | {func}`~otto.instructions.instruction` on a `ProjectActions` method | `install`, `uninstall`, `status`, `cleanup`, `get-logs`, `install-tools`, `uninstall-tools` |
 | `INSTRUCTIONS` (view) | `otto run` subcommand, derived from `PROJECT_INSTRUCTIONS` and `STANDALONE_INSTRUCTIONS` | — | the seven project instructions |
-| `OPTIONS` | options class, with the verbs (`run`, `test`) whose flags it joins | {func}`otto.params.register_options` / `@options(verbs=[...])` | — |
+| `OPTIONS` | options class, with the entries (`run`, `test`, `host install`, or `otto.EVERY_VERB` for every command) whose flags it joins, `otto host` commands included | {func}`otto.params.register_options` / `@options(verbs=[...])` | — |
 | `HOST_CLASSES` | host class | `otto.host.os_profile.register_host_class` | `unix`, `embedded`, `zephyr` |
 | `OS_PROFILES` | `os_type` profile registered by code (a project's `[os_profiles]` tables and the host classes' own profiles are separate layers) | `otto.host.os_profile.register_os_profile` | — |
 | `LOGIN_PROXIES` | login proxy | `otto.host.login_proxy.register_login_proxy` | `su` |
@@ -332,6 +332,9 @@ modules registered by string.
   list, a malformed entry, or one repeated or covered by another raises
   there. Whether it names a command is not known below the command line, so
   the registry does not ask.
+  `otto.EVERY_VERB` (the string `"*"`) is the one entry that is no path: given
+  alone, it covers every path, `otto host` commands included, through the
+  same `entry_covers` as any other entry.
 - **Coverage, then resolution.** `otto.params.covering` takes a
   command path and the projects kept, and returns the `Registration`s whose
   entries are a prefix of the path (`entry_covers`), each with its project,

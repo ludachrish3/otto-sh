@@ -1,7 +1,8 @@
 """The example the options guide (``docs/setup/options-classes.md``) shows.
 
 A product supports a debug level, and ``--debug-level 3`` on the command line
-must reach the function that installs the product on a host, and so must
+must reach the function that installs the product on a host, under ``otto run``,
+``otto test`` and ``otto host`` alike, and so must
 ``--channel beta``, a flag of ``otto run install`` alone. The page
 includes the pieces between the ``# doc: begin`` and ``# doc: end`` markers;
 ``tests/unit/docs/test_options_example.py`` runs them. Its first step shows the
@@ -26,9 +27,9 @@ logger = logging.getLogger(__name__)
 
 
 # doc: begin project-wide
-@otto.options(verbs=["run", "test"])
+@otto.options(verbs=otto.EVERY_VERB)
 class Acme:
-    """The acme project's options, on every `otto run` and `otto test` command."""
+    """The acme project's options, on every command that accepts registered options."""
 
     debug_level: Annotated[int, typer.Option(help="Product debug log level.")] = 0
     # doc: end project-wide

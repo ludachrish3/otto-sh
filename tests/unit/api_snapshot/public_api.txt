@@ -5239,6 +5239,7 @@ name	otto.monitor:serve_review	function
 call	otto.monitor:serve_review	coroutine	KO:path:- KO:projects:-
 name	otto.monitor:unmonitorable_reason	function
 call	otto.monitor:unmonitorable_reason	sync	KO:host:- KO:has_snmp:N
+name	otto.params:EVERY_VERB	value
 name	otto.params:OPTIONS	value
 name	otto.params:OptionVerb	alias
 name	otto.params:OptionsCollisionError	class
@@ -6310,6 +6311,7 @@ member	otto:Cred.protocols	field
 member	otto:Cred.proxy	field
 member	otto:Cred.via	field
 abstract	otto:Cred	@final @manifest:subclass=false
+name	otto:EVERY_VERB	value
 name	otto:InstallState	enum
 mro	otto:InstallState	-
 enum	otto:InstallState	INSTALLED	S:"installed"

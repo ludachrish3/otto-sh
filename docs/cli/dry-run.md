@@ -65,8 +65,8 @@ projects](projects.md#tests-and-listings-search-only-the-active-projects)).
 Every command that accepts *registered* options
 (`@options(verbs=[...])` or `register_options`, see
 {doc}`../setup/options-classes`) builds and shows them under `-n`; `otto run`
-and `otto test` are the common case. Under `run` they sit alongside
-each command's own options: a standalone `@instruction`, and every one of
+and `otto test` are the common case, and `otto host` commands take part too.
+Under `run` they sit alongside each command's own options: a standalone `@instruction`, and every one of
 otto's seven project instructions (`install`, `uninstall`, `cleanup`,
 `get-logs`, `install-tools`, `uninstall-tools`, `status`) alike. `otto test` has no options class
 of its own, only the registered ones. A dry run pays for them exactly as
@@ -91,6 +91,19 @@ plan is left out of this example to show the options). A project overriding it
 with its own options class (inheriting `InstallOptions`, see
 {doc}`../setup/customizing-project-instructions`) shows the same
 way, its own fields included.
+
+A host command takes the flags of the classes that cover it too, and a
+dry run shows them the same way. Here the project's `Acme` class, registered
+with `otto.EVERY_VERB`, covers `otto host`:
+
+```console
+$ otto --lab my_lab -n host router1 exec "make install" --debug-level 3
+dry run: no command body was run and no device was contacted
+  would run: otto host router1 exec 'make install' --debug-level 3
+  options:
+    Acme: debug_level=3
+  lab: my_lab (3 hosts); references resolve: host 'router1'
+```
 
 The command's own options class is listed first, then the classes that
 cover the command, in registration order. One rule decides what a field prints:

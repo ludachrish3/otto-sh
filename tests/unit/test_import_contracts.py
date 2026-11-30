@@ -67,6 +67,9 @@ _NO_COMMAND_MODULE_LOADS = [
 ]
 
 IMPORT_CONTRACTS: dict[str, list[str]] = {
+    # The package: every public name it re-exports (otto.options, otto.EVERY_VERB,
+    # ...) is lazy, so importing it loads no options machinery and no pydantic.
+    "import otto": ["otto.params", "pydantic"],
     # --- Each gated verb's command module (its `--help` imports it). ---
     # The root command tree: no help reads a project or validates options.
     "import otto.cli.main": _NO_COMMAND_MODULE_LOADS,

@@ -60,6 +60,7 @@ class _ScopedGroup(Protocol):
 
     def scoped_names(self, ctx: Any, cls: type) -> list[str]: ...
     def scoped_command(self, ctx: Any, cls: type, cmd_name: str) -> Any: ...
+    def builtin_provider(self, cls: type, verb: str) -> str | None: ...
 
 
 @dataclass(frozen=True)
@@ -280,8 +281,21 @@ def _host_class_views(
     root_ctx: "Context",
     unregistered: list[str],
     pending_key: str,
+    leaf_candidates: "LeafCandidates | None" = None,
     entry_scope: "EntryScope | None" = None,
 ) -> dict[str, Any]:
+    """Serialise each host class's verb menu as ``{class name: {verb: Node}}``.
+
+    Each verb is the command ``otto host <id> <verb>`` resolves to for a host
+    of that class, serialised by :func:`_node` at the path ``("host", verb)``
+    with the same *leaf_candidates* and *entry_scope* the tree's leaves get:
+    a covered verb carries ``candidates`` and ``candidates_at`` as a tree
+    leaf does, so a TAB on a known host id offers the covering flags. A
+    verb the class inherits unchanged from a built-in class
+    (``HostGroup.builtin_provider``) also names that class, ``"inherits"``,
+    so a TAB that never imports the class resolves the verb through the
+    built-in class's real command.
+    """
     from ..host.os_profile import HOST_CLASSES
     from ..registry import resolved
 
@@ -306,9 +320,13 @@ def _host_class_views(
                 where,
                 unregistered,
                 pending_key,
+                leaf_candidates=leaf_candidates,
                 entry_scope=entry_scope,
                 path=("host", verb),
             )
+            provider = host.builtin_provider(cls, verb)
+            if provider is not None and provider != class_name:
+                verbs[verb]["inherits"] = provider
         views[class_name] = verbs
     return views
 
@@ -328,16 +346,16 @@ def serialize_tree(
     makes the group resolve that child for real instead of as a stub.
     *leaf_candidates* names, for each leaf, the candidate uses that cover it
     (the CLI supplies it, ``otto.config.cache_sections.CliCollectors``); a
-    covered leaf's node records them as ``candidates``. Without it no node
-    has ``candidates``. *entry_scope* gives each node its scope fields
-    (``_node``; ``CliCollectors.entry_scope``); without it no node has
-    them.
+    covered leaf's node, a host-class view's verb included, records them as
+    ``candidates``. Without it no node has ``candidates``. *entry_scope*
+    gives each node its scope fields (``_node``;
+    ``CliCollectors.entry_scope``); without it no node has them.
     """
     unregistered: list[str] = []
     ctx = _context(cli, "otto", None)
     tree = _node(cli, ctx, "otto", "otto", unregistered, pending_key, leaf_candidates, entry_scope)
     views = (
-        _host_class_views(cli, ctx, unregistered, pending_key, entry_scope)
+        _host_class_views(cli, ctx, unregistered, pending_key, leaf_candidates, entry_scope)
         if isinstance(cli, TyperGroup)
         else {}
     )

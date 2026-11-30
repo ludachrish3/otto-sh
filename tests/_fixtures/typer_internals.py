@@ -35,6 +35,10 @@ from typer._click.shell_completion import _resolve_context as resolve_completion
 # completer from that registry.
 from typer._completion_classes import completion_init
 
+# Typer's own reading of a callback's parameters, which names the one it hands
+# the click context to: ``otto.config._typer.context_param_name`` is held to it.
+from typer.main import _get_params_name_from_function as params_and_context_name
+
 
 def runner_invokes(cmd: Any) -> AbstractContextManager[Any]:
     """Make ``typer.testing.CliRunner.invoke`` run *cmd*, whatever app it is handed.
@@ -50,6 +54,7 @@ def runner_invokes(cmd: Any) -> AbstractContextManager[Any]:
 __all__ = [
     "click_compat",
     "completion_init",
+    "params_and_context_name",
     "resolve_completion_context",
     "runner_invokes",
     "termui",

@@ -43,11 +43,14 @@ HOSTS = [
         "docker_capable": True,
         "docker_priority": 0,
     },
+    {"ip": "10.0.0.5", "element": "install", "labs": ["east"], "creds": CREDS},
+    {"ip": "10.0.0.6", "element": "exec", "labs": ["east"], "creds": CREDS},
 ]
-"""The json backend derives the ids ``dut1``, ``dut2``, ``box`` and ``dut3`` from the element
-names. The docker parents shape the default-parent rule: ``east`` has two capable hosts and
-dut1's priority 10 wins it; ``west``'s dut2 and dut3 tie at priority 0, so the rule leaves
-``west`` without a default parent."""
+"""The json backend derives the ids ``dut1``, ``dut2``, ``box``, ``dut3``, ``install`` and
+``exec`` from the element names; the last two are unix hosts whose ids spell host verbs, so a
+TAB after ``otto host install`` must read ``install`` as the id. The docker parents shape the
+default-parent rule: ``east`` has two capable hosts and dut1's priority 10 wins it; ``west``'s
+dut2 and dut3 tie at priority 0, so the rule leaves ``west`` without a default parent."""
 LINKS = [{"endpoints": [{"host": "dut1"}, {"host": "dut2"}]}]
 """Host-only endpoints — the shape tests/unit/config/test_completion_link_ids.py:60-75 loads."""
 
@@ -98,6 +101,21 @@ class MyHost(UnixHost):
     @cli_exposed(help_="Blink the status LED.")
     async def blink(self, times: int = 1) -> CommandResult:
         return await self.exec(f"blink {times}")
+
+    # A built-in verb overridden with an option of its own: its class's
+    # command is not the union menu's `exec`.
+    @cli_exposed(help_="Run one command, in a flavor.")
+    async def exec(
+        self,
+        cmd: str,
+        *,
+        flavor: Annotated[str, typer.Option(help="The flavor.")] = "plain",
+        timeout: float = 30.0,
+        sudo: bool = False,
+        user: str | None = None,
+        terminal: bool | None = None,
+    ) -> CommandResult:
+        return await super().exec(cmd, timeout=timeout, sudo=sudo, user=user, terminal=terminal)
 
 
 register_host_class("shimos", MyHost)
@@ -193,6 +211,42 @@ class _ShimTestOpts:
 
 
 otto.register_options(_ShimTestOpts, verbs=["test"])
+
+
+@otto.options
+class _HostOpts:
+    """Registered for every host command."""
+
+    trace: bool = False
+
+
+otto.register_options(_HostOpts, verbs=["host"])
+
+
+@otto.options
+class _BlinkOpts:
+    """Registered for MyHost's verb only: no other class's view offers it."""
+
+    color: Annotated[Mode, typer.Option(help="How fast.")] = Mode.fast
+
+
+otto.register_options(_BlinkOpts, verbs=["host blink"])
+
+
+@otto.options
+class _HostExec:
+    exec_only: bool = False
+
+
+otto.register_options(_HostExec, verbs=["host exec"])
+
+
+@otto.options
+class _HostInstall:
+    install_only: bool = False
+
+
+otto.register_options(_HostInstall, verbs=["host install"])
 '''
 
 SUITE = '''
@@ -338,10 +392,11 @@ class {title}Level:
     {name}_level: Annotated[{kind}, typer.Option("--{name}-level")] = {default}
 
 
-otto.register_options({title}Level, verbs=["run", "b-wide", "b-grp"])
+otto.register_options({title}Level, verbs=["run", "b-wide", "b-grp", "host"])
 """
 """What each scoped project's init ends with: an options class of its own, registered for
-``run`` and b's two opt-outs. ``a``'s takes a value; ``b``'s and ``lib``'s are flags."""
+``run``, b's two opt-outs and every host command. ``a``'s takes a value; ``b``'s and ``lib``'s
+are flags."""
 
 
 _SCOPED_PROJECT_TABLE = '\n[project]\nlab_patterns = ["{pattern}"]\nhost_patterns = [".*"]\n'
@@ -356,8 +411,8 @@ def make_scoped_shim_workspace(root: Path, *, undeclared: "tuple[str, ...]" = ()
     ``a`` (``alpha.*``) requires ``lib`` (``gamma.*``); ``b`` (``beta.*``) also
     registers ``b-wide`` (``scoped=False``) and ``b-grp``, whose ``open`` leaf
     is ``__cli_scoped__ = False``; both accept registered options. Each of
-    the three registers ``--<name>-level`` for ``run``, ``b-wide`` and
-    ``b-grp`` (``a``'s takes a value). Each project declares an image, a compose
+    the three registers ``--<name>-level`` for ``run``, ``b-wide``, ``b-grp``
+    and ``host`` (``a``'s takes a value). Each project declares an image, a compose
     (whose ``web`` service every project shares) and a use-case, and one test
     file, ``tests/test_<name>.py``, marked ``<name>mark``. ``a`` holds the labs.
     """

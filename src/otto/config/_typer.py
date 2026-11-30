@@ -107,6 +107,7 @@ __all__ = [
     "autocompletion_of",
     "built_spellings",
     "carrier",
+    "context_param_name",
     "get_completion_class",
     "get_current_context",
     "given_names",
@@ -196,6 +197,35 @@ def own_params(cmd: Any, ctx: Any) -> "list[Parameter]":
     """
     get_params = cmd.get_params
     return getattr(get_params, OWN_PARAMS_ATTR, get_params)(ctx)
+
+
+def context_param_name(callback: object) -> str | None:
+    """Return the name of the parameter Typer passes the click context to, or ``None``.
+
+    Typer's own rule (``typer.main.get_params_from_function``, the reading
+    it builds a command from): a parameter whose annotation is a click
+    ``Context`` (``typer.Context``) is left out of the command's parameters,
+    so it has no flag and no entry among them, and the last such parameter
+    is the one handed the live context (``_get_params_name_from_function``
+    keeps the last), so its name is the answer. A callback is read through
+    ``__wrapped__``; one with no such parameter, or whose signature cannot
+    be read, answers ``None``. The one
+    reach into Typer for this, for the shared flag merge's reserved names.
+    """
+    if not callable(callback):
+        return None
+    try:
+        declared = typer.main.get_params_from_function(callback)
+    except (TypeError, ValueError, NameError):
+        return None
+    # The last such parameter, as Typer keeps it: with two, the context goes
+    # to the second, and the first is left out of the command all the same.
+    found = None
+    for name, param in declared.items():
+        annotation = param.annotation
+        if isinstance(annotation, type) and issubclass(annotation, Context):
+            found = name
+    return found
 
 
 def attached_position(cmd: Any, ctx: Any, own: "Sequence[Parameter]") -> int:

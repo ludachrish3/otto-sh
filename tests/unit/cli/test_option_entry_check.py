@@ -3,8 +3,11 @@
 :func:`~otto.cli.registry.entry_error` is the one judgement. The startup check
 (:func:`~otto.cli.registry.check_option_entries`) runs it for every entry once
 per bootstrap result and judges a first word, a one-word entry and a ``"run
-<name>"``; a two-word entry under any other group is judged when the group is
-resolved (:func:`~otto.cli.registry.check_group_entries`). Each error is a
+<name>"``; a two-word entry under any other group, ``host`` included (against
+every registered host class's verbs together), is judged wherever the group is
+resolved for real, a completion-cache rebuild's walk included
+(:func:`~otto.cli.registry.check_group_entries`; a TAB's judgement is quiet,
+``tests/unit/cli/test_rebuild_entry_check.py``). Each error is a
 ``BootstrapError`` on the result, attributed to the registering project, so the
 existing printer and gate judge it. A registration made after the startup check
 is judged when it is made, by the checker ``entry()`` installs
@@ -25,11 +28,14 @@ import otto
 from otto.cli.invoke import ACCEPTS_OPTIONS_ATTR
 from otto.cli.registry import (
     CLI_COMMANDS,
+    check_group_entries,
     check_option_entries,
     entry_error,
     register_cli_command,
+    resolve_spec_command,
 )
 from otto.config.env import is_otto_env_var
+from otto.declared import published_result
 from otto.params import OptionsRegistrationError, Registration, register_options, verbs_for
 from otto.registry import registering_project
 from tests._fixtures import plugin_commands
@@ -108,10 +114,107 @@ def test_an_unknown_first_word_suggests_the_close_match():
     assert "test" in message
 
 
-@pytest.mark.parametrize("entry", ["cov", "host", "host install"])
+@pytest.mark.parametrize("entry", ["cov", "host", "host install", "host instal"])
 def test_cov_and_host_pass(entry):
+    """At startup: ``host`` accepts, and a two-word entry waits for its group."""
     registration = Registration(key="m:C", entries=(entry,), project=None)
     assert entry_error(registration, entry, group_of=lambda _: None) is None
+
+
+def test_an_unknown_host_command_is_an_error_of_the_registering_project_when_host_is_resolved(
+    monkeypatch, project_a
+):
+    from tests._fixtures.host_dispatch import invoke_host
+    from tests.unit.cli.test_host import _make_host_with_session
+
+    _register(["host instal"])
+    startup = fake_bootstrap_result([project_a])
+    check_option_entries(startup)
+    assert _messages(startup) == []
+
+    r1 = _make_host_with_session([("", 0)], name="r1")
+    ran: list[object] = []
+
+    async def ls(*args: Any, **kwargs: Any) -> None:
+        ran.append(args)
+
+    r1.ls = ls  # type: ignore[method-assign]
+    hosts = {"r1": r1}
+    projects = [project_a]
+
+    fatal = invoke_host(monkeypatch, hosts, ["host", "r1", "ls"], projects=projects, entry=True)
+    assert fatal.exit_code == 1, fatal.output
+    [warning] = [line for line in fatal.stderr.splitlines() if line.startswith("warning:")]
+    assert "'host instal'" in warning
+    assert "install" in warning.replace("'host instal'", "")
+    assert "project 'a'" in warning
+    assert ran == []
+
+    argv = ["-E", "a", "host", "r1", "ls"]
+    demoted = invoke_host(monkeypatch, hosts, argv, projects=projects, entry=True)
+    assert demoted.exit_code == 0, demoted.output
+    assert "failed to load, but is inactive" in demoted.stderr
+    assert len(ran) == 1
+
+    elsewhere = invoke_host(monkeypatch, hosts, ["run", "status"], projects=projects, entry=True)
+    assert "host instal" not in elsewhere.output
+    assert "lab is uninstalled" in elsewhere.output  # `otto run status` ran
+    assert _messages(published_result()) == []
+
+
+def test_a_host_entry_is_checked_against_every_host_class_together(monkeypatch, project_a):
+    """A verb only a project's host class exposes is a command of ``otto host``."""
+    import otto.host.os_profile as op
+    from otto.host.unix_host import UnixHost
+    from otto.utils import cli_exposed
+
+    class BlinkingHost(UnixHost):
+        @cli_exposed()
+        async def blink(self) -> str:  # pragma: no cover — only listed and judged
+            """Blink the board's LED."""
+            return "blinked"
+
+    op.register_host_class("t1331-blinking", BlinkingHost)
+    try:
+        _register(["host blink"])
+        group = resolve_spec_command(CLI_COMMANDS.peek(name="host"))
+        result = fake_bootstrap_result([project_a])
+        check_group_entries(result, CLI_COMMANDS.peek(name="host"), group)
+        assert _messages(result) == []
+        _register(["host blnik"], name="D")
+        check_group_entries(result, CLI_COMMANDS.peek(name="host"), group)
+        [message] = _messages(result)
+        assert "otto host has no command 'blnik'" in message
+        assert "blink" in message.replace("'blnik'", "")
+    finally:
+        op.HOST_CLASSES.unregister(name="t1331-blinking")
+
+
+def test_a_tab_never_fails_on_a_group_that_cannot_be_judged(project_a, caplog):
+    """A group whose ``list_commands`` raises is contained under a TAB, and logged.
+
+    The quiet judgement answers a TAB, which must never fail: the failure
+    goes to the debug log and nothing is appended. A real parse of the same
+    group still raises, so the failure is never hidden.
+    """
+    import logging
+
+    from typer.core import TyperGroup
+
+    class Broken(TyperGroup):
+        def list_commands(self, ctx: Any) -> "list[str]":
+            raise RuntimeError("cannot list")
+
+    _register(["host nosuchverb"])
+    spec = CLI_COMMANDS.peek(name="host")
+    result = fake_bootstrap_result([project_a])
+    with caplog.at_level(logging.DEBUG, logger="otto.cli.registry"):
+        check_group_entries(result, spec, Broken(name="host"), quiet=True)
+    assert _messages(result) == []
+    assert "could not be judged" in caplog.text
+    assert "cannot list" in caplog.text
+    with pytest.raises(RuntimeError, match="cannot list"):
+        check_group_entries(fake_bootstrap_result([project_a]), spec, Broken(name="host"))
 
 
 def test_a_lazily_registered_single_command_is_judged_from_its_registration():
@@ -325,6 +428,16 @@ def test_a_good_late_registration_is_recorded(result, otto_cli):
     assert verbs_for(late) == ["run"]
 
 
+def test_a_late_every_verb_registration_is_recorded(result, otto_cli):
+    """``otto.EVERY_VERB`` names no command, so the late checker has nothing to refuse."""
+    late = _class("Late")
+    with _late(lambda: otto.register_options(late, verbs=otto.EVERY_VERB)) as failures:
+        assert otto_cli(["board", "go"]).code == 0
+    assert failures == []
+    assert verbs_for(late) == [otto.EVERY_VERB]
+    assert _messages(result) == []
+
+
 def test_a_late_two_word_entry_under_an_unresolved_group_passes_and_is_judged_at_resolution(
     result, otto_cli
 ):
@@ -479,4 +592,4 @@ def test_a_cold_tab_with_bad_entries_answers_and_prints_no_group_warning(tmp_pat
     assert "check-stamp" in words, done.stdout
     assert all(not w.startswith(("warning", "error")) for w in words), done.stdout
     assert "'tset'" in done.stderr  # the startup channel (accepted under a TAB)
-    assert "'nope'" not in done.stderr  # no group check under the completion parse
+    assert "'nope'" not in done.stderr  # the group check under a TAB is quiet

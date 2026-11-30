@@ -193,6 +193,7 @@ def _otto_test(ctx: OttoContext, tmp_path, args: "list[str]") -> Any:
         "run_instruction",
         "otto.project.install",
         "use_options around host.install",
+        "otto host <id> install",
     ],
 )
 def test_the_install_hook_reads_the_given_value(
@@ -238,7 +239,21 @@ def test_the_install_hook_reads_the_given_value(
                 return await host.install()
 
         assert asyncio.run(installed()).is_ok
+    elif entry == "otto host <id> install":
+        register_options(Acme, verbs=["run", "test", "host"], overwrite=True)
+        result = _host_install(seen, monkeypatch, ["--debug-level", "3"])
+        assert result.exit_code == 0, result.output
     assert seen == [3]
+
+
+def _host_install(seen: "list[int]", monkeypatch, words: "list[str]") -> Any:
+    """Run ``otto host router1 install <words>`` over a lab whose one host carries the product."""
+    from tests._fixtures.host_dispatch import invoke_host
+    from tests.unit.cli.test_host import _make_host_with_session
+
+    host = _make_host_with_session([("", 0)])
+    host.products = [Agent(seen)]
+    return invoke_host(monkeypatch, {"router1": host}, ["host", "router1", "install", *words])
 
 
 def test_a_plugin_command_reads_the_given_value_too(acme, monkeypatch) -> None:
@@ -268,40 +283,14 @@ def test_a_plugin_command_reads_the_given_value_too(acme, monkeypatch) -> None:
     assert seen == [3]
 
 
-def test_under_otto_host_the_hook_reads_the_default(acme, monkeypatch) -> None:
-    """``otto host <id> install`` offers no registered class's flags: the hook reads 0.
+def test_a_class_for_run_and_test_reads_its_default_under_otto_host(acme, monkeypatch) -> None:
+    """``Acme`` covers run and test, not ``otto host <id> install``: the hook reads 0 (§9 item 2).
 
-    Stage 3 gives host commands the run flags; until then a hook there reads
-    defaults. Through the dispatch ``tests/unit/cli/test_host.py`` drives,
-    with the real lab context.
+    The host command offers no ``--debug-level``, so nothing records ``Acme``
+    and the hook reads its default, through the real host dispatch.
     """
-    from unittest.mock import patch
-
-    from typer.testing import CliRunner
-
-    from otto.cli.main import app
-    from otto.inventory import InventoryView
-    from otto.labs.loader import Lab
-    from otto.session.lab import BuiltLab
-    from tests._fixtures.bootstrap_seam import patch_bootstrap
-    from tests.unit.cli.test_host import _make_host_with_session
-
     _, seen = acme
-    host = _make_host_with_session([("", 0)])
-    host.products = [Agent(seen)]
-    patch_bootstrap(monkeypatch, [])
-    monkeypatch.setattr(
-        "otto.session.lab.build_lab_and_view",
-        lambda projects, labs, **_kw: BuiltLab(
-            lab=Lab(name="x"), view=InventoryView.of_default(inventory=None)
-        ),
-    )
-    with (
-        patch("otto.cli.invoke.ensure_cli_session"),
-        patch("otto.logger.management.create_output_dir"),
-        patch("otto.fleet.get_host", return_value=host),
-    ):
-        result = CliRunner().invoke(app, ["--lab", "x", "-R", "host", "router1", "install"])
+    result = _host_install(seen, monkeypatch, [])
     assert seen == [0], (result.output, result.exception)
 
 

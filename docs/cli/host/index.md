@@ -179,6 +179,17 @@ synthesized from the same class-scoped mechanism as the verbs themselves.
 | `--term TYPE` | Override the terminal protocol for this session |
 | `--transfer TYPE` | Override the file transfer protocol for this session |
 | `--list-hosts` | List all available host IDs and exit |
+
+A project can add flags to host commands. A host command offers the flags of
+every options class that covers it, after its own, and they come after the
+command: `otto host router1 install --debug-level 3`
+({doc}`../../setup/options-classes` shows the class). The flags above are
+the host group's own, parsed before the command, and no registered field is
+refused for spelling them. The flags are validated before the command runs,
+so a bad value is a usage error (exit 2), and TAB offers the ones that apply
+to the host's class. Which classes cover which host command is
+[Naming commands](../../setup/options-advanced.md#naming-commands).
+
 ## Dry run
 
 Like all otto commands, `--dry-run` (or `-n`) previews what would happen without
@@ -192,6 +203,10 @@ Add `--probe` to also learn whether the host is up before committing to a real
 run.  That opens a connection and nothing else — no command is issued over it,
 and an unreachable host is reported rather than treated as a failure.  See
 {ref}`dry-run-probe` for the full rules.
+
+A host command's registered option flags are validated under `-n` and shown in
+the dry-run block, a secret field masked
+([an example](../dry-run.md#commands-build-and-show-their-options)).
 
 (host-exit-codes)=
 ## Exit codes

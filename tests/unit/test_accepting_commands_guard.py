@@ -2,10 +2,10 @@
 
 Whether a command accepts registered options is its registration's answer
 (``accepts_options``, else whether it uses the lab), never a list of command
-names. A name typed into one of the functions that decide it would make one
-command behave differently from another with the same declaration. The one
-stated exception, ``otto.params.closed_to_options``'s ``host``, lives outside
-``src/otto/cli`` and is not a decider here.
+names, and which classes cover a command is its path's answer
+(``otto.params.covering``), the same for every command, ``host`` included. A
+name typed into one of the functions that decide it would make one command
+behave differently from another with the same declaration.
 
 The scan reads the source, so it imports nothing it judges.
 """
@@ -43,6 +43,7 @@ DECIDERS = {
         "prepare_command_options",
     ],
     "otto.cli.registry": ["collect_option_candidates"],
+    "otto.params": ["covering", "entry_covers"],
     "otto._shim_complete": ["_params", "_options", "_positionals"],
 }
 """Per module, the functions that decide whether a command marks, attaches or completes flags."""
@@ -77,8 +78,8 @@ def test_no_function_that_decides_marking_attaching_or_completion_names_a_comman
 
 
 def test_option_groups_and_option_verbs_are_gone():
-    """The fixed lists of command names that marked a command are gone, and nothing reads them."""
-    gone = ("OPTION_GROUPS", "OPTION_VERBS", "option_group")
+    """The fixed lists of command names that marked or closed a command are gone, and unread."""
+    gone = ("OPTION_GROUPS", "OPTION_VERBS", "option_group", "closed_to_options")
     found = [
         f"{path.relative_to(SRC)}: {name}"
         for path in sorted(SRC.rglob("*.py"))
