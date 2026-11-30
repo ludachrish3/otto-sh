@@ -2,7 +2,8 @@
 
 *Reference.*
 
-The frame otto wraps each `exec` in, how a session closes, and the hooks a new session transport implements. Using named
+The frame otto wraps each `exec` in, the commands otto runs as its own, how a
+session closes, and the hooks a new session transport implements. Using named
 sessions is in {doc}`sessions`.
 
 (exec-frame)=
@@ -159,6 +160,109 @@ shell reads a pipe and cuts no line; the refusal says which applies
 ([the line-length record](../architecture/subsystems/busybox-support.md#run-command-line-length)). The
 limits are a
 {ref}`declared exception <exception-how-long-one-line-of-a-command-can-be-on-a-session-with-a-terminal>`.
+
+(otto-own-exec)=
+## The commands otto runs
+
+otto runs commands of its own on a host: file operations such as `rm`,
+transfers, probes, module and power commands, the monitor's parser commands,
+reboot and shutdown, and the survey's scripts. No alias of the host's shell
+reaches them: otto types each one so that the shell reads it with every alias
+cleared, for that command alone (with the limits listed below). Your own
+`run()` and `exec()` keep your aliases wherever the shell expands them. With
+`alias rm='rm -i'` in the shell's startup files, `host.rm("f")` removes the
+file. `host.exec("rm f")` asks its question and keeps the file under a
+terminal ({ref}`what a command meets <terminal-what-a-command-meets>`), but
+removes it on bash with `terminal=False`, where no alias is expanded
+({ref}`the table in Moving from 0.20 <exec-moving-from-0-20>`).
+
+Two other things change for otto's own commands:
+
+- **When otto runs one of its commands with `run()`, it runs in a
+  subshell.** A `cd`, `export`, `set` or variable that the command sets does
+  not reach the next command. It can still read the shell's variables and
+  functions. Put setup that must persist in your own `run()` or in a
+  session-setup hook ({ref}`per-host-session-setup`).
+- **otto types its own command as a longer line than the command.** The
+  terminal holds one typed line in a buffer of fixed size, so a long command
+  of otto's has less room left. The
+  [line-length record](../architecture/subsystems/busybox-support.md#run-command-line-length)
+  gives the figure.
+
+**Commands you write in configuration.** A command that you write but otto
+runs under a fixed contract is otto's own, because an alias would break
+that contract. A power command (`power_control.on_cmd`, `off_cmd`,
+`status_cmd`, {ref}`lab-power-control`) must drive the device, and a monitor
+parser's command must print the text its parser reads. A command whose
+effect is your own business is yours, and it runs as you would type it, with
+your aliases. That covers a product's `install_cmd`, `uninstall_cmd` and
+`check_cmd`, and your hooks.
+
+**If you relied on an alias.** An alias that otto's commands, a power
+command or a parser command used to pick up no longer applies
+(`alias base64='busybox base64'`, say). Put an executable or a wrapper
+script of that name on `PATH`, or spell the command out in full.
+
+**Limits.** otto clears aliases, and only for the line it types. These still
+reach otto's own commands, or still change them:
+
+- **Shell functions still run.** A function named like a utility that otto
+  runs (`rm`, `ls`, `base64`) runs in its place. A function named `eval` or
+  `unalias` defeats the protection itself. `otto host <id> probe` names each
+  such function it finds ({ref}`own-commands-survey`).
+- **zsh suffix aliases** (`alias -s`) are not cleared. A zsh global alias
+  (`alias -g`) on one of the words otto adds, `-a` or `:`, still expands.
+- **A shell that the command starts is not covered.** That is sudo's
+  `sh -c`, `su -c`, or a script's `#!` line. An alias that this shell's own
+  startup files define applies inside it.
+- **A shell with no `unalias`** runs otto's command anyway, with no refusal
+  and no warning, and its aliases still apply. `otto host <id> probe` is how
+  you find out: its aliases line reads `failed` there
+  ({ref}`own-commands-survey`).
+- **The shell's own aliases are cleared too.** mksh defines some of its
+  builtins as aliases (`local`, `type`, `hash` and `integer` among them), and
+  older ksh93 releases define `type` that way. otto's command loses them with
+  every other alias, so a power or parser command of yours must spell them
+  out: `typeset` for `local`, `whence -v` for `type`. On such a shell the
+  probe's functions line reads `not checked`.
+- **Caught signal handlers are reset** when otto runs one of its commands
+  with `run()`. A handler that the shell set with `trap` goes back to the
+  signal's default in the subshell, and an ignored signal stays ignored.
+- **A command that catches Ctrl-C can outlive otto's stop on dash and
+  BusyBox ash.** There, a command of otto's that traps INT and is slow to
+  exit can still be running for a moment after otto stops it, and briefly
+  overlap the next command. Only a power or parser command of yours that
+  traps INT can do this.
+- **otto's session lines are not covered.** These are the lines that open,
+  recover and close a session and switch user with `su`, and the words otto
+  puts around each command: the BEGIN and END `echo`, `case`, `set`, `unset`
+  and the `stty` that restores the terminal. An alias named like one of
+  these still reaches it.
+
+`otto host <id> probe` checks, on the host's own shell, that no alias
+reaches otto's commands ({ref}`own-commands-survey`).
+
+### How otto's commands reach an `exec`
+
+A user's `exec` with `terminal` unset runs under a terminal where the host
+offers one ({ref}`terminal-switch`). otto's own commands take their mode in
+one of two ways:
+
+- On a host whose `exec` is `BaseHost.exec` (most built-in classes, and a
+  subclass that does not override it), they run without a terminal wherever
+  the same call with `terminal=False` would be
+  {ref}`accepted <terminal-false-per-host>`. Anywhere else they run under a
+  terminal, as a user's command does.
+- On a host whose class overrides `exec`, or an instance whose `exec` was
+  replaced, they are calls to that public `exec`, with `terminal` unset. So
+  there they follow the public default: a terminal where the host offers one.
+
+A power command is otto's own (above) and has no `terminal` choice, so it
+runs on the controller the way otto's other commands do: on a direct ssh
+controller of a stock class, without a terminal, as before.
+
+An override of `exec` or `run` keeps them alias-free only if it names `_own`
+and passes it on ({ref}`own-commands-in-an-override`).
 
 (closing-a-session)=
 ## Closing a session and a given-up session
