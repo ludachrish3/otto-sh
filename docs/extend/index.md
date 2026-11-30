@@ -32,5 +32,6 @@ creds-backends
 cli-exposed-verbs
 extending-cli-reference
 dry-run-contract
+exec-reference
 network-api
 ```
