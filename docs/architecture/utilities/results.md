@@ -297,7 +297,7 @@ a line as a line of its own.
 ## Which session an exec takes
 
 Every `exec` is typed into a shell session, wrapped in a line otto adds
-around it (the {ref}`exec frame <named-sessions-vs-exec>`). On most hosts
+around it (the {ref}`exec frame <exec-frame>`). On most hosts
 that session is one otto keeps for `exec` alone, beside the one `run` uses
 ({ref}`host-exec-pool`); on a console or an embedded host it is the one
 session `run` uses. Which session each call takes, and whether it has a
@@ -315,6 +315,44 @@ session, on its frame (`CommandFrame.isolates_exec`):
 On a console `$$` inside an `exec` is the console's one shell, not a shell
 of the `exec`'s own. What the exec frame isolates and restores is
 {ref}`exec-frame-shell-state`.
+
+(exec-frame-measured-shells)=
+
+### Which shells the exec frame was measured on
+
+Measured on the dev machine with bash 5.2, dash 0.5.12, BusyBox 1.36 `sh`,
+ksh93, zsh 5.9 and mksh, on 2026-11-13 and 2026-11-14. The lab's devices run
+bash and BusyBox ash only; zsh and mksh are not lab shells, and zsh is not
+claimed at all.
+
+The subshell frame, its status and its `set -e` rule:
+
+- measured on bash, dash, BusyBox ash, ksh93, zsh and mksh.
+
+Putting the terminal back, including after a timeout:
+
+- measured on bash, dash, BusyBox ash and ksh93; on mksh by otto's unit
+  tests on a local terminal (2026-11-14);
+- cannot be told apart on zsh, whose line editor resets the terminal at each
+  prompt.
+
+A sudo or su password answered with the command still reading end of file:
+
+- measured on bash, dash, BusyBox ash, ksh93 and mksh, against a stand-in
+  sudo and su on local shells;
+- known failing on zsh: the command reads the password's line ending instead
+  of end of file;
+- password sudo over `ssh` measured on the lab's test1 (sudo 1.9.15p5,
+  default timestamp) and test3 (`timestamp_timeout=0`) by otto's lab
+  integration tests, on 2026-11-14;
+- password sudo over `telnet` or on a console, and password su on any
+  host, checked only against the stand-in
+  ({ref}`Undefined <command-contracts-undefined>` says why).
+
+Whether one `exec` changes the state the next one sees:
+
+- not measured on a Zephyr board (the `exec-isolated` promise of
+  {doc}`../../command-contracts/exec`).
 
 (exit-codes)=
 

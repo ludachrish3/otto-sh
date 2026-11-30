@@ -960,7 +960,7 @@ that Ctrl-V where the shell has no line editor (a BusyBox console's terminal
 can have it off), so the TAB arrives as one byte. On Unix
 hosts it also suppresses history ({ref}`per-host-shell-history`).
 `__otto_base` keeps the terminal's settings as otto left them, which a pooled
-`exec` puts back after its command ({ref}`the exec frame <named-sessions-vs-exec>`);
+`exec` puts back after its command ({ref}`the exec frame <exec-frame>`);
 it is empty where `stty -g` cannot read them, and then nothing is put back.
 `__otto_echo` and `__otto_probe` are unset on the same line; the exec frame's
 variables stay ({ref}`the full list <exec-frame-shell-state>`). The `printf` is the

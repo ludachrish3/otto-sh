@@ -31,5 +31,6 @@ inventory-backends
 creds-backends
 cli-exposed-verbs
 dry-run-contract
+exec-reference
 network-api
 ```
