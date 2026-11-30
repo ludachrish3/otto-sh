@@ -1,5 +1,7 @@
 # Inventory backends
 
+*Reference.*
+
 Otto reads the tool-agnostic half of a host — address, interfaces,
 credentials, versions, location — through an **inventory backend**: a small
 class that answers "what is true about the machine with this key?". Two ship

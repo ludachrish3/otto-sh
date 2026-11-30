@@ -1,5 +1,7 @@
 # Connection options
 
+*How-to guide.*
+
 Each network protocol otto speaks — SSH, Telnet, SFTP, SCP, FTP,
 netcat — has a dedicated options dataclass in
 {mod}`otto.host.options`.  The default

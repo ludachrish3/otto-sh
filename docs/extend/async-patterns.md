@@ -1,5 +1,7 @@
 # Async Patterns
 
+*How-to guide.*
+
 Otto uses `asyncio` throughout for managing concurrent operations on remote
 hosts.  This page demonstrates the most common patterns.
 

@@ -1,5 +1,7 @@
 # Link & tunnel APIs
 
+*Reference.*
+
 Registering your own impairers and carriers, and driving links and
 tunnels from Python. For the commands, see {doc}`../cli/link/index`
 and {doc}`../cli/tunnel/index`.

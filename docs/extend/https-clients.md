@@ -1,5 +1,7 @@
 # HTTPS from a backend
 
+*How-to guide.*
+
 A reservation, creds or inventory backend usually talks to a scheduler, a
 vault or a CMDB over HTTPS. Inside an organisation that server is signed by
 an internal CA, and a plain `requests.post()` fails with an `SSLError`,

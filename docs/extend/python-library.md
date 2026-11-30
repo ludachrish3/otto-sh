@@ -1,5 +1,7 @@
 # Using otto as a Python library
 
+*How-to guide.*
+
 otto is not limited to the `otto` CLI. You can use it directly in your own
 async Python scripts — for example, one-off automation, CI tooling, or
 integration scripts that operate on lab hosts without needing tests or

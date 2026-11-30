@@ -1,5 +1,7 @@
 # Lab source backends
 
+*Reference.*
+
 Otto reads its hosts through **host-data sources** declared in
 `[[lab.sources]]` — see {doc}`../configuration/host-sources` for the
 declaration syntax and merge order. The `json` backend ships with otto;

@@ -4,29 +4,23 @@ Advanced usage: teach otto new products, hosts, metrics and backends, or drive
 it from Python.
 
 ```{toctree}
-:caption: Custom products
+:caption: How-to guides
 :maxdepth: 1
 
 product-providers
-```
-
-```{toctree}
-:caption: Hosts
-:maxdepth: 1
-
 custom-host-classes
 extending-embedded
-```
-
-```{toctree}
-:caption: Monitoring
-:maxdepth: 1
-
 custom-parsers
+https-clients
+extending-cli
+python-library
+connection-options
+sessions
+async-patterns
 ```
 
 ```{toctree}
-:caption: Backends
+:caption: Reference
 :maxdepth: 1
 
 extending-backends
@@ -34,25 +28,7 @@ lab-source-backends
 reservation-backends
 inventory-backends
 creds-backends
-https-clients
-```
-
-```{toctree}
-:caption: CLI extension
-:maxdepth: 1
-
-extending-cli
 cli-exposed-verbs
 dry-run-contract
-```
-
-```{toctree}
-:caption: Library use
-:maxdepth: 1
-
-python-library
-connection-options
-sessions
-async-patterns
 network-api
 ```
