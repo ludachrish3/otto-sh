@@ -15,7 +15,7 @@ inside `otto test`'s pytest session, so they may register nothing
 | You want to add | Register with | Guide |
 | --- | --- | --- |
 | an `otto run` subcommand | {func}`@instruction() <otto.instructions.instruction>` | {doc}`../../cli/run/index` |
-| flags on `otto run` and `otto test` | {func}`otto.register_options <otto.params.register_options>` / `@options(verbs=[...])` | {doc}`../../setup/options-classes` |
+| flags on the commands the class names (`otto run`, `otto test`, `otto host`, `otto cov`, `otto docker`, or a plugin command that accepts registered options) | {func}`otto.register_options <otto.params.register_options>` / `@options(verbs=[...])` | {doc}`../../setup/options-classes` |
 | a top-level `otto` command | {func}`otto.register_cli_command <otto.cli.registry.register_cli_command>` / {func}`@otto.cli_command <otto.cli.registry.cli_command>` | {doc}`../../extend/extending-cli` |
 | a CLI verb on a host class | `@cli_exposed` on the method | {doc}`../../extend/cli-exposed-verbs` |
 | a host class (new `os_type` base) | `register_host_class` | {doc}`../../extend/custom-host-classes` |
@@ -48,8 +48,8 @@ inside `otto test`'s pytest session, so they may register nothing
 Tests are not a seam either: they are plain pytest files in the project's test
 directories, found by pytest and run by `otto test`
 ({doc}`../../setup/writing-tests`). A project-wide options class
-registered for both `run` and `test` is the standard way to give a whole
-project consistent CLI flags ({doc}`../../setup/options-classes`).
+(`verbs=otto.EVERY_VERB`) is the standard way to give a whole project
+consistent CLI flags ({doc}`../../setup/options-classes`).
 
 ## What keeps third-party code honest
 
@@ -120,7 +120,7 @@ Each seam's user-facing how-to lives in the guide:
   decorator fills, and the `INSTRUCTIONS` view every `otto run` command is
   read from
 - {mod}`otto.params` — `register_options` and `@options(verbs=[...])`, the
-  options registry behind `otto run`'s and `otto test`'s verb-wide flags
+  options registry behind the flags of every command a class names
 - {mod}`otto.cli.registry` — `register_cli_command` / `cli_command` for a
   top-level `otto` command
 - `otto.testing` — the `assert_*_conforms` conformance helpers, one per

@@ -100,6 +100,17 @@ def test_init_then_full_verification_flow(tmp_path: Path) -> None:
     assert r.returncode == 0, r.stdout + r.stderr
     assert "HELLO FROM WIDGET" in (r.stdout + r.stderr)
 
+    # SmokeOptions' --widget-times is this instruction's alone: the body reads it
+    # with ctx.options and logs the message that many times.
+    r = run_otto(
+        ["run", "widget-smoke", "--widget-message", "twice-from-e2e", "--widget-times", "2"],
+        xdir=xdir,
+        roots=project,
+        lab="example_lab",
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.count("twice-from-e2e") == 2, r.stdout + r.stderr
+
     # Second init run: everything detected, doctor green (exit 0) — including
     # schema freshness, since the same otto generated them moments ago.
     r = run_otto(["init", "--all", "--name", "widget", "--path", str(project)], xdir=xdir)

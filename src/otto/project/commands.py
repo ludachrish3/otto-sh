@@ -2,9 +2,9 @@
 
 ``otto.instruction_catalog.INSTRUCTIONS`` derives one command per project instruction
 from the declared bodies; ``otto.cli.run`` builds it when ``otto run`` resolves
-it. Its flags are the union of every body's options and every class
-registered for the ``run`` verb, deduplicated by declaring class, and each
-body is handed its own class at dispatch
+it. Its flags are the union of every body's options and every class that
+covers the command (``otto.EVERY_VERB``, ``"run"`` or ``"run <name>"``),
+deduplicated by declaring class, and each body is handed its own class at dispatch
 (:func:`otto.project.orchestrator.run_project_instruction`).
 Two bodies' options that clash are found when that one command's flags are
 built, so the clash stops that command and no other.

@@ -10,6 +10,7 @@ import logging
 from typing_extensions import override
 
 import otto
+from otto import OttoContext
 from otto.instructions import instruction
 from otto.monitor.parsers import MetricDataPoint, MetricParser, ParseContext, register_parsers
 
@@ -45,7 +46,7 @@ logger = logging.getLogger(__name__)
 
 
 @instruction("kmod-greet")
-async def greet() -> None:
+async def greet(ctx: OttoContext) -> None:
     """Greet someone, with no host.
 
     It takes ``--kmod-greeting`` (every command), ``--kmod-loud`` (every
@@ -53,13 +54,13 @@ async def greet() -> None:
     """
     from .options import KmodGreetOptions, KmodOptions, KmodRunOptions
 
-    greeting = otto.get_options(KmodOptions).kmod_greeting
-    text = f"{greeting}, {otto.get_options(KmodGreetOptions).kmod_name}"
-    logger.info(text.upper() if otto.get_options(KmodRunOptions).kmod_loud else text)
+    greeting = ctx.options(KmodOptions).kmod_greeting
+    text = f"{greeting}, {ctx.options(KmodGreetOptions).kmod_name}"
+    logger.info(text.upper() if ctx.options(KmodRunOptions).kmod_loud else text)
 
 
 @instruction("kmod-wave")
-async def wave() -> None:
+async def wave(ctx: OttoContext) -> None:
     """Log the greeting alone, with no host.
 
     It takes ``--kmod-greeting`` and ``--kmod-loud``; ``--kmod-name`` is
@@ -67,8 +68,8 @@ async def wave() -> None:
     """
     from .options import KmodOptions, KmodRunOptions
 
-    text = otto.get_options(KmodOptions).kmod_greeting
-    logger.info(text.upper() if otto.get_options(KmodRunOptions).kmod_loud else text)
+    text = ctx.options(KmodOptions).kmod_greeting
+    logger.info(text.upper() if ctx.options(KmodRunOptions).kmod_loud else text)
 
 
 # doc: end option-registrations

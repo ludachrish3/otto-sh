@@ -1,10 +1,10 @@
 """Shared utilities for converting Options dataclasses into ``inspect.Parameter`` lists for Typer.
 
-Used across otto's CLI-facing code (verb-wide and instruction options), and also
-holds the per-verb options registry: ``register_options``/
-``@options(verbs=[...])`` record which options classes apply to ``otto run``
-and ``otto test``, and ``merge_option_params``/``flatten_option_instances``
-merge them.
+Used across otto's CLI-facing code (command-wide and instruction options), and
+also holds the options registry: ``register_options``/``@options(verbs=[...])``
+record which commands each options class covers (``otto.EVERY_VERB`` or named
+entries such as ``"run"`` or ``"host install"``), and
+``merge_option_params``/``flatten_option_instances`` merge them.
 """
 
 import contextlib
@@ -533,7 +533,7 @@ class OptionsSource:
         return build_options(opts_cls, picked, suppliers=suppliers or None)
 
 
-# ── Per-verb options registry ────────────────────────────────────────────
+# ── Options registry: each class and the commands it covers ─────────────
 
 OptionVerb = Annotated[str, "one or two command names joined by one space"]
 """An entry of ``verbs=``: one or two command names joined by one space (``"run install"``).
@@ -1604,9 +1604,11 @@ def lookup_options(cls: "type[T]", recorded: "RecordedOptions | None") -> "T":
 def get_options(cls: "type[T]") -> "T":
     """Return the option values in force for options class *cls*, from anywhere.
 
-    Reads the recorded flags of the command in force (if any) with every
-    ``use_options`` block around the caller laid over them. With neither,
-    the class's defaults.
+    Reads the recorded flags of the command in force (a contextless command's
+    too), if any, with every ``use_options`` block around the caller laid
+    over them; with neither, the class's defaults. With a context in force it
+    returns the same values as that context's ``ctx.options(cls)``
+    (:meth:`~otto.context.OttoContext.options`).
 
     Args:
         cls: An options class (a dataclass type), registered or not.

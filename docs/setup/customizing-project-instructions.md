@@ -63,8 +63,9 @@ read wherever it is needed. No override is involved:
 :end-before: "# doc: end one-instruction"
 ```
 
-`otto run install --channel beta` then reaches every hook and body that
-reads `otto.get_options(AcmeInstall)`, such as the product's `install`
+`otto run install --channel beta` then reaches every product hook that reads
+`otto.get_options(AcmeInstall)`, such as the product's `install`, and a
+`ProjectActions.install` override that reads `self.ctx.options(AcmeInstall)`
 ([An option for one instruction](options-classes.md#an-option-for-one-instruction)
 walks it through). The entry `"run install"` keeps the flag off every other
 command; [Naming commands](options-advanced.md#naming-commands) has the

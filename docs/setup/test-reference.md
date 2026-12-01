@@ -38,8 +38,10 @@ in its signature. They work the same in a test class and in a test function.
 | per test | the `ensure` marker's converge; a start banner in the log; monitor start/end events under `--monitor`; `expect` failures failing the test | `test_dir`, `expect`, `monitor` |
 
 - `ctx`: the active {class}`~otto.context.OttoContext`.
-  - `ctx.options(Cls)` is this run's instance of any {term}`options class`
-    ({doc}`options-classes`).
+  - `ctx.options(Cls)` reads this run's values of any {term}`options class`
+    ({doc}`options-classes`). `ctx.options(Cls)` and `otto.get_options(Cls)`
+    take the same options class and return the same values: use `ctx.options`
+    where you have `ctx`, and `otto.get_options` where you do not.
   - `ctx.cov` is whether this run collects coverage. Branch on it when a
     teardown would otherwise erase the counters; the example is in
     {ref}`coverage-awareness`.

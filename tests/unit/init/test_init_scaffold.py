@@ -6,6 +6,7 @@ pinned in ``tests/unit/cli/``.
 """
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -310,6 +311,10 @@ def test_tests_scaffold_is_plain_pytest(tmp_path: Path) -> None:
     assert "ctx.options(ProjectOptions).widget_message" in src
     assert "ctx.options(SuiteOptions).widget_note" in src
     assert "from widget_instructions import ProjectOptions, SuiteOptions" in src
+    assert "from otto import OttoContext" in src
+    assert "def banner(cls, ctx: OttoContext)" in src
+    assert "self, ctx: OttoContext, expect, test_dir" in src
+    assert not re.search(r"\bctx[,)]", src)
     assert "logger = logging.getLogger(__name__)" in src
     assert '@pytest.fixture(scope="class", autouse=True)\n    @classmethod' in src
     assert "def test_example_function" in src
@@ -450,8 +455,18 @@ def test_the_init_module_declares_the_four_kinds(tmp_path: Path) -> None:
     assert "hello from widget" in src
     # The decorator rejects a sync handler, so scaffolding one would make
     # `otto init` emit a project that cannot import.
-    assert "\nasync def smoke(" in src
-    assert "\nasync def wave(" in src
+    assert "\nasync def smoke(ctx: OttoContext) -> None:" in src
+    assert "\nasync def wave(ctx: OttoContext) -> None:" in src
+    assert "\nfrom otto import OttoContext\n" in src
+    # Each instruction reads its classes with `ctx.options`, never by parameter injection.
+    for read in [
+        "message = ctx.options(ProjectOptions).widget_message",
+        "loud = ctx.options(RunOptions).widget_loud",
+        "for _ in range(ctx.options(SmokeOptions).widget_times):",
+    ]:
+        assert read in src, read
+    assert src.count("loud = ctx.options(RunOptions).widget_loud") == 2
+    assert "injected" not in src
     # The host-level read is the one commented line.
     assert "#     otto.get_options(ProjectOptions).widget_message" in src
 

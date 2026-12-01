@@ -198,11 +198,13 @@ tree, so wiping the tree waits for a run without coverage:
 ```python
 import pytest_asyncio
 
+from otto import OttoContext
+
 
 class TestProduct:
     @pytest_asyncio.fixture(autouse=True, scope="class")
     @classmethod
-    async def deployed(cls, ctx):
+    async def deployed(cls, ctx: OttoContext):
         await install_product()
         yield
         if ctx.cov:

@@ -18,9 +18,12 @@ import types
 import warnings
 
 import pytest
+import tomli
 
 import otto
 from otto.context import reset_context, set_context
+from otto.host.shell_kind import build_declared
+from otto.models.settings import DeclaredEntrySpec
 from otto.params import OPTIONS, covering, options_key, registrations, verbs_for
 from otto.result import CommandResult, Result, Results
 from otto.utils import Status
@@ -61,6 +64,46 @@ def example():
         sys.modules.pop(_MODULE, None)
 
 
+def _page_entry() -> "dict[str, object]":
+    """The page's ``[[products]]`` table for ``agent``, as ``.otto/settings.toml`` holds it."""
+    page = _PAGE.read_text(encoding="utf-8")
+    (block,) = [
+        b
+        for b in re.findall(r"^```toml\n(.*?)^```$", page, re.MULTILINE | re.DOTALL)
+        if ":Agent" in b
+    ]
+    settings = tomli.loads(block)
+    # A project that declares [[products]] must scope itself, or otto exits 1 at startup.
+    assert settings["project"]["lab_patterns"]
+    (table,) = settings["products"]
+    return table
+
+
+def _agent(example):
+    """Build the page's entry as the registry builds a ``class =`` entry, from the example."""
+    spec = DeclaredEntrySpec.model_validate(_page_entry())
+    entry = spec.to_runtime(owner="my-lab", base_dir=CHECKOUT_ROOT, seam="products")
+    assert entry.cls == "my_lab_instructions.products:Agent"
+    return build_declared(entry, _FakeHost(), example.Agent)  # ty: ignore[invalid-argument-type]
+
+
+def test_the_pages_entry_builds_the_example_class_and_keeps_its_declared_hooks(example):
+    """``Agent`` replaces only ``install``: the entry's check and uninstall still drive the rest."""
+    agent = _agent(example)
+    assert isinstance(agent, example.Agent)
+    assert agent.name == "agent"
+    assert agent.artifact.name == "agent.tar.gz"
+    assert str(agent.stage_dir) == "/opt/agent"
+    assert (agent.check_cmd, agent.uninstall_cmd, agent.install_cmd) == (
+        "agent-status",
+        "agent-uninstall",
+        None,
+    )
+    assert [
+        h for h in ("stage", "install", "uninstall", "is_installed") if h in vars(example.Agent)
+    ] == ["install"]
+
+
 @pytest.mark.asyncio
 async def test_the_debug_level_reaches_the_install_hook_from_a_run_flag(example, make_otto_context):
     ctx = make_otto_context()
@@ -68,10 +111,10 @@ async def test_the_debug_level_reaches_the_install_hook_from_a_run_flag(example,
     try:
         ctx.bind_verb_options(verb="run", kwargs={"debug_level": 3})
         host = _FakeHost()
-        await example.Agent().install(host)
+        await _agent(example).install(host)
     finally:
         reset_context(binding)
-    assert host.ran == ["agent-install --log-level 3 --channel stable"]
+    assert host.ran == ["agent-install /opt/agent/agent.tar.gz --log-level 3 --channel stable"]
 
 
 @pytest.mark.asyncio
@@ -85,10 +128,10 @@ async def test_the_channel_reaches_the_install_hook_from_a_run_install_flag(
             verb="run", command="install", kwargs={"debug_level": 3, "channel": "beta"}
         )
         host = _FakeHost()
-        await example.Agent().install(host)
+        await _agent(example).install(host)
     finally:
         reset_context(binding)
-    assert host.ran == ["agent-install --log-level 3 --channel beta"]
+    assert host.ran == ["agent-install /opt/agent/agent.tar.gz --log-level 3 --channel beta"]
 
 
 @pytest.mark.asyncio
@@ -101,20 +144,20 @@ async def test_under_another_command_the_hook_reads_the_channels_default(
     try:
         ctx.bind_verb_options(verb="run", command="status", kwargs={"debug_level": 3})
         host = _FakeHost()
-        await example.Agent().install(host)
+        await _agent(example).install(host)
     finally:
         reset_context(binding)
-    assert host.ran == ["agent-install --log-level 3 --channel stable"]
+    assert host.ran == ["agent-install /opt/agent/agent.tar.gz --log-level 3 --channel stable"]
 
 
 @pytest.mark.asyncio
 async def test_the_same_read_works_in_a_block_with_no_context(example):
     host = _FakeHost()
     with otto.use_options(example.Acme(debug_level=3)):
-        await example.Agent().install(host)
+        await _agent(example).install(host)
         await example.AcmeHost.restart_agent(host)
     assert host.ran == [
-        "agent-install --log-level 3 --channel stable",
+        "agent-install /opt/agent/agent.tar.gz --log-level 3 --channel stable",
         "agent-restart --log-level 3",
     ]
 
@@ -122,8 +165,8 @@ async def test_the_same_read_works_in_a_block_with_no_context(example):
 @pytest.mark.asyncio
 async def test_with_nothing_given_the_hook_reads_the_default(example):
     host = _FakeHost()
-    await example.Agent().install(host)
-    assert host.ran == ["agent-install --log-level 0 --channel stable"]
+    await _agent(example).install(host)
+    assert host.ran == ["agent-install /opt/agent/agent.tar.gz --log-level 0 --channel stable"]
 
 
 class _FleetHost:
@@ -151,26 +194,32 @@ def _fleet(example, monkeypatch, level: str) -> "list[_FleetHost]":
 
 
 @pytest.mark.asyncio
-async def test_the_test_example_checks_every_host_at_the_given_level(example, monkeypatch):
+async def test_the_test_example_checks_every_host_at_the_given_level(
+    example, monkeypatch, make_otto_context
+):
     hosts = _fleet(example, monkeypatch, "3")
     with otto.use_options(example.Acme(debug_level=3)):
-        await example.TestAgent().test_agent_logs_at_the_debug_level()
+        await example.TestAgent().test_agent_logs_at_the_debug_level(make_otto_context())
     assert [h.ran for h in hosts] == [["agent-ctl log-level"]] * 2
 
 
 @pytest.mark.asyncio
-async def test_the_test_examples_assertion_fails_on_a_host_at_another_level(example, monkeypatch):
+async def test_the_test_examples_assertion_fails_on_a_host_at_another_level(
+    example, monkeypatch, make_otto_context
+):
     """The example's own assertion runs: a host logging at 0 under level 3 fails it."""
     _fleet(example, monkeypatch, "0")
     with otto.use_options(example.Acme(debug_level=3)), pytest.raises(AssertionError):
-        await example.TestAgent().test_agent_logs_at_the_debug_level()
+        await example.TestAgent().test_agent_logs_at_the_debug_level(make_otto_context())
 
 
 @pytest.mark.asyncio
-async def test_the_instruction_example_sets_the_level_on_every_host(example, monkeypatch):
+async def test_the_instruction_example_sets_the_level_on_every_host(
+    example, monkeypatch, make_otto_context
+):
     hosts = _fleet(example, monkeypatch, "3")
     with otto.use_options(example.Acme(debug_level=3)):
-        await example.set_log_level()
+        await example.set_log_level(make_otto_context())
     assert [h.ran for h in hosts] == [["agent-ctl log-level 3"]] * 2
 
 
@@ -191,10 +240,10 @@ async def test_the_debug_level_reaches_the_install_hook_from_a_host_install_flag
     try:
         ctx.bind_verb_options(verb="host", command="install", kwargs={"debug_level": 3})
         host = _FakeHost()
-        await example.Agent().install(host)
+        await _agent(example).install(host)
     finally:
         reset_context(binding)
-    assert host.ran == ["agent-install --log-level 3 --channel stable"]
+    assert host.ran == ["agent-install /opt/agent/agent.tar.gz --log-level 3 --channel stable"]
 
 
 def test_the_one_instruction_class_is_registered_for_run_install(example):
@@ -238,7 +287,7 @@ def _product_snippet() -> "list[str]":
 
 
 def test_step_two_shows_the_hook_without_the_step_three_read():
-    """Step 2 drops snippet line 5, the one read of ``AcmeInstall``; step 3 highlights it."""
+    """Step 2 drops snippet line 9, the one read of ``AcmeInstall``; step 3 highlights it."""
     page = _PAGE.read_text(encoding="utf-8")
     includes = re.findall(
         r"^```\{literalinclude\}[^\n]*\n:language: python\n"
@@ -246,11 +295,12 @@ def test_step_two_shows_the_hook_without_the_step_three_read():
         page,
         re.MULTILINE | re.DOTALL,
     )
-    assert [":lines: 1-4,6" in i for i in includes] == [True, False]
-    assert ":emphasize-lines: 5" in includes[1]
+    assert [":lines: 1-8,10" in i for i in includes] == [True, False]
+    assert ":emphasize-lines: 9" in includes[1]
     snippet = _product_snippet()
-    assert [n for n, line in enumerate(snippet, 1) if "AcmeInstall" in line] == [5]
-    shown = [snippet[n - 1] for n in (1, 2, 3, 4, 6)]
+    assert snippet[0] == "class Agent(DeclaredProduct):"
+    assert [n for n, line in enumerate(snippet, 1) if "AcmeInstall" in line] == [9]
+    shown = [snippet[n - 1] for n in (1, 2, 3, 4, 5, 6, 7, 8, 10)]
     assert "channel" not in "\n".join(shown)
     assert shown[-1].strip() == 'return await host.run(f"agent-install {args}")'
 

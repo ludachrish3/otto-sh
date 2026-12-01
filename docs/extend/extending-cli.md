@@ -104,6 +104,8 @@ single-command app, a plain function or a lazy `"pkg.mod:attr"` string
 - {doc}`extending-cli-reference` — the lifecycle a registered command gets, where
   registration happens, its metadata, project scope, options, collisions,
   completion and return values
+- [A project's options on your command](extending-cli-reference.md#a-projects-options-on-your-command)
+  — the flags a project's options classes add to your command
 - {doc}`../cli/run/index` — instructions (`otto run ...`), the closest sibling to a
   `@cli_command()` leaf
 - {doc}`extending-backends` — the term/transfer backend registries, which

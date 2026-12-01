@@ -160,8 +160,8 @@ renders the same way (`skipped: already uninstalled`, `skipped: already clean`).
 
 A project adds a flag to one of the seven with an options class registered
 for that command, such as `@otto.options(verbs=["run install"])`, and reads it
-with `otto.get_options` wherever it is needed: a product's `install` hook, a
-host method, a test. No override is involved; the example is
+with `otto.get_options` in a product's `install` hook or a host method, or with
+`ctx.options` on an annotated `ctx: OttoContext` in a test. No override is involved; the example is
 [An option for one instruction](../../setup/options-classes.md#an-option-for-one-instruction).
 
 A project changes what one of the seven does by declaring that method on its

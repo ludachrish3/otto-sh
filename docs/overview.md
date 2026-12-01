@@ -197,40 +197,18 @@ otto -l my_lab run deploy --debug
 otto tests are pytest tests: `Test`-prefixed classes and `test_`-prefixed
 functions in your project's test directories. Fixtures, `conftest.py`, markers,
 parametrize and pytest plugins all work as pytest documents them.
-`otto test` runs them by name or marker expression. Its flags include those
-of every options class a project registers for the `test` verb, and a test reads
-their values with `ctx.options(...)`:
-
-```python
-import logging
-
-from my_project_instructions import DeviceOptions  # the init module declares it
-
-logger = logging.getLogger(__name__)
-
-
-class TestDevice:
-    async def test_device_reachable(self, ctx) -> None:
-        logger.info(f"firmware={ctx.options(DeviceOptions).firmware}")
-        assert True
-```
-
-```bash
-otto -l my_lab test TestDevice --firmware 2.1
-otto test --iterations 10 --threshold 95 TestDevice
-```
+`otto test` runs them by name or marker expression.
 
 Tests get pytest markers (`timeout`, `retry`, `parametrize`, `integration`),
 non-fatal assertions via the `expect` fixture, per-test artifact directories,
 and built-in monitoring; see {doc}`setup/writing-tests` and
 [What every test gets](setup/test-reference.md#what-every-test-gets).
 
-An options class is declared in an init module (a module listed in your
-`init` setting), with the verbs whose flags it joins:
-`@otto.options(verbs=["test"])` for flags only tests take, or
-`@otto.options(verbs=["run", "test"])` for project-wide flags such as a device
-type or a lab environment, which every instruction and every test run then
-take. See {doc}`setup/options-classes`.
+A project registers an options class, and its fields become flags on the
+commands it names: `verbs=otto.EVERY_VERB` for every command that accepts
+registered options, or named ones such as `["test"]`. A test or an instruction
+reads them with `ctx.options(Cls)`, and code with no context (a product's hook)
+with `otto.get_options(Cls)`. See {doc}`setup/options-classes`.
 
 ### Monitor (`otto monitor`)
 
@@ -270,7 +248,7 @@ otto -l my_lab monitor --live
 
 - {doc}`installation` — Air-gapped installs, team setup, offline docs
 - {ref}`team-setup-checklist` — One-time team setup (host source, reservations, libs)
-- {doc}`setup/options-classes` — Options classes shared by instructions and tests
+- {doc}`setup/options-classes` — Options classes: flags read by tests, instructions and product hooks
 - {doc}`extend/extending-cli` — Registering your own top-level `otto` commands
 - {doc}`extend/python-library` — Using otto as a Python library
 - {doc}`architecture/index` — How otto is put together, for contributors and extenders

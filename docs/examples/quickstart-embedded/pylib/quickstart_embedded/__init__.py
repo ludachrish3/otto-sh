@@ -7,6 +7,7 @@ the options classes it registers put their flags on the commands they name.
 import logging
 
 import otto
+from otto import OttoContext
 from otto.instructions import instruction
 from otto.lab import get_host
 
@@ -43,7 +44,7 @@ logger = logging.getLogger(__name__)
 
 
 @instruction("embedded-greet")
-async def greet() -> None:
+async def greet(ctx: OttoContext) -> None:
     """Greet someone, with no host.
 
     It takes ``--embedded-greeting`` (every command), ``--embedded-loud`` (every
@@ -51,13 +52,13 @@ async def greet() -> None:
     """
     from .options import EmbeddedGreetOptions, EmbeddedOptions, EmbeddedRunOptions
 
-    greeting = otto.get_options(EmbeddedOptions).embedded_greeting
-    text = f"{greeting}, {otto.get_options(EmbeddedGreetOptions).embedded_name}"
-    logger.info(text.upper() if otto.get_options(EmbeddedRunOptions).embedded_loud else text)
+    greeting = ctx.options(EmbeddedOptions).embedded_greeting
+    text = f"{greeting}, {ctx.options(EmbeddedGreetOptions).embedded_name}"
+    logger.info(text.upper() if ctx.options(EmbeddedRunOptions).embedded_loud else text)
 
 
 @instruction("embedded-wave")
-async def wave() -> None:
+async def wave(ctx: OttoContext) -> None:
     """Log the greeting alone, with no host.
 
     It takes ``--embedded-greeting`` and ``--embedded-loud``; ``--embedded-name`` is
@@ -65,8 +66,8 @@ async def wave() -> None:
     """
     from .options import EmbeddedOptions, EmbeddedRunOptions
 
-    text = otto.get_options(EmbeddedOptions).embedded_greeting
-    logger.info(text.upper() if otto.get_options(EmbeddedRunOptions).embedded_loud else text)
+    text = ctx.options(EmbeddedOptions).embedded_greeting
+    logger.info(text.upper() if ctx.options(EmbeddedRunOptions).embedded_loud else text)
 
 
 # doc: end option-registrations

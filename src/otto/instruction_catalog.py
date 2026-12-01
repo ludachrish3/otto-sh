@@ -846,10 +846,12 @@ def instruction(
     parameter is stripped from the CLI signature and injected at call time from
     the active context (DI-friendly, additive — existing handlers are unaffected).
 
-    Every instruction also takes the flags of every options class registered
-    for ``run`` (:func:`otto.params.register_options`). A parameter annotated
-    with one of those classes is stripped from the CLI signature and injected
-    with the parsed instance, the same one ``ctx.options(Cls)`` returns. An
+    Every instruction also takes the flags of every options class that covers
+    its command: one registered for ``otto.EVERY_VERB``, ``"run"`` or
+    ``"run <name>"`` (:func:`otto.params.register_options`). The body reads
+    them with ``ctx.options(Cls)`` on a parameter annotated ``OttoContext``; a
+    parameter annotated with a covering class is also stripped from the CLI
+    signature and receives the parsed instance. An
     *options* class that inherits a registered base shares that base's flags
     rather than repeating them. A field that clashes with a ``run`` flag is
     reported when ``otto run`` resolves the command, before any body runs.
@@ -859,9 +861,9 @@ def instruction(
         @instruction()
         async def deploy(debug: Annotated[bool, typer.Option()] = False): ...
 
-    Usage with an options dataclass::
+    Usage with an options class::
 
-        @dataclass
+        @otto.options
         class _Opts(ProjectOptions):
             debug: Annotated[bool, typer.Option()] = False
 

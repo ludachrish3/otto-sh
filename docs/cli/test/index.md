@@ -68,8 +68,8 @@ command line adds:
 
 - **the lab:** `otto --lab NAME test ...` picks the lab whose hosts the
   tests reach ([Global options](../index.md#global-options));
-- **options:** the flags of every options class a project registers for `test`
-  ([Options](#options));
+- **options:** the flags of every options class that covers `otto test`
+  (an entry `"test"`, or `otto.EVERY_VERB`; [Options](#options));
 - **repeating:** `--iterations`, `--duration` and `--threshold`
   ([Repeating a test](#repeating-a-test));
 - **monitoring:** `--monitor` samples the hosts for the whole run
@@ -140,11 +140,11 @@ under Extend.
 The implications in this table are the library's:
 {class}`~otto.suite.run.RunOptions` applies them for `otto.run_tests` too.
 
-`otto test` also takes the flags of every options class a project registers for
-the `test` verb, and `otto test --help` lists them with the rest. A test
-reads their values with
+`otto test` also takes the flags of every options class that covers
+`otto test` (an entry `"test"`, or `otto.EVERY_VERB`), and `otto test --help` lists them with the
+rest. A test reads their values with
 [`ctx.options(Cls)`](../../setup/test-reference.md#what-every-test-gets); see
-{doc}`../../setup/options-classes`. A value that fails the
+{doc}`../../setup/options-classes` for declaring a class. A value that fails the
 class's validation stops the run with exit code 2 before any test runs.
 
 ### Listing tests

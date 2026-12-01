@@ -128,7 +128,7 @@ class OttoFixturesPlugin:
     honors ``@pytest.mark.ensure``) and the ``expect`` hook (the call-phase
     wrapper that fails a test whose soft checks recorded failures)::
 
-        async def test_something(ctx, test_dir, expect) -> None:
+        async def test_something(ctx: OttoContext, test_dir, expect) -> None:
             opts = ctx.options(DeviceOptions)
             expect(opts.device_type == "router")
 
