@@ -1,5 +1,5 @@
-"""DeclaredProduct: the public base with the shell kind's defaults, and a plan that never
-describes a hook the subclass replaced."""
+"""ShellProduct and ShellTool: the shell kind classes, with the kind's defaults, and a plan
+that never describes a hook the subclass replaced."""
 
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -7,15 +7,20 @@ from types import SimpleNamespace
 
 import pytest
 
+import otto.host
 from otto.declared import DeclaredEntry
-from otto.host import DeclaredProduct as LazyDeclaredProduct
-from otto.host.declared_product import DeclaredProduct
-from otto.host.dev_tool import DevTool
+from otto.host.dev_tool import DEV_TOOL_KIND_BUILDER, DevTool, ShellTool
 from otto.host.docker_image_kind import _docker_image_kind
 from otto.host.embedded_kind import _embedded_kind
 from otto.host.kmod_kind import _kmod_kind
-from otto.host.product import PRODUCT_KIND_BUILDER, Product, ShellProduct
-from otto.host.shell_kind import build_declared, placeholder_values, substitute_placeholders
+from otto.host.product import (
+    PRODUCT_KIND_BUILDER,
+    ArtifactProduct,
+    Product,
+    ShellProduct,
+    plan_of,
+)
+from otto.host.shell_kind import placeholder_values, substitute_placeholders
 from otto.result import Result
 from otto.utils import Status
 
@@ -31,6 +36,18 @@ class _Host:
         return Result(status=Status.Success)
 
 
+def _replaced_note(sub, hook):
+    return (
+        f"{hook}: {sub}.{hook} replaces ShellProduct.{hook} (code, not previewed); "
+        f"the {hook} steps shown run only if it calls super().{hook}(); "
+        "override plan() to describe it"
+    )
+
+
+def _code_note(sub, hook):
+    return f"{hook}: {sub}.{hook} (code, not previewed); override plan() to describe it"
+
+
 def _entry(**params):
     params.setdefault("artifact", "build/fw.bin")
     return DeclaredEntry(
@@ -38,20 +55,78 @@ def _entry(**params):
     )
 
 
-def test_the_lazy_export_is_the_class():
-    assert LazyDeclaredProduct is DeclaredProduct
+def test_the_lazy_exports_are_the_classes():
+    assert otto.host.ShellProduct is ShellProduct
+    assert otto.host.ArtifactProduct is ArtifactProduct
+    assert otto.host.ShellTool is ShellTool
 
 
-def test_declared_product_serves_both_seams():
-    assert issubclass(DeclaredProduct, ShellProduct)
-    assert issubclass(DeclaredProduct, Product)
-    assert issubclass(DeclaredProduct, DevTool)
+def test_each_shell_class_serves_one_seam():
+    assert issubclass(ShellProduct, ArtifactProduct)
+    assert issubclass(ShellProduct, Product)
+    assert not issubclass(ShellProduct, DevTool)
+    assert issubclass(ShellTool, DevTool)
+    assert not issubclass(ShellTool, Product)
 
 
-def test_the_shell_kind_builds_a_declared_product():
+def test_the_shell_kind_builds_a_shell_product():
     built = PRODUCT_KIND_BUILDER.build([_entry(install="make install")], _Host())[0]
-    assert type(built) is DeclaredProduct
+    assert type(built) is ShellProduct
     assert built.install_cmd == "make install"
+
+
+def test_a_dev_tools_shell_entry_builds_a_shell_tool_that_is_not_a_product():
+    entry = DeclaredEntry(
+        name="probe",
+        kind="shell",
+        seam="dev_tools",
+        owner="r1",
+        base_dir=Path("/sut"),
+        params={"artifact": "build/probe", "install": "probe --install", "check": "test -x p"},
+    )
+    built = DEV_TOOL_KIND_BUILDER.build([entry], _Host())[0]
+    assert type(built) is ShellTool
+    assert not isinstance(built, Product)
+    assert (built.artifact, built.install_cmd, built.check_cmd) == (
+        Path("/sut/build/probe"),
+        "probe --install",
+        "test -x p",
+    )
+    assert not hasattr(built, "cov_dir")
+    assert built.plan(_Host()).install == ["probe --install"]
+
+
+@pytest.mark.parametrize("key", ["cov_dir", "build_root", "instrumented", "debug_log_globs"])
+def test_a_dev_tools_shell_entry_refuses_a_product_only_key(key):
+    value = {"cov_dir": "/tmp/x", "build_root": "b", "instrumented": True}.get(key, ["*.log"])
+    entry = DeclaredEntry(
+        name="probe",
+        kind="shell",
+        seam="dev_tools",
+        owner="r1",
+        base_dir=Path("/sut"),
+        params={"artifact": "build/probe", key: value},
+    )
+    with pytest.raises(
+        ValueError,
+        match=rf"\[\[dev_tools\]\] 'probe': '{key}' is a product-only param \(dev tools have no",
+    ):
+        DEV_TOOL_KIND_BUILDER.build([entry], _Host())
+
+
+@pytest.mark.parametrize(
+    "host", ["default", "login", "none"], ids=["default", "login-home", "refused"]
+)
+@pytest.mark.parametrize("cls", [ShellProduct, ShellTool])
+def test_planned_stage_dir_is_the_directory_the_kinds_plan_names(cls, host):
+    hosts = {"default": _Host(), "login": _LoginHomeHost(), "none": _NoHomeHost()}
+    item = cls(artifact=Path("/sut/build/fw.bin"), name="fw")
+    plan = item.plan(hosts[host])
+    expected = {"default": "/opt/stage", "login": "<login home>", "none": None}[host]
+    assert item.planned_stage_dir(hosts[host]) == expected
+    assert plan.install_refused is (expected is None)
+    if expected is not None:
+        assert plan.stage[-1] == f"PUT /sut/build/fw.bin -> {expected}"
 
 
 def test_the_default_plan_shows_the_declared_strings():
@@ -64,12 +139,12 @@ def test_the_default_plan_shows_the_declared_strings():
     assert plan.unchecked == []
 
 
-class Overrides(DeclaredProduct):
+class Overrides(ShellProduct):
     async def install(self, host):
         return await host.run("fwload")
 
 
-class _BaseOverridesInstall(DeclaredProduct):
+class _BaseOverridesInstall(ShellProduct):
     async def install(self, host):
         return await host.run("fwload")
 
@@ -80,19 +155,18 @@ class _LeafInheritsInstall(_BaseOverridesInstall):
 
 def test_the_unchecked_line_names_the_class_that_defines_the_hook():
     product = _LeafInheritsInstall(artifact=Path("/sut/build/fw.bin"), name="fw")
-    plan = product.plan(_Host())
-    assert plan.unchecked == ["install: _BaseOverridesInstall.install (code; no plan)"]
+    plan = plan_of(product, _Host())
+    assert plan.unchecked == [_code_note("_BaseOverridesInstall", "install")]
 
 
-def test_an_overridden_install_is_unchecked_never_the_declared_string():
+def test_an_overridden_install_keeps_the_declared_string_with_a_note():
     product = Overrides(artifact=Path("/sut/build/fw.bin"), name="fw", install_cmd="make install")
-    plan = product.plan(_Host())
-    assert plan.install == []
-    assert plan.unchecked == ["install: Overrides.install (code; no plan)"]
-    assert "make install" not in str(plan)
+    plan = plan_of(product, _Host())
+    assert plan.install == ["make install"]
+    assert plan.unchecked == [_replaced_note("Overrides", "install")]
 
 
-class OverridesAll(DeclaredProduct):
+class OverridesAll(ShellProduct):
     async def stage(self, host):
         return Result(status=Status.Success)
 
@@ -105,16 +179,16 @@ class OverridesAll(DeclaredProduct):
 
 def test_every_overridden_hook_gets_its_own_unchecked_line_in_phase_order():
     product = OverridesAll(artifact=Path("/sut/build/fw.bin"), name="fw", uninstall_cmd="rm -f x")
-    plan = product.plan(_Host())
-    assert (plan.stage, plan.install, plan.uninstall) == ([], [], [])
+    plan = plan_of(product, _Host())
+    assert (plan.stage, plan.install, plan.uninstall) == ([], [], ["rm -f x"])
     assert plan.unchecked == [
-        "stage: OverridesAll.stage (code; no plan)",
-        "install: OverridesAll.install (code; no plan)",
-        "uninstall: OverridesAll.uninstall (code; no plan)",
+        _code_note("OverridesAll", "stage"),
+        _code_note("OverridesAll", "install"),
+        _replaced_note("OverridesAll", "uninstall"),
     ]
 
 
-class PlansItself(DeclaredProduct):
+class PlansItself(ShellProduct):
     async def install(self, host):
         return await host.run("fwload")
 
@@ -133,7 +207,7 @@ def test_a_subclass_that_plans_itself_is_shown_as_it_plans():
 
 def test_a_subclass_with_the_defaults_untouched_plans_like_the_base():
     @dataclass
-    class AddsAField(DeclaredProduct):
+    class AddsAField(ShellProduct):
         slot: int = 0
 
     product = AddsAField(artifact=Path("/sut/build/fw.bin"), name="fw", install_cmd="go", slot=3)
@@ -164,13 +238,13 @@ class _NoHomeHost(_Host):
 
 def test_a_login_home_gap_stays_first_before_an_overridden_install_line():
     product = Overrides(artifact=Path("/sut/build/fw.bin"), name="fw", install_cmd="make install")
-    plan = product.plan(_LoginHomeHost())
+    plan = plan_of(product, _LoginHomeHost())
     assert "login home" in plan.unchecked[0]
-    assert plan.unchecked[1] == "install: Overrides.install (code; no plan)"
+    assert plan.unchecked[1] == (_replaced_note("Overrides", "install"))
     assert len(plan.unchecked) == 2
 
 
-class OverridesStage(DeclaredProduct):
+class OverridesStage(ShellProduct):
     async def stage(self, host):
         return Result(status=Status.Success)
 
@@ -178,22 +252,34 @@ class OverridesStage(DeclaredProduct):
 @pytest.mark.parametrize("host", [_LoginHomeHost(), _NoHomeHost()], ids=["gap", "refusal"])
 def test_an_overridden_stage_skips_the_stage_dir_story(host):
     product = OverridesStage(artifact=Path("/sut/build/fw.bin"), name="fw")
-    plan = product.plan(host)
+    plan = plan_of(product, host)
     assert plan.stage == []
-    assert plan.unchecked == ["stage: OverridesStage.stage (code; no plan)"]
+    assert plan.unchecked == [_code_note("OverridesStage", "stage")]
+
+
+class OverridesStageAndPlan(OverridesStage):
+    def plan(self, host):
+        return super().plan(host)
+
+
+def test_an_overridden_stage_with_its_own_plan_is_taken_at_its_word():
+    product = OverridesStageAndPlan(artifact=Path("/sut/build/fw.bin"), name="fw")
+    plan = plan_of(product, _Host())
+    assert plan.stage == []
+    assert plan.unchecked == []
 
 
 def test_the_default_stage_still_refuses_on_a_host_with_no_home():
-    plan = DeclaredProduct(artifact=Path("/sut/build/fw.bin"), name="fw").plan(_NoHomeHost())
+    plan = ShellProduct(artifact=Path("/sut/build/fw.bin"), name="fw").plan(_NoHomeHost())
     assert len(plan.unchecked) == 1
     assert "refused" in plan.unchecked[0]
 
 
-def test_build_declared_builds_the_subclass_it_is_given():
-    class Sub(DeclaredProduct):
+def test_from_entry_builds_the_subclass_it_is_called_on():
+    class Sub(ShellProduct):
         pass
 
-    built = build_declared(_entry(install="go"), _Host(), Sub)
+    built = Sub.from_entry(_entry(install="go"), _Host())
     assert type(built) is Sub
     assert built.install_cmd == "go"
 
@@ -215,7 +301,7 @@ def _app_entry(kind="shell", seam="products", **params):
 
 
 def _shell(**params):
-    return build_declared(_app_entry(**params), _Host(), DeclaredProduct)
+    return ShellProduct.from_entry(_app_entry(**params), _Host())
 
 
 _STRIP_INSTALL = "GCOV_PREFIX={cov_dir} GCOV_PREFIX_STRIP={gcov_prefix_strip} ./app"
@@ -327,4 +413,4 @@ def test_a_placeholder_without_a_value_is_refused_by_name():
 
 def test_dev_tool_refuses_build_root():
     with pytest.raises(ValueError, match="product-only param"):
-        build_declared(_app_entry(seam="dev_tools", build_root="build"), _Host(), DeclaredProduct)
+        ShellTool.from_entry(_app_entry(seam="dev_tools", build_root="build"), _Host())

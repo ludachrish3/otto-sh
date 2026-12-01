@@ -17,8 +17,10 @@ lab is ingested, returning the products that host should carry.
 List the module in `init` in `.otto/settings.toml` so the registration runs.
 The pattern: key on the host's product-agnostic attributes (`os_type`,
 `element.metadata`, `id`), source versions and artifact paths from the
-project's own configuration, build one {class}`~otto.host.declared_product.DeclaredProduct`
-(or a subclass) per product, and read {func}`otto.context.variant` where the
+project's own configuration, build one instance of a kind's class per product
+({class}`~otto.host.product.ShellProduct`, `KmodProduct`, ... or your subclass
+of one, {ref}`class-entries`; a dev-tool provider builds `ShellTool`,
+`KmodTool` or `KmodcovTool`), and read {func}`otto.context.variant` where the
 run's variant matters — the registry does not consult `variant` for a provider,
 the provider decides. A provider also anchors its own paths, as the example's
 `ROOT` does: otto anchors an entry's `artifact` to its project, never a path a

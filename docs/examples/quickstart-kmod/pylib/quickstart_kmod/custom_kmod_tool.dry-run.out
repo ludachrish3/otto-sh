@@ -1,0 +1,19 @@
+$ otto -n run install-tools
+quickstart-kmod
+  dut
+    install  test_driver  mkdir -p /tmp
+                          PUT /home/you/quickstart-kmod/build/test_driver.ko -> /tmp
+                          sudo insmod /tmp/test_driver.ko
+                          rm -f /tmp/test_driver.ko
+                          sudo chmod 0666 /dev/test_driver
+  not checked:
+    dut: test_driver: whether test_driver is already resident on dut (cat /proc/modules): install skips a resident module, uninstall runs rmmod only for one
+    dut: test_driver: sudo is assumed because the login user is not root; a real run measures how dut elevates
+
+$ otto -n run uninstall-tools
+quickstart-kmod
+  dut
+    remove tool  test_driver  sudo rmmod test_driver
+  not checked:
+    dut: test_driver: whether test_driver is already resident on dut (cat /proc/modules): install skips a resident module, uninstall runs rmmod only for one
+    dut: test_driver: sudo is assumed because the login user is not root; a real run measures how dut elevates

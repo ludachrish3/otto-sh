@@ -124,7 +124,9 @@ first and passes over a product whose check passes, so a second
 the tools again.
 
 {doc}`../../configuration/declared-products-tools` documents every field of a
-product entry.
+product entry. A product whose install needs a step a command string cannot
+express subclasses `ShellProduct`: {ref}`customize-shell-product` is a worked
+example.
 
 ## An end-to-end test
 

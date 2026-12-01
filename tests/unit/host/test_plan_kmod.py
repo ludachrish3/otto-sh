@@ -487,3 +487,19 @@ def test_a_host_with_no_login_home_refuses_the_load_instead_of_planning_one(tmp_
         ),
         SUDO_ASSUMED.format(host="board1"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_library_stops_the_install_and_the_plan_shows_no_consumer_load(
+    plan_recorder, tmp_path
+):
+    host = plan_recorder
+    host.login_home = None  # no login home to fall back on: the library has no stage dir
+    host.dev_tools = [_tool(host, tmp_path, kind="kmodcov", name="otto_kmodcov")]
+    product = _kmod(host, tmp_path, coverage="module", cov_dir="/tmp/kcov", stage_dir="/opt/kp")
+    plan = product.plan(host)
+    assert plan.install_refused
+    with pytest.raises(ValueError, match="no login home"):
+        await product.install(host)
+    assert _actions(host.take()) == plan.install
+    assert not any("kcov.ko" in line for line in plan.install)

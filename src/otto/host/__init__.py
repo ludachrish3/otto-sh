@@ -23,6 +23,7 @@ The resolver does not write a resolved name back into the module dict; see
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from ..declared import DeclaredEntry as DeclaredEntry
     from ..result import CommandResult as CommandResult
     from ..result import Results as Results
     from .capability_grid import HostCapabilities as HostCapabilities
@@ -56,15 +57,17 @@ if TYPE_CHECKING:
     from .construction import Pass as Pass
     from .construction import Resolve as Resolve
     from .construction import RuntimeOnly as RuntimeOnly
-    from .declared_product import DeclaredProduct as DeclaredProduct
     from .dev_tool import DevTool as DevTool
     from .dev_tool import DevToolProvider as DevToolProvider
+    from .dev_tool import ShellTool as ShellTool
     from .dev_tool import register_dev_tool_provider as register_dev_tool_provider
     from .dev_tool import registered_dev_tool_providers as registered_dev_tool_providers
     from .docker_host import DockerContainerHost as DockerContainerHost
+    from .docker_image_kind import DockerImageProduct as DockerImageProduct
     from .element import Element as Element
     from .embedded_host import EmbeddedHost as EmbeddedHost
     from .embedded_host import ZephyrHost as ZephyrHost
+    from .embedded_kind import EmbeddedProduct as EmbeddedProduct
     from .errors import HostKeyRefusal as HostKeyRefusal
     from .errors import HostKeyRefusedError as HostKeyRefusedError
     from .errors import MountNotFoundError as MountNotFoundError
@@ -81,6 +84,9 @@ if TYPE_CHECKING:
     from .host import ShellCommand as ShellCommand
     from .host import SuppressCommandOutput as SuppressCommandOutput
     from .host import is_dry_run as is_dry_run
+    from .kmod_kind import KmodProduct as KmodProduct
+    from .kmod_tool_kind import KmodcovTool as KmodcovTool
+    from .kmod_tool_kind import KmodTool as KmodTool
     from .local_host import LocalHost as LocalHost
     from .loop_owner import HostLoopError as HostLoopError
     from .loop_owner import HostLoopForcedError as HostLoopForcedError
@@ -109,7 +115,9 @@ if TYPE_CHECKING:
     from .power import power_control_from_spec as power_control_from_spec
     from .power import register_power_controller as register_power_controller
     from .privilege import PosixPrivilege as PosixPrivilege
+    from .product import ArtifactProduct as ArtifactProduct
     from .product import Product as Product
+    from .product import ProductPlan as ProductPlan
     from .product import ProductProvider as ProductProvider
     from .product import ShellProduct as ShellProduct
     from .product import register_product_provider as register_product_provider
@@ -176,8 +184,8 @@ _LAZY_ATTRS: dict[str, str] = {
     "Pass": "otto.host.construction",
     "Resolve": "otto.host.construction",
     "RuntimeOnly": "otto.host.construction",
-    "DeclaredProduct": "otto.host.declared_product",
     "DevTool": "otto.host.dev_tool",
+    "ShellTool": "otto.host.dev_tool",
     "DevToolProvider": "otto.host.dev_tool",
     "register_dev_tool_provider": "otto.host.dev_tool",
     "registered_dev_tool_providers": "otto.host.dev_tool",
@@ -232,6 +240,14 @@ _LAZY_ATTRS: dict[str, str] = {
     "Product": "otto.host.product",
     "ProductProvider": "otto.host.product",
     "ShellProduct": "otto.host.product",
+    "ArtifactProduct": "otto.host.product",
+    "DeclaredEntry": "otto.declared",
+    "KmodProduct": "otto.host.kmod_kind",
+    "DockerImageProduct": "otto.host.docker_image_kind",
+    "EmbeddedProduct": "otto.host.embedded_kind",
+    "KmodTool": "otto.host.kmod_tool_kind",
+    "KmodcovTool": "otto.host.kmod_tool_kind",
+    "ProductPlan": "otto.host.product",
     "register_product_provider": "otto.host.product",
     "registered_product_providers": "otto.host.product",
     "OsType": "otto.host.remote_host",
@@ -273,6 +289,10 @@ def __getattr__(name: str) -> object:
 
     if name in _LAZY_ATTRS:
         return getattr(importlib.import_module(_LAZY_ATTRS[name]), name)
+    if name == "DeclaredProduct":
+        from .declared_product import REMOVED_MESSAGE
+
+        raise ImportError(REMOVED_MESSAGE, name=name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -282,6 +302,7 @@ def __dir__() -> list[str]:
 
 
 __all__ = [
+    "ArtifactProduct",
     "BaseHost",
     "BashFrame",
     "CommandFrame",
@@ -290,14 +311,16 @@ __all__ = [
     "ConnectionManager",
     "Consume",
     "Convert",
-    "DeclaredProduct",
+    "DeclaredEntry",
     "DevTool",
     "DevToolProvider",
     "DockerContainerHost",
+    "DockerImageProduct",
     "Element",
     "EmbeddedFileTransfer",
     "EmbeddedHost",
     "EmbeddedHostSpec",
+    "EmbeddedProduct",
     "Expect",
     "FlatPreferences",
     "HopTransport",
@@ -315,6 +338,9 @@ __all__ = [
     "HostSpec",
     "HostSpecInContext",
     "HostValidationError",
+    "KmodProduct",
+    "KmodTool",
+    "KmodcovTool",
     "LocalHost",
     "LocalSession",
     "Mount",
@@ -335,6 +361,7 @@ __all__ = [
     "PowerEnv",
     "PowerState",
     "Product",
+    "ProductPlan",
     "ProductProvider",
     "ProfileContext",
     "ProfileFields",
@@ -351,6 +378,7 @@ __all__ = [
     "ShellCommand",
     "ShellProduct",
     "ShellSession",
+    "ShellTool",
     "SuppressCommandOutput",
     "TelnetSession",
     "TermBackendError",

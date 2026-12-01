@@ -22,7 +22,6 @@ import tomli
 
 import otto
 from otto.context import reset_context, set_context
-from otto.host.shell_kind import build_declared
 from otto.models.settings import DeclaredEntrySpec
 from otto.params import OPTIONS, covering, options_key, registrations, verbs_for
 from otto.result import CommandResult, Result, Results
@@ -84,7 +83,7 @@ def _agent(example):
     spec = DeclaredEntrySpec.model_validate(_page_entry())
     entry = spec.to_runtime(owner="my-lab", base_dir=CHECKOUT_ROOT, seam="products")
     assert entry.cls == "my_lab_instructions.products:Agent"
-    return build_declared(entry, _FakeHost(), example.Agent)  # ty: ignore[invalid-argument-type]
+    return example.Agent.from_entry(entry, _FakeHost())  # ty: ignore[invalid-argument-type]
 
 
 def test_the_pages_entry_builds_the_example_class_and_keeps_its_declared_hooks(example):
@@ -298,7 +297,7 @@ def test_step_two_shows_the_hook_without_the_step_three_read():
     assert [":lines: 1-8,10" in i for i in includes] == [True, False]
     assert ":emphasize-lines: 9" in includes[1]
     snippet = _product_snippet()
-    assert snippet[0] == "class Agent(DeclaredProduct):"
+    assert snippet[0] == "class Agent(ShellProduct):"
     assert [n for n, line in enumerate(snippet, 1) if "AcmeInstall" in line] == [9]
     shown = [snippet[n - 1] for n in (1, 2, 3, 4, 5, 6, 7, 8, 10)]
     assert "channel" not in "\n".join(shown)

@@ -3,7 +3,10 @@
 *Reference.*
 
 Full signatures: {class}`~otto.host.dev_tool.DevTool` and
-{class}`~otto.host.toolchain.ToolchainTool`.
+{class}`~otto.host.toolchain.ToolchainTool`. A dev tool's classes are its own,
+never a product's: `ShellTool`, `KmodTool` and `KmodcovTool` are the classes of
+the `shell`, `kmod` and `kmodcov` dev-tool kinds, and a project customizes one
+by subclassing it ({ref}`class-entries`).
 
 Tooling is not product: it lives in its own list and is never part of
 `is_installed()`'s answer. The two kinds of tooling are declared and owned

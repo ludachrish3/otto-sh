@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from typing_extensions import override
+from typing_extensions import Self, override
 
 from ..declared import DeclaredEntry
 from ..result import Result
@@ -41,14 +41,23 @@ from .product import (
     ProductPlan,
     ensure_stage_dir,
     mkdir_line,
+    override_note,
     planned_stage_dir,
     put_line,
     resolve_entry_stage_dir,
     stage_dir_key,
+    stage_dir_of_plan,
     staged_file,
     sudo_line,
 )
-from .shell_kind import refuse_unknown_params, stage_dir_param, str_param
+from .shell_kind import (
+    entry_label,
+    refuse_unknown_params,
+    stage_dir_param,
+    str_param,
+    subclass_field_names,
+    subclass_fields,
+)
 
 if TYPE_CHECKING:
     from .host import Host
@@ -118,6 +127,40 @@ async def unload_module(host: Any, module_name: str) -> Result:
     return await host.unload(module_name)
 
 
+def _residency_gap(module_name: str, host_id: str, *, as_library: bool) -> str:
+    """Return the gap line for the residency ``install`` reads, standalone or as a library."""
+    resident = f"whether {module_name} is already resident on {host_id} (cat /proc/modules): "
+    if as_library:
+        return resident + "the library is loaded only when it is not"
+    return resident + "install skips a resident module, uninstall runs rmmod only for one"
+
+
+def library_plan(tool: "KmodTool", plan: ProductPlan, host: Any) -> ProductPlan:
+    """Return how a consuming product's plan embeds *tool*'s own *plan* on *host*.
+
+    *plan* is the tool's public plan, so the lines a subclass adds in its own
+    ``plan`` are embedded too. As a library the tool is loaded only when it is
+    not already resident and is never unloaded by the product: the uninstall
+    lines go with their override note, the residency gap says so, and the
+    sudo gap is left to the product's own line. Its install lines and refusal
+    are the tool's. The residency and sudo gaps are matched as these exact
+    lines, so a subclass that rewords them keeps its own wording.
+    """
+    host_id = getattr(host, "id", "?")
+    standalone = _residency_gap(tool.module_name, host_id, as_library=False)
+    library = _residency_gap(tool.module_name, host_id, as_library=True)
+    dropped = {SUDO_ASSUMED.format(host=host_id), override_note(tool, "uninstall", plan)}
+    return ProductPlan(
+        install=list(plan.install),
+        unchecked=[
+            library if line == standalone else line
+            for line in plan.unchecked
+            if line not in dropped
+        ],
+        install_refused=plan.install_refused,
+    )
+
+
 def unload_line(module_name: str, *, elevated: bool) -> str:
     """Return the line :meth:`~otto.host.unix_host.UnixHost.unload` makes for a resident module.
 
@@ -126,7 +169,7 @@ def unload_line(module_name: str, *, elevated: bool) -> str:
     return _elevate(f"rmmod {shlex.quote(module_name.replace('-', '_'))}", elevated)
 
 
-@dataclass
+@dataclass(kw_only=True)
 class KmodTool(DevTool):
     """A ``kind = "kmod"`` dev tool's runtime form."""
 
@@ -172,9 +215,53 @@ class KmodTool(DevTool):
             self, self.stage_dir, host, who=f"dev tool {self.name!r}"
         )
 
-    def stage_key(self, host: "Host") -> str:
+    def stage_key(self, *, host: "Host") -> str:
         """:attr:`stage_dir` as a lab-load key (:func:`~otto.host.product.stage_dir_key`)."""
         return stage_dir_key(self.stage_dir, host, who=f"dev tool {self.name!r}")
+
+    def planned_stage_dir(self, host: "Host") -> str | None:
+        """Return the stage directory the kind's plan names on *host*, or ``None`` when refused.
+
+        :meth:`ArtifactProduct.planned_stage_dir
+        <otto.host.product.ArtifactProduct.planned_stage_dir>`, for a kernel-module dev tool.
+        It is this tool's directory string; the module function
+        :func:`~otto.host.product.planned_stage_dir` is the internal resolver.
+        """
+        return stage_dir_of_plan(stage_dir=self.stage_dir, host=host, who=f"dev tool {self.name!r}")
+
+    @classmethod
+    def from_entry(cls, entry: DeclaredEntry, host: "Host") -> Self:
+        """Build *cls* from a ``[[dev_tools]]`` entry's keys: the ``kmod`` dev-tool kind's parsing.
+
+        Refuses a host without the module verbs. A subclass's own dataclass
+        fields are keys of the same name (:func:`~otto.host.shell_kind.subclass_fields`).
+
+        A subclass rarely overrides this; one that does calls
+        ``super().from_entry(entry, host)`` to keep the kind's parsing and returns
+        that instance. *entry* is read-only (never mutate ``entry.params``), and the
+        fields a subclass adds with ``@dataclass`` are already read here.
+        """
+        _require_module_verbs(entry, host)
+        params = dict(entry.params)
+        artifact = _artifact_param(entry, params)
+        stage_dir = stage_dir_param(entry, params)
+        module_name = str_param(entry, params, "module_name") or ""
+        insmod_params = _params_param(entry, params)
+        extra = subclass_fields(entry, cls, KmodTool, params)
+        refuse_unknown_params(
+            entry,
+            params,
+            entry_label(entry),
+            ", ".join([_VALID, *subclass_field_names(cls, KmodTool)]),
+        )
+        return cls(
+            name=entry.name,
+            artifact=artifact,
+            module_name=module_name,
+            params=insmod_params,
+            stage_dir=stage_dir,
+            **extra,
+        )
 
     def __post_init__(self) -> None:
         if not self.module_name:
@@ -217,26 +304,17 @@ class KmodTool(DevTool):
         return await module_resident(host, self.module_name)
 
     @override
-    def plan(self, host: "Host", *, as_library: bool = False) -> ProductPlan:
-        """Plan the load and the unload; *as_library* is how a product's plan embeds this tool.
+    def plan(self, host: "Host") -> ProductPlan:
+        """Plan the load and the unload.
 
-        As a library the tool is loaded only when it is not already resident
-        and is never unloaded by the product, so the residency gap says that,
-        and the sudo gap is left to the product's own line.
+        A product's plan embeds this one as a library through :func:`library_plan`.
         """
         host_id = getattr(host, "id", "?")
         elevated = elevates(host)
-        resident = (
-            f"whether {self.module_name} is already resident on {host_id} (cat /proc/modules): "
-        )
-        unchecked = (
-            [resident + "the library is loaded only when it is not"]
-            if as_library
-            else [
-                resident + "install skips a resident module, uninstall runs rmmod only for one",
-                *([SUDO_ASSUMED.format(host=host_id)] if elevated else []),
-            ]
-        )
+        unchecked = [
+            _residency_gap(self.module_name, host_id, as_library=False),
+            *([SUDO_ASSUMED.format(host=host_id)] if elevated else []),
+        ]
         unload = [unload_line(self.module_name, elevated=elevated)]
         where = planned_stage_dir(
             stage_dir=self.stage_dir, host=host, who=f"dev tool {self.name!r}"
@@ -244,7 +322,9 @@ class KmodTool(DevTool):
         if where.refusal is not None:
             # The refusal is the install's: rmmod needs no stage dir, so the
             # unload uninstall really runs is still planned.
-            return ProductPlan(uninstall=unload, unchecked=[where.refusal, *unchecked])
+            return ProductPlan(
+                uninstall=unload, unchecked=[where.refusal, *unchecked], install_refused=True
+            )
         plan = ProductPlan(
             install=load_lines(self.artifact, where.directory, self.params, elevated=elevated),
             uninstall=unload,
@@ -259,7 +339,7 @@ def _require_module_verbs(entry: DeclaredEntry, host: Any) -> None:
     missing = [v for v in _MODULE_VERBS if not callable(getattr(host, v, None))]
     if missing:
         raise ValueError(
-            f"[[dev_tools]] {entry.name!r}: kind {entry.kind!r} matched host "
+            f"[[dev_tools]] {entry.name!r}: {entry_label(entry)} matched host "
             f"{getattr(host, 'id', '?')}, which has no load/unload/lsmod — only Unix hosts can "
             "carry a kernel module"
         )
@@ -286,24 +366,11 @@ def _params_param(entry: DeclaredEntry, params: dict[str, Any]) -> str:
 
 
 def _kmod_tool_kind(entry: DeclaredEntry, host: "Host") -> KmodTool:
-    """Build a :class:`KmodTool`; refuse a host without the module verbs."""
-    _require_module_verbs(entry, host)
-    params = dict(entry.params)
-    artifact = _artifact_param(entry, params)
-    stage_dir = stage_dir_param(entry, params)
-    module_name = str_param(entry, params, "module_name") or ""
-    insmod_params = _params_param(entry, params)
-    refuse_unknown_params(entry, params, "kind 'kmod'", _VALID)
-    return KmodTool(
-        name=entry.name,
-        artifact=artifact,
-        module_name=module_name,
-        params=insmod_params,
-        stage_dir=stage_dir,
-    )
+    """Build the ``kmod`` dev-tool kind (:meth:`KmodTool.from_entry`)."""
+    return KmodTool.from_entry(entry, host)
 
 
-@dataclass
+@dataclass(kw_only=True)
 class KmodcovTool(KmodTool):
     """A ``kind = "kmodcov"`` dev tool: the otto_kmodcov library built for one kernel."""
 
@@ -312,6 +379,52 @@ class KmodcovTool(KmodTool):
 
     def __post_init__(self) -> None:
         self.module_name = KMODCOV_MODULE_NAME
+
+    @classmethod
+    @override
+    def from_entry(cls, entry: DeclaredEntry, host: "Host") -> Self:
+        """Build *cls* from a ``[[dev_tools]]`` entry's keys: the ``kmodcov`` kind's parsing.
+
+        Its keys differ from ``kmod``'s (no ``module_name``; ``source``). The
+        interface check runs now when the ``.ko`` exists, on the built object,
+        so a subclass is checked as the kind is.
+
+        A subclass rarely overrides this; one that does calls
+        ``super().from_entry(entry, host)`` to keep the kind's parsing and returns
+        that instance. *entry* is read-only (never mutate ``entry.params``), and the
+        fields a subclass adds with ``@dataclass`` are already read here.
+        """
+        _require_module_verbs(entry, host)
+        params = dict(entry.params)
+        artifact = _artifact_param(entry, params)
+        stage_dir = stage_dir_param(entry, params)
+        insmod_params = _params_param(entry, params)
+        if "cov_dir=" in insmod_params:
+            raise ValueError(
+                f"[[dev_tools]] {entry.name!r}: 'params' must not set cov_dir — that is a "
+                "consumer's parameter, which otto passes to the product's own insmod"
+            )
+        source = str_param(entry, params, "source")
+        extra = subclass_fields(entry, cls, KmodcovTool, params)
+        refuse_unknown_params(
+            entry,
+            params,
+            entry_label(entry),
+            ", ".join([_VALID_KMODCOV, *subclass_field_names(cls, KmodcovTool)]),
+        )
+        tool = cls(
+            name=entry.name,
+            artifact=artifact,
+            params=insmod_params,
+            stage_dir=stage_dir,
+            source=anchor_path(Path(source), entry.base_dir) if source else None,
+            **extra,
+        )
+        if tool.artifact.is_file():
+            problem = interface_problem(tool)
+            if problem is not None:
+                raise ValueError(f"[[dev_tools]] {problem}")
+        return tool
 
     @override
     async def install(self, host: "Host") -> Result:
@@ -327,9 +440,9 @@ class KmodcovTool(KmodTool):
         return await super().install(host)
 
     @override
-    def plan(self, host: "Host", *, as_library: bool = False) -> ProductPlan:
+    def plan(self, host: "Host") -> ProductPlan:
         """Plan as a :class:`KmodTool`, plus the interface check ``install`` runs first."""
-        plan = super().plan(host, as_library=as_library)
+        plan = super().plan(host)
         plan.unchecked.append(
             f"the interface check of {self.artifact} (modinfo MODULE_VERSION): a .ko this otto "
             "cannot drive is refused before anything is sent"
@@ -424,28 +537,5 @@ def check_kmodcov_bindings(host: Any) -> None:
 
 
 def _kmodcov_tool_kind(entry: DeclaredEntry, host: "Host") -> KmodcovTool:
-    """Build a :class:`KmodcovTool`; the interface check runs now when the ``.ko`` exists."""
-    _require_module_verbs(entry, host)
-    params = dict(entry.params)
-    artifact = _artifact_param(entry, params)
-    stage_dir = stage_dir_param(entry, params)
-    insmod_params = _params_param(entry, params)
-    if "cov_dir=" in insmod_params:
-        raise ValueError(
-            f"[[dev_tools]] {entry.name!r}: 'params' must not set cov_dir — that is a "
-            "consumer's parameter, which otto passes to the product's own insmod"
-        )
-    source = str_param(entry, params, "source")
-    refuse_unknown_params(entry, params, "kind 'kmodcov'", _VALID_KMODCOV)
-    tool = KmodcovTool(
-        name=entry.name,
-        artifact=artifact,
-        params=insmod_params,
-        stage_dir=stage_dir,
-        source=anchor_path(Path(source), entry.base_dir) if source else None,
-    )
-    if tool.artifact.is_file():
-        problem = interface_problem(tool)
-        if problem is not None:
-            raise ValueError(f"[[dev_tools]] {problem}")
-    return tool
+    """Build the ``kmodcov`` dev-tool kind (:meth:`KmodcovTool.from_entry`)."""
+    return KmodcovTool.from_entry(entry, host)

@@ -15,7 +15,7 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 from otto.config.project import Project
-from otto.host.product import gcov_prefix_strip
+from otto.host.product import gcov_prefix_strip, plan_of
 from otto.reservations import SupportsResourceHolders
 from otto.session import build_lab
 from otto.testing import assert_reservation_backend_conforms
@@ -278,7 +278,7 @@ def test_the_download_ships_both_projects_side_by_side(tmp_path) -> None:
 
 
 def test_the_worked_examples_agent_is_a_declared_class_entry() -> None:
-    from otto.host.declared_product import DeclaredProduct
+    from otto.host.product import ShellProduct
 
     project = Project(root=EXAMPLE)
     (agent,) = [e for e in project.declared_products if e.name == "agent"]
@@ -307,9 +307,11 @@ def test_the_worked_examples_agent_is_a_declared_class_entry() -> None:
         },
     )()
     (built,) = PRODUCT_KIND_BUILDER.build([agent], host)
-    assert isinstance(built, DeclaredProduct)
+    assert isinstance(built, ShellProduct)
     assert type(built).__name__ == "AgentBinary"
-    assert built.plan(host).unchecked == ["install: AgentBinary.install (code; no plan)"]
+    assert plan_of(built, host).unchecked == [
+        "install: AgentBinary.install (code, not previewed); override plan() to describe it"
+    ]
 
 
 def test_the_versions_fragment_is_a_working_provider() -> None:

@@ -1,0 +1,12 @@
+$ otto -n run install-tools
+getting-started
+  dut
+    stage    trace-probe  mkdir -p /opt/agent/tools
+                          PUT /home/you/getting-started/tools/probe.sh -> /opt/agent/tools
+    install  trace-probe  chmod +x /opt/agent/tools/probe.sh
+                          /opt/agent/tools/probe.sh --version
+
+$ otto -n run uninstall-tools
+getting-started
+  dut
+    remove tool  trace-probe  rm -f /opt/agent/tools/probe.sh

@@ -11,11 +11,11 @@ host is not one of its two placeholders, so that install is code.
 # doc: begin product-class
 import shlex
 
-from otto.host import DeclaredProduct, Host
+from otto.host import Host, ShellProduct
 from otto.result import Result
 
 
-class AgentBinary(DeclaredProduct):
+class AgentBinary(ShellProduct):
     """The agent binary every Unix host in the bed runs."""
 
     async def install(self, host: Host) -> Result:

@@ -9,7 +9,7 @@ defines ``agent`` in data, and a name is defined in data OR in code.
 from pathlib import Path
 
 from otto.context import variant
-from otto.host import DeclaredProduct, Host
+from otto.host import Host, ShellProduct
 from otto.host.product import Product, register_product_provider
 
 # The project root (this file is libs/gs_example/versions.py). A provider anchors
@@ -23,7 +23,7 @@ def agents_for(host: Host) -> list[Product] | None:
         return None
     suffix = "-field" if variant() == "field" else "-debug"
     return [
-        DeclaredProduct(
+        ShellProduct(
             name=f"agent-{version}",
             artifact=ROOT / f"build/agent-{version}{suffix}",
             stage_dir=Path(f"/opt/agent-{version}"),

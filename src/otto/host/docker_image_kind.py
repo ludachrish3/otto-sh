@@ -35,7 +35,7 @@ output only; anything a suite runs via ``docker exec`` never reaches it.
 Products only.
 
 :meth:`~otto.host.product.Product.instrumented` always answers unknown for
-both forms — it never scans :attr:`~otto.host.product.ShellProduct.artifact`
+both forms — it never scans :attr:`~otto.host.product.ArtifactProduct.artifact`
 (see :meth:`DockerImageProduct.instrumented`): declare ``instrumented =
 true`` on the entry when the build is known to carry coverage.
 """
@@ -47,7 +47,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
-from typing_extensions import override
+from typing_extensions import Self, override
 
 from ..declared import DeclaredEntry
 from ..result import CommandResult, Result
@@ -59,8 +59,8 @@ from .docker_cli import (
     rm_container_command,
 )
 from .product import (
+    ArtifactProduct,
     ProductPlan,
-    ShellProduct,
     cov_dir_of,
     ensure_stage_dir,
     is_instrumented,
@@ -73,10 +73,13 @@ from .shell_kind import (
     bool_param,
     build_root_param,
     coverage_params,
+    entry_label,
     placeholder_values,
     refuse_unknown_params,
     stage_dir_param,
     str_param,
+    subclass_field_names,
+    subclass_fields,
     substitute_placeholders,
 )
 
@@ -108,8 +111,8 @@ _LOAD_TIMEOUT = 600.0
 _PULL_TIMEOUT = 900.0
 
 
-@dataclass
-class DockerImageProduct(ShellProduct):
+@dataclass(kw_only=True)
+class DockerImageProduct(ArtifactProduct):
     """A ``kind = "docker_image"`` entry's runtime form."""
 
     cov_dir_root_owned: ClassVar[bool] = True
@@ -122,7 +125,7 @@ class DockerImageProduct(ShellProduct):
     """The reference to run, or the tarball path as declared (see :attr:`is_tarball`)."""
 
     is_tarball: bool = False
-    """Whether :attr:`artifact` is a ``docker save`` tarball; else :attr:`image` is a reference."""
+    """Whether ``artifact`` is a ``docker save`` tarball; else :attr:`image` is a reference."""
 
     pull: bool = False
     """``docker pull`` first; default requires the image already present. Reference form only."""
@@ -140,6 +143,67 @@ class DockerImageProduct(ShellProduct):
         if not self.container_name:
             self.container_name = self.name
 
+    @classmethod
+    def from_entry(cls, entry: DeclaredEntry, host: "Host") -> Self:
+        """Build *cls* from a ``[[products]]`` entry's keys: the ``docker_image`` kind's parsing.
+
+        A subclass's own dataclass fields are keys of the same name
+        (:func:`~otto.host.shell_kind.subclass_fields`). Any host with a shell can
+        front a daemon, so *host* is not read; ``install`` checks for docker.
+
+        A subclass rarely overrides this; one that does calls
+        ``super().from_entry(entry, host)`` to keep the kind's parsing and returns
+        that instance. *entry* is read-only (never mutate ``entry.params``), and the
+        fields a subclass adds with ``@dataclass`` are already read here.
+        """
+        del host
+        params = dict(entry.params)
+        image = str_param(entry, params, "image", required=True)
+        assert image is not None  # noqa: S101 — required=True raises above when missing
+        if not image:
+            raise ValueError(f"[[products]] {entry.name!r}: 'image' must not be empty")
+        is_tarball = image.lower().endswith(TARBALL_SUFFIXES)
+        pull = bool_param(entry, params, "pull") or False
+        if is_tarball and pull:
+            raise ValueError(
+                f"[[products]] {entry.name!r}: 'pull' only applies to a reference image, "
+                "not a tarball"
+            )
+        stage_dir = stage_dir_param(entry, params)
+        run_args = str_param(entry, params, "run_args") or ""
+        container_name = str_param(entry, params, "container_name")
+        cov = coverage_params(entry, params)
+        build_root = build_root_param(entry, params)
+        extra = subclass_fields(entry, cls, DockerImageProduct, params)
+        refuse_unknown_params(
+            entry,
+            params,
+            entry_label(entry),
+            ", ".join([_VALID, *subclass_field_names(cls, DockerImageProduct)]),
+        )
+        values = placeholder_values(entry, cov.cov_dir, build_root)
+        expanded = substitute_placeholders(entry, "run_args", run_args, values) or ""
+        refuse_gcov_env(entry, expanded)
+        # `artifact` only satisfies ArtifactProduct's constructor here — instrumented()
+        # is overridden to never scan it (see DockerImageProduct.instrumented), so
+        # both forms answer unknown until `instrumented` says otherwise.
+        artifact = anchor_path(Path(image), entry.base_dir) if is_tarball else Path(image)
+        return cls(
+            artifact=artifact,
+            name=entry.name,
+            stage_dir=stage_dir,
+            cov_dir=cov.cov_dir,
+            build_root=build_root,
+            debug_log_globs=cov.debug_log_globs,
+            instrumented_override=cov.instrumented,
+            image=image,
+            is_tarball=is_tarball,
+            pull=pull,
+            run_args=expanded,
+            container_name=container_name or "",
+            **extra,
+        )
+
     @staticmethod
     def _error_from(host: "Host", what: str, result: CommandResult) -> Result:
         """Build an ``Error`` naming *what* failed, or propagate a dry-run decline unread.
@@ -156,12 +220,12 @@ class DockerImageProduct(ShellProduct):
 
     @override
     def instrumented(self) -> bool | None:
-        """Return :attr:`instrumented_override` — never scan :attr:`artifact`.
+        """Return ``instrumented_override`` — never scan ``artifact``.
 
         A tarball's suffix is always an :data:`~otto.host.product.ARCHIVE_SUFFIXES`
         member, so the inherited scan never opens it anyway; a reference's
         ``artifact`` is a bare, CWD-relative :class:`~pathlib.Path` built only
-        to satisfy :class:`~otto.host.product.ShellProduct`'s constructor —
+        to satisfy :class:`~otto.host.product.ArtifactProduct`'s constructor —
         scanning it would run :func:`~otto.host.product.scan_for_instrumentation`
         over whatever otto's own working directory happens to hold at that
         name, never a property of the declared image. Neither form's artifact
@@ -226,7 +290,7 @@ class DockerImageProduct(ShellProduct):
 
     @override
     async def stage(self, host: "Host") -> Result:
-        """Put the tarball under :attr:`stage_dir` for ``docker load``.
+        """Put the tarball under ``stage_dir`` for ``docker load``.
 
         A reference stages nothing. ``put`` is handed the RESOLVED, absolute
         directory — the same one ``install``'s ``docker load -i`` names.
@@ -352,7 +416,9 @@ class DockerImageProduct(ShellProduct):
             )
             if where.refusal is not None:
                 # The refusal is the install's: uninstall needs no stage dir.
-                return ProductPlan(uninstall=uninstall, unchecked=[where.refusal])
+                return ProductPlan(
+                    uninstall=uninstall, unchecked=[where.refusal], install_refused=True
+                )
             if where.unchecked is not None:
                 plan.unchecked.insert(0, where.unchecked)
             staged = str(staged_file(where.directory, self.artifact))
@@ -507,43 +573,6 @@ def _loaded_reference(output: str) -> str | None:
     return None
 
 
-def _docker_image_kind(entry: DeclaredEntry, host: "Host") -> DockerImageProduct:  # noqa: ARG001 — factory signature; any host with a shell can front a daemon, install checks for docker
-    """Build a :class:`DockerImageProduct` from a validated entry's params."""
-    params = dict(entry.params)
-    image = str_param(entry, params, "image", required=True)
-    assert image is not None  # noqa: S101 — required=True raises above when missing
-    if not image:
-        raise ValueError(f"[[products]] {entry.name!r}: 'image' must not be empty")
-    is_tarball = image.lower().endswith(TARBALL_SUFFIXES)
-    pull = bool_param(entry, params, "pull") or False
-    if is_tarball and pull:
-        raise ValueError(
-            f"[[products]] {entry.name!r}: 'pull' only applies to a reference image, not a tarball"
-        )
-    stage_dir = stage_dir_param(entry, params)
-    run_args = str_param(entry, params, "run_args") or ""
-    container_name = str_param(entry, params, "container_name")
-    cov = coverage_params(entry, params)
-    build_root = build_root_param(entry, params)
-    refuse_unknown_params(entry, params, "kind 'docker_image'", _VALID)
-    values = placeholder_values(entry, cov.cov_dir, build_root)
-    expanded = substitute_placeholders(entry, "run_args", run_args, values) or ""
-    refuse_gcov_env(entry, expanded)
-    # `artifact` only satisfies ShellProduct's constructor here — instrumented()
-    # is overridden to never scan it (see DockerImageProduct.instrumented), so
-    # both forms answer unknown until `instrumented` says otherwise.
-    artifact = anchor_path(Path(image), entry.base_dir) if is_tarball else Path(image)
-    return DockerImageProduct(
-        artifact=artifact,
-        name=entry.name,
-        stage_dir=stage_dir,
-        cov_dir=cov.cov_dir,
-        build_root=build_root,
-        debug_log_globs=cov.debug_log_globs,
-        instrumented_override=cov.instrumented,
-        image=image,
-        is_tarball=is_tarball,
-        pull=pull,
-        run_args=expanded,
-        container_name=container_name or "",
-    )
+def _docker_image_kind(entry: DeclaredEntry, host: "Host") -> DockerImageProduct:
+    """Build the ``docker_image`` product kind (:meth:`DockerImageProduct.from_entry`)."""
+    return DockerImageProduct.from_entry(entry, host)

@@ -32,11 +32,11 @@ import posixpath
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn, Protocol
 
-from typing_extensions import TypeIs, final, override
+from typing_extensions import Self, TypeIs, final, override
 
 from .. import layout
 from ..declared import (
@@ -55,10 +55,12 @@ from .log_haul import haul_globs
 
 if TYPE_CHECKING:
     from ..result import CommandResult
+    from .dev_tool import DevTool
     from .file_ops import PosixFileOps
     from .host import Host
 
 __all__ = [
+    "ArtifactProduct",
     "DeclaredEntry",
     "Product",
     "ProductPlan",
@@ -107,6 +109,14 @@ class ProductPlan:
     unchecked: list[str] = field(default_factory=list)
     """One line per fact a real run reads off the host that this preview could
     not; each says what the missing read decides."""
+
+    install_refused: bool = False
+    """Whether the kind's plan found that the install will not run on this host.
+
+    Set on every path where a real run refuses the install (no staging
+    directory, no loader, no ``kmodcov`` tool, ...). A subclass that adds its
+    own install step to its kind's plan appends it only when this is false,
+    since the run never reaches that step otherwise. Nothing renders it."""
 
 
 @dataclass
@@ -751,7 +761,7 @@ class Product(ABC):
         """Whether this product's build carries coverage instrumentation.
 
         ``True``/``False`` when known, ``None`` when this product cannot tell
-        (the ABC default — a code product that is not a :class:`ShellProduct`
+        (the ABC default — a code product that is not an :class:`ArtifactProduct`
         overrides this, typically by scanning its artifact with
         :func:`scan_for_instrumentation`). Local and synchronous: it runs
         before anything executes, over the artifact on the otto machine.
@@ -759,7 +769,7 @@ class Product(ABC):
         return None
 
     async def prepare_coverage(self, host: "Host") -> Result:  # noqa: ARG002 — hook signature; the default touches nothing on the host
-        """Put this product's counters on disk under :attr:`cov_dir` before a fetch.
+        """Put this product's counters on disk under ``cov_dir`` before a fetch.
 
         Default: nothing to do, success — a user-space build writes its
         ``.gcda`` files as it runs. A kind whose counters live somewhere else
@@ -772,12 +782,12 @@ class Product(ABC):
     async def reset_coverage(self, host: "Host") -> Result:
         """Zero this product's counters on *host*.
 
-        Default: delete every ``.gcda`` under :attr:`cov_dir`, the dirs
-        below it those deletions left empty, and :attr:`cov_dir` itself when
+        Default: delete every ``.gcda`` under ``cov_dir``, the dirs
+        below it those deletions left empty, and ``cov_dir`` itself when
         nothing at all is left in it
         (:func:`~otto.host.product.gcda_prune_files`), then check that none
         is left — the pre-run ``--cov-clean``, the post-fetch clean and
-        ``otto cov clean`` all come through here. A :attr:`cov_dir` that does
+        ``otto cov clean`` all come through here. A ``cov_dir`` that does
         not exist yet has nothing to clear and succeeds (see
         :func:`~otto.host.product.gcda_delete_cmd`); a counter that survives
         the removal, or a check that fails, is an Error naming it
@@ -786,7 +796,7 @@ class Product(ABC):
         this default to finish.
 
         Raises:
-            ValueError: :attr:`name` is not a single safe path segment;
+            ValueError: ``name`` is not a single safe path segment;
                 checked before any command is issued.
         """
         return await _clear_gcda(self, host)
@@ -1444,15 +1454,171 @@ def scan_for_instrumentation(path: Path) -> bool | None:
     return None
 
 
-@dataclass(slots=True, kw_only=True)
-class ShellProduct(Product):
-    """Convenience base for a product that *is* a single artifact file (the ``shell`` kind's base).
+def hook_owner(obj: object, hook: str) -> type:
+    """Return the class that defines *hook* for *obj*: the first in its MRO with it in ``vars``.
 
-    ``stage()`` transfers the artifact via :meth:`~otto.host.host.Host.put`. ``name`` defaults to
-    the artifact's basename. ``install``/``uninstall``/``is_installed`` remain
-    abstract — they are inherently project-specific. Once the remote file-ops
-    phase lands, the natural ``is_installed`` is
-    ``await host.exists(self.resolved_stage_dir(host) / self.artifact.name)``.
+    The one "which class defines this hook" lookup: a plan asks it to tell a
+    kind's own step from one a subclass replaced, and staged-file cleanup asks
+    it whether a ``class =`` subclass replaced ``stage``.
+    """
+    return next(c for c in type(obj).__mro__ if hook in vars(c))
+
+
+async def run_declared_command(host: "Host", command: str | None) -> Result:
+    """Run a declared ``install``/``uninstall`` string on *host*; no string is a success.
+
+    The shell product's and the shell dev tool's install and uninstall: with
+    no command, staging already placed the artifact and there is nothing to run.
+    """
+    if command is None:
+        return Result(status=Status.Success)
+    return await host.run(command)
+
+
+async def declared_check(host: "Host", command: str | None) -> bool:
+    """Run a declared ``check`` string on *host*: installed when it succeeds.
+
+    No string means "not installed": otto then stages and installs again, which
+    is safe for the single-artifact cases the shell kind serves.
+    """
+    if command is None:
+        return False
+    return (await host.run(command)).status is Status.Success
+
+
+async def stage_artifact(item: "StagedEntry", host: "Host", *, who: str) -> Result:
+    """Put *item*'s artifact into its resolved stage directory, returning ``host.put``'s result.
+
+    ``put`` is handed the RESOLVED, absolute directory: ``put``'s own
+    ``_resolve_dest`` knows the host's ``default_dest_dir`` but not the
+    login-home fallback, so passing the raw value would land the artifact
+    somewhere the installing command does not name. A missing directory is
+    created first (:func:`ensure_stage_dir`). Shared by every product and dev
+    tool that stages one file with ``host.put``.
+    """
+    directory = await item.resolved_stage_dir(host)
+    made = await ensure_stage_dir(host=host, directory=directory, who=who)
+    if not made.is_ok:
+        return made
+    return await host.put(item.artifact, directory)
+
+
+def stage_dir_of_plan(*, stage_dir: Path, host: "Host", who: str) -> str | None:
+    """Return the directory a plan names for *stage_dir* on *host*; ``None`` when refused.
+
+    :func:`planned_stage_dir`'s directory (the login-home placeholder when it
+    falls through), without its gap and refusal lines: the answer the
+    ``planned_stage_dir`` methods give a subclass writing its own plan.
+    """
+    where = planned_stage_dir(stage_dir=stage_dir, host=host, who=who)
+    return None if where.refusal is not None else where.directory
+
+
+def _code_note(cls: type, hook: str) -> str:
+    """Name a *hook* defined in code by *cls* that the plan has no lines for."""
+    return f"{hook}: {cls.__name__}.{hook} (code, not previewed); override plan() to describe it"
+
+
+def _replaced_note(owner: type, kind: type, hook: str) -> str:
+    """Name a *hook* *owner* defines over the *kind* class whose lines the plan shows."""
+    return (
+        f"{hook}: {owner.__name__}.{hook} replaces {kind.__name__}.{hook} (code, not previewed); "
+        f"the {hook} steps shown run only if it calls super().{hook}(); "
+        "override plan() to describe it"
+    )
+
+
+_NOTED_HOOKS = ("stage", "install", "uninstall")
+"""The hooks :func:`plan_of` notes when a class the plan does not know defines them."""
+
+
+def plan_of(item: "Product | DevTool", host: "Host") -> ProductPlan:
+    """Return the plan of a product or dev tool, noting each hook the plan does not describe.
+
+    Every plan is requested through here. The plan is *item*'s own
+    ``plan(host)``. For ``stage``, ``install`` and ``uninstall``, a hook a
+    subclass replaced without overriding ``plan`` gets one note in
+    ``unchecked`` (:func:`override_note`): the kind's lines for that hook
+    stay, and the note says they run only through ``super()``; with no
+    lines, the note names the method alone. A class whose ``plan`` is the
+    abstract base's already says nothing is previewed, and gets no note.
+    """
+    plan = item.plan(host)
+    # A copy: a plan() that returns a cached object must not gather notes per call.
+    plan = replace(plan, unchecked=[*plan.unchecked])
+    for hook in _NOTED_HOOKS:
+        note = override_note(item, hook, plan)
+        if note is not None:
+            plan.unchecked.append(note)
+    return plan
+
+
+def override_note(item: object, hook: str, plan: ProductPlan) -> str | None:
+    """Return the note :func:`plan_of` adds to *plan* for *item*'s *hook*, or ``None``.
+
+    The one place the note rule lives: *hook* is noted when the class that
+    defines it comes earlier in ``type(item).__mro__`` than the class that
+    defines ``plan``, and ``plan`` is not the abstract base's. A caller that
+    later drops a hook's lines (an embedded library plan) asks this to drop
+    that hook's note too.
+    """
+    from .dev_tool import DevTool
+
+    if not isinstance(item, (Product, DevTool)):
+        return None  # a duck-typed stand-in has no class hierarchy to read
+    plan_owner = hook_owner(item, "plan")
+    if plan_owner in (Product, DevTool):
+        return None
+    mro = type(item).__mro__
+    owner = hook_owner(item, hook)
+    at = mro.index(owner)
+    if at >= mro.index(plan_owner):
+        return None
+    # Every hook is declared on Product or DevTool, so a real kind always has a
+    # next definer; None is only a hand-built class with no base hook.
+    kind = next((c for c in mro[at + 1 :] if hook in vars(c)), None)
+    if getattr(plan, hook) and kind is not None:
+        return _replaced_note(owner, kind, hook)
+    return _code_note(owner, hook)
+
+
+def shell_plan(item: Any, host: "Host", *, kind_cls: type, noun: str) -> ProductPlan:
+    """Plan a shell product or shell dev tool: its staging and its declared command strings.
+
+    *kind_cls* is the kind class (:class:`ShellProduct` or
+    :class:`~otto.host.dev_tool.ShellTool`) and *noun* how messages name the
+    item (``"product"``, ``"dev tool"``). A ``stage`` a subclass replaced is
+    not previewed: its staging lines and the stage-directory lookup are
+    dropped, since its code need not stage there. A replaced ``install`` or
+    ``uninstall`` keeps the declared string. :func:`plan_of` notes each
+    replaced hook.
+    """
+    unchecked: list[str] = []
+    staging: list[str] = []
+    stage_owner = hook_owner(item, "stage")
+    if stage_owner in kind_cls.__mro__:
+        where = planned_stage_dir(stage_dir=item.stage_dir, host=host, who=f"{noun} {item.name!r}")
+        if where.refusal is not None:
+            return ProductPlan(unchecked=[where.refusal], install_refused=True)
+        if where.unchecked is not None:
+            unchecked.append(where.unchecked)
+        staging = stage_lines(host=host, local=item.artifact, directory=where.directory)
+    return ProductPlan(
+        stage=staging,
+        install=[] if item.install_cmd is None else [item.install_cmd],
+        uninstall=[] if item.uninstall_cmd is None else [item.uninstall_cmd],
+        unchecked=unchecked,
+    )
+
+
+@dataclass(kw_only=True)
+class ArtifactProduct(Product):
+    """Base for a product that *is* a single artifact file, staged with ``host.put``.
+
+    Every built-in product kind inherits it. ``stage()`` transfers the
+    artifact via :meth:`~otto.host.host.Host.put`. ``name`` defaults to the
+    artifact's basename. ``install``/``uninstall``/``is_installed`` remain
+    abstract: each kind, or a project's own subclass, says what they do.
     """
 
     artifact: Path
@@ -1492,24 +1658,31 @@ class ShellProduct(Product):
     @property
     @override
     def stages_artifact(self) -> bool:
-        """Answer True — the artifact IS the product, and it lands under :attr:`stage_dir`."""
+        """Answer True — the artifact IS the product, and it lands under ``stage_dir``."""
         return True
+
+    def planned_stage_dir(self, host: "Host") -> str | None:
+        """Return the stage directory the kind's plan names on *host*, or ``None`` when refused.
+
+        Pure, like :meth:`~otto.host.product.Product.plan`: a declared
+        ``stage_dir``, the host's ``default_dest_dir`` or an already-known
+        login home, else the ``<login home>`` placeholder. ``None`` means the
+        kind's plan refuses the install for want of a directory, or that the
+        kind stages nothing (:attr:`stages_artifact` is false: an embedded
+        extension, whose load is the transfer, or a docker image pulled by
+        reference). A subclass names its staged file in its own plan with
+        this, since a plan may not ask the host. It is this item's directory
+        string; the module function :func:`~otto.host.product.planned_stage_dir`
+        is the internal resolver it is built on.
+        """
+        if not self.stages_artifact:
+            return None
+        return stage_dir_of_plan(stage_dir=self.stage_dir, host=host, who=f"product {self.name!r}")
 
     @override
     async def stage(self, host: "Host") -> Result:
-        """Transfer the artifact, returning ``host.put``'s result unchanged.
-
-        ``put`` is handed the RESOLVED, absolute directory: ``put``'s own
-        ``_resolve_dest`` knows the host's ``default_dest_dir`` but not the
-        login-home fallback, so passing the raw value would land the artifact
-        somewhere the installing command does not name. A missing directory
-        is created first (:func:`ensure_stage_dir`).
-        """
-        directory = await self.resolved_stage_dir(host)
-        made = await ensure_stage_dir(host=host, directory=directory, who=f"product {self.name!r}")
-        if not made.is_ok:
-            return made
-        return await host.put(self.artifact, directory)
+        """Transfer the artifact, returning ``host.put``'s result (``stage_artifact``)."""
+        return await stage_artifact(self, host, who=f"product {self.name!r}")
 
     @override
     def instrumented(self) -> bool | None:
@@ -1520,6 +1693,68 @@ class ShellProduct(Product):
         if self.instrumented_override is not None:
             return self.instrumented_override
         return scan_for_instrumentation(self.artifact)
+
+
+@dataclass(kw_only=True)
+class ShellProduct(ArtifactProduct):
+    """The ``shell`` product kind: one artifact staged with ``host.put``, and three command strings.
+
+    ``install``, ``uninstall`` and ``is_installed`` run :attr:`install_cmd`,
+    :attr:`uninstall_cmd` and :attr:`check_cmd` on the host. Without an
+    install command, install is a success (staging placed the artifact);
+    without a check command, :meth:`is_installed` answers False, so otto
+    stages and installs again. A ``kind = "shell"`` entry builds this class;
+    a ``class = "pkg.mod:Sub"`` entry naming a subclass builds that subclass
+    from the same keys (:meth:`from_entry`), and the subclass overrides any
+    hook.
+    """
+
+    install_cmd: str | None = None
+    """The ``install`` command string, placeholders filled; ``None`` = nothing to run."""
+
+    uninstall_cmd: str | None = None
+    """The ``uninstall`` command string; ``None`` = nothing to run."""
+
+    check_cmd: str | None = None
+    """The ``check`` command string; installed when it succeeds, ``None`` = never installed."""
+
+    @classmethod
+    def from_entry(cls, entry: DeclaredEntry, host: "Host") -> Self:
+        """Build *cls* from a ``[[products]]`` entry's keys: the ``shell`` kind's parsing.
+
+        The ``shell`` kind and a ``class =`` entry naming a subclass both
+        come here, so a key means the same thing on both routes. A field the
+        subclass adds is read from the key of the same name.
+
+        A subclass rarely overrides this; one that does calls
+        ``super().from_entry(entry, host)`` to keep the kind's parsing and returns
+        that instance. *entry* is read-only (never mutate ``entry.params``), and the
+        fields a subclass adds with ``@dataclass`` are already read here.
+        """
+        from .shell_kind import shell_args  # function-local: shell_kind imports this module
+
+        del host  # the shell kind reads nothing off the host
+        return cls(**shell_args(entry, cls, ShellProduct))
+
+    @override
+    async def install(self, host: "Host") -> Result:
+        """Run :attr:`install_cmd` on *host*; no command is a success."""
+        return await run_declared_command(host, self.install_cmd)
+
+    @override
+    async def uninstall(self, host: "Host") -> Result:
+        """Run :attr:`uninstall_cmd` on *host*; no command is a success."""
+        return await run_declared_command(host, self.uninstall_cmd)
+
+    @override
+    async def is_installed(self, host: "Host") -> bool:
+        """Run :attr:`check_cmd` on *host*: installed when it succeeds; no command is False."""
+        return await declared_check(host, self.check_cmd)
+
+    @override
+    def plan(self, host: "Host") -> ProductPlan:
+        """Plan the staging and the declared command strings (``shell_plan``)."""
+        return shell_plan(self, host, kind_cls=ShellProduct, noun="product")
 
 
 ProductProvider = Callable[["Host"], Iterable[Product] | None]
@@ -1586,8 +1821,8 @@ kind module is imported until a declared entry names it.
 
 PRODUCT_KIND_BUILDER: "KindBuilder[Product]" = KindBuilder(
     PRODUCT_KINDS,
-    class_factory=Ref(target="otto.host.shell_kind:class_entry"),
-    class_resolver=Ref(target="otto.host.shell_kind:resolve_class"),
+    class_factory=Ref(target="otto.host.shell_kind:build_product_class"),
+    class_resolver=Ref(target="otto.host.shell_kind:resolve_product_class"),
 )
 """Builds the ``[[products]]`` entries a host matches, from :data:`PRODUCT_KINDS`."""
 

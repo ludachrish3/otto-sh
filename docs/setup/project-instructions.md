@@ -13,7 +13,7 @@ Three rungs, and the question they each answer:
 
 | Rung | Answers | Subclass |
 | ---- | ------- | -------- |
-| `Product` / `DevTool` | How does *this artifact* install on a host? | `Product`, `ShellProduct`, `DevTool` |
+| `Product` / `DevTool` | How does *this artifact* install on a host? | a kind's class, such as `ShellProduct`, `KmodProduct` or `ShellTool` ({ref}`class-entries`); `Product`, `DevTool` |
 | Host class | How does *this family of machines* do it? | `UnixHost`, `EmbeddedHost`, … |
 | `ProjectActions` | What does *this project* do to the whole lab? | `ProjectActions` |
 

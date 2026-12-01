@@ -21,6 +21,7 @@ from ..host.product import (
     cov_dir_products,
     gcda_remove_dirs,
     gcda_remove_files,
+    plan_of,
     planned_stage_dir,
     staged_file,
 )
@@ -207,7 +208,7 @@ def _add_entries(
     """Append each item's plan to *entries*; return its unchecked reads, prefixed with its name."""
     gaps: list[str] = []
     for item in items:
-        plan = item.plan(host)
+        plan = plan_of(item, host)
         entries.append(ProductPlanEntry(item.name, plan))
         gaps += [f"{item.name}: {line}" for line in plan.unchecked]
     return gaps
@@ -494,10 +495,7 @@ def plan_instruction(
                 host_plan.gaps.append(override)
             elif dispatches:
                 attached = _attached(host, name, project.name)
-                for item in attached:
-                    plan = item.plan(host)
-                    entries.append(ProductPlanEntry(item.name, plan))
-                    host_plan.gaps += [f"{item.name}: {line}" for line in plan.unchecked]
+                host_plan.gaps += _add_entries(host, attached, entries)
                 if name == "install" and attached:
                     host_plan.gaps.append(_ALREADY_INSTALLED_GAP)
             if isinstance(tools, InstallToolsOptions) and tools.toolchain:

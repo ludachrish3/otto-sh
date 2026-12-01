@@ -39,10 +39,11 @@ change; each links to its own page:
 | You want to | Change | Where |
 | --- | --- | --- |
 | Run a different install command on some hosts | Several `[[products]]` entries with one `name`, each with its own `match` | {ref}`several-products` |
-| Pass a value that differs per host (lab metadata, say) to a product's install | A `class` entry: a `DeclaredProduct` subclass that overrides `install(self, host)` | [When a command string is not enough](defining-products-and-tools.md#when-a-command-string-is-not-enough) |
+| Pass a value that differs per host (lab metadata, say) to a product's install | A `class` entry: a `ShellProduct` subclass that overrides `install(self, host)` | [When a command string is not enough](defining-products-and-tools.md#when-a-command-string-is-not-enough) |
+| Add a step to what a `kmod`, `docker_image`, `embedded` or dev-tool kind does | A `class` entry: a subclass of that kind's class | {ref}`class-entries` |
 | Install a different build under `--field` than under `--debug` | A `variant` key on each entry | {ref}`product-variants` |
 | Give each host a computed set of products (one per version in its metadata, say) | A {term}`provider` | {doc}`../extend/product-providers` |
-| Declare many products of one shape | A custom {term}`kind` | {ref}`custom-kinds` |
+| Build a different product per host from one entry | A custom {term}`kind` | {ref}`custom-kinds` |
 | Let the user pass a value that a product's install reads | An {term}`options class` registered for the command | [A flag of your own](#a-flag-of-your-own) |
 | Change the lab-wide flow: a step before or after every product, a record for the whole run | A `ProjectActions.install` override that calls `super()`; `otto host <id> install` does not run it | [Changing what the action does](#changing-what-the-action-does) |
 

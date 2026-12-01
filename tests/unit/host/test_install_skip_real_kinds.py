@@ -12,10 +12,10 @@ from pathlib import Path
 
 import pytest
 
-from otto.host.declared_product import DeclaredProduct
 from otto.host.errors import HostUnreachableError
 from otto.host.kmod_kind import KmodProduct
 from otto.host.local_host import LocalHost
+from otto.host.product import ShellProduct
 from otto.result import CommandResult, Result
 from otto.utils import Status
 
@@ -65,10 +65,10 @@ class _Seam:
         return Result(status=Status.Success)
 
 
-def _declared(tmp_path) -> DeclaredProduct:
+def _declared(tmp_path) -> ShellProduct:
     artifact = tmp_path / "x.tar"
     artifact.write_text("payload")
-    return DeclaredProduct(
+    return ShellProduct(
         artifact=artifact,
         name="x",
         stage_dir=tmp_path / "stage",

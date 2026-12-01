@@ -15,8 +15,12 @@ install/uninstall/check commands — needs no subclass at all: declare it as a
 {doc}`../../../configuration/declared-products-tools`. What follows is the
 code path, for anything richer.
 
-Subclass `Product` (or `ShellProduct` for the single-artifact case) and implement
-the project-specific halves:
+To change what one kind does, subclass that kind's class (`ShellProduct`,
+`KmodProduct`, `DockerImageProduct`, `EmbeddedProduct`) and override the hook
+that differs: {ref}`class-entries` has the table, the rules and a worked
+example per kind. For an artifact with verbs of its own, subclass `Product`,
+or `ArtifactProduct` for one file staged with `host.put`, or `ShellProduct`
+as below, and implement the project-specific halves:
 
     from pathlib import Path
     from otto.host import ShellProduct

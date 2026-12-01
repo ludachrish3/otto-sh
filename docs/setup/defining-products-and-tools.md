@@ -78,15 +78,22 @@ the class overrides the one method:
 :end-before: "# doc: end product-class"
 ```
 
-`DeclaredProduct` is the class every `kind = "shell"` entry builds; a subclass
-inherits staging, the declared strings and those defaults, and replaces
-only what it overrides (`stage`, `install`, `uninstall`, `is_installed`,
-`get_logs`). The entry's other keys are the class's fields — `cov_dir` is the
+`ShellProduct` is the class every `kind = "shell"` entry builds. Every kind
+has a class like it, and the base class you subclass picks the entry's kind: a
+subclass inherits staging, the declared strings and those defaults, and
+replaces only what it overrides (`stage`, `install`, `uninstall`,
+`is_installed`, `get_logs`). The entry's other keys are the class's fields — `cov_dir` is the
 one coverage-shaped thing a product declares: the host-side directory its
 instrumented build writes `.gcda` counters into ({doc}`coverage` is the whole
 coverage walkthrough). The class is imported from the project's `libs` when the
 entry is built; it is not listed in `init`. {ref}`class-entries` has the full
 rules, including fields a subclass adds.
+
+`otto -n run install` previews what an install would do. This class replaces
+`install` without saying what its code runs, so the preview shows the entry's
+lines and a note naming `AgentBinary.install` as code it cannot preview. A
+subclass that overrides `plan` previews its own steps instead:
+{ref}`customize-shell-product` is a worked `shell` example that does.
 
 One rule follows: a product name is defined in data **or** in code
 ({ref}`one-definition`). A **{term}`provider`** is a function that computes a host's
@@ -122,6 +129,25 @@ mentioned there is one way to collect coverage, and a module you do not
 measure never needs it. {doc}`tracks/kmod` builds one module from start to
 finish.
 
+A module whose install needs one more step (a data file copied where it reads it, a
+device node opened to the test user) subclasses `KmodProduct`, the class of
+the `kmod` kind, and keeps the kind's `insmod` by calling `super()`:
+
+```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmod.py
+:language: python
+:start-after: "# doc: begin example"
+```
+
+The entry names the class in place of `kind`, and `data_dir`, the field the
+class adds, is a key of it:
+
+```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmod.toml
+:language: toml
+```
+
+{ref}`customize-kmod-product` explains each override and shows what
+`otto -n run install` prints for it.
+
 ## A dev tool
 
 A dev tool has the product's shape and a different lifecycle. Declare it the
@@ -133,8 +159,10 @@ same way, in `[[dev_tools]]`:
 :end-before: "# doc: end dev-tool"
 ```
 
-A dev tool that needs code names a `DeclaredProduct` subclass the same way —
-the class serves both products and dev tools.
+A dev tool that needs code names a class the same way, but the class is the
+dev-tool class of its kind: `ShellTool` for the `shell` kind, not
+`ShellProduct`, which is refused in `[[dev_tools]]`.
+{ref}`customize-shell-tool` is a worked example.
 
 Dev tools go on with `otto run install-tools` and come off with `otto run
 uninstall-tools` or `otto run cleanup`, never with `otto run uninstall`, and

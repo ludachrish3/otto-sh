@@ -143,9 +143,9 @@ class DeclaredEntry:
     """Every non-reserved TOML key, verbatim — the kind's to validate."""
 
     cls: str | None = None
-    """``class = "package.module:ClassName"`` — a
-    :class:`~otto.host.declared_product.DeclaredProduct` subclass the registry's class factory
-    builds; exactly one of :attr:`kind`/:attr:`cls` is set."""
+    """``class = "package.module:ClassName"`` — a subclass of one of the seam's kind
+    classes (:class:`~otto.host.product.ShellProduct`, ...), which the registry's class
+    factory builds; exactly one of :attr:`kind`/:attr:`cls` is set."""
 
     variant: str | None = None
     """``variant = "debug" | "field"``: the run variant this entry is for; ``None`` is any run."""

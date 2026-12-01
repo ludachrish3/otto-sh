@@ -29,13 +29,13 @@ from otto.host import session as session_mod
 from otto.host.binary_loader import LlextHexLoader
 from otto.host.command_frame import ZephyrFrame
 from otto.host.daemon import ps_scan_command
-from otto.host.declared_product import DeclaredProduct
 from otto.host.element import Element
 from otto.host.embedded_host import ZephyrHost
 from otto.host.errors import root_run
 from otto.host.host import DEFAULT_COMMAND_TIMEOUT, BaseHost
 from otto.host.power import CommandPowerConfig, _CommandPowerController
 from otto.host.privilege import run_sh_elevated
+from otto.host.product import ShellProduct
 from otto.host.survey.login import session_login
 from otto.host.unix_host import UnixHost
 from otto.labs.loader import Lab
@@ -266,7 +266,7 @@ def test_the_scans_keep_their_backslashed_grep():
 @pytest.mark.asyncio
 async def test_users_commands_stay_unowned(piped, frames):
     host, _conn = piped
-    product = DeclaredProduct(
+    product = ShellProduct(
         artifact=Path("x/app.bin"),
         name="app",
         install_cmd="echo i",

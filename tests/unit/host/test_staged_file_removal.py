@@ -27,8 +27,7 @@ def test_staged_file_is_the_directory_joined_with_the_artifact_basename():
 def test_the_staged_path_of_an_entry_resolves_its_directory_through_the_host():
     import asyncio
 
-    from otto.host.declared_product import DeclaredProduct
-    from otto.host.product import staged_path
+    from otto.host.product import ShellProduct, staged_path
 
     class _Home:
         id = "h1"
@@ -38,8 +37,8 @@ def test_the_staged_path_of_an_entry_resolves_its_directory_through_the_host():
         async def login_home(self):
             return Path("/home/u")
 
-    product = DeclaredProduct(artifact=Path("x/app.bin"), name="app")
-    declared = DeclaredProduct(artifact=Path("x/app.bin"), name="d", stage_dir=Path("/opt/otto"))
+    product = ShellProduct(artifact=Path("x/app.bin"), name="app")
+    declared = ShellProduct(artifact=Path("x/app.bin"), name="d", stage_dir=Path("/opt/otto"))
     assert asyncio.run(staged_path(product, _Home())) == Path("/home/u/app.bin")
     assert asyncio.run(staged_path(declared, _Home())) == Path("/opt/otto/app.bin")
 
@@ -69,26 +68,41 @@ def test_the_docker_build_input_cleanup_uses_the_shared_rmdir_builder():
 # ── which entries are covered ────────────────────────────────────────────────
 
 
-def _custom_stage_product():
-    """A ``DeclaredProduct`` subclass whose ``stage`` is code of its own."""
-    from otto.host.declared_product import DeclaredProduct
+def _custom_stage_product(*, from_class_entry=True):
+    """A ``ShellProduct`` subclass whose ``stage`` is code of its own.
 
-    class _Custom(DeclaredProduct):
+    Stamped with a ``class =`` entry as the registry stamps one, unless
+    *from_class_entry* is false (a provider built it).
+    """
+    from otto.declared import DeclaredEntry
+    from otto.host.product import ShellProduct
+
+    class _Custom(ShellProduct):
         async def stage(self, host):
             return await super().stage(host)
 
-    return _Custom(artifact=Path("x/custom.bin"), name="custom", stage_dir=Path("/opt/c"))
+    product = _Custom(artifact=Path("x/custom.bin"), name="custom", stage_dir=Path("/opt/c"))
+    if from_class_entry:
+        product.source_entry = DeclaredEntry(
+            name="custom",
+            kind=None,
+            seam="products",
+            owner=None,
+            base_dir=Path("/sut"),
+            cls="tests.unit.host.test_staged_file_removal:_Custom",
+        )
+    return product
 
 
 def _entries(tmp_path):
     """One of each kind the rule names, plus the ones it leaves out."""
-    from otto.host.declared_product import DeclaredProduct
     from otto.host.docker_image_kind import DockerImageProduct
     from otto.host.kmod_kind import KmodProduct
     from otto.host.kmod_tool_kind import KmodcovTool, KmodTool
+    from otto.host.product import ShellProduct
 
     return {
-        "shell": DeclaredProduct(artifact=Path("x/app.bin"), name="shell"),
+        "shell": ShellProduct(artifact=Path("x/app.bin"), name="shell"),
         "tarball": DockerImageProduct(
             artifact=Path("x/img.tar"), name="tarball", image="x/img.tar", is_tarball=True
         ),
@@ -116,6 +130,46 @@ def test_a_class_entry_that_replaced_stage_is_not_covered(recording_host):
     assert staged_entries(recording_host, [_custom_stage_product()]) == []
 
 
+@pytest.mark.parametrize("with_plan", [False, True], ids=["stage-only", "stage-and-plan"])
+@pytest.mark.parametrize("stem", ["shell", "tarball", "kmod", "kmod-tool", "kmodcov-tool"])
+def test_a_class_entry_of_each_staging_kind_that_replaced_stage_is_not_covered(
+    recording_host, tmp_path, stem, with_plan
+):
+    """Asked of the kind class, never of ``plan``: replacing both changes nothing."""
+    import dataclasses
+
+    from otto.declared import DeclaredEntry
+    from otto.host.staged_files import staged_entries
+
+    recording_host.default_dest_dir = Path("/srv/stage")
+    kind_item = _entries(tmp_path)[stem]
+    kind_cls = type(kind_item)
+
+    async def stage(self, host):
+        return None
+
+    body = {"stage": stage}
+    if with_plan:
+        body["plan"] = kind_cls.plan
+    sub = type(f"Custom{kind_cls.__name__}", (kind_cls,), body)
+    item = sub(
+        **{f.name: getattr(kind_item, f.name) for f in dataclasses.fields(kind_item) if f.init}
+    )
+    seam = "dev_tools" if "tool" in stem else "products"
+    item.source_entry = DeclaredEntry(
+        name=item.name, kind=None, seam=seam, owner=None, base_dir=Path("/sut"), cls="m:Sub"
+    )
+    assert staged_entries(recording_host, [kind_item]) == [kind_item]
+    assert staged_entries(recording_host, [item]) == []
+
+
+def test_a_provider_class_that_replaced_stage_stays_covered(recording_host):
+    from otto.host.staged_files import staged_entries
+
+    product = _custom_stage_product(from_class_entry=False)
+    assert staged_entries(recording_host, [product]) == [product]
+
+
 def test_a_provider_product_without_an_artifact_is_not_covered(recording_host):
     from otto.host.staged_files import staged_entries
 
@@ -128,9 +182,9 @@ def test_a_provider_product_without_an_artifact_is_not_covered(recording_host):
 
 def test_an_embedded_host_is_sent_nothing():
     from otto.host.command_frame import ZephyrFrame
-    from otto.host.declared_product import DeclaredProduct
     from otto.host.element import Element
     from otto.host.embedded_host import EmbeddedHost
+    from otto.host.product import ShellProduct
     from otto.host.staged_files import staged_entries
     from otto.logger.mode import LogMode
 
@@ -140,16 +194,16 @@ def test_an_embedded_host_is_sent_nothing():
         log=LogMode.QUIET,
         command_frame=ZephyrFrame(),
     )
-    shell = DeclaredProduct(artifact=Path("x/app.bin"), name="shell", stage_dir=Path("/opt/otto"))
+    shell = ShellProduct(artifact=Path("x/app.bin"), name="shell", stage_dir=Path("/opt/otto"))
     assert staged_entries(board, [shell]) == []
 
 
 def test_an_entry_with_no_staging_destination_at_all_is_not_covered(recording_host):
     """No declared directory, no default_dest_dir, a host with no login-home concept."""
-    from otto.host.declared_product import DeclaredProduct
+    from otto.host.product import ShellProduct
     from otto.host.staged_files import staged_entries
 
-    bare = DeclaredProduct(artifact=Path("x/app.bin"), name="shell")
+    bare = ShellProduct(artifact=Path("x/app.bin"), name="shell")
     assert staged_entries(recording_host, [bare]) == []
 
     async def _home():
@@ -162,12 +216,12 @@ def test_an_entry_with_no_staging_destination_at_all_is_not_covered(recording_ho
 @pytest.mark.asyncio
 async def test_a_local_entry_staged_onto_its_own_artifact_is_left_alone(recording_host, tmp_path):
     """``shutil.copy2`` refuses to copy a file onto itself; the file is the user's build output."""
-    from otto.host.declared_product import DeclaredProduct
     from otto.host.local_host import LocalHost
+    from otto.host.product import ShellProduct
     from otto.host.staged_files import staged_entries, staged_files_left
 
-    own = DeclaredProduct(artifact=tmp_path / "app.bin", name="own", stage_dir=tmp_path)
-    elsewhere = DeclaredProduct(
+    own = ShellProduct(artifact=tmp_path / "app.bin", name="own", stage_dir=tmp_path)
+    elsewhere = ShellProduct(
         artifact=tmp_path / "app.bin", name="elsewhere", stage_dir=tmp_path / "stage"
     )
     local = LocalHost()
@@ -182,11 +236,11 @@ async def test_a_local_entry_staged_onto_its_own_artifact_is_left_alone(recordin
 
 def _two(recording_host, tmp_path):
     """A product that declares its stage directory, a tool that falls to default_dest_dir."""
-    from otto.host.declared_product import DeclaredProduct
     from otto.host.kmod_tool_kind import KmodTool
+    from otto.host.product import ShellProduct
 
     recording_host.default_dest_dir = Path("/srv/stage")
-    app = DeclaredProduct(artifact=Path("x/app.bin"), name="app", stage_dir=Path("/opt/otto/app"))
+    app = ShellProduct(artifact=Path("x/app.bin"), name="app", stage_dir=Path("/opt/otto/app"))
     tool = KmodTool(name="probe", artifact=tmp_path / "probe.ko")
     recording_host.products = [app]
     recording_host.dev_tools = [tool]
@@ -249,12 +303,12 @@ async def test_a_default_stage_directory_is_never_tried(recording_host, tmp_path
 async def test_a_shared_and_a_nested_stage_directory_are_tried_once_deepest_first(
     recording_host,
 ):
-    from otto.host.declared_product import DeclaredProduct
+    from otto.host.product import ShellProduct
 
     recording_host.products = [
-        DeclaredProduct(artifact=Path("a.bin"), name="a", stage_dir=Path("/opt/otto")),
-        DeclaredProduct(artifact=Path("b.bin"), name="b", stage_dir=Path("/opt/otto/deep/er")),
-        DeclaredProduct(artifact=Path("c.bin"), name="c", stage_dir=Path("/opt/otto")),
+        ShellProduct(artifact=Path("a.bin"), name="a", stage_dir=Path("/opt/otto")),
+        ShellProduct(artifact=Path("b.bin"), name="b", stage_dir=Path("/opt/otto/deep/er")),
+        ShellProduct(artifact=Path("c.bin"), name="c", stage_dir=Path("/opt/otto")),
     ]
     recording_host.script_exec(
         "otto-staged-removal\n" + "\n".join(f"otto-staged-rm {i} 0" for i in range(3))
@@ -269,13 +323,13 @@ async def test_a_shared_and_a_nested_stage_directory_are_tried_once_deepest_firs
 
 @pytest.mark.asyncio
 async def test_a_single_component_directory_is_never_tried(recording_host):
-    from otto.host.declared_product import DeclaredProduct
+    from otto.host.product import ShellProduct
     from otto.host.staged_files import declared_stage_dirs
 
     entries = [
-        DeclaredProduct(artifact=Path("a.bin"), name="a", stage_dir=Path("/tmp")),
-        DeclaredProduct(artifact=Path("b.bin"), name="b", stage_dir=Path("/opt")),
-        DeclaredProduct(artifact=Path("c.bin"), name="c", stage_dir=Path("/opt/otto/app")),
+        ShellProduct(artifact=Path("a.bin"), name="a", stage_dir=Path("/tmp")),
+        ShellProduct(artifact=Path("b.bin"), name="b", stage_dir=Path("/opt")),
+        ShellProduct(artifact=Path("c.bin"), name="c", stage_dir=Path("/opt/otto/app")),
     ]
     assert declared_stage_dirs(entries) == ["/opt/otto/app"]
     recording_host.products = entries[:2]
@@ -349,14 +403,14 @@ async def test_a_dry_run_declines_and_sends_nothing(recording_host, tmp_path):
 
 @pytest.mark.asyncio
 async def test_a_failed_home_discovery_is_an_error_never_nothing_staged(recording_host):
-    from otto.host.declared_product import DeclaredProduct
     from otto.host.errors import HostCommandError
+    from otto.host.product import ShellProduct
 
     async def _home():
         raise HostCommandError("h1: could not read the login user's home directory")
 
     recording_host.login_home = _home
-    recording_host.products = [DeclaredProduct(artifact=Path("a.bin"), name="a")]
+    recording_host.products = [ShellProduct(artifact=Path("a.bin"), name="a")]
     result = await recording_host.remove_staged_files()
     assert result.status is Status.Error
     assert "could not read the login user's home directory" in result.msg
@@ -377,8 +431,8 @@ async def test_cleanup_twice_is_the_same_command_and_still_success(recording_hos
 async def test_a_container_host_runs_the_removal_and_the_probe_as_root(tmp_path):
     from unittest.mock import MagicMock
 
-    from otto.host.declared_product import DeclaredProduct
     from otto.host.docker_host import DockerContainerHost
+    from otto.host.product import ShellProduct
     from otto.result import CommandResult
 
     sent = []
@@ -403,7 +457,7 @@ async def test_a_container_host_runs_the_removal_and_the_probe_as_root(tmp_path)
         service="api",
         compose_project="otto-p",
     )
-    box.products = [DeclaredProduct(artifact=Path("a.bin"), name="a", stage_dir=Path("/opt/a"))]
+    box.products = [ShellProduct(artifact=Path("a.bin"), name="a", stage_dir=Path("/opt/a"))]
     assert (await box.remove_staged_files()).is_ok
     assert await box.staged_files_absent() is True
     assert [user for _cmd, user in sent] == ["root", "root"]
@@ -463,14 +517,14 @@ async def test_a_path_it_cannot_look_at_or_a_probe_that_did_not_answer_raises(
 
 @pytest.mark.asyncio
 async def test_a_failed_home_discovery_makes_the_question_raise(recording_host):
-    from otto.host.declared_product import DeclaredProduct
     from otto.host.errors import HostCommandError
+    from otto.host.product import ShellProduct
 
     async def _home():
         raise HostCommandError("h1: could not read the login user's home directory")
 
     recording_host.login_home = _home
-    recording_host.products = [DeclaredProduct(artifact=Path("a.bin"), name="a")]
+    recording_host.products = [ShellProduct(artifact=Path("a.bin"), name="a")]
     with pytest.raises(HostCommandError, match="home directory"):
         await recording_host.staged_files_absent()
 
@@ -535,7 +589,7 @@ async def test_the_probe_is_true_to_a_real_shell(tmp_path):
 
 def _colliding_home_host(recording_host):
     """A host that discovers ``/home/u``, with one entry falling back to it and one declaring it."""
-    from otto.host.declared_product import DeclaredProduct
+    from otto.host.product import ShellProduct
 
     recording_host.cached_login_home = None
 
@@ -545,8 +599,8 @@ def _colliding_home_host(recording_host):
         return recording_host.cached_login_home
 
     recording_host.login_home = _home
-    fallback = DeclaredProduct(artifact=Path("a/app.bin"), name="alpha")
-    declared = DeclaredProduct(artifact=Path("b/app.bin"), name="beta", stage_dir=Path("/home/u"))
+    fallback = ShellProduct(artifact=Path("a/app.bin"), name="alpha")
+    declared = ShellProduct(artifact=Path("b/app.bin"), name="beta", stage_dir=Path("/home/u"))
     recording_host.products = [fallback, declared]
     return fallback, declared
 

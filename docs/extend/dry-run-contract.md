@@ -149,6 +149,25 @@ A kind that does not describe itself inherits the base's honest answer: empty
 step lists and one `unchecked` line naming its class, so a code-defined product
 shows as "not previewed" rather than as a silent no-op.
 
+(noted-step)=
+
+A subclass of a kind class inherits the kind's `plan`. When it replaces
+`stage`, `install` or `uninstall` without also overriding `plan`, the preview adds a
+**noted step**: one `unchecked` line per replaced hook. The kind's lines for
+that hook stay, and the note says they run only through `super()`:
+
+```text
+install: AcmeDriver.install replaces KmodProduct.install (code, not previewed); the install steps shown run only if it calls super().install(); override plan() to describe it
+```
+
+When the kind has no lines for that hook, the note names the method alone:
+`install: AcmeDriver.install (code, not previewed); override plan() to describe it`.
+A replaced `stage` on a shell product or shell tool also drops the staging
+lines, since replaced staging usually means a different place, so its note is
+the short one. A subclass that overrides `plan` is taken at its word and gets no note:
+it starts from `super().plan(host)` and adds or replaces the lines for what it
+changed.
+
 The contract is the **recorder differential**. Otto holds every built-in kind to
 its plan by running the real `stage`, `install` and `uninstall` against a
 recording host double and checking that the recorded lines equal the plan, line

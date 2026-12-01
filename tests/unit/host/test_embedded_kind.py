@@ -352,3 +352,33 @@ async def test_a_declined_reset_is_returned_as_declined():
     board = _Board(exec_result=CommandResult(status=Status.NotRun, value="", command="", retcode=0))
     result = await _build(board).reset_coverage(host=board)
     assert result.status is Status.NotRun
+
+
+@pytest.mark.asyncio
+async def test_call_sends_the_loaders_call_command_and_returns_the_boards_answer():
+    board = _Board(
+        exec_result=CommandResult(status=Status.Success, value="ok", command="", retcode=0)
+    )
+    product = _build(board)
+    result = await product.call(board, "my_fn")
+    assert board.calls == [("exec", "llext call_fn cov_ext my_fn")]
+    assert (result.status, result.value) == (Status.Success, "ok")
+
+
+@pytest.mark.asyncio
+async def test_call_on_a_host_without_a_loader_is_an_error_naming_it_and_sends_nothing():
+    board = _Board()
+    product = _build(board)
+    board.loader = None
+    result = await product.call(board, "my_fn")
+    assert (result.status, result.msg) == (Status.Error, "board1 has no binary loader")
+    assert board.calls == []
+
+
+def test_call_line_is_the_line_the_plan_shows_for_a_call():
+    board = _Board()
+    product = _build(board, call_after_load=["cov_init"])
+    assert product.call_line(board, "cov_init") == "llext call_fn cov_ext cov_init"
+    assert product.call_line(board, "cov_init") in product.plan(board).install
+    board.loader = None
+    assert product.call_line(board, "cov_init") is None

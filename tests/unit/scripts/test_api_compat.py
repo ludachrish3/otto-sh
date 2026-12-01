@@ -918,7 +918,8 @@ _PRODUCT_BINDINGS = [
     "otto.host.product:ShellProduct",
     "otto.host:Product",
     "otto.host:ShellProduct",
-    "otto.host:DeclaredProduct",
+    "otto.host.product:ArtifactProduct",
+    "otto.host:ArtifactProduct",
 ]
 _DEFAULT_BODY_HOOKS = [
     "get_logs",

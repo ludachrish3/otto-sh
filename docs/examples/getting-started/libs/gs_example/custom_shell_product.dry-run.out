@@ -1,0 +1,12 @@
+$ otto -n run install
+getting-started
+  dut
+    stage    agent  mkdir -p /opt/agent
+                    PUT /home/you/getting-started/build/agent -> /opt/agent
+    install  agent  chmod +x /opt/agent/agent
+                    /opt/agent/agent --self-test
+
+$ otto -n run uninstall
+getting-started
+  dut
+    uninstall  agent  rm -f /opt/agent/agent

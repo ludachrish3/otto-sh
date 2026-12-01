@@ -2237,6 +2237,14 @@ another's code by a relative path, ship as one archive: the script's
 `getting-started.tar.gz` is one, holding `getting-started/` and
 `getting-started-inventory/`.
 
+Each kind's worked customization ({ref}`class-entries`) sits in one of these
+projects as three files: the class, its settings fragment and a
+`.dry-run.out` with the `otto -n` output the page shows. The project's own
+settings never load them. `tests/unit/docs/test_kind_customization_examples.py`
+runs each class's hooks against its plan and fails when a `.dry-run.out` no
+longer matches; after changing an example, regenerate the outputs with
+`uv run python -m tests.unit.docs.test_kind_customization_examples`.
+
 ### Setup and bed-case-study captures
 
 The `docs/setup/` and `docs/developing/bed-case-study/` pages `{literalinclude}` what they show, never

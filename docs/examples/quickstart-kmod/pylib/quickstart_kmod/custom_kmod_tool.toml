@@ -1,0 +1,5 @@
+[[dev_tools]]
+name = "test_driver"
+class = "quickstart_kmod.custom_kmod_tool:OpenTestDriver"
+artifact = "build/test_driver.ko"
+stage_dir = "/tmp"
