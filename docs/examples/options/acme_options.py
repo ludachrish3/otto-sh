@@ -6,8 +6,12 @@ must reach the function that installs the product on a host, under ``otto run``,
 ``--channel beta``, a flag of ``otto run install`` alone. The page
 includes the pieces between the ``# doc: begin`` and ``# doc: end`` markers;
 ``tests/unit/docs/test_options_example.py`` runs them. Its first step shows the
-``product`` snippet without the line that reads ``AcmeInstall`` (line 5 of
+``product`` snippet without the line that reads ``AcmeInstall`` (line 9 of
 the snippet), so that line stays on its own.
+
+``Agent`` is a declared product's class: the page's ``[[products]]`` entry
+names it with ``class =`` and sets its artifact and staging directory, and the
+class replaces only ``install``.
 """
 
 import logging
@@ -18,7 +22,8 @@ import pytest
 import typer
 
 import otto
-from otto.host import Host, Product, UnixHost
+from otto import OttoContext
+from otto.host import DeclaredProduct, Host, UnixHost
 from otto.instructions import instruction
 from otto.lab import all_hosts
 from otto.result import Result
@@ -44,31 +49,18 @@ class AcmeInstall:
     # doc: end one-instruction
 
 
-class Agent(Product):
-    """The agent the project installs on every host."""
+# doc: begin product
+class Agent(DeclaredProduct):
+    """The agent; its [[products]] entry declares the artifact and the rest."""
 
-    name = "agent"
-
-    async def stage(self, host: Host) -> Result:
-        """Nothing to copy: the agent ships in the host image."""
-        return await host.run("true")
-
-    # doc: begin product
     async def install(self, host: Host) -> Result:
-        """Install the agent with the options the user gave."""
+        """Install the staged agent with the options the user gave."""
         level = otto.get_options(Acme).debug_level
-        args = f"--log-level {level}"
+        stage = await self.resolved_stage_dir(host)
+        args = f"{stage / self.artifact.name} --log-level {level}"
         args += f" --channel {otto.get_options(AcmeInstall).channel}"
         return await host.run(f"agent-install {args}")
         # doc: end product
-
-    async def uninstall(self, host: Host) -> Result:
-        """Remove the agent."""
-        return await host.run("agent-uninstall")
-
-    async def is_installed(self, host: Host) -> bool:
-        """Whether the agent answers."""
-        return (await host.run("agent-status")).is_ok
 
 
 # doc: begin host-method
@@ -88,9 +80,9 @@ class AcmeHost(UnixHost):
 class TestAgent:
     """The agent, once installed."""
 
-    async def test_agent_logs_at_the_debug_level(self) -> None:
+    async def test_agent_logs_at_the_debug_level(self, ctx: OttoContext) -> None:
         """The agent logs at the level --debug-level gave."""
-        level = otto.get_options(Acme).debug_level
+        level = ctx.options(Acme).debug_level
         for host in all_hosts():
             result = await host.run("agent-ctl log-level")
             assert result.only.value == str(level)
@@ -99,9 +91,9 @@ class TestAgent:
 
 # doc: begin instruction
 @instruction()
-async def set_log_level() -> None:
+async def set_log_level(ctx: OttoContext) -> None:
     """Set the agent's log level on every host to --debug-level."""
-    level = otto.get_options(Acme).debug_level
+    level = ctx.options(Acme).debug_level
     for host in all_hosts():
         await host.run(f"agent-ctl log-level {level}")
         logger.info(f"{host.id}: agent logs at level {level}")

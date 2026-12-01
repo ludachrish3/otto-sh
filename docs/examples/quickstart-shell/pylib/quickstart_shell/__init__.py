@@ -10,6 +10,7 @@ import logging
 from typing_extensions import override
 
 import otto
+from otto import OttoContext
 from otto.instructions import instruction
 from otto.monitor.parsers import MetricDataPoint, MetricParser, ParseContext, register_parsers
 
@@ -45,7 +46,7 @@ logger = logging.getLogger(__name__)
 
 
 @instruction("shell-greet")
-async def greet() -> None:
+async def greet(ctx: OttoContext) -> None:
     """Greet someone, with no host.
 
     It takes ``--shell-greeting`` (every command), ``--shell-loud`` (every
@@ -53,13 +54,13 @@ async def greet() -> None:
     """
     from .options import ShellGreetOptions, ShellOptions, ShellRunOptions
 
-    greeting = otto.get_options(ShellOptions).shell_greeting
-    text = f"{greeting}, {otto.get_options(ShellGreetOptions).shell_name}"
-    logger.info(text.upper() if otto.get_options(ShellRunOptions).shell_loud else text)
+    greeting = ctx.options(ShellOptions).shell_greeting
+    text = f"{greeting}, {ctx.options(ShellGreetOptions).shell_name}"
+    logger.info(text.upper() if ctx.options(ShellRunOptions).shell_loud else text)
 
 
 @instruction("shell-wave")
-async def wave() -> None:
+async def wave(ctx: OttoContext) -> None:
     """Log the greeting alone, with no host.
 
     It takes ``--shell-greeting`` and ``--shell-loud``; ``--shell-name`` is
@@ -67,8 +68,8 @@ async def wave() -> None:
     """
     from .options import ShellOptions, ShellRunOptions
 
-    text = otto.get_options(ShellOptions).shell_greeting
-    logger.info(text.upper() if otto.get_options(ShellRunOptions).shell_loud else text)
+    text = ctx.options(ShellOptions).shell_greeting
+    logger.info(text.upper() if ctx.options(ShellRunOptions).shell_loud else text)
 
 
 # doc: end option-registrations

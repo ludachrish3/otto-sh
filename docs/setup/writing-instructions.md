@@ -131,14 +131,16 @@ for the lab-wide dispatch pattern, and
 ## Options
 
 An instruction's flags come from three places: its inline parameters (above),
-its own {term}`options class`, and the options classes registered for the `run` verb.
+its own {term}`options class`, and the options classes a project registers for it.
 Each is a pydantic-validated `@options` class; {doc}`options-classes` covers
 how to declare, validate and register one.
 
 ### An instruction's own options class
 
 `@instruction(options=...)` expands an options class into flags on this one
-command, and hands your function a populated instance:
+command, and hands your function a populated instance. A bare `@options`, with
+no `verbs=`, puts the class on no command by itself; `options=` is what puts
+its flags on this instruction alone:
 
 ```python
 # pylib/acme_instructions/deploy.py
@@ -187,8 +189,9 @@ parameters alone.
 
 ### Using registered options in an instruction
 
-A class registered for `run` puts its flags on **every** `otto run` command,
-so project-wide flags such as a device type or a lab environment are declared
+A class registered with `verbs=otto.EVERY_VERB` puts its flags on every
+command that accepts registered options, `otto run` commands included, so
+project-wide flags such as a device type or a lab environment are declared
 once, in an {term}`init module`:
 
 ```python
@@ -200,35 +203,40 @@ import typer
 import otto
 
 
-@otto.options(verbs=["run", "test"])
+@otto.options(verbs=otto.EVERY_VERB)
 class ProjectOptions:
     device_type: Annotated[str, typer.Option(help="Type of device under test.")] = "router"
     lab_env: Annotated[str, typer.Option(help="Lab environment to target.")] = "staging"
 ```
 
-An instruction that wants the values declares a parameter annotated with the
-registered class, and otto passes this invocation's instance in:
+An instruction that wants the values declares a `ctx: OttoContext` parameter
+and reads them with `ctx.options`:
 
 ```python
 import logging
 
+from otto import OttoContext
 from otto.instructions import instruction
 
-from acme_instructions import ProjectOptions  # registered for ["run", "test"]
+from acme_instructions import ProjectOptions  # declared in the init module above
 
 logger = logging.getLogger(__name__)
 
 
 @instruction()
-async def show_env(opts: ProjectOptions) -> None:
+async def show_env(ctx: OttoContext) -> None:
+    opts = ctx.options(ProjectOptions)
     logger.info(f"device_type={opts.device_type!r} lab_env={opts.lab_env!r}")
 ```
 
 `otto run show-env --help` shows `--device-type` and `--lab-env`, and so
-does every other `otto run` command, whether or not it declares the parameter.
-Because `ProjectOptions` is registered for `test` as well, `otto test` takes the
-same flags, and a test reads the same values with `ctx.options(ProjectOptions)`
-({doc}`writing-tests`).
+does every other `otto run` command, whether or not it reads them. A test
+reads the same values the same way ({doc}`writing-tests`).
+`ctx.options(Cls)` and `otto.get_options(Cls)` take the same options class and
+return the same values: use `ctx.options` where you have `ctx`, and
+`otto.get_options` where you do not. To put a flag on
+one instruction only, register with `verbs=["run install"]`; see
+[An option for one instruction](options-classes.md#an-option-for-one-instruction).
 
 An instruction's own options class may inherit a registered class. Each
 inherited field stays one flag, and the instruction adds its own; see

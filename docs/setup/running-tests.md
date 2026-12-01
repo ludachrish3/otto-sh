@@ -66,6 +66,8 @@ replaces the scaffolded `test_example_function` too; the fixture in
 ```python
 import logging
 
+from otto import OttoContext
+
 from acme_instructions import DeviceOptions
 
 logger = logging.getLogger(__name__)
@@ -74,7 +76,7 @@ logger = logging.getLogger(__name__)
 class TestExample:
     """Basic connectivity checks."""
 
-    async def test_reachable(self, ctx) -> None:
+    async def test_reachable(self, ctx: OttoContext) -> None:
         opts = ctx.options(DeviceOptions)
         logger.info(f"firmware={opts.firmware} retries={opts.retries}")
         assert True

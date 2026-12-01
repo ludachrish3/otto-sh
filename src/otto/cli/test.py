@@ -2,7 +2,7 @@
 
 ``otto test`` is one command::
 
-    otto test [NAMES...] [-m EXPR] [run flags] [test-verb options]
+    otto test [NAMES...] [-m EXPR] [run flags] [test options]
     otto test --list-tests [NAMES...] [-m EXPR]
     otto test --list-markers
 
@@ -19,8 +19,8 @@ unknown name is a usage error with did-you-mean suggestions.
 Options and names mix freely: ``otto test TestDevice --iterations 5`` and
 ``otto test --iterations 5 TestDevice`` are the same command.
 
-**Test-verb options.** Every options class registered for the ``test`` verb
-(``register_options(Cls, verbs=["test"])``) adds its fields as flags here.
+**Test options.** Every options class that covers ``otto test``
+(an entry ``"test"``, or ``otto.EVERY_VERB``) adds its fields as flags here.
 Tests read the parsed values with ``ctx.options(Cls)``. A field whose name
 matches one of the run flags below is refused when the command line is
 parsed, before any test runs.
@@ -144,7 +144,7 @@ either limit is reached first.
     are left out, the rest are sampled, and the left-out hosts are named once,
     at start (see :ref:`hosts monitor cannot sample <monitor-not-monitoring>`).
 
-**Dry run.** ``otto -n test NAMES`` builds and validates the test-verb options
+**Dry run.** ``otto -n test NAMES`` builds and validates the test options
 exactly as a run would, then prints them with the tests the run would run:
 the run's own pytest collection, ``--collect-only``. It imports the test
 files it collects and runs no test, so parametrizations are expanded and

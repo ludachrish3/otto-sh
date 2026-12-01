@@ -14,7 +14,7 @@ digraph testpipeline {
     rankdir=TB;
     node [shape=box];
 
-    cli [label="otto test NAMES [-m EXPR] [flags]\nbuild every class registered for test\n→ bind on OttoContext"];
+    cli [label="otto test NAMES [-m EXPR] [flags]\nbuild every class that covers test\n→ bind on OttoContext"];
     resolve [label="before any session, across every project: the order\n(a name the test-names cache places nowhere is\nlooked for first, else a did-you-mean)"];
     session [label="one pytest session per project over its whole test\ntree: OttoPlugin matches the names and\nrecords what it collected"];
     pytest_ [label="pytest\ncollection · fixtures · parametrize · markers"];
@@ -24,30 +24,36 @@ digraph testpipeline {
 }
 ```
 
-## Options are registered per verb
+## Options classes cover the commands they name
 
-Both verbs build their flags with the **same options-to-parameters
-machinery**: each field of an options class becomes a flag, and the
-populated instance is reconstructed at call time
+Every command that accepts registered options builds its flags with the
+**same options-to-parameters machinery**: each field of an options class
+becomes a flag, and the populated instance is reconstructed at call time
 ({doc}`../../setup/options-classes`).
 
-- **Verb-wide options** are classes registered with
+- **An options class names the commands it covers.** It is registered with
   {func}`~otto.params.register_options` (or `@options(verbs=[...])`) from an
-  init module, for `run`, `test` or both. They live in the `OPTIONS` registry
-  ({doc}`registries`). A verb's flag set is the union of its registered
-  classes, merged by declaring class: a field two classes inherit from one
-  base is one flag, and one name, or one flag spelling
-  ({func}`~otto.params.flag_spellings`), from two unrelated fields is an
-  `OptionsCollisionError` naming both. At dispatch, the command records on
-  the invocation's `OttoContext` which of its flags were given, and builds
-  every class it offers from the parsed flags, so a validation failure is an
-  exit-2 error before any body runs. A class the command does not offer
-  (registered only for the other verb, or for none) is built on first read,
-  from the values someone gave and its own defaults
-  ({doc}`../../setup/options-advanced`).
+  init module, and each entry names a command: `otto.EVERY_VERB` for every
+  command that accepts registered options, or a path such as `"run"`,
+  `"run install"`, `"host install"` or a plugin command. An entry covers
+  the command it names and the commands beneath it
+  (`entry_covers` in `src/otto/params.py`). The classes
+  live in the `OPTIONS` registry ([the options
+  registry](registries.md#the-options-registry)). A command's flag set is
+  the union of the classes that cover it, merged by declaring class: a field
+  two classes inherit from one base is one flag, and one name, or one flag
+  spelling ({func}`~otto.params.flag_spellings`), from two unrelated fields
+  is an `OptionsCollisionError` naming both. There is one set of option
+  values per invocation. At dispatch, the command records on the
+  invocation's `OttoContext` which of its flags were given, and builds every
+  class it offers from the parsed flags, so a validation failure is an
+  exit-2 error before any body runs. A class whose flags this command does
+  not offer reads any value given for a field of the same name, and its own
+  defaults for the rest ([the name is the
+  key](../../setup/options-advanced.md#the-name-is-the-key)).
 - **An instruction's own options** (`@instruction(options=...)`) are merged
-  with the verb's, the own class first. A parameter annotated with a
-  registered class is injected with `ctx.options(Cls)`; a parameter annotated
+  with the command's, the own class first. A parameter annotated with a
+  class that covers the instruction's command receives that class's values; a parameter annotated
   `OttoContext` is stripped from the CLI signature and injected from the
   active context, the DI-friendly way for an instruction to reach hosts
   without global lookups ({doc}`../lifecycle`).
@@ -55,6 +61,17 @@ populated instance is reconstructed at call time
   session-scoped `ctx` fixture. There is no per-test or per-class options
   class: pytest's options are one flat namespace, and a flag that only one
   test file reads is rare, while one that some tests ignore is harmless.
+- **Reading.** `ctx.options(Cls)` reads that context's record: its own, else
+  the one it was opened inside, else a contextless command's
+  (`OttoContext.options`, `src/otto/run_context.py`). `otto.get_options(Cls)`
+  returns what the in-force context's `ctx.options(Cls)` returns. With no
+  context in force it
+  reads the flags of a contextless (lab-free) command that accepts options,
+  else the class's defaults (`src/otto/params.py`, `get_options`,
+  `recorded_in_force`, `lookup_options`). `ctx.options(Cls)` and
+  `otto.get_options(Cls)` take the same options class and return the same
+  values wherever `ctx` is the context in force: use `ctx.options` where you
+  have `ctx`, and `otto.get_options` where you do not.
 
 `@instruction()` on a plain function stores a data entry in
 `STANDALONE_INSTRUCTIONS`. `INSTRUCTIONS` is a view ({doc}`registries`) that
@@ -222,7 +239,7 @@ The split is intent. Instructions ({func}`~otto.instructions.instruction`) are
 *procedures* (deploy, flash, collect) with one body and an exit code from
 their returned {class}`~otto.result.Result`. Tests are *verdicts*: many
 independent tests, pytest semantics, stability statistics, per-test
-artifacts. Options classes registered for both verbs keep the two consistent
+artifacts. Options classes that cover both commands keep the two consistent
 ({doc}`../../setup/options-classes`).
 
 ## Project instructions
@@ -263,7 +280,7 @@ do:
   something to resolve silently, and a flag set the user cannot see is not
   something to degrade around. Flags merge by declaring class. Under
   `otto test`, an `ensure` converge builds each body's options from the
-  `test` verb's flags, by field name, exactly as `otto run install`
+  flags given to `otto test`, by field name, exactly as `otto run install`
   builds them from its own; the collision rule is what makes the name
   unambiguous, and a body field whose flag was not given, or that has no
   `test` flag, takes its default.
@@ -332,7 +349,7 @@ do:
   entry, built when `otto run` resolves it; context injection lives in
   {mod}`otto.cli.invoke`
 - {mod}`otto.params` — `@options`, `register_options`, the `OPTIONS`
-  registry and the per-verb merge
+  registry and the per-command merge
 - `otto.suite` — `run_tests`, `prepare_run` (the destination/tickets
   preflight `run_tests` and a script share), name resolution
   (`otto.suite.selection`), `OttoPlugin`, `OttoFixturesPlugin`, the

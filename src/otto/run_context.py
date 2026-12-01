@@ -664,6 +664,11 @@ class OttoContext:
         them; a class the command did not offer takes only the values given,
         and its own defaults for the rest. Two reads return one object.
 
+        :func:`otto.get_options <otto.params.get_options>` takes the same
+        class and returns the same values on the context in force. This one
+        reads this context's own record, so it also works from a thread you
+        start, which does not inherit the context in force.
+
         Raises:
             otto.params.OptionsNotAvailableError: *cls* is not an options
                 class, or the command has not read its flags yet.

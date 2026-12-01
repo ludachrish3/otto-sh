@@ -337,10 +337,14 @@ host. A literal brace is doubled, `{{` and `}}`, which is what an `awk
 
 `class = "package.module:ClassName"` names a subclass of
 {class}`~otto.host.declared_product.DeclaredProduct` importable from the
-project's `libs`. The entry's other keys are the class's fields: every `shell`
+project's `libs` ({doc}`settings`). The entry's other keys are the class's fields: every `shell`
 key (`artifact`, `stage_dir`, `install`, `uninstall`, `check`, `cov_dir`,
 `debug_log_globs`, `instrumented`, `build_root`) and any field the subclass adds with
-`@dataclass`. A `str`, `int`, `bool`, `Path` or `list[str]` field is checked
+`@dataclass`. A class that replaces a hook replaces its key too: with
+`install` overridden, an `install =` key is unused unless the override calls
+`super().install(host)`. `artifact` has no default, so every entry sets it, a `class =`
+entry included; the other `shell` keys are optional. A `str`, `int`, `bool`,
+`Path` or `list[str]` field is checked
 against the TOML value; any other annotation takes the value as written. A
 field without a default must be set (a subclass that adds one uses
 `@dataclass(kw_only=True)`). An unknown key, a missing required field, an
@@ -350,20 +354,35 @@ refuse the entry, naming it.
 ```toml
 [[products]]
 name = "firmware"
-class = "acme.products:Firmware"
+class = "my_lab_instructions.products:Firmware"
 artifact = "build/fw.bin"
 stage_dir = "/opt/fw"
 check = "test -f /opt/fw/fw.bin"
 ```
 
 ```python
+import otto
 from otto.host import DeclaredProduct
+
+from my_lab_instructions import Acme
 
 
 class Firmware(DeclaredProduct):
     async def install(self, host):
-        return await host.run(f"fwload {self.stage_dir}/{self.artifact.name}")
+        level = otto.get_options(Acme).debug_level
+        stage = await self.resolved_stage_dir(host)
+        return await host.run(f"fwload --log-level {level} {stage / self.artifact.name}")
 ```
+
+The class's hooks have no `ctx` in hand, so they read a project option with
+`otto.get_options(Cls)`. `ctx.options(Cls)` and `otto.get_options(Cls)` take
+the same options class and return the same values: use `ctx.options` where you
+have `ctx`, and `otto.get_options` where you do not. `Acme` here is the
+project's options class, declared in
+[A project-wide option](../setup/options-classes.md#a-project-wide-option), and
+the `fwload` flag is illustrative. `install` runs under more commands than
+`otto run install`: see
+[which commands run which hook](../setup/options-advanced.md#which-commands-run-which-hook).
 
 `otto -n run install` previews the declared strings; a hook the subclass
 replaced is reported unchecked — `install: Firmware.install (code; no plan)` —

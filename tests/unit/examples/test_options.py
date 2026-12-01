@@ -3,6 +3,8 @@
 import pytest
 from pydantic import ValidationError
 
+import otto
+import otto.examples.options
 from otto.examples.options import (
     DeployInstructionOptions,
     DeviceTestOptions,
@@ -62,3 +64,17 @@ def test_the_instruction_subclass_inherits_the_retries_constraint():
     ge_zero = r"(?m)^retries\n\s+Input should be greater than or equal to 0"
     with pytest.raises(ValidationError, match=ge_zero):
         DeployInstructionOptions(retries=-1)
+
+
+def test_a_body_reads_the_values_with_get_options():
+    with otto.use_options(ProjectOptions(device_type="switch")):
+        assert otto.get_options(ProjectOptions).device_type == "switch"
+    assert otto.get_options(ProjectOptions).device_type == "router"
+
+
+def test_the_module_teaches_the_current_form():
+    doc = otto.examples.options.__doc__
+    assert "otto.EVERY_VERB" in doc
+    assert "otto.get_options(" in doc
+    assert '"run install"' in doc
+    assert "ctx.options(" in doc

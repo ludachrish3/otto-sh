@@ -475,8 +475,8 @@ for junit in result.junit_paths:
 - **A name or a marker expression is required.** Called with neither names
   nor `run_options.markers`, `run_tests` raises `ValueError`.
 - **`options=`** takes an instance of any options class
-  ({doc}`../setup/options-classes`); tests read it with `ctx.options(Cls)` or
-  `otto.get_options(Cls)`, and every other class with a field of the same
+  ({doc}`../setup/options-classes`); tests read it with `ctx.options(Cls)`, and every
+  other class with a field of the same
   name reads that field's value. A class you don't pass keeps the values of
   the command `run_tests` is called from, or its own defaults outside one
   ([The name is the key](../setup/options-advanced.md#the-name-is-the-key)).

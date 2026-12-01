@@ -49,6 +49,8 @@ import logging
 
 import pytest
 
+from otto import OttoContext
+
 from acme_instructions import DeviceTestOptions
 
 logger = logging.getLogger(__name__)
@@ -57,12 +59,12 @@ logger = logging.getLogger(__name__)
 class TestDevice:
     """Validate device configuration and connectivity."""
 
-    async def test_device_reachable(self, ctx) -> None:
+    async def test_device_reachable(self, ctx: OttoContext) -> None:
         """Verify the device responds to basic connectivity checks."""
         logger.info(f"firmware={ctx.options(DeviceTestOptions).firmware!r}")
 
     @pytest.mark.timeout(30)
-    async def test_firmware_version(self, ctx) -> None:
+    async def test_firmware_version(self, ctx: OttoContext) -> None:
         """Fail if this takes longer than 30 seconds."""
 
     @pytest.mark.retry(2)
@@ -70,7 +72,7 @@ class TestDevice:
         """Verify management-plane access (two attempts)."""
 
     @pytest.mark.integration
-    async def test_interface_state(self, ctx) -> None:
+    async def test_interface_state(self, ctx: OttoContext) -> None:
         """Verify all expected interfaces are up (requires live device)."""
         if not ctx.options(DeviceTestOptions).check_interfaces:
             pytest.skip("Interface check disabled via --no-check-interfaces")
@@ -143,8 +145,9 @@ Rich renders it, so an escaped value appears there with its backslash.
 ## Options
 
 An **options class** turns its fields into flags on `otto test`. Declare it
-in the init module, and name in the decorator each **verb** whose flags it
-joins: `test` for `otto test`, `run` for every `otto run` command.
+in the init module, and register it with `verbs=["test"]` for a flag that
+only `otto test` takes. `verbs=otto.EVERY_VERB` puts a flag on every command
+that accepts registered options.
 
 ```python
 # pylib/acme_instructions/__init__.py, the init module
@@ -173,7 +176,9 @@ module an init module imports; a test module or `conftest.py` cannot register
 one (why:
 [Registering a class for a verb](options-advanced.md#registering-a-class-for-a-verb)).
 Validating fields is in {doc}`options-classes`; the lazy `register_options`
-form, sharing fields and the rest are in {doc}`options-advanced`.
+form, sharing fields, and
+[naming commands](options-advanced.md#naming-commands) are in
+{doc}`options-advanced`.
 
 ## Hosts in a test
 

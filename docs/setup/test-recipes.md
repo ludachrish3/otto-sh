@@ -94,13 +94,13 @@ outside of a test:
 ```python
 import pytest
 
-from otto import Status
+from otto import OttoContext, Status
 
 from acme_instructions import DeviceTestOptions
 
 
 @pytest.mark.timeout(30)
-async def test_firmware_version(dut, ctx) -> None:
+async def test_firmware_version(dut, ctx: OttoContext) -> None:
     """Fail if the test takes longer than 30 seconds."""
     result = (await dut.run("show version")).only
     assert ctx.options(DeviceTestOptions).firmware in result.value
@@ -113,7 +113,9 @@ async def test_flaky_connection(dut) -> None:
     assert result.status == Status.Success
 ```
 
-Every marker otto adds, and where your own are declared, is in
+`DeviceTestOptions` is the example project's options class for `otto test`,
+declared in [Writing tests](writing-tests.md#options). Every marker otto adds,
+and where your own are declared, is in
 [Markers](../cli/test/index.md#markers).
 
 ## Monitoring from a test

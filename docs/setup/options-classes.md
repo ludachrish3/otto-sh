@@ -20,22 +20,25 @@ The field becomes the flag `--debug-level`: underscores turn into dashes.
 `verbs=otto.EVERY_VERB` adds it to every command that [accepts registered
 options](options-advanced.md#naming-commands): `otto run install`, `otto run status`, your own
 {term}`instructions <instruction>`, `otto test`, each `otto host` command, ...
-It is on commands added later too, and if one of them has a parameter of the
-same name, otto reports the clash. A class can name only some commands
+It is on commands added later too. If one of them has a parameter of the
+same name, otto reports the clash
+([two ways out](options-advanced.md#what-a-later-command-can-do-to-an-every-command-class)).
+A class can name only some commands
 instead ([Naming commands](options-advanced.md#naming-commands)).
 
 Put the class in your project's **init module**, which otto imports at
-startup for every command. In a project made by `otto init`, that is
-`pylib/<name>_instructions/__init__.py`, where `<name>` is the project's name
-with dashes turned into underscores (`my-lab` gives `my_lab_instructions`).
-That file already has a class `ProjectOptions` registered with
-`verbs=otto.EVERY_VERB`, and three more that name fewer commands
-({doc}`../cli/init`). Adding the `debug_level` field to `ProjectOptions` is
-all this step needs.
-The class name is yours to choose: this page says `Acme`, and in
-a generated project you would write `otto.get_options(ProjectOptions)`. In a
-project you made by hand, the init module is the one named in the `init`
-list of `.otto/settings.toml` ({doc}`../configuration/settings`).
+startup for every command.
+
+- In a project made by `otto init`, the init module is
+  `pylib/<name>_instructions/__init__.py`, where `<name>` is the project's name
+  with dashes turned into underscores (`my-lab` gives `my_lab_instructions`).
+  It already has a class `ProjectOptions` registered with
+  `verbs=otto.EVERY_VERB` ({doc}`../cli/init`). Add the `debug_level` field
+  to that `ProjectOptions`; do not write a new class. Then read
+  `ProjectOptions` wherever this page says `Acme`.
+- In a project you made by hand, the init module is the one named in the
+  `init` list of `.otto/settings.toml` ({doc}`../configuration/settings`).
+  Declare a class like `Acme` there.
 
 Now the flag works:
 
@@ -46,12 +49,40 @@ otto host router1 install --debug-level 3
 
 ## Using it on the host
 
-Read the value with `otto.get_options(Acme)`. Here the product's `install`
-passes that level to the installer (products are on
-{doc}`defining-products-and-tools`). In the module that holds your product,
-import the class from the init module like any Python class:
+Read the value with `otto.get_options(Acme)`, since a product's hook has no
+context in hand. Here the product `agent` is declared in `.otto/settings.toml`,
+and its entry names a class, `Agent`, that passes the level to the installer:
+
+```toml
+[project]
+lab_patterns = [".*"]   # required once a project declares [[products]]
+
+[[products]]
+name = "agent"
+class = "my_lab_instructions.products:Agent"
+artifact = "build/agent.tar.gz"
+stage_dir = "/opt/agent"
+check = "agent-status"
+uninstall = "agent-uninstall"
+```
+
+Without `lab_patterns` in a `[project]` table, otto exits 1 at startup
+({ref}`project-scope-required`; a generated project has it commented out).
+
+`Agent` subclasses {class}`~otto.host.declared_product.DeclaredProduct` and
+replaces only `install`. Its `artifact` and `stage_dir` keys become the fields
+`self.artifact` and `self.stage_dir`, both `Path`s. `install` reads the
+staging directory with `self.resolved_stage_dir(host)` and the file's name
+from `self.artifact`. Staging the artifact, `check` and
+`uninstall` come from the entry ({ref}`class-entries`; {doc}`defining-products-and-tools`
+walks through a whole product). Put the class in a module of your own,
+`pylib/my_lab_instructions/products.py` here, with these imports:
 
 ```python
+import otto
+from otto.host import DeclaredProduct, Host
+from otto.result import Result
+
 from my_lab_instructions import Acme  # in a generated project: ProjectOptions
 ```
 
@@ -59,17 +90,25 @@ from my_lab_instructions import Acme  # in a generated project: ProjectOptions
 :language: python
 :start-after: "# doc: begin product"
 :end-before: "# doc: end product"
-:lines: 1-4,6
-:dedent: 4
+:lines: 1-8,10
 ```
 
-otto runs a product's `install` hook under `otto run install`, and under
-`otto test` for a test marked `@pytest.mark.ensure("installed")`; the full
+otto imports `products.py` itself when it builds the entry, from the
+project's `libs` directories ([`libs`](../configuration/settings.md#field-reference);
+`libs = ["pylib"]` in a generated project). So the init module never imports
+it, and must not: `products.py` imports `Acme` from the init module, so an
+init module that imported it before defining `Acme` would fail to import.
+
+otto runs a product's `install` hook under `otto run install`
+(a {doc}`project instruction <project-instructions>` otto provides; you do not
+write it), and under
+`otto test` for a test marked `@pytest.mark.ensure("installed")`
+([the `ensure` marker](test-reference.md#declaring-lab-state-the-ensure-marker)); the full
 list is in
 [Which commands run which hook](options-advanced.md#which-commands-run-which-hook).
 
 `otto run install --debug-level 3` runs
-`agent-install --log-level 3`. So does
+`agent-install /opt/agent/agent.tar.gz --log-level 3`. So does
 `otto host router1 install --debug-level 3`, which installs the product on
 that one host. So does a test marked
 `@pytest.mark.ensure("installed")` (the test below): the marker installs the
@@ -81,8 +120,19 @@ otto test TestAgent --debug-level 3
 
 With no flag, `debug_level` is `0`, the field's default.
 
-The same read works anywhere in your project. In a method of your own host
-class ({doc}`../extend/custom-host-classes`):
+The same read works in any code with no context in hand, such as a method
+of your own host class ({doc}`../extend/custom-host-classes`), with these
+imports:
+
+```python
+from dataclasses import dataclass
+
+import otto
+from otto.host import UnixHost
+from otto.result import Result
+
+from my_lab_instructions import Acme  # in a generated project: ProjectOptions
+```
 
 ```{literalinclude} ../examples/options/acme_options.py
 :language: python
@@ -90,7 +140,21 @@ class ({doc}`../extend/custom-host-classes`):
 :end-before: "# doc: end host-method"
 ```
 
-In a test ({doc}`writing-tests`):
+In a test or an instruction, read with `ctx.options(Acme)` instead.
+`ctx.options(Cls)` and `otto.get_options(Cls)` take the same options class and
+return the same values: use `ctx.options` where you have `ctx`, and
+`otto.get_options` where you do not.
+
+In a test ({doc}`writing-tests`), with these imports:
+
+```python
+import pytest
+
+from otto import OttoContext
+from otto.lab import all_hosts
+
+from my_lab_instructions import Acme  # in a generated project: ProjectOptions
+```
 
 ```{literalinclude} ../examples/options/acme_options.py
 :language: python
@@ -98,7 +162,25 @@ In a test ({doc}`writing-tests`):
 :end-before: "# doc: end test"
 ```
 
-In an instruction ({doc}`writing-instructions`):
+In an instruction ({doc}`writing-instructions`). An instruction exists only
+once otto imports its module, so put it in the init module, or in another
+module listed in `init`
+([Defining an instruction](writing-instructions.md#defining-an-instruction)).
+In the init module, `Acme` is already defined, so the instruction needs only
+these:
+
+```python
+import logging
+
+from otto import OttoContext
+from otto.instructions import instruction
+from otto.lab import all_hosts
+
+logger = logging.getLogger(__name__)
+```
+
+In another module listed in `init`, also import `Acme` as the test does.
+The instruction:
 
 ```{literalinclude} ../examples/options/acme_options.py
 :language: python
@@ -106,9 +188,8 @@ In an instruction ({doc}`writing-instructions`):
 :end-before: "# doc: end instruction"
 ```
 
-`otto.get_options` returns an `Acme`, so your editor knows that
-`debug_level` is an `int`. Under a command the class does not cover, such as
-`otto link`, it returns the class's defaults.
+`ctx.options` and `otto.get_options` return an `Acme`, so your editor knows
+that `debug_level` is an `int`.
 
 ## An option for one instruction
 
@@ -125,31 +206,36 @@ for that command alone. `verbs=["run install"]` gives `AcmeInstall`'s
 Put it in the init module beside `Acme`, and import it where you read it:
 
 ```python
+# in a generated project: ProjectOptions, AcmeInstall
 from my_lab_instructions import Acme, AcmeInstall
 ```
 
 Then read it in the product's `install` the same way. The highlighted line
-is the one this step adds to the hook of step 2:
+is the one this step adds to the class of step 2:
 
 ```{literalinclude} ../examples/options/acme_options.py
 :language: python
 :start-after: "# doc: begin product"
 :end-before: "# doc: end product"
-:emphasize-lines: 5
-:dedent: 4
+:emphasize-lines: 9
 ```
 
 Both flags reach the installer:
 
 ```bash
 otto run install --debug-level 3 --channel beta
-# runs: agent-install --log-level 3 --channel beta
+# runs: agent-install /opt/agent/agent.tar.gz --log-level 3 --channel beta
 ```
 
 `install` also runs under other commands, such as `otto test` with the
-`ensure` marker and `otto host router1 install`, which have no `--channel`
-flag; there it reads the
-class's default, `"stable"`. Why a hook should read classes that cover every command
+`ensure` marker and `otto host router1 install`. Those commands have no
+`--channel` flag, so there `otto.get_options(AcmeInstall).channel` is
+`"stable"`, the field's default. A test under `otto test` reads the same
+`"stable"` with `ctx.options(AcmeInstall).channel`. The rule behind both:
+a class whose flags this command does not offer reads any value given for a
+field of the same name, and its own defaults for the rest
+([the name is the key](options-advanced.md#the-name-is-the-key)).
+Why a hook should read classes that cover every command
 it runs under is on the advanced page, in
 [Which commands run which hook](options-advanced.md#which-commands-run-which-hook).
 

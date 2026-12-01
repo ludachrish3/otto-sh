@@ -7,6 +7,7 @@ the options classes it registers put their flags on the commands they name.
 import logging
 
 import otto
+from otto import OttoContext
 from otto.instructions import instruction
 
 # doc: begin option-registrations
@@ -21,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 
 @instruction("docker-greet")
-async def greet() -> None:
+async def greet(ctx: OttoContext) -> None:
     """Greet someone, with no host.
 
     It takes ``--docker-greeting`` (every command), ``--docker-loud`` (every
@@ -29,13 +30,13 @@ async def greet() -> None:
     """
     from .options import DockerGreetOptions, DockerOptions, DockerRunOptions
 
-    greeting = otto.get_options(DockerOptions).docker_greeting
-    text = f"{greeting}, {otto.get_options(DockerGreetOptions).docker_name}"
-    logger.info(text.upper() if otto.get_options(DockerRunOptions).docker_loud else text)
+    greeting = ctx.options(DockerOptions).docker_greeting
+    text = f"{greeting}, {ctx.options(DockerGreetOptions).docker_name}"
+    logger.info(text.upper() if ctx.options(DockerRunOptions).docker_loud else text)
 
 
 @instruction("docker-wave")
-async def wave() -> None:
+async def wave(ctx: OttoContext) -> None:
     """Log the greeting alone, with no host.
 
     It takes ``--docker-greeting`` and ``--docker-loud``; ``--docker-name`` is
@@ -43,8 +44,8 @@ async def wave() -> None:
     """
     from .options import DockerOptions, DockerRunOptions
 
-    text = otto.get_options(DockerOptions).docker_greeting
-    logger.info(text.upper() if otto.get_options(DockerRunOptions).docker_loud else text)
+    text = ctx.options(DockerOptions).docker_greeting
+    logger.info(text.upper() if ctx.options(DockerRunOptions).docker_loud else text)
 
 
 # doc: end option-registrations

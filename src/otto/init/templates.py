@@ -565,6 +565,7 @@ import logging
 
 import pytest
 
+from otto import OttoContext
 from {init_module} import ProjectOptions, SuiteOptions
 
 logger = logging.getLogger(__name__)
@@ -575,7 +576,7 @@ class TestExample:
 
     @pytest.fixture(scope="class", autouse=True)
     @classmethod
-    def banner(cls, ctx) -> str:
+    def banner(cls, ctx: OttoContext) -> str:
         """Class-wide setup: runs once, before the class's first test.
 
         A fixture defined ON the class at class scope is a classmethod. Make it
@@ -591,7 +592,9 @@ class TestExample:
         logger.info(banner)
         assert project_marker == "from-conftest"
 
-    async def test_expect_and_artifacts(self, ctx, expect, test_dir) -> None:
+    async def test_expect_and_artifacts(
+        self, ctx: OttoContext, expect, test_dir
+    ) -> None:
         """`expect` records a failure without stopping the test; `test_dir` is this
         test's own artifact directory under the run's output dir. The file's name
         is `--{option_prefix}-note`, a flag only `otto test` takes."""
@@ -670,6 +673,7 @@ from typing import Annotated
 import typer
 
 import otto
+from otto import OttoContext
 from otto.instructions import instruction
 
 logger = logging.getLogger(__name__)
@@ -677,11 +681,12 @@ logger = logging.getLogger(__name__)
 
 # Options classes: `@otto.options` makes each a pydantic dataclass, so every
 # field is validated, and its `verbs=` names the commands that take its fields
-# as flags. A test reads the values with `ctx.options(<class>)`, importing the
-# class from this module; an instruction takes a parameter of the class. The
-# four below are the four kinds. Their flags and the instruction names start
-# with this project's name, so they never clash with another project's on the
-# same OTTOPATH. See
+# as flags. A test or an instruction reads the values with
+# `ctx.options(<class>)`, importing the class from this module; code with no
+# `ctx`, such as a product's `install`, reads them with
+# `otto.get_options(<class>)`. The four below are the four kinds. Their flags
+# and the instruction names start with this project's name, so they never
+# clash with another project's on the same OTTOPATH. See
 # https://otto-sh.readthedocs.io/en/stable/setup/options-classes.html
 
 
@@ -738,10 +743,26 @@ class SmokeOptions:
 # `uninstall-tools` and `status` already exist — otto registers them for every
 # lab, over your registered products. They are PROJECT INSTRUCTIONS: one body
 # per project, walked in dependency order. Do NOT define standalone
-# instructions with those names here: they are refused at startup. To change
-# what one does for this project — or to give it a flag of its own — subclass
-# ProjectActions and register it from this module; the options class MUST
-# inherit otto's for that name:
+# instructions with those names here: they are refused at startup.
+#
+# To give `install` (or another of them) a flag of its own, register a class
+# for that one instruction, and read it with `otto.get_options` in your
+# product's `install`:
+#
+#     @otto.options(verbs=["run install"])
+#     class InstallChannel:
+#         {field_prefix}_channel: Annotated[
+#             str, typer.Option("--{option_prefix}-channel", help="Release channel.")
+#         ] = "stable"
+#
+#     # in the product's install(self, host):
+#     #     channel = otto.get_options(InstallChannel).{field_prefix}_channel
+#
+# See https://otto-sh.readthedocs.io/en/stable/setup/options-classes.html#an-option-for-one-instruction
+#
+# To change what one does for this project, subclass ProjectActions and
+# register it from this module. An override's options class is otto's own for
+# that name, or a subclass of it:
 #
 #     from otto.project import (
 #         InstallOptions,
@@ -749,46 +770,42 @@ class SmokeOptions:
 #         register_project_actions,
 #     )
 #
-#     @otto.options  # no verbs=: install's own class, not registered for a verb
-#     class _Install(InstallOptions):
-#         channel: Annotated[
-#             str, typer.Option(help="Firmware release channel.")
-#         ] = "stable"
-#
 #     @register_project_actions
 #     class MyProjectActions(ProjectActions):
-#         @instruction(options=_Install)
-#         async def install(self, opts: _Install):
-#             ...                       # your work, opts.channel in hand
+#         @instruction(options=InstallOptions)
+#         async def install(self, opts: InstallOptions):
+#             ...                       # your work before otto's install
 #             return await super().install(opts)
 #
-# One override point, so `otto run install --channel`, a script, a test, and
-# an ensure("installed") marker all pick it up.
+# One override point, so `otto run install`, a script, a test, and an
+# ensure("installed") marker all run the new body.
 # See https://otto-sh.readthedocs.io/en/stable/cli/run/defaults.html
 
 
 @instruction("{option_prefix}-smoke")
-async def smoke(project: ProjectOptions, run: RunOptions, opts: SmokeOptions) -> None:
+async def smoke(ctx: OttoContext) -> None:
     """Log the project-wide message — replace with your first real instruction.
 
-    Each parameter is injected with the values of its class's flags:
+    It reads three classes' flags with `ctx.options`:
     `--{option_prefix}-message` (every command), `--{option_prefix}-loud` (every
     instruction) and `--{option_prefix}-times` (this instruction alone).
     """
-    message = project.{field_prefix}_message
-    for _ in range(opts.{field_prefix}_times):
-        logger.info(message.upper() if run.{field_prefix}_loud else message)
+    message = ctx.options(ProjectOptions).{field_prefix}_message
+    loud = ctx.options(RunOptions).{field_prefix}_loud
+    for _ in range(ctx.options(SmokeOptions).{field_prefix}_times):
+        logger.info(message.upper() if loud else message)
 
 
 @instruction("{option_prefix}-wave")
-async def wave(project: ProjectOptions, run: RunOptions) -> None:
+async def wave(ctx: OttoContext) -> None:
     """Log the project-wide message once.
 
     It takes `--{option_prefix}-message` and `--{option_prefix}-loud`;
     `--{option_prefix}-times` is `{option_prefix}-smoke`'s alone.
     """
-    message = project.{field_prefix}_message
-    logger.info(message.upper() if run.{field_prefix}_loud else message)
+    message = ctx.options(ProjectOptions).{field_prefix}_message
+    loud = ctx.options(RunOptions).{field_prefix}_loud
+    logger.info(message.upper() if loud else message)
 
 
 # An instruction can walk every host the lab holds with all_hosts(), and narrow

@@ -141,8 +141,8 @@ The files:
   - `SuiteOptions`, registered with `verbs=["test"]`, puts `--acme-note` on `otto test` alone.
   - `RunOptions`, registered with `verbs=["run"]`, puts `--acme-loud` on every instruction.
   - `SmokeOptions`, registered with `verbs=["run acme-smoke"]`, puts `--acme-times` on that one instruction.
-  - The instruction `acme-smoke` reads `ProjectOptions`, `RunOptions` and `SmokeOptions`.
-  - The instruction `acme-wave` reads `ProjectOptions` and `RunOptions`, so it refuses `--acme-times`.
+  - The instruction `acme-smoke` reads `ProjectOptions`, `RunOptions` and `SmokeOptions` with `ctx.options`.
+  - The instruction `acme-wave` reads `ProjectOptions` and `RunOptions` with `ctx.options`, and refuses `--acme-times`, which `SmokeOptions` gives `acme-smoke` alone.
 - **`tests/test_example.py`** holds the test class `TestExample` and the test
   function `test_example_function`. The tests import `ProjectOptions` and
   `SuiteOptions` from the init module and read them with `ctx.options(...)`.

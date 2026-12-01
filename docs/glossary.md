@@ -111,10 +111,11 @@ local host
   {ref}`The local host <overview-local-host>`.
 
 options class
-  A class decorated with `@otto.options(verbs=[...])` whose fields become flags
-  on the commands it names. Code reads the values with `otto.get_options(...)`,
-  or `ctx.options(...)` in a test, and otto validates them before anything
-  runs. See {doc}`setup/options-classes`.
+  A class decorated with `@otto.options(verbs=[...])` or
+  `@otto.options(verbs=otto.EVERY_VERB)` whose fields become
+  flags on the commands it names. A test or an instruction reads the values with
+  `ctx.options(...)`, code with no context with `otto.get_options(...)`, and otto
+  validates them before anything runs. See {doc}`setup/options-classes`.
 
 OTTOPATH
   The environment variable listing the project roots otto loads, separated

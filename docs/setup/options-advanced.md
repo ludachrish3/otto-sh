@@ -24,7 +24,7 @@ from pydantic import Field
 import otto
 
 
-@otto.options(verbs=["run", "test"])
+@otto.options(verbs=otto.EVERY_VERB)
 class ProjectOptions:
     device_type: Annotated[
         str, typer.Option(help="Type of device under test (e.g. 'router', 'switch').")
@@ -52,7 +52,8 @@ different flag spelling. A `bool` field becomes an on/off pair of flags.
 ([Naming commands](#naming-commands)):
 
 - `ProjectOptions` gives `--device-type`, `--lab-env` and `--retries` to
-  `otto test` and to every `otto run` command.
+  every command that accepts registered options, `otto test` and every
+  `otto run` command included.
 - `DeviceTestOptions` gives `--firmware` and the pair
   `--check-interfaces/--no-check-interfaces` to `otto test` only.
 
@@ -250,7 +251,7 @@ There are three ways to put a flag on a command:
 | The flag belongs to | Declare it as | Read it |
 | --- | --- | --- |
 | A {term}`standalone instruction` you wrote | a plain parameter, or `@instruction(options=Cls)` | the parameter |
-| A command you did not write (one of otto's seven project instructions, a plugin's command), or several commands | a class with `verbs=["run install", ...]` | `otto.get_options(Cls)` |
+| A command you did not write (one of otto's seven project instructions, a plugin's command), or several commands | a class with `verbs=["run install", ...]` | `otto.get_options(Cls)` in a hook; `ctx.options(Cls)` in a test or an instruction |
 | A project instruction's body you override because it must do different work | `@instruction(options=Cls)` on the method, `Cls` inheriting otto's class ({doc}`customizing-project-instructions`) | the parameter |
 
 All three put the class's flags on the command and validate them the same
@@ -285,9 +286,9 @@ elsewhere.** For the `install` above, that is
   `ctx` fixture. It returns this run's instance of the registered class:
 
   ```python
-  from acme_instructions import DeviceTestOptions
-
   from otto import OttoContext
+
+  from acme_instructions import DeviceTestOptions
 
 
   class TestDevice:
@@ -295,29 +296,40 @@ elsewhere.** For the `install` above, that is
           assert ctx.options(DeviceTestOptions).firmware
   ```
 
+  `ctx.options(Cls)` and `otto.get_options(Cls)` take the same options class
+  and return the same values: use `ctx.options` where you have `ctx`, and
+  `otto.get_options` where you do not.
+
   A project that wants a shorter name writes a one-line fixture in its
   `conftest.py`:
 
   ```python
   import pytest
 
+  from otto import OttoContext
+
   from acme_instructions import DeviceTestOptions
 
 
   @pytest.fixture(scope="session")
-  def opts(ctx) -> DeviceTestOptions:
+  def opts(ctx: OttoContext) -> DeviceTestOptions:
       return ctx.options(DeviceTestOptions)
   ```
 
-- **In an instruction**, declare a parameter annotated with a class registered
-  for that instruction's command (`"run"`, or `"run <name>"`), and otto
-  passes the instance in. See
+- **In an instruction**, declare a `ctx: OttoContext` parameter and call
+  `ctx.options(Cls)`, as a test does. See
   [Using registered options in an instruction](writing-instructions.md#using-registered-options-in-an-instruction).
 
+  Two other forms also work. A parameter annotated with a class that covers
+  that instruction's command (`otto.EVERY_VERB`, `"run"`, or `"run <name>"`)
+  is passed the instance. `@instruction(options=Cls)` puts `Cls`'s flags on that one
+  instruction and passes the instance to the parameter annotated with it
+  ([An instruction's own options class](writing-instructions.md#an-instructions-own-options-class)).
+
 - **Anywhere else** (a product's `install`, a host-class method, a fixture, a
-  helper), call `otto.get_options(Cls)`. It is the same read as
-  `ctx.options(Cls)` on the active context, and it works with no context at
-  all, where it returns the class's defaults unless a
+  helper), call `otto.get_options(Cls)`. It returns the same values as
+  `ctx.options(Cls)` wherever `ctx` is in force, and it works with no context
+  at all, where it returns the class's defaults unless a
   [block](#setting-values-in-a-script-or-a-unit-test) sets them.
 
 The read answers for any options class: one registered for a command, an
@@ -565,7 +577,7 @@ when they spell one name.
 Inheritance is optional. Use it when one command's own options class should
 carry the same fields as a registered class. The class below is an
 instruction's own `options=` class: it inherits `ProjectOptions`, which is
-registered for `run`, so each shared field stays one flag and the instruction
+registered for every command, `run` included, so each shared field stays one flag and the instruction
 adds `--debug/--no-debug` of its own.
 
 ```python
@@ -575,7 +587,7 @@ import typer
 import otto
 from otto.instructions import instruction
 
-from acme_instructions import ProjectOptions  # registered for ["run", "test"]
+from acme_instructions import ProjectOptions  # registered for otto.EVERY_VERB
 
 
 @otto.options
@@ -594,8 +606,8 @@ async def deploy(opts: _DeployOpts): ...
 a field of the same name as `ProjectOptions`: the two would be unrelated classes
 declaring one flag.
 
-`otto.examples.options` bundles all three shapes: a `ProjectOptions` for both
-verbs, a `DeviceTestOptions` for `test`, and a `DeployInstructionOptions`
+`otto.examples.options` bundles all three shapes: a `ProjectOptions` for every
+command, a `DeviceTestOptions` for `test`, and a `DeployInstructionOptions`
 that inherits `ProjectOptions`.
 
 ## Errors

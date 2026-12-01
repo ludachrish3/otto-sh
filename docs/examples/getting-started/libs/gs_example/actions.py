@@ -6,9 +6,10 @@ the agent goes on every host before it installs as otto would.
 
 ``--channel`` lives on a small class of its own, ``BedChannel``, registered for
 ``"run install"`` alone, so it joins ``--ensure`` and ``--recover-partial`` on
-that one command and on no other. The body reads it with ``otto.get_options``;
+that one command and on no other. The body reads it with ``self.ctx.options``;
 under a command that does not offer it (``otto test`` with an ``ensure``
-marker) the read gives the class's default. It is the project's own flag, not
+marker) no class gives ``channel`` a value, so the read gives the class's
+default. It is the project's own flag, not
 otto's product variant: that is the root ``--field``/``--debug`` flag
 (``otto --field test``), which reaches every command, ``otto test`` included.
 """
@@ -18,7 +19,6 @@ from typing import Annotated
 
 import typer
 
-import otto
 from otto import options
 from otto.instructions import instruction
 from otto.project import InstallOptions, ProjectActions, register_project_actions
@@ -40,7 +40,7 @@ class BedActions(ProjectActions):
     @instruction(options=InstallOptions)  # otto's own class: --ensure / --recover-partial
     async def install(self, opts: InstallOptions) -> Result:
         """Record the channel on every fleet host, then install as otto would."""
-        channel = otto.get_options(BedChannel).channel
+        channel = self.ctx.options(BedChannel).channel
         for host in self.ctx.all_hosts():
             await host.run(f"echo channel={channel} > /opt/agent/channel")
         return await super().install(opts)
