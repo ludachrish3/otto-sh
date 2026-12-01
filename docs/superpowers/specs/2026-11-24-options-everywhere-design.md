@@ -444,7 +444,10 @@ class OttoContext:
     def options(self, cls: type[T]) -> T: ...    # unchanged signature
 ```
 
-`otto.get_options(Cls)` and `ctx.options(Cls)` are one implementation.
+The two calls match (owner, 2026-12-01): the same signature, an options class in and its
+values out, over one lookup. `otto.get_options(Cls)` returns what the in-force
+context's `ctx.options(Cls)` returns, or the class's defaults with no context (a contextless command's flags
+when one holds them).
 
 - **It answers for any options class**: a class registered for commands, an instruction's own
   `options=` class, one of otto's (`InstallOptions`), or a plain `@otto.options` class that is
@@ -457,8 +460,11 @@ class OttoContext:
   does today. A new layer builds its own only for a class one of whose names it sets; a class
   the command prepared is still that prepared instance inside a block that touches none of its
   names.
-- **`ctx.options` reads that context's recorded flags and the task's layers;**
-  `otto.get_options` reads the active context's, or none.
+- **`ctx.options` reads its own context's recorded flags and the task's layers;**
+  `otto.get_options` reads the context in force's, or none. Wherever `ctx` is the context in
+  force the two return the same values. Because `ctx.options` reads its own context, it also
+  works from a thread that does not inherit the context in force (a plain `threading.Thread`,
+  a `run_in_executor` callback).
 - **It works without a command and without a context** (§5.2).
 - **It is typed.** `type[T] -> T`.
 
@@ -1075,8 +1081,9 @@ steer it. A block in a class-, module- or session-scoped fixture does.
   `otto.get_options(Acme)` and `ctx.options(Acme)`, which read the value. A subclass of an
   options class is not "already decorated" and is decorated as today. (One reviewer would leave
   this to the guides and typing; §13.)
-- Every guide and scaffold example that takes the `ctx` fixture annotates it, or reads with
-  `otto.get_options`, which needs no annotation and must work in a test body and a fixture.
+- Every guide and scaffold example that takes the `ctx` fixture annotates it
+  (`ctx: OttoContext`) and reads with `ctx.options(Cls)`; code with no context in hand reads
+  with `otto.get_options(Cls)`, which needs no annotation (the two match, §5.3).
 - A test in otto's own suite type-checks a small sample (a body, a product hook, a test) with
   `ty`, and with pyright if the project carries it, and asserts the revealed types and the
   reported misspelling.
@@ -1396,13 +1403,19 @@ common case hard to find. The rule for every page this work touches:
      and what a clash looks like are on the advanced page.
   2. *Using it on the host.* The product's `install(self, host)` reads
      `otto.get_options(Acme).debug_level` and starts the product's logging at that level; then
-     the same read in a method of a project's own host class, in a test and in an instruction.
+     the same read in a method of a project's own host class, and `ctx.options(Acme)` in a
+     test and in an instruction, which have a context in hand (the two match, §5.3).
   3. *An option for one instruction.* A second class with `verbs=["run install"]` and a
      `variant` field, read in the same `install`, with one sentence and a link on why a hook
      should read classes that cover every command it runs under (§5.6).
 
   Field validation follows in a few lines. Nothing else is on the page above its "Going
   further" links.
+- **Which read the pages teach** (owner, 2026-12-01): a test or an instruction reads with
+  `ctx.options(Cls)`; code with no context in hand (a product's or host's hook, a script)
+  reads with `otto.get_options(Cls)`. The two match: the same signature, and the same values
+  wherever `ctx` is the context in force; `ctx.options` also works from a thread you start
+  (§5.3).
 - **The example is one runnable file, included into the page.** It lives under
   `docs/examples/` and is pulled in with `literalinclude`, as the getting-started example is
   today, and a test drives it, so the page cannot drift from code that works.
@@ -2242,3 +2255,26 @@ this document; the owner ruled on their findings). It changed:
   seam, where the text made it a self-finishing leaf (§13 item 30).
 - §8: the scaffold's commented lines are superseded by §10 item 3's four live classes, with
   project-derived names (§13 item 30).
+
+**Stage 4 rulings, 2026-12-01** (owner). It changed:
+
+- §5.3, first ruling: "we either get rid of ctx.options, or make it equivalent to calling
+  otto.get_options." It was first made literally equivalent: `ctx.options(Cls)` returned
+  `otto.get_options(Cls)`, the values in force whichever context it was called on.
+- §5.3, reversed the same day (owner: "Option 3. I mainly just wanted the signatures to match
+  and to take a class type. I didn't realize that ctx.options already took an options class
+  as an argument."). Why: the context in force is a ContextVar, which a plain
+  `threading.Thread` or a `run_in_executor` callback does not inherit, so the equivalent
+  `ctx.options(Cls)` silently returned defaults from such a thread where 0.20.0 returned the
+  context's own values. Now `ctx.options` reads its own context's record, as in 0.20.0;
+  `otto.get_options(Cls)` returns what the in-force context's `ctx.options(Cls)` returns, or
+  the class's defaults with no context; one lookup serves both, and the signatures match. The lookup is unchanged;
+  docstrings and a test state the rule.
+- §8: "Ctx.options should be taught as the primary mechanism for retrieving options." A test
+  or an instruction reads with `ctx.options(Cls)`; code with no context in hand reads with
+  `otto.get_options(Cls)`.
+- §8, the main page's step 2: a test and an instruction read with `ctx.options(Acme)`, where
+  the text gave them "the same read" as the hook's `otto.get_options` (ruling 2).
+- §5.8: an example that takes the `ctx` fixture annotates it and reads with
+  `ctx.options(Cls)`; `otto.get_options` is for code with no context in hand, where the text
+  offered it as the way around annotating `ctx` (ruling 2).
