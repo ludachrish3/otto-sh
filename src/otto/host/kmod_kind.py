@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from typing_extensions import override
+from typing_extensions import Self, override
 
 from ..declared import DeclaredEntry
 from ..result import Result
@@ -43,24 +43,29 @@ from .kmod_tool_kind import (
     SUDO_ASSUMED,
     elevates,
     kmodcov_tool_for,
+    library_plan,
     load_lines,
     module_resident,
     unload_line,
     unload_module,
 )
 from .product import (
+    ArtifactProduct,
     ProductPlan,
-    ShellProduct,
     cov_dir_of,
     ensure_stage_dir,
+    plan_of,
     planned_stage_dir,
 )
 from .shell_kind import (
     coverage_params,
+    entry_label,
     placeholder_values,
     refuse_unknown_params,
     stage_dir_param,
     str_param,
+    subclass_field_names,
+    subclass_fields,
     substitute_placeholders,
 )
 from .shell_quote import path_operand
@@ -97,8 +102,8 @@ A kmod has no ``build_root``, so :func:`~otto.host.shell_kind.placeholder_values
 gives ``{gcov_prefix_strip}`` no value and ``params`` refuses it with this hint."""
 
 
-@dataclass
-class KmodProduct(ShellProduct):
+@dataclass(kw_only=True)
+class KmodProduct(ArtifactProduct):
     """A ``kind = "kmod"`` entry's runtime form."""
 
     cov_dir_root_owned: ClassVar[bool] = True
@@ -120,6 +125,86 @@ class KmodProduct(ShellProduct):
         super().__post_init__()
         if not self.module_name:
             self.module_name = self.artifact.stem.replace("-", "_")
+
+    @classmethod
+    def from_entry(cls, entry: DeclaredEntry, host: "Host") -> Self:
+        """Build *cls* from a ``[[products]]`` entry's keys: the ``kmod`` kind's parsing.
+
+        Refuses a host without the module verbs. A subclass's own dataclass
+        fields are keys of the same name (:func:`~otto.host.shell_kind.subclass_fields`).
+
+        A subclass rarely overrides this; one that does calls
+        ``super().from_entry(entry, host)`` to keep the kind's parsing and returns
+        that instance. *entry* is read-only (never mutate ``entry.params``), and the
+        fields a subclass adds with ``@dataclass`` are already read here.
+        """
+        who = entry_label(entry)
+        missing = [v for v in _MODULE_VERBS if not callable(getattr(host, v, None))]
+        if missing:
+            raise ValueError(
+                f"[[products]] {entry.name!r}: {who} matched host {getattr(host, 'id', '?')}, "
+                "which has no load/unload/lsmod — only Unix hosts can carry a kernel module"
+            )
+        params = dict(entry.params)
+        artifact = str_param(entry, params, "artifact", required=True)
+        assert artifact is not None  # noqa: S101 — required=True raises above when missing
+        if not artifact.endswith(".ko"):
+            raise ValueError(
+                f"[[products]] {entry.name!r}: 'artifact' must be a .ko, got {artifact!r}"
+            )
+        stage_dir = stage_dir_param(entry, params)
+        module_name = str_param(entry, params, "module_name")
+        insmod_params = str_param(entry, params, "params") or ""
+        coverage = str_param(entry, params, "coverage") or "none"
+        if coverage not in COVERAGE_METHODS:
+            valid = ", ".join(COVERAGE_METHODS)
+            raise ValueError(
+                f"[[products]] {entry.name!r}: 'coverage' must be one of {valid}, got {coverage!r}"
+            )
+        gcov_path = str_param(entry, params, "gcov_path")
+        if coverage == "kernel":
+            if not gcov_path:
+                raise ValueError(
+                    f"[[products]] {entry.name!r}: 'gcov_path' is required with "
+                    'coverage = "kernel"'
+                )
+            if not gcov_path.startswith(KERNEL_GCOV_DEBUGFS + "/"):
+                raise ValueError(
+                    f"[[products]] {entry.name!r}: 'gcov_path' must be under "
+                    f"{KERNEL_GCOV_DEBUGFS}/, got {gcov_path!r}"
+                )
+        elif gcov_path is not None:
+            raise ValueError(
+                f"[[products]] {entry.name!r}: 'gcov_path' only applies with coverage = \"kernel\""
+            )
+        if coverage == "module" and "cov_dir=" in insmod_params:
+            raise ValueError(
+                f"[[products]] {entry.name!r}: 'params' must not set cov_dir — otto passes the "
+                "entry's cov_dir"
+            )
+        cov = coverage_params(entry, params)
+        extra = subclass_fields(entry, cls, KmodProduct, params)
+        refuse_unknown_params(
+            entry, params, who, ", ".join([_VALID, *subclass_field_names(cls, KmodProduct)])
+        )
+        values = placeholder_values(entry, cov.cov_dir, None)
+        expanded = (
+            substitute_placeholders(entry, "params", insmod_params, values, hints=_PARAMS_HINTS)
+            or ""
+        )
+        return cls(
+            artifact=anchor_path(Path(artifact), entry.base_dir),
+            name=entry.name,
+            stage_dir=stage_dir,
+            cov_dir=cov.cov_dir,
+            debug_log_globs=cov.debug_log_globs,
+            instrumented_override=cov.instrumented,
+            module_name=module_name or "",
+            params=expanded,
+            coverage=coverage,
+            gcov_path=gcov_path,
+            **extra,
+        )
 
     @property
     @override
@@ -258,7 +343,9 @@ class KmodProduct(ShellProduct):
         ]
         where = planned_stage_dir(stage_dir=self.stage_dir, host=host, who=f"product {self.name!r}")
         if where.refusal is not None:
-            return ProductPlan(uninstall=unload, unchecked=[where.refusal, *unload_gaps])
+            return ProductPlan(
+                uninstall=unload, unchecked=[where.refusal, *unload_gaps], install_refused=True
+            )
         plan = ProductPlan()
         if self.coverage == "module":
             tool = kmodcov_tool_for(host)
@@ -268,13 +355,18 @@ class KmodProduct(ShellProduct):
                     "[[dev_tools]] entry of kind 'kmodcov' matches that host: "
                     "the install is refused"
                 )
-                return ProductPlan(uninstall=unload, unchecked=[refused, *unload_gaps])
-            library = tool.plan(host, as_library=True)
+                return ProductPlan(
+                    uninstall=unload, unchecked=[refused, *unload_gaps], install_refused=True
+                )
+            library = library_plan(tool, plan_of(tool, host), host)
+            plan.install_refused = library.install_refused
             plan.install += library.install
             plan.unchecked += library.unchecked
             # The same one-argument quoting install() applies.
             params = f"{params} {shlex.quote(f'cov_dir={cov_dir_of(self)}')}".strip()
-        plan.install += load_lines(self.artifact, where.directory, params, elevated=elevated)
+        if not plan.install_refused:
+            # install() stops at a refused library: the consumer's own load never runs.
+            plan.install += load_lines(self.artifact, where.directory, params, elevated=elevated)
         plan.uninstall = unload
         plan.unchecked += unload_gaps
         if where.unchecked is not None:
@@ -440,69 +532,5 @@ class KmodProduct(ShellProduct):
 
 
 def _kmod_kind(entry: DeclaredEntry, host: "Host") -> KmodProduct:
-    """Build a :class:`KmodProduct`; refuse a host without the module verbs."""
-    missing = [v for v in _MODULE_VERBS if not callable(getattr(host, v, None))]
-    if missing:
-        raise ValueError(
-            f"[[products]] {entry.name!r}: kind 'kmod' matched host {getattr(host, 'id', '?')}, "
-            "which has no load/unload/lsmod — only Unix hosts can carry a kernel module"
-        )
-    params = dict(entry.params)
-    artifact = str_param(entry, params, "artifact", required=True)
-    assert artifact is not None  # noqa: S101 — required=True raises above when missing
-    if not artifact.endswith(".ko"):
-        raise ValueError(f"[[products]] {entry.name!r}: 'artifact' must be a .ko, got {artifact!r}")
-    stage_dir = stage_dir_param(entry, params)
-    module_name = str_param(entry, params, "module_name")
-    insmod_params = str_param(entry, params, "params") or ""
-    coverage = str_param(entry, params, "coverage") or "none"
-    if coverage not in COVERAGE_METHODS:
-        valid = ", ".join(COVERAGE_METHODS)
-        raise ValueError(
-            f"[[products]] {entry.name!r}: 'coverage' must be one of {valid}, got {coverage!r}"
-        )
-    gcov_path = str_param(entry, params, "gcov_path")
-    if coverage == "kernel":
-        if not gcov_path:
-            raise ValueError(
-                f"[[products]] {entry.name!r}: 'gcov_path' is required with coverage = \"kernel\""
-            )
-        if not gcov_path.startswith(KERNEL_GCOV_DEBUGFS + "/"):
-            raise ValueError(
-                f"[[products]] {entry.name!r}: 'gcov_path' must be under {KERNEL_GCOV_DEBUGFS}/, "
-                f"got {gcov_path!r}"
-            )
-    elif gcov_path is not None:
-        raise ValueError(
-            f"[[products]] {entry.name!r}: 'gcov_path' only applies with coverage = \"kernel\""
-        )
-    if coverage == "module" and "cov_dir=" in insmod_params:
-        raise ValueError(
-            f"[[products]] {entry.name!r}: 'params' must not set cov_dir — otto passes the "
-            "entry's cov_dir"
-        )
-    cov = coverage_params(entry, params)
-    refuse_unknown_params(entry, params, "kind 'kmod'", _VALID)
-    values = placeholder_values(entry, cov.cov_dir, None)
-    expanded = (
-        substitute_placeholders(
-            entry,
-            "params",
-            insmod_params,
-            values,
-            hints=_PARAMS_HINTS,
-        )
-        or ""
-    )
-    return KmodProduct(
-        artifact=anchor_path(Path(artifact), entry.base_dir),
-        name=entry.name,
-        stage_dir=stage_dir,
-        cov_dir=cov.cov_dir,
-        debug_log_globs=cov.debug_log_globs,
-        instrumented_override=cov.instrumented,
-        module_name=module_name or "",
-        params=expanded,
-        coverage=coverage,
-        gcov_path=gcov_path,
-    )
+    """Build the ``kmod`` product kind (:meth:`KmodProduct.from_entry`)."""
+    return KmodProduct.from_entry(entry, host)

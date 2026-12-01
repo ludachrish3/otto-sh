@@ -5,10 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import ClassVar
 
-from otto.host.declared_product import DeclaredProduct
+from otto.host.product import ShellProduct
 
 
 @dataclass
-class Stringy(DeclaredProduct):
+class Stringy(ShellProduct):
     LIMIT: ClassVar[int] = 3
     slot: int = 0

@@ -23,7 +23,7 @@ import typer
 
 import otto
 from otto import OttoContext
-from otto.host import DeclaredProduct, Host, UnixHost
+from otto.host import Host, ShellProduct, UnixHost
 from otto.instructions import instruction
 from otto.lab import all_hosts
 from otto.result import Result
@@ -50,7 +50,7 @@ class AcmeInstall:
 
 
 # doc: begin product
-class Agent(DeclaredProduct):
+class Agent(ShellProduct):
     """The agent; its [[products]] entry declares the artifact and the rest."""
 
     async def install(self, host: Host) -> Result:

@@ -20,18 +20,21 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from typing_extensions import override
+from typing_extensions import Self, override
 
 from ..declared import DeclaredEntry
 from ..result import Result
 from ..utils import Status, anchor_path
-from .product import ProductPlan, ShellProduct
+from .product import ArtifactProduct, ProductPlan
 from .shell_kind import (
     bool_param,
+    entry_label,
     refuse_unknown_params,
     reject_retired_params,
     str_list_param,
     str_param,
+    subclass_field_names,
+    subclass_fields,
 )
 
 if TYPE_CHECKING:
@@ -74,8 +77,8 @@ _RESET_FIX = (
 _VALID = "artifact, call_after_load, dump_fn, reset_fn, instrumented, debug_log_globs"
 
 
-@dataclass
-class EmbeddedProduct(ShellProduct):
+@dataclass(kw_only=True)
+class EmbeddedProduct(ArtifactProduct):
     """A ``kind = "embedded"`` entry's runtime form."""
 
     call_after_load: list[str] = field(default_factory=list)
@@ -88,6 +91,60 @@ class EmbeddedProduct(ShellProduct):
     reset_fn: str = _DEFAULT_RESET_FN
     """The exported function that zeroes this extension's counters in place
     (``void cov_reset(void) { __gcov_clear(); }``)."""
+
+    @classmethod
+    def from_entry(cls, entry: DeclaredEntry, host: "Host") -> Self:
+        """Build *cls* from a ``[[products]]`` entry's keys: the ``embedded`` kind's parsing.
+
+        A subclass's own dataclass fields are keys of the same name
+        (:func:`~otto.host.shell_kind.subclass_fields`).
+
+        A subclass rarely overrides this; one that does calls
+        ``super().from_entry(entry, host)`` to keep the kind's parsing and returns
+        that instance. *entry* is read-only (never mutate ``entry.params``), and the
+        fields a subclass adds with ``@dataclass`` are already read here.
+        """
+        if getattr(host, "loader", None) is None:
+            raise ValueError(
+                f"[[products]] {entry.name!r}: {entry_label(entry)} matched host "
+                f"{getattr(host, 'id', '?')}, which has no binary loader — only embedded hosts "
+                "with a `loader` can carry it"
+            )
+        params = dict(entry.params)
+        # No `stage_dir` of its own (the load IS the transfer), but the retired
+        # spelling still has to be answered the way every other kind answers it —
+        # a generic "unknown param" would leave the reader guessing at the rename.
+        reject_retired_params(entry, params)
+        artifact = str_param(entry, params, "artifact", required=True)
+        assert artifact is not None  # noqa: S101 — internal invariant: required=True makes str_param raise above when missing
+        call_after_load = str_list_param(entry, params, "call_after_load")
+        dump_fn = str_param(entry, params, "dump_fn")
+        if dump_fn == "":
+            raise ValueError(f"[[products]] {entry.name!r}: 'dump_fn' must not be empty")
+        reset_fn = str_param(entry, params, "reset_fn")
+        if reset_fn == "":
+            raise ValueError(f"[[products]] {entry.name!r}: 'reset_fn' must not be empty")
+        instrumented = bool_param(entry, params, "instrumented")
+        debug_log_globs = str_list_param(entry, params, "debug_log_globs")
+        extra = subclass_fields(entry, cls, EmbeddedProduct, params)
+        refuse_unknown_params(
+            entry,
+            params,
+            entry_label(entry),
+            ", ".join([_VALID, *subclass_field_names(cls, EmbeddedProduct)]),
+        )
+        return cls(
+            # Local path: forward slashes in TOML, anchored to the declaring project's root
+            # (never the CWD). There is no dest_dir — the load has no destination.
+            artifact=anchor_path(Path(artifact), entry.base_dir),
+            name=entry.name,
+            debug_log_globs=debug_log_globs,
+            instrumented_override=instrumented,
+            call_after_load=call_after_load,
+            dump_fn=_DEFAULT_DUMP_FN if dump_fn is None else dump_fn,
+            reset_fn=_DEFAULT_RESET_FN if reset_fn is None else reset_fn,
+            **extra,
+        )
 
     @staticmethod
     def _host_label(host: Any) -> str:
@@ -106,6 +163,31 @@ class EmbeddedProduct(ShellProduct):
         if loader is None:
             raise ValueError(f"{cls._host_label(host)} has no binary loader")
         return loader
+
+    async def call(self, host: "Host", fn: str) -> Result:
+        """Call the exported function *fn* of this extension on *host*, as the kind's hooks do.
+
+        Sends the host loader's call command with the kind's call timeout;
+        ``call_after_load`` and the counter reset go through here. A host
+        with no binary loader is an error result naming it, never a send.
+        The result is the device's: its ``value`` holds what the board
+        printed.
+        """
+        from .host import exec_own  # function-local: off the host import path
+
+        loader = self._loader_or_none(host)
+        if loader is None:
+            return Result(status=Status.Error, msg=f"{self._host_label(host)} has no binary loader")
+        return await exec_own(host, loader.call_command(self.name, fn), timeout=_CALL_TIMEOUT)
+
+    def call_line(self, host: "Host", fn: str) -> str | None:
+        """Return the line a plan shows for :meth:`call` of *fn*; ``None`` with no loader.
+
+        Pure: it reads only the host's loader, so a subclass's ``plan`` can
+        name a call it adds.
+        """
+        loader = self._loader_or_none(host)
+        return None if loader is None else loader.call_command(self.name, fn)
 
     @property
     @override
@@ -132,14 +214,12 @@ class EmbeddedProduct(ShellProduct):
         is not an install. The loader is resolved BEFORE the load, so a host
         that cannot carry this product is refused without touching it.
         """
-        from .host import exec_own  # function-local: off the host import path
-
-        loader = self._loader(host)
+        self._loader(host)  # refuse a host without one before the load
         result = await host.load(self.artifact, name=self.name)  # ty: ignore[missing-attribute]
         if not result.is_ok:
             return result
         for fn in self.call_after_load:
-            call = await exec_own(host, loader.call_command(self.name, fn), timeout=_CALL_TIMEOUT)
+            call = await self.call(host, fn)
             if call.status is not Status.Success:
                 return Result(
                     status=Status.Error, msg=f"{self.name}: {fn} failed after load: {call.value}"
@@ -169,11 +249,12 @@ class EmbeddedProduct(ShellProduct):
                         f"{self._host_label(host)} has no binary loader: "
                         "the install and the uninstall are refused before the device is touched"
                     )
-                ]
+                ],
+                install_refused=True,
             )
         return ProductPlan(
             install=[f"LOAD {self.artifact} as {self.name}"]
-            + [loader.call_command(self.name, fn) for fn in self.call_after_load],
+            + [line for fn in self.call_after_load if (line := self.call_line(host, fn))],
             uninstall=[loader.unload_command(self.name)],
             unchecked=[
                 (
@@ -224,12 +305,8 @@ class EmbeddedProduct(ShellProduct):
         clean``'s report, :class:`~otto.coverage.errors.CoverageCleanError`)
         prefixes the host and product itself.
         """
-        from .host import exec_own  # function-local: off the host import path
-
         loader = self._loader(host)
-        call = await exec_own(
-            host, loader.call_command(self.name, self.reset_fn), timeout=_CALL_TIMEOUT
-        )
+        call = await self.call(host, self.reset_fn)
         if call.status is Status.NotRun:
             return Result(status=Status.NotRun)
         output = call.value or ""
@@ -260,38 +337,5 @@ class EmbeddedProduct(ShellProduct):
 
 
 def _embedded_kind(entry: DeclaredEntry, host: "Host") -> EmbeddedProduct:
-    """Build an :class:`EmbeddedProduct`; refuse a host with no binary loader."""
-    if getattr(host, "loader", None) is None:
-        raise ValueError(
-            f"[[products]] {entry.name!r}: kind 'embedded' matched host "
-            f"{getattr(host, 'id', '?')}, which has no binary loader — only embedded hosts "
-            "with a `loader` can carry it"
-        )
-    params = dict(entry.params)
-    # No `stage_dir` of its own (the load IS the transfer), but the retired
-    # spelling still has to be answered the way every other kind answers it —
-    # a generic "unknown param" would leave the reader guessing at the rename.
-    reject_retired_params(entry, params)
-    artifact = str_param(entry, params, "artifact", required=True)
-    assert artifact is not None  # noqa: S101 — internal invariant: required=True makes str_param raise above when missing
-    call_after_load = str_list_param(entry, params, "call_after_load")
-    dump_fn = str_param(entry, params, "dump_fn")
-    if dump_fn == "":
-        raise ValueError(f"[[products]] {entry.name!r}: 'dump_fn' must not be empty")
-    reset_fn = str_param(entry, params, "reset_fn")
-    if reset_fn == "":
-        raise ValueError(f"[[products]] {entry.name!r}: 'reset_fn' must not be empty")
-    instrumented = bool_param(entry, params, "instrumented")
-    debug_log_globs = str_list_param(entry, params, "debug_log_globs")
-    refuse_unknown_params(entry, params, "kind 'embedded'", _VALID)
-    return EmbeddedProduct(
-        # Local path: forward slashes in TOML, anchored to the declaring project's root
-        # (never the CWD). There is no dest_dir — the load has no destination.
-        artifact=anchor_path(Path(artifact), entry.base_dir),
-        name=entry.name,
-        debug_log_globs=debug_log_globs,
-        instrumented_override=instrumented,
-        call_after_load=call_after_load,
-        dump_fn=_DEFAULT_DUMP_FN if dump_fn is None else dump_fn,
-        reset_fn=_DEFAULT_RESET_FN if reset_fn is None else reset_fn,
-    )
+    """Build the ``embedded`` product kind (:meth:`EmbeddedProduct.from_entry`)."""
+    return EmbeddedProduct.from_entry(entry, host)

@@ -250,7 +250,10 @@ The extension is a product, of {term}`kind` `embedded`:
 ```
 
 `match` puts the product on the host whose id is `dut`
-([Matching](../../configuration/declared-products-tools.md#matching)).
+([Matching](../../configuration/declared-products-tools.md#matching)). An
+extension that needs a step of its own (a call before the unload, say)
+subclasses `EmbeddedProduct`: {ref}`customize-embedded-product` is a worked
+example.
 
 Preview the install. The dry run contacts no board:
 

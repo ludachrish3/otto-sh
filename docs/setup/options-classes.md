@@ -69,7 +69,7 @@ uninstall = "agent-uninstall"
 Without `lab_patterns` in a `[project]` table, otto exits 1 at startup
 ({ref}`project-scope-required`; a generated project has it commented out).
 
-`Agent` subclasses {class}`~otto.host.declared_product.DeclaredProduct` and
+`Agent` subclasses {class}`~otto.host.product.ShellProduct` and
 replaces only `install`. Its `artifact` and `stage_dir` keys become the fields
 `self.artifact` and `self.stage_dir`, both `Path`s. `install` reads the
 staging directory with `self.resolved_stage_dir(host)` and the file's name
@@ -80,7 +80,7 @@ walks through a whole product). Put the class in a module of your own,
 
 ```python
 import otto
-from otto.host import DeclaredProduct, Host
+from otto.host import Host, ShellProduct
 from otto.result import Result
 
 from my_lab_instructions import Acme  # in a generated project: ProjectOptions

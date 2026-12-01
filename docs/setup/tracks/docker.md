@@ -269,7 +269,8 @@ steps that carry out a file transfer on the parent, `docker cp` among them,
 are tagged `@docker-host`. otto works on
 the parent and the container at once, so their lines interleave differently
 on each run. {ref}`docker-image-kind` documents every
-field of a `docker_image` entry, and
+field of a `docker_image` entry ({ref}`customize-docker-image-product` adds a
+step to one with a subclass), and
 {doc}`../../configuration/declared-products-tools` those of a `shell` entry.
 
 ## An end-to-end test

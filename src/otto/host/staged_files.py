@@ -44,6 +44,7 @@ from .product import (
     cov_dir_absent_test,
     failure_detail,
     has_stage_destination,
+    hook_owner,
     is_top_level_dir,
     marker_cmd,
     places_staged_file,
@@ -86,9 +87,10 @@ def staged_entries(host: "Host", items: "Iterable[Product | DevTool]") -> list[S
     - it has an ``artifact`` and a ``stage_key``
       (:func:`~otto.host.product.places_staged_file`, which
       :func:`~otto.host.product.check_stage_collisions` asks too);
-    - it is not a :class:`~otto.host.declared_product.DeclaredProduct` whose
-      ``stage`` a ``class =`` subclass replaced: that code may place the file
-      anywhere. The built-in kinds override ``stage`` themselves and are covered.
+    - it was not built from a ``class =`` entry whose class replaced its
+      kind class's ``stage``: that code may place the file anywhere
+      (``_stage_replaced``). The built-in kinds define their own
+      ``stage`` and are covered, and so is a class a provider built.
 
     An entry whose staged file on the local host IS its artifact (the stage
     directory is the artifact's own directory) is left out too: the copy
@@ -101,8 +103,6 @@ def staged_entries(host: "Host", items: "Iterable[Product | DevTool]") -> list[S
     destination at all on *host* is left out too
     (:func:`~otto.host.product.has_stage_destination`): it was never staged there.
     """
-    from .declared_product import DeclaredProduct  # function-local: off the host import path
-
     if not _creates_stage_dir(host):
         return []
     covered: list[StagedEntry] = []
@@ -110,13 +110,29 @@ def staged_entries(host: "Host", items: "Iterable[Product | DevTool]") -> list[S
         if not places_staged_file(item):
             continue
         entry = item
-        # SLF001: the package's own question about its own base class
-        if isinstance(item, DeclaredProduct) and item._overridden("stage") is not None:  # noqa: SLF001
+        if _stage_replaced(item):
             continue
         if not has_stage_destination(entry, host) or _is_its_own_artifact(entry, host):
             continue
         covered.append(entry)
     return covered
+
+
+def _stage_replaced(item: object) -> bool:
+    """Whether *item* came from a ``class =`` entry whose class replaced its kind's ``stage``.
+
+    Asked against the kind class the entry's class subclasses
+    (:func:`~otto.host.shell_kind.kind_class_of`), through the one hook lookup
+    (:func:`~otto.host.product.hook_owner`). An item with no entry, or one
+    built by a ``kind =`` entry, is never "replaced".
+    """
+    entry = getattr(item, "source_entry", None)
+    if entry is None or entry.cls is None:
+        return False
+    from .shell_kind import kind_class_of  # function-local: off the host import path
+
+    kind = kind_class_of(type(item))
+    return kind is not None and hook_owner(item, "stage") not in kind.__mro__
 
 
 def _is_its_own_artifact(entry: StagedEntry, host: "Host") -> bool:

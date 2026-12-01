@@ -281,7 +281,7 @@ async def test_default_install_reduces_first_host_failure():
 async def test_a_failed_command_result_with_no_msg_still_names_why():
     """A hook that returns ``host.run``'s own failure carries its reason in ``value``.
 
-    ``DeclaredProduct.install`` hands back the ``Results`` of its install
+    ``ShellProduct.install`` hands back the ``Results`` of its install
     command, whose ``msg`` is empty: the reason is the failing command and its
     output. The summary once ended ``host 'h1': `` with nothing after it.
     """

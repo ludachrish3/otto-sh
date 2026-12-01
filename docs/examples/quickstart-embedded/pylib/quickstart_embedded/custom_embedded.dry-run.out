@@ -1,0 +1,15 @@
+$ otto -n run install
+quickstart-embedded
+  dut
+    install  mathops  LOAD /home/you/quickstart-embedded/build/ext/zephyr/mathops.stripped.llext as mathops
+                      llext call_fn mathops cov_init
+  not checked:
+    dut: mathops: the device's answer to the load and to each unload round (at most 16 rounds)
+
+$ otto -n run uninstall
+quickstart-embedded
+  dut
+    uninstall  mathops  llext call_fn mathops mathops_stop
+                        llext unload mathops
+  not checked:
+    dut: mathops: the device's answer to the load and to each unload round (at most 16 rounds)

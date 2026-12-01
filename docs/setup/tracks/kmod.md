@@ -80,7 +80,9 @@ the host whose id is `dut`
 to before the `insmod`. With
 those, `otto run install` loads the module with `insmod`, `otto run uninstall`
 unloads it with `rmmod`, and tests run against it.
-{doc}`../../configuration/declared-products-tools` documents every field.
+{doc}`../../configuration/declared-products-tools` documents every field. A
+module whose install needs one more step (a file copied beside it, say)
+subclasses `KmodProduct`: {ref}`customize-kmod-product` is a worked example.
 
 Only the last line, `coverage`, is about coverage, and it is optional. A
 module of your own that you do not measure leaves it out, and then nothing on

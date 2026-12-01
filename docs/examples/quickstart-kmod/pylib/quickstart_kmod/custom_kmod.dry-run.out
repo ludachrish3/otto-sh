@@ -1,0 +1,21 @@
+$ otto -n run install
+quickstart-kmod
+  dut
+    install  qs_wordcount  mkdir -p /tmp
+                           PUT /home/you/quickstart-kmod/module/qs_wordcount.ko -> /tmp
+                           sudo insmod /tmp/qs_wordcount.ko
+                           rm -f /tmp/qs_wordcount.ko
+                           sudo mkdir -p /opt/qs_wordcount
+                           sudo cp /lib/firmware/qs_wordcount.bin /opt/qs_wordcount/qs_wordcount.bin
+  not checked:
+    dut: qs_wordcount: whether qs_wordcount is resident on dut (cat /proc/modules): uninstall runs rmmod only then
+    dut: qs_wordcount: sudo is assumed because the login user is not root; a real run measures how dut elevates
+
+$ otto -n run uninstall
+quickstart-kmod
+  dut
+    uninstall  qs_wordcount  sudo rmmod qs_wordcount
+                             sudo rm -f /opt/qs_wordcount/qs_wordcount.bin
+  not checked:
+    dut: qs_wordcount: whether qs_wordcount is resident on dut (cat /proc/modules): uninstall runs rmmod only then
+    dut: qs_wordcount: sudo is assumed because the login user is not root; a real run measures how dut elevates

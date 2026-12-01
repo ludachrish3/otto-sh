@@ -3,15 +3,19 @@ The built-in ``shell`` kind — the zero-code declared product/dev tool.
 
 One artifact, staged via :meth:`~otto.host.host.Host.put`, with optional
 ``install``/``uninstall``/``check`` command strings run on the host. The
-runtime form is :class:`~otto.host.declared_product.DeclaredProduct`; this
-module maps an entry's params onto it — and, through :func:`build_declared`,
-onto any ``class =`` subclass — so the two routes cannot drift.
+runtime forms are :class:`~otto.host.product.ShellProduct` and
+:class:`~otto.host.dev_tool.ShellTool`; this module maps an entry's params
+onto them (:func:`shell_args`) -- and onto any ``class =`` subclass -- so the
+two routes cannot drift. It also holds what every kind's parsing shares: the
+param helpers, the reading of a subclass's own fields
+(:func:`subclass_fields`) and the per-seam ``class =`` resolvers.
 
 Anything richer than this is a project-registered kind — the mechanism working
 as intended, not a limitation.
 """
 
 import dataclasses
+import functools
 import importlib
 import inspect
 import string
@@ -19,19 +23,34 @@ import types
 import typing
 from collections.abc import Collection, Mapping
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from ..declared import DeclaredEntry
 from ..utils import anchor_path
-from .declared_product import DeclaredProduct
-from .product import cov_dir_of_name, gcov_prefix_strip, validate_stage_dir
+from .dev_tool import ShellTool
+from .product import (
+    Product,
+    ShellProduct,
+    cov_dir_of_name,
+    gcov_prefix_strip,
+    validate_stage_dir,
+)
 
 if TYPE_CHECKING:
+    from .dev_tool import DevTool
+    from .docker_image_kind import DockerImageProduct
+    from .embedded_kind import EmbeddedProduct
     from .host import Host
+    from .kmod_kind import KmodProduct
+    from .kmod_tool_kind import KmodTool
 
 
-def _who(entry: DeclaredEntry) -> str:
-    """``kind 'shell'`` or ``class 'pkg.mod:Sub'`` — what the entry wrote."""
+def entry_label(entry: DeclaredEntry) -> str:
+    """Name *entry* as it named itself: ``kind 'kmod'`` or ``class 'pkg.mod:Sub'``.
+
+    Every kind's refusals name the entry through this, so a refusal reads the
+    same on the ``kind`` and the ``class`` route but for this one phrase.
+    """
     return f"kind {entry.kind!r}" if entry.kind is not None else f"class {entry.cls!r}"
 
 
@@ -47,7 +66,7 @@ def str_param(
     if value is None:
         if required:
             raise ValueError(
-                f"[[{entry.seam}]] {entry.name!r}: {_who(entry)} requires an {key!r} param"
+                f"[[{entry.seam}]] {entry.name!r}: {entry_label(entry)} requires an {key!r} param"
             )
         return None
     if not isinstance(value, str):
@@ -78,6 +97,11 @@ A retired key that fell through to the generic unknown-param message would
 stop the load but never say what to write instead -- and the rename moved
 where the artifact lands, so a lab that keeps the old spelling must be told,
 not merely refused."""
+
+
+def _fields_of(cls: type) -> "tuple[dataclasses.Field[Any], ...]":
+    """``dataclasses.fields`` of a class the caller knows is a dataclass."""
+    return dataclasses.fields(cast("Any", cls))
 
 
 def reject_retired_params(entry: DeclaredEntry, params: dict[str, Any]) -> None:
@@ -217,30 +241,30 @@ def str_list_param(entry: DeclaredEntry, params: dict[str, Any], key: str) -> li
     return list(value)
 
 
-_BASE_FIELDS = frozenset(f.name for f in dataclasses.fields(DeclaredProduct))
-"""The fields every DeclaredProduct has: mapped by the shell keys, never by name."""
+def _base_fields(kind_cls: type) -> frozenset[str]:
+    """Return the fields *kind_cls* itself has: mapped by its kind's keys, never by name."""
+    return frozenset(f.name for f in _fields_of(kind_cls))
 
 
-def _own_hints(cls: type[DeclaredProduct]) -> dict[str, Any]:
-    """Resolve the annotations *cls* and its subclass bases declare, never the base's.
+def _own_hints(cls: type, kind_cls: type) -> dict[str, Any]:
+    """Resolve the annotations *cls* and its bases below *kind_cls* declare, never the kind's.
 
     :func:`typing.get_type_hints` on a subclass also evaluates every base's
-    annotations, and the product base names types it only imports under
-    ``TYPE_CHECKING`` — so each class between *cls* and
-    :class:`~otto.host.declared_product.DeclaredProduct` is resolved on its
-    own, in its own module's namespace (a user class may use string annotations).
-    Only names that are dataclass fields are resolved: a ``ClassVar``/``Final``
-    declaration is never a field, and :func:`typing.get_type_hints` refuses it
-    once it is a string.
+    annotations, and the kind classes name types they only import under
+    ``TYPE_CHECKING`` — so each class between *cls* and *kind_cls* is
+    resolved on its own, in its own module's namespace (a user class may use
+    string annotations). Only names that are dataclass fields are resolved: a
+    ``ClassVar``/``Final`` declaration is never a field, and
+    :func:`typing.get_type_hints` refuses it once it is a string.
     """
     hints: dict[str, Any] = {}
     for klass in reversed(cls.__mro__):
-        if klass is DeclaredProduct or not issubclass(klass, DeclaredProduct):
+        if klass is kind_cls or not issubclass(klass, kind_cls):
             continue
         # The class came in through an import, so its module is loaded by
         # construction: import_module is the cached lookup, never a question.
         module = importlib.import_module(klass.__module__)
-        field_names = {f.name for f in dataclasses.fields(klass)}
+        field_names = {f.name for f in _fields_of(klass)}
         own = {n: a for n, a in inspect.get_annotations(klass).items() if n in field_names}
         hints.update(
             typing.get_type_hints(
@@ -252,24 +276,49 @@ def _own_hints(cls: type[DeclaredProduct]) -> dict[str, Any]:
     return hints
 
 
-def _subclass_fields(
-    entry: DeclaredEntry, cls: type[DeclaredProduct], params: dict[str, Any]
+def _refuse_undecorated_field(cls: type, kind_cls: type, params: dict[str, Any], who: str) -> None:
+    """Refuse a key that names an annotation on a subclass that is not a dataclass.
+
+    Without ``@dataclass`` the annotation is no field, so the key would
+    otherwise be refused as unknown, which hides the fix.
+    """
+    for klass in cls.__mro__:
+        if klass is kind_cls:
+            return
+        if "__dataclass_fields__" in vars(klass):
+            continue
+        named = sorted(n for n in inspect.get_annotations(klass) if n in params)
+        if named:
+            raise ValueError(
+                f"{who}: {named[0]!r} is annotated on {klass.__name__}, which is not a "
+                "dataclass, so it is no field the entry can set; decorate "
+                f"{klass.__name__} with @dataclass(kw_only=True)"
+            )
+
+
+def subclass_fields(
+    entry: DeclaredEntry, cls: type, kind_cls: type, params: dict[str, Any]
 ) -> dict[str, Any]:
     """Pop the keys that are *cls*'s own dataclass fields off *params*, checked by annotation.
 
-    ``str``/``int``/``bool``/``Path``/``list[str]`` annotations are checked
-    (``Path`` is built from a string, in whichever domain the subclass means);
-    any other annotation passes the TOML value through verbatim — the
-    subclass knows what it asked for. A field without a default is required.
+    *kind_cls* is the kind class *cls* subclasses: its own fields are its
+    kind's keys and are never read by name here. Every kind's ``from_entry``
+    calls this before its unknown-key check, so a field a subclass adds is a
+    settings key of that name on every kind. ``str``/``int``/``bool``/
+    ``Path``/``list[str]`` annotations are checked (``Path`` is built from a
+    string, in whichever domain the subclass means); any other annotation
+    passes the TOML value through verbatim — the subclass knows what it asked
+    for. A field without a default is required.
     """
-    who = f"[[{entry.seam}]] {entry.name!r}: class {entry.cls!r}"
+    who = f"[[{entry.seam}]] {entry.name!r}: {entry_label(entry)}"
     try:
-        hints = _own_hints(cls)
+        hints = _own_hints(cls, kind_cls)
     except Exception as e:  # a bad annotation on a user class is a settings error, named
         raise ValueError(f"{who}: its annotations cannot be resolved ({e})") from e
+    base = _base_fields(kind_cls)
     out: dict[str, Any] = {}
-    for f in dataclasses.fields(cls):
-        if f.name in _BASE_FIELDS or not f.init:
+    for f in _fields_of(cls):
+        if f.name in base or not f.init:
             continue
         if f.name not in params:
             if f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING:
@@ -295,11 +344,14 @@ def _subclass_fields(
         ):
             raise ValueError(f"{who}: {f.name!r} must be a list of strings, got {value!r}")
         out[f.name] = value
+    _refuse_undecorated_field(cls, kind_cls, params, who)
     return out
 
 
-def _own_field_names(cls: type[DeclaredProduct]) -> list[str]:
-    return [f.name for f in dataclasses.fields(cls) if f.name not in _BASE_FIELDS and f.init]
+def subclass_field_names(cls: type, kind_cls: type) -> list[str]:
+    """Return the keys :func:`subclass_fields` reads for *cls*: init fields *kind_cls* lacks."""
+    base = _base_fields(kind_cls)
+    return [f.name for f in _fields_of(cls) if f.name not in base and f.init]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -360,7 +412,7 @@ def build_root_param(entry: DeclaredEntry, params: dict[str, Any]) -> PurePosixP
     runs once here, so a ``..`` fails at lab load naming the entry.
 
     Only the kinds whose counters ``GCOV_PREFIX_STRIP`` governs call this
-    (``shell``/``class =`` through :func:`build_declared`, and
+    (``shell`` products through :func:`shell_args`, and
     ``docker_image``); it is deliberately not one of :func:`coverage_params`,
     which ``kmod`` shares, so every other kind refuses the key as unknown.
     """
@@ -392,23 +444,23 @@ def placeholder_values(
     return values
 
 
-def build_declared(
-    entry: DeclaredEntry,
-    host: "Host",  # noqa: ARG001 — the KindFactory signature; this kind ignores host
-    cls: type[DeclaredProduct],
-) -> DeclaredProduct:
-    """Build *cls* from a validated entry's params.
+def shell_args(entry: DeclaredEntry, cls: type, kind_cls: type) -> dict[str, Any]:
+    """Map a ``shell`` entry's keys onto *cls*'s constructor arguments.
 
-    *cls* is :class:`~otto.host.declared_product.DeclaredProduct` or a subclass.
-    The ``shell`` kind and a ``class =`` entry share this one mapping, so a
-    key means the same thing on both routes.
+    *kind_cls* is :class:`~otto.host.product.ShellProduct` or
+    :class:`~otto.host.dev_tool.ShellTool`, and *cls* it or a subclass. The
+    one parsing behind both kind classes' ``from_entry``, so a key means the
+    same thing on the ``shell`` kind and on a ``class =`` entry, in either
+    seam. A dev tool refuses the product-only coverage keys and takes no
+    placeholders.
     """
+    is_product = issubclass(kind_cls, Product)
     params = dict(entry.params)
-    if entry.seam == "dev_tools":
+    if not is_product:
         for key in (*_COVERAGE_PARAMS, "build_root"):
             if key in params:
                 raise ValueError(
-                    f"[[dev_tools]] {entry.name!r}: {key!r} is a product-only param "
+                    f"[[{entry.seam}]] {entry.name!r}: {key!r} is a product-only param "
                     "(dev tools have no coverage)"
                 )
     artifact = str_param(entry, params, "artifact", required=True)
@@ -418,10 +470,20 @@ def build_declared(
     uninstall = str_param(entry, params, "uninstall")
     check = str_param(entry, params, "check")
     cov = coverage_params(entry, params)
-    build_root = build_root_param(entry, params) if entry.seam == "products" else None
-    extra = _subclass_fields(entry, cls, params)
-    refuse_unknown_params(entry, params, _who(entry), ", ".join([_VALID, *_own_field_names(cls)]))
-    if entry.seam == "products":
+    build_root = build_root_param(entry, params) if is_product else None
+    extra = subclass_fields(entry, cls, kind_cls, params)
+    refuse_unknown_params(
+        entry, params, entry_label(entry), ", ".join([_VALID, *subclass_field_names(cls, kind_cls)])
+    )
+    args: dict[str, Any] = {
+        # Local path: forward slashes in TOML, anchored to the declaring project's root
+        # (never the CWD); stage_dir stays in the HOST's path domain — host.put
+        # resolves it against the host's default_dest_dir (spec §4).
+        "artifact": anchor_path(Path(artifact), entry.base_dir),
+        "name": entry.name,
+        "stage_dir": stage_dir,
+    }
+    if is_product:
         values = placeholder_values(entry, cov.cov_dir, build_root)
         install = substitute_placeholders(entry, "install", install, values)
         uninstall = substitute_placeholders(
@@ -433,52 +495,143 @@ def build_declared(
             hints=_UNINSTALL_HINTS,
         )
         check = substitute_placeholders(entry, "check", check, values)
-    return cls(
-        # Local path: forward slashes in TOML, anchored to the declaring project's root
-        # (never the CWD); stage_dir stays in the HOST's path domain — host.put
-        # resolves it against the host's default_dest_dir (spec §4).
-        artifact=anchor_path(Path(artifact), entry.base_dir),
-        name=entry.name,
-        stage_dir=stage_dir,
-        cov_dir=cov.cov_dir,
-        build_root=build_root,
-        debug_log_globs=cov.debug_log_globs,
-        install_cmd=install,
-        uninstall_cmd=uninstall,
-        check_cmd=check,
-        instrumented_override=cov.instrumented,
-        **extra,
+        args.update(
+            cov_dir=cov.cov_dir,
+            build_root=build_root,
+            debug_log_globs=cov.debug_log_globs,
+            instrumented_override=cov.instrumented,
+        )
+    return {**args, "install_cmd": install, "uninstall_cmd": uninstall, "check_cmd": check, **extra}
+
+
+def _shell_kind(entry: DeclaredEntry, host: "Host") -> "ShellProduct":
+    """Build the ``shell`` product kind (:meth:`~otto.host.product.ShellProduct.from_entry`)."""
+    return ShellProduct.from_entry(entry, host)
+
+
+def _shell_tool_kind(entry: DeclaredEntry, host: "Host") -> "ShellTool":
+    """Build the ``shell`` dev-tool kind (:meth:`~otto.host.dev_tool.ShellTool.from_entry`)."""
+    return ShellTool.from_entry(entry, host)
+
+
+if TYPE_CHECKING:
+    ProductKindClass = type[ShellProduct | KmodProduct | DockerImageProduct | EmbeddedProduct]
+    """Any product kind class, or a subclass of one: what a ``[[products]]`` ``class =`` names."""
+
+    DevToolKindClass = type[ShellTool | KmodTool]
+    """Any dev-tool kind class, or a subclass of one (``KmodcovTool`` is a ``KmodTool``)."""
+
+
+@functools.cache
+def product_kind_classes() -> dict[str, type]:
+    """Return each built-in product kind's name and class: what a ``[[products]]`` class subclasses.
+
+    A function, not a table, because the kind modules import this one.
+    """
+    from .docker_image_kind import DockerImageProduct
+    from .embedded_kind import EmbeddedProduct
+    from .kmod_kind import KmodProduct
+
+    return {
+        "shell": ShellProduct,
+        "kmod": KmodProduct,
+        "docker_image": DockerImageProduct,
+        "embedded": EmbeddedProduct,
+    }
+
+
+@functools.cache
+def dev_tool_kind_classes() -> dict[str, type]:
+    """Return each built-in dev-tool kind's name and class: what a dev-tool class subclasses.
+
+    A function, not a table, because the kind modules import this one.
+    """
+    from .kmod_tool_kind import KmodcovTool, KmodTool
+
+    return {"shell": ShellTool, "kmod": KmodTool, "kmodcov": KmodcovTool}
+
+
+def kind_class_of(cls: type, kinds: Mapping[str, type] | None = None) -> type | None:
+    """Return the kind class *cls* is or subclasses, the most derived one, or ``None``.
+
+    *kinds* defaults to both seams' kind classes. The most derived wins, so a
+    ``KmodcovTool`` subclass answers ``KmodcovTool``, never ``KmodTool``.
+    """
+    pool = (
+        [*product_kind_classes().values(), *dev_tool_kind_classes().values()]
+        if kinds is None
+        else list(kinds.values())
     )
+    return next((k for k in cls.__mro__ if k in pool), None)
 
 
-def _shell_kind(entry: DeclaredEntry, host: "Host") -> DeclaredProduct:
-    """Build the ``shell`` kind: :func:`build_declared` with the base class."""
-    return build_declared(entry, host, DeclaredProduct)
+_SEAM_NOUNS = {"products": "product", "dev_tools": "dev-tool"}
 
 
-def resolve_class(entry: DeclaredEntry) -> type[DeclaredProduct]:
-    """Import a ``class = "pkg.mod:Sub"`` entry's class and check it is a DeclaredProduct subclass.
+def _resolve_kind_class(
+    entry: DeclaredEntry, own: Mapping[str, type], other: Mapping[str, type]
+) -> type:
+    """Import a ``class =`` entry's class and check it subclasses one of *own*'s kind classes.
 
-    The registry runs this before any match, so a typo'd path fails every
-    ingest. It resolves through :class:`~otto.registry.Ref`, so the import
+    A class of the other seam's kinds is told which class of this seam to
+    subclass instead. A class that fails to import -- including a
+    ``TypeError`` its dataclass definition raised -- is the same named
+    refusal. It resolves through :class:`~otto.registry.Ref`, so the import
     runs outside the test-file loading phase like every kind's.
     """
     from ..registry import Ref
 
+    prefix = f"[[{entry.seam}]] {entry.name!r}: {entry_label(entry)}"
     if entry.cls is None:  # pragma: no cover — the registry routes only class entries here
         raise ValueError(f"[[{entry.seam}]] {entry.name!r}: no class to build")
     try:
         obj = Ref(target=entry.cls).resolve()
-    except (ImportError, AttributeError, ValueError) as e:
-        raise ValueError(f"[[{entry.seam}]] {entry.name!r}: class {entry.cls!r} — {e}") from e
-    if not (isinstance(obj, type) and issubclass(obj, DeclaredProduct)):
-        raise ValueError(  # noqa: TRY004 — a settings error, ValueError like every entry refusal
-            f"[[{entry.seam}]] {entry.name!r}: class {entry.cls!r} is not a DeclaredProduct "
-            f"subclass (got {obj!r})"
-        )
-    return obj
+    except (ImportError, AttributeError, ValueError, TypeError) as e:
+        raise ValueError(f"{prefix} — {e}") from e
+    noun = _SEAM_NOUNS.get(entry.seam, entry.seam)
+    names = ", ".join(f"otto.host.{c.__name__}" for c in own.values())
+    if isinstance(obj, type):
+        if kind_class_of(obj, own) is not None:
+            return obj
+        theirs = kind_class_of(obj, other)
+        if theirs is not None:
+            kind = next(k for k, c in other.items() if c is theirs)
+            mine = own.get(kind)
+            fix = (
+                f"subclass otto.host.{mine.__name__}, the {noun} class of kind {kind!r}"
+                if mine is not None
+                else f"no {noun} kind is {kind!r}; subclass one of: {names}"
+            )
+            raise ValueError(
+                f"{prefix} subclasses {theirs.__name__}, which is not a {noun} class; {fix}"
+            )
+    raise ValueError(
+        f"{prefix} is not a subclass of a {noun} kind class (got {obj!r}); subclass one of: {names}"
+    )
 
 
-def class_entry(entry: DeclaredEntry, host: "Host") -> DeclaredProduct:
-    """Build a ``class = "pkg.mod:Sub"`` entry: resolve its class, then :func:`build_declared`."""
-    return build_declared(entry, host, resolve_class(entry))
+def resolve_product_class(
+    entry: DeclaredEntry,
+) -> "type[ShellProduct | KmodProduct | DockerImageProduct | EmbeddedProduct]":
+    """Resolve a ``[[products]]`` ``class =`` entry's class, a product kind class's subclass.
+
+    The registry runs this before any match, so a typo'd path fails every ingest.
+    """
+    resolved = _resolve_kind_class(entry, product_kind_classes(), dev_tool_kind_classes())
+    return cast("ProductKindClass", resolved)
+
+
+def resolve_dev_tool_class(entry: DeclaredEntry) -> "type[ShellTool | KmodTool]":
+    """Resolve a ``[[dev_tools]]`` ``class =`` entry's class, a dev-tool kind class's subclass."""
+    resolved = _resolve_kind_class(entry, dev_tool_kind_classes(), product_kind_classes())
+    return cast("DevToolKindClass", resolved)
+
+
+def build_product_class(entry: DeclaredEntry, host: "Host") -> Product:
+    """Build a ``[[products]]`` ``class =`` entry: its class's own ``from_entry``."""
+    return resolve_product_class(entry).from_entry(entry, host)
+
+
+def build_dev_tool_class(entry: DeclaredEntry, host: "Host") -> "DevTool":
+    """Build a ``[[dev_tools]]`` ``class =`` entry: its class's own ``from_entry``."""
+    return resolve_dev_tool_class(entry).from_entry(entry, host)

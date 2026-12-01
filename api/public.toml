@@ -912,7 +912,17 @@ why = "registrar: the name, then what it registers"
 positional = ["host"]
 why = "implementer-facing"
 
+[symbols."otto.host.dev_tool:ShellTool.install"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
 [symbols."otto.host.dev_tool:DevTool.plan"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host.dev_tool:ShellTool.plan"]
 implementer = true
 positional = ["host"]
 why = "implementer-facing"
@@ -921,13 +931,31 @@ why = "implementer-facing"
 positional = ["host"]
 why = "implementer-facing"
 
+[symbols."otto.host.dev_tool:ShellTool.is_installed"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
 [symbols."otto.host.dev_tool:DevTool.stage"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host.dev_tool:ShellTool.stage"]
+implementer = true
 positional = ["host"]
 why = "implementer-facing"
 
 [symbols."otto.host.dev_tool:DevTool.uninstall"]
 positional = ["host"]
 why = "implementer-facing"
+
+[symbols."otto.host.dev_tool:ShellTool.uninstall"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host.dev_tool:ShellTool.resolved_stage_dir"]
+positional = ["host"]
 
 [symbols."otto.host.dev_tool:register_dev_tool_kind"]
 positional = ["name", "factory"]
@@ -1078,7 +1106,17 @@ implementer = true
 positional = ["host"]
 why = "implementer-facing"
 
+[symbols."otto.host.product:ArtifactProduct.get_logs"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
 [symbols."otto.host.product:ShellProduct.get_debug_logs"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host.product:ArtifactProduct.get_debug_logs"]
 implementer = true
 positional = ["host"]
 why = "implementer-facing"
@@ -1087,7 +1125,16 @@ why = "implementer-facing"
 implementer = true
 why = "implementer-facing"
 
+[symbols."otto.host.product:ArtifactProduct.instrumented"]
+implementer = true
+why = "implementer-facing"
+
 [symbols."otto.host.product:ShellProduct.prepare_coverage"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host.product:ArtifactProduct.prepare_coverage"]
 implementer = true
 positional = ["host"]
 why = "implementer-facing"
@@ -1097,7 +1144,16 @@ implementer = true
 positional = ["host"]
 why = "implementer-facing"
 
+[symbols."otto.host.product:ArtifactProduct.reset_coverage"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
 [symbols."otto.host.product:ShellProduct.install"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host.product:ArtifactProduct.install"]
 positional = ["host"]
 why = "implementer-facing"
 
@@ -1106,18 +1162,38 @@ implementer = true
 positional = ["host"]
 why = "implementer-facing"
 
+[symbols."otto.host.product:ArtifactProduct.plan"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
 [symbols."otto.host.product:ShellProduct.is_installed"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host.product:ArtifactProduct.is_installed"]
 positional = ["host"]
 why = "implementer-facing"
 
 [symbols."otto.host.product:ShellProduct.resolved_stage_dir"]
 positional = ["host"]
 
+[symbols."otto.host.product:ArtifactProduct.resolved_stage_dir"]
+positional = ["host"]
+
 [symbols."otto.host.product:ShellProduct.stage"]
 positional = ["host"]
 why = "implementer-facing"
 
+[symbols."otto.host.product:ArtifactProduct.stage"]
+positional = ["host"]
+why = "implementer-facing"
+
 [symbols."otto.host.product:ShellProduct.uninstall"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host.product:ArtifactProduct.uninstall"]
 positional = ["host"]
 why = "implementer-facing"
 
@@ -1557,59 +1633,12 @@ positional = ["reason"]
 subclass = false
 positional = ["fn"]
 
-[symbols."otto.host:DeclaredProduct.get_logs"]
-implementer = true
-positional = ["host"]
-why = "implementer-facing"
-
-[symbols."otto.host:DeclaredProduct.get_debug_logs"]
-implementer = true
-positional = ["host"]
-why = "implementer-facing"
-
-[symbols."otto.host:DeclaredProduct.instrumented"]
-implementer = true
-why = "implementer-facing"
-
-[symbols."otto.host:DeclaredProduct.prepare_coverage"]
-implementer = true
-positional = ["host"]
-why = "implementer-facing"
-
-[symbols."otto.host:DeclaredProduct.reset_coverage"]
-implementer = true
-positional = ["host"]
-why = "implementer-facing"
-
-[symbols."otto.host:DeclaredProduct.install"]
-implementer = true
-positional = ["host"]
-why = "implementer-facing"
-
-[symbols."otto.host:DeclaredProduct.plan"]
-implementer = true
-positional = ["host"]
-why = "implementer-facing"
-
-[symbols."otto.host:DeclaredProduct.is_installed"]
-implementer = true
-positional = ["host"]
-why = "implementer-facing"
-
-[symbols."otto.host:DeclaredProduct.resolved_stage_dir"]
-positional = ["host"]
-
-[symbols."otto.host:DeclaredProduct.stage"]
-implementer = true
-positional = ["host"]
-why = "implementer-facing"
-
-[symbols."otto.host:DeclaredProduct.uninstall"]
-implementer = true
-positional = ["host"]
-why = "implementer-facing"
-
 [symbols."otto.host:DevTool.install"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:ShellTool.install"]
+implementer = true
 positional = ["host"]
 why = "implementer-facing"
 
@@ -1618,11 +1647,26 @@ implementer = true
 positional = ["host"]
 why = "implementer-facing"
 
+[symbols."otto.host:ShellTool.plan"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
 [symbols."otto.host:DevTool.is_installed"]
 positional = ["host"]
 why = "implementer-facing"
 
+[symbols."otto.host:ShellTool.is_installed"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
 [symbols."otto.host:DevTool.stage"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:ShellTool.stage"]
+implementer = true
 positional = ["host"]
 why = "implementer-facing"
 
@@ -1631,6 +1675,15 @@ positional = ["host"]
 why = "implementer-facing"
 
 # conforms but cannot be registered (docs/extend/custom-host-classes.md:341)
+[symbols."otto.host:ShellTool.uninstall"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+# conforms but cannot be registered (docs/extend/custom-host-classes.md:341)
+[symbols."otto.host:ShellTool.resolved_stage_dir"]
+positional = ["host"]
+
 [symbols."otto.host:DockerContainerHost"]
 construct = false
 subclass = false
@@ -2279,7 +2332,17 @@ implementer = true
 positional = ["host"]
 why = "implementer-facing"
 
+[symbols."otto.host:ArtifactProduct.get_logs"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
 [symbols."otto.host:ShellProduct.get_debug_logs"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:ArtifactProduct.get_debug_logs"]
 implementer = true
 positional = ["host"]
 why = "implementer-facing"
@@ -2288,7 +2351,16 @@ why = "implementer-facing"
 implementer = true
 why = "implementer-facing"
 
+[symbols."otto.host:ArtifactProduct.instrumented"]
+implementer = true
+why = "implementer-facing"
+
 [symbols."otto.host:ShellProduct.prepare_coverage"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:ArtifactProduct.prepare_coverage"]
 implementer = true
 positional = ["host"]
 why = "implementer-facing"
@@ -2298,7 +2370,16 @@ implementer = true
 positional = ["host"]
 why = "implementer-facing"
 
+[symbols."otto.host:ArtifactProduct.reset_coverage"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
 [symbols."otto.host:ShellProduct.install"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:ArtifactProduct.install"]
 positional = ["host"]
 why = "implementer-facing"
 
@@ -2307,18 +2388,38 @@ implementer = true
 positional = ["host"]
 why = "implementer-facing"
 
+[symbols."otto.host:ArtifactProduct.plan"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
 [symbols."otto.host:ShellProduct.is_installed"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:ArtifactProduct.is_installed"]
 positional = ["host"]
 why = "implementer-facing"
 
 [symbols."otto.host:ShellProduct.resolved_stage_dir"]
 positional = ["host"]
 
+[symbols."otto.host:ArtifactProduct.resolved_stage_dir"]
+positional = ["host"]
+
 [symbols."otto.host:ShellProduct.stage"]
 positional = ["host"]
 why = "implementer-facing"
 
+[symbols."otto.host:ArtifactProduct.stage"]
+positional = ["host"]
+why = "implementer-facing"
+
 [symbols."otto.host:ShellProduct.uninstall"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:ArtifactProduct.uninstall"]
 positional = ["host"]
 why = "implementer-facing"
 
@@ -3982,3 +4083,293 @@ positional = ["cmds"]
 [symbols."otto:use_options"]
 positional = ["instances"]
 why = "variadic: the instances whose values the block sets"
+
+[symbols."otto.host:KmodProduct.get_logs"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:KmodProduct.get_debug_logs"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:KmodProduct.instrumented"]
+implementer = true
+why = "implementer-facing"
+
+[symbols."otto.host:KmodProduct.prepare_coverage"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:KmodProduct.reset_coverage"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:KmodProduct.install"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:KmodProduct.plan"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:KmodProduct.is_installed"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:KmodProduct.resolved_stage_dir"]
+positional = ["host"]
+
+[symbols."otto.host:KmodProduct.stage"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:KmodProduct.uninstall"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:DockerImageProduct.get_logs"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:DockerImageProduct.get_debug_logs"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:DockerImageProduct.instrumented"]
+implementer = true
+why = "implementer-facing"
+
+[symbols."otto.host:DockerImageProduct.prepare_coverage"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:DockerImageProduct.reset_coverage"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:DockerImageProduct.install"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:DockerImageProduct.plan"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:DockerImageProduct.is_installed"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:DockerImageProduct.resolved_stage_dir"]
+positional = ["host"]
+
+[symbols."otto.host:DockerImageProduct.stage"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:DockerImageProduct.uninstall"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:EmbeddedProduct.get_logs"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:EmbeddedProduct.get_debug_logs"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:EmbeddedProduct.instrumented"]
+implementer = true
+why = "implementer-facing"
+
+[symbols."otto.host:EmbeddedProduct.prepare_coverage"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:EmbeddedProduct.reset_coverage"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:EmbeddedProduct.install"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:EmbeddedProduct.plan"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:EmbeddedProduct.is_installed"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:EmbeddedProduct.resolved_stage_dir"]
+positional = ["host"]
+
+[symbols."otto.host:EmbeddedProduct.stage"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:EmbeddedProduct.uninstall"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:KmodTool.install"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:KmodTool.plan"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:KmodTool.is_installed"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:KmodTool.stage"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:KmodTool.uninstall"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+# conforms but cannot be registered (docs/extend/custom-host-classes.md:341)
+
+[symbols."otto.host:KmodTool.resolved_stage_dir"]
+positional = ["host"]
+
+[symbols."otto.host:KmodcovTool.install"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:KmodcovTool.plan"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:KmodcovTool.is_installed"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:KmodcovTool.stage"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:KmodcovTool.uninstall"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+# conforms but cannot be registered (docs/extend/custom-host-classes.md:341)
+
+[symbols."otto.host:KmodcovTool.resolved_stage_dir"]
+positional = ["host"]
+
+[symbols."otto.host.product:ArtifactProduct.planned_stage_dir"]
+positional = ["host"]
+
+[symbols."otto.host:ArtifactProduct.planned_stage_dir"]
+positional = ["host"]
+
+[symbols."otto.host.product:ShellProduct.planned_stage_dir"]
+positional = ["host"]
+
+[symbols."otto.host.product:ShellProduct.from_entry"]
+positional = ["entry", "host"]
+why = "implementer-facing"
+
+[symbols."otto.host:ShellProduct.planned_stage_dir"]
+positional = ["host"]
+
+[symbols."otto.host:ShellProduct.from_entry"]
+positional = ["entry", "host"]
+why = "implementer-facing"
+
+[symbols."otto.host.dev_tool:ShellTool.planned_stage_dir"]
+positional = ["host"]
+
+[symbols."otto.host.dev_tool:ShellTool.from_entry"]
+positional = ["entry", "host"]
+why = "implementer-facing"
+
+[symbols."otto.host:ShellTool.planned_stage_dir"]
+positional = ["host"]
+
+[symbols."otto.host:ShellTool.from_entry"]
+positional = ["entry", "host"]
+why = "implementer-facing"
+
+[symbols."otto.host:KmodProduct.planned_stage_dir"]
+positional = ["host"]
+
+[symbols."otto.host:KmodProduct.from_entry"]
+positional = ["entry", "host"]
+why = "implementer-facing"
+
+[symbols."otto.host:DockerImageProduct.planned_stage_dir"]
+positional = ["host"]
+
+[symbols."otto.host:DockerImageProduct.from_entry"]
+positional = ["entry", "host"]
+why = "implementer-facing"
+
+[symbols."otto.host:EmbeddedProduct.planned_stage_dir"]
+positional = ["host"]
+
+[symbols."otto.host:EmbeddedProduct.from_entry"]
+positional = ["entry", "host"]
+why = "implementer-facing"
+
+[symbols."otto.host:EmbeddedProduct.call"]
+positional = ["host", "fn"]
+why = "implementer-facing"
+
+[symbols."otto.host:EmbeddedProduct.call_line"]
+positional = ["host", "fn"]
+why = "implementer-facing"
+
+[symbols."otto.host:KmodTool.planned_stage_dir"]
+positional = ["host"]
+
+[symbols."otto.host:KmodTool.from_entry"]
+positional = ["entry", "host"]
+why = "implementer-facing"
+
+[symbols."otto.host:KmodcovTool.planned_stage_dir"]
+positional = ["host"]
+
+[symbols."otto.host:KmodcovTool.from_entry"]
+positional = ["entry", "host"]
+why = "implementer-facing"
+
+[symbols."otto.host:ProductPlan"]
+construct = false
+subclass = false
+
+[symbols."otto.host:DeclaredEntry"]
+construct = false
+subclass = false
+

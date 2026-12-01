@@ -425,7 +425,7 @@ def test_cov_dir_stays_legal_in_install_and_check():
 
 
 def _class_entry(**params):
-    """A ``class =`` products entry: the same build_declared path as ``kind = "shell"``."""
+    """A ``class =`` products entry: the same shell parsing as ``kind = "shell"``."""
     params.setdefault("artifact", "build/fw.bin")
     return DeclaredEntry(
         name="fw",
@@ -446,7 +446,7 @@ def _build_shell(**params):
 def _build_class(**params):
     from otto.host import shell_kind as shell_kind_mod
 
-    return shell_kind_mod.class_entry(_class_entry(**params), _host())
+    return shell_kind_mod.build_product_class(_class_entry(**params), _host())
 
 
 @pytest.mark.parametrize("build", [_build_shell, _build_class], ids=["shell", "class"])

@@ -1,0 +1,5 @@
+[[products]]
+name = "banner"
+class = "quickstart_docker.custom_docker_image:CheckedBanner"
+image = "quickstart-banner:latest"
+container_name = "quickstart-banner"

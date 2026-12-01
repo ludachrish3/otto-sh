@@ -31,7 +31,11 @@ deliberately **not** supported.
 import logging
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
+
+from typing_extensions import Self, override
 
 from ..declared import (
     KindBuilder,
@@ -43,13 +47,24 @@ from ..declared import (
 )
 from ..registry import Ref, Registry, Subscription, registration_boundary
 from ..result import Result
-from .product import ProductPlan, defined_twice, unplanned
+from .product import (
+    ProductPlan,
+    declared_check,
+    defined_twice,
+    resolve_entry_stage_dir,
+    run_declared_command,
+    shell_plan,
+    stage_artifact,
+    stage_dir_key,
+    stage_dir_of_plan,
+    unplanned,
+)
 
 if TYPE_CHECKING:
     from ..declared import DeclaredEntry
     from .host import Host
 
-__all__ = ["DevTool", "register_dev_tool_kind", "register_dev_tool_provider"]
+__all__ = ["DevTool", "ShellTool", "register_dev_tool_kind", "register_dev_tool_provider"]
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +158,114 @@ class DevTool(ABC):
         return unplanned(obj=self)
 
 
+@dataclass(kw_only=True)
+class ShellTool(DevTool):
+    """The ``shell`` dev-tool kind: one artifact staged with ``host.put``, three command strings.
+
+    The dev-tool twin of :class:`~otto.host.product.ShellProduct`, with the
+    same keys, defaults and plan, run through the same module functions; it
+    has no coverage members, since a dev tool has no coverage. A
+    ``kind = "shell"`` ``[[dev_tools]]`` entry builds this class; a
+    ``class = "pkg.mod:Sub"`` entry naming a subclass builds that subclass
+    from the same keys (:meth:`from_entry`).
+    """
+
+    artifact: Path
+    """Local path to the artifact file to stage onto the host."""
+
+    name: str = ""
+    """Logical name; defaults to ``artifact.name`` when left empty."""
+
+    stage_dir: Path = field(default_factory=Path)
+    """Directory on the host the artifact is staged into; empty means the host's
+    ``default_dest_dir``, then the login home -- the rule a product's
+    :attr:`~otto.host.product.Product.stage_dir` follows."""
+
+    install_cmd: str | None = None
+    """The ``install`` command string; ``None`` = nothing to run."""
+
+    uninstall_cmd: str | None = None
+    """The ``uninstall`` command string; ``None`` = nothing to run."""
+
+    check_cmd: str | None = None
+    """The ``check`` command string; installed when it succeeds, ``None`` = never installed."""
+
+    def __post_init__(self) -> None:
+        if not self.name:
+            self.name = self.artifact.name
+
+    @classmethod
+    def from_entry(cls, entry: "DeclaredEntry", host: "Host") -> Self:
+        """Build *cls* from a ``[[dev_tools]]`` entry's keys: the ``shell`` kind's parsing.
+
+        The one parsing :meth:`~otto.host.product.ShellProduct.from_entry`
+        uses, without the product-only coverage keys, which it refuses.
+
+        A subclass rarely overrides this; one that does calls
+        ``super().from_entry(entry, host)`` to keep the kind's parsing and returns
+        that instance. *entry* is read-only (never mutate ``entry.params``), and the
+        fields a subclass adds with ``@dataclass`` are already read here.
+        """
+        from .shell_kind import shell_args  # function-local: shell_kind imports this module
+
+        del host  # the shell kind reads nothing off the host
+        return cls(**shell_args(entry, cls, ShellTool))
+
+    @property
+    @override
+    def stages_artifact(self) -> bool:
+        """Return True, since the artifact lands at ``<stage_dir>/<artifact basename>``."""
+        return True
+
+    async def resolved_stage_dir(self, host: "Host") -> Path:
+        """Resolve :attr:`stage_dir` against *host*, absolutely.
+
+        Through :func:`~otto.host.product.resolve_entry_stage_dir`, as a product does.
+        """
+        return await resolve_entry_stage_dir(
+            self, self.stage_dir, host, who=f"dev tool {self.name!r}"
+        )
+
+    def stage_key(self, *, host: "Host") -> str:
+        """:attr:`stage_dir` as a lab-load key (:func:`~otto.host.product.stage_dir_key`)."""
+        return stage_dir_key(self.stage_dir, host, who=f"dev tool {self.name!r}")
+
+    def planned_stage_dir(self, host: "Host") -> str | None:
+        """Return the stage directory the kind's plan names on *host*, or ``None`` when refused.
+
+        :meth:`ArtifactProduct.planned_stage_dir
+        <otto.host.product.ArtifactProduct.planned_stage_dir>`, for a dev tool.
+        It is this tool's directory string; the module function
+        :func:`~otto.host.product.planned_stage_dir` is the internal resolver.
+        """
+        return stage_dir_of_plan(stage_dir=self.stage_dir, host=host, who=f"dev tool {self.name!r}")
+
+    @override
+    async def stage(self, host: "Host") -> Result:
+        """Transfer the artifact (``otto.host.product.stage_artifact``)."""
+        return await stage_artifact(self, host, who=f"dev tool {self.name!r}")
+
+    @override
+    async def install(self, host: "Host") -> Result:
+        """Run :attr:`install_cmd` on *host*; no command is a success."""
+        return await run_declared_command(host, self.install_cmd)
+
+    @override
+    async def uninstall(self, host: "Host") -> Result:
+        """Run :attr:`uninstall_cmd` on *host*; no command is a success."""
+        return await run_declared_command(host, self.uninstall_cmd)
+
+    @override
+    async def is_installed(self, host: "Host") -> bool:
+        """Run :attr:`check_cmd` on *host*: installed when it succeeds; no command is False."""
+        return await declared_check(host, self.check_cmd)
+
+    @override
+    def plan(self, host: "Host") -> ProductPlan:
+        """Plan the staging and the command strings (``otto.host.product.shell_plan``)."""
+        return shell_plan(self, host, kind_cls=ShellTool, noun="dev tool")
+
+
 DevToolProvider = Callable[["Host"], Iterable[DevTool] | None]
 """A function that, given a host, returns the dev tools it should carry.
 
@@ -210,8 +333,8 @@ kind module is imported until a declared entry names it.
 
 DEV_TOOL_KIND_BUILDER: "KindBuilder[DevTool]" = KindBuilder(
     DEV_TOOL_KINDS,
-    class_factory=Ref(target="otto.host.shell_kind:class_entry"),
-    class_resolver=Ref(target="otto.host.shell_kind:resolve_class"),
+    class_factory=Ref(target="otto.host.shell_kind:build_dev_tool_class"),
+    class_resolver=Ref(target="otto.host.shell_kind:resolve_dev_tool_class"),
 )
 """Builds the ``[[dev_tools]]`` entries a host matches, from :data:`DEV_TOOL_KINDS`."""
 
@@ -340,7 +463,7 @@ def apply_dev_tool_providers(host: "Host") -> None:
 def _register_builtin_kinds() -> None:
     """Register otto's built-in kinds by reference; no kind module is imported here."""
     for kind, module, factory in [
-        ("shell", "otto.host.shell_kind", "_shell_kind"),
+        ("shell", "otto.host.shell_kind", "_shell_tool_kind"),
         ("kmod", "otto.host.kmod_tool_kind", "_kmod_tool_kind"),
         ("kmodcov", "otto.host.kmod_tool_kind", "_kmodcov_tool_kind"),
     ]:

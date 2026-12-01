@@ -1,4 +1,4 @@
-"""A ``class = "pkg.mod:Sub"`` entry builds the named DeclaredProduct subclass from its keys."""
+"""A ``class = "pkg.mod:Sub"`` entry builds the named kind-class subclass from its keys."""
 
 from pathlib import Path
 
@@ -6,9 +6,8 @@ import pytest
 
 from otto.declared import DeclaredEntry
 from otto.host import shell_kind
-from otto.host.declared_product import DeclaredProduct
-from otto.host.dev_tool import DEV_TOOL_KIND_BUILDER, DEV_TOOL_KINDS
-from otto.host.product import PRODUCT_KIND_BUILDER, PRODUCT_KINDS
+from otto.host.dev_tool import DEV_TOOL_KIND_BUILDER, DEV_TOOL_KINDS, ShellTool
+from otto.host.product import PRODUCT_KIND_BUILDER, PRODUCT_KINDS, ShellProduct
 from tests._fixtures import class_products
 
 MOD = "tests._fixtures.class_products"
@@ -49,9 +48,73 @@ def test_a_class_entry_builds_the_named_subclass_with_the_shell_keys():
 
 def test_a_dev_tools_class_entry_lands_through_the_dev_tool_registry():
     built = DEV_TOOL_KIND_BUILDER.build(
-        [_entry(f"{MOD}:OverridesInstall", seam="dev_tools")], _Host()
+        [_entry(f"{MOD}:ToolOverridesInstall", seam="dev_tools", check="test -x p")], _Host()
     )[0]
-    assert type(built) is class_products.OverridesInstall
+    assert type(built) is class_products.ToolOverridesInstall
+    assert isinstance(built, ShellTool)
+    assert built.check_cmd == "test -x p"
+
+
+def test_a_product_class_in_dev_tools_is_told_to_subclass_the_tool_class():
+    with pytest.raises(
+        ValueError,
+        match=rf"\[\[dev_tools\]\] 'fw': class '{MOD}:OverridesInstall' subclasses ShellProduct, "
+        r"which is not a dev-tool class; subclass otto\.host\.ShellTool",
+    ):
+        DEV_TOOL_KIND_BUILDER.build([_entry(f"{MOD}:OverridesInstall", seam="dev_tools")], _Host())
+
+
+def test_a_tool_class_in_products_is_told_to_subclass_the_product_class():
+    with pytest.raises(
+        ValueError,
+        match=rf"\[\[products\]\] 'fw': class '{MOD}:ToolOverridesInstall' subclasses ShellTool, "
+        r"which is not a product class; subclass otto\.host\.ShellProduct",
+    ):
+        PRODUCT_KIND_BUILDER.build([_entry(f"{MOD}:ToolOverridesInstall")], _Host())
+
+
+def test_a_class_that_still_uses_the_removed_name_is_refused_with_the_fix():
+    with pytest.raises(ValueError, match="DeclaredProduct was removed") as caught:
+        PRODUCT_KIND_BUILDER.build([_entry("tests._fixtures.class_products_removed:Old")], _Host())
+    assert str(caught.value) == (
+        "[[products]] 'fw': class 'tests._fixtures.class_products_removed:Old' — "
+        "DeclaredProduct was removed in otto 0.21.0: subclass otto.host.ShellProduct for a "
+        "[[products]] class, or otto.host.ShellTool for a [[dev_tools]] class"
+    )
+
+
+def test_a_class_whose_dataclass_definition_raises_is_a_named_refusal():
+    with pytest.raises(
+        ValueError,
+        match=r"\[\[products\]\] 'fw': class 'tests\._fixtures\.class_products_bad_dataclass:Bad' "
+        r"— non-default argument 'second' follows default argument",
+    ):
+        PRODUCT_KIND_BUILDER.build(
+            [_entry("tests._fixtures.class_products_bad_dataclass:Bad")], _Host()
+        )
+
+
+def test_a_field_on_a_class_without_dataclass_is_refused_saying_so():
+    with pytest.raises(
+        ValueError,
+        match=rf"\[\[products\]\] 'fw': class '{MOD}:Undecorated': 'slot' is annotated on "
+        r"Undecorated, which is not a dataclass.*@dataclass\(kw_only=True\)",
+    ):
+        PRODUCT_KIND_BUILDER.build([_entry(f"{MOD}:Undecorated", slot=2)], _Host())
+
+
+def test_a_class_without_dataclass_still_builds_when_no_key_names_its_annotations():
+    built = PRODUCT_KIND_BUILDER.build([_entry(f"{MOD}:Undecorated")], _Host())[0]
+    assert type(built) is class_products.Undecorated
+
+
+@pytest.mark.parametrize(
+    ("seam", "attr"), [("products", "RequiredField"), ("dev_tools", "ToolRequiredField")]
+)
+def test_a_required_field_on_a_kw_only_subclass_is_read(seam, attr):
+    builder = PRODUCT_KIND_BUILDER if seam == "products" else DEV_TOOL_KIND_BUILDER
+    built = builder.build([_entry(f"{MOD}:{attr}", seam=seam, channel="beta")], _Host())[0]
+    assert built.channel == "beta"
 
 
 def test_subclass_fields_are_set_from_the_entry_by_annotation():
@@ -155,10 +218,12 @@ def test_a_missing_attribute_is_refused_naming_the_entry_and_the_path():
 
 
 @pytest.mark.parametrize("attr", ["NotAProduct", "not_a_class"])
-def test_something_that_is_not_a_declared_product_subclass_is_refused(attr):
+def test_something_that_is_not_a_kind_class_subclass_is_refused(attr):
     with pytest.raises(
         ValueError,
-        match=rf"\[\[products\]\] 'fw': class '{MOD}:{attr}' is not a DeclaredProduct subclass",
+        match=rf"\[\[products\]\] 'fw': class '{MOD}:{attr}' is not a subclass of a product "
+        r"kind class \(got .*\); subclass one of: otto\.host\.ShellProduct, "
+        r"otto\.host\.KmodProduct, otto\.host\.DockerImageProduct, otto\.host\.EmbeddedProduct$",
     ):
         PRODUCT_KIND_BUILDER.build([_entry(f"{MOD}:{attr}")], _Host())
 
@@ -171,7 +236,7 @@ def test_a_class_entry_fails_every_ingest_even_when_the_match_misses():
 
 def test_a_non_subclass_fails_every_ingest_even_when_the_match_misses():
     entry = _entry(f"{MOD}:NotAProduct", match={"id": "matches-no-host"})
-    with pytest.raises(ValueError, match=r"is not a DeclaredProduct subclass"):
+    with pytest.raises(ValueError, match=r"is not a subclass of a product kind class"):
         PRODUCT_KIND_BUILDER.build([entry], _Host())
 
 
@@ -192,24 +257,25 @@ def test_the_shell_kind_and_the_class_route_build_the_same_product_from_the_same
         base_dir=Path("/sut"),
         params={"artifact": "build/fw.bin", **params},
     )
-    via_class = _entry("otto.host.declared_product:DeclaredProduct", **params)
+    via_class = _entry("otto.host.product:ShellProduct", **params)
     a = PRODUCT_KIND_BUILDER.build([via_kind], _Host())[0]
     b = PRODUCT_KIND_BUILDER.build([via_class], _Host())[0]
-    assert type(a) is type(b) is DeclaredProduct
+    assert type(a) is type(b) is ShellProduct
     assert {k: v for k, v in vars(a).items() if k not in ("kind", "source_entry")} == {
         k: v for k, v in vars(b).items() if k not in ("kind", "source_entry")
     }
-    assert (a.kind, b.kind) == ("shell", "otto.host.declared_product:DeclaredProduct")
+    assert (a.kind, b.kind) == ("shell", "otto.host.product:ShellProduct")
+    assert a.plan(_Host()) == b.plan(_Host())
 
 
-def test_class_entry_is_the_registries_class_factory():
-    assert PRODUCT_KIND_BUILDER.class_factory() is shell_kind.class_entry
-    assert DEV_TOOL_KIND_BUILDER.class_factory() is shell_kind.class_entry
+def test_each_seam_has_its_own_class_factory():
+    assert PRODUCT_KIND_BUILDER.class_factory() is shell_kind.build_product_class
+    assert DEV_TOOL_KIND_BUILDER.class_factory() is shell_kind.build_dev_tool_class
 
 
-def test_resolve_class_is_the_registries_class_resolver():
-    assert PRODUCT_KIND_BUILDER.class_resolver() is shell_kind.resolve_class
-    assert DEV_TOOL_KIND_BUILDER.class_resolver() is shell_kind.resolve_class
+def test_each_seam_has_its_own_class_resolver():
+    assert PRODUCT_KIND_BUILDER.class_resolver() is shell_kind.resolve_product_class
+    assert DEV_TOOL_KIND_BUILDER.class_resolver() is shell_kind.resolve_dev_tool_class
 
 
 def test_the_registries_record_the_module_that_built_them():
@@ -234,3 +300,313 @@ def test_a_class_entry_without_an_artifact_is_refused_naming_the_class():
         match=rf"\[\[products\]\] 'fw': class '{MOD}:OverridesInstall' requires an 'artifact'",
     ):
         PRODUCT_KIND_BUILDER.build([entry], _Host())
+
+
+# ── every kind class: the kind route and the class route are one parsing ─────
+
+
+class _AnyHost:
+    """A host every built-in kind accepts: module verbs, a binary loader, a stage dir."""
+
+    id = "h1"
+    default_dest_dir = Path("/opt/stage")
+    cached_login_home = None
+
+    def __init__(self):
+        from unittest.mock import AsyncMock
+
+        from otto.host.binary_loader import LlextHexLoader
+        from otto.result import Result
+        from otto.utils import Status
+
+        self.loader = LlextHexLoader()
+        self.load = AsyncMock(return_value=Result(status=Status.Success))
+        self.unload = AsyncMock(return_value=Result(status=Status.Success))
+        self.lsmod = AsyncMock(return_value=Result(status=Status.Success, value=[]))
+        self.dev_tools: list = []
+        self.products: list = []
+
+    def configured_login_user(self):
+        return "tester"
+
+
+# stem -> (seam, kind, the keys a minimal entry of the kind needs)
+_KINDS = {
+    "Shell": ("products", "shell", {"artifact": "build/fw.bin", "install": "make {name}"}),
+    "Kmod": ("products", "kmod", {"artifact": "build/m-1.ko", "params": "n={name}"}),
+    "Docker": ("products", "docker_image", {"image": "app:1", "pull": True}),
+    "Embedded": ("products", "embedded", {"artifact": "build/x.llext"}),
+    "ShellTool": ("dev_tools", "shell", {"artifact": "build/p.bin", "check": "test -x p"}),
+    "KmodTool": ("dev_tools", "kmod", {"artifact": "build/t.ko", "params": "debug=1"}),
+    "KmodcovTool": ("dev_tools", "kmodcov", {"artifact": "build/otto_kmodcov.ko"}),
+}
+_STEMS = list(_KINDS)
+
+
+def _builder(seam):
+    return PRODUCT_KIND_BUILDER if seam == "products" else DEV_TOOL_KIND_BUILDER
+
+
+def _kind_entry(stem, **extra):
+    seam, kind, params = _KINDS[stem]
+    return DeclaredEntry(
+        name="fw",
+        kind=kind,
+        seam=seam,
+        owner="r1",
+        base_dir=Path("/sut"),
+        params={**params, **extra},
+    )
+
+
+def _class_entry(stem, prefix, **extra):
+    seam, _kind, params = _KINDS[stem]
+    return DeclaredEntry(
+        name="fw",
+        kind=None,
+        seam=seam,
+        owner="r1",
+        base_dir=Path("/sut"),
+        params={**params, **extra},
+        cls=f"{MOD}:{prefix}{stem}",
+    )
+
+
+def _fields(obj):
+    return {k: v for k, v in vars(obj).items() if k not in ("kind", "source_entry")}
+
+
+def _build_one(entry, host=None):
+    return _builder(entry.seam).build([entry], host or _AnyHost())[0]
+
+
+def _refusal(entry, host=None):
+    with pytest.raises(ValueError, match=r"\[\[") as caught:
+        _build_one(entry, host)
+    return str(caught.value)
+
+
+@pytest.mark.parametrize("stem", _STEMS)
+def test_each_kind_and_an_empty_subclass_build_the_same_fields_and_plan(stem):
+    host = _AnyHost()
+    a = _build_one(_kind_entry(stem), host)
+    b = _build_one(_class_entry(stem, "Empty"), host)
+    assert type(a) is class_products.KIND_CLASSES[stem]
+    assert type(b) is getattr(class_products, f"Empty{stem}")
+    assert _fields(a) == _fields(b)
+    assert a.plan(host) == b.plan(host)
+
+
+@pytest.mark.parametrize("stem", _STEMS)
+def test_an_unknown_key_is_refused_alike_on_both_routes_but_for_the_entrys_name(stem):
+    kind_text = _refusal(_kind_entry(stem, bogus=1))
+    class_text = _refusal(_class_entry(stem, "Empty", bogus=1))
+    _seam, kind, _params = _KINDS[stem]
+    assert "unknown param(s): ['bogus']" in kind_text
+    assert kind_text.replace(f"kind {kind!r}", "<entry>") == class_text.replace(
+        f"class '{MOD}:Empty{stem}'", "<entry>"
+    )
+
+
+@pytest.mark.parametrize("stem", _STEMS)
+def test_an_added_defaulted_field_is_read_or_defaulted_on_each_kind(stem):
+    assert _build_one(_class_entry(stem, "Defaulted")).slot == 7
+    assert _build_one(_class_entry(stem, "Defaulted", slot=3)).slot == 3
+
+
+@pytest.mark.parametrize("stem", _STEMS)
+def test_an_added_field_is_listed_among_the_valid_keys_on_each_kind(stem):
+    text = _refusal(_class_entry(stem, "Defaulted", bogus=1))
+    assert text.endswith(", slot")
+
+
+@pytest.mark.parametrize("stem", _STEMS)
+def test_an_added_required_field_is_read_and_required_on_each_kind(stem):
+    assert _build_one(_class_entry(stem, "Required", channel="beta")).channel == "beta"
+    seam = _KINDS[stem][0]
+    assert _refusal(_class_entry(stem, "Required")) == (
+        f"[[{seam}]] 'fw': class '{MOD}:Required{stem}' requires a 'channel' key"
+    )
+
+
+@pytest.mark.parametrize("stem", _STEMS)
+def test_a_wrong_typed_added_field_is_refused_naming_the_entry_on_each_kind(stem):
+    seam = _KINDS[stem][0]
+    assert _refusal(_class_entry(stem, "Defaulted", slot="x")) == (
+        f"[[{seam}]] 'fw': class '{MOD}:Defaulted{stem}': 'slot' must be an integer, got 'x'"
+    )
+    assert _refusal(_class_entry(stem, "Required", channel=3)) == (
+        f"[[{seam}]] 'fw': class '{MOD}:Required{stem}': 'channel' must be a string, got 3"
+    )
+
+
+@pytest.mark.parametrize("stem", _STEMS)
+def test_a_class_entry_lists_its_class_path_as_its_kind(stem):
+    from otto.host.listing import _kind_cell
+
+    entry = _class_entry(stem, "Empty")
+    built = _build_one(entry)
+    assert built.kind == f"{MOD}:Empty{stem}"
+    assert _kind_cell(built) == f"{MOD}:Empty{stem}"
+    assert entry.kind_label == f"{MOD}:Empty{stem}"
+
+
+def test_an_embedded_subclass_on_a_host_without_a_loader_is_refused_as_the_kind_is():
+    host = _AnyHost()
+    host.loader = None
+    kind_text = _refusal(_kind_entry("Embedded"), host)
+    class_text = _refusal(_class_entry("Embedded", "Empty"), host)
+    assert "no binary loader" in kind_text
+    assert kind_text.replace("kind 'embedded'", "<e>") == class_text.replace(
+        f"class '{MOD}:EmptyEmbedded'", "<e>"
+    )
+
+
+@pytest.mark.parametrize("stem", ["Kmod", "KmodTool", "KmodcovTool"])
+def test_a_kmod_subclass_on_a_host_without_module_verbs_is_refused_as_the_kind_is(stem):
+    host = _AnyHost()
+    host.lsmod = None
+    kind_text = _refusal(_kind_entry(stem), host)
+    class_text = _refusal(_class_entry(stem, "Empty"), host)
+    kind = _KINDS[stem][1]
+    assert "no load/unload/lsmod" in kind_text
+    assert kind_text.replace(f"kind {kind!r}", "<e>") == class_text.replace(
+        f"class '{MOD}:Empty{stem}'", "<e>"
+    )
+
+
+def test_a_kmodcov_subclass_still_runs_the_interface_check_at_build(tmp_path):
+    ko = tmp_path / "otto_kmodcov.ko"
+    ko.write_bytes(b"\x7fELF\x00version=1.0.0+kmodcov999\x00")
+    text = _refusal(_class_entry("KmodcovTool", "Empty", artifact=str(ko)))
+    assert text.startswith(
+        f"[[dev_tools]] fw: {ko} reports 1.0.0+kmodcov999 (interface kmodcov999)"
+    )
+
+
+def _kmodcov_on(host, cls=None):
+    from otto.host.kmod_tool_kind import KmodcovTool
+
+    tool = (cls or KmodcovTool)(name="kc", artifact=Path("/sut/otto_kmodcov.ko"))
+    host.dev_tools.append(tool)
+    return tool
+
+
+def test_a_kmod_subclass_with_module_coverage_binds_to_the_hosts_kmodcov_tool():
+    from otto.host.kmod_tool_kind import check_kmodcov_bindings
+
+    host = _AnyHost()
+    product = _build_one(
+        _entry(f"{MOD}:AlwaysResidentKmod", artifact="build/m.ko", coverage="module", match=None),
+        host,
+    )
+    host.products.append(product)
+    with pytest.raises(ValueError, match="needs otto_kmodcov"):
+        check_kmodcov_bindings(host)
+    _kmodcov_on(host)
+    check_kmodcov_bindings(host)
+    plan = product.plan(host)
+    assert any("otto_kmodcov.ko" in line for line in plan.install)
+    assert not plan.install_refused
+
+
+@pytest.mark.asyncio
+async def test_an_always_installed_kmod_subclass_still_reads_residency_from_the_module():
+    host = _AnyHost()
+    product = _build_one(
+        _entry(f"{MOD}:AlwaysResidentKmod", artifact="build/m.ko", coverage="module"), host
+    )
+    assert await product.is_installed(host) is True
+    loaded = await product._module_loaded(host)
+    assert loaded.value is False
+
+
+def test_a_consuming_kmod_plan_carries_the_lines_a_kmodcov_subclass_adds():
+    host = _AnyHost()
+    _kmodcov_on(host, class_products.KmodcovWithExtraStep)
+    product = _build_one(_kind_entry("Kmod", coverage="module", params=""), host)
+    plan = product.plan(host)
+    assert "echo extra-kmodcov-step" in plan.install
+    assert plan.install.index("echo extra-kmodcov-step") < len(plan.install) - 4
+
+
+class _NoStageHost:
+    """A host with no stage dir to name: every staging kind's plan refuses the install."""
+
+    id = "h0"
+    default_dest_dir = Path()
+    cached_login_home = None
+    loader = None
+    dev_tools = ()
+
+    def configured_login_user(self):
+        return "tester"
+
+
+@pytest.mark.parametrize(
+    ("stem", "extra"),
+    [
+        ("Kmod", {}),
+        ("Docker", {"image": "docker/app.tar", "pull": False}),
+        ("Embedded", {}),
+        ("KmodTool", {}),
+        ("KmodcovTool", {}),
+    ],
+)
+def test_each_kinds_refused_plan_says_so(stem, extra):
+    host = _AnyHost()
+    built = _build_one(_kind_entry(stem, **extra), host)
+    assert built.plan(host).install_refused is False
+    assert built.plan(_NoStageHost()).install_refused is True
+
+
+def test_a_kmod_without_its_kmodcov_tool_plans_a_refused_install():
+    host = _AnyHost()
+    product = _build_one(_kind_entry("Kmod", coverage="module", params=""), host)
+    assert product.plan(host).install_refused is True
+
+
+@pytest.mark.parametrize("stem", ["Shell", "ShellTool", "KmodTool", "KmodcovTool"])
+def test_planned_stage_dir_names_the_plans_directory_on_every_staging_class(stem):
+    built = _build_one(_kind_entry(stem))
+    assert built.planned_stage_dir(_AnyHost()) == "/opt/stage"
+    assert built.planned_stage_dir(_NoStageHost()) is None
+
+
+@pytest.mark.parametrize(
+    ("stem", "extra", "expected"),
+    [
+        ("Embedded", {}, None),
+        ("Docker", {}, None),
+        ("Docker", {"image": "build/app.tar", "pull": False}, "/opt/stage"),
+        ("Kmod", {}, "/opt/stage"),
+    ],
+    ids=["embedded", "docker-reference", "docker-tarball", "kmod"],
+)
+def test_planned_stage_dir_is_none_for_a_kind_that_stages_nothing(stem, extra, expected):
+    """The load is the transfer (embedded) and a reference is pulled: no stage directory."""
+    built = _build_one(_kind_entry(stem, **extra))
+    assert built.planned_stage_dir(_AnyHost()) == expected
+
+
+@pytest.mark.asyncio
+async def test_a_provider_built_shell_subclass_defining_its_three_hooks_runs_and_plans():
+    calls = []
+
+    class _RunHost(_AnyHost):
+        async def run(self, cmd, **kw):
+            from otto.result import Result
+            from otto.utils import Status
+
+            calls.append(cmd)
+            return Result(status=Status.Success)
+
+    host = _RunHost()
+    product = class_products.ProviderShell(artifact=Path("/sut/fw.bin"), name="fw")
+    assert (await product.install(host)).is_ok
+    assert (await product.uninstall(host)).is_ok
+    assert await product.is_installed(host) is False
+    assert calls == ["prov-install", "prov-uninstall"]
+    plan = product.plan(host)
+    assert plan.stage
+    assert not plan.install_refused

@@ -46,7 +46,6 @@ host internals
    userland
    interface
    interact
-   declared_product
    shell_kind
    embedded_kind
    kmod_kind

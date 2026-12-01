@@ -18,11 +18,15 @@ tools ({ref}`dry-run-lab-verbs`).
 
 A project that declares a non-empty `[[products]]` or `[[dev_tools]]` array must
 also declare its fleet in a `[project]` table; otherwise otto exits 1 at
-startup with an error naming the project. See {ref}`project-scope-required` for
-what to write. The same scope bounds fleet walks, `otto monitor` and coverage
+startup with an error naming the project. The table below reaches every lab;
+[narrow it](lab/project-scope.md#required-once-a-project-provides-products-or-dev-tools) to the labs the
+project targets. The same scope bounds fleet walks, `otto monitor` and coverage
 collection ({ref}`project-scope-effects`).
 
 ```toml
+[project]
+lab_patterns = [".*"]        # a list of regexes; ".*" is every lab
+
 [[products]]
 name = "firmware"
 kind = "shell"
@@ -43,8 +47,8 @@ match = { id = "bb.*", os_version = ">=3.7" }
 
 Reserved keys: `name` (the product/tool identity), `match` (which hosts get
 it), `variant` (which run selects it — {ref}`product-variants`), and exactly
-one of `kind` (which registered kind builds it) or `class` (which
-`DeclaredProduct` subclass does — {ref}`class-entries`). Every other key is a
+one of `kind` (which registered kind builds it) or `class` (your subclass of
+a kind's class — {ref}`class-entries`). Every other key is a
 parameter of the kind or a field of the class. A built-in kind (and any
 `class =` entry) **refuses** a key it does not know — the entry fails to load,
 naming the unknown key and listing the valid ones.
@@ -64,6 +68,10 @@ command can install.
 | `embedded` | the host's binary loader (a Zephyr LLEXT extension) | dumped over the console by the embedded collector |
 | `kmod` | the kernel's module loader (`insmod`/`rmmod`) | optional: `none` (the default), or `kernel` (`CONFIG_GCOV_KERNEL`'s debugfs tree copied to `cov_dir`), or `module` (the `otto_kmodcov` runtime dumps to `cov_dir`, for a kernel with no gcov of its own) |
 | `docker_image` | a docker daemon (`docker load`/`pull`, `run -d`, `rm -f`) | `.gcda` under `cov_dir`, bind-mounted into the container |
+
+Each kind is a class in `otto.host`, and a project changes what a kind does
+by subclassing it ({ref}`class-entries`); every kind's section below ends with
+a worked example.
 
 ## Matching
 
@@ -252,8 +260,9 @@ placed the artifact). Without `check`, `is_installed` answers False — otto
 assumes not installed, so every install stages and installs the product
 again, which is safe for what this kind serves.
 
-With `check`, every install runs it first, for each product, before anything
-is staged:
+With `check`, every product install runs it first, for each product, before
+anything is staged (a dev tool's `check` does not gate `install-tools`; see
+{ref}`customize-shell-tool`):
 
 - a passing `check` skips the product: it is neither staged nor installed,
   and the run prints `<name>: skipped — already installed`;
@@ -267,7 +276,8 @@ the staged artifact. To install a product again, uninstall it first.
 
 `install`, `uninstall` and `check` run under the host's default command timeout
 (30 seconds) — the `shell` kind passes no `timeout` to `host.run`. An install
-that needs longer belongs to a project-registered kind instead.
+that needs longer is a subclass whose `install` passes its own `timeout`
+({ref}`customize-shell-product`).
 
 (declared-long-running)=
 
@@ -331,67 +341,195 @@ valid placeholders — never quietly rewritten into the command that runs on the
 host. A literal brace is doubled, `{{` and `}}`, which is what an `awk
 '{{print $1}}'` program or a shell `${{VAR}}` needs.
 
+(customize-shell-product)=
+
+### Customizing a `shell` product
+
+`SelfTestedAgent` keeps the entry's `install` command (`super().install`)
+and then runs the installed binary's self-test, so an install that leaves a
+binary that cannot start fails. Its `plan` adds that line after the kind's:
+`install_refused` is true when the kind found the install will not run, and
+`planned_stage_dir(host)` is the directory the kind's plan stages into
+({ref}`the ground rules <class-entries>` explain both). The class goes in the
+project's `libs` (here `libs/gs_example/custom_shell_product.py`) and the
+entry in `.otto/settings.toml`.
+
+```{literalinclude} ../examples/getting-started/libs/gs_example/custom_shell_product.toml
+:language: toml
+```
+
+```{literalinclude} ../examples/getting-started/libs/gs_example/custom_shell_product.py
+:language: python
+:start-after: "# doc: begin example"
+```
+
+`otto -n run install` and `otto -n run uninstall` print, for this entry on a host
+`dut`:
+
+```{literalinclude} ../examples/getting-started/libs/gs_example/custom_shell_product.dry-run.out
+:language: text
+```
+
+(customize-shell-tool)=
+
+### Customizing a `shell` dev tool
+
+A `[[dev_tools]]` entry subclasses {class}`~otto.host.dev_tool.ShellTool`,
+not `ShellProduct`. `CheckedProbe` keeps the entry's `install` command and
+then runs the script once, so a probe that cannot run fails `install-tools`
+rather than the first test that uses it. The ground rules for any subclass are in {ref}`class-entries`.
+
+`install-tools` stages and installs every dev tool each time it runs: unlike
+a product install, it does not ask `is_installed` first, so an added step
+runs on every `install-tools` and must be safe to repeat. A dev tool's
+`check` (and an `is_installed` override) answers only whether the host is
+clean (`is-clean`); with no `check`, a `shell`
+tool never reports installed.
+
+```{literalinclude} ../examples/getting-started/libs/gs_example/custom_shell_tool.toml
+:language: toml
+```
+
+```{literalinclude} ../examples/getting-started/libs/gs_example/custom_shell_tool.py
+:language: python
+:start-after: "# doc: begin example"
+```
+
+`otto -n run install-tools` and `otto -n run uninstall-tools` print, for this entry on a host
+`dut`:
+
+```{literalinclude} ../examples/getting-started/libs/gs_example/custom_shell_tool.dry-run.out
+:language: text
+```
+
 (class-entries)=
 
-## `class` — a declared entry with its own behaviour
+## `class` — customizing a kind
 
-`class = "package.module:ClassName"` names a subclass of
-{class}`~otto.host.declared_product.DeclaredProduct` importable from the
-project's `libs` ({doc}`settings`). The entry's other keys are the class's fields: every `shell`
-key (`artifact`, `stage_dir`, `install`, `uninstall`, `check`, `cov_dir`,
-`debug_log_globs`, `instrumented`, `build_root`) and any field the subclass adds with
-`@dataclass`. A class that replaces a hook replaces its key too: with
-`install` overridden, an `install =` key is unused unless the override calls
-`super().install(host)`. `artifact` has no default, so every entry sets it, a `class =`
-entry included; the other `shell` keys are optional. A `str`, `int`, `bool`,
-`Path` or `list[str]` field is checked
-against the TOML value; any other annotation takes the value as written. A
-field without a default must be set (a subclass that adds one uses
-`@dataclass(kw_only=True)`). An unknown key, a missing required field, an
-import that fails or a class that is not a `DeclaredProduct` subclass each
-refuse the entry, naming it.
+Each built-in kind is a class in `otto.host`. To change what one entry does,
+subclass the class of the kind you want, override the hook that differs, and
+name your class with `class = "package.module:ClassName"` in place of `kind`.
+The class must be importable from the project's `libs` ({doc}`settings`).
 
-```toml
-[[products]]
-name = "firmware"
-class = "my_lab_instructions.products:Firmware"
-artifact = "build/fw.bin"
-stage_dir = "/opt/fw"
-check = "test -f /opt/fw/fw.bin"
+**The base class picks the kind.** A `class =` entry is parsed exactly as an
+entry of its base class's kind: the same keys, the same defaults, the same
+refusals. A subclass of {class}`~otto.host.kmod_kind.KmodProduct` is a `kmod`
+product, so its plan shows the kind's `insmod` and `rmmod` lines and a
+`coverage = "module"` entry still loads `otto_kmodcov` first.
+
+| Kind | `[[products]]` class | `[[dev_tools]]` class | Worked example |
+|---|---|---|---|
+| `shell` | `otto.host.ShellProduct` | `otto.host.ShellTool` | {ref}`product <customize-shell-product>`, {ref}`dev tool <customize-shell-tool>` |
+| `kmod` | `otto.host.KmodProduct` | `otto.host.KmodTool` | {ref}`product <customize-kmod-product>`, {ref}`dev tool <customize-kmod-tool>` |
+| `kmodcov` | | `otto.host.KmodcovTool` | {ref}`dev tool <customize-kmodcov-tool>` |
+| `docker_image` | `otto.host.DockerImageProduct` | | {ref}`product <customize-docker-image-product>` |
+| `embedded` | `otto.host.EmbeddedProduct` | | {ref}`product <customize-embedded-product>` |
+
+A product class in `[[dev_tools]]`, a dev-tool class in `[[products]]`, or a
+class that subclasses none of these refuses the entry, naming the class to
+subclass. So do an unknown key, a missing required field, and an import that
+fails.
+
+### The ground rules
+
+1. **Call `super()` to keep the kind's step.** `await super().install(host)`
+   runs what the kind does (the `install` command, the `insmod`, the `docker
+   run`); your code runs before or after it. A hook that does not call
+   `super()` replaces the kind's step, and the kind's key for it (`install =`
+   on a `shell` entry, say) is then unused. A step you add runs even when the
+   kind skipped its own (a `kmod` dev tool already resident skips the
+   `insmod`), so make it safe to repeat.
+
+   The hooks are `async def stage/install/uninstall(self, host) -> Result`,
+   `async def is_installed(self, host) -> bool` and `def plan(self, host) ->
+   ProductPlan`. A step runs a command with `await host.run(cmd)`, which
+   passes the string to the host's shell and returns a `Result` (`is_ok` is
+   false when the command fails; it does not raise). A command that needs
+   root takes `sudo=True`; `plan` does not see that, so write its line as
+   `sudo <cmd>` yourself. Return the
+   first failed result and skip the steps after it, as every example does:
+   a failed install stops the install of the entries after it, while
+   uninstall still tries every entry.
+2. **A field you add is a settings key.** Decorate the class with
+   `@dataclass(kw_only=True)` and the field's name becomes a key of the entry.
+   A `str`, `int`, `bool`, `Path` or `list[str]` field is checked against the
+   TOML value; any other annotation takes the value as written. A field with
+   no default must be set. A field added without `@dataclass` is refused,
+   saying so. The kind classes are dataclasses already, so a hook reads your
+   field, and the kind's own keys, as `self.<name>`.
+3. **`is_installed` is true only when the kind's own answer is.** otto reads
+   `is_installed` before every product install and skips a product that
+   answers true (`install-tools` does not ask a dev tool:
+   {ref}`customize-shell-tool`).
+   Ask `await super().is_installed(host)` first and add your own check after
+   it, so a host that lost the kind's half (a module unloaded by a reboot) is
+   installed again.
+4. **Override `plan` to preview your own steps.** `otto -n` shows what each
+   hook would do from the plan, which a hook's code cannot give it. Start from
+   the kind's plan and add the lines for your steps:
+
+   ```python
+   def plan(self, host):
+       plan = super().plan(host)  # the kind's own lines
+       if not plan.install_refused:  # the kind found the install will not run
+           plan.install.append("my-step --flag")
+       plan.uninstall.append("my-undo")
+       return plan
+   ```
+
+   The plan is a {class}`~otto.host.product.ProductPlan` with four lists,
+   `stage`, `install`, `uninstall` and `unchecked` (one line per fact the
+   preview could not read off the host). `install_refused` is true when the
+   kind's plan found the install will not run; add an install line only
+   when it is false. It covers only what the plan can know: a fact listed
+   under `unchecked` (the `kmodcov` interface check, `docker` on the PATH)
+   can still fail the real install, and then no step after it runs. Per kind:
+
+   | Kind | `install_refused` is true when |
+   |---|---|
+   | `shell`, `kmod`, `kmodcov` | no staging directory exists: no `stage_dir`, no `default_dest_dir`, and a host with no login home (an embedded target). A login home the plan has not read yet shows as `<login home>` and is not a refusal |
+   | `kmod` with `coverage = "module"` | that, or the host has no `kmodcov` dev tool to load first |
+   | `docker_image` | the tarball form with no staging directory; a registry reference is never refused in the plan |
+   | `embedded` | the host has no binary loader |
+
+   Only an `embedded` product refuses its uninstall as well (its plan's
+   uninstall list is then empty), so an added uninstall line is tested only
+   there; every other kind always shows its uninstall lines. A
+   step that runs before the kind's goes in with `insert(0, ...)`. A plan
+   must not read the host: for the directory the kind stages its file into,
+   call `self.planned_stage_dir(host)`, which returns the directory the
+   kind's plan names (`None` when it refuses, or when the kind stages nothing: an embedded
+   product, or a docker image pulled by reference). A hook, which may read the
+   host, gets the real directory from `await self.resolved_stage_dir(host)`;
+   the staged file is that directory `/ self.artifact.name`.
+
+**Without a `plan` override** otto still shows the kind's lines and adds a
+noted step ({ref}`noted step <noted-step>`) for each hook your class replaces, under
+`not checked:`. When the kind has lines for that hook:
+
+```text
+install: WordcountWithData.install replaces KmodProduct.install (code, not previewed); the install steps shown run only if it calls super().install(); override plan() to describe it
 ```
 
-```python
-import otto
-from otto.host import DeclaredProduct
+and when it has none (the `Agent` class of {doc}`../setup/options-classes`, whose entry has no `install` key):
 
-from my_lab_instructions import Acme
-
-
-class Firmware(DeclaredProduct):
-    async def install(self, host):
-        level = otto.get_options(Acme).debug_level
-        stage = await self.resolved_stage_dir(host)
-        return await host.run(f"fwload --log-level {level} {stage / self.artifact.name}")
+```text
+install: Agent.install (code, not previewed); override plan() to describe it
 ```
 
-The class's hooks have no `ctx` in hand, so they read a project option with
-`otto.get_options(Cls)`. `ctx.options(Cls)` and `otto.get_options(Cls)` take
-the same options class and return the same values: use `ctx.options` where you
-have `ctx`, and `otto.get_options` where you do not. `Acme` here is the
-project's options class, declared in
-[A project-wide option](../setup/options-classes.md#a-project-wide-option), and
-the `fwload` flag is illustrative. `install` runs under more commands than
-`otto run install`: see
-[which commands run which hook](../setup/options-advanced.md#which-commands-run-which-hook).
+A class that overrides `plan` gets no note: its plan is taken as written.
+`--list-products` and `--list-tools` show the class path as the entry's kind.
 
-`otto -n run install` previews the declared strings; a hook the subclass
-replaced is reported unchecked — `install: Firmware.install (code; no plan)` —
-never as a string that will not run. A subclass that wants a real preview
-overrides `plan`. `--list-products` shows the class path as the kind.
+A hook reads a project option with `otto.get_options(Cls)`, since it has no
+`ctx` in hand; {doc}`../setup/options-classes` shows a one-hook `shell`
+subclass that does, and
+[which commands run which hook](../setup/options-advanced.md#which-commands-run-which-hook)
+says that `install` runs under more commands than `otto run install`.
 
-A registered kind ({ref}`custom-kinds`) is still the tool when a factory
-needs the host to decide what to build, or when many entries share one shape;
-`class` is for one entry that needs one method.
+**A class or a custom kind.** A subclass changes what one kind does, for the
+entries that name it. A registered kind ({ref}`custom-kinds`) is for a factory
+that must choose what to build from the host it is matched to, or for a kind
+of artifact none of the built-in kinds handles.
 
 (one-definition)=
 
@@ -462,7 +600,7 @@ and `llext-hex` is only the first one otto ships.
 
 | Param | Meaning |
 |---|---|
-| `artifact` | the local `.llext` object; required |
+| `artifact` | the local LLEXT extension (the `.llext` file the extension's build writes, not the board's `zephyr.elf` firmware image; otto does not check the file name, only the loader can tell); required |
 | `call_after_load` | exported functions called, in order, right after a successful load (`["cov_init"]` runs the embedded-gcov constructor) |
 | `dump_fn` | the exported function the embedded coverage collector calls to dump counters; default `cov_dump` |
 | `reset_fn` | the exported function {doc}`../cli/cov/clean` calls to zero counters in place; default `cov_reset`. See {ref}`coverage-embedded-reset` |
@@ -476,7 +614,10 @@ Zephyr gcov dump never uses `GCOV_PREFIX_STRIP`.
 The matched host must carry a **binary loader** — the object is pushed through
 `host.load`, and `is_installed` asks the loader's own list command what is
 resident. An `embedded` entry matched to a host without one is refused at lab
-load, naming the host. See {doc}`../cli/cov/instrumenting/embedded-reference`.
+load, naming the host. An entry with no `match` matches every host, so in a
+lab with any other host an `embedded` entry needs a `match`:
+`match = { loader = "llext-hex" }` selects every host with that loader. See
+{doc}`../cli/cov/instrumenting/embedded-reference`.
 
 ```toml
 [[products]]
@@ -502,12 +643,44 @@ sees a single product. Exactly one entry attaches per host, so each
 version-specific entry repeats **every** param it needs: nothing is inherited
 from the entry above it.
 
+(customize-embedded-product)=
+
+### Customizing an `embedded` product
+
+`StoppedMathops` tells the extension to stop before the kind unloads it. A
+call right after the load needs no code (`call_after_load`); a call before the
+unload does, so the class overrides `uninstall`, sends the call and then
+runs `super().uninstall`. `self.call(host, fn)` sends a call exactly as the
+kind sends `call_after_load`'s, and `self.call_line(host, fn)` is the line a
+plan shows for it, or `None` on a host with no binary loader, where the kind
+refuses the install and the uninstall alike. The step comes first, so `plan`
+inserts it at the front of the kind's uninstall lines. The Zephyr shell
+answers a call of a function the extension does not export with silent
+success, so a call that must have run prints something your step checks
+for in the result's `value`, which holds what the device printed ({doc}`../cli/cov/instrumenting/embedded-reference`). The ground rules for any subclass are in {ref}`class-entries`.
+
+```{literalinclude} ../examples/quickstart-embedded/pylib/quickstart_embedded/custom_embedded.toml
+:language: toml
+```
+
+```{literalinclude} ../examples/quickstart-embedded/pylib/quickstart_embedded/custom_embedded.py
+:language: python
+:start-after: "# doc: begin example"
+```
+
+`otto -n run install` and `otto -n run uninstall` print, for this entry on a host
+`dut`:
+
+```{literalinclude} ../examples/quickstart-embedded/pylib/quickstart_embedded/custom_embedded.dry-run.out
+:language: text
+```
+
 ## The `kmod` kind
 
 Built in, in both seams: a Linux kernel module, loaded with `insmod` and
 unloaded with `rmmod`. A product's `kmod` and a dev tool's `kmod` are two
-separate factories, each registered in its own registry — the product form
-can carry coverage; the dev-tool form is a plain module with none.
+classes, `KmodProduct` and `KmodTool`, each registered in its own seam — the
+product form can carry coverage; the dev-tool form is a plain module with none.
 
 Of the params below, a `kmod` product needs only `artifact`. This is a
 complete entry, and otto loads, unloads and tests the module with it:
@@ -554,6 +727,39 @@ every delete a `kmod` product's coverage hooks issue runs under sudo. See
 {doc}`../cli/cov/instrumenting/kernel-modules` for the runtime, the worked
 example, and how a report reads back what it captured.
 
+(customize-kmod-product)=
+
+### Customizing a `kmod` product
+
+`WordcountWithData` is a module that reads a data file from a directory of
+its own. The file is already on the host (`data_file`, here where a firmware
+package installed it); after the kind's load the class creates `data_dir`
+and copies the file into it, and after the kind's unload it removes the copy.
+It reports installed only when the module is loaded **and** the copy is
+there: otto skips an install that `is_installed` reports done, so answering
+from the file alone would leave the module unloaded after a reboot. The two
+fields it adds are settings keys, so the class is a
+`@dataclass(kw_only=True)`. The commands need root, so they run with
+`sudo=True`, and the plan spells them with the `sudo` prefix the kind's own
+lines use. The same class works with `coverage = "module"`: the kind still
+loads `otto_kmodcov` first. The ground rules for any subclass are in {ref}`class-entries`.
+
+```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmod.toml
+:language: toml
+```
+
+```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmod.py
+:language: python
+:start-after: "# doc: begin example"
+```
+
+`otto -n run install` and `otto -n run uninstall` print, for this entry on a host
+`dut`:
+
+```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmod.dry-run.out
+:language: text
+```
+
 ### As a dev tool
 
 A `[[dev_tools]]` entry of `kind = "kmod"` is a kernel module a project places on
@@ -573,6 +779,31 @@ Refused at lab load on any host missing `load`/`unload`/`lsmod`, naming the
 host — the same check as the product form. There is no `coverage`,
 `gcov_path`, `cov_dir`, `instrumented` or `debug_log_globs` param here: a dev
 tool has no coverage of its own.
+
+(customize-kmod-tool)=
+
+#### Customizing a `kmod` dev tool
+
+`OpenTestDriver` subclasses {class}`~otto.host.kmod_tool_kind.KmodTool`
+and opens the driver's device node to the (non-root) test user after the
+kind's load. The kind's `install` skips a module that is already resident,
+and the added step runs either way, so it is one that is safe to repeat. The ground rules for any subclass are in {ref}`class-entries`.
+
+```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmod_tool.toml
+:language: toml
+```
+
+```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmod_tool.py
+:language: python
+:start-after: "# doc: begin example"
+```
+
+`otto -n run install-tools` and `otto -n run uninstall-tools` print, for this entry on a host
+`dut`:
+
+```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmod_tool.dry-run.out
+:language: text
+```
 
 The `kmodcov` subtype — otto's own coverage library declared as a `kmod` dev
 tool — is documented next.
@@ -626,6 +857,32 @@ Two refusals, on top of the `kmod` kind's own:
 Which product needs the library, and how otto loads it on demand before that
 product's own module, is the consumer's side — see
 {doc}`../cli/cov/instrumenting/kernel-modules`.
+
+(customize-kmodcov-tool)=
+
+#### Customizing a `kmodcov` dev tool
+
+`LoggedKmodcov` subclasses {class}`~otto.host.kmod_tool_kind.KmodcovTool`
+and prints the loaded library's version into the run's log. `super().install`
+runs the kind's interface check before the load, so a subclass keeps it. A
+`kmod` product with `coverage = "module"` loads its library through this
+class, and that product's plan shows the added line too. The ground rules for any subclass are in {ref}`class-entries`.
+
+```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmodcov_tool.toml
+:language: toml
+```
+
+```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmodcov_tool.py
+:language: python
+:start-after: "# doc: begin example"
+```
+
+`otto -n run install-tools` and `otto -n run uninstall-tools` print, for this entry on a host
+`dut`:
+
+```{literalinclude} ../examples/quickstart-kmod/pylib/quickstart_kmod/custom_kmodcov_tool.dry-run.out
+:language: text
+```
 
 (docker-image-kind)=
 
@@ -699,11 +956,45 @@ so it too reads `unknown` unless `instrumented` says otherwise. See
 tarball/reference split, and how a docker-compose service under test
 (`[docker.use_cases]`) differs from this kind.
 
+(customize-docker-image-product)=
+
+### Customizing a `docker_image` product
+
+`CheckedBanner` counts the install as done only once the container answers:
+after the kind's `docker run -d` it runs a command inside the container.
+`container_name` is the kind's own field (the product name unless the entry
+sets it), so the class reads it rather than restating it. With `pull = true`
+the kind's install lines start with `docker pull <image>`, and the
+"image is present" `not checked:` line is gone. This entry is a
+registry reference, which the plan never refuses, so the
+`install_refused` test matters only to a tarball entry. The ground rules for
+any subclass are in {ref}`class-entries`.
+
+```{literalinclude} ../examples/quickstart-docker/pylib/quickstart_docker/custom_docker_image.toml
+:language: toml
+```
+
+```{literalinclude} ../examples/quickstart-docker/pylib/quickstart_docker/custom_docker_image.py
+:language: python
+:start-after: "# doc: begin example"
+```
+
+`otto -n run install` and `otto -n run uninstall` print, for this entry on a host
+`dut`:
+
+```{literalinclude} ../examples/quickstart-docker/pylib/quickstart_docker/custom_docker_image.dry-run.out
+:language: text
+```
+
 (custom-kinds)=
 
 ## Custom kinds
 
-Needs beyond the built-ins are a custom kind:
+A custom kind is a factory the project registers under a new `kind` name.
+Use one when what to build depends on the host the entry is matched to (a
+different class, or different arguments, per host), or for a kind of artifact
+none of the built-in kinds handles. To change what a built-in kind does,
+subclass its class instead ({ref}`class-entries`):
 
 ```python
 # register_dev_tool_kind is the twin, in otto.host.dev_tool
@@ -722,4 +1013,5 @@ extension hook. The factory gets the parsed entry (`entry.params` carries
 the non-reserved keys; `entry.base_dir` anchors local paths) and the
 matched host, and returns the instance to attach.
 
-For one entry that needs one method, `class` ({ref}`class-entries`) needs no registration.
+The factory may return an instance of a kind's class or of your own subclass
+of one, so a custom kind can choose among subclasses per host.

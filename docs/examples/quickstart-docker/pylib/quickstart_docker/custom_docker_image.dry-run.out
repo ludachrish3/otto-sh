@@ -1,0 +1,17 @@
+$ otto -n run install
+quickstart-docker
+  dut
+    install  banner  docker rm -v quickstart-banner
+                     docker run -d --name quickstart-banner -v /tmp/banner:/tmp/banner quickstart-banner:latest
+                     docker exec quickstart-banner banner --version
+  not checked:
+    dut: banner: that docker is on dut's PATH (command -v docker)
+    dut: banner: that quickstart-banner:latest is present on dut (docker image inspect); a missing image fails the install unless the entry sets `pull = true`
+
+$ otto -n run uninstall
+quickstart-docker
+  dut
+    uninstall  banner  docker rm -f -v quickstart-banner
+  not checked:
+    dut: banner: that docker is on dut's PATH (command -v docker)
+    dut: banner: that quickstart-banner:latest is present on dut (docker image inspect); a missing image fails the install unless the entry sets `pull = true`
