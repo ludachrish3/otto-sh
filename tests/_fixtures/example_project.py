@@ -11,9 +11,11 @@ import re
 from pathlib import Path
 
 import pytest
+import typer
 from click.testing import Result
 from typer.testing import CliRunner
 
+from tests._fixtures.entry_runner import in_shell_order
 from tests._fixtures.project_scaffold import copy_sample_project
 
 _runner = CliRunner()
@@ -39,13 +41,24 @@ def invoke_app(*args: str) -> Result:
     them; a test that needs them runs through
     :func:`tests._fixtures.entry_runner.otto_cli`. The root conftest
     snapshot-restores bootstrap's caches around each test, so the reset here
-    touches only this test's state.
+    touches only this test's state. The capture reads as a terminal would
+    (:func:`tests._fixtures.entry_runner.in_shell_order`).
     """
     from otto import bootstrap
     from otto.cli.main import app
 
     bootstrap._reset()
-    return _runner.invoke(app, list(args))
+    command = typer.main.get_command(app)
+    # The name the runner would give the app itself, so usage lines read the same.
+    prog_name = _runner.get_default_prog_name(command)
+    wrapper = typer.Typer()
+
+    @wrapper.command()
+    def otto_app() -> None:
+        with pytest.MonkeyPatch.context() as patch:
+            in_shell_order(patch, lambda: command.main(args=list(args), prog_name=prog_name))
+
+    return _runner.invoke(wrapper, [])
 
 
 def option_flags(output: str, prefix: str) -> set[str]:
