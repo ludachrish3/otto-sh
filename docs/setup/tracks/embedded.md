@@ -2,6 +2,10 @@
 
 *Tutorial.*
 
+Build, load and test a loadable extension on a Zephyr board over its console,
+ending with one coverage report. For a program on a Linux host instead, see
+{doc}`shell`.
+
 This {term}`track` builds a small loadable extension for a Zephyr board from end to
 end: a clamp-and-divide library, compiled with coverage. You build it, load it
 onto the board over its console, test it there and its logic on the build

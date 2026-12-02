@@ -2,11 +2,14 @@
 
 *How-to guide.*
 
-Hosts are the machines otto can reach. This page defines what goes **on**
-them. Its examples come from the worked example: otto's own test bed, whose
+Define what goes **on** your hosts: the products under test and the tools
+otto installs beside them. To describe the hosts themselves, see
+{doc}`../configuration/lab-config`.
+
+This page's examples come from the worked example: otto's own test bed, whose
 hosts {doc}`../developing/bed-case-study/index` defines.
 
-Two things do, and they are the same shape:
+Two things go on a host, and they are the same shape:
 
 - a **product** — a unit of the software under test. Whether the lab is
   installed is a question about products.

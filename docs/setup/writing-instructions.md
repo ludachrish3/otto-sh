@@ -2,13 +2,13 @@
 
 *How-to guide.*
 
-An **instruction** is an async Python function that otto exposes as an
-`otto run` subcommand. This page is how to write one. For invoking the ones
-you already have, see {doc}`../cli/run/index`.
+Write an instruction of your own, with its hosts, file transfers and options.
+To invoke the instructions you already have, see {doc}`../cli/run/index`.
 
 ## Defining an instruction
 
-Decorate an async function with `@instruction()` in a module listed in your
+An **instruction** is an async Python function that otto exposes as an
+`otto run` subcommand. Decorate an async function with `@instruction()` in a module listed in your
 settings file's `init` field:
 
 ```python

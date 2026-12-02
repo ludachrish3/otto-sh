@@ -2,9 +2,9 @@
 
 *Tutorial.*
 
-This page works in the project `otto init --all` scaffolded in
-{doc}`shared-setup`: it writes a
-test of your own and runs it with `otto test`.
+Write a test of your own in the project `otto init --all` scaffolded in
+{doc}`shared-setup`, and run it with `otto test`. For `otto test`'s flags and
+markers, see {doc}`../cli/test/index`.
 
 `otto init --tests` (or `--all`) scaffolds `tests/test_example.py` (a
 `TestExample` class plus a plain `test_example_function`) and a

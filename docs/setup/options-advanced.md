@@ -2,8 +2,10 @@
 
 *Reference.*
 
-{doc}`options-classes` shows the common case: one class, one flag, read with
-`otto.get_options` where a product is installed. This page holds the rest.
+The rules for options classes past the common case: registering a class for a
+verb, naming commands, which hook reads which values, scope, inheritance and
+the errors. To add your first option, one class and one flag, see
+{doc}`options-classes`.
 
 ## Declaring and registering a class
 

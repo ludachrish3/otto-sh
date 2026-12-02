@@ -2,6 +2,10 @@
 
 *Tutorial.*
 
+Build command-line tools compiled with coverage, install and test them on one
+Linux host, and end with one coverage report. For a kernel module instead, see
+{doc}`kmod`; for tools in containers, see {doc}`docker`.
+
 This {term}`track` builds a small project from end to end: a text library and two
 command-line tools that use it, all compiled with coverage. You install the
 tools on one Linux host, test them there and on the build machine, and end

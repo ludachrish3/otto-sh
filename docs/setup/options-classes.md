@@ -2,9 +2,12 @@
 
 *How-to guide.*
 
+Add a flag of your own to your project's commands and read its value in your
+code, such as where a product is installed. For several classes, verbs or the
+errors, see {doc}`options-advanced`.
+
 Say your product supports a debug level. You want `--debug-level 3` on the
 command line to reach the function that installs the product on a host.
-This page shows how, in three steps.
 
 ## A project-wide option
 

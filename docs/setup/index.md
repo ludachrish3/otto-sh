@@ -1,6 +1,8 @@
 # Set up a project
 
-Install otto, scaffold a {term}`project` with `otto init`, and build it out.
+Scaffold a {term}`project` with `otto init` and build it out: its products,
+tests, instructions and coverage.
+To run the tests of a project that is already set up, see {doc}`../use/index`.
 
 Install otto first: {doc}`../installation` (the quick install is three commands).
 Then scaffold a project and reach your first {term}`host`: {doc}`shared-setup`.

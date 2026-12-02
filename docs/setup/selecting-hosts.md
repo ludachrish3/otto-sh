@@ -2,6 +2,10 @@
 
 *How-to guide.*
 
+Pick the hosts an instruction or test works on: every host, a group narrowed
+by a filter or an id pattern, or one particular device. To share one host's connection across tests, see
+{doc}`host-scopes`.
+
 An {term}`instruction` or a test reaches the lab's hosts through two calls from
 {mod}`otto.lab`: {func}`~otto.fleet.all_hosts` for a group, and
 {func}`~otto.lab.get_host` for one particular device.

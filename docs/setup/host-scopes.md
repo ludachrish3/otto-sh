@@ -2,11 +2,13 @@
 
 *How-to guide.*
 
+Choose how widely a test shares a host's connection: across the whole run,
+one class or one test. To choose which hosts a test uses, see
+{doc}`selecting-hosts`.
+
 Opening a host connection costs a login: an SSH handshake, plus one more for
 every {term}`hop` or console server in the way. Tests that open a connection once
-and reuse it pay that cost once. This page shows how widely a host is shared
-under `otto test`, how to narrow that to one class or one test, and the rule
-that decides which of those works.
+and reuse it pay that cost once.
 
 ## The rule: a connection lives on one event loop
 
