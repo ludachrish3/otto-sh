@@ -751,10 +751,13 @@ history behind each choice:
   [breaking](#branching-and-commits).
 - **A lockstep set** moves as one pull request, because no member can pass
   alone.
-- **`routine`** takes every other patch and minor bump, one pull request a
-  week for Python and one for the dashboard's npm packages. A major outside
-  a lockstep set normally comes alone, though it may wait while a
-  `routine` pull request is open.
+- **The routine groups** take every other patch and minor bump, one pull
+  request a week each. The name says what a pull request holds:
+  `routine-runtime` is the Python packages a user's install gets (their caps
+  in `pyproject.toml` are widened), `routine-dev` is the Python packages only
+  otto's own development uses, and `routine-web` is the dashboard's npm
+  packages. A major outside a lockstep set normally comes alone, though it
+  may wait while a routine pull request is open.
 
 When a bump needs code fixes, put them on the Dependabot branch ahead of
 its commit, or land them first in a pull request of your own. Dependabot

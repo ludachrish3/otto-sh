@@ -2,10 +2,15 @@
 # this repository's history of Dependabot pull requests ("Dependency updates"
 # in docs/contributing.md has the procedure):
 #
-#   - routine (uv and npm): the bumps that pass CI unchanged. One pull
-#     request per ecosystem a week, gated and landed whole.
+#   - routine-runtime, routine-dev (uv) and routine-web (npm): the bumps
+#     that pass CI unchanged. One pull request per group a week, gated and
+#     landed whole. The name says what the pull request holds:
+#     routine-runtime is what a user's install gets ([project] dependencies,
+#     whose caps `widen` raises in pyproject.toml), routine-dev is what only
+#     otto's own development uses (the dependency groups), and routine-web
+#     is the dashboard's npm packages.
 #   - a tool whose new rules fail code that has not changed (ty, ruff, Biome,
-#     knip) is excluded from routine and comes alone, on every bump, so it
+#     knip) is excluded from them and comes alone, on every bump, so it
 #     lands with the code fixes it asks for.
 #   - a framework otto's own code is written against (typer, pytest,
 #     pytest-asyncio) is excluded too: its break is a product change.
@@ -15,11 +20,11 @@
 # group. Dependabot gives a package to the group whose pattern names it most
 # specifically ("ruff" beats "*"), and only checks update-types later, when
 # it builds that group's pull request: a ruff patch claimed by a minor-only
-# ruff group is rejected there and never reaches routine (dependabot-core,
+# ruff group is rejected there and never reaches a routine group (dependabot-core,
 # updater/lib/dependabot/dependency_group_engine.rb and
-# updater/lib/dependabot/updater/group_update_creation.rb). Routine takes
-# patch and minor only, so a major outside a lockstep group is left out of
-# it and normally comes alone; while a routine pull request is still open,
+# updater/lib/dependabot/updater/group_update_creation.rb). A routine group
+# takes patch and minor only, so a major outside a lockstep group is left out
+# of it and normally comes alone; while a routine pull request is still open,
 # dependabot-core may hold that major back until a later run. Groups apply
 # to version updates; whether security updates are grouped is the
 # repository's "Grouped security updates" setting.
@@ -57,7 +62,24 @@ updates:
       #   - typer (0.26 moved the runner options, 63966e969), pytest (9.1.1's
       #     show_test_item call, c03744ff6; 10's fixture form, 1fdea3de3) and
       #     pytest-asyncio: frameworks otto's code is written against.
-      routine:
+      # The two routine groups differ only in dependency-type, which
+      # Dependabot reads from where pyproject.toml declares the package.
+      # Their exclusion lists are the same list and must stay the same.
+      routine-runtime:
+        dependency-type: "production"
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "ty"
+          - "ruff"
+          - "typer"
+          - "pytest"
+          - "pytest-asyncio"
+        update-types:
+          - "minor"
+          - "patch"
+      routine-dev:
+        dependency-type: "development"
         patterns:
           - "*"
         exclude-patterns:
@@ -146,7 +168,7 @@ updates:
       #     89f34001b, ae5a756dd) to satisfy or turn off the rules it adds.
       #   - knip. 6.43 derived an entry pattern our config also named, and
       #     failed until the config dropped it (95bf78af0).
-      routine:
+      routine-web:
         patterns:
           - "*"
         exclude-patterns:
