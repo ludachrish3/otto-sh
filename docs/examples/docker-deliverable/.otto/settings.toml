@@ -1,0 +1,41 @@
+# The docker deliverable example (Docker: a built image with lab data).
+# The page includes the sections between `# doc: begin <id>` and
+# `# doc: end <id>`.
+name = "docker-deliverable"
+version = "0.1.0"
+
+# Project-declared, not a user lab source: the lab files ship here so the example runs as is.
+[[lab.sources]]
+backend = "json"
+paths = ["lab_data"]
+
+[project]
+lab_patterns = ["example_lab"]
+
+# doc: begin image
+[docker]
+
+# The Dockerfile ADDs vendor/sdk.tar.gz, a path inside its context. The
+# tarball itself lives elsewhere in the project; context_files places it there
+# when otto stages the context. Every path on the right is anchored to the
+# project root, like dockerfile and context.
+[[docker.images]]
+name = "deliverable-api"
+dockerfile = "docker/api/Dockerfile"
+context = "docker/api"
+context_files = { "vendor/sdk.tar.gz" = "third_party/sdk/sdk-1.0.tar.gz" }
+# doc: end image
+
+# doc: begin compose
+[[docker.composes]]
+name = "api"
+path = "docker/api/compose.yml"
+services = ["api"]
+
+# The lab data: ${otto:...} is written here, in settings, and nowhere else.
+# Each key is a variable the compose file reads as plain ${EDGE_ADDR}.
+[[docker.use_cases]]
+name = "deliverable"
+composes = ["api"]
+env = { EDGE_ADDR = "${otto:host.edge.addr}", PARENT_ADDR = "${otto:parent.addr}" }
+# doc: end compose

@@ -7,7 +7,9 @@ share the exact same code path so semantics never diverge.
 """
 
 import logging
+import os
 import shlex
+import stat
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,6 +29,7 @@ from .staging import (
     build_input_cleanup_command,
     image_archive_path,
     image_build_dir,
+    relocated_dockerfile,
     stage_image_archive,
     stage_image_context,
 )
@@ -50,10 +53,13 @@ def check_declared_paths(project: str, image: DockerImage) -> None:
     ``.otto/``) when written relative. A directory context must be a
     directory and its Dockerfile a file; an archive context must be a file,
     and its ``dockerfile`` is a path inside the archive, so it is not looked
-    for on disk.
+    for on disk. A directory context's ``context_files`` entries are checked
+    too: each source must be on disk, and each destination must be free in
+    the staged context.
 
     Raises:
-        DockerImageConfigError: a declared path is missing or the wrong kind.
+        DockerImageConfigError: a declared path is missing or the wrong kind,
+            or a ``context_files`` entry cannot be staged.
     """
     where = f"[[docker.images]] {image.name!r} in project {project!r}"
     if not image.context.exists():
@@ -73,6 +79,81 @@ def check_declared_paths(project: str, image: DockerImage) -> None:
             f"{where}: dockerfile not found: {image.dockerfile} (relative paths are anchored "
             "to the project root, not to context)"
         )
+    if image.context_files:
+        _check_context_files(where, image)
+
+
+def _check_context_files(where: str, image: DockerImage) -> None:
+    """Refuse a ``context_files`` entry whose source or destination is unusable.
+
+    A source must be a file or a directory, with every link it is or holds
+    resolving to one (and no link leading back into a directory it is inside).
+    A destination must not be anything the staged context already holds (the
+    context's own tree, read without following links, and a relocated
+    Dockerfile), nor sit under a file or a link there.
+    """
+    relocated = relocated_dockerfile(image)
+    for destination, source in image.context_files:
+        prefix = f"{where}: context_files {destination!r}"
+        _check_context_files_source(prefix, source)
+        parts = destination.split("/")
+        if relocated is not None and parts[0] == relocated:
+            raise DockerImageConfigError(
+                f"{prefix}: {source} would be staged at or under the relocated dockerfile "
+                f"{image.dockerfile} (staged as {relocated!r})"
+            )
+        held = image.context
+        for depth, part in enumerate(parts, start=1):
+            held = held / part
+            try:
+                mode = held.lstat().st_mode
+            except FileNotFoundError:
+                break
+            if depth == len(parts):
+                raise DockerImageConfigError(
+                    f"{prefix}: {source} would replace {held}, which the context already holds"
+                )
+            if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
+                kind = "a symbolic link" if stat.S_ISLNK(mode) else "not a directory"
+                raise DockerImageConfigError(
+                    f"{prefix}: {source} would be staged under {held}, which is {kind} "
+                    "in the context"
+                )
+
+
+def _check_context_files_source(prefix: str, source: Path) -> None:
+    """Refuse *source* unless it, and everything under it, resolves to files and directories."""
+    if not os.path.lexists(source):
+        raise DockerImageConfigError(f"{prefix}: source not found: {source}")
+
+    def resolved_mode(path: Path) -> int:
+        try:
+            return path.stat().st_mode
+        except (OSError, RuntimeError):
+            raise DockerImageConfigError(
+                f"{prefix}: {path} is a symbolic link that is dangling or loops"
+            ) from None
+
+    def walk(directory: Path, ancestry: "frozenset[str]") -> None:
+        # Loops are judged against the directories this branch is inside, so
+        # two sibling links to one directory are both fine.
+        for entry in sorted(directory.iterdir()):
+            mode = resolved_mode(entry)
+            if stat.S_ISDIR(mode):
+                real = os.path.realpath(entry)
+                if real in ancestry:
+                    raise DockerImageConfigError(
+                        f"{prefix}: {entry} links back to a directory it is inside"
+                    )
+                walk(entry, ancestry | {real})
+            elif not stat.S_ISREG(mode):
+                raise DockerImageConfigError(f"{prefix}: {entry} is neither a file nor a directory")
+
+    mode = resolved_mode(source)
+    if stat.S_ISDIR(mode):
+        walk(source, frozenset({os.path.realpath(source)}))
+    elif not stat.S_ISREG(mode):
+        raise DockerImageConfigError(f"{prefix}: {source} is neither a file nor a directory")
 
 
 def check_project_images(project: Project, image_names: "Iterable[str] | None" = None) -> None:
@@ -142,13 +223,11 @@ def build_command(root: Path, project: str, image: DockerImage, options: BuildOp
         context_arg = f"- < {path_operand(image_archive_path(root, project, image))}"
     else:
         remote_ctx = image_build_dir(root, project, image.name)
-        # Resolve the Dockerfile path relative to the staged context. If the
-        # user-declared Dockerfile lives outside the original context, the tar
-        # step put it at the root of remote_ctx under its basename.
-        try:
-            dockerfile_rel = image.dockerfile.relative_to(image.context).as_posix()
-        except ValueError:
-            dockerfile_rel = image.dockerfile.name
+        # The Dockerfile's path in the staged context: where staging relocated
+        # it, or its own path under the context.
+        dockerfile_rel = (
+            relocated_dockerfile(image) or image.dockerfile.relative_to(image.context).as_posix()
+        )
         dockerfile_arg = str(remote_ctx / dockerfile_rel)
         context_arg = path_operand(remote_ctx)
 

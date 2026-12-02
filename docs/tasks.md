@@ -112,6 +112,7 @@ line links to the one place that answers it.
 
 - deploy my first container — {ref}`First deploy <docker-first-deploy>`
 - build my images — {doc}`cli/docker/build`
+- put a file from elsewhere in the project into an image, or give a container a lab host's address — {ref}`A built image with lab data <docker-deliverable>`
 - bring up a compose stack on the lab — {doc}`cli/docker/compose/up`
 - swap a mock service for the real one — [Provider competition: swapping a mock for the real thing](cli/docker/use-cases.md#provider-competition-swapping-a-mock-for-the-real-thing)
 - run commands inside a container like any host — {ref}`Container hosts <docker-container-hosts>`

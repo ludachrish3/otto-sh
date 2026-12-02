@@ -162,14 +162,18 @@ under the names the product chose. So:
 - **The product stays deployable with no otto anywhere.** Hand the compose
   file to someone with no otto installed and it runs.
 
+(docker-fact-references)=
 ### The fact-reference namespace
+
+{doc}`deliverable` walks through one example end to end: a lab host's address
+in a use-case's `env`, read by a plain compose file.
 
 | Reference | Resolves to |
 | --------- | ----------- |
 | `${otto:use_case}` | The use-case name being deployed |
 | `${otto:compose_project}` | The compose project name ({ref}`below <docker-use-case-naming>`) |
-| `${otto:host.<id>.addr}` | Address of a named **unix** lab host in scope — including one that runs no containers, such as a DUT |
-| `${otto:parent.addr}` | Address of the parent this stack is being deployed to |
+| `${otto:host.<id>.addr}` | The {ref}`ip <host-ip-field>` of a named **unix** lab host in scope — including one that runs no containers, such as a DUT |
+| `${otto:parent.addr}` | The {ref}`ip <host-ip-field>` of the parent this stack is being deployed to |
 | `${otto:parent.id}` | The parent's lab id |
 
 "In scope" is each participating project's project scope (see {doc}`../projects`),

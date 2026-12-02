@@ -1,0 +1,12 @@
+# Plain compose, no otto anywhere: ${EDGE_ADDR} and ${PARENT_ADDR} are
+# compose's own interpolation. otto supplies their values from the use-case's
+# env table in .otto/settings.toml; by hand, set them in your shell.
+services:
+  api:
+    image: deliverable-api:latest
+    pull_policy: never
+    environment:
+      EDGE_ADDR: "${EDGE_ADDR}"
+      PARENT_ADDR: "${PARENT_ADDR}"
+    extra_hosts:
+      - "edge:${EDGE_ADDR}"

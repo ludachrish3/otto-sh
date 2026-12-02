@@ -539,6 +539,9 @@ name = "api"                              # the image name, verbatim: what
                                           # ("ghcr.io/me/api") and no tag
 dockerfile = "docker/api.Dockerfile"
 context = "docker"                        # a directory, or a tar archive
+context_files = { "vendor/sdk.tar.gz" = "third_party/sdk/sdk-1.0.tar.gz" }
+                                          # optional: path in the context =
+                                          # file or directory to place there
 
 [[docker.images]]
 name = "db"
@@ -579,6 +582,18 @@ the second. The one exception is an archive `context`, whose `dockerfile` is a
 path inside the archive. A Dockerfile or context that is not there is refused
 before anything is built, in one line naming the image, the key and the path it
 resolved to.
+
+`context_files` places files from elsewhere in the project into a directory
+context when otto stages it, for a Dockerfile that `ADD`s or `COPY`s them.
+Each key is the path inside the context, as the Dockerfile names it: relative,
+with forward slashes; `./x` and `x/` both mean `x`. Each value is a file or a
+directory, anchored to the project root like `dockerfile`. When settings load,
+otto refuses an empty or absolute key, a key that climbs out of the context
+with `..`, two keys that name the same path, one key under another (`a` and
+`a/b`), and `context_files` with an archive `context`. The rules checked
+against the disk, and what a build does with the files, are in
+{doc}`../cli/docker/build`; {doc}`../cli/docker/deliverable` is a worked
+example.
 
 `services` names the entries of *this* file's own `services:` block, and it is
 authoritative: it is the list otto registers container hosts from, not a hint.

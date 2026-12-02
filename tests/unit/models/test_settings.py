@@ -967,6 +967,7 @@ def test_the_settings_schema_gains_no_field_for_it():
         "context",
         "target",
         "build_args",
+        "context_files",
     }
 
 
@@ -1108,3 +1109,63 @@ def test_the_role_refusal_names_both_replacements():
 def test_settings_rejects_version_with_trailing_newline():
     with pytest.raises(ValidationError, match=r"must be MAJOR\.MINOR\.PATCH"):
         SettingsModel.model_validate({"name": "r", "version": "1.2.3\n"})
+
+
+def _ctx_files_entry(context_files: dict, context: str = "docker") -> dict:
+    return {
+        "name": "api",
+        "dockerfile": "docker/Dockerfile",
+        "context": context,
+        "context_files": context_files,
+    }
+
+
+def test_context_files_absent_gives_an_empty_tuple():
+    spec = DockerImageSpec.model_validate(_image_entry("api"))
+    assert spec.context_files == {}
+    assert spec.to_runtime().context_files == ()
+
+
+def test_context_files_values_anchor_to_the_project_root_and_keys_normalize(tmp_path):
+    spec = DockerImageSpec.model_validate(
+        _ctx_files_entry(
+            {"./vendor//sdk.tar.gz": "build/out/sdk.tar.gz", "certs/": "shared/certs"}
+        ),
+        context={"root": str(tmp_path)},
+    )
+    assert spec.to_runtime().context_files == (
+        ("certs", tmp_path / "shared" / "certs"),
+        ("vendor/sdk.tar.gz", tmp_path / "build" / "out" / "sdk.tar.gz"),
+    )
+
+
+@pytest.mark.parametrize(
+    "key", ["", ".", "/abs", "../x", "a/../../x", "a\\b", "a/..", "a/../", ".."]
+)
+def test_context_files_key_is_refused(key):
+    with pytest.raises(ValidationError, match="context_files") as exc:
+        DockerImageSpec.model_validate(_ctx_files_entry({key: "x"}))
+    text = str(exc.value)
+    assert "context_files" in text
+    assert repr(key) in text
+    assert "[[docker.images]] 'api'" in text
+
+
+def test_context_files_duplicate_destination_is_refused():
+    with pytest.raises(ValidationError, match="context_files") as exc:
+        DockerImageSpec.model_validate(_ctx_files_entry({"a/b": "x", "./a/b/": "y"}))
+    assert "'a/b'" in str(exc.value)
+    assert "'./a/b/'" in str(exc.value)
+
+
+def test_context_files_ancestor_key_is_refused():
+    with pytest.raises(ValidationError, match="context_files") as exc:
+        DockerImageSpec.model_validate(_ctx_files_entry({"a": "x", "a/b": "y"}))
+    assert "'a'" in str(exc.value)
+    assert "'a/b'" in str(exc.value)
+
+
+def test_context_files_with_an_archive_context_is_refused():
+    with pytest.raises(ValidationError, match="context_files") as exc:
+        DockerImageSpec.model_validate(_ctx_files_entry({"a": "x"}, context="ctx.tar.gz"))
+    assert "archive context is shipped unopened" in str(exc.value)

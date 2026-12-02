@@ -9,14 +9,18 @@ Run with:
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 import pytest_asyncio
 
 from otto.config.project import Project
+from otto.config.scope import DockerImage
 from otto.docker import build_images
 from otto.host.element import Element
 from otto.host.login_proxy import Cred
 from otto.host.unix_host import UnixHost
+from tests._fixtures.fake_project import fake_project
 from tests._fixtures.paths import TESTS_ROOT
 from tests._fixtures.scope_boundary import held_for_scope
 
@@ -75,3 +79,37 @@ async def test_build_tags_locally(parent, project1):
     # The daemon holds the image under exactly the declared name.
     result = await parent.exec("docker image inspect project1-api:latest")
     assert result.status.is_ok, f"image missing: {result.value}"
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_context_files_reach_the_build(parent, tmp_path):
+    """A ``context_files`` source outside the context is there for the Dockerfile's COPY.
+
+    The source is a symlink, so the build proves the content ships and not the link.
+    """
+    context = tmp_path / "ctx"
+    context.mkdir()
+    (context / "Dockerfile").write_text("FROM alpine:3.20\nCOPY vendor/payload.txt /payload.txt\n")
+    payload = tmp_path / "outside" / "payload.txt"
+    payload.parent.mkdir()
+    payload.write_text("context-files-payload\n")
+    linked = tmp_path / "outside" / "linked-payload.txt"
+    linked.symlink_to(payload)
+    image = DockerImage(
+        name="project1-context-files",
+        dockerfile=context / "Dockerfile",
+        context=context,
+        context_files=(("vendor/payload.txt", linked),),
+    )
+    # project1's name, so the build stages under the key this module's tests share.
+    project = fake_project(
+        "project1", docker_settings=SimpleNamespace(images=(image,), composes=(), use_cases=())
+    )
+    try:
+        built = await build_images(project=project, parent=parent)
+        assert built[image.name].is_ok, f"build failed: {built[image.name].result.value}"
+        shown = await parent.exec(f"docker run --rm {image.name}:latest cat /payload.txt")
+        assert shown.status.is_ok, shown.value
+        assert shown.value == "context-files-payload"
+    finally:
+        await parent.exec(f"docker image rm -f {image.name}:latest")
