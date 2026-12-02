@@ -651,6 +651,11 @@ depends_on = [
     # Both are foundation modules that never import upward.
     "otto.config.scope",
     "otto.declared",
+    # otto.params: lab_record.py asks contains_secret_type whether a field's
+    # type holds a secret, the one home of that decision, when it builds the
+    # plain-data record a fact reference reads. Function-local, so building a
+    # host never loads otto.params; otto.params does not import otto.host.
+    "otto.params",
 ]
 
 [[modules]]

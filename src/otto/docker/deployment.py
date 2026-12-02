@@ -15,6 +15,7 @@ up, unless ``own=True``).
 """
 
 import asyncio
+import copy
 import functools
 import logging
 import os
@@ -426,8 +427,9 @@ def _plan_host(
         # A per-project view: an adapter may only see the files it is
         # responsible for rendering, never a peer project's (spec §7). Handing
         # over the union would invite a project to render another's compose file
-        # and make the merge order decide who won.
-        project_facts = dict(facts)
+        # and make the merge order decide who won. Each adapter gets its own deep
+        # copy, so one adapter cannot change what the next one sees.
+        project_facts: dict[str, object] = copy.deepcopy(dict(facts))
         project_facts["files"] = {h: files_fact[h] for h in unit.handles}
         result = adapter(project_facts)
         results[unit.project.name] = result

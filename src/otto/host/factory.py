@@ -14,7 +14,13 @@ from .capability import (
     select_option_defaults,
     select_preferences,
 )
-from .construction import HostContext, HostSpecInContext, _declared_default, _effective_default
+from .construction import (
+    HostContext,
+    HostSpecInContext,
+    LabEntry,
+    _declared_default,
+    _effective_default,
+)
 from .dev_tool import apply_declared_dev_tools, apply_dev_tool_providers
 from .element import Element
 from .inventory_ref import InventoryRef, recording_fields
@@ -319,6 +325,9 @@ def _pipeline(
     # The id composes from the VALIDATED spec: a profile may default board or
     # slot, and a lax slot ("03", 3.0) reads as the int the built host keeps.
     host_id = make_host_id(element.name, spec.board, spec.slot)
+    # Kept as validated BEFORE [host_preferences] merge over it: a fact
+    # reference reads what the lab file says, not the project's preferences.
+    lab_entry = LabEntry(entry=host_data, spec=spec)
     flat: "dict[str, list[str]] | None" = None
     if preferences is not None:
         _check_preferences_shape(preferences)
@@ -340,7 +349,12 @@ def _pipeline(
             host_id=host_id,
         )
     context = HostContext(
-        element=element, entry=entry, profile=profile, host_id=host_id, preferences=flat
+        element=element,
+        entry=entry,
+        profile=profile,
+        host_id=host_id,
+        preferences=flat,
+        lab_entry=lab_entry,
     )
     return HostSpecInContext(spec=spec, context=context)
 

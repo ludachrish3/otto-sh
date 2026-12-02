@@ -1,6 +1,7 @@
-# Plain compose, no otto anywhere: ${EDGE_ADDR}, ${PARENT_ADDR} and
-# ${LOG_LEVEL} are compose's own interpolation. otto supplies their values:
-# the first two from the use-case's env table in .otto/settings.toml,
+# Plain compose, no otto anywhere: ${EDGE_ADDR}, ${EDGE_DATA_ADDR},
+# ${EDGE_VLAN}, ${PARENT_ADDR} and ${LOG_LEVEL} are compose's own
+# interpolation. otto supplies their values: the first four from the
+# use-case's env table in .otto/settings.toml,
 # LOG_LEVEL from the product's env_files. By hand, set them in your shell.
 services:
   api:
@@ -8,6 +9,8 @@ services:
     pull_policy: never
     environment:
       EDGE_ADDR: "${EDGE_ADDR}"
+      EDGE_DATA_ADDR: "${EDGE_DATA_ADDR}"
+      EDGE_VLAN: "${EDGE_VLAN}"
       PARENT_ADDR: "${PARENT_ADDR}"
       LOG_LEVEL: "${LOG_LEVEL}"
     extra_hosts:

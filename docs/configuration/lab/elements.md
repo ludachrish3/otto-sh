@@ -12,7 +12,7 @@ option tables stay on the host entries.
 | `name` | string | Element name — the human-readable name of the equipment, and the source of every child host's id (`slug(name)`; see {ref}`host-identity`).  Must slug to a non-empty token.  Required. |
 | `id` | integer | Data the author assigns to the element; reached as `host.element.id`, never part of any id.  Must be `>= 0`. |
 | `labs` | array of strings | Membership patterns, `re.fullmatch`-ed against a lab name (below).  Required and non-empty: an element that joins nothing is a mistake, and "every lab" is spelled `[".*"]`. |
-| `metadata` | object | Opaque element-level user data; otto never reads it.  Surfaces as `host.element.metadata` on every host of the element.  The element's `resources` below surface the same way, as `host.element.resources` (a frozenset). |
+| `metadata` | object | Opaque element-level user data; otto never interprets it, and a use-case's {ref}`fact references <docker-fact-references>` can pass its values to a container.  Surfaces as `host.element.metadata` on every host of the element.  The element's `resources` below surface the same way, as `host.element.resources` (a frozenset). |
 | `resources` | array of strings | Reservation identifiers for the element as one unit — the chassis, where the lab is too coarse and a slot too fine.  Combined with the lab's and each host's; see {doc}`../../cli/reservation/index`.  Defaults to empty. |
 | `hosts` | array of objects | The element's host entries — the [per-host fields](host-fields.md#per-host-fields).  Required and non-empty. |
 

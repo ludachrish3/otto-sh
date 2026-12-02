@@ -14,6 +14,8 @@
       "labs": ["example_lab"],
       "hosts": [
         { "ip": "192.0.2.20", "os_type": "unix",
+          "interfaces": { "eth1": "198.51.100.20" },
+          "metadata": { "vlan": 100 },
           "creds": [{ "login": "admin", "password": "changeme" }] }
       ]
     }

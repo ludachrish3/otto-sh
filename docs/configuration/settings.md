@@ -565,7 +565,7 @@ name = "integration"                     # fragments sharing a name join one
 composes = ["core"]                      # use-case. Handles from above.
 provides = "edge"                        # optional: candidate provider of a
 priority = 10                            # capability, higher priority wins
-env = { LOG_LEVEL = "debug", EDGE_ADDR = "${otto:parent.addr}" }
+env = { LOG_LEVEL = "debug", PARENT_ADDR = "${otto:parent.ip}" }
 pass_env = ["EDGE_TAG"]                  # allowlist copied from your shell
 ```
 

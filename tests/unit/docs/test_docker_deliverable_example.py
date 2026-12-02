@@ -77,14 +77,20 @@ def test_the_compose_file_reads_plain_variables_and_never_otto():
     assert list(yaml.safe_load(text)["services"]) == COMPOSE["services"]
 
 
-def test_every_env_value_is_a_fact_reference_to_a_unix_lab_host():
-    lab = json.loads((EXAMPLE / "lab_data" / "lab.json").read_text())
-    unix = {e["name"] for e in lab["elements"] if all(h["os_type"] == "unix" for h in e["hosts"])}
+def test_every_env_value_is_a_reference_to_a_field_the_lab_file_writes():
+    """Each reference is the path of a field in ``lab.json``, as the page's table says."""
     refs = [REFERENCE.fullmatch(v) for v in USE_CASE["env"].values()]
     assert all(refs), USE_CASE["env"]
     names = [m.group(1) for m in refs if m]
-    assert names == ["host.edge.addr", "parent.addr"]
-    assert "edge" in unix
+    assert names == [
+        "host.edge.ip",
+        "host.edge.interfaces.eth1.ip",
+        "host.edge.metadata.vlan",
+        "parent.ip",
+    ]
+    [edge] = _element("edge")["hosts"]
+    assert edge["interfaces"]["eth1"] == "198.51.100.20"  # the short form of {"ip": ...}
+    assert edge["metadata"]["vlan"] == 100
 
 
 def test_the_page_includes_only_markers_the_settings_file_has():
@@ -117,10 +123,15 @@ def test_the_dry_run_prints_what_the_page_shows(tmp_path: Path, monkeypatch: pyt
 LAB = json.loads((EXAMPLE / "lab_data" / "lab.json").read_text())
 
 
+def _element(name: str) -> dict:
+    """The lab element called *name*."""
+    [element] = [e for e in LAB["elements"] if e["name"] == name]
+    return element
+
+
 def _ip(host_id: str) -> str:
     """The ip of the one host of the lab element *host_id* (its host takes the element's name)."""
-    [element] = [e for e in LAB["elements"] if e["name"] == host_id]
-    [host] = element["hosts"]
+    [host] = _element(host_id)["hosts"]
     return host["ip"]
 
 
@@ -156,12 +167,18 @@ def test_every_reference_names_parent_or_a_host_id_in_the_lab():
             assert parts[1] in ids, path
 
 
-def test_the_values_the_page_states_are_the_lab_files_ips():
-    """The page's walk-through table pins each reference to the ip lab.json holds."""
+def test_the_values_the_page_states_are_the_lab_files_values():
+    """The page's walk-through table pins each reference to the value lab.json holds."""
     page = " ".join(PAGE.read_text().split())
     capable = [e["name"] for e in LAB["elements"] if e["hosts"][0].get("docker_capable")]
     assert capable == ["docker-host"]
-    expected = {"EDGE_ADDR": _ip("edge"), "PARENT_ADDR": _ip("docker-host")}
+    [edge] = _element("edge")["hosts"]
+    expected = {
+        "EDGE_ADDR": _ip("edge"),
+        "EDGE_DATA_ADDR": edge["interfaces"]["eth1"],
+        "EDGE_VLAN": str(edge["metadata"]["vlan"]),
+        "PARENT_ADDR": _ip("docker-host"),
+    }
     for key, ip in expected.items():
         row = re.search(rf"\| `{key}` \|[^\n]*?`{re.escape(ip)}`", PAGE.read_text())
         assert row, (key, ip)

@@ -113,7 +113,7 @@ line links to the one place that answers it.
 - deploy my first container — {ref}`First deploy <docker-first-deploy>`
 - build my images — {doc}`cli/docker/build`
 - put a file from elsewhere in the project into an image's build context — {ref}`A built image with lab data <docker-deliverable>`
-- write a compose file whose values come from the lab (substitute a lab host's address) — {ref}`A built image with lab data <docker-deliverable>`, with every reference in {ref}`The fact-reference namespace <docker-fact-references>`
+- write a compose file whose values come from the lab (a lab host's address, an interface, or your own free-form data in `metadata`) — {ref}`A built image with lab data <docker-deliverable>`, with every reference in {ref}`Fact references <docker-fact-references>`
 - bring up a compose stack on the lab — {doc}`cli/docker/compose/up`
 - make a compose stack a product that `otto run install` builds and brings up and `otto run cleanup` takes down — {ref}`The docker_compose kind <docker-compose-kind>`, worked end to end in {ref}`Make the stack a product <docker-deliverable-product>`
 - swap a mock service for the real one — [Provider competition: swapping a mock for the real thing](cli/docker/use-cases.md#provider-competition-swapping-a-mock-for-the-real-thing)

@@ -345,7 +345,7 @@ def test_facts_read_whole_lab(tmp_path, monkeypatch):
     facts = build_facts(
         selection, ctx.lab, compose_project="p", parent_id="a-jump", files={}, scratch_dir="/s"
     )
-    assert facts["parent"] == {"id": "a-jump", "addr": "192.0.2.2"}
+    assert (facts["parent"]["id"], facts["parent"]["ip"]) == ("a-jump", "192.0.2.2")
     assert "a-jump" in facts["hosts"]
 
 

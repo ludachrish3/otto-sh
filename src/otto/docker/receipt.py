@@ -22,8 +22,9 @@ it is staged under (a compose handle, a sidecar's name as the compose file
 writes it, a context entry's path inside the context), never its path on
 this machine, so moving the project directory changes no digest. The
 ``files`` fact (each compose handle's local path) is handed to adapters
-only; a fragment ``env`` cannot name it, so no local path reaches the
-digest through a fact reference. The
+only; a fragment ``env`` cannot name it. A host's own path-valued lab
+field (``toolchain.tools[*].source``) can be referenced, and is digested
+as the text it resolves to, like any other resolved value. The
 caller's env files are fingerprinted by content alone, in the order given:
 their order decides which value wins.
 

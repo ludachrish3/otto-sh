@@ -565,6 +565,31 @@ async def test_a_conflicting_selection_is_not_current_and_warns_naming_it(world,
 
 
 @pytest.mark.asyncio
+async def test_settings_still_spelling_addr_are_not_current_and_the_install_names_ip(world, caplog):
+    """The old spelling is caught by both hooks, and the install says how to migrate."""
+    from otto.docker.receipt import Receipt
+
+    world.projects = [
+        _project(
+            "a",
+            _frag(env={"EDGE": "${otto:parent.addr}"}),
+            composes=[_compose_file(world.tmp, "core", services=("api", "db"))],
+        )
+    ]
+    product = _build(world.host, build=False)
+    _daemon(world.host, receipt=Receipt(version=1, deploy="d", build=None))
+    with caplog.at_level(logging.WARNING, logger="otto.docker.compose_kind"):
+        assert (await _states(world, product))[1] is False
+    assert "'addr' is now 'ip'" in caplog.text
+    staged_before = list(world.host.staged)
+    with _install(world.lab, world.projects):
+        result = await product.install(world.host)
+    assert result.status is Status.Error
+    assert "${otto:parent.ip}" in result.msg
+    assert world.host.staged == staged_before, "refused before anything is staged"
+
+
+@pytest.mark.asyncio
 async def test_debug_logs_of_a_conflicting_selection_never_raise(world):
     _conflicting_world(world)
     product = _build(world.host, build=False)

@@ -8,8 +8,8 @@ four jobs:
 
 - your Dockerfile `ADD`s a tarball that lives elsewhere in your project, outside
   the image's build context;
-- your compose file needs a lab host's address, such as the device the
-  container talks to;
+- your compose file needs values from the lab, such as the address of the
+  device the container talks to, or a value in that device's `metadata`;
 - `otto run install` should build the image and bring the stack up, and
   `otto run cleanup` should take it down;
 - a program under test is installed into the container, and its coverage
@@ -101,8 +101,9 @@ The full rules for the key are in {doc}`../../configuration/settings`
 Lab data reaches a compose file in two halves, and each half is written in
 its own file.
 
-**The compose file** reads ordinary compose variables, `${EDGE_ADDR}` and
-`${PARENT_ADDR}`. It has no otto syntax in it. (`${LOG_LEVEL}` and the
+**The compose file** reads ordinary compose variables: `${EDGE_ADDR}`,
+`${EDGE_DATA_ADDR}`, `${EDGE_VLAN}` and `${PARENT_ADDR}`. It has no otto
+syntax in it. (`${LOG_LEVEL}` and the
 `volumes` entry are for steps 4 and 5.)
 
 ```{literalinclude} ../../examples/docker-deliverable/docker/api/compose.yml
@@ -127,52 +128,59 @@ together on one host ({doc}`use-cases`):
 :end-before: "# doc: end compose"
 ```
 
-`${otto:host.edge.addr}` and `${otto:parent.addr}` are fact references. A
-fact is a value otto derives from the lab and the deployment for a
-use-case's `env`. Otto replaces each one with a value from the lab when it
-previews (`-n`) and when it deploys. The result goes into the compose run's environment under the
-key's name, where compose's own `${EDGE_ADDR}` reads it.
+Each `${otto:...}` value is a **fact reference**. Otto replaces it with a
+value from the lab when it previews (`-n`) and when it deploys. The result
+goes into the compose run's environment under the key's name, where
+compose's own `${EDGE_ADDR}` reads it.
 
-### How a reference becomes a value
+(docker-deliverable-lab-data)=
+### Using lab data in the compose file
 
-The words in a reference are otto's **fact names**, not lab field names. A
-reference has a namespace, then for `host` a host id, then a fact:
-
-- `host.edge.addr`: `host` is the namespace, `edge` is the id of a lab host,
-  and `addr` is the fact. The `addr` fact reads that host's `ip` field.
-- `parent.addr`: `parent` is not an entry in the lab file. It stands for the
-  host the stack is deployed on: the one `--parent` names or, without it,
-  the one the lab's default rule picks ({ref}`Which host <docker-which-host>`).
-  In this example that is `docker-host`, the lab's only `docker_capable`
-  host (a lab host field: {doc}`../../configuration/lab/host-fields`). Its `addr` is again that host's `ip`.
-
-This is the example's lab file. Each lab element here has one host, which
-takes the element's `name` as its id. That is the simple case: an element
-with boards or slots forms its ids differently ({ref}`host-identity`), and
-`host.<id>` needs the real id. The host must also be a **unix** lab host
-(`os_type = "unix"`) that the project's `[project]` table admits
-({ref}`project-scope`). The highlighted lines are the two `ip`
-fields the references read:
+A reference is the path of a field in the lab file, written the way the lab
+file spells it. This is the example's lab file; the highlighted lines are the
+ones the references read:
 
 ```{literalinclude} ../../examples/docker-deliverable/lab_data/lab.json
 :language: json
-:emphasize-lines: 8, 16
+:emphasize-lines: 8, 16-18
 ```
 
-| Env key | Reference | Lab host it reads | Value |
-| ------- | --------- | ----------------- | ----- |
-| `EDGE_ADDR` | `${otto:host.edge.addr}` | `edge`, its `ip` | `192.0.2.20` |
-| `PARENT_ADDR` | `${otto:parent.addr}` | the parent, `docker-host`, its `ip` | `192.0.2.10` |
+| Env key | Reference | What it reads | Value |
+| ------- | --------- | ------------- | ----- |
+| `EDGE_ADDR` | `${otto:host.edge.ip}` | the `ip` of the host `edge` | `192.0.2.20` |
+| `EDGE_DATA_ADDR` | `${otto:host.edge.interfaces.eth1.ip}` | the address of `edge`'s interface `eth1` | `198.51.100.20` |
+| `EDGE_VLAN` | `${otto:host.edge.metadata.vlan}` | the `vlan` value in `edge`'s `metadata` | `100` |
+| `PARENT_ADDR` | `${otto:parent.ip}` | the `ip` of the parent, `docker-host` | `192.0.2.10` |
 
-Compose then reads each key as a plain variable: the `${EDGE_ADDR}` and
-`${PARENT_ADDR}` in `compose.yml` above.
+Read a reference left to right:
 
-Only the facts listed in
-{ref}`The fact-reference namespace <docker-fact-references>` exist. No other
-lab host field (`creds`, `os_type` and the rest) can be referenced, and the
-lab field name is not accepted in place of the fact name:
-`${otto:host.edge.ip}` is refused as an unknown fact reference, with an error
-that names the known forms and the hosts available.
+- `host.edge` names the lab host whose id is `edge`. Each lab element here
+  has one host, which takes the element's `name` as its id. An element with
+  boards or slots forms its ids differently ({ref}`host-identity`);
+  `otto host --list-hosts` prints every id.
+- The rest is the path inside that host's lab entry, with a `.` between the
+  keys: `ip`, `metadata.vlan`. The interface `eth1` is written in its short
+  form, an address alone, which is the same as a table whose `ip` is that
+  address, so its path is `interfaces.eth1.ip`.
+- `parent` stands for the host the stack is deployed on: the one `--parent`
+  names or, without it, the one the lab's default rule picks
+  ({ref}`Which host <docker-which-host>`). In this example that is
+  `docker-host`, the lab's only `docker_capable` host (a lab host field:
+  {doc}`../../configuration/lab/host-fields`). `parent.ip` reads the same
+  value as `host.docker-host.ip`.
+
+A number in the lab file arrives as its digits, so `EDGE_VLAN` is `100`.
+Only fields the lab entry writes can be referenced, and credentials never
+can. {ref}`docker-fact-references` has every rule, the element form, and
+what each refusal means. The forms this example does not use are there too:
+{ref}`an element's fields <docker-fact-references-elements>`, and
+{ref}`a list item or an interface whose name contains a dot
+<docker-fact-references-paths>`.
+
+To pass another lab value to the container, add its key in two places: in
+the use-case's `env` table in `.otto/settings.toml`, with the reference as
+its value, and in the compose file's `environment:` block, as a plain
+`${KEY}`.
 
 :::{important}
 Write `${otto:...}` only in the `env` table in `.otto/settings.toml`. Never
@@ -181,7 +189,8 @@ file, and docker compose does not know the syntax.
 :::
 
 Because the compose file reads only plain variables, it also runs without otto: set
-`EDGE_ADDR`, `PARENT_ADDR` and `LOG_LEVEL` in your shell and run
+`EDGE_ADDR`, `EDGE_DATA_ADDR`, `EDGE_VLAN`, `PARENT_ADDR` and `LOG_LEVEL` in
+your shell and run
 `docker compose up` from `docker/api/`.
 
 ## 3. Preview, then deploy
@@ -198,10 +207,16 @@ contacts no host, so it works with the example as shipped:
 ```
 
 The preview lists the env keys and shows the exact compose command. It
-replaces each value with `<redacted>`, because env values can be secrets.
+replaces each value with `<redacted>`, because env values can be secrets,
+and no option shows them. A preview that finishes still tells you every
+reference resolved: one that does not stops it with a message naming the
+key and the reference. Each value is the text at that path of the lab entry
+({ref}`how a value is written as text <docker-fact-references-paths>`), so
+the lab file tells you what it is. After a real deploy, the container's own
+environment shows what it got (below).
 Because this preview passes `--build`, it checks the image's
 `context_files` too (a plain `up` builds and checks nothing). A wrong
-`context_files` entry or an unknown fact reference stops the preview here
+`context_files` entry or a fact reference that does not resolve stops the preview here
 with one line naming the cause, before anything runs. To see the build
 command too, preview `otto -n docker compose build <use-case>` ({doc}`build`).
 
@@ -220,8 +235,16 @@ the tarball in its context. `--env-file` gives the compose file its
 $ otto --lab example_lab docker compose up --build --env-file docker/api/deliverable.env deliverable
 ```
 
-The container sees `EDGE_ADDR=192.0.2.20` and `PARENT_ADDR=192.0.2.10`, the
-addresses in `lab_data/lab.json`. Use your own lab's name and host ids in
+The container sees `EDGE_ADDR=192.0.2.20`, `EDGE_DATA_ADDR=198.51.100.20`,
+`EDGE_VLAN=100` and `PARENT_ADDR=192.0.2.10`, the values in
+`lab_data/lab.json`. To check, print the container's environment; the
+container is a host of its own, `docker-host.deliverable.api`
+({ref}`docker-container-hosts`):
+
+```console
+$ otto --lab example_lab host docker-host.deliverable.api exec "env"
+```
+ Use your own lab's name and host ids in
 place of `example_lab`, `docker-host` and `edge`, here and in the settings
 of steps 4 and 5, and change `[project] lab_patterns` in
 `.otto/settings.toml` to match your lab: it names `example_lab`, and a

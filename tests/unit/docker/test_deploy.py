@@ -124,7 +124,7 @@ def _no_container_id_wait():
 def single(tmp_path):
     """One project, one fragment, one docker-capable host, wired up."""
     compose = _compose_file(tmp_path, "core")
-    project = _project("a", _frag(env={"EDGE_ADDR": "${otto:parent.addr}"}), composes=[compose])
+    project = _project("a", _frag(env={"EDGE_ADDR": "${otto:parent.ip}"}), composes=[compose])
     host = _wire(_host("test3", "10.10.200.13"))
     return SimpleNamespace(project=project, host=host, lab=_lab(host), compose=compose)
 
@@ -450,6 +450,34 @@ async def test_adapter_facts_carry_only_its_own_projects_handles(tmp_path):
         await deploy("integration", parent="test3")
 
     assert seen == {"a": ["acore"], "b": ["bcore"]}
+
+
+@pytest.mark.asyncio
+async def test_each_adapter_gets_its_own_copy_of_the_facts(tmp_path):
+    """One adapter changing its facts, however deep, changes nothing the next one sees."""
+    a = _project("a", _frag(composes=("acore",)), composes=[_compose_file(tmp_path, "acore")])
+    b = _project(
+        "b",
+        _frag(composes=("bcore",)),
+        composes=[_compose_file(tmp_path, "bcore", services=("web",))],
+    )
+    lab = _lab(_wire(_host("test3", "10.10.200.13")))
+    seen: dict[str, dict] = {}
+
+    def _adapter_for(project_name, _use_case):
+        def _adapter(facts):
+            seen[project_name] = dict(facts["hosts"]["test3"])
+            facts["hosts"]["test3"]["ip"] = "changed"
+            facts["hosts"]["test3"].setdefault("metadata", {})["x"] = 1
+            facts["elements"].clear()
+            return AdapterResult()
+
+        return _adapter
+
+    with _install(lab, [a, b]), patch.object(deploy_mod, "adapter_for", side_effect=_adapter_for):
+        await deploy("integration", parent="test3")
+
+    assert seen["a"] == seen["b"] == {"id": "test3", "ip": "10.10.200.13"}
 
 
 @pytest.mark.asyncio
