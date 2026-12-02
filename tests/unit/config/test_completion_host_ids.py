@@ -191,23 +191,39 @@ def test_by_lab_buckets_hold_the_container_ids_the_lab_filter_synthesizes(tmp_pa
         assert sorted({*ids, "local"}) == collect_host_ids([project], lab_names=[lab])
 
 
-def test_container_ids_sit_under_the_default_parent_only(tmp_path: Path) -> None:
-    """Two docker-capable hosts in one lab: only the ranked one is a parent (one rule)."""
+def test_container_ids_sit_under_every_docker_capable_host(tmp_path: Path) -> None:
+    """Two docker-capable hosts in one lab: either can be a ``--parent``, so both offer the ids."""
     compose = SimpleNamespace(services=("api",))
     ranked = {**_TEST2, "docker_capable": True, "docker_priority": 3}
     project = _project_with_docker(tmp_path, [_TEST1_DOCKER, ranked], compose)
 
     ids = collect_host_ids([project], lab_names=["unix"])
     assert "test2.myrepo.api" in ids
-    assert "test1.myrepo.api" not in ids
-    assert collect_host_ids_by_lab([project])["unix"] == ["test1", "test2", "test2.myrepo.api"]
+    assert "test1.myrepo.api" in ids
+    assert collect_host_ids_by_lab([project])["unix"] == [
+        "test1",
+        "test1.myrepo.api",
+        "test2",
+        "test2.myrepo.api",
+    ]
 
 
-def test_a_lab_the_rule_refuses_offers_no_container_ids(tmp_path: Path) -> None:
-    """Two docker-capable hosts tied at the default priority: no parent, no ids."""
+def test_a_lab_the_rule_refuses_still_offers_ids_under_each_capable_host(tmp_path: Path) -> None:
+    """Two docker-capable hosts tied at the default priority: no default, both still parents."""
     compose = SimpleNamespace(services=("api",))
     tied = {**_TEST2, "docker_capable": True}
     project = _project_with_docker(tmp_path, [_TEST1_DOCKER, tied], compose)
 
-    assert collect_host_ids([project], lab_names=["unix"]) == ["local", "test1", "test2"]
-    assert collect_host_ids_by_lab([project])["unix"] == ["test1", "test2"]
+    assert collect_host_ids([project], lab_names=["unix"]) == [
+        "local",
+        "test1",
+        "test1.myrepo.api",
+        "test2",
+        "test2.myrepo.api",
+    ]
+    assert collect_host_ids_by_lab([project])["unix"] == [
+        "test1",
+        "test1.myrepo.api",
+        "test2",
+        "test2.myrepo.api",
+    ]

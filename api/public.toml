@@ -478,6 +478,62 @@ subclass = false
 construct = false
 subclass = false
 
+[symbols."otto.docker:DockerComposeProduct.get_logs"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.docker:DockerComposeProduct.get_debug_logs"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.docker:DockerComposeProduct.instrumented"]
+implementer = true
+why = "implementer-facing"
+
+[symbols."otto.docker:DockerComposeProduct.prepare_coverage"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.docker:DockerComposeProduct.reset_coverage"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.docker:DockerComposeProduct.install"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.docker:DockerComposeProduct.plan"]
+implementer = true
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.docker:DockerComposeProduct.is_installed"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.docker:DockerComposeProduct.is_current"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.docker:DockerComposeProduct.stage"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.docker:DockerComposeProduct.uninstall"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.docker:DockerComposeProduct.resolved_stage_dir"]
+positional = ["host"]
+
+[symbols."otto.docker:DockerComposeProduct.from_entry"]
+positional = ["entry", "host"]
+why = "implementer-facing"
+
 [symbols."otto.docker:DockerVerbError"]
 positional = ["message"]
 
@@ -507,11 +563,19 @@ subclass = false
 construct = false
 subclass = false
 
+[symbols."otto.docker:PlannedTransfer"]
+construct = false
+subclass = false
+
 [symbols."otto.docker:ProjectBuild"]
 construct = false
 subclass = false
 
 [symbols."otto.docker:TeardownReport"]
+construct = false
+subclass = false
+
+[symbols."otto.docker:UseCasePlan"]
 construct = false
 subclass = false
 
@@ -530,6 +594,9 @@ positional = ["use_case"]
 
 [symbols."otto.docker:get_container_host"]
 positional = ["host_id"]
+
+[symbols."otto.docker:plan_use_case"]
+positional = ["use_case"]
 
 [symbols."otto.docker:register_compose_adapter"]
 positional = ["use_case"]
@@ -1083,6 +1150,10 @@ positional = ["host"]
 why = "implementer-facing"
 
 [symbols."otto.host.product:Product.is_installed"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host.product:Product.is_current"]
 positional = ["host"]
 why = "implementer-facing"
 
@@ -2164,6 +2235,10 @@ positional = ["host"]
 why = "implementer-facing"
 
 [symbols."otto.host:Product.is_installed"]
+positional = ["host"]
+why = "implementer-facing"
+
+[symbols."otto.host:Product.is_current"]
 positional = ["host"]
 why = "implementer-facing"
 
@@ -3521,6 +3596,9 @@ implementer = true
 [symbols."otto.project:ProjectActions.is_uninstalled"]
 implementer = true
 
+[symbols."otto.project:ProjectActions.out_of_date"]
+implementer = true
+
 [symbols."otto.project:ProjectActions.status"]
 implementer = true
 positional = ["opts"]
@@ -4006,6 +4084,9 @@ why = "implementer-facing"
 implementer = true
 
 [symbols."otto:ProjectActions.is_uninstalled"]
+implementer = true
+
+[symbols."otto:ProjectActions.out_of_date"]
 implementer = true
 
 [symbols."otto:ProjectActions.status"]

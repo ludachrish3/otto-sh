@@ -520,7 +520,7 @@ def test_a_counting_option_records_that_it_takes_no_value() -> None:
 def test_the_two_schema_constants_move_together() -> None:
     import otto._shim_complete
 
-    assert otto._shim_complete.SCHEMA == cc.SCHEMA_VERSION == 36
+    assert otto._shim_complete.SCHEMA == cc.SCHEMA_VERSION == 37
 
 
 def test_an_older_cache_is_not_served(tmp_path: Path, monkeypatch) -> None:

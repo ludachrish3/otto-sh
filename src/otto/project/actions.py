@@ -33,7 +33,9 @@ orchestrator's to perform once (spec section 5):
 """
 
 import dataclasses
+import functools
 import logging
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from .. import layout
@@ -91,6 +93,75 @@ def _owned(items: "list[_OwnedT]", owner: str) -> "list[_OwnedT]":
     project's actions, so no project's default touches it.
     """
     return [item for item in items if item.owner == owner]
+
+
+@dataclasses.dataclass(frozen=True)
+class HostPhases:
+    """A fleet split for one owner's install and teardown (:func:`host_phases`).
+
+    Attributes:
+        creating: The hosts carrying a product of the owner's that creates hosts.
+        rest: Every other host, in fleet order.
+    """
+
+    creating: "list[Host]"
+    rest: "list[Host]"
+
+    @property
+    def phased(self) -> bool:
+        """Whether any host creates hosts; when not, every body is one walk."""
+        return bool(self.creating)
+
+    def install_order(self) -> "list[list[Host]]":
+        """Return the phases in install order: the creating hosts, then the rest."""
+        return [self.creating, self.rest]
+
+    def teardown_order(self) -> "list[list[Host]]":
+        """Return the phases in teardown order: the rest, then the creating hosts."""
+        return [self.rest, self.creating]
+
+
+def uninstall_overridden(actions: "ProjectActions") -> bool:
+    """Whether *actions*' class replaces the default :meth:`ProjectActions.uninstall`.
+
+    Cleanup's product half is ``self.uninstall``: an override replaces it, so
+    cleanup is then not phased, and its preview names that half as a gap.
+    """
+    return type(actions).uninstall is not ProjectActions.uninstall
+
+
+def host_phases(hosts: "Sequence[Host]", owner: str) -> HostPhases:
+    """Split *hosts* into :class:`HostPhases` for *owner*'s install and teardown.
+
+    ``creating`` are the hosts on which a product owned by *owner* has
+    :attr:`~otto.host.product.Product.creates_hosts` -- an install that brings
+    up other lab hosts, such as a compose stack whose containers carry
+    products of their own. ``rest`` is every other host, in the given order.
+
+    The split is BY HOST: a creating host is handled whole in its phase, with
+    every product of *owner*'s it carries. The default ``install`` walks
+    ``creating`` first and then the rest; ``uninstall`` and ``cleanup`` walk
+    the rest first and ``creating`` last, so the hosts a stack created are
+    torn down while they still exist. With ``creating`` empty every body is
+    the single walk it always was. The previews order their hosts with this
+    same split.
+    """
+    creating: list[Host] = []
+    rest: list[Host] = []
+    for host in hosts:
+        owned = _owned(host.products, owner)
+        (creating if any(p.creates_hosts for p in owned) else rest).append(host)
+    return HostPhases(creating=creating, rest=rest)
+
+
+def _is_member(ids: "frozenset[str]", host: "Host") -> bool:
+    """Whether *host* is one of *ids*: a phase's walk filter, bound with ``partial``."""
+    return host.id in ids
+
+
+def _phase_filter(hosts: "Sequence[Host]") -> "Callable[[Host], bool]":
+    """Return the ``filter=`` that walks exactly *hosts*, matched by host id."""
+    return functools.partial(_is_member, frozenset(h.id for h in hosts))
 
 
 _REQUIRE_PRODUCT_LOGS_CONTRADICTION = (
@@ -540,8 +611,31 @@ class ProjectActions:
         declaration order -- which is already project-dependency order, because
         bootstrap imports init modules topologically and providers append in
         registration order.
+
+        A host carrying a product of this project's that creates hosts
+        (:func:`host_phases`) installs FIRST, alone; the rest of the fleet is
+        then enumerated afresh, so the hosts that install brought up are the
+        live ones, and installs only when the first pass succeeded.
         """
-        return _reduce_results(await self.ctx.do_for_all_hosts(_dispatch_install))
+        phases = host_phases(list(self.ctx.all_hosts()), self.project.name)
+        if not phases.phased:
+            return _reduce_results(await self.ctx.do_for_all_hosts(_dispatch_install))
+        results: list[Result] = []
+        for index in range(len(phases.install_order())):
+            if index:
+                # A later phase is read from a fresh enumeration: the hosts the
+                # earlier phase brought up are the live ones.
+                phases = host_phases(list(self.ctx.all_hosts()), self.project.name)
+            hosts = phases.install_order()[index]
+            if not hosts:
+                continue
+            outcome = _reduce_results(
+                await self.ctx.do_for_all_hosts(_dispatch_install, filter=_phase_filter(hosts))
+            )
+            results.append(outcome)
+            if not outcome.is_ok:
+                break
+        return _reported(*results)
 
     @instruction(
         options=UninstallOptions,
@@ -561,12 +655,28 @@ class ProjectActions:
         verb's own contract. Debug logs are NOT gathered here and there is no
         flag to ask for them: they are host-level, belong to no project, and the
         orchestrator sweeps them once after every project has torn down.
+
+        A host carrying a product of this project's that creates hosts
+        (:func:`host_phases`) is uninstalled LAST, after every other host, so
+        the hosts it created are torn down while they still exist.
         """
+        phases = host_phases(list(self.ctx.all_hosts()), self.project.name)
+        if not phases.phased:
+            return await self._uninstall_hosts(opts, None)
+        return _reported(
+            *[await self._uninstall_hosts(opts, p) for p in phases.teardown_order() if p]
+        )
+
+    async def _uninstall_hosts(
+        self, inst: UninstallOptions, hosts: "Sequence[Host] | None"
+    ) -> Result:
+        """Run the default uninstall walk over *hosts* (``None``: the whole fleet)."""
         return _reduce_results(
             await self.ctx.do_for_all_hosts(
                 _dispatch_uninstall,
-                get_product_logs=opts.product_logs,
+                get_product_logs=inst.product_logs,
                 get_debug_logs=False,
+                filter=None if hosts is None else _phase_filter(hosts),
             )
         )
 
@@ -630,11 +740,48 @@ class ProjectActions:
         base = UninstallOptions(product_logs=opts.product_logs)
         inst = _options_for(self, "uninstall", base, "cleanup")
         laid = (base,) if inst is base else (base, inst)
+        phases = HostPhases(creating=[], rest=[])
+        if not uninstall_overridden(self):
+            phases = host_phases(list(self.ctx.all_hosts()), self.project.name)
+        if not phases.phased:
+            steps = await self._cleanup_hosts(laid, inst, None)
+        else:
+            # Phased: every step on the rest, then every step on the creating
+            # hosts, so the hosts a stack created go before the stack.
+            steps = [
+                result
+                for phase in phases.teardown_order()
+                if phase
+                for result in await self._cleanup_hosts(laid, inst, phase)
+            ]
+        staging = _reduce_results(
+            await self.ctx.do_for_all_hosts(
+                _dispatch_remove_docker_staging, self.project, with_owner=False
+            )
+        )
+        return _reported(*steps, staging)
+
+    async def _cleanup_hosts(
+        self,
+        laid: "tuple[UninstallOptions, ...]",
+        inst: UninstallOptions,
+        hosts: "Sequence[Host] | None",
+    ) -> list[Result]:
+        """Cleanup's per-host steps over *hosts*, in order; ``None`` is the whole fleet.
+
+        Over the whole fleet the product half is ``self.uninstall`` (an
+        override is honoured); over one phase it is the default walk on that
+        phase's hosts, which is only reached when ``uninstall`` is the default.
+        """
+        walk = None if hosts is None else _phase_filter(hosts)
         with own_options(*laid, gives=("product_logs",)):
-            uninstalled = await self.uninstall(inst)
+            if hosts is None:
+                uninstalled = await self.uninstall(inst)
+            else:
+                uninstalled = await self._uninstall_hosts(inst, hosts)
         from ..host.cov_sweep import warn_if_counters_discarded  # lazy: import-light
 
-        swept = await self.ctx.do_for_all_hosts(_dispatch_remove_coverage_dirs)
+        swept = await self.ctx.do_for_all_hosts(_dispatch_remove_coverage_dirs, filter=walk)
         coverage = _reduce_results(swept)
         warn_if_counters_discarded(
             self.ctx.policy,
@@ -644,14 +791,13 @@ class ProjectActions:
                 if host.id in swept
             ],
         )
-        tools = _reduce_results(await self.ctx.do_for_all_hosts(_dispatch_uninstall_dev_tools))
-        staged = _reduce_results(await self.ctx.do_for_all_hosts(_dispatch_remove_staged_files))
-        staging = _reduce_results(
-            await self.ctx.do_for_all_hosts(
-                _dispatch_remove_docker_staging, self.project, with_owner=False
-            )
+        tools = _reduce_results(
+            await self.ctx.do_for_all_hosts(_dispatch_uninstall_dev_tools, filter=walk)
         )
-        return _reported(uninstalled, coverage, tools, staged, staging)
+        staged = _reduce_results(
+            await self.ctx.do_for_all_hosts(_dispatch_remove_staged_files, filter=walk)
+        )
+        return [uninstalled, coverage, tools, staged]
 
     ####################
     #  Logs
@@ -834,6 +980,33 @@ class ProjectActions:
         if total == 0 or installed == 0:
             return InstallState.UNINSTALLED
         return InstallState.INSTALLED if installed == total else InstallState.PARTIAL
+
+    async def out_of_date(self) -> list[str]:
+        """Name each of this project's products that is installed but not current.
+
+        Each entry is ``"<host id>/<product>"``, for every owned product whose
+        :meth:`otto.host.product.Product.is_current` answers False. A separate
+        question from :meth:`status`, never folded into it: an out-of-date
+        product is still installed, so it never makes a project PARTIAL and
+        never changes the status exit code. ``status`` reads it only for a
+        project that answered INSTALLED, which is why this asks currency
+        alone and never ``is_installed`` again.
+
+        It asks only ``is_current`` and makes no docker probe of its own: the
+        default :meth:`status` counts a stopped container's products as not
+        installed, so a project with one is never INSTALLED and is never asked
+        this. A project that overrides :meth:`status` can override this too.
+
+        A project whose freshness comes from something otto cannot see
+        overrides this, as it overrides :meth:`status`.
+        """
+        stale: list[str] = []
+        for host in self.ctx.all_hosts():
+            owned = _owned(host.products, self.project.name)
+            if not owned:
+                continue
+            stale += [f"{host.id}/{p.name}" for p in owned if not await p.is_current(host)]
+        return stale
 
     async def is_uninstalled(self) -> bool:
         """Whether none of this project's products is installed anywhere on the fleet.

@@ -192,6 +192,7 @@ hosts actually available — nothing is staged and nothing is started.
 Anything not matching `${otto:` is passed through untouched, so a product
 `${VAR}` string is safe to use as a literal value.
 
+(docker-env-channels)=
 ## Where values come from: the env channels
 
 The templating above is channel 1. There are three, merged in order, each
@@ -453,6 +454,7 @@ services:
     user: ${SERVICE_USER:-1000:1000}   # runtime user — the compose file's concern, lab-varied via env
 ```
 
+(docker-project-adapter)=
 ## The project adapter
 
 For values only code can compute, or for compose files that must be *rendered*
@@ -511,6 +513,9 @@ the positionals stay unambiguous. `up` composes just the named services
 (compose may also start their `depends_on` dependencies); `down` stops and
 removes just their containers, leaving the rest of the stack and its network
 standing. Registration and unregistration scope to the named services too.
+
+A use-case can also be declared as a product ({ref}`docker-compose-kind`);
+the verbs reach its stack by their parent rule ({ref}`Which host <docker-which-host>`).
 
 With no use-case named at all, `up` and `down` pick the only declared one.
 Zero or several is a hard error listing them — never a quiet no-op.

@@ -109,10 +109,26 @@ async def render_status(report: "ProjectStatus", source: "OptionsSource") -> Res
             # the row.
             table.add_row(literal_cell(project_name), Text(_skipped_cell(row), style="dim"))
         rprint(table)
+    _print_out_of_date(report)
     if full:
         _print_scoping(report.scoping)
         _print_cleanliness(await orchestrator.cleanliness())
     return STATE_ANSWERS[report.overall]
+
+
+def _print_out_of_date(report: "ProjectStatus") -> None:
+    """Print one line per installed product that is out of date, in project order.
+
+    A ``Text``, not markup, because host ids and product names come from the
+    lab and the project. Prints nothing when no product is out of date, so the
+    display of a current lab is unchanged.
+    """
+    from rich import print as rprint
+    from rich.text import Text
+
+    for stale in report.out_of_date.values():
+        for entry in stale:
+            rprint(Text(f"  {entry}: installed, out of date (run install to update)"))
 
 
 def _skipped_cell(row: "ProjectScopeSummary") -> str:

@@ -610,3 +610,108 @@ async def test_a_provider_built_shell_subclass_defining_its_three_hooks_runs_and
     plan = product.plan(host)
     assert plan.stage
     assert not plan.install_refused
+
+
+# ── a kind registered with its class: a ``class =`` entry may subclass it ─────
+
+EXT = "tests._fixtures.class_products_external"
+UNIMPORTED = "tests._fixtures.class_products_unimported"
+
+
+def _register_external(kind_class):
+    from otto.host.product import register_product_kind
+    from otto.registry import Ref
+
+    register_product_kind("external", Ref(target=f"{EXT}:external_kind"), kind_class=kind_class)
+
+
+@pytest.mark.parametrize("by_ref", [True, False], ids=["ref", "class"])
+def test_a_class_entry_subclassing_a_registered_kind_class_is_built_as_that_kind(by_ref):
+    from otto.registry import Ref
+    from tests._fixtures import class_products_external as ext
+
+    _register_external(Ref(target=f"{EXT}:ExternalProduct") if by_ref else ext.ExternalProduct)
+    built = PRODUCT_KIND_BUILDER.build([_entry(f"{EXT}:SubOfExternal")], _Host())[0]
+    assert type(built) is ext.SubOfExternal
+    assert shell_kind.kind_class_of(ext.SubOfExternal) is ext.ExternalProduct
+    assert shell_kind.product_kind_classes()["external"] is ext.ExternalProduct
+
+
+def test_a_class_subclassing_no_kind_is_refused_naming_every_kind_by_its_facade_path():
+    from otto.host.product import register_product_kind
+    from otto.registry import Ref
+
+    register_product_kind(
+        "compose",
+        Ref(target="otto.docker.compose_kind:_compose_kind"),
+        kind_class=Ref(target="otto.docker.compose_kind:DockerComposeProduct"),
+    )
+    _register_external(Ref(target=f"{EXT}:ExternalProduct"))
+    with pytest.raises(ValueError, match="is not a subclass") as caught:
+        PRODUCT_KIND_BUILDER.build([_entry(f"{MOD}:NotAProduct")], _Host())
+    assert str(caught.value).endswith(
+        "subclass one of: otto.host.ShellProduct, otto.host.KmodProduct, "
+        "otto.host.DockerImageProduct, otto.host.EmbeddedProduct, "
+        f"otto.docker.DockerComposeProduct, {EXT}:ExternalProduct"
+    )
+
+
+def test_resolving_ordinary_class_entries_never_imports_an_unrelated_kind_module():
+    import sys
+
+    from otto.host.dev_tool import register_dev_tool_kind
+    from otto.host.product import register_product_kind
+    from otto.registry import Ref
+
+    sys.modules.pop(UNIMPORTED, None)
+    register_product_kind(
+        "unimported",
+        Ref(target=f"{UNIMPORTED}:unimported_kind"),
+        kind_class=Ref(target=f"{UNIMPORTED}:UnimportedProduct"),
+    )
+    register_dev_tool_kind(
+        "unimported",
+        Ref(target=f"{UNIMPORTED}:unimported_kind"),
+        kind_class=Ref(target=f"{UNIMPORTED}:UnimportedTool"),
+    )
+    PRODUCT_KIND_BUILDER.build([_entry(f"{MOD}:OverridesInstall")], _Host())
+    DEV_TOOL_KIND_BUILDER.build(
+        [_entry(f"{MOD}:ToolOverridesInstall", seam="dev_tools", check="test -x p")], _Host()
+    )
+    assert UNIMPORTED not in sys.modules
+
+
+@pytest.mark.parametrize("by_ref", [True, False], ids=["ref", "class"])
+def test_a_kind_class_without_from_entry_is_refused_naming_it(by_ref):
+    from otto.host.product import register_product_kind
+    from otto.registry import Ref
+    from tests._fixtures import class_products_external as ext
+
+    kind_class = Ref(target=f"{EXT}:NoFromEntry") if by_ref else ext.NoFromEntry
+    refusal = r"kind 'bad': kind class .*NoFromEntry.* has no from_entry"
+    if by_ref:  # a Ref'd class is checked once imported, at the kind's first read
+        register_product_kind("bad", Ref(target=f"{EXT}:external_kind"), kind_class=kind_class)
+        with pytest.raises(TypeError, match=refusal):
+            PRODUCT_KINDS.get("bad")
+    else:
+        with pytest.raises(TypeError, match=refusal):
+            register_product_kind("bad", Ref(target=f"{EXT}:external_kind"), kind_class=kind_class)
+
+
+def test_restoring_the_registry_restores_the_kind_class_list():
+    from otto.registry import Ref
+
+    before = dict(shell_kind.product_kind_classes())
+    state = PRODUCT_KINDS._snapshot()
+    _register_external(Ref(target=f"{EXT}:ExternalProduct"))
+    assert "external" in shell_kind.product_kind_classes()
+    PRODUCT_KINDS._restore(state)
+    assert shell_kind.product_kind_classes() == before
+
+
+def test_the_built_in_kinds_carry_their_classes_on_the_registry():
+    from otto.registry import Ref
+
+    for registry in (PRODUCT_KINDS, DEV_TOOL_KINDS):
+        for _name, entry in registry.raw_items():
+            assert isinstance(entry.kind_class, (type, Ref))

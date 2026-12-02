@@ -258,6 +258,36 @@ def _contain_data_profile_errors(projects: "list[Project]", errors: list[Bootstr
             errors.append(BootstrapError(project.root, source=str(TOML_SETTINGS_PATH), cause=e))
 
 
+def _register_compose_kind() -> None:
+    """Register otto's ``docker_compose`` product kind, by reference, before any project's init.
+
+    A declared product reaches a host only from a composed project, so every
+    path that builds hosts from a lab (the run's lab, the listing and doctor
+    paths, a repository read directly) composes through here first. Nothing
+    of :mod:`otto.docker` is imported: the kind's module is imported only
+    when an entry names the kind.
+
+    The entry yields: a project that registers its own ``docker_compose``
+    kind, from an init module or later, replaces otto's with a warning
+    instead of being refused. A name already taken (a project's kind, or
+    otto's from an earlier composition) is left alone.
+    """
+    from .declared import KindEntry
+    from .host.product import PRODUCT_KINDS
+    from .registry import Ref
+
+    if "docker_compose" in PRODUCT_KINDS:
+        return
+    PRODUCT_KINDS.register(
+        name="docker_compose",
+        entry=KindEntry(
+            Ref(target="otto.docker.compose_kind:_docker_compose_kind"),
+            kind_class=Ref(target="otto.docker.compose_kind:DockerComposeProduct"),
+        ),
+        yielding=True,
+    )
+
+
 def bootstrap() -> BootstrapResult:
     """Run the composition root (idempotent): discovery, dependency pass, registration.
 
@@ -320,6 +350,7 @@ def bootstrap() -> BootstrapResult:
         from .project import actions
 
         actions.declare()
+        _register_compose_kind()
         for project in resolution.ordered:
             project.add_libs_to_pythonpath()
             with registering_project(project.name):

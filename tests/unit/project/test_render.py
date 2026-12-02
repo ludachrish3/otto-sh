@@ -97,3 +97,25 @@ async def test_a_project_name_prints_literally_in_the_status_table(capsys, monke
     report = ProjectStatus(overall=state, projects={"[red]p": state}, scoping={})
     await render_status(report, OptionsSource.from_kwargs({"full": False}))
     assert "[red]p" in capsys.readouterr().out
+
+
+@pytest.mark.asyncio
+async def test_each_out_of_date_product_prints_one_line_after_the_status_table(capsys) -> None:
+    state = InstallState.INSTALLED
+    plain = ProjectStatus(overall=state, projects={"acme": state}, scoping={})
+    await render_status(plain, OptionsSource.from_kwargs({"full": False}))
+    before = capsys.readouterr().out
+    stale = ProjectStatus(
+        overall=state,
+        projects={"acme": state},
+        scoping={},
+        out_of_date={"acme": ["h0/app", "h1/db"]},
+    )
+    result = await render_status(stale, OptionsSource.from_kwargs({"full": False}))
+    # The exit code is the install state alone: an out-of-date lab is still INSTALLED.
+    assert result == STATE_ANSWERS[state]
+    out = capsys.readouterr().out
+    assert out == before + (
+        "  h0/app: installed, out of date (run install to update)\n"
+        "  h1/db: installed, out of date (run install to update)\n"
+    )

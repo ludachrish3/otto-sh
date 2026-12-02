@@ -1,6 +1,7 @@
-# Plain compose, no otto anywhere: ${EDGE_ADDR} and ${PARENT_ADDR} are
-# compose's own interpolation. otto supplies their values from the use-case's
-# env table in .otto/settings.toml; by hand, set them in your shell.
+# Plain compose, no otto anywhere: ${EDGE_ADDR}, ${PARENT_ADDR} and
+# ${LOG_LEVEL} are compose's own interpolation. otto supplies their values:
+# the first two from the use-case's env table in .otto/settings.toml,
+# LOG_LEVEL from the product's env_files. By hand, set them in your shell.
 services:
   api:
     image: deliverable-api:latest
@@ -8,5 +9,10 @@ services:
     environment:
       EDGE_ADDR: "${EDGE_ADDR}"
       PARENT_ADDR: "${PARENT_ADDR}"
+      LOG_LEVEL: "${LOG_LEVEL}"
     extra_hosts:
       - "edge:${EDGE_ADDR}"
+    # A directory on the docker host, mounted into the container. The agent
+    # product's cov_dir is under /cov, so its counters are written here.
+    volumes:
+      - /tmp/deliverable-cov:/cov

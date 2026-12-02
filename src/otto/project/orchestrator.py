@@ -1359,10 +1359,23 @@ async def status(*, opts: "StatusOptions | OptionsSource | None" = None) -> Proj
         # Every counted body's options are built before the first is asked.
         built = _body_options((body for _project, _actions, body in counted), source)
         states: "dict[str, InstallState]" = {}
+        out_of_date: "dict[str, list[str]]" = {}
         for project, actions, body in counted:
             method = getattr(actions, body.method_name)
             states[project.name] = await _call_body(method, body.options_cls, built)
-    return ProjectStatus(overall=_combine("status", states), projects=states, scoping=scoping)
+            # Freshness is asked of an INSTALLED project only: it never changes
+            # the state, and a project that is not fully installed gets the
+            # install anyway.
+            if states[project.name] is InstallState.INSTALLED:
+                stale = await actions.out_of_date()
+                if stale:
+                    out_of_date[project.name] = stale
+    return ProjectStatus(
+        overall=_combine("status", states),
+        projects=states,
+        scoping=scoping,
+        out_of_date=out_of_date,
+    )
 
 
 async def is_uninstalled() -> bool:
@@ -1770,11 +1783,14 @@ async def is_clean() -> bool:
 async def ensure_installed(*, opts: "InstallOptions | OptionsSource | None" = None) -> Result:
     """Bring the lab to INSTALLED, doing only the work its current state needs.
 
-    INSTALLED is a skip. UNINSTALLED installs. PARTIAL is the state this exists
-    for: half-installed remnants are torn down first and the install runs
-    fresh, because installing over remnants is how a lab gets into this state
-    in the first place. ``recover_partial=False`` proceeds straight to the
-    install for callers who know their remnants are harmless.
+    INSTALLED is a skip, unless some product is installed but out of date
+    (:attr:`~otto.project.state.ProjectStatus.out_of_date`): then the plain
+    install runs, and its result is the answer. UNINSTALLED installs.
+    PARTIAL is the state this exists for: half-installed remnants are torn
+    down first and the install runs fresh, because installing over remnants
+    is how a lab gets into this state in the first place.
+    ``recover_partial=False`` proceeds straight to the install for callers
+    who know their remnants are harmless.
 
     A failed recovery teardown STOPS the converge and returns that failure.
     Installing on top of remnants known to be stranded would reproduce the very
@@ -1786,8 +1802,9 @@ async def ensure_installed(*, opts: "InstallOptions | OptionsSource | None" = No
     project that declared a field on its own install options still sees it here.
     """
     with _call_options(opts, InstallOptions) as source:
-        state = (await status(opts=source)).overall
-        if state is InstallState.INSTALLED:
+        report = await status(opts=source)
+        state = report.overall
+        if state is InstallState.INSTALLED and not any(report.out_of_date.values()):
             return Result(status=Status.Skipped, msg="already installed")
         if state is InstallState.PARTIAL and source.build(InstallOptions).recover_partial:
             torn = await uninstall(opts=source)

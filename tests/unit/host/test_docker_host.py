@@ -2464,6 +2464,25 @@ def test_compose_container_probe_quotes_its_values_and_skips_one_offs():
     assert compose_container_probe("p x", "web", all=True).startswith("docker ps -aq ")
 
 
+def test_the_stack_listing_keeps_its_bytes_and_can_name_states_without_one_offs():
+    from otto.host.docker_host import stack_containers_command
+
+    assert stack_containers_command("p x") == (
+        "docker ps -q --filter label=com.docker.compose.project='p x'"
+    )
+    assert stack_containers_command("p x", all=True) == (
+        "docker ps -aq --filter label=com.docker.compose.project='p x'"
+    )
+    # A template replaces -q (docker ignores a custom format beside -q).
+    assert stack_containers_command(
+        "p x", all=True, fmt="{{.State}} {{.Status}}", exclude_one_offs=True
+    ) == (
+        "docker ps -a --filter label=com.docker.compose.project='p x' "
+        "--filter label=com.docker.compose.oneoff=False "
+        "--format '{{.State}} {{.Status}}'"
+    )
+
+
 @pytest.mark.asyncio
 async def test_a_put_and_a_get_leave_no_staging_directory_for_the_container(tmp_path):
     """Each transfer removes everything it staged, leaving the shared root empty (#698).

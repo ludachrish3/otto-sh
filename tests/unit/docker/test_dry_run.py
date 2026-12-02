@@ -492,6 +492,12 @@ class TestEveryPublicDockerExportIsAdjudicated:
             "LogsTarget",
             "resolve_compose_logs",
             "resolve_logs",
+            "plan_use_case",
+            "UseCasePlan",
+            "PlannedTransfer",
+            # A product kind class: its hooks reach the device only through
+            # deploy/teardown (ARMED) and the probes, which answer None.
+            "DockerComposeProduct",
             "default_docker_parent",
             "docker_parent",
             "docker_parents",

@@ -507,8 +507,9 @@ def apply_providers(host: "RemoteHost | Any") -> None:
             validate_product_name(product.name)
         except ValueError as e:
             raise ValueError(f"host {host.id}: {e}") from e
-        stamp_cov_dir(product)
-        validate_cov_dir(cov_dir_of(product), f"host {host.id}: product {product.name!r}")
+        if product.uses_cov_dir:
+            stamp_cov_dir(product)
+            validate_cov_dir(cov_dir_of(product), f"host {host.id}: product {product.name!r}")
     check_stage_collisions(host)
     check_cov_dir_overlaps(host)
 
@@ -522,9 +523,12 @@ def check_cov_dir_overlaps(host: "RemoteHost | Any") -> None:
     round over every unordered pair, so the verdict never depends on
     declaration order and siblings that merely share a string prefix
     (``/var/cov/app`` and ``/var/cov/app_ref``) are fine. The same
-    ``cov_dir`` on two hosts is fine too.
+    ``cov_dir`` on two hosts is fine too. A product whose kind has no
+    ``cov_dir`` (:attr:`~otto.host.product.Product.uses_cov_dir` false) is
+    not compared.
     """
-    for p, q in itertools.combinations(host.products, 2):
+    with_cov_dir = [p for p in host.products if p.uses_cov_dir]
+    for p, q in itertools.combinations(with_cov_dir, 2):
         a, b = cov_dir_of(p), cov_dir_of(q)
         first, second = PurePosixPath(a), PurePosixPath(b)
         if first == second or second.is_relative_to(first) or first.is_relative_to(second):

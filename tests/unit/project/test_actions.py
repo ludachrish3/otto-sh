@@ -56,10 +56,13 @@ def _fail(msg):
 class _FakeItem:
     """Product/dev-tool double — the four lifecycle verbs plus ``name``/``owner``."""
 
-    def __init__(self, name, owner, installed=False, **scripted):
+    creates_hosts = False
+
+    def __init__(self, name, owner, installed=False, current=True, **scripted):
         self.name = name
         self.owner = owner
         self.installed = installed
+        self.current = current
         self.calls = []
         self._scripted = scripted
 
@@ -79,6 +82,10 @@ class _FakeItem:
     async def is_installed(self, host):
         self.calls.append(("is_installed", host.id))
         return self.installed
+
+    async def is_current(self, host):
+        self.calls.append(("is_current", host.id))
+        return self.current
 
 
 # The host verbs ProjectActions' dispatch helpers call on each fleet host.
@@ -263,7 +270,8 @@ async def test_every_project_walk_is_bound_to_its_own_projects_universe():
 
     assert (await actions.install(InstallOptions())).is_ok
     assert actions.owns_products is False
-    assert ctx.scope_owners == ["acme", "acme"]
+    # install reads the fleet for its phase split, then dispatches; owns_products iterates.
+    assert ctx.scope_owners == ["acme", "acme", "acme"]
 
 
 @pytest.mark.asyncio
@@ -341,7 +349,7 @@ async def test_an_installed_product_is_skipped_through_every_install_entry(entry
     else:
         result = await _actions(_FakeCtx([host])).install(InstallOptions())
     assert result.is_ok
-    assert [v for v, _ in done.calls] == ["is_installed"]
+    assert [v for v, _ in done.calls] == ["is_installed", "is_current"]
     assert [v for v, _ in fresh.calls] == ["is_installed", "stage", "install"]
 
 
@@ -1802,9 +1810,40 @@ def test_the_cleanliness_aggregate_keeps_a_dirty_row_over_an_unreadable_one():
     assert CleanlinessReport().overall is Cleanliness.CLEAN
 
 
+@pytest.mark.asyncio
+async def test_out_of_date_names_each_owned_product_that_is_not_current():
+    stale = _FakeItem("app", "acme", installed=True, current=False)
+    fresh = _FakeItem("db", "acme", installed=True)
+    other = _FakeItem("web", "other", installed=True, current=False)
+    host = _FakeHost("h0", products=[stale, fresh, other])
+    assert await _actions(_FakeCtx([host])).out_of_date() == ["h0/app"]
+    # Currency only: presence is status's question, never asked again here.
+    assert stale.calls == [("is_current", "h0")]
+    assert other.calls == []
+
+
+@pytest.mark.asyncio
+async def test_status_counts_an_installed_product_that_is_not_current_as_installed():
+    # An out-of-date product never makes a project PARTIAL.
+    ctx, _ = _ctx_with_products("acme", [True])
+    ctx.hosts[0].products[0].current = False
+    assert await _actions(ctx).status(StatusOptions()) is InstallState.INSTALLED
+
+
+@pytest.mark.asyncio
+async def test_is_clean_sees_an_installed_product_that_is_not_current():
+    # Presence alone decides cleanliness: an installed product that is not
+    # current is still there to remove, and currency is never asked.
+    product = _FakeItem("app", "acme", installed=True, current=False)
+    ctx = _FakeCtx([_FakeHost("h0", products=[product])])
+    assert not await _actions(ctx).is_clean()
+    assert ("is_current", "h0") not in product.calls
+
+
 def test_project_status_defaults_to_an_empty_per_project_map():
     status = ProjectStatus(overall=InstallState.UNINSTALLED)
     assert status.projects == {}
+    assert status.out_of_date == {}
     assert ProjectStatus(
         overall=InstallState.PARTIAL, projects={"acme": InstallState.PARTIAL}
     ).projects
@@ -2026,6 +2065,42 @@ async def test_status_counts_a_stopped_container_s_products_as_not_installed():
     assert product.calls == []
 
 
+class _UnreachableParent(_FakeHost):
+    """A container host whose parent cannot be asked: `is_running` raises, and counts."""
+
+    probes = 0
+
+    async def is_running(self):
+        type(self).probes += 1
+        raise ConnectionError("parent unreachable")
+
+
+@pytest.mark.asyncio
+async def test_out_of_date_makes_no_docker_probe():
+    _UnreachableParent.probes = 0
+    product = _FakeItem("app", PROJECT.name, installed=True, current=False)
+    ctx = _FakeCtx([_UnreachableParent("h0.stack.app", products=[product])])
+    assert await _actions(ctx).out_of_date() == ["h0.stack.app/app"]
+    assert _UnreachableParent.probes == 0
+    assert product.calls == [("is_current", "h0.stack.app")]
+
+
+@pytest.mark.asyncio
+async def test_a_status_override_answering_installed_never_probes_an_unreachable_parent():
+    # The two questions `otto run status` asks of an INSTALLED project.
+    class _Answers(ProjectActions):
+        async def status(self, opts):
+            return InstallState.INSTALLED
+
+    _UnreachableParent.probes = 0
+    product = _FakeItem("app", PROJECT.name, installed=True)
+    ctx = _FakeCtx([_UnreachableParent("h0.stack.app", products=[product])])
+    actions = _actions(ctx, cls=_Answers)
+    assert await actions.status(StatusOptions()) is InstallState.INSTALLED
+    assert await actions.out_of_date() == []
+    assert _UnreachableParent.probes == 0
+
+
 @pytest.mark.asyncio
 async def test_a_stopped_container_is_clean():
     ctx, _, product, tool = _stopped_container_ctx()
@@ -2084,3 +2159,319 @@ async def test_require_product_logs_names_a_stopped_container_as_the_reason(tmp_
     assert "not running" in result.msg
     assert "otto docker compose up" in result.msg
     assert stopped.calls == []
+
+
+# ── phases: a host whose product creates hosts goes first on install, last on teardown ──
+
+
+class _Creating(_FakeItem):
+    """A product whose install brings up lab hosts (a compose stack, say)."""
+
+    creates_hosts = True
+
+
+class _Tee(list):
+    """A host's call list that also appends ``(host id, verb)`` to one shared log."""
+
+    def __init__(self, host_id, log):
+        super().__init__()
+        self._host_id = host_id
+        self._log = log
+
+    def append(self, item):
+        super().append(item)
+        self._log.append((self._host_id, item[0]))
+
+
+class _PhasedCtx(_FakeCtx):
+    """``_FakeCtx`` that honours ``filter=`` the way the real walk does.
+
+    A filter that rejects every candidate raises ``EmptySelectionError``, as
+    :meth:`otto.run_context.OttoContext.all_hosts` does, and every walk
+    enumerates ``self.hosts`` afresh, so a test may swap the fleet between
+    walks (placeholders replaced by live containers after the stack is up).
+    """
+
+    def __init__(self, hosts):
+        super().__init__(hosts)
+        self.log = []
+        self.after_walk = None
+        for host in hosts:
+            host.calls = _Tee(host.id, self.log)
+
+    def adopt(self, host):
+        host.calls = _Tee(host.id, self.log)
+        return host
+
+    def _select(self, filter):  # noqa: A002 — the walk's own name
+        hosts = list(self.hosts)
+        if filter is None:
+            return hosts
+        kept = [h for h in hosts if filter(h)]
+        if hosts and not kept:
+            from otto.config.scope import EmptySelectionError
+
+            raise EmptySelectionError(None, base_size=len(hosts), rejected_by=filter)
+        return kept
+
+    def all_hosts(self, *, _scope_owner=None, filter=None, **_selection):  # noqa: A002
+        self.scope_owners.append(_scope_owner)
+        return iter(self._select(filter))
+
+    async def do_for_all_hosts(self, method, *args, _scope_owner=None, **kwargs):
+        selected = self._select(kwargs.get("filter"))
+        for option in WALK_SELECTION:
+            kwargs.pop(option, None)
+        self.scope_owners.append(_scope_owner)
+        out = {}
+        for host in selected:
+            try:
+                out[host.id] = await method(host, *args, **kwargs)
+            except Exception as exc:  # noqa: PERF203,BLE001 — mirrors do_for_all_hosts' capture
+                out[host.id] = exc
+        if self.after_walk is not None:
+            hook, self.after_walk = self.after_walk, None
+            hook(self)
+        return out
+
+
+def _phased_lab(*, creating=True, extra_on_parent=False):
+    """A plain host, a docker parent carrying a (creating) product, and its two containers."""
+    parent_products = [(_Creating if creating else _FakeItem)("stack", "acme")]
+    if extra_on_parent:
+        parent_products.append(_FakeItem("agent", "acme"))
+    hosts = [
+        _FakeHost("plain", products=[_FakeItem("app", "acme")]),
+        _FakeHost("parent", products=parent_products),
+        _FakeHost("parent.stack.web", products=[_FakeItem("web", "acme")]),
+        _FakeHost("parent.stack.db", products=[_FakeItem("db", "acme")]),
+    ]
+    return _PhasedCtx(hosts), hosts
+
+
+# Recorded on the code BEFORE phases existed, over _phased_lab(creating=False).
+_UNPHASED_INSTALL = [
+    ("plain", "install"),
+    ("parent", "install"),
+    ("parent.stack.web", "install"),
+    ("parent.stack.db", "install"),
+]
+_UNPHASED_UNINSTALL = [
+    ("plain", "uninstall"),
+    ("parent", "uninstall"),
+    ("parent.stack.web", "uninstall"),
+    ("parent.stack.db", "uninstall"),
+]
+_UNPHASED_CLEANUP = [
+    ("plain", "uninstall"),
+    ("parent", "uninstall"),
+    ("parent.stack.web", "uninstall"),
+    ("parent.stack.db", "uninstall"),
+    ("plain", "remove_coverage_dirs"),
+    ("parent", "remove_coverage_dirs"),
+    ("parent.stack.web", "remove_coverage_dirs"),
+    ("parent.stack.db", "remove_coverage_dirs"),
+    ("plain", "uninstall_dev_tools"),
+    ("parent", "uninstall_dev_tools"),
+    ("parent.stack.web", "uninstall_dev_tools"),
+    ("parent.stack.db", "uninstall_dev_tools"),
+    ("plain", "remove_staged_files"),
+    ("parent", "remove_staged_files"),
+    ("parent.stack.web", "remove_staged_files"),
+    ("parent.stack.db", "remove_staged_files"),
+    ("plain", "remove_project_staging"),
+    ("parent", "remove_project_staging"),
+    ("parent.stack.web", "remove_project_staging"),
+    ("parent.stack.db", "remove_project_staging"),
+]
+
+
+@pytest.mark.asyncio
+async def test_without_a_creating_product_every_body_dispatches_as_it_always_has(
+    staging_removals,
+):
+    del staging_removals
+    sequences = []
+    for run in (
+        lambda a: a.install(InstallOptions()),
+        lambda a: a.uninstall(UninstallOptions()),
+        lambda a: a.cleanup(CleanupOptions()),
+    ):
+        ctx, _ = _phased_lab(creating=False)
+        assert (await run(_actions(ctx))).is_ok
+        sequences.append(ctx.log)
+    assert sequences == [_UNPHASED_INSTALL, _UNPHASED_UNINSTALL, _UNPHASED_CLEANUP]
+
+
+_REST = ["plain", "parent.stack.web", "parent.stack.db"]
+_ALL = ["plain", "parent", "parent.stack.web", "parent.stack.db"]
+_CLEANUP_STEPS = ["uninstall", "remove_coverage_dirs", "uninstall_dev_tools", "remove_staged_files"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extra_on_parent", [False, True])
+async def test_install_brings_up_the_creating_host_before_every_other_host(extra_on_parent):
+    # A creating host that also carries an ordinary product is handled whole in its phase.
+    ctx, _ = _phased_lab(extra_on_parent=extra_on_parent)
+    assert (await _actions(ctx).install(InstallOptions())).is_ok
+    assert ctx.log == [("parent", "install")] + [(h, "install") for h in _REST]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extra_on_parent", [False, True])
+async def test_uninstall_takes_the_creating_host_down_after_every_other_host(extra_on_parent):
+    ctx, hosts = _phased_lab(extra_on_parent=extra_on_parent)
+    assert (await _actions(ctx).uninstall(UninstallOptions(product_logs=False))).is_ok
+    assert ctx.log == [(h, "uninstall") for h in _REST] + [("parent", "uninstall")]
+    want = ("uninstall", {"get_product_logs": False, "get_debug_logs": False, "owner": "acme"})
+    assert all(h.calls == [want] for h in hosts)
+
+
+@pytest.mark.asyncio
+async def test_cleanup_runs_its_steps_on_the_rest_then_on_the_creating_host(staging_removals):
+    del staging_removals
+    ctx, _ = _phased_lab()
+    assert (await _actions(ctx).cleanup(CleanupOptions())).is_ok
+    assert ctx.log == (
+        [(h, v) for v in _CLEANUP_STEPS for h in _REST]
+        + [("parent", v) for v in _CLEANUP_STEPS]
+        + [(h, "remove_project_staging") for h in _ALL]
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_failure_in_the_rest_phase_is_reported_and_the_creating_phase_still_runs(
+    staging_removals,
+):
+    del staging_removals
+    ctx, hosts = _phased_lab()
+    hosts[0].script("uninstall", _fail("busy"))
+    result = await _actions(ctx).cleanup(CleanupOptions())
+    assert not result.is_ok
+    assert "busy" in result.msg
+    assert ("parent", "uninstall") in ctx.log
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", ["install", "uninstall", "cleanup"])
+async def test_a_project_whose_only_host_creates_hosts_walks_without_an_empty_selection(
+    body, staging_removals
+):
+    del staging_removals
+    ctx = _PhasedCtx([_FakeHost("parent", products=[_Creating("stack", "acme")])])
+    opts = {"install": InstallOptions, "uninstall": UninstallOptions, "cleanup": CleanupOptions}
+    assert (await getattr(_actions(ctx), body)(opts[body]())).is_ok
+    assert ("parent", "install" if body == "install" else "uninstall") in ctx.log
+
+
+@pytest.mark.asyncio
+async def test_install_s_second_pass_sees_the_live_containers_not_the_placeholders():
+    plain = _FakeHost("plain", products=[_FakeItem("app", "acme")])
+    parent = _FakeHost("parent", products=[_Creating("stack", "acme")])
+    placeholder = _FakeHost("parent.stack.web", products=[_FakeItem("web", "acme")])
+    ctx = _PhasedCtx([plain, parent, placeholder])
+    live = ctx.adopt(_FakeHost("parent.stack.web", products=[_FakeItem("web", "acme")]))
+
+    def _stack_is_up(c):
+        c.hosts = [plain, parent, live]
+
+    ctx.after_walk = _stack_is_up
+    assert (await _actions(ctx).install(InstallOptions())).is_ok
+    assert placeholder.calls == []
+    assert live.calls == [("install", {"owner": "acme"})]
+    assert ctx.log == [("parent", "install"), ("plain", "install"), ("parent.stack.web", "install")]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_creating_pass_stops_install_before_the_rest():
+    ctx, hosts = _phased_lab()
+    hosts[1].script("install", _fail("compose up failed"))
+    result = await _actions(ctx).install(InstallOptions())
+    assert not result.is_ok
+    assert "compose up failed" in result.msg
+    assert ctx.log == [("parent", "install")]
+
+
+@pytest.mark.asyncio
+async def test_another_project_s_creating_product_does_not_phase_this_project():
+    ctx, hosts = _phased_lab(creating=False)
+    hosts[1].products.append(_Creating("their-stack", "other"))
+    assert (await _actions(ctx).install(InstallOptions())).is_ok
+    assert ctx.log == _UNPHASED_INSTALL
+
+
+@pytest.mark.asyncio
+async def test_an_uninstall_override_leaves_cleanup_s_body_as_it_always_was(staging_removals):
+    del staging_removals
+
+    class _Own(ProjectActions):
+        async def uninstall(self, opts):
+            return await super().uninstall(opts)
+
+    ctx, _ = _phased_lab()
+    assert (await _actions(ctx, cls=_Own).cleanup(CleanupOptions())).is_ok
+    # The override calls the default uninstall, whose own walk is phased; what
+    # cleanup adds after it is today's single sweep over every host.
+    assert ctx.log == (
+        [(h, "uninstall") for h in _REST]
+        + [("parent", "uninstall")]
+        + [(h, v) for v in _CLEANUP_STEPS[1:] for h in _ALL]
+        + [(h, "remove_project_staging") for h in _ALL]
+    )
+
+
+def test_host_phases_splits_by_an_owned_creating_product():
+    from otto.project.actions import HostPhases, host_phases
+
+    _, hosts = _phased_lab(extra_on_parent=True)
+    phases = host_phases(hosts, "acme")
+    assert [h.id for h in phases.creating] == ["parent"]
+    assert [h.id for h in phases.rest] == _REST
+    assert host_phases(hosts, "other") == HostPhases(creating=[], rest=hosts)
+
+
+@pytest.mark.asyncio
+async def test_uninstall_forwards_product_logs_true_through_both_phases():
+    ctx, hosts = _phased_lab()
+    assert (await _actions(ctx).uninstall(UninstallOptions(product_logs=True))).is_ok
+    want = ("uninstall", {"get_product_logs": True, "get_debug_logs": False, "owner": "acme"})
+    assert all(h.calls == [want] for h in hosts)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("product_logs", [True, False])
+async def test_phased_cleanup_lays_its_options_for_every_phase_s_uninstall(
+    product_logs, staging_removals
+):
+    """Each phase's uninstall runs with the options laid, as the unphased cleanup's does."""
+    del staging_removals
+    from otto import get_options, options
+
+    @options
+    class Logs:
+        product_logs: bool = True
+
+    seen = []
+
+    class _Reading(_FakeHost):
+        async def uninstall(self, **kwargs):
+            seen.append(
+                (
+                    self.id,
+                    get_options(UninstallOptions).product_logs,
+                    get_options(Logs).product_logs,
+                )
+            )
+            self.calls.append(("uninstall", kwargs))
+            return Result(status=Status.Success)
+
+    hosts = [
+        _Reading("plain", products=[_FakeItem("app", "acme")]),
+        _Reading("parent", products=[_Creating("stack", "acme")]),
+    ]
+    ctx = _PhasedCtx(hosts)
+    assert (await _actions(ctx).cleanup(CleanupOptions(product_logs=product_logs))).is_ok
+    assert seen == [
+        ("plain", product_logs, product_logs),
+        ("parent", product_logs, product_logs),
+    ]

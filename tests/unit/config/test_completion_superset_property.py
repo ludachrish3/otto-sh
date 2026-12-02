@@ -212,7 +212,7 @@ def test_scoped_default_parent_is_offered(scoped_world):
     assert _placed(scoped_world, ["rig"], exclude=["c"]) == {"h2.stack.api"}, "positive control"
     assert "h2.stack.api" in by_lab["rig"]
     assert "h2.stack.api" in cc.collect_host_ids(scoped_world, lab_names=["rig"])
-    assert not any(i.startswith("h1.") for i in by_lab["rig"]), "h1: no project targets it"
+    assert "h1.stack.api" in by_lab["rig"], "h1: no project targets it, but it can run docker"
     assert not any(i.startswith("h3.") for i in by_lab["rig"]), "h3 cannot run docker"
 
 
@@ -223,9 +223,9 @@ def test_default_parents_by_lab_unchanged(scoped_world):
     profiles = cc._profiles(scoped_world)
     assert cc._default_parents_by_lab(scoped_world, resolution, profiles) == {"solo": "h4"}
     assert cc._placeholder_parents_by_lab(scoped_world, resolution, profiles) == {
-        "rig": ["h2"],
+        "rig": ["h1", "h2"],
         "solo": ["h4", "h5"],
-    }, "the canonical parent first, then each targeted capable host"
+    }, "the canonical parent first, then every other capable host"
 
 
 _SELECTIONS = [

@@ -28,7 +28,7 @@ from ..host.product import (
 from ..host.toolchain import toolchain_removal_command
 from ..instruction_catalog import PREVIEWABLE_INSTRUCTIONS
 from ..params import RecordedOptions, lookup_options
-from .actions import ProjectActions, _owned
+from .actions import ProjectActions, _owned, host_phases, uninstall_overridden
 from .options import (
     CleanupOptions,
     InstallOptions,
@@ -162,7 +162,7 @@ def _ensure_gap(recover_partial: bool) -> str:
     else:
         tail = "--no-recover-partial installs over a partial install as it stands"
     return (
-        "whether the lab is already installed "
+        "whether the lab is already installed and current "
         f"(--ensure skips the whole install when it is; {tail})"
     )
 
@@ -191,8 +191,8 @@ def _toolchain_removal_gap(host: "Host") -> str:
 
 
 _ALREADY_INSTALLED_GAP = (
-    "already installed: each product's is_installed is read first; an installed "
-    "product is neither staged nor installed"
+    "already installed: each product's is_installed and is_current are read first; "
+    "an installed, current product is neither staged nor installed"
 )
 """The install preview's word for ``BaseHost._not_installed``: the probe needs the host."""
 
@@ -405,6 +405,27 @@ def _fleet_steps(ctx: "OttoContext", opts: CleanupOptions) -> list[TailStep]:
     return steps
 
 
+def _preview_hosts(
+    name: str, actions: ProjectActions, project: "Project", overridden: bool
+) -> "list[Host]":
+    """Return *project*'s fleet in the order the real *name* body walks it.
+
+    The default ``install`` walks the hosts that carry a host-creating product
+    first and ``uninstall``/``cleanup`` walk them last
+    (:func:`~otto.project.actions.host_phases`); an overridden body, and
+    cleanup over an overridden ``uninstall``, keep the fleet order, as the
+    real run does.
+    """
+    hosts = list(actions.ctx.all_hosts())
+    if overridden or name not in ("install", "uninstall", "cleanup"):
+        return hosts
+    if name == "cleanup" and uninstall_overridden(actions):
+        return hosts
+    phases = host_phases(hosts, project.name)
+    order = phases.install_order() if name == "install" else phases.teardown_order()
+    return [host for phase in order for host in phase]
+
+
 def plan_instruction(
     *,
     name: str,
@@ -463,7 +484,7 @@ def plan_instruction(
         if cleanup is not None:
             # cleanup's product half is ``self.uninstall(...)``: an uninstall
             # override replaces those steps, and only those.
-            uninstall_replaced = cls.uninstall is not ProjectActions.uninstall
+            uninstall_replaced = uninstall_overridden(actions)
             if uninstall_replaced and not overridden:
                 project_plan.gaps.append(
                     f"project `{project.name}`: `{cls.__module__}.{cls.__qualname__}.uninstall` "
@@ -478,13 +499,13 @@ def plan_instruction(
                         uninstall_replaced=uninstall_replaced,
                         product_logs=cleanup.product_logs,
                     )
-                    for host in actions.ctx.all_hosts()
+                    for host in _preview_hosts(name, actions, project, overridden)
                 ]
             else:
                 project_plan.hosts += [HostPlan(host.id) for host in actions.ctx.all_hosts()]
             plans.append(project_plan)
             continue
-        for host in actions.ctx.all_hosts():
+        for host in _preview_hosts(name, actions, project, overridden):
             host_plan = HostPlan(host.id)
             # ``--no-dev`` never reaches the host verb, so an override of it would
             # name a step that does not run.

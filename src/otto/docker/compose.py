@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from ..host.targeting import HostScope
     from ..lab_view import LabView
     from ..labs.loader import Lab
+    from .compose_kind import DockerComposeProduct
 
 logger = logging.getLogger(__name__)
 
@@ -222,12 +223,14 @@ async def _stack_already_up(
     project_name: str,
     *,
     all: bool = False,  # noqa: A002 -- docker's flag name, as in compose_container_probe
+    exclude_one_offs: bool = False,
 ) -> bool | None:
     """True/False if any container runs under *project_name*, ``None`` if unknown.
 
     *all* counts a stopped container too (``docker ps -a``): the question
     cleanup asks before it removes a stack's staging, which a stopped stack's
-    ``down`` still reads back.
+    ``down`` still reads back. *exclude_one_offs* leaves ``docker compose
+    run`` one-offs out of the count.
 
     Three states, because the callers want different things from a failed
     ``docker ps`` and folding it into False served only one of them:
@@ -248,7 +251,9 @@ async def _stack_already_up(
     ``compose_up`` responds to it by running the convergent ``up -d`` — an
     ACTION. A dry run must not buy that arm with a shrug, so it refuses.
     """
-    result = await exec_own(parent, stack_containers_command(project_name, all=all))
+    result = await exec_own(
+        parent, stack_containers_command(project_name, all=all, exclude_one_offs=exclude_one_offs)
+    )
     refuse_declined_fact(result, asked=f"stack_already_up({project_name!r})")
     if not result.status.is_ok:
         logger.warning(
@@ -257,6 +262,83 @@ async def _stack_already_up(
         )
         return None
     return bool(result.value.strip())
+
+
+async def stack_present(parent: Host, compose_project: str) -> bool | None:
+    """Whether *compose_project* has a service container on *parent*, running or not.
+
+    ``None`` when the daemon could not be read, and under a dry run, which
+    asks the daemon nothing. A ``docker compose run`` one-off is not
+    counted, here or by :func:`stack_healthy`: the ``down`` that goes
+    through a stack's compose files leaves an exited one-off where it is
+    (:func:`compose_down_project`), so a stack that has just been taken down
+    must not read as present because one remains.
+
+    Cleanup's staging question (:func:`staging_to_remove`) is a different,
+    wider one and does count a one-off: it keeps a stack's staging while
+    ANY container carries the project label, since it never removes
+    containers and that staging scopes the next ``down``.
+    """
+    if is_dry_run():
+        return None
+    return await _stack_already_up(parent, compose_project, all=True, exclude_one_offs=True)
+
+
+_STATES_FORMAT = "{{.State}} {{.Status}}"
+"""One ``<state> <status>`` line per container: ``running Up 2 minutes``,
+``exited Exited (0) 5 minutes ago``. ``.State`` is one word, so the first
+space splits the two."""
+
+_EXITED_CLEANLY = re.compile(r"Exited \(0\)(?: |$)")
+"""The status docker prints for a container whose process exited with code 0."""
+
+
+async def stack_healthy(parent: Host, compose_project: str) -> bool | None:
+    """Whether *compose_project* on *parent* is up: one container runs, and no other failed.
+
+    Healthy is at least one container ``running``, and every container that
+    is not running ``exited`` with code 0 (a one-shot job that finished).
+    One that exited with any other code, or is created, restarting, paused
+    or dead, makes it unhealthy (a running container whose own
+    healthcheck reports unhealthy still counts as running); so does a line
+    the parse does not recognise, so unknown output never reads as healthy. No container, or
+    none running (a stack stopped with ``docker compose stop`` often exits
+    0 everywhere), is not healthy. A service never created (a ``profiles:``
+    service an unnamed ``up`` leaves out) has no container and is not
+    judged. ``docker compose run`` one-offs are left out by label, in any
+    state.
+
+    Two limits, known and accepted: one long-running service stopped
+    cleanly while another still runs is not noticed; and a stack made only
+    of one-shot jobs is never healthy, so it is deployed again on every
+    install.
+
+    ``None`` when the daemon could not be read, and under a dry run, which
+    asks the daemon nothing. The listing needs ``docker ps --format`` with
+    ``.State`` (Docker 20.10 or later); an older docker fails the probe,
+    which reads as not current on every run.
+    """
+    if is_dry_run():
+        return None
+    command = stack_containers_command(
+        compose_project, all=True, fmt=_STATES_FORMAT, exclude_one_offs=True
+    )
+    result = await exec_own(parent, command)
+    if not result.status.is_ok:
+        logger.warning(
+            f"[docker] could not read the containers of {compose_project} on {parent.id}: "
+            f"{result.value}"
+        )
+        return None
+    lines = [line.strip() for line in result.value.splitlines() if line.strip()]
+    running = False
+    for line in lines:
+        state, _, status = line.partition(" ")
+        if state == "running":
+            running = True
+        elif not (state == "exited" and _EXITED_CLEANLY.match(status)):
+            return False
+    return running
 
 
 async def _resolve_container_id(
@@ -815,6 +897,38 @@ async def compose_down(
     )
 
 
+def staged_down_command(
+    compose_project: str,
+    files: "Sequence[str | PurePath]",
+    launcher: "str | PurePath | None",
+    *,
+    stop_timeout: int = 1,
+    services: "Sequence[str]" = (),
+) -> str:
+    """Build the ``down`` that goes through a stack's own compose files. PURE.
+
+    The ``up`` command minus its verb: ``[sh L] docker compose -p P -f … down
+    --timeout T [SERVICES]``. Docker removes only the services those files
+    declare (or *services*, when named); see :func:`compose_down_project`,
+    which runs it.
+    """
+    timeout_args = ["--timeout", str(int(stop_timeout))]
+    return compose_command(
+        compose_project, "down", *timeout_args, *services, files=files, launcher=launcher
+    )
+
+
+def label_down_command(compose_project: str, *, stop_timeout: int = 1) -> str:
+    """Build the ``down`` that goes by the project label alone. PURE.
+
+    ``docker compose -p P down --remove-orphans --timeout T``: every container
+    under the label goes, orphans included. The fallback
+    :func:`compose_down_project` runs when no compose files are given.
+    """
+    timeout_args = ["--timeout", str(int(stop_timeout))]
+    return compose_command(compose_project, "down", "--remove-orphans", *timeout_args)
+
+
 async def compose_down_project(
     parent: UnixHost,
     compose_project: str,
@@ -868,18 +982,17 @@ async def compose_down_project(
             detail="No container was stopped and no host was unregistered from the lab.",
         )
 
-    timeout_args = ["--timeout", str(int(stop_timeout))]
     if files is not None:
         if not files:
             # An empty list is a caller's bug, never "no files": read as the
             # label-only shape it would widen the down to every container
             # under the project.
             raise ValueError(f"compose_down_project({compose_project}): files=[] names no file")
-        command = compose_command(
-            compose_project, "down", *timeout_args, *services, files=files, launcher=launcher
+        command = staged_down_command(
+            compose_project, files, launcher, stop_timeout=stop_timeout, services=services
         )
     else:
-        command = compose_command(compose_project, "down", "--remove-orphans", *timeout_args)
+        command = label_down_command(compose_project, stop_timeout=stop_timeout)
     result = await _run_compose(parent, command)
     if not result.is_ok:
         logger.error(
@@ -1154,8 +1267,22 @@ def register_declared_container_hosts(
     *unscoped* chooses among every lab host instead, for a caller that checks
     the lab as configured rather than a run's slice of it.
 
+    A host that carries a ``docker_compose`` product
+    (:class:`~otto.docker.compose_kind.DockerComposeProduct`) is a parent
+    too: it gets the placeholders of that product's use-case, whatever the
+    default rule says. Each such product is checked first, before anything
+    else here is decided, and a bad declaration refuses the lab: an
+    ``env_files`` entry that is not a file, a use-case no project declares
+    or the owning project has no fragment of, a host that is not
+    docker-capable, or two products on one host naming the same use-case.
+
     Returns the number of placeholders registered.
+
+    Raises:
+        ~otto.docker.resolve.UseCaseResolutionError: a ``docker_compose``
+            product's declaration is refused, as above.
     """
+    products = _compose_products(lab, projects)
     # A lab none of whose projects declares docker never pays the scope
     # resolution, the rule or observe.py's import on the every-invocation
     # preamble this walk runs in.
@@ -1168,6 +1295,16 @@ def register_declared_container_hosts(
     walk = participating(declaring, selection=normalized).kept
     if not walk:
         return 0
+    count = 0
+    # Here, not above the returns: a product passes its checks only when its
+    # use-case is declared, so the first return cannot fire with one present,
+    # and when nothing participates there is nothing to register.
+    for host, product in products:
+        for project in walk:
+            if project.docker_settings.use_cases:
+                count += _register_use_case_placeholders(
+                    lab, project, host, use_case=product.use_case
+                )
     if unscoped:
         parent = _default_parent_or_none(lab)
     else:
@@ -1177,8 +1314,7 @@ def register_declared_container_hosts(
             ScopedLab(PlacementSource(lab, projects, selection=normalized))
         )
     if parent is None:
-        return 0  # the rule refuses: no project gets a placeholder
-    count = 0
+        return count  # the rule refuses: only the product hosts' placeholders
     for project in walk:
         settings = project.docker_settings
         if settings.use_cases:
@@ -1223,18 +1359,99 @@ def register_declared_container_hosts(
     return count
 
 
-def _register_use_case_placeholders(lab: "Lab", project: Project, parent: UnixHost) -> int:
+def _compose_products(
+    lab: "Lab", projects: "Sequence[Project]"
+) -> "list[tuple[UnixHost, DockerComposeProduct]]":
+    """Return every ``docker_compose`` product of *lab* with its host, each one checked.
+
+    In the lab's host order, then each host's product order. A product is
+    refused, naming it and its host, when one of its ``env_files`` is not a
+    file on disk; its use-case is not one *projects* declare; its owning
+    project declares no fragment of that use-case (a product attached
+    outside any project has no owner to ask); its host is not docker-capable
+    (:func:`is_docker_capable`); or another product on the same host, from
+    any project, names the same use-case.
+
+    The kind's module and the resolver's are imported only once a product
+    says it creates hosts, so a lab without such a product imports neither.
+
+    Raises:
+        ~otto.docker.resolve.UseCaseResolutionError: a product is refused.
+    """
+    found: "list[tuple[Host, DockerComposeProduct]]" = []
+    for host in lab.hosts.values():
+        for product in getattr(host, "products", ()):
+            if not product.creates_hosts:
+                continue
+            from .compose_kind import DockerComposeProduct
+
+            if isinstance(product, DockerComposeProduct):
+                found.append((host, product))
+    if not found:
+        return []
+    # After the early return: every lab load passes through here, and a lab
+    # with no such product must not pay for the resolver's module.
+    from .resolve import UseCaseResolutionError
+
+    declared = declared_use_case_names(projects)
+    by_name = {project.name: project for project in projects}
+    checked: "list[tuple[UnixHost, DockerComposeProduct]]" = []
+    seen: "dict[tuple[str, str], DockerComposeProduct]" = {}
+    for host, product in found:
+        what = f"product {product.name!r} on host {host.id!r}"
+        for path in product.env_files:
+            if not path.is_file():
+                raise UseCaseResolutionError(
+                    f"{what}: env file {str(path)!r} is not on disk; create it, or remove "
+                    "it from the product's env_files"
+                )
+        if product.use_case not in declared:
+            raise UseCaseResolutionError(
+                f"{what}: use-case {product.use_case!r} is not declared; "
+                f"declared use-cases: {sorted(declared)}"
+            )
+        owner = by_name.get(product.owner) if product.owner is not None else None
+        if product.owner is not None and (
+            owner is None or product.use_case not in declared_use_case_names([owner])
+        ):
+            raise UseCaseResolutionError(
+                f"{what}: its project {product.owner!r} declares no fragment of "
+                f"use-case {product.use_case!r}"
+            )
+        if not is_docker_capable(host):
+            raise UseCaseResolutionError(
+                f"{what}: host {host.id!r} is not docker-capable, so it cannot deploy "
+                f"use-case {product.use_case!r}; set docker_capable on the host, or declare "
+                "the product on a host that has it"
+            )
+        other = seen.setdefault((host.id, product.use_case), product)
+        if other is not product:
+            raise UseCaseResolutionError(
+                f"products {other.name!r} (project {other.owner!r}) and {product.name!r} "
+                f"(project {product.owner!r}) on host {host.id!r} both name "
+                f"use-case {product.use_case!r}"
+            )
+        checked.append((host, product))
+    return checked
+
+
+def _register_use_case_placeholders(
+    lab: "Lab", project: Project, parent: UnixHost, *, use_case: "str | None" = None
+) -> int:
     """Best-effort use-case placeholders for one project's fragments (spec §9).
 
-    Every fragment's services are registered under *parent*, the one the
+    Every fragment's services are registered under *parent*: the one the
     lab's default rule names (:func:`_default_parent_or_none`, resolved once
-    by the caller). The provider competition (spec §4) never runs here — a
-    placeholder exists so `otto host <id>` and completion see something
-    before the first `deploy`, which deploys the ACTUAL winning use-case. A
-    fragment whose ``composes`` handles cannot be resolved to services
-    contributes nothing and the rest are still tried; the walk of services
-    and declared users is :func:`~otto.docker.deployment._declared`, the one
-    answer for both.
+    by the caller), or a ``docker_compose`` product's host. *use_case*, when
+    given, keeps only that use-case's fragments; ``None`` keeps them all.
+
+    The provider competition (spec §4) never runs here — a placeholder
+    exists so `otto host <id>` and completion see something before the
+    first `deploy`, which deploys the ACTUAL winning use-case. A fragment
+    whose ``composes`` handles cannot be resolved to services contributes
+    nothing and the rest are still tried; the walk of services and declared
+    users is the deploy's own walk of the fragments' compose handles, the
+    one answer for both.
     """
     # Function-scope: this walk runs in `cli/invoke.py`'s preamble on every
     # otto invocation, so a bare `otto docker --help` must not pay
@@ -1245,6 +1462,8 @@ def _register_use_case_placeholders(lab: "Lab", project: Project, parent: UnixHo
 
     count = 0
     for frag in project.docker_settings.use_cases:
+        if use_case is not None and frag.name != use_case:
+            continue
         try:
             declared = _declared([SelectedFragment(project, frag)], report=False)
         except UseCaseResolutionError:

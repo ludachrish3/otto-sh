@@ -304,7 +304,7 @@ project1
     test1: kcov: the login home — product 'kcov' declares no stage_dir and test1 no default_dest_dir
     test1: kcov: whether kcov is resident on test1 (cat /proc/modules): uninstall runs rmmod only then
     test1: kcov: sudo is assumed because the login user is not root; a real run measures how test1 elevates
-    test1: already installed: each product's is_installed is read first; an installed product is neither staged nor installed
+    test1: already installed: each product's is_installed and is_current are read first; an installed, current product is neither staged nor installed
 dry run: no command body was run and no device was contacted
   would run: otto run install
   options:

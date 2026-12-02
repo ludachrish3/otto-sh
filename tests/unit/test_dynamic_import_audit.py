@@ -106,8 +106,10 @@ COMPUTED_SITES: list[tuple[str, str, str]] = [
     ("otto/env/__init__.py", "__getattr__", FACADE_RESOLVER),
     ("otto/host/__init__.py", "__getattr__", FACADE_RESOLVER),
     ("otto/host/dev_tool.py", "_register_builtin_kinds", REF_OVER_LITERAL_TABLE),
+    ("otto/host/dev_tool.py", "_register_builtin_kinds", REF_OVER_LITERAL_TABLE),  # its kind class
     ("otto/host/embedded_filesystem.py", "_register_builtin_filesystems", REF_OVER_LITERAL_TABLE),
     ("otto/host/product.py", "_register_builtin_kinds", REF_OVER_LITERAL_TABLE),
+    ("otto/host/product.py", "_register_builtin_kinds", REF_OVER_LITERAL_TABLE),  # its kind class
     ("otto/host/shell_kind.py", "_own_hints", LOADED_MODULE_LOOKUP),
     ("otto/host/shell_kind.py", "_resolve_kind_class", USER_SUPPLIED),
     ("otto/host/survey/__init__.py", "__getattr__", FACADE_RESOLVER),
@@ -852,6 +854,10 @@ STRING_EDGES: list[tuple[str, str, str]] = [
     ("otto/link/__init__.py", "otto.link.params:parse_time_ms", FACADE_BINDING),
     # The impairer registry names its built-in by reference, foundation to foundation.
     ("otto/link/impairer.py", "otto.link.netem:NetEmImpairer", REGISTRY_BUILTIN),
+    # The docker_compose product kind, registered by reference by the
+    # composition root, so composing never imports otto.docker (import budget).
+    ("otto/bootstrap.py", "otto.docker.compose_kind:_docker_compose_kind", REGISTRY_BUILTIN),
+    ("otto/bootstrap.py", "otto.docker.compose_kind:DockerComposeProduct", REGISTRY_BUILTIN),
     ("otto/models/__init__.py", "otto.models.base:OttoModel", FACADE_BINDING),
     ("otto/models/__init__.py", "otto.models.base:CredSpec", FACADE_BINDING),
     ("otto/models/__init__.py", "otto.utils:MIN_INTERVAL_SECONDS", FACADE_BINDING),

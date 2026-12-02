@@ -19,7 +19,9 @@ architecture (parent-delegation pattern, hop inheritance, naming scheme).
 Every name is exported lazily (PEP 562), including ``AdapterResult`` /
 ``register_compose_adapter`` (project-registered compose adapters, spec §7),
 ``deploy`` / ``teardown`` / ``deployed`` / ``UseCaseStack`` (the use-case
-deploy pipeline, spec §8/§11), and ``build_on`` / ``compose_build`` /
+deploy pipeline, spec §8/§11), its pure planner ``plan_use_case`` with
+``UseCasePlan`` / ``PlannedTransfer``, the ``docker_compose`` product kind's
+class ``DockerComposeProduct``, and ``build_on`` / ``compose_build`` /
 ``DockerVerbError`` with the report types they and ``teardown`` return
 (``BuildReport``, ``ProjectBuild``, ``ImageBuild``, ``FailedImage``,
 ``HostReport``, ``TeardownReport``), and the read-only observe verbs
@@ -54,9 +56,13 @@ if TYPE_CHECKING:
     from .compose import composed as composed
     from .compose import get_container_host as get_container_host
     from .compose import get_user_compose_project as get_user_compose_project
+    from .compose_kind import DockerComposeProduct as DockerComposeProduct
+    from .deployment import PlannedTransfer as PlannedTransfer
+    from .deployment import UseCasePlan as UseCasePlan
     from .deployment import UseCaseStack as UseCaseStack
     from .deployment import deploy as deploy
     from .deployment import deployed as deployed
+    from .deployment import plan_use_case as plan_use_case
     from .deployment import teardown as teardown
     from .image_verbs import prune_images as prune_images
     from .image_verbs import remove_images as remove_images
@@ -95,9 +101,13 @@ _LAZY_ATTRS: dict[str, str] = {
     "composed": "otto.docker.compose",
     "get_container_host": "otto.docker.compose",
     "get_user_compose_project": "otto.docker.compose",
+    "DockerComposeProduct": "otto.docker.compose_kind",
+    "PlannedTransfer": "otto.docker.deployment",
+    "UseCasePlan": "otto.docker.deployment",
     "UseCaseStack": "otto.docker.deployment",
     "deploy": "otto.docker.deployment",
     "deployed": "otto.docker.deployment",
+    "plan_use_case": "otto.docker.deployment",
     "teardown": "otto.docker.deployment",
     "prune_images": "otto.docker.image_verbs",
     "remove_images": "otto.docker.image_verbs",
@@ -143,6 +153,7 @@ __all__ = [
     "AdapterResult",
     "BuildOptions",
     "BuildReport",
+    "DockerComposeProduct",
     "DockerVerbError",
     "FailedImage",
     "HostOutput",
@@ -150,8 +161,10 @@ __all__ = [
     "ImageBuild",
     "LogsTarget",
     "ObserveReport",
+    "PlannedTransfer",
     "ProjectBuild",
     "TeardownReport",
+    "UseCasePlan",
     "UseCaseStack",
     "build_images",
     "build_on",
@@ -172,6 +185,7 @@ __all__ = [
     "get_user_compose_project",
     "list_containers",
     "list_images",
+    "plan_use_case",
     "prune_images",
     "register_compose_adapter",
     "remove_images",

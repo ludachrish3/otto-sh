@@ -15,6 +15,7 @@ up, unless ``own=True``).
 """
 
 import asyncio
+import functools
 import logging
 import os
 import shlex
@@ -34,7 +35,12 @@ from ..host.host import exec_own, is_dry_run
 from ..host.unix_host import UnixHost
 from ..result import CommandNotRunError
 from .adapter import AdapterResult, adapter_for
-from .build import build_images, check_project_images
+from .build import (
+    build_command,
+    build_images,
+    check_project_images,
+    planned_builds,
+)
 from .compose import (
     StartedStack,
     _stack_already_up,
@@ -44,10 +50,12 @@ from .compose import (
     merge_declared_users,
     register_stack_hosts,
     roll_back,
+    staged_down_command,
     unregister_container_hosts,
     up_stack,
     use_case_project,
 )
+from .receipt import receipt_for, write_receipt
 from .reports import TeardownReport
 from .resolve import (
     Selection,
@@ -59,9 +67,12 @@ from .resolve import (
 )
 from .staging import (
     ComposeFileToStage,
+    image_archive_path,
+    image_build_dir,
     stage_use_case,
     staged_use_case,
     use_case_compose_paths,
+    use_case_compose_paths_for,
     use_case_launcher,
 )
 
@@ -136,6 +147,19 @@ def parent_for(lab: "LabView", host_id: str) -> UnixHost:
             f"parent."
         )
     return host
+
+
+def use_case_project_name(
+    parent: UnixHost, use_case: str, project_name: "str | None" = None
+) -> str:
+    """Return the compose project *use_case* runs under on *parent*.
+
+    *project_name*, when given, is the caller's override and wins. Otherwise
+    the name is derived from the parent's own component lab
+    (:func:`~otto.docker.compose.use_case_project`), so two parents of a
+    composite lab that come from different labs never share a project.
+    """
+    return project_name or use_case_project(parent.source_lab, use_case)
 
 
 def _compose_entry(project: "Project", handle: str) -> "DockerCompose":
@@ -337,6 +361,15 @@ class _HostPlan:
     """The env launcher rendered from *env*, so a mapping it cannot carry is refused here."""
 
 
+def _files_fact(units: "list[_ProjectUnit]") -> "dict[str, str]":
+    """Return the ``files`` fact: each handle to its committed compose file's local path."""
+    return {
+        handle: str(_compose_entry(unit.project, handle).path)
+        for unit in units
+        for handle in unit.handles
+    }
+
+
 def _plan_host(
     *,
     selection: Selection,
@@ -362,11 +395,7 @@ def _plan_host(
     ``pass_env`` -> adapter env -> caller ``env_files`` -> caller ``env``.
     """
     units = _units(frags)
-    files_fact = {
-        handle: str(_compose_entry(unit.project, handle).path)
-        for unit in units
-        for handle in unit.handles
-    }
+    files_fact = _files_fact(units)
     # Not cleaned up on purpose: an adapter may generate a file here and
     # reference it from the text it returns, so the directory has to outlive
     # this call. It lives under the OS temp dir and is per-invocation.
@@ -497,6 +526,28 @@ def _unit_services(unit: _ProjectUnit) -> "set[str]":
         for handle in unit.handles
         for service in _compose_entry(unit.project, handle).services
     }
+
+
+def up_names(acting: "ActingHost", services_filter: "set[str] | None") -> "list[str]":
+    """Return the service names ``up`` (and its rollback) names on *acting*'s host.
+
+    Empty when the deploy named no services: ``up`` then names none and
+    starts what the files declare, which leaves out a service with
+    ``profiles:``. Any narrowing, even one naming every declared service,
+    names them all, and compose starts a named service whatever its profiles.
+    """
+    return list(acting.services) if services_filter is not None else []
+
+
+def _built_units(acting: "ActingHost") -> "list[_ProjectUnit]":
+    """Return the projects a building deploy builds on *acting*'s host, in order.
+
+    Only those still contributing a service being started: ``services=["api"]``
+    is a request to deploy ``api``, not to build the images of projects whose
+    services were all narrowed away. Their compose files still join the
+    ``-f`` merge; nothing of theirs runs, so nothing of theirs needs an image.
+    """
+    return [u for u in _units(acting.fragments) if _unit_services(u) & set(acting.services)]
 
 
 @dataclass
@@ -640,6 +691,216 @@ def _ordered(
     return sorted(frags, key=lambda sf: order.get(sf.project.name, len(order)))
 
 
+@dataclass(frozen=True)
+class HostSite:
+    """One acting host's docker parent and the compose project the use-case runs under there."""
+
+    parent: UnixHost
+    compose_project: str
+
+
+@dataclass(frozen=True)
+class UseCaseSite:
+    """Where a use-case runs on one parent: what :func:`use_case_site` decided.
+
+    The acting selection (:attr:`acting`) is computed on first access, once:
+    it can refuse a configuration (conflicting declared users), and a verb
+    that never needs it (``teardown``) must work on whatever configuration
+    is there now.
+    """
+
+    use_case: str
+    resolution: UseCaseResolution
+    project_name: "str | None"
+    """The caller's compose project override, or ``None`` to derive it."""
+    services_filter: "set[str] | None"
+    """The validated services narrowing; ``None`` is every service."""
+    report: bool = False
+    """Whether computing :attr:`acting` logs what it finds (:func:`acting_hosts`)."""
+
+    @property
+    def parent(self) -> UnixHost:
+        """The parent the use-case runs on (the resolution's, read when asked)."""
+        return self.resolution.parent
+
+    @functools.cached_property
+    def acting(self) -> "list[ActingHost]":
+        """The hosts the call acts on, each with the services it runs; empty when none is left.
+
+        Raises:
+            ValueError: the composes in play declare conflicting users for one service.
+        """
+        resolution = self.resolution
+        return acting_hosts(
+            resolution.placed,
+            resolution.order,
+            self.services_filter,
+            use_case=self.use_case,
+            report=self.report,
+        )
+
+    @property
+    def compose_project(self) -> str:
+        """The compose project the use-case runs under on :attr:`parent`."""
+        return use_case_project_name(self.parent, self.use_case, self.project_name)
+
+    def on(self, host_id: str) -> HostSite:
+        """Return the docker parent behind acting host *host_id* and the compose project there."""
+        parent = parent_for(self.resolution.lab, host_id)
+        return HostSite(parent, use_case_project_name(parent, self.use_case, self.project_name))
+
+    @property
+    def services(self) -> "list[str]":
+        """Every service the acting hosts run, in their order."""
+        return [service for host in self.acting for service in host.services]
+
+
+def use_case_site(
+    use_case: str,
+    *,
+    parent: "str | None",
+    provide: "Mapping[str, str] | None" = None,
+    services: "Sequence[str] | None" = None,
+    project_name: "str | None" = None,
+    report: bool = False,
+) -> UseCaseSite:
+    """Resolve *use_case* on *parent*: the parent, the compose project, the services.
+
+    The one answer :func:`deploy`, :func:`teardown`, :func:`deployed`,
+    :func:`plan_use_case`, the receipt, the observe compose verbs and the
+    ``docker_compose`` product kind share, so none of them can name a
+    different compose project or service set than the deploy that started
+    it. *report* makes the acting selection, when a caller first reads it, log
+    what :func:`acting_hosts` logs. PURE.
+
+    Raises:
+        ~otto.docker.observe.DockerVerbError: as :func:`resolve_use_case`.
+        ~otto.docker.resolve.UseCaseResolutionError: as :func:`resolve_use_case`,
+            or a service name nothing declares.
+    """
+    resolution = resolve_use_case(use_case, parent=parent, provide=provide)
+    services_filter = validated_services(resolution.selection, services)
+    return UseCaseSite(
+        use_case=use_case,
+        resolution=resolution,
+        project_name=project_name,
+        services_filter=services_filter,
+        report=report,
+    )
+
+
+@final
+@dataclass(frozen=True)
+class PlannedTransfer:
+    """One thing a deploy would copy to the parent.
+
+    An env file's ``remote`` is the env launcher, because its pairs are merged into it.
+    """
+
+    local: "Path | None"
+    """The local source, or ``None`` for a file otto generates (the env launcher)."""
+    remote: Path
+    """Where it lands on the parent."""
+    what: str
+    """A short description of what it is."""
+
+
+@final
+@dataclass(frozen=True)
+class UseCasePlan:
+    """What deploying a use-case would do, settled without touching anything."""
+
+    host_id: str
+    """The parent the use-case deploys on."""
+    transfers: "tuple[PlannedTransfer, ...]"
+    """Every build context, compose file, env file and the launcher, in staging order."""
+    build: "tuple[str, ...]"
+    """One ``docker build`` command per participating image; empty unless asked to build."""
+    up: str
+    """The ``docker compose … up`` command."""
+    down: str
+    """The ``docker compose … down`` a teardown runs through the staged files."""
+    unchecked: "tuple[str, ...]"
+    """What the plan cannot know without running adapters or reading files."""
+
+
+def plan_use_case(
+    use_case: str,
+    *,
+    parent: str,
+    build: bool = False,
+    env_files: "Sequence[Path] | None" = None,
+) -> UseCasePlan:
+    """Plan a :func:`deploy` of *use_case* on *parent* without doing any of it. PURE.
+
+    Reads the run's lab and the declared configuration only: no adapter is
+    called, no directory is created, no host is contacted and no file's
+    content is read. The commands are built by the same functions
+    :func:`deploy` and :func:`teardown` use, so the plan names what they run.
+    What only an adapter or a compose file's content could add is listed in
+    :attr:`UseCasePlan.unchecked`.
+
+    Raises:
+        ~otto.docker.observe.DockerVerbError: as :func:`resolve_use_case`.
+        ~otto.docker.resolve.UseCaseResolutionError: as :func:`resolve_use_case`.
+        ~otto.host.errors.StagingRefusedError: the parent's login names no
+            private staging root
+            (:func:`~otto.host.docker_host.parent_staging_root`).
+    """
+    site = use_case_site(use_case, parent=parent)
+    parent_host, proj, acting = site.parent, site.compose_project, site.acting
+    root = parent_staging_root(parent_host)
+    units = [u for a in acting for u in _units(a.fragments)]
+
+    transfers: "list[PlannedTransfer]" = []
+    builds: "list[str]" = []
+    if build:
+        for unit in [u for a in acting for u in _built_units(a)]:
+            # The same call `_build_for` makes through `build_images`.
+            for planned in planned_builds(unit.project):
+                key, image = planned.key, planned.image
+                builds.append(build_command(root, key, image, planned.options))
+                if image.is_archive:
+                    remote = image_archive_path(root, key, image)
+                    what = f"build archive of image {image.name!r}"
+                else:
+                    remote = image_build_dir(root, key, image.name)
+                    what = f"build context of image {image.name!r}"
+                transfers.append(PlannedTransfer(image.context, remote, what))
+
+    entries = [
+        (handle, _compose_entry(unit.project, handle)) for unit in units for handle in unit.handles
+    ]
+    compose_paths = use_case_compose_paths_for(root, proj, [h for h, _ in entries])
+    launcher = use_case_launcher(root, proj)
+    for (handle, entry), remote in zip(entries, compose_paths, strict=True):
+        transfers.append(PlannedTransfer(entry.path, remote, f"compose file {handle!r}"))
+    for path in env_files or ():
+        transfers.append(
+            PlannedTransfer(Path(path), launcher, "env file, merged into the launcher")
+        )
+    transfers.append(PlannedTransfer(None, launcher, "env launcher"))
+
+    unchecked = [
+        f"what project '{unit.project.name}'s adapter adds to the env and compose files"
+        for unit in units
+        if adapter_for(unit.project.name, use_case) is not None
+    ]
+    unchecked.append("any env_file: sidecar the compose files name (found only by reading them)")
+    unchecked.append(
+        f"if the staged files are gone from {parent_host.id}, teardown falls back to the "
+        f"project label"
+    )
+    return UseCasePlan(
+        host_id=parent_host.id,
+        transfers=tuple(transfers),
+        build=tuple(builds),
+        up=_up_command(proj, compose_paths, launcher, []),
+        down=staged_down_command(proj, compose_paths, launcher),
+        unchecked=tuple(unchecked),
+    )
+
+
 async def deploy(
     use_case: str,
     *,
@@ -685,6 +946,8 @@ async def deploy(
         ~otto.host.errors.HostCommandError: a build, an ``up`` or the
             container-id resolution failed. Whatever THIS call brought up has
             been torn down again first.
+        OSError: an input file cannot be read when the receipt of the
+            deploy's inputs is computed. Nothing was touched.
         ~otto.result.CommandNotRunError: this is a dry run. Same reasoning as
             ``compose_up``'s arm, one layer up: the return value is a stack of
             LIVE container hosts and an empty one is a real, different
@@ -696,8 +959,15 @@ async def deploy(
             above the first build/stage/up, which are the first device
             touches.
     """
-    resolution = resolve_use_case(use_case, parent=parent, provide=provide)
-    services_filter = validated_services(resolution.selection, services)
+    site = use_case_site(
+        use_case,
+        parent=parent,
+        provide=provide,
+        services=services,
+        project_name=project_name,
+        report=True,
+    )
+    resolution, services_filter = site.resolution, site.services_filter
 
     # Read once: every host's branch below must agree about which run this is.
     dry = is_dry_run()
@@ -709,25 +979,25 @@ async def deploy(
     stack = UseCaseStack(use_case=use_case, selection=resolution.selection)
     brought_up: "list[StartedStack]" = []
     previews: "list[_Preview]" = []
-    acting_list = acting_hosts(
-        resolution.placed, resolution.order, services_filter, use_case=use_case, report=True
-    )
+    # After the displacement lines, as the order of the log has always been.
+    acting_list = site.acting
     if build:
         # Every image any host would build is checked before the first build,
         # and under a dry run too: a missing Dockerfile is settled from config.
         for acting in acting_list:
-            for unit in _units(acting.fragments):
-                if _unit_services(unit) & set(acting.services):
-                    check_project_images(unit.project)
+            for unit in _built_units(acting):
+                check_project_images(unit.project)
+    # Taken before any input is read for planning or staging, so an input
+    # that changes during the deploy leaves a receipt that no longer matches
+    # the inputs: the stack reads as out of date, the safe direction. A dry
+    # run writes none, so it computes none.
+    receipt = None if dry else receipt_for(site, build=build, env=env, env_files=env_files)
     try:
         for acting in acting_list:
             host_id, frags, wanted = acting.host_id, acting.fragments, acting.services
-            # The services `up` names, and so the ones its rollback names; none
-            # (no narrowing) means all the files declare.
-            named = list(wanted) if services_filter is not None else []
-            parent_host = parent_for(resolution.lab, host_id)
-            proj = project_name or use_case_project(parent_host.source_lab, use_case)
-            units = _units(frags)
+            named = up_names(acting, services_filter)
+            where = site.on(host_id)
+            parent_host, proj = where.parent, where.compose_project
             # Planned BEFORE the build, so a dry run reaches the render
             # without a build in front of it -- and so a live run discovers a
             # bad adapter or an unreadable compose file in seconds rather than
@@ -768,14 +1038,8 @@ async def deploy(
                 )
                 continue
             if build:
-                # Only the projects that still contribute a service being started.
-                # A build is minutes, and `services=["api"]` is a request to
-                # deploy `api` -- not a request to build the four images of the
-                # three projects whose services were just excluded. Their compose
-                # files still join the `-f` merge (compose needs the whole
-                # document set to resolve the merge), they simply have nothing
-                # running, so nothing of theirs needs an image.
-                await _build_for([u for u in units if _unit_services(u) & set(wanted)], parent_host)
+                # A build is minutes: only the projects still starting a service.
+                await _build_for(_built_units(acting), parent_host)
             staged = await stage_use_case(
                 parent_host,
                 proj,
@@ -810,6 +1074,11 @@ async def deploy(
                 ),
                 project=proj,
             )
+            # After `up`, before registration: a failed write takes the
+            # rollback below with no host registered, and a deploy that
+            # failed earlier wrote no receipt of the inputs it failed on.
+            if receipt is not None:  # always, on a live run
+                await write_receipt(parent_host, proj, receipt)
             hosts = await register_stack_hosts(
                 resolution.lab,
                 parent_host,
@@ -961,8 +1230,10 @@ async def teardown(
             than inherited, for ``compose_down``'s reason: the second half of
             this verb mutates ``lab.hosts``, which a dry run must leave alone.
     """
-    resolution = resolve_use_case(use_case, parent=parent, provide=provide)
-    services_filter = validated_services(resolution.selection, services)
+    site = use_case_site(
+        use_case, parent=parent, provide=provide, services=services, project_name=project_name
+    )
+    resolution, services_filter = site.resolution, site.services_filter
 
     if is_dry_run():
         raise CommandNotRunError(
@@ -974,8 +1245,8 @@ async def teardown(
 
     hosts: "dict[str, list[CommandResult]]" = {}
     for host_id, host_frags in resolution.placed.items():
-        parent_host = parent_for(resolution.lab, host_id)
-        proj = project_name or use_case_project(parent_host.source_lab, use_case)
+        where = site.on(host_id)
+        parent_host, proj = where.parent, where.compose_project
         prefix = f"{parent_host.id}.{use_case.lower()}."
         if services_filter is None:
             # The files the last deploy staged on the parent, read back, never
@@ -1046,8 +1317,14 @@ async def deployed(
             body exception always wins and the teardown failure is logged
             instead.
     """
-    resolution = resolve_use_case(use_case, parent=kw.get("parent"), provide=kw.get("provide"))
-    services_filter = validated_services(resolution.selection, kw.get("services"))
+    site = use_case_site(
+        use_case,
+        parent=kw.get("parent"),
+        provide=kw.get("provide"),
+        services=kw.get("services"),
+        project_name=kw.get("project_name"),
+    )
+    resolution = site.resolution
     if is_dry_run():
         raise CommandNotRunError(
             f"deployed({use_case})",
@@ -1056,7 +1333,6 @@ async def deployed(
             f"so none was torn down either.",
         )
 
-    project_name = kw.get("project_name")
     was_up = False
     if not own:
         # The hosts `deploy` will ACT on, not every host in `placed`: a host
@@ -1064,11 +1340,9 @@ async def deployed(
         # touches, and an unrelated stack sitting under the same project name
         # there would otherwise make `was_up` true and suppress a teardown
         # this context manager owed for the hosts it DID deploy to.
-        for acting in acting_hosts(
-            resolution.placed, resolution.order, services_filter, use_case=use_case
-        ):
-            parent = parent_for(resolution.lab, acting.host_id)
-            proj = project_name or use_case_project(parent.source_lab, use_case)
+        for acting in site.acting:
+            where = site.on(acting.host_id)
+            parent, proj = where.parent, where.compose_project
             probed = await _stack_already_up(parent, proj)
             if probed is None:
                 raise HostCommandError(

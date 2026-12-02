@@ -617,3 +617,21 @@ async def test_a_stand_in_host_with_no_entries_of_its_own_still_resolves(stage_d
     entry = _P(artifact=Path("/builds/a/app.bin"), name="a", stage_dir=stage_dir)
     expected = Path("/opt/agent") if stage_dir == Path() else stage_dir
     assert await entry.resolved_stage_dir(StandIn()) == expected
+
+
+class _NoCovDir(_P):
+    uses_cov_dir = False
+
+
+def test_a_product_that_uses_no_cov_dir_is_neither_stamped_nor_checked_for_overlap(monkeypatch):
+    from otto.host.product import Product
+
+    assert Product.uses_cov_dir is True
+    assert Product.creates_hosts is False
+    stack = _NoCovDir(artifact=Path("/stack"), name="stack")
+    made = [_P(artifact=Path("/app"), name="app", cov_dir="/tmp/stack"), stack]
+    product_mod.register_product_provider(lambda host: list(made))
+    host = SimpleNamespace(id="h1", products=[], dev_tools=[], source_lab="")
+    factory.apply_providers(host)
+    assert stack.cov_dir is None
+    assert [p.name for p in host.products] == ["app", "stack"]

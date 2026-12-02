@@ -68,8 +68,9 @@ command can install.
 | `embedded` | the host's binary loader (a Zephyr LLEXT extension) | dumped over the console by the embedded collector |
 | `kmod` | the kernel's module loader (`insmod`/`rmmod`) | optional: `none` (the default), or `kernel` (`CONFIG_GCOV_KERNEL`'s debugfs tree copied to `cov_dir`), or `module` (the `otto_kmodcov` runtime dumps to `cov_dir`, for a kernel with no gcov of its own) |
 | `docker_image` | a docker daemon (`docker load`/`pull`, `run -d`, `rm -f`) | `.gcda` under `cov_dir`, bind-mounted into the container |
+| `docker_compose` | a compose use-case's deploy (`docker build`, `docker compose up`, `down`) | none of its own: products in its containers are collected as on any host |
 
-Each kind is a class in `otto.host`, and a project changes what a kind does
+Each kind is a class in `otto.host` (`docker_compose`'s is in `otto.docker`), and a project changes what a kind does
 by subclassing it ({ref}`class-entries`); every kind's section below ends with
 a worked example.
 
@@ -112,7 +113,8 @@ it.
   embedded host, `filesystem` on a unix host.
 
 A container host that otto starts is matched too, and it has only four of
-these keys: `id`, `name` (`<parent id>:<service>`), `is_virtual` (always
+these keys: `id` (`<parent id>.<use_case>.<service>` for a use-case's
+container; {ref}`docker-container-hosts`), `name` (`<parent id>:<service>`), `is_virtual` (always
 `true`) and `source_lab` (its parent's). Every other key never matches a
 container. An entry that matches on `is_virtual = true` alone therefore also
 applies to containers.
@@ -406,7 +408,8 @@ tool never reports installed.
 
 ## `class` — customizing a kind
 
-Each built-in kind is a class in `otto.host`. To change what one entry does,
+Each built-in kind is a class in `otto.host`, or `otto.docker` for
+`docker_compose`. To change what one entry does,
 subclass the class of the kind you want, override the hook that differs, and
 name your class with `class = "package.module:ClassName"` in place of `kind`.
 The class must be importable from the project's `libs` ({doc}`settings`).
@@ -424,6 +427,7 @@ product, so its plan shows the kind's `insmod` and `rmmod` lines and a
 | `kmodcov` | | `otto.host.KmodcovTool` | {ref}`dev tool <customize-kmodcov-tool>` |
 | `docker_image` | `otto.host.DockerImageProduct` | | {ref}`product <customize-docker-image-product>` |
 | `embedded` | `otto.host.EmbeddedProduct` | | {ref}`product <customize-embedded-product>` |
+| `docker_compose` | `otto.docker.DockerComposeProduct` | | {ref}`product <customize-docker-compose-product>` |
 
 A product class in `[[dev_tools]]`, a dev-tool class in `[[products]]`, or a
 class that subclasses none of these refuses the entry, naming the class to
@@ -464,6 +468,15 @@ fails.
    Ask `await super().is_installed(host)` first and add your own check after
    it, so a host that lost the kind's half (a module unloaded by a reboot) is
    installed again.
+
+   `async def is_current(self, host) -> bool` is the second question, asked
+   only of a product whose `is_installed` answered true, by that install skip
+   and by `otto run status`. False means the installed copy is out of date:
+   the install updates it (`<product>: installed, not current — updating`)
+   and status prints it as `installed, out of date`. The default answers
+   true; the `docker_compose` kind overrides it. In your own override, return
+   false when the host cannot be read, so the product is installed again, and
+   raise only to stop the install.
 4. **Override `plan` to preview your own steps.** `otto -n` shows what each
    hook would do from the plan, which a hook's code cannot give it. Start from
    the kind's plan and add the lines for your steps:
@@ -491,6 +504,7 @@ fails.
    | `kmod` with `coverage = "module"` | that, or the host has no `kmodcov` dev tool to load first |
    | `docker_image` | the tarball form with no staging directory; a registry reference is never refused in the plan |
    | `embedded` | the host has no binary loader |
+   | `docker_compose` | the use-case does not resolve on the host (its plan's `unchecked` line says why) |
 
    Only an `embedded` product refuses its uninstall as well (its plan's
    uninstall list is then empty), so an added uninstall line is tested only
@@ -986,6 +1000,176 @@ any subclass are in {ref}`class-entries`.
 :language: text
 ```
 
+(docker-compose-kind)=
+
+## The `docker_compose` kind
+
+Built in, products only: a compose use-case ({doc}`../cli/docker/use-cases`)
+installed as a product. Declare it on the host that should run the stack,
+which must be docker-capable. `install` deploys the use-case there, as
+`otto docker compose up --build --parent <that host>` would: it builds the
+images the use-case's projects declare, sends the build contexts and the
+compose files to the host, and runs `docker compose up`. `uninstall` takes
+the stack down. {doc}`../cli/docker/deliverable` is the worked example, from
+the build context to a product inside the container and its coverage.
+
+```toml
+[[products]]
+name = "api-stack"
+kind = "docker_compose"
+use_case = "deliverable"
+match = { id = "docker-host" }
+```
+
+| Param | Meaning |
+|---|---|
+| `use_case` | **Required.** The name of a use-case a project declares in `[[docker.use_cases]]`. The product's own project must declare a fragment of it |
+| `build` | `true` (default): build the declared images before `up`. `false`: `up` alone, so the images must already be on the host |
+| `env_files` | A list of local `KEY=VALUE` files merged into the deploy's env, as `--env-file` merges them for `otto docker compose up` ({ref}`the env channels <docker-env-channels>`). A relative path is anchored to the project root |
+
+Every key other than these three and the reserved ones (`name`, `kind` or
+`class`, `match`, `variant`) is refused by name, including the keys other
+kinds take (`artifact`, `stage_dir`, `cov_dir` and the rest): the kind
+stages no artifact of its own and has no coverage counters.
+
+**Lab load checks every `docker_compose` product**, for every command that
+loads the lab. It refuses the lab, naming the product and its host, when one
+of its `env_files` is not on disk; when its use-case is not declared, or its
+own project declares no fragment of it; when its host is not
+`docker_capable`; and when two products on one host name the same use-case.
+Once the lab is loaded, the use-case's containers are lab hosts under the
+product's host, named `<host>.<use_case>.<service>`, so a product can
+`match` one before the stack has ever been deployed ({ref}`host-identity`).
+
+**Installed and current are two questions.** The product is *installed*
+when the compose project has a container of one of its services on its
+host, running or not, so `uninstall` still takes down a stopped or partial
+stack. It is *current*
+when the stack is healthy and was deployed from the inputs this machine holds
+now. An installed product that is not current is deployed again by
+`otto run install` ({ref}`class-entries`, ground rule 3), and
+`otto run status` lists it as out of date
+({ref}`Stacks that are products <stacks-that-are-products>`).
+
+- **Healthy**: at least one container is running, and every container that
+  is not running exited with code 0, such as a one-shot job that finished.
+  A container that crashed, is restarting, or was never started makes the
+  stack unhealthy, so the next install repairs it. This needs Docker 20.10
+  or later on the host; an older docker reads as not current every time.
+- **One-off containers are not the stack**: a container you started with
+  `docker compose run` under the same project counts for neither question,
+  and `uninstall` leaves an exited one where it is, as `docker compose down`
+  does. Remove it with `docker rm`: while any container of the project
+  remains, a one-off included, `otto run cleanup` keeps the stack's staging
+  directory on the host and says so.
+- **The same inputs**: each deploy leaves a small receipt in its staging
+  directory on the host, a digest of its inputs. It covers the compose files
+  and the `env_file:` files they name, the product's `env_files`, the
+  use-case's `env` with its fact references resolved, the `pass_env` values,
+  and, when the product builds, every file of each image's build context
+  (`context_files` included), its Dockerfile, `build_args` and `target`.
+  Change any of them, and the stack is out of date.
+
+A use-case otto refuses to resolve (two composes that declare conflicting
+users for one service, say) reads as installed but not current, with a
+WARNING naming why; the install that follows then stops with that error.
+
+More about the receipt:
+
+- It holds only two digests (one for the deploy inputs, one for the
+  build), never the values themselves.
+- Every live `otto docker compose up` writes it too. With `--build`, each
+  build context is read once more to fingerprint it.
+- No receipt on the host (its staging directory was removed, or the stack
+  was never deployed by otto) reads as not current, so the next install
+  deploys again.
+- `pass_env` values are read from the shell that asks. A `status` or
+  `install` run from a shell that lacks a variable the deploy had reads the
+  stack as out of date.
+- Answering "current" contacts the host: `status` and `install` list the
+  stack's containers and read the receipt there.
+
+The limits of that answer:
+
+- One long-running service stopped cleanly while another keeps running is
+  not noticed.
+- A stack made only of one-shot jobs is never healthy, so it is deployed
+  again on every install.
+- A running container whose own `healthcheck` reports unhealthy still counts
+  as running.
+- What a project's adapter ({ref}`docker-project-adapter`) adds, changes or
+  names is not in the receipt: a change only the adapter sees does not make
+  the stack out of date.
+- A base image tag that moved upstream (`FROM alpine:3.20` now naming a newer
+  image) is not seen: the receipt holds the Dockerfile's text, not the image
+  it pulled.
+- Two lab hosts that reach the same docker daemon are not known to be one.
+- A stack brought up by hand with `otto docker compose up` counts as current
+  only when it was deployed with exactly the product's inputs: the same build
+  (`--build` when the product builds), the same env files in the same order
+  (`--env-file`), no `--env`, and no named services. Otherwise the next
+  `otto run install` deploys it again.
+
+**Order.** The product's host installs first and is torn down last
+({ref}`Stacks that are products <stacks-that-are-products>`).
+
+**Preview.** `otto -n run install` shows the build commands and the `up`
+command; `otto -n run uninstall` shows the `down`. What the plan leaves out,
+and how it is checked, is in {ref}`product-kind-plan`.
+
+**Logs.** When product logs are hauled (`otto run uninstall` and `cleanup`
+do it before anything is removed), each service's `docker compose logs`
+lands in the product's debug directory as `<service>.log`. A stack that is
+already gone has no logs to collect, which is not a failure.
+
+The `otto docker compose` verbs reach the product's stack by their own
+parent rule ({ref}`Which host <docker-which-host>`).
+
+Otto registers the kind when it composes a project, before any init module
+runs. A project that registers its own kind under the name `docker_compose`
+({ref}`custom-kinds`) uses its own: registered from an init module or later,
+it replaces otto's with a warning, and a name the project already holds is
+left alone. Pass `overwrite=True` to `register_product_kind` to replace otto's
+kind without the warning.
+
+(customize-docker-compose-product)=
+
+### Customizing a `docker_compose` product
+
+`PrunedStack` removes the image the stack's build made once the stack is
+down. Otto itself never removes an image ({ref}`cleanup-leaves`); this class
+is the project's own code doing it. `docker image rm` fails while another
+container still uses the image: the uninstall result is then not ok, and
+the image stays. Its `uninstall` hook runs for both
+`otto run uninstall` and `otto run cleanup`, so the image goes with either. `image` is
+a field of the class, so it is a key of the entry. It must name the image the
+use-case builds: a `[[docker.images]]` entry's `name` with the tag `latest`,
+here `deliverable-api:latest`. The class adds an
+uninstall line to the kind's plan; it adds no install step, so it does not
+read `install_refused`. The ground rules for any subclass are in
+{ref}`class-entries`.
+
+```{literalinclude} ../examples/docker-deliverable/pylib/deliverable/custom_compose.toml
+:language: toml
+```
+
+```{literalinclude} ../examples/docker-deliverable/pylib/deliverable/custom_compose.py
+:language: python
+:start-after: "# doc: begin example"
+```
+
+To use it, put the entry in `.otto/settings.toml` in place of the stack's
+`[[products]]` entry, and make the class importable through the project's
+`libs` key: `libs = ["pylib"]` for the example project, which ships the
+class under `pylib/` ({doc}`settings`, {ref}`class-entries`). The `custom_compose.toml` file beside it is read only by otto's
+docs test, never by the example project. In the
+{doc}`../cli/docker/deliverable` project, with this entry in place of
+its products, `otto -n run install` and `otto -n run uninstall` print:
+
+```{literalinclude} ../examples/docker-deliverable/pylib/deliverable/custom_compose.dry-run.out
+:language: text
+```
+
 (custom-kinds)=
 
 ## Custom kinds
@@ -1015,3 +1199,30 @@ matched host, and returns the instance to attach.
 
 The factory may return an instance of a kind's class or of your own subclass
 of one, so a custom kind can choose among subclasses per host.
+
+**A `class =` entry for your kind.** Pass the kind's class as
+`kind_class=` so that a `class =` entry may subclass it:
+`register_product_kind("ipk", make_ipk, kind_class=IpkProduct)`. The class
+needs a `from_entry(entry, host)` classmethod, which builds it from the
+entry's keys, as the built-in kind classes have. `kind_class` may also be a
+`"package.module:ClassName"` string, which must name the module that
+defines the class, not one that re-exports it.
+
+**Two class flags** tell otto what a kind's products are:
+
+- `uses_cov_dir = False`: the kind writes no coverage counters of its own,
+  so otto leaves its products' `cov_dir` unset and unchecked. Its `instrumented()` must then answer
+  `False`. The `docker_compose` kind sets it.
+- `creates_hosts = True`: installing the product brings up lab hosts that
+  other products are installed on. Its host is installed first and torn
+  down last ({ref}`Stacks that are products <stacks-that-are-products>`).
+  The `docker_compose` kind sets it.
+
+A kind that can tell its installed copy is out of date overrides
+`is_current` ({ref}`class-entries`, ground rule 3).
+
+A `Product` subclass written for an earlier otto keeps working: `is_current`
+defaults to true and the two flags to the old behaviour. One that already
+defines a member of one of these names must match it: `is_current` is
+`async def is_current(self, host) -> bool`, and otto reads `uses_cov_dir`
+and `creates_hosts` as class attributes.

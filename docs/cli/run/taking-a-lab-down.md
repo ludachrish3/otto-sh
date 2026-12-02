@@ -11,8 +11,10 @@ what `cleanup` leaves behind in {ref}`cleanup-leaves`.
    leaves their coverage data ({ref}`the coverage lifecycle <cov-dir-lifecycle>`).
 2. `otto --lab my_lab run uninstall-tools` takes their dev tools off.
 3. `otto --lab my_lab docker compose down <use-case>`, for each use-case you
-   brought up ({doc}`../docker/compose/down`). `cleanup` never takes a stack
-   down, so this comes before it. Steps 1 and 2 come before this one, while
+   brought up with `otto docker compose up` ({doc}`../docker/compose/down`).
+   `cleanup` never takes such a stack down, so this comes before it. A stack
+   declared as a `docker_compose` product needs no step here: `uninstall`
+   and `cleanup` take it down themselves ({ref}`stacks-that-are-products`). Steps 1 and 2 come before this one, while
    the products and tools on the stack's containers can still be reached.
 4. `otto --lab my_lab run cleanup` removes the rest: the coverage counters, the
    staged files, the toolchain tools, the docker staging, impairments and tunnels.

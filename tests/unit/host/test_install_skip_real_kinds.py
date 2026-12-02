@@ -12,10 +12,12 @@ from pathlib import Path
 
 import pytest
 
+from otto.host.docker_image_kind import DockerImageProduct
+from otto.host.embedded_kind import EmbeddedProduct
 from otto.host.errors import HostUnreachableError
 from otto.host.kmod_kind import KmodProduct
 from otto.host.local_host import LocalHost
-from otto.host.product import ShellProduct
+from otto.host.product import ArtifactProduct, Product, ShellProduct
 from otto.result import CommandResult, Result
 from otto.utils import Status
 
@@ -81,6 +83,18 @@ def _kmod(tmp_path) -> KmodProduct:
     artifact = tmp_path / "demo.ko"
     artifact.write_bytes(b"\x7fELF")
     return KmodProduct(artifact=artifact, stage_dir=tmp_path / "stage")
+
+
+@pytest.mark.parametrize(
+    "kind", [ArtifactProduct, ShellProduct, KmodProduct, DockerImageProduct, EmbeddedProduct]
+)
+def test_every_built_in_kind_keeps_the_default_current_answer(kind):
+    assert kind.is_current is Product.is_current
+
+
+@pytest.mark.asyncio
+async def test_the_default_current_answer_is_true(tmp_path):
+    assert await _declared(tmp_path).is_current(LocalHost()) is True
 
 
 def _host(*products) -> LocalHost:

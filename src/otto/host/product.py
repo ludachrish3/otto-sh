@@ -618,6 +618,21 @@ class Product(ABC):
     here". The sweep's probe still asks unelevated first: a readable
     root-owned dir needs no sudo to look into."""
 
+    uses_cov_dir: ClassVar[bool] = True
+    """Whether this kind has a :attr:`cov_dir` at all.
+
+    A kind that writes no coverage counters of its own sets it ``False``:
+    ingest then leaves its :attr:`cov_dir` unset, unchecked, and out of the
+    one-host overlap check, so its default ``/tmp/<name>`` never collides
+    with a real product's directory. Such a kind must also answer
+    :meth:`instrumented` ``False``: the coverage readers go by that."""
+
+    creates_hosts: ClassVar[bool] = False
+    """Whether installing this product brings up lab hosts that other products are installed on.
+
+    The host carrying such a product is installed first and torn down last
+    by the project-wide phases."""
+
     cov_dir_bind_mounted: ClassVar[bool] = False
     """Whether this kind's :attr:`cov_dir` is the source of a running container's bind mount.
 
@@ -737,6 +752,18 @@ class Product(ABC):
     async def is_installed(self, host: "Host") -> bool:
         """Return True when this product is currently installed on *host*."""
         ...
+
+    async def is_current(self, host: "Host") -> bool:  # noqa: ARG002 — required by the Product.is_current hook signature; overrides use host, this always-current default does not
+        """Return whether this product's copy on *host* is made from the inputs held here now.
+
+        "Here" is the machine running otto. Asked only of a product whose
+        :meth:`is_installed` answered True, and only by the install-skip
+        decision and status. An installed product that is not current is
+        staged and installed again. Default: True, so an installed product is
+        always passed over. Override for a product that can tell its
+        installed copy is out of date.
+        """
+        return True
 
     async def get_logs(self, host: "Host", *, dest: Path) -> Result:  # noqa: ARG002 — required by the Product.get_logs hook signature; overrides use host/dest, this retrieves-nothing default does not
         """Retrieve this product's log files into local directory *dest*.
@@ -1833,6 +1860,7 @@ def register_product_kind(
     factory: "KindFactory[Product] | Ref",
     *,
     overwrite: bool = False,
+    kind_class: "type[Product] | Ref | None" = None,
 ) -> None:
     """Register a product *kind* — the code a ``[[products]]`` entry binds to.
 
@@ -1847,12 +1875,22 @@ def register_product_kind(
     *factory* may be a :class:`~otto.registry.Ref` (``"module:function"``),
     imported and checked when a declared entry first names the kind.
 
+    *kind_class* is the kind's :class:`Product` class, so a ``[[products]]``
+    ``class =`` entry may subclass it and be built by its ``from_entry``
+    classmethod. A :class:`~otto.registry.Ref` must name the class's
+    defining module (``"pkg.mod:Class"``); it is matched against a
+    ``class =`` class's bases by that name, so resolving a ``class =`` entry
+    imports no other kind's module.
+
     Raises
     ------
     TypeError
-        If *factory* is not callable.
+        If *factory* is not callable, or *kind_class* has no ``from_entry``
+        classmethod (a ``Ref``'d one is checked once imported).
     """
-    PRODUCT_KINDS.register(name=name, entry=KindEntry(factory), overwrite=overwrite)
+    PRODUCT_KINDS.register(
+        name=name, entry=KindEntry(factory, kind_class=kind_class), overwrite=overwrite
+    )
 
 
 def apply_declared_products(host: "Host") -> None:
@@ -1979,13 +2017,26 @@ def apply_product_providers(host: "Host") -> None:
 
 def _register_builtin_kinds() -> None:
     """Register otto's built-in kinds by reference; no kind module is imported here."""
-    for kind, module, factory in [
-        ("shell", "otto.host.shell_kind", "_shell_kind"),
-        ("docker_image", "otto.host.docker_image_kind", "_docker_image_kind"),
-        ("kmod", "otto.host.kmod_kind", "_kmod_kind"),
-        ("embedded", "otto.host.embedded_kind", "_embedded_kind"),
+    for kind, module, factory, cls in [
+        ("shell", "otto.host.shell_kind", "_shell_kind", "otto.host.product:ShellProduct"),
+        ("kmod", "otto.host.kmod_kind", "_kmod_kind", "otto.host.kmod_kind:KmodProduct"),
+        (
+            "docker_image",
+            "otto.host.docker_image_kind",
+            "_docker_image_kind",
+            "otto.host.docker_image_kind:DockerImageProduct",
+        ),
+        (
+            "embedded",
+            "otto.host.embedded_kind",
+            "_embedded_kind",
+            "otto.host.embedded_kind:EmbeddedProduct",
+        ),
     ]:
-        PRODUCT_KINDS.register(name=kind, entry=KindEntry(Ref(target=f"{module}:{factory}")))
+        PRODUCT_KINDS.register(
+            name=kind,
+            entry=KindEntry(Ref(target=f"{module}:{factory}"), kind_class=Ref(target=cls)),
+        )
 
 
 _register_builtin_kinds()

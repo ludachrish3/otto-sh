@@ -25,6 +25,7 @@ Layout, under the root::
         compose/<n>/<basename>.yml         # one numbered dir per compose file
         compose/<n>/<sidecar relative path> # env_file: sidecars, same numbering
         compose/otto-env.sh                # the use case's env launcher
+        compose/otto-receipt.json          # the deploy receipt (otto.docker.receipt)
 
 Every path builder takes the root as its first argument, so the layout is
 one decision whichever root it lands under: the private one, or the older
@@ -172,6 +173,49 @@ def relocated_dockerfile(image: DockerImage) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class ContextMember:
+    """One entry of a staged directory build context, as the tar ships it."""
+
+    arcname: str
+    """Its path in the context, ``.``-rooted as the tar names it."""
+    source: Path
+    """The local path its bytes, mode or link target come from."""
+    follow_links: bool
+    """True when a link here ships its target's content, False when it ships as a link."""
+
+
+def context_members(image: DockerImage) -> "list[ContextMember]":
+    """List everything :func:`stage_image_context` puts in *image*'s staged context, in order.
+
+    The context tree, its links as links; a Dockerfile that lives outside the
+    context, at the root under its basename; then each ``context_files``
+    source at its destination with links followed. Directories are entries
+    too, each followed by its children in name order. The one walk both the
+    staging tar and anything that fingerprints the context read, so the two
+    cannot disagree about what a context holds.
+
+    Raises:
+        OSError: a path cannot be read.
+    """
+    members: "list[ContextMember]" = []
+
+    def walk(source: Path, arcname: str, *, follow: bool) -> None:
+        members.append(ContextMember(arcname, source, follow))
+        is_dir = source.is_dir() if follow else (source.is_dir() and not source.is_symlink())
+        if is_dir:
+            for child in sorted(source.iterdir()):
+                walk(child, f"{arcname}/{child.name}", follow=follow)
+
+    walk(image.context, ".", follow=False)
+    relocated = relocated_dockerfile(image)
+    if relocated is not None:
+        members.append(ContextMember(relocated, image.dockerfile, False))
+    for destination, source in image.context_files:
+        walk(source, f"./{destination}", follow=True)
+    return members
+
+
 async def stage_image_context(
     parent: Host,
     project: str,
@@ -226,18 +270,11 @@ async def stage_image_context(
 
     try:
         with tarfile.open(tmp_path, "w") as tar:
-            # Add the entire context with relative arcnames; its links ship as links.
-            tar.add(image.context, arcname=".")
-            relocated = relocated_dockerfile(image)
-            if relocated is not None:
-                tar.add(image.dockerfile, arcname=relocated)
-            # context_files sources ship their content: links are followed.
-            # ``dereference`` is read per member, so flipping it here leaves
-            # everything added above exactly as it was.
-            if image.context_files:
-                tar.dereference = True
-                for destination, source in image.context_files:
-                    tar.add(source, arcname=f"./{destination}")
+            # ``dereference`` is read per member, so setting it per entry
+            # ships each one exactly as :func:`context_members` says.
+            for member in context_members(image):
+                tar.dereference = member.follow_links
+                tar.add(member.source, arcname=member.arcname, recursive=False)
 
         put_result = await parent.put([tmp_path], remote_dir)
         if not put_result.is_ok:
@@ -447,8 +484,19 @@ def use_case_compose_paths(
     answer rather than accumulating its own, so the preview and the staging
     cannot drift: one of them changing the layout changes both.
     """
+    return use_case_compose_paths_for(root, compose_project, [f.handle for f in files])
+
+
+def use_case_compose_paths_for(
+    root: Path, compose_project: str, handles: "Sequence[str]"
+) -> list[Path]:
+    """Where :func:`stage_use_case` puts the compose files of *handles*, in order. PURE.
+
+    Only a file's handle and its position decide its staged path, so a caller
+    that has not rendered the texts can name the paths too.
+    """
     base = compose_dir(root, compose_project)
-    return [base / str(idx) / f"{f.handle}{_COMPOSE_SUFFIX}" for idx, f in enumerate(files)]
+    return [base / str(idx) / f"{handle}{_COMPOSE_SUFFIX}" for idx, handle in enumerate(handles)]
 
 
 def use_case_launcher(root: Path, compose_project: str) -> Path:
@@ -647,6 +695,31 @@ def warn_relative_bind_sources(handle: str, text: str, staged_dir: Path) -> None
             rf"directory on every deploy, so anything written there is lost. Use an "
             rf"absolute path on the parent, or a named volume."
         )
+
+
+def env_file_sidecars(handle: str, text: str, source_dir: Path) -> "list[tuple[str, Path | None]]":
+    """Each distinct ``env_file:`` reference in a compose text, with its local file if any.
+
+    In the order the text names them, each once. The local path is the
+    reference resolved against *source_dir* when a file is there, else
+    ``None`` (an adapter may generate it). The one finder staging and the
+    deploy receipt share.
+
+    Raises:
+        ~otto.docker.resolve.UseCaseResolutionError: the text is not a YAML
+            mapping, an entry has an unrecognized shape, or a reference is
+            absolute or escapes its staging root.
+    """
+    out: "list[tuple[str, Path | None]]" = []
+    seen: "set[str]" = set()
+    for rel in _collect_env_file_refs(handle, text):
+        if rel in seen:
+            continue  # the same file referencing one env_file from two services stages it once
+        seen.add(rel)
+        _refuse_if_path_escapes(f"compose file {handle!r} declares env_file", rel)
+        local = (source_dir / rel).resolve()
+        out.append((rel, local if local.is_file() else None))
+    return out
 
 
 def _dest_for_relative_name(root: Path, rel: str) -> Path:
@@ -865,10 +938,10 @@ def _refuse_untrusted_legacy(
     problem = probe.problem(path, kind=kind, private=False)
     if problem is None:
         return
-    from .compose import compose_command  # compose imports this module
+    from .compose import label_down_command  # compose imports this module
 
     project_dir = compose_staging_root(_LEGACY_ROOT, compose_project)
-    down = compose_command(compose_project, "down")
+    down = label_down_command(compose_project)
     raise StagingRefusedError(
         f"{parent.id}: {compose_project} was staged by otto before 0.18 under "
         f"{_LEGACY_ROOT}, and {path} could have been written by another account "
@@ -938,7 +1011,6 @@ async def stage_use_case(
     adapter_sidecar_refs: list[
         tuple[int, str]
     ] = []  # (file index, rel name); text in extra_files_map
-    seen_refs: set[tuple[int, str]] = set()
     for idx, f in enumerate(files):
         # planned_paths[0].parent, not planned_paths[idx].parent: this
         # function's stack is brought up by `_up_command`, which -- like
@@ -947,13 +1019,8 @@ async def stage_use_case(
         # source (whichever file declares it) against the directory of the
         # FIRST `-f` file, not each file's own.
         warn_relative_bind_sources(f.handle, f.text, planned_paths[0].parent)
-        for rel in _collect_env_file_refs(f.handle, f.text):
-            if (idx, rel) in seen_refs:
-                continue  # the same file referencing one env_file from two services stages it once
-            seen_refs.add((idx, rel))
-            _refuse_if_path_escapes(f"compose file {f.handle!r} declares env_file", rel)
-            local = (f.source_dir / rel).resolve()
-            if local.is_file():
+        for rel, local in env_file_sidecars(f.handle, f.text, f.source_dir):
+            if local is not None:
                 local_sidecars.append((idx, local, rel))
                 continue
             if rel in extra_files_map:
@@ -961,12 +1028,15 @@ async def stage_use_case(
                 claimed_extra_keys.add(rel)
                 continue
             raise _resolution_error(
-                f"compose file {f.handle!r} references env_file {rel!r} but {local} does not exist"
+                f"compose file {f.handle!r} references env_file {rel!r} but "
+                f"{(f.source_dir / rel).resolve()} does not exist"
             )
 
     unreferenced_extras = [
         (name, text) for name, text in extra_files_map.items() if name not in claimed_extra_keys
     ]
+    from .receipt import RECEIPT_NAME  # function-scope: the receipt module imports this one
+
     launcher_name = use_case_launcher(planned, compose_project).name
     for name, _text in unreferenced_extras:
         _refuse_if_path_escapes("extra_files key", name)
@@ -974,6 +1044,11 @@ async def stage_use_case(
             raise _resolution_error(
                 f"extra_files key {name!r} is the name otto stages the use case's env "
                 f"launcher under; rename the extra file"
+            )
+        if os.path.normpath(name) == RECEIPT_NAME:
+            raise _resolution_error(
+                f"extra_files key {name!r} is the name otto stages the deploy receipt "
+                f"under; rename the extra file"
             )
 
     root = await ensure_private_root(parent)

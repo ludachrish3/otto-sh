@@ -94,7 +94,7 @@ line links to the one place that answers it.
 - report manual, e2e and unit coverage together — {doc}`cli/cov/three-tiers`
 - zero or collect coverage from a daemon or a container's long-running process — {doc}`cli/cov/long-running`
 - collect coverage from a kernel module — {ref}`A kernel module <coverage-kernel-module>`
-- collect coverage from a container — [A container image](setup/coverage.md#a-container-image)
+- collect coverage from a container — [A container image](setup/coverage.md#a-container-image), or a product installed in a compose container: {ref}`coverage-container-host-example`
 - leave third-party code out of the numbers — {doc}`cli/cov/exclusions`
 - color coverage red, yellow or green against my own cutoffs — {ref}`Report thresholds <coverage-report-thresholds>`
 - fix "coverage data does not match the current product build" — {ref}`Stale builds and moved commits <coverage-report-stale-builds>`
@@ -115,6 +115,7 @@ line links to the one place that answers it.
 - put a file from elsewhere in the project into an image's build context — {ref}`A built image with lab data <docker-deliverable>`
 - write a compose file whose values come from the lab (substitute a lab host's address) — {ref}`A built image with lab data <docker-deliverable>`, with every reference in {ref}`The fact-reference namespace <docker-fact-references>`
 - bring up a compose stack on the lab — {doc}`cli/docker/compose/up`
+- make a compose stack a product that `otto run install` builds and brings up and `otto run cleanup` takes down — {ref}`The docker_compose kind <docker-compose-kind>`, worked end to end in {ref}`Make the stack a product <docker-deliverable-product>`
 - swap a mock service for the real one — [Provider competition: swapping a mock for the real thing](cli/docker/use-cases.md#provider-competition-swapping-a-mock-for-the-real-thing)
 - run commands inside a container like any host — {ref}`Container hosts <docker-container-hosts>`
 

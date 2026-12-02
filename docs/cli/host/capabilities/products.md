@@ -44,8 +44,9 @@ per-product lines below say what was done.
 `is_installed` is a plain predicate, and `host.install()` reads it for every
 product before it stages anything:
 
-- **True** skips the product. It is neither staged nor installed, and the run
-  prints `<product>: skipped — already installed`.
+- **True** skips the product, unless its `is_current` answers False. It is
+  neither staged nor installed, and the run prints
+  `<product>: skipped — already installed`.
 - **False** permits installing it. That includes a False because the probe could
   not read the host. Whether the install that follows reports a failure depends
   on the product: one whose install is a no-op reports nothing.
@@ -55,7 +56,9 @@ Because it runs before staging, a product's own `is_installed` must be safe to
 call then: it should only read the host, and it must not depend on the staged
 artifact being present.
 
-There is no force mode. To install a product again, uninstall it first.
+There is no force mode. To install a product again, uninstall it first. The
+one exception is an installed product that is not current
+({ref}`class-entries`, ground rule 3).
 
 ## Injecting products
 
@@ -134,7 +137,8 @@ otto host <HOST_ID> install [--stage-only]
 | ------ | ----------- |
 | `--stage-only / --no-stage-only` | Transfer products but skip the install step |
 
-A product whose `is_installed` answers True is passed over, with or without
-`--stage-only`: it is neither staged nor installed, and the command prints
+A product whose `is_installed` answers True (and `is_current` does not answer
+False) is passed over, with or without `--stage-only`: it is neither staged
+nor installed, and the command prints
 `<product>: skipped — already installed`. To install it again, uninstall it
 first (`otto host <HOST_ID> uninstall`), then install.

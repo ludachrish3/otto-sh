@@ -105,18 +105,23 @@ def test_collect_default_parent_by_lab_skips_labs_the_rule_refuses(projects_two_
     assert cc.collect_docker_default_parent_by_lab(projects_two_labs) == {"east": "test3"}
 
 
-def test_container_ids_are_synthesized_under_the_default_parent_only(projects_two_labs):
+def test_container_ids_are_synthesized_under_every_docker_capable_host(projects_two_labs):
+    """The default parent is not the only one: any capable host can be a ``--parent``."""
     ids = cc.collect_host_ids_by_lab(projects_two_labs)
-    assert "test3.integration.api" in ids["east"]
-    assert not any(i.startswith("alt2.") for i in ids["east"] + ids["west"])
-    assert not any(".integration." in i for i in ids["west"])
+    assert {"test3.integration.api", "alt2.integration.api"} <= set(ids["east"])
+    assert {"alt2.integration.api", "box.integration.api"} <= set(ids["west"])
 
 
 def test_the_flat_collector_agrees_with_the_per_lab_one(projects_two_labs):
     flat = cc.collect_host_ids(projects_two_labs)
-    assert "test3.integration.api" in flat
-    assert not any(i.startswith(("alt2.", "box.")) for i in flat if ".integration." in i)
-    assert not any(".integration." in i for i in cc.collect_host_ids(projects_two_labs, ["west"]))
+    by_lab = cc.collect_host_ids_by_lab(projects_two_labs)
+    assert {i for i in flat if ".integration." in i} == {
+        i for ids in by_lab.values() for i in ids if ".integration." in i
+    }
+    west = cc.collect_host_ids(projects_two_labs, ["west"])
+    assert {i for i in west if ".integration." in i} == {
+        i for i in by_lab["west"] if ".integration." in i
+    }
 
 
 def test_the_key_rides_the_names_section_and_read_cache_serves_it(projects_two_labs):

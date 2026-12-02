@@ -21,7 +21,7 @@ from ..host.unix_host import UnixHost
 from ..logger.mode import LogMode
 from ..result import CommandNotRunError, CommandResult
 from ..utils import Status
-from .compose import compose_command, is_docker_capable, use_case_project
+from .compose import compose_command, is_docker_capable
 
 if TYPE_CHECKING:
     from ..lab_view import LabView
@@ -423,16 +423,13 @@ def _compose_sites(
         asked = [parent]
     sites: "list[_ComposeSite]" = []
     for asked_parent in asked:
-        resolution = deployment.resolve_use_case(use_case, parent=asked_parent, provide=provide)
-        wanted = deployment.validated_services(resolution.selection, list(services) or None)
-        acting = deployment.acting_hosts(
-            resolution.placed, resolution.order, wanted, use_case=use_case
+        site = deployment.use_case_site(
+            use_case, parent=asked_parent, provide=provide, services=list(services) or None
         )
-        for host in acting:
-            parent_host = deployment.parent_for(resolution.lab, host.host_id)
-            project = use_case_project(parent_host.source_lab, use_case)
-            named = list(host.services) if wanted is not None else []
-            sites.append(_ComposeSite(parent_host, project, named))
+        for host in site.acting:
+            where = site.on(host.host_id)
+            named = list(host.services) if site.services_filter is not None else []
+            sites.append(_ComposeSite(where.parent, where.compose_project, named))
     return sites
 
 

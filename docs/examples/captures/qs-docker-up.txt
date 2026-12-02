@@ -28,6 +28,7 @@ INFO     @docker-host > |  Container example_lab-quickstart-docs-tools-1  Creati
 INFO     @docker-host > |  Container example_lab-quickstart-docs-tools-1  Created
 INFO     @docker-host > |  Container example_lab-quickstart-docs-tools-1  Starting
 INFO     @docker-host > |  Container example_lab-quickstart-docs-tools-1  Started
+docker-host otto-receipt.json ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 107/107 bytes ? 0:00:00
 INFO     @docker-host   | docker ps -q --filter
          label=com.docker.compose.project=example_lab-quickstart-docs --filter
          label=com.docker.compose.service=tools --filter label=com.docker.compose.oneoff=False

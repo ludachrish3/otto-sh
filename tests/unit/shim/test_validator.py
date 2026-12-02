@@ -405,7 +405,7 @@ def test_schema_constants_track_the_product():
     from otto.config.project import selectable_names
     from otto.config.scope import TOML_SETTINGS_PATH
 
-    assert sc.SCHEMA == cc.SCHEMA_VERSION == 36
+    assert sc.SCHEMA == cc.SCHEMA_VERSION == 37
     assert sc.TABLE_SCHEMA == ct.RECORDS_SCHEMA_VERSION
     assert sc.TABLE_TTL_SECONDS == cc.CACHE_TTL_SECONDS
     assert sc.TABLES_KEY == cc.COLLECTED_TESTS_KEY

@@ -91,3 +91,17 @@ def test_the_default_use_case_is_the_one_declared_name(asked):
     with _participating(one):
         assert docker_cli._default_use_case(None) == "integration"
     assert asked == [one]
+
+
+def test_a_compose_product_naming_an_undeclared_use_case_is_refused_from_the_names(asked):
+    from otto.docker.compose import register_declared_container_hosts
+    from otto.docker.compose_kind import DockerComposeProduct
+    from otto.docker.resolve import UseCaseResolutionError
+
+    from .deploy_doubles import _host, _lab
+
+    host = _host("h1", "10.0.0.1")
+    host.products = [DockerComposeProduct(name="stack", use_case="nope")]
+    with pytest.raises(UseCaseResolutionError, match=r"\['alpha', 'integration', 'soak'\]"):
+        register_declared_container_hosts(_lab(host), PROJECTS)
+    assert asked == [PROJECTS]

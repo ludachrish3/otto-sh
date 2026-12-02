@@ -140,6 +140,61 @@ async def test_every_product_installed_is_a_success_that_did_nothing(caplog_host
     assert a.calls == b.calls == []
 
 
+class _Aged(_Product):
+    """A product whose ``is_current`` answer is scripted and whose asks are counted."""
+
+    def __init__(self, name, *, installed, current):
+        super().__init__(name, installed=installed)
+        self.current = current
+        self.current_asks = 0
+
+    async def is_current(self, host):
+        self.current_asks += 1
+        return self.current
+
+
+@pytest.mark.asyncio
+async def test_an_installed_product_that_is_not_current_is_staged_and_installed(caplog_host):
+    a = _Aged("a", installed=True, current=False)
+    host = _host(products=[a])
+    result = await host.install()
+    assert result.status is Status.Success
+    assert a.calls == ["stage", "install"]
+    assert _lines(caplog_host) == [
+        (logging.INFO, "a: installed, not current — updating"),
+        (logging.INFO, "a: staged"),
+        (logging.INFO, "a: installed"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_an_installed_current_product_skips_with_the_same_line(caplog_host):
+    a = _Aged("a", installed=True, current=True)
+    result = await _host(products=[a]).install()
+    assert result.status is Status.Success
+    assert a.calls == []
+    assert a.current_asks == 1
+    assert _lines(caplog_host) == [(logging.INFO, "a: skipped — already installed")]
+
+
+@pytest.mark.asyncio
+async def test_a_product_not_installed_is_never_asked_if_current(caplog_host):
+    a = _Aged("a", installed=False, current=False)
+    await _host(products=[a]).install()
+    assert a.current_asks == 0
+    assert a.calls == ["stage", "install"]
+
+
+@pytest.mark.asyncio
+async def test_removal_and_the_uninstalled_question_never_ask_if_current(caplog_host):
+    a = _Aged("a", installed=True, current=False)
+    host = _host(products=[a])
+    assert await host.is_uninstalled() is False
+    await host.uninstall(get_product_logs=False, get_debug_logs=False)
+    await host.cleanup(get_product_logs=False, get_debug_logs=False)
+    assert a.current_asks == 0
+
+
 @pytest.mark.asyncio
 async def test_stage_only_passes_over_an_installed_product_too(caplog_host):
     a, b = _Product("a", installed=True), _Product("b")
