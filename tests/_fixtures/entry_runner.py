@@ -9,6 +9,7 @@ line goes through it. ``tests/unit/cli/conftest.py`` provides it.
 import contextvars
 import dataclasses
 import os
+import sys
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -60,6 +61,51 @@ def otto_cli(monkeypatch, tmp_path) -> "Callable[..., CliRun]":
     return run
 
 
+# Far longer than a drain ever takes: it only ends a run whose sink is stuck,
+# so a loaded machine cannot turn a slow listener into an incomplete capture.
+_DRAIN_LIMIT_SECONDS = 60.0
+
+
+def in_shell_order(monkeypatch: Any, body: "Callable[[], object]") -> None:
+    """Run *body* inside a ``CliRunner`` capture so the capture reads as a terminal would.
+
+    Call it from the command the runner invokes, where ``sys.stdout`` and
+    ``sys.stderr`` are the runner's capture. The one home of that decision,
+    for every helper that runs otto in-process and hands back what it printed.
+
+    In a shell the stream proxies queue what a command prints behind the log
+    records produced before it, so the terminal shows both in order. They
+    queue only for the process's own streams, and a runner's capture is not
+    one: left alone they write a command's output straight to it, and a log
+    line the listener thread has not yet written lands after output printed
+    later. So the capture is named as the process stream, read when the
+    proxies are installed. A process's exit stops otto's log listener, which
+    writes everything queued first; the capture ends before any exit, so the
+    queue is drained before *body*'s result, or what it raised, reaches the
+    runner. A drain that gives up fails the test: the capture is incomplete.
+    """
+    from otto.logger import management
+
+    monkeypatch.setattr(
+        management,
+        "_process_streams",
+        lambda: management._ProcessStreams(
+            stdout=management._peel(sys.stdout),
+            stderr=management._peel(sys.stderr),
+        ),
+    )
+    try:
+        body()
+    finally:
+        drained = management.drain_log_queue(_DRAIN_LIMIT_SECONDS)
+        # A command leaves through SystemExit even when it succeeds, so the
+        # check cannot wait for a normal return. Any other exception is the
+        # failure the test should see, and is left alone.
+        leaving = sys.exc_info()[1]
+        if not drained and (leaving is None or isinstance(leaving, SystemExit)):
+            raise AssertionError("otto's log queue was not written out before the capture ended")
+
+
 def run_entry(
     monkeypatch: Any,
     argv: "list[str]",
@@ -74,24 +120,16 @@ def run_entry(
     set as the console script sees it, the run starts in a fresh
     ``contextvars.Context`` as a new process does, *env* is that one run's
     environment (``None`` unsets a variable), and *cache_stale* is
-    ``entry()``'s own keyword. Otto's log queue is drained before the
-    capture ends.
+    ``entry()``'s own keyword. The capture reads as a terminal would
+    (:func:`in_shell_order`).
     """
     wrapper = typer.Typer()
 
     @wrapper.command()
     def otto_entry() -> None:
         from otto.cli.main import entry
-        from otto.logger.management import drain_log_queue
 
-        try:
-            entry(cache_stale=cache_stale)
-        finally:
-            # A process's exit stops otto's log listener, which writes every
-            # queued line first; the runner's capture ends before any exit, so
-            # without this a line the listener thread had not yet written goes
-            # to whatever sys.stdout is when it does.
-            drain_log_queue()
+        in_shell_order(monkeypatch, lambda: entry(cache_stale=cache_stale))
 
     monkeypatch.setattr("sys.argv", ["otto", *argv])
     return contextvars.Context().run(CliRunner().invoke, wrapper, [], env=env or None)
