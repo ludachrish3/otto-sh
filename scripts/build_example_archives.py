@@ -1,14 +1,14 @@
 """Build the downloadable archives of the docs' example projects.
 
 There is one archive per example track (``docs/examples/quickstart-*``), and one per
-entry of :data:`BUNDLES`, which ships several projects side by side because one loads
-another's code by a relative path. Each project unpacks into a directory of its own
-name. An archive holds the projects' TRACKED files only (``git ls-files``), so local
-build output and ``.git`` never ship. It is byte-reproducible: entries come in a fixed
-order (the projects in their ``BUNDLES`` order, each one's files sorted) and carry a
-fixed mtime and owner, the mode is only executable or not, and the gzip header has no
-timestamp. Sphinx runs this at ``builder-inited``; a page links the result with
-``{download}``.
+entry of :data:`BUNDLES`: an example that is not a track, or several projects side by
+side because one loads another's code by a relative path. Each project unpacks into a
+directory of its own name. An archive holds the projects' TRACKED files only (``git
+ls-files``), so local build output and ``.git`` never ship. It is byte-reproducible:
+entries come in a fixed order (the projects in their ``BUNDLES`` order, each one's files
+sorted) and carry a fixed mtime and owner, the mode is only executable or not, and the
+gzip header has no timestamp. Sphinx runs this at ``builder-inited``; a page links the
+result with ``{download}``.
 """
 
 import gzip
@@ -23,10 +23,12 @@ ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "docs" / "examples"
 OUT_DIR = ROOT / "docs" / "_static" / "generated" / "examples"
 BUNDLES: "dict[str, tuple[str, ...]]" = {
+    "docker-deliverable": ("docker-deliverable",),
     "getting-started": ("getting-started", "getting-started-inventory"),
 }
 """Archive name -> the example projects it holds, side by side.
-``getting-started-inventory`` loads ``../getting-started/libs``, so the two ship together."""
+``getting-started-inventory`` loads ``../getting-started/libs``, so the two ship together.
+A one-project entry archives an example that is not a ``quickstart-*`` track."""
 
 
 def _tracked(repo: Path, track: Path) -> "list[Path]":
