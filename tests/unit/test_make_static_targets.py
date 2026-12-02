@@ -83,3 +83,12 @@ def test_land_is_the_documented_steps_in_order():
         "@gh pr view --json url -q .url >/dev/null 2>&1 || gh pr create --draft --fill",
         "@$(MAKE) gate-status",
     ]
+
+
+def test_check_vocabulary_runs_exactly_the_guard_ci_runs_uninstrumented_and_serial():
+    guard = "tests/unit/test_vocabulary_guard.py"
+    assert (CHECKOUT_ROOT / guard).is_file(), "a rename must move the target with it"
+    prereqs, recipe = _rule(_MAKEFILE, "check-vocabulary")
+    assert prereqs == []
+    assert recipe[-1].strip() == (f"@uv run pytest {guard} --no-cov -n 0 -q -p no:cacheprovider")
+    assert re.search(r"^\.PHONY:.*\scheck-vocabulary(\s|$)", _MAKEFILE, re.MULTILINE)

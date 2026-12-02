@@ -1352,13 +1352,22 @@ def _census():
 class TestCensus:
     def test_every_tip_line_the_oracle_can_emit_has_exactly_one_kind(self):
         seen = _census()
-        assert seen == set(gs.STATIC_GOALS + gs.BED_GOALS + gs.LIVE_GOALS)
-        assert gt.STAMPED_GOALS == gs.STATIC_GOALS + gs.BED_GOALS, "the runner reads the oracle's"
+        assert seen == set(gs.ALWAYS_GOALS + gs.STATIC_GOALS + gs.BED_GOALS + gs.LIVE_GOALS)
+        assert gt.STAMPED_GOALS == gs.ALWAYS_GOALS + gs.STATIC_GOALS + gs.BED_GOALS, (
+            "the runner reads the oracle's"
+        )
         assert not any("hostless" in g for g in gs.STAMPED_GOALS), "the PR's CI owns them (#795)"
 
     @pytest.mark.parametrize(
         "goal",
-        ["check-python", "conformance-bed", "kmodcov", "docs-captures-check", "coverage-bed"],
+        [
+            "check-vocabulary",
+            "check-python",
+            "conformance-bed",
+            "kmodcov",
+            "docs-captures-check",
+            "coverage-bed",
+        ],
     )
     def test_a_stamped_goal_dropped_from_the_set_fails_the_census(self, monkeypatch, goal):
         monkeypatch.setattr(gs, "STAMPED_GOALS", [g for g in gs.STAMPED_GOALS if g != goal])
@@ -1520,6 +1529,18 @@ class TestTheOraclesLanes:
         assert plan.live, "the range owes live lines too"
         assert gt.missing_stamps(repo, plan) == []
 
+    def test_a_docs_only_tip_without_the_vocabulary_stamp_is_refused(self, tmp_path):
+        repo, _bare_repo, remote_sha, _base_tip = _published(tmp_path)
+        tip = _commit_file(repo, "docs/vocabulary-probe.md", "# probe\n", "docs only")
+        plan = gs.plan(repo, remote_sha, tip)
+        assert plan.stamped[0] == "make check-vocabulary"
+        _stamp_tip(repo, remote_sha, tip)
+        assert gt.missing_stamps(repo, plan) == []
+        root = gt.stamps_root(repo, gt.STORE)
+        gt.stamp_path(root, tree_hash(repo, tip), "make check-vocabulary").unlink()
+        missing = gt.missing_stamps(repo, gs.plan(repo, remote_sha, tip))
+        assert missing == [gt.Missing("make check-vocabulary", "no stamp")]
+
     def test_a_lane_the_oracle_started_requiring_is_no_stamp(self, tmp_path, monkeypatch):
         repo, _bare_repo, remote_sha, base_tip = _published(tmp_path)
         tip = _commit_file(repo, "schemas/unrowed.json", "{}\n", "unrowed")
@@ -1594,11 +1615,14 @@ class TestReleaseCommits:
         _git(repo, "commit", "-qam", "chore(release): bump version 1.0.0 -> 1.1.0")
         return _Released(repo, remote_sha, _git(repo, "rev-parse", "HEAD").strip())
 
-    def test_the_release_s_own_commits_need_no_stamp(self, tmp_path):
+    def test_the_release_s_own_commits_need_only_the_vocabulary_stamp(self, tmp_path):
+        """The bump and the re-dates add no lane; the CHANGELOG is a changed path, and every
+        changed path owes the seconds-long vocabulary guard."""
         r = self._released(tmp_path)
         root = gt.stamps_root(r.repo, gt.STORE)
         assert not root.exists() or not any(root.iterdir()), "the store must start empty"
-        assert gt.missing_stamps(r.repo, gs.plan(r.repo, r.remote_sha, r.tip)) == []
+        missing = gt.missing_stamps(r.repo, gs.plan(r.repo, r.remote_sha, r.tip))
+        assert missing == [gt.Missing("make check-vocabulary", "no stamp")]
 
     def test_a_bump_that_also_edits_another_pyproject_key_still_needs_the_full_gate(self, tmp_path):
         r = self._released(tmp_path, pyproject_extra="allow_dirty = true\n")

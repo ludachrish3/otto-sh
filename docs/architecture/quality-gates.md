@@ -262,6 +262,7 @@ job that enforces it on the pull request and again on the push to `main`.
 | ty | `typecheck-python` | `typecheck` | `typecheck-python` |
 | the lock matches `pyproject.toml` (`uv lock --check`) | `lock-check`, the first line of `check-python` | — | `lint-python` |
 | every module under the test roots imports, nothing runs (`--doctest-modules` imports the helpers too) | `collect-check` | — | `lint-python` |
+| the vocabulary guard (`test_vocabulary_guard.py`: the old project words are refused in every tracked file) | `check-vocabulary`, and every hostless unit run | via `tests_hostless_unit` | `tests-primary`, `tests-canary` and `tests` |
 | Biome + knip | `lint-ts` | — | `check-ts` |
 | tsc | `typecheck-ts` | — | `check-ts` |
 | vendored-source hash | `check-ts` | — | `check-ts` |
@@ -349,7 +350,8 @@ The landing runs the other half. **The bed lanes are local, and the
 `local-gate` status attests them.** `make gate-tip` runs the lanes the oracle
 names for the tip (see
 [Gating a branch before it lands](../contributing.md#gating-a-branch-before-it-lands)):
-`make check-python` and `make collect-check` for a diff that touches Python,
+`make check-vocabulary` for every diff, `make check-python` and `make
+collect-check` for a diff that touches Python,
 `make coverage-bed` (the bed half of `make coverage`'s selection) for every
 `BED_REACH` tip, and the diff's bed lanes. It records each as a stamp under the
 clone's common git dir, keyed by the committed tree (`HEAD^{tree}`), and posts

@@ -496,7 +496,8 @@ RELEASE_OWNED: "dict[str, Callable[[str, str], bool]]" = {
 ``release-kmodcov-matrix``) and bumps the version in ``pyproject.toml`` and
 ``uv.lock`` after its test stages have passed on the tree before them, so
 none of these edits can change a test's outcome. A change that passes its
-check is classed ``none``: it adds no lane and no stamp, and the push gate
+check is classed ``none``: it adds no lane and no stamp (the range's CHANGELOG
+edit still owes :data:`ALWAYS_GOALS`, as every changed path does), and the push gate
 does not ask the release to re-run coverage for its own commits (#660). Any
 other change to these files (a dependency, a tool setting, a verdict) is
 classified as before.
@@ -679,6 +680,10 @@ does (`commands` composes the tip from `STATIC_GOALS`, `BED_GOALS` and the live 
 
 PYTHON_CLASSES = [TESTS_LEAF, TESTS_STRUCTURAL, SRC_LEAF, SCRIPTS, ESCALATE, FULL]
 """The classes whose tip earns the static lanes (`static_reach`)."""
+ALWAYS_GOALS = ["check-vocabulary"]
+"""Tree-pure, hostless, stamped, seconds long: the tip runs them for EVERY landing whose
+range changes a path, whatever its classes (a docs-only diff included), because they scan
+every tracked file. They run first, cheapest first, and the commit column emits them too."""
 STATIC_GOALS = ["check-python", "collect-check"]
 """Tree-pure, hostless, stamped: the tip runs them for any Python-touching diff."""
 BED_GOALS = [
@@ -718,7 +723,7 @@ RANGE_TARGETS = ["check-breaking"]
 """The emitted targets that run a history check, whose RANGE defaults to origin/main..HEAD."""
 LIVE_GOALS = RANGE_TARGETS
 """History-dependent goals: run by the push itself over the pushed range, never stamped."""
-STAMPED_GOALS = STATIC_GOALS + BED_GOALS
+STAMPED_GOALS = ALWAYS_GOALS + STATIC_GOALS + BED_GOALS
 """Every goal a tip can emit that the runner stamps by tree."""
 SUSPENDED_LANES: "dict[str, str]" = {}
 """Lane keys the owner has suspended, each with its reason — the ONE place that decides.
@@ -1568,7 +1573,7 @@ def _commit_lines(scope: Scope) -> "list[str]":
     classes = set(scope.classes)
     python = [p for p in scope.changed_files if p.endswith(".py")]
     running = classes & {TESTS_LEAF, TESTS_STRUCTURAL, SRC_LEAF}
-    out: "list[str]" = []
+    out: "list[str]" = [f"make {goal}" for goal in ALWAYS_GOALS] if scope.changed_paths else []
     if full_gate(classes, scope.full_at_commit):
         out += FULL_GATE
         out += scope.bed_lanes
@@ -1597,7 +1602,7 @@ def _commit_lines(scope: Scope) -> "list[str]":
 
 def _tip_lines(scope: Scope) -> "list[str]":
     """Return the tip's lines after the live one, before deduplication."""
-    out: "list[str]" = []
+    out: "list[str]" = [f"make {goal}" for goal in ALWAYS_GOALS] if scope.changed_paths else []
     if static_reach(scope):
         out += [f"make {goal}" for goal in STATIC_GOALS]
     if bed_reach(scope):
@@ -1610,12 +1615,14 @@ def _tip_lines(scope: Scope) -> "list[str]":
 def commands(scope: Scope, *, tip: bool, base: str, tip_rev: str = "HEAD") -> "list[str]":
     """Return the exact lines to run, in order, deduplicated; `make check-breaking` first.
 
-    The tip: `make check-python` and `make collect-check` when :func:`static_reach` holds,
+    The tip: `make check-vocabulary` (:data:`ALWAYS_GOALS`) for any range that changes a
+    path, then `make check-python` and `make collect-check` when :func:`static_reach` holds,
     `make coverage-bed` when :func:`bed_reach` holds, the diff's bed lanes, and the special
     rows' tip lines whose every goal is a bed goal. Nothing else runs locally at the tip:
     the hostless matrix, docs and TypeScript are the pull request's CI.
 
-    Per commit (a working check, never a landing gate) — none: check-breaking only; docs:
+    Per commit (a working check, never a landing gate) — every range that changes a path
+    first runs :data:`ALWAYS_GOALS`; none: check-breaking only (+ the always goals); docs:
     `make docs`; web: check-ts + test-ts; tests-leaf: quick over the surviving roots +
     ruff + lint-arch (a family module runs quick-guards instead); tests-structural: the
     same + quick-guards; src-leaf: quick (trees + riders) + ty + ruff + lint-arch +

@@ -220,6 +220,7 @@ MAINTAINER_TARGETS = frozenset(
         "check-breaking",
         "check-python",
         "check-ts",
+        "check-vocabulary",
         "ci",
         "clean-dist",
         "collect-check",

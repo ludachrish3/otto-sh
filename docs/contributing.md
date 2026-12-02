@@ -573,14 +573,15 @@ nightly's does: a failed pull request never files an issue. On a pull request
 each hostless lane also has [the changed-test repeat](#the-changed-test-repeat).
 **The
 local tip adds what CI cannot run, and the cheap static lanes beside it**:
-`make check-breaking` over the landing range; `make check-python` and `make
+`make check-breaking` over the landing range; `make check-vocabulary` (the
+vocabulary guard, seconds long) for every diff; `make check-python` and `make
 collect-check` for any diff that touches Python; and the bed lanes the diff
 reaches, `make coverage-bed` (the bed half of `make coverage`'s selection) and
 the diff's own bed lanes ([the class table](#gate-class-table) below has every
 column). The hostless matrix, `make docs` and `make check-ts` are not local
 tip lanes: CI runs them before anything lands, and `make nox-hostless` stays
 for running the matrix by hand. A tip that reaches no bed lane costs about
-50 s, most of it `make check-python` (36 s on the dev VM with a warm cache,
+60 s, most of it `make check-python` (36 s on the dev VM with a warm cache,
 about 70 s cold).
 
 The flow, from a branch whose commits are ready:
@@ -761,7 +762,10 @@ stops rebasing a branch someone else has pushed to.
 
 (gate-class-table)=
 
-Each changed path has a class; a diff takes the union of its paths' classes:
+Each changed path has a class; a diff takes the union of its paths' classes.
+Every range that changes a path, whatever its classes, also runs `make
+check-vocabulary` first among its stamped lanes, at the tip and per commit (see
+[the always lane](#the-always-lane) below); the table leaves it out:
 
 | Class | Paths | This commit | Tip |
 | --- | --- | --- | --- |
@@ -775,6 +779,14 @@ Each changed path has a class; a diff takes the union of its paths' classes:
 | `workflow` | every `.github/workflows/` file except `ci.yml`, each a row in `WORKFLOW_ROWS` (a new workflow needs one) | `make quick` over the test modules that read the workflows, `make quick-guards` for those in the `interpreter_agnostic` family | `make check-breaking` |
 | `escalate` | a conftest, `tests/_fixtures/`, the registry, a package `__init__`, a build file (`Makefile`, `noxfile.py`, `pyproject.toml`, CI's `ci.yml`, which decides what a pull request runs), three or more packages | the full gate, the bed lanes, plus `make quick-guards` (a build file or a `workflow` path in the diff) | `make check-breaking` and the static lanes, `make coverage-bed` and the bed lanes |
 | `full` | any path with no row | the full gate | as `escalate` |
+
+(the-always-lane)=
+
+The always lane is `make check-vocabulary`: it runs
+`tests/unit/test_vocabulary_guard.py`, the same test CI's hostless unit lane
+runs, uninstrumented and serial, over every tracked file, so a docs-only diff
+runs it too (`ALWAYS_GOALS` in `scripts/gate_scope.py`). It takes seconds, so
+a banned word fails before the push rather than on every hostless CI job.
 
 The static lanes are `make check-python` and `make collect-check`: every
 diff that touches Python (a Python class above, or any `.py` path, a Python
@@ -1035,8 +1047,8 @@ worktrees can gate at once and you can gate a second landing before you push
 the first. A lock on `otto-gate-stamps/.lock` keeps two runs from
 interleaving their writes, and the pre-push check holds it shared while it
 reads, so it judges one state of the store and never sees a write half done.
-The static lanes (`make check-python`, `make collect-check`) and the bed lanes
-are stamped. It skips the one **live** lane, `make check-breaking`: it depends
+The always lane (`make check-vocabulary`), the static lanes (`make
+check-python`, `make collect-check`) and the bed lanes are stamped. It skips the one **live** lane, `make check-breaking`: it depends
 on the pushed range and the push runs it (`.githooks/pre-push`), so a stamp
 for it would certify the wrong thing. `make coverage-bed` is the suite lane of
 every `BED_REACH` tip, a pass/fail lane that leaves no coverage stamp; `make
@@ -1077,8 +1089,7 @@ head's own oracle, and waits up to five minutes for a `local-gate` success
 whose tree, base and lane digest match; a missing or mismatched status
 fails it. A post is re-checked under the stamp store's
 exclusive lock, refused unless every stamped lane is green for the tree, so
-a status never outruns its evidence. A tip with no stamped lane (a `none`,
-`docs` or `web` diff) earns its status too. `make gate-tip` exits 0 on a
+a status never outruns its evidence. A tip with no stamped lane (an empty range) earns its status too. `make gate-tip` exits 0 on a
 green gate whose post did not land (the gate passed, and the run says
 `local-gate not posted: <why>`); `make gate-status` exits 1, since posting was
 its job. When a lane goes red on a tree whose `HEAD` already carries a
@@ -1109,7 +1120,7 @@ has, and you are trusted on it as on intermediate commits.
 
 No lane in a landing's gate writes a tracked file by design: the conformance bed and `kmodcov` verify against the committed matrices, and the release's matrix stages are the only writers (`make release-matrix`, `make release-kmodcov-matrix`). A lane can still leave tracked dirt by accident (`coverage-bed` reaches the dashboard's dist rule, whose `make web` regenerates the tracked `web/src/api/*.gen.ts`; types that drifted from the API leave them changed, as would a rewritten matrix). Such a lane is not stamped: the runner names the dirty paths and refuses to stamp it, so commit the regenerated files (or find what rewrote them) and gate again.
 
-A release's own commits need no stamp. `make release` re-dates the two
+A release's own commits add no lane beyond the always lane. `make release` re-dates the two
 matrices and bumps the version in `pyproject.toml` and `uv.lock` after its
 test stages have passed on the tree before them, so those edits cannot change
 a test's outcome. The oracle recognises each one by its content, never by path
@@ -1122,8 +1133,8 @@ alone (`RELEASE_OWNED` in `scripts/gate_scope.py`):
 - A matrix may change only its `as_of` dates, each still a date.
 
 Such a change is classed `none` and adds no lane, so a release branch made of
-nothing else needs only `make check-breaking` (`CHANGELOG.md` is on the docs
-row, which stamps nothing either). Any other edit to these files, such as a
+nothing else needs only `make check-breaking` and, for its `CHANGELOG.md`
+edit, the seconds-long `make check-vocabulary` that every changed path owes. Any other edit to these files, such as a
 dependency, a tool setting or a changed verdict, is classified as before: a
 matrix whose verdicts improved is a `tests-leaf` change, and the release's own
 `make gate-tip` runs its static lanes.
