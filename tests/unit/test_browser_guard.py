@@ -19,7 +19,7 @@ pins. Parsing real argv is what makes ``collectonly`` a checked name.
 
 The ``-c`` in ``make_config`` is load-bearing, not tidiness. Parsing argv
 inside the checkout root makes pytest apply this project's ``addopts``, which
-carry ``--cov=otto --cov-context=test -n auto`` — so a bare ``get_config()``
+carry ``--cov=otto -n auto`` — so a bare ``get_config()``
 here starts a SECOND coverage session inside the xdist worker running this
 test, which corrupts that worker's data file (``no such table: context``) and
 takes the controller down with it. Observed: 300 errors and an xdist

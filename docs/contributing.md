@@ -2562,14 +2562,17 @@ HTML tree is asked for per lane, not by `pyproject.toml`'s `addopts`, so the
 release legs (the ones the census in `tests/unit/test_lane_invariants.py`
 enumerates) do not each rewrite it.
 
-The HTML report lists the tests that covered each line (click a line's context
-marker); that costs about 17 s of render time and roughly 114 MB of HTML per
-report.
+The report shows line and branch coverage, not which tests covered each line.
+Runs record no per-test contexts (`--cov-context=test`). Contexts made the
+coverage data about 100 times larger, and coverage's reporting step copies
+all of the data into memory on each report call. That ran `make release`'s
+coverage lane out of memory on the dev VM (#1422).
+`tests/unit/test_coverage_floors.py` pins that contexts stay off.
 
 ### Manually
 
 ```bash
-uv run coverage run --source=otto --context=manual -m otto <subcommand> [args]
+uv run coverage run --source=otto -m otto <subcommand> [args]
 uv run coverage html  # writes to reports/coverage/html (see .coveragerc)
 ```
 

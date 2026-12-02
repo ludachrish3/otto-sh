@@ -1621,7 +1621,7 @@ release-matrix: ## (Build & Release) Run the conformance-bed lane, which refuses
 	$(call bed_release)
 
 # Soak/stability + repeat targets disable coverage (--no-cov, overriding the
-# --cov in pytest addopts). Per-test `--cov-context=test` tracing adds overhead
+# --cov in pytest addopts). Coverage tracing adds overhead
 # to every one of the COUNT-multiplied iterations and, on slow CI runners under
 # xdist, helps push tight per-test timeouts over their wall-clock budget. These
 # runs exist to flush flakes, not to measure coverage — that's `make coverage`.

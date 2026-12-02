@@ -44,6 +44,11 @@ import re
 
 import pytest
 
+try:
+    import tomllib  # Python 3.11+
+except ModuleNotFoundError:  # pragma: no cover - 3.10 only, otto's floor
+    import tomli as tomllib
+
 from tests._fixtures.make_recipes import makefile_live_recipe
 from tests._fixtures.paths import CHECKOUT_ROOT
 
@@ -153,15 +158,23 @@ def coveragerc_show_contexts(text: str) -> bool:
     return match is not None and match.group(1).lower() == "true"
 
 
-def test_the_html_report_shows_which_tests_covered_each_line() -> None:
-    """`--cov-context=test` records the contexts; `show_contexts` renders them (owner decision)."""
-    assert coveragerc_show_contexts((CHECKOUT_ROOT / ".coveragerc").read_text())
+def test_no_run_records_per_test_coverage_contexts() -> None:
+    """Coverage records no per-test contexts, and the report asks for none (owner decision, #1422).
+
+    ``--cov-context=test`` made the data about 100 times larger. Because
+    ``.coveragerc`` sets ``[paths]``, every report call copies the whole data
+    into an in-memory database, and pytest-cov reports twice, so the release's
+    coverage lane ran out of memory at its end. The coverage numbers are what
+    the report is for.
+    """
+    assert not coveragerc_show_contexts((CHECKOUT_ROOT / ".coveragerc").read_text())
     assert not coveragerc_show_contexts("[html]\ndirectory = x\n")
     assert not coveragerc_show_contexts("[html]\n; show_contexts = True\n")
     assert coveragerc_show_contexts("[run]\nbranch = true\n[html]\nshow_contexts = True\n[paths]\n")
-    assert "--cov-context=test" in (CHECKOUT_ROOT / "pyproject.toml").read_text(), (
-        "the contexts the report shows are recorded by addopts"
-    )
+    addopts = tomllib.loads((CHECKOUT_ROOT / "pyproject.toml").read_text())["tool"]["pytest"][
+        "ini_options"
+    ]["addopts"]
+    assert "--cov-context" not in addopts, "addopts records per-test coverage contexts"
 
 
 def test_the_full_fold_floor_holds_at_its_codified_minimum() -> None:

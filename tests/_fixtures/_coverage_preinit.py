@@ -6,8 +6,8 @@ repeatedly aborted ``make release`` at ``make nox`` on the newest-Python
 
 **The race.** Under ``parallel = true`` (see ``.coveragerc``) every worker and
 subprocess writes to its own ``reports/coverage/.coverage.<host>.<pid>.<rand>``
-data file, created lazily on the first write. With ``--cov-context=test`` every
-test triggers such a write. Coverage builds the schema with one multi-statement
+data file, created lazily on the first write, which any thread can trigger.
+Coverage builds the schema with one multi-statement
 ``executescript`` that creates ``coverage_schema`` first and ``context`` several
 statements later; in SQLite autocommit each ``CREATE TABLE`` commits on its own.
 Coverage's connections are thread-local (``self._dbs[threading.get_ident()]``)

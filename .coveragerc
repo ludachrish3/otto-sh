@@ -45,10 +45,10 @@ precision = 2
 
 [html]
 directory = reports/coverage/html
-; Which tests covered each line, in the report (owner decision, 2026-10-13): the
-; contexts `--cov-context=test` (pyproject addopts) records. Measured on the
-; dev VM: +17 s render, +114 MB of HTML.
-show_contexts = True
+; No show_contexts: per-test contexts are not recorded (owner decision,
+; 2026-12-02, #1422). They made the data about 100 times larger, and every
+; report call copies the data into memory because [paths] is set, which ran the
+; release's coverage lane out of memory. The numbers are what the report is for.
 
 [paths]
 ; Map both the editable-install src layout and any installed-site-packages
