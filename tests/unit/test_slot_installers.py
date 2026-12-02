@@ -74,6 +74,7 @@ frame tricks.
 
 import ast
 import dataclasses
+import weakref
 from pathlib import Path
 
 import pytest
@@ -295,7 +296,9 @@ class _Resolver:
         self.package = package
         self.imported: list[Reference] = []
         """Every dotted name a ``from ... import`` names, with its line."""
-        self.tree_resolver: _TreeResolver | None = None
+        self.tree_resolver: weakref.ref[_TreeResolver] | None = None
+        """The tree this file belongs to, held weakly: a strong back-reference would make
+        every scanned file's AST a reference cycle, alive until the cycle collector ran."""
         everywhere = list(ast.walk(tree))
         self.file = self._scope(everywhere, record=True)
         """Every binding anywhere in the file: how the file itself is read."""
@@ -381,7 +384,8 @@ class _Resolver:
     def resolve(self, node: "ast.expr | None") -> "set[str]":
         """What *node* refers to, with every re-export through a scanned module followed."""
         found = self.local(node)
-        return found if self.tree_resolver is None else self.tree_resolver.canonical(found)
+        tree = None if self.tree_resolver is None else self.tree_resolver()
+        return found if tree is None else tree.canonical(found)
 
 
 class _TreeResolver:
@@ -393,7 +397,7 @@ class _TreeResolver:
         for path in sorted(src.joinpath("otto").rglob("*.py")):
             rel = path.relative_to(src).as_posix()
             resolver = _Resolver(ast.parse(path.read_text(encoding="utf-8")), package_of(rel))
-            resolver.tree_resolver = self
+            resolver.tree_resolver = weakref.ref(self)
             self.files[rel] = rmg.module_of(rel)
             self.modules[rmg.module_of(rel)] = resolver
 
@@ -540,13 +544,24 @@ def _raw_write_message(rel: str, write: RawWrite, sharing: "list[Slot]") -> str:
     )
 
 
-def misuses(src: Path, slots: "list[Slot]") -> "list[str]":
+@pytest.fixture(scope="module")
+def otto_tree() -> _TreeResolver:
+    """``src/otto``, parsed once for every test of this module that scans it.
+
+    Each scan of the real package parses every module of it. Building it per
+    test parsed the package about nine times in one worker, and the dropped
+    trees raised the worker's resident memory for the rest of its run. One
+    module-scoped tree is parsed once and freed when the module's tests end.
+    """
+    return _TreeResolver(SRC)
+
+
+def misuses(tree: _TreeResolver, slots: "list[Slot]") -> "list[str]":
     """Every use of a slot's write API outside its home and installer, and every raw table write.
 
     Slots that share one table (one record, written through two privileged
     APIs) report a raw write to it once, naming every one of their writers.
     """
-    tree = _TreeResolver(src)
     problems: list[str] = []
     for rel in tree.files:
         raw: dict[RawWrite, list[Slot]] = {}
@@ -565,13 +580,15 @@ def misuses(src: Path, slots: "list[Slot]") -> "list[str]":
     return problems
 
 
-def test_only_the_installer_uses_a_slot_s_write_api() -> None:
-    problems = misuses(SRC, SLOTS)
+def test_only_the_installer_uses_a_slot_s_write_api(otto_tree: _TreeResolver) -> None:
+    problems = misuses(otto_tree, SLOTS)
     assert not problems, "\n".join(problems)
 
 
 @pytest.mark.parametrize("slot", SLOTS, ids=[slot.name for slot in SLOTS])
-def test_the_home_defines_the_api_and_the_installer_uses_it(slot: Slot) -> None:
+def test_the_home_defines_the_api_and_the_installer_uses_it(
+    slot: Slot, otto_tree: _TreeResolver
+) -> None:
     """Anti-vacuity: a renamed API, table or method, or a moved file, would pass the scan."""
     names = set(slot.privileged)
     home = ast.parse(SRC.joinpath(slot.home).read_text(encoding="utf-8"))
@@ -588,7 +605,7 @@ def test_the_home_defines_the_api_and_the_installer_uses_it(slot: Slot) -> None:
     }
     assert set(slot.tables) <= assigned, f"{slot.home} assigns none of {slot.tables}"
     assert all(callable(getattr(Registry, method, None)) for method in TABLE_WRITES)
-    used = {ref.what for ref in references(_TreeResolver(SRC), slot.installer, slot)}
+    used = {ref.what for ref in references(otto_tree, slot.installer, slot)}
     assert used == names, f"{slot.installer} uses {sorted(used)} of {sorted(names)}"
 
 
@@ -598,7 +615,7 @@ def _scan(tmp_path: Path, files: "dict[str, str]") -> "set[str]":
         path = tmp_path / "otto" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
-    return {line.partition(":")[0] for line in misuses(tmp_path, SLOTS)}
+    return {line.partition(":")[0] for line in misuses(_TreeResolver(tmp_path), SLOTS)}
 
 
 def test_the_scan_reads_every_spelling(tmp_path: Path) -> None:
@@ -749,7 +766,7 @@ def test_a_store_into_a_shared_record_is_one_message(slot: Slot, tmp_path: Path)
     path = tmp_path / "otto" / "store.py"
     path.parent.mkdir(parents=True)
     path.write_text(f"from {home} import {table}\n{table}.field = None\n")
-    problems = misuses(tmp_path, SLOTS)
+    problems = misuses(_TreeResolver(tmp_path), SLOTS)
     assert len(problems) == 1, problems
     for writer in (name for other in sharing for name in other.privileged):
         assert writer in problems[0], (writer, problems[0])
@@ -810,9 +827,8 @@ def test_the_scan_leaves_same_named_objects_of_other_modules_alone(tmp_path: Pat
     assert _scan(tmp_path, clean) == set()
 
 
-def host_reads_of_the_active_run(src: Path) -> "list[str]":
+def host_reads_of_the_active_run(tree: _TreeResolver) -> "list[str]":
     """Every reference a file of the host layer (``otto/host/``) makes to the active run."""
-    tree = _TreeResolver(src)
     api = Slot(
         name="active run (read)",
         home="otto/invocation.py",
@@ -829,8 +845,8 @@ def host_reads_of_the_active_run(src: Path) -> "list[str]":
     ]
 
 
-def test_the_host_layer_never_reads_the_active_run() -> None:
-    problems = host_reads_of_the_active_run(SRC)
+def test_the_host_layer_never_reads_the_active_run(otto_tree: _TreeResolver) -> None:
+    problems = host_reads_of_the_active_run(otto_tree)
     assert not problems, "\n".join(problems)
 
 
@@ -870,11 +886,13 @@ def test_the_host_read_ban_sees_every_spelling(tmp_path: Path) -> None:
         path = tmp_path / "otto" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
-    flagged = {line.partition(":")[0] for line in host_reads_of_the_active_run(tmp_path)}
+    flagged = {
+        line.partition(":")[0] for line in host_reads_of_the_active_run(_TreeResolver(tmp_path))
+    }
     assert flagged == {f"otto/{name}" for name in reads}
 
 
-def raw_uses_of_the_active_run_slot(src: Path) -> "list[str]":
+def raw_uses_of_the_active_run_slot(tree: _TreeResolver) -> "list[str]":
     """Every reference a file other than ``otto/invocation.py`` makes to the slot ``_ACTIVE``.
 
     The raw-write check above knows ``Registry``'s write methods, not a
@@ -884,7 +902,6 @@ def raw_uses_of_the_active_run_slot(src: Path) -> "list[str]":
     through ``install_run`` and ``restore_run``, and every read through
     ``installed_run`` and ``require_run``.
     """
-    tree = _TreeResolver(src)
     raw = Slot(
         name="active run (raw)",
         home="otto/invocation.py",
@@ -902,8 +919,10 @@ def raw_uses_of_the_active_run_slot(src: Path) -> "list[str]":
     ]
 
 
-def test_no_module_but_the_home_touches_the_active_run_s_variable() -> None:
-    problems = raw_uses_of_the_active_run_slot(SRC)
+def test_no_module_but_the_home_touches_the_active_run_s_variable(
+    otto_tree: _TreeResolver,
+) -> None:
+    problems = raw_uses_of_the_active_run_slot(otto_tree)
     assert not problems, "\n".join(problems)
 
 
@@ -939,5 +958,7 @@ def test_the_raw_slot_ban_sees_every_route(tmp_path: Path) -> None:
         path = tmp_path / "otto" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
-    flagged = {line.partition(":")[0] for line in raw_uses_of_the_active_run_slot(tmp_path)}
+    flagged = {
+        line.partition(":")[0] for line in raw_uses_of_the_active_run_slot(_TreeResolver(tmp_path))
+    }
     assert flagged == {f"otto/{name}" for name in routes}
