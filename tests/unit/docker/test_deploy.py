@@ -2250,3 +2250,41 @@ async def test_deploy_build_refuses_a_missing_dockerfile_before_anything_runs(
         await deploy("integration", parent="test3", build=True)
     builder.assert_not_awaited()
     assert single.host.exec.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_deploy_build_dry_run_refuses_a_missing_context_files_source(
+    single, tmp_path, monkeypatch
+):
+    """``-n compose up --build <use-case>`` hits the same ``context_files`` disk refusals."""
+    from otto.config.scope import DockerImage
+    from otto.docker.build import DockerImageConfigError, check_project_images
+
+    monkeypatch.setattr(deploy_mod, "check_project_images", check_project_images)
+    ctx = tmp_path / "ctx"
+    ctx.mkdir()
+    (ctx / "Dockerfile").write_text("FROM alpine\n")
+    image = DockerImage(
+        name="api",
+        dockerfile=ctx / "Dockerfile",
+        context=ctx,
+        context_files=(("vendor/p.txt", tmp_path / "nope"),),
+    )
+    project = fake_project(
+        "a",
+        docker_settings=SimpleNamespace(
+            use_cases=single.project.docker_settings.use_cases,
+            composes=single.project.docker_settings.composes,
+            images=(image,),
+        ),
+    )
+    result = fake_bootstrap_result([project])
+    with (
+        active_context(single.lab, dry_run=True),
+        patch("otto.bootstrap.bootstrap", return_value=result),
+        patch.object(deploy_mod, "build_images", AsyncMock(return_value={})) as builder,
+        pytest.raises(DockerImageConfigError, match="context_files"),
+    ):
+        await deploy("integration", parent="test3", build=True)
+    builder.assert_not_awaited()
+    assert single.host.exec.await_count == 0

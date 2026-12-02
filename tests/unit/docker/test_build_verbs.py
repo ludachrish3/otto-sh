@@ -629,6 +629,27 @@ async def test_a_missing_dockerfile_refuses_a_compose_build_dry_run(
     assert builds == []
 
 
+@pytest.mark.asyncio
+async def test_a_missing_context_files_source_refuses_a_compose_build_dry_run(
+    lab, builds, monkeypatch, tmp_path
+):
+    import dataclasses
+
+    _real_path_check(monkeypatch)
+    image = dataclasses.replace(
+        _real_image(tmp_path, "api"), context_files=(("vendor/p.txt", tmp_path / "nope"),)
+    )
+    a = _real_project("a", image, fragments=(_frag(),))
+    placed = {"test3": [SelectedFragment(a, a.docker_settings.use_cases[0])]}
+    with (
+        _resolved(lab, placed),
+        active_context(lab, dry_run=True),
+        pytest.raises(DockerImageConfigError, match="context_files"),
+    ):
+        await compose_build("integration")
+    assert builds == []
+
+
 # -- participation: docker reads only the projects taking part (scoping spec §3.7, Q20) --
 
 

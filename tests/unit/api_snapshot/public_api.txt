@@ -91,6 +91,7 @@ member	otto.config:DockerImage.__eq__	method	sync	PK:other:-
 member	otto.config:DockerImage.__hash__	method	sync	-
 member	otto.config:DockerImage.build_args	field
 member	otto.config:DockerImage.context	field
+member	otto.config:DockerImage.context_files	field
 member	otto.config:DockerImage.dockerfile	field
 member	otto.config:DockerImage.dockerfile_in_archive	field
 member	otto.config:DockerImage.is_archive	property:g--
@@ -4875,6 +4876,7 @@ mro	otto.models:DockerImageSpec	{otto.models:OttoModel}
 input	otto.models:DockerImageSpec	@manifest:construct=false	-	-	-
 member	otto.models:DockerImageSpec.build_args	field
 member	otto.models:DockerImageSpec.context	field
+member	otto.models:DockerImageSpec.context_files	field
 member	otto.models:DockerImageSpec.dockerfile	field
 member	otto.models:DockerImageSpec.model_config	attribute
 member	otto.models:DockerImageSpec.model_post_init	method	sync	PO:context:-

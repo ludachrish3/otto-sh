@@ -116,6 +116,38 @@ and one line naming the project, the image, the key and the resolved path.
 same way. Both keys are anchored to the project root (see
 {doc}`../../configuration/settings`).
 
+(docker-build-context-files)=
+## Files from outside the context
+
+An entry's `context_files` adds files or directories from elsewhere in the
+project to the context otto stages, under the paths its keys name; the files
+in the project are not changed. Symlinks in a value are followed, so the build host
+gets the files they point to, never the links. That holds for a link that
+points outside the project too: whatever it reaches is copied into the context.
+
+Whenever otto builds the image (`otto docker build`, `otto docker compose
+build`, `otto docker compose up --build`), it checks `context_files` with
+`context` and `dockerfile`, before the first image builds and under
+`--dry-run` too. Plain `otto docker compose up` without `--build` builds
+nothing and checks nothing. Each of these is refused in one line naming the
+image, the key and the paths:
+
+- a value that is not there;
+- a value, or anything under a directory value, that is a symlink that
+  dangles or loops back into a directory it is inside;
+- a value, or anything under a directory value, that is neither a file nor a
+  directory (a socket or a device, say);
+- a key that names a path the context already holds, file or directory (otto
+  never replaces or merges into files you committed);
+- a key that names the Dockerfile, or a path under it, when the Dockerfile lives outside the
+  context and is staged at the top of it under its own name;
+- a key under a path the context holds as a file or a symlink.
+
+The context's `.dockerignore`
+still applies on the build host, to these files too. The keys and their rules
+are in {doc}`../../configuration/settings`; {doc}`deliverable` is a worked
+example.
+
 ## Tarball contexts
 
 A `context` may be a tar archive instead of a directory: a path ending in

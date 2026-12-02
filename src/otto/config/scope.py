@@ -1889,6 +1889,11 @@ ARCHIVE_SUFFIXES = (".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tar.xz")
 """Context file names docker reads as a tar archive on ``docker build -``."""
 
 
+def is_archive_context(context: Path) -> bool:
+    """Return whether *context* is named like a tar archive (:data:`ARCHIVE_SUFFIXES`)."""
+    return context.name.endswith(ARCHIVE_SUFFIXES)
+
+
 @final
 @dataclasses.dataclass(frozen=True)
 class DockerImage:
@@ -1913,10 +1918,16 @@ class DockerImage:
     dockerfile_in_archive: str = ""
     """For an archive ``context``: the Dockerfile's path inside the archive, as written."""
 
+    context_files: tuple[tuple[str, Path], ...] = ()
+    """Sorted (destination, source) pairs from ``context_files``: each destination is
+    a normalized POSIX path relative to ``context``; each source is the absolute,
+    project-root-anchored file or directory placed there when the context is staged
+    (not resolved through symlinks)."""
+
     @property
     def is_archive(self) -> bool:
         """True when ``context`` is a tar archive given to docker unopened."""
-        return self.context.name.endswith(ARCHIVE_SUFFIXES)
+        return is_archive_context(self.context)
 
 
 @final

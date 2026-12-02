@@ -139,6 +139,8 @@ class DockerImageSpec(OttoModel):
     # a build arg written as a bare scalar (``PORT = 8080``) stays accepted and
     # is stringified below, rather than rejected at validation.
     build_args: dict[str, Any] = Field(default_factory=dict)
+    # Destination (relative to the context) -> source file or directory in the project.
+    context_files: dict[str, ProjectPath] = Field(default_factory=dict)
 
     # The Dockerfile string as written, kept before ``ProjectPath`` anchors it: for
     # an archive context it is a path INSIDE the archive. A private attribute,
@@ -166,6 +168,57 @@ class DockerImageSpec(OttoModel):
             )
         return name
 
+    @model_validator(mode="after")
+    def _context_files_name_safe_destinations(self, info: ValidationInfo) -> "DockerImageSpec":
+        """Refuse ``context_files`` keys that cannot name one place inside a directory context.
+
+        A key is a POSIX path relative to the context: not empty, not absolute, no
+        backslash, and after normalization neither ``.`` nor reaching above the
+        context. Two keys may not normalize to one destination, and no key may lie
+        under another. An archive context accepts no ``context_files`` at all.
+        """
+        if not self.context_files:
+            return self
+        prefix = f"{_settings_where(info)}[[docker.images]] {self.name!r}: `context_files`"
+        # Function-scope, as in to_runtime: this module must not import otto.config
+        # at module scope.
+        from ..config.scope import is_archive_context
+
+        if is_archive_context(self.context):
+            raise ValueError(
+                f"{prefix} needs a directory context; {str(self.context)!r} is an archive, "
+                f"and an archive context is shipped unopened"
+            )
+        by_destination: dict[str, str] = {}
+        for key in self.context_files:
+            if not key or key.startswith("/") or "\\" in key:
+                raise ValueError(
+                    f"{prefix} key {key!r} must be a non-empty relative POSIX path "
+                    f"(no leading '/', no '\\')"
+                )
+            normal = posixpath.normpath(key)
+            if normal in {".", ".."} or normal.startswith("../"):
+                raise ValueError(
+                    f"{prefix} key {key!r} must name a path inside the context "
+                    f"(it normalizes to {normal!r})"
+                )
+            if normal in by_destination:
+                raise ValueError(
+                    f"{prefix} keys {by_destination[normal]!r} and {key!r} name one "
+                    f"destination {normal!r}"
+                )
+            by_destination[normal] = key
+        for normal, key in by_destination.items():
+            parts = PurePosixPath(normal).parts
+            for depth in range(1, len(parts)):
+                ancestor = "/".join(parts[:depth])
+                if ancestor in by_destination:
+                    raise ValueError(
+                        f"{prefix} key {key!r} lies under key "
+                        f"{by_destination[ancestor]!r}: one destination may not hold another"
+                    )
+        return self
+
     def to_runtime(self) -> "DockerImage":
         """Build the ``DockerImage`` runtime dataclass from the validated spec fields."""
         from ..config.scope import DockerImage
@@ -179,6 +232,9 @@ class DockerImageSpec(OttoModel):
             # stays hashable and order-stable; ``str(v)`` coerces TOML
             # scalars (ints/bools) like the old parser.
             build_args=tuple((k, str(v)) for k, v in sorted(self.build_args.items())),
+            context_files=tuple(
+                sorted((posixpath.normpath(k), v) for k, v in self.context_files.items())
+            ),
         )
         if image.is_archive:
             return replace(image, dockerfile_in_archive=self._dockerfile_as_written)

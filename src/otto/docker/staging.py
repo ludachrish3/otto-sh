@@ -158,6 +158,20 @@ async def stage_image_archive(parent: Host, project: str, image: DockerImage) ->
     return remote
 
 
+def relocated_dockerfile(image: DockerImage) -> str | None:
+    """Return the name a Dockerfile outside *image*'s context is staged under, else ``None``.
+
+    A Dockerfile that lives outside its directory context is added to the
+    staged context at its root, under its basename; one inside the context
+    ships with it and is not relocated.
+    """
+    try:
+        image.dockerfile.relative_to(image.context)
+    except ValueError:
+        return image.dockerfile.name
+    return None
+
+
 async def stage_image_context(
     parent: Host,
     project: str,
@@ -167,7 +181,11 @@ async def stage_image_context(
 
     Returns the absolute path on the parent of the extracted context
     directory. The Dockerfile is included verbatim under its declared
-    name so ``docker build -f`` resolves it.
+    name so ``docker build -f`` resolves it. Each ``context_files`` source is
+    then added at its destination with symbolic links followed, so the content
+    ships, not the link; links inside the context itself still ship as links.
+    Callers run :func:`~otto.docker.build.check_declared_paths` first, which
+    refuses dangling and looping links before anything is tarred.
 
     Raises:
         ~otto.result.CommandNotRunError: this is a dry run. Staging is four
@@ -208,14 +226,18 @@ async def stage_image_context(
 
     try:
         with tarfile.open(tmp_path, "w") as tar:
-            # Add the entire context with relative arcnames.
+            # Add the entire context with relative arcnames; its links ship as links.
             tar.add(image.context, arcname=".")
-            # If the Dockerfile lives outside the context, include it as
-            # well at the path the user declared (relative to context).
-            try:
-                image.dockerfile.relative_to(image.context)
-            except ValueError:
-                tar.add(image.dockerfile, arcname=image.dockerfile.name)
+            relocated = relocated_dockerfile(image)
+            if relocated is not None:
+                tar.add(image.dockerfile, arcname=relocated)
+            # context_files sources ship their content: links are followed.
+            # ``dereference`` is read per member, so flipping it here leaves
+            # everything added above exactly as it was.
+            if image.context_files:
+                tar.dereference = True
+                for destination, source in image.context_files:
+                    tar.add(source, arcname=f"./{destination}")
 
         put_result = await parent.put([tmp_path], remote_dir)
         if not put_result.is_ok:
