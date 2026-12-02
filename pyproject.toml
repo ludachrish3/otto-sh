@@ -404,7 +404,11 @@ log_cli_date_format = "%Y-%m-%d %H:%M:%S.%f"
 # --doctest-modules is NOT here: testpaths hold no doctest, and the flag imported every
 # conftest twice (the hazard tests/conftest.py's pytest_ignore_collect guards). collect-check,
 # doctest-src and the nox docs session pass it explicitly.
-addopts = "-p no:tach --cov=otto --cov-context=test --cov-report term-missing -n auto --dist loadgroup"
+# No `--cov-context=test`: per-test contexts made the coverage data about 100 times larger,
+# and coverage's reporting step copies all of it into memory once per report call, which
+# ran the release's coverage lane out of memory (#1422). Pinned by
+# tests/unit/test_coverage_floors.py.
+addopts = "-p no:tach --cov=otto --cov-report term-missing -n auto --dist loadgroup"
 doctest_optionflags = ["NORMALIZE_WHITESPACE", "ELLIPSIS"]
 asyncio_default_fixture_loop_scope = "function"
 asyncio_mode = "strict"
