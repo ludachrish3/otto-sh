@@ -5,6 +5,297 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.21.0] - 2026-12-02
+
+### Added
+
+- **BREAKING** **docker**: a fact reference reads the lab's own host and element fields: `${otto:host.<id>.<path>}`, `${otto:element.<id>.<path>}`, `${otto:parent.<path>}`
+- **host**: a compose stack can be a product: `kind = "docker_compose"` builds and brings it up on install and takes it down on cleanup
+- **docker**: `context_files` on [[docker.images]] places files from elsewhere in the project into a build context
+- **BREAKING** **host**: every product and dev-tool kind is a class a `class =` entry subclasses, and DeclaredProduct is removed
+- **lab**: declare a lab source once in ~/.otto/settings.toml and use it from any project by name (#1495)
+- **init**: a new project and every quickstart show the four kinds of options class together
+- **options**: otto host commands take the flags of the options classes that cover them, and otto.EVERY_VERB names every command
+- **completion**: TAB offers a project's option flags only when the project takes part
+- **host**: all_hosts, do_for_all_hosts and run_on_all_hosts take a filter function beside the id pattern (#1368)
+- **BREAKING** **cli**: help and completion offer only what the run's projects contribute
+- **BREAKING** **host**: project scope bounds every host surface
+- **BREAKING** **options**: otto run and otto test offer a project's registered flags only when the project takes part
+- **BREAKING** **options**: a class names the commands that offer its flags, and every command that uses the lab accepts them
+- **BREAKING** **host**: exec() runs under a terminal by default where the host offers one, as run() does (#1261)
+- **BREAKING** **project**: tests and listings search only the projects that take part (#1335)
+- **host**: the probe opens one netcat listener for a moment on a Unix host that has netcat, to measure the listener checks (#1299)
+- **BREAKING** **host**: an exec takes its session by one rule per host, and the exec routes and CommandResult.route are removed (#1261)
+- **BREAKING** **options**: option values reach every body, hook and helper, and any options class can be read anywhere
+- **BREAKING** **host**: exec runs on a shell session on every host family (#1261)
+- **lab**: match tables accept a host's fixed facts, and tests keep the keys in step with the host model (#1312)
+- **budget**: every TAB completion path is gated in file operations, by cost profile (#1257)
+- **host**: otto host probe measures the netcat strategies and prints the nc_options to paste (#1300)
+- **BREAKING** **host**: run(), exec() and open_session() take terminal=, and otto host exec takes --terminal/--no-terminal
+- **templating**: the testbed and examples are templated, and a NetBox + Jsonnet lab is tested end to end (#1176)
+- **host**: an ssh shell session can be opened without a terminal
+- **BREAKING** **templating**: Jsonnet lab sources and inventories, otto.libsonnet, scopes, inspection and completion (#1176)
+- **BREAKING** **inventory,link**: lab files share one reader and one document core, and declared links resolve once after composition, across sources (#1176)
+- **BREAKING** **docker**: a container is a leaf; a container can never be another's parent
+- **inventory**: named inventories, discovery and lab availability contracts (#1176)
+- **env**: `otto env sync --otto <version>` and `create --otto` install the named otto release (#1015)
+- **init**: the next steps and the lab README say to probe once the lab names real hosts
+- **inventory**: NetBox virtual machines, opt-in (#1176)
+- **docs**: release-notes pages built from the commit history, and every breaking mark carries its remediation (#1178)
+- **BREAKING** **host**: a Zephyr command's output is logged line by line as it arrives (#935)
+- **budget**: --update regenerates every interpreter's ceilings, each measured in a venv one builder makes (#1147)
+- **cov**: the source view lets the reader choose its columns, and narrow windows show line, total hits and source (#888)
+- **BREAKING** **host**: a command's result means the same on every route, and conformance contracts prove it per entry (#935)
+- **BREAKING** **monitor**: every historical .json source is editable, one source per URL (#958)
+- **release**: the release trusts main's CI verdict and runs only what it alone can prove (#1008, #948)
+- **gate**: the matrices are verified on every landing and certified only at the release (#849)
+- **budget**: approvals in a committed file, judged over every minor, cached by measured tree, attributed per path (#1008)
+
+
+### Changed
+
+- **options**: which registrations a selection keeps is the scope rule's walk admission
+- **options**: otto run and otto test offer registered flags through the one implementation every command uses
+- **host**: one function says whether a command gave no exit status (#1306)
+- **transfer**: the netcat ladders are declared in one table, and every strategy runs on every bed host that has its tool (#1300)
+- **params**: options are validated only by build_options; the pre-0.29 secret-default workaround goes (#1119)
+- **cli**: the root group reaches Typer's internals through the adapter too (#1118)
+- **gate**: a classification parses each source text once
+- **web**: the two endless loops are spelled `while (true)`
+- **cli**: Typer's private internals are reached in one module, and a lint rule refuses them anywhere else (#1118)
+- **host**: asyncssh loads without running a compiler to look for liboqs (#659)
+- **host**: every reboot verdict message comes from one frame (#451)
+
+
+### Dependencies
+
+- **deps-dev**: ty 0.0.102, with the rules it renamed spelled by their new names
+- **deps**: bump the routine group across 1 directory with 16 updates
+- **deps-dev**: bump @biomejs/biome from 2.6.4 to 2.6.7 in /web
+- **deps-dev**: bump the vitest group across 1 directory with 2 updates
+- **deps**: bump pytest-asyncio from 1.4.0 to 1.5.0
+- **deps**: bump the react group across 1 directory with 2 updates
+- **deps**: bump the react-aria group across 1 directory with 2 updates
+- **deps-dev**: bump types-requests
+- **deps-dev**: bump knip from 6.43.0 to 6.45.1 in /web
+- **deps**: bump opentelemetry-api from 1.45.1 to 1.45.2
+- **deps**: bump the routine group across 1 directory with 7 updates
+- **deps-dev**: bump ruff from 0.17.3 to 0.17.5
+- **deps**: otto runs on typer 0.29, reading parameter types through typer's own API (#1090)
+- **deps**: bump the tailwindcss group across 1 directory with 2 updates
+
+
+### Documentation
+
+- **specs**: fact references name the lab's own host and element fields (#1529)
+- **docker**: the built-image how-to offers its example as a download and shows how a fact reference reads the lab file
+- **specs**: repo files in a Docker build context, and a compose stack as a product (#1522, #1523)
+- **specs**: one concrete, subclassable class per product kind and dev-tool kind (#1519)
+- **options**: every guide, example and the init scaffold read options with ctx.options where a ctx is in hand, and register for every command with otto.EVERY_VERB
+- **specs**: ctx.options and otto.get_options match: one lookup, the same signature (#1331)
+- **host**: the session transport docstring links the hooks section where its contract now lives (#1428)
+- **specs**: user-level lab sources, so one lab repository serves every project (#1495)
+- **specs**: host commands use the shared dry-run seam, and the scaffold's four live classes supersede §8's commented lines (#1331)
+- **extend**: Custom host classes is a how-to, and the commands otto runs as its own move to the exec reference (#1428)
+- **extend**: Sessions is a how-to, and the exec frame, closing a session and the session transport hooks move to a reference page of their own (#1428)
+- **extend**: Extending the CLI is a how-to, and the rules for registered commands move to a reference page of their own (#1428)
+- **extend**: using the reservation library in your own tool gets a how-to page, and Reservation backends is reference (#1428)
+- **options**: a required project that takes no part on its own offers no registered option flags (#1480)
+- **extend**: CLI-exposed verbs is reference, and registering product and dev-tool providers moves to the providers how-to (#1428)
+- installation is a how-to with its dependencies on a reference page, and the pages outside the four areas name their type (#1428)
+- **extend**: Extend otto groups its pages as how-to guides and reference, and every single-type page names its type (#1428)
+- **cli**: Editor setup is a how-to and Use-cases a reference, so every command page names its type (#1428)
+- **cov**: embedded coverage is a how-to, and its pipeline, configuration and board limits move to a reference page of their own (#1428)
+- **cov**: kernel-module coverage is a how-to, and otto_kmodcov's rules move to a reference page of their own (#1428)
+- **cov**: reporting three tiers and coverage from a long-running process get how-to pages of their own (#1428)
+- **cli**: a first docker deploy gets a how-to page, and the docker, env, cache and schema pages link what they restated (#1428)
+- **cli**: Default lab actions links the override rules and the project scope instead of restating them (#1428)
+- **cli**: taking a lab down and creating the dashboard's TLS certificates get how-to pages of their own (#1428)
+- **configuration**: Templated labs is a how-to, and its rules move to a reference page of their own (#1428)
+- **cli**: every single-type command page names its Diátaxis type (#1428)
+- **configuration**: adopting an inventory gets a how-to page of its own, and Host inventory keeps only the reference (#1428)
+- **specs**: otto lab render prints a lab's secrets redacted instead of refusing the document (#1269)
+- **spec**: -l TAB offers every lab while a project takes part under any lab
+- **configuration**: every configuration page is one Diátaxis type, and the team checklist and CI host keys get how-to pages of their own (#1428)
+- **setup**: Writing tests is a how-to, and what otto adds to pytest moves to a reference page of its own (#1428)
+- **setup**: every setup page is one Diátaxis type, and Writing instructions' reference rules move to a page of their own (#1428)
+- a glossary defines otto's core terms, and the setup pages link each one on first use (#1427)
+- the "I want to…" page links the table that says whether an install change goes on the product or in the action
+- an "I want to…" page lists common goals, each linked to the section that answers it (#1426)
+- **setup**: one table says whether a per-host install change goes on the product or in the project's install action (#1424)
+- **specs**: otto's own commands are parsed with the user's aliases cleared, in the shell already open (#1405)
+- **console**: a console whose shell outlives the session and has no alias (BusyBox hush) is recorded as unsupported (#1406)
+- **setup**: the examples' own install flag is --channel, so it no longer reads as otto's --field/--debug variant (#1423)
+- **search**: the site search is Pagefind, so a search opens the section that answers it (#1425)
+- **specs**: the owner's rulings on which commands accept registered options, and the review findings on stages 2 and 3 are folded in (#1331)
+- **host**: a command run under a terminal sends its colour codes into the output (#1398)
+- **specs**: a console shell that outlives otto's session keeps its own settings (#1358)
+- **specs**: exec-as-run stage 4 is one pull request, and otto's own commands keep their mode through one private entry
+- **specs**: the netcat design drops the probe's line about a capped listener it could not confirm ended
+- **specs**: configuration-first scope, every surface sees only the active projects
+- **specs**: the guards design's ruling on the probe's listener is superseded by the netcat design
+- **specs**: an entry means every command, a command declares that it accepts options, and a project out of scope offers no flags (#1331)
+- **specs**: option values reach every body, hook and helper (#1331)
+- **specs**: a link to a host whose record was skipped says why (#1305)
+- **specs**: every netcat implementation and strategy is verified on the bed and documented (#1315)
+- **specs**: exec() is a short-lived run() on every host family
+- **specs**: the import-budget project gets its own lab, and a fixture the base cannot run stops the delta (#1289)
+- **specs**: match tables accept a host's fixed facts, guarded against drift from the host model (#1312)
+- **specs**: every TAB completion surface is measured in file ops by cost profile (#1257)
+- **spec**: the netcat probe may ask about the session's own port, offers no pin under --user, and measures last
+- **spec**: the pinned-rung error keeps ValueError, the connect wait is named by route, and the marker helpers stay put
+- **spec**: a written list wins over a default pin, and the netcat ladders and parsed command output get guards (#1295, #1296, #1297)
+- **host**: the login proxy docstrings give the prompt watch its real cost (#1279)
+- **spec**: completion never hides a host --lab loads (#1185)
+- **specs**: std.trace output stays visible on stderr, and the Jsonnet binding per platform (#1176)
+- **cleanup**: say what cleanup leaves on a host and why (#838)
+- **spec**: cleanup owns the traces otto placed (#836, #837, #838)
+- **docker**: a timed-out or cancelled container exec leaves its command running
+- **specs**: the container cells are paused, and the identity redesign is in the backlog
+- **kmod**: a kernel-module product is separate from its coverage, and otto_kmodcov is optional
+- **specs**: templating examples, testbed configs and walkthroughs are phase-3 deliverables (#1176)
+- **specs**: lab templating after review: D6, remote-only Ansible and Terraform, scope rulings (#1176)
+- **specs**: lab templating over externally owned inventories (#1176)
+- **specs**: container cells for the command contracts, and container identity as its own design
+- **setup**: probe and pin every Unix host, BusyBox included, after its first command
+- **specs**: host probe is the setup step nobody can miss
+- **specs**: one answer to which docs files are hand-written source
+- **setup**: selecting hosts with all_hosts() is taught where instructions and tests are
+- **specs**: all_hosts() visible where instructions and tests are taught
+- **specs**: release-notes pages built from the commit history
+- **agents**: drop the "do not worry about backwards compatibility" rule
+- **specs**: the coverage report's source view lets the reader choose its columns (#888)
+- **contracts**: "Command contracts" overview with one generated page per command (#1096)
+- **specs**: behaviour promises conformed on every route, command execution first (#935)
+- **todo**: periodic review 2026-11-12 — breakage by kind, weak areas, practice, focus
+- **host**: connection-manager doubles build through the real constructor, as the documented example now does (#1023)
+- **env**: the virtual-project decision links the installation page instead of naming its source path (#554)
+- **cov**: the reset's directory-removal link carries its own title (#722)
+- when main goes red, revert the landing only if its diff holds the failure (#1045)
+- **specs**: every historical .json source is editable, one source per URL (#958)
+- **lifecycle**: name the private prompt handoff as a literal, not a cross-reference (#1026)
+- **specs**: release deduplication, matrix verify/certify split and the CI budget gate (#1008)
+
+
+### Fixed
+
+- **host**: a staging directory the lab cannot give is refused in one error line, not a crash (#1280)
+- **monitor**: a monitor with no built dashboard says to run `make web` in one error line (#1439)
+- **host**: host probe tells you to pin into the host's entry in its lab file or template (#1271)
+- **lab**: a templated lab's failed input inventory is named as the user declared it (#1268)
+- **lifecycle**: after a forced interrupt, host closes return at once instead of holding up the exit
+- **docker**: a container command without a terminal returns its output and errors in the order they were written (#1327)
+- **monitor**: an interrupted monitor closes its archive even when a host close outlives the teardown deadline
+- **lab**: otto lab render prints a lab that holds passwords, with each one redacted (#1269)
+- **host**: an incomplete or invalid command on a pipe gets the shell's verdict at once
+- **BREAKING** **console**: a console whose shell is restricted is refused where otto would start a work shell, which ran unrestricted (#1432)
+- **host**: a timed-out or cancelled ssh exec gets TERM and a bounded grace before it is killed (#1326)
+- **host**: a TAB in a typed command reaches a shell with no line editor as one byte on a terminal without iexten (#1321)
+- **BREAKING** **host**: otto's own commands are parsed with the user's aliases cleared
+- **budget**: a surface whose buckets moved at an unchanged total no longer stops the delta when every rise is approved
+- **completion**: a warm TAB reaches a plugin's nested group that holds one command
+- **BREAKING** **host**: on a console whose shell outlives the session, otto works in a child shell and leaves the shell it found as it was (#1358)
+- **host**: a telnet console that serves one client and refuses a connection is not dialled a second time (#1375)
+- **cli**: a second Ctrl-C just after cleanup finishes exits 130, not with a traceback and exit 1 (#1376)
+- **host**: a telnet session whose first login the device refuses is opened once more, and the failure quotes what the device sent (#1359)
+- **config**: a settings file, lab file or link that fails validation is refused on one line, without the rejected values (#1353)
+- **host**: the probe no longer reports a netcat listener it could not confirm ended when the lifetime cap ends it (#1351)
+- **host**: a TAB in a command typed before the shell is back at its prompt arrives as a TAB on bash, zsh and mksh (#1356)
+- **host**: a typed command is read as a script line: `!word` is literal and `#` starts a comment on bash and zsh (#1346)
+- **host**: stopping a command on a session without a terminal starts one grep a sweep, not one for each process (#1354)
+- **inventory**: a refused value is described by its keys or its type, never by what it holds (#1332)
+- **lab**: a link to a host whose record was skipped says the record was skipped, and why (#1305)
+- **transfer**: a netcat that ends before the transfer starts is reported at once with its exit status (#1317)
+- **budget**: the import-budget project reads a lab of its own, and a project the base cannot run stops the delta (#1289)
+- **transfer**: a netcat that listens on IPv4 and IPv6 is counted as one listener (#1304)
+- **transfer**: a netcat listener check that cannot answer stops at once, and each wait names its stage (#1297)
+- **transfer**: a netcat port scan reads only the port, and a strategy that failed is named (#1296)
+- **host**: a list the user writes selects its first entry over a default pin (#1295)
+- **BREAKING** **cov**: a host's and a coverage tier's lcov_args follow one rule, with one message
+- **doctor**: otto init agrees with dispatch on the default inventory in an active project (#1186)
+- **doctor**: a stale overrides entry of a jsonnet lab source is warned of (#1238)
+- **doctor**: an inventory a jsonnet lab source reads is not warned of as unused (#1239)
+- **host**: a declared stage_dir equal to the login home another entry falls back to is refused once the home is known (#1251)
+- **host**: a connection reset during a command is the lost-connection outcome on every transport (#1085)
+- **deps**: every runtime dependency has an upper bound (#1287)
+- **completion**: a host is offered under every lab --lab loads it in (#1185)
+- **host**: a generic parse spec no longer crashes the app shell on Python 3.10, and one predicate decides a class check on an annotation (#1249)
+- **BREAKING** **host**: cleanup removes the files otto staged, and a declared stage directory left empty (#837)
+- **BREAKING** **host**: uninstall of a docker image product removes only the container (#836)
+- **BREAKING** **cli**: otto docker and otto cov get/clean run the reservation gate (#1057)
+- **BREAKING** **host**: an ftp transfer behaves the same with and without a progress bar (#1062)
+- **BREAKING** **host**: a host's shell is declared once, as command_frame; userland_options.shell_dialect is removed (#1222)
+- **BREAKING** **host**: a TAB in a typed command arrives as a TAB; other control characters are refused (#1224)
+- **host**: reboot --wait counts a probe as down only when it never reached the host
+- **host**: a console put no longer starts with a remove that fails on the device (#972)
+- **BREAKING** **test**: a repeated run's threshold decides its exit code, and an unstable run exits 3 (#1058)
+- **BREAKING** **host**: a partly installed host is neither installed nor uninstalled (#1056)
+- **cli**: a failed file transfer prints each file's error once (#1219)
+- **BREAKING** **host**: a numeric host option refuses a boolean or a string at every entry point (#1001)
+- **bed-lease**: a bed target whose step fails still releases its lease (#1011)
+- **host**: a command that times out says so on the command line (#1098)
+- **host**: a transport failure during a shell put is no longer reported as an unreadable local file (#1141)
+- **host**: a pasted probe pin changes a menu only on evidence and keeps its order (#450)
+- **BREAKING** **deps**: raise the dependency floors otto does not work below, and test otto at its floors per push and nightly (#1181)
+- **bed-reap**: the reap kills an interrupted run's otto-check echoes, and the bed oracle sees them (#1131)
+- **bed-reap**: every reap brings a console left logged in back to its login prompt, or refuses the lane naming it (#1124)
+- **BREAKING** **docker**: a container's exec logs on the container, live (#1199)
+- **lint**: every docs checker skips the same non-source files, rendered pages included
+- **tests**: the no-recordings fixture replaces the cached vocabulary readers instead of clearing them
+- **BREAKING** **host**: expects=, sudo= and user= have one effect on every host, or are refused by name (#935)
+- **budget**: an approval holds on both machines, so a release cut from the aarch64 dev VM passes its budget stage (#1161)
+- **BREAKING** **host-cli**: comma-list and key=value elements are validated by pydantic at parse time (#1120)
+- **BREAKING** **host**: the host log receives the lines of a command's value, and one standing log mode governs run, send, expect and a dry run (#935)
+- **budget**: measure otto's surfaces in a runtime-only venv, so dev-only pytest plugins stop counting (#1150)
+- **monitor**: the dashboard withholds Import from its first paint, not from the boot's start (#1148)
+- **web**: pin react-aria 3.52.1 until upstream fixes overlays stuck exiting (#1151)
+- **BREAKING** **host**: exec as another user runs on that user's own pooled session, set up as them (#935)
+- **BREAKING** **host**: one line turn for a single-line host, taken across the user switch; a hook's host-level re-entry is refused by name (#935)
+- **BREAKING** **host**: a cancelled shell command is stopped before the cancel returns (#935)
+- **tunnel**: a tunnel process still exiting after its kill is not a survivor (#1135)
+- **monitor**: an event id or a source count on the wire is an integer, nothing else (#1035)
+- **BREAKING** **host**: a shell-routed exec runs in a frame of its own, with its state, stdin, terminal and stop defined (#935)
+- **monitor**: a refused switch stops waiting once a newer import starts (#1040)
+- **monitor**: a snapshot that loses a replayed fragment is never seen acknowledged (#1037)
+- **monitor**: the unreadable-format warning is worded for review tabs too (#1038)
+- **monitor**: a dashboard tab hidden for 30 s lets its stream go, and catches up when shown (#1041)
+- **monitor**: a server that refuses the first stream is still a server, not a static shell (#1042)
+- **monitor**: the events panel keeps keyboard focus after a delete, so Escape closes it (#1032)
+- **BREAKING** **host**: one exit status, one timed-out value and one bounded stop for commands on the process routes (#935)
+- **host**: a console reboot's logout words what the reset found (#451)
+- **host**: a console reboot that never took logs the line out (#451)
+- **host**: the reboot probe's error import stays off every command's startup path (#451)
+- **host**: a console reboot that never took says so instead of timing out (#451)
+- **BREAKING** **host**: a rebuild releases the dropped connection manager's hops (#1023)
+- **scripts**: the docker cleanup capture is unordered, and a refresh keeps an artifact whose lines only moved (#1046)
+- **BREAKING** **env**: a project with no build backend is installed by its dependencies, never built (#554)
+- **cov**: the fetch reads "no cov_dir" through the reset's own guard (#722)
+- **cov**: the reset's check answers a removed cov_dir without running find (#722)
+- **cov**: a clean that empties the coverage directory removes it too (#722)
+- **cov**: the counter reset removes the directories it emptied, below cov_dir (#722)
+- **lifecycle**: a forced exit ends the process while the prompt's thread is inside a write (#1048)
+- **scripts**: lab_health dials each credential-less console once (#449)
+- **monitor**: root the review-source refusals at OttoError (#958)
+- **lifecycle**: an interrupted prompt finishes writing, then never writes again (#1026)
+- **cli**: Ctrl+C at an interactive prompt ends the command there (#1003)
+- **monitor**: a review edit refused as changed shows the saved event, with a neutral message (#992)
+- **BREAKING** **monitor**: the event editor sends only the fields you changed, so a stale tab no longer writes them back (#993)
+- **BREAKING** **monitor**: library and archive event writes refuse a backward span, as every HTTP write does (#994)
+
+
+### Maintenance
+
+- **matrix**: re-measure the kmodcov matrix
+- **matrix**: re-measure the bed support matrix
+- **matrix**: re-measure the bed support matrix, where typed input on the BusyBox console now passes (#1321)
+- **matrix**: re-measure the bed support matrix with exec() under a terminal by default
+- **matrix**: re-measure the bed support matrix
+- **matrix**: re-measure the bed support matrix
+- **lab**: the test login needs its password for sudo on test1 and test3 (#935)
+- **matrix**: the support matrix carries exec-signal-exit as measured on the bed (#935)
+- **matrix**: the support matrix carries the entry on every command cell and the exact-output surface (#935)
+
+
 ## [0.20.0] - 2026-11-11
 
 ### Added
@@ -2574,7 +2865,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - added GitHub templates
 - set up release management
 
-[Unreleased]: https://github.com/ludachrish3/otto-sh/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/ludachrish3/otto-sh/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/ludachrish3/otto-sh/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/ludachrish3/otto-sh/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/ludachrish3/otto-sh/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/ludachrish3/otto-sh/compare/v0.17.0...v0.18.0
