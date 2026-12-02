@@ -119,8 +119,8 @@ composes = ["core"]
 env = { EDGE_ADDR = "${otto:parent.addr}", LOG_LEVEL = "debug" }
 ```
 
-`${otto:parent.addr}` is a **fact reference**. Otto resolves it at deploy
-time — "the address of the parent this stack is being deployed to" — and the
+`${otto:parent.addr}` is a **fact reference**. Otto resolves it when it plans
+the deployment, a `-n` preview included — "the address of the parent this stack is being deployed to" — and the
 resolved value is what enters the env mapping under the product's own name,
 `EDGE_ADDR`.
 
@@ -168,13 +168,16 @@ under the names the product chose. So:
 {doc}`deliverable` walks through one example end to end: a lab host's address
 in a use-case's `env`, read by a plain compose file.
 
-| Reference | Resolves to |
-| --------- | ----------- |
-| `${otto:use_case}` | The use-case name being deployed |
-| `${otto:compose_project}` | The compose project name ({ref}`below <docker-use-case-naming>`) |
-| `${otto:host.<id>.addr}` | The {ref}`ip <host-ip-field>` of a named **unix** lab host in scope — including one that runs no containers, such as a DUT |
-| `${otto:parent.addr}` | The {ref}`ip <host-ip-field>` of the parent this stack is being deployed to |
-| `${otto:parent.id}` | The parent's lab id |
+The names in a reference are otto's fact names, not lab field names. The
+last column is what each one reads.
+
+| Reference | Resolves to | Read from |
+| --------- | ----------- | --------- |
+| `${otto:use_case}` | The use-case name being deployed | The use-case named on the command line |
+| `${otto:compose_project}` | The compose project name ({ref}`below <docker-use-case-naming>`) | Computed by otto, not read from the lab |
+| `${otto:host.<id>.addr}` | The address of a named **unix** lab host in scope — including one that runs no containers, such as a DUT | The {ref}`ip <host-ip-field>` field of the lab host whose id is `<id>` |
+| `${otto:parent.addr}` | The address of the parent this stack is being deployed to | The {ref}`ip <host-ip-field>` field of the parent's lab entry |
+| `${otto:parent.id}` | The parent's lab id | The parent's {ref}`host id <host-identity>` |
 
 "In scope" is each participating project's project scope (see {doc}`../projects`),
 unioned across every project taking part in the deployment. It is *not* narrowed to

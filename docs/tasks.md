@@ -112,7 +112,8 @@ line links to the one place that answers it.
 
 - deploy my first container — {ref}`First deploy <docker-first-deploy>`
 - build my images — {doc}`cli/docker/build`
-- put a file from elsewhere in the project into an image, or give a container a lab host's address — {ref}`A built image with lab data <docker-deliverable>`
+- put a file from elsewhere in the project into an image's build context — {ref}`A built image with lab data <docker-deliverable>`
+- write a compose file whose values come from the lab (substitute a lab host's address) — {ref}`A built image with lab data <docker-deliverable>`, with every reference in {ref}`The fact-reference namespace <docker-fact-references>`
 - bring up a compose stack on the lab — {doc}`cli/docker/compose/up`
 - swap a mock service for the real one — [Provider competition: swapping a mock for the real thing](cli/docker/use-cases.md#provider-competition-swapping-a-mock-for-the-real-thing)
 - run commands inside a container like any host — {ref}`Container hosts <docker-container-hosts>`

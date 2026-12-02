@@ -18,6 +18,7 @@ import tomli
 import yaml
 
 from otto.config.project import Project
+from scripts.build_example_archives import build
 from tests._fixtures.example_project import copy_project, invoke_app
 from tests._fixtures.paths import CHECKOUT_ROOT
 
@@ -97,3 +98,53 @@ def test_the_dry_run_prints_what_the_page_shows(tmp_path: Path, monkeypatch: pyt
     start = flat.index("'deploy(deliverable)'")
     end = flat.index("--remove-orphans") + len("--remove-orphans")
     assert flat[start:end] == shown[shown.index("'deploy(") :], result.output
+
+
+LAB = json.loads((EXAMPLE / "lab_data" / "lab.json").read_text())
+
+
+def _ip(host_id: str) -> str:
+    """The ip of the one host of the lab element *host_id* (its host takes the element's name)."""
+    [element] = [e for e in LAB["elements"] if e["name"] == host_id]
+    [host] = element["hosts"]
+    return host["ip"]
+
+
+def test_the_example_ships_as_a_download_holding_every_file_the_page_names(tmp_path: Path):
+    (built,) = build(EXAMPLE.parent, tmp_path, checkout=CHECKOUT_ROOT, only={"docker-deliverable"})
+    with tarfile.open(built) as tar:
+        names = set(tar.getnames())
+    for member in (
+        "lab_data/lab.json",
+        ".otto/settings.toml",
+        IMAGE["dockerfile"],
+        COMPOSE["path"],
+        *IMAGE["context_files"].values(),
+    ):
+        assert f"docker-deliverable/{member}" in names, sorted(names)
+    page = PAGE.read_text()
+    assert "/_static/generated/examples/docker-deliverable.tar.gz" in page
+    assert "tar xzf docker-deliverable.tar.gz && cd docker-deliverable" in page
+
+
+def test_every_reference_names_parent_or_a_host_id_in_the_lab():
+    ids = {e["name"] for e in LAB["elements"]}
+    for value in USE_CASE["env"].values():
+        [path] = REFERENCE.findall(value)
+        parts = path.split(".")
+        assert parts[0] in {"host", "parent"}, path
+        if parts[0] == "host":
+            assert parts[1] in ids, path
+
+
+def test_the_values_the_page_states_are_the_lab_files_ips():
+    """The page's walk-through table pins each reference to the ip lab.json holds."""
+    page = " ".join(PAGE.read_text().split())
+    capable = [e["name"] for e in LAB["elements"] if e["hosts"][0].get("docker_capable")]
+    assert capable == ["docker-host"]
+    expected = {"EDGE_ADDR": _ip("edge"), "PARENT_ADDR": _ip("docker-host")}
+    for key, ip in expected.items():
+        row = re.search(rf"\| `{key}` \|[^\n]*?`{re.escape(ip)}`", PAGE.read_text())
+        assert row, (key, ip)
+        assert f"{key}={ip}" in page
+    assert page.count('"ip": "') == 0  # the page includes lab.json rather than retyping it
