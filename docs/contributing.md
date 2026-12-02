@@ -2142,6 +2142,24 @@ that type's page and do not restate it; if that page does not exist, create it
 in the same change. A how-to may carry the one rule its steps depend on in a
 sentence, with a link to the reference.
 
+### A page opens with a lead line
+
+A reader who lands on a page from search decides from its first lines whether
+it is the right page. So every page in `setup/`, `configuration/`, `cli/` and
+`extend/` opens with a **lead line**: its first paragraph, at most two
+sentences, directly under the type line (or under the title, on a page without
+one). It says:
+
+- what the page gets a reader done, or what it lists, in the reader's terms;
+- where to go instead, as a link, for the page a reader most plausibly meant
+  given this page's title: "To change how one product installs on one host,
+  see …". That is never a prerequisite, and never the section index except
+  from an index. The wording of the pointer is free.
+
+Background, definitions and prerequisites come after the lead line, never
+before it. A section index's lead line says what its pages cover and names the
+section that covers the rest.
+
 ### User pages cite only what a reader has
 
 A page outside Developing otto must not require otto's maintainer checkout or

@@ -2,13 +2,15 @@
 
 *How-to guide.*
 
+Write an otto test: a test module, its markers, options, hosts in a test, and
+setup and teardown as fixtures. To run tests you already have, see
+{doc}`../cli/test/index`.
+
 otto tests are pytest tests. Everything pytest documents about writing tests
 applies to them unchanged, so pytest's documentation is the reference for
-pytest itself. This page walks through what otto adds: a test module, its
-markers, options, hosts in a test, and setup and teardown as fixtures. The
-terms these pages borrow from pytest, otto's fixtures and the
-{term}`ensure marker` are listed by name in {doc}`test-reference`. For running tests, see
-{doc}`../cli/test/index`.
+pytest itself; this page covers what otto adds. The pytest terms the test
+pages use, otto's fixtures and the {term}`ensure marker` are listed by name in
+{doc}`test-reference`.
 
 ## An example project
 

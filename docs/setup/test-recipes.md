@@ -2,9 +2,11 @@
 
 *How-to guide.*
 
-Common patterns for writing otto tests. {doc}`writing-tests` is
-the guide these build on; {doc}`selecting-hosts` covers choosing the
-hosts. Recipes that take a `dut` use the session-scoped fixture from
+Patterns for common test needs: parametrizing, checking a group of hosts,
+non-fatal assertions, timeouts and retries, monitoring, artifacts and Docker.
+To write your first test, see {doc}`writing-tests`.
+
+{doc}`selecting-hosts` covers choosing the hosts. Recipes that take a `dut` use the session-scoped fixture from
 [One connection for the whole run](host-scopes.md#one-connection-for-the-whole-run).
 
 ## Parametrized tests

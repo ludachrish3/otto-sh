@@ -2,8 +2,9 @@
 
 *How-to guide.*
 
-The previous pages put a product on a host. This one makes that product report
-which of its lines the lab actually executed.
+Make a product you install report which of its lines the lab actually
+executed, from the instrumented build to the report. For every `otto cov`
+command and flag, see {doc}`../cli/cov/index`.
 
 Coverage in otto is **per product**. A product says where its counters land,
 otto notices that the product is an instrumented build, and everything

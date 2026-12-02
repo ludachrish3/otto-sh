@@ -2,13 +2,16 @@
 
 *How-to guide.*
 
-The seven commands the previous pages gave you for free — `install`,
+Replace your project's body for one of the commands every project shares, such
+as `install`, and give that command flags of its own. To add a command that
+belongs to your project alone, see {doc}`writing-instructions`.
+
+The seven commands every project gets for free — `install`,
 `uninstall`, `cleanup`, `get-logs`, `install-tools`, `uninstall-tools` and
 `status` — are **project instructions**: each is one name with one fixed walk
 across the lab's projects, and **one body per project**. otto declares all
 seven and writes the
-default body for each; a project replaces its own body, and adds flags of its own
-to the command.
+default body for each.
 
 That is the difference from a **{term}`standalone instruction`** (the `@instruction`
 on a plain async function that {doc}`writing-instructions` opens

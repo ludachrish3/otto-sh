@@ -2,9 +2,10 @@
 
 *Reference.*
 
-The terms these pages borrow from pytest, then what otto adds to it, by name:
-the fixtures every test gets, the event loop tests share, and the
-{term}`ensure marker`. Writing a test step by step is {doc}`writing-tests`.
+Lists the pytest terms the test pages use and what otto adds to pytest: the
+fixtures every test gets, the event loop tests share and the
+{term}`ensure marker`. To write a test step by step, see {doc}`writing-tests`.
+
 The `timeout` and `retry` markers are in
 [Markers](../cli/test/index.md#markers).
 

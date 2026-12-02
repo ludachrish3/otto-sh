@@ -2,11 +2,12 @@
 
 *Tutorial.*
 
-This page works in the project `otto init --all` scaffolded in
-{doc}`shared-setup`: it writes a
-**standalone instruction**, a command of your own under `otto run` (a project
-instruction such as `install` is customized instead — see
-{doc}`customizing-project-instructions`).
+Write a **standalone instruction**, a command of your own under `otto run`, in
+the project `otto init --all` scaffolded in {doc}`shared-setup`, and run it.
+To invoke instructions you already have, see {doc}`../cli/run/index`.
+
+To change what a shared command such as `install` does instead, see
+{doc}`customizing-project-instructions`.
 
 `otto init --instructions` (or `--all`) scaffolds `pylib/<name>_instructions/`
 with two {term}`instructions <instruction>` named after the project, so in the

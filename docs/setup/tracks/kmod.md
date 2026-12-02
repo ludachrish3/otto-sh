@@ -2,6 +2,10 @@
 
 *Tutorial.*
 
+Build, load and test a Linux kernel module with otto, ending with one coverage
+report and a custom metric. For user-space command-line tools instead, see
+{doc}`shell`.
+
 This {term}`track` builds a small kernel module from end to end: a word counter you
 write lines to and read counts back from. You build the module for one Linux
 host, load it there, test it there and its logic on the build machine, and end

@@ -2,8 +2,12 @@
 
 *Tutorial.*
 
-Every {term}`project` starts here. By the end of this page otto knows your project,
-your {term}`lab` has one {term}`host` in it, and otto has run a command on that host.
+Scaffold a {term}`project`, put one {term}`host` in its {term}`lab` and run a
+command on that host. If someone handed you a project that is already set up,
+see {doc}`../use/joining` instead.
+
+Every project starts here, and this page needs otto installed
+({doc}`../installation`).
 
 ## Scaffold
 
