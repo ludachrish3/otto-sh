@@ -126,4 +126,4 @@ name = "integration"
 composes = ["core", "edge"]
 provides = "edge"
 priority = 10
-env = { EDGE_ADDR = "${otto:parent.addr}" }
+env = { EDGE_ADDR = "${otto:parent.ip}" }

@@ -422,7 +422,7 @@ async def test_docker_writes_and_facts_read_whole_lab(monkeypatch):
     facts = build_facts(
         selection, narrow, compose_project="p", parent_id="test3", files={}, scratch_dir="/tmp/s"
     )
-    assert facts["parent"] == {"id": "test3", "addr": "10.10.200.13"}
+    assert (facts["parent"]["id"], facts["parent"]["ip"]) == ("test3", "10.10.200.13")
     assert "test3" in facts["hosts"]
 
     # Registration writes the whole lab.

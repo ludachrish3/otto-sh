@@ -7,10 +7,12 @@ keeps ``ValueError`` as its stdlib root): they are configuration errors,
 settled before anything is staged or started.
 """
 
+import json
+import math
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, TypedDict, cast
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 from ..config.scope import declared_use_case_names, host_targeted
 from ..declared import scope_for_project
@@ -19,6 +21,7 @@ from ..errors import OttoError
 if TYPE_CHECKING:
     from ..config.project import Project
     from ..config.scope import DockerUseCase
+    from ..host.host import BaseHost
     from ..host.unix_host import UnixHost
     from ..lab_view import LabView
 
@@ -224,61 +227,196 @@ def place(selection: Selection, parent: "UnixHost") -> "dict[str, list[SelectedF
 
 
 _FACT_REF = re.compile(r"\$\{otto:([^}]+)\}")
-_OTTO_PREFIX = re.compile(r"\$\{otto:")
+_OTTO_PREFIX = "${otto:"
+_ID_LIST_LIMIT = 20
+_FORMS = (
+    "the forms are use_case, compose_project, host.<host id>.<path>, "
+    "element.<element id>.<path> and parent.<path>"
+)
 
 
 def resolve_fact_refs(env: "Mapping[str, str]", facts: "Mapping[str, object]") -> "dict[str, str]":
-    """Substitute ``${otto:...}`` fact refs (spec §6). Non-otto ``${...}`` is untouched.
+    """Substitute each ``${otto:...}`` fact ref once. Non-otto ``${...}`` is untouched.
 
-    The syntax exists ONLY in settings.toml values — product compose files use
+    The syntax exists ONLY in settings.toml values -- product compose files use
     compose-native interpolation over the product-named variables this
-    produces (the executable decoupling test, spec §6). A value that merely
-    *looks* like an otto ref but is malformed (empty or unterminated path) is
-    refused rather than shipped verbatim into the product's environment.
+    produces. A value is checked AS WRITTEN: every ``${otto:`` must open a
+    complete ``${otto:<path>}`` with a non-empty path and no empty segment,
+    or the value is refused rather than shipped verbatim into the product's
+    environment. A substituted value is not scanned again, so lab data that
+    happens to contain ``${otto:`` passes through.
     """
-
-    def _sub(m: "re.Match[str]") -> str:
-        return _lookup_fact(m.group(1), facts)
-
     out: dict[str, str] = {}
     for key, value in env.items():
-        substituted = _FACT_REF.sub(_sub, value)
-        if _OTTO_PREFIX.search(substituted):
-            raise UseCaseResolutionError(
-                f"malformed otto fact ref in {key!r} ({value!r}) — expected "
-                f'"${{otto:<path>}}" with a non-empty path and a closing brace.'
-            )
-        out[key] = substituted
+        _check_well_formed(key, value)
+        out[key] = _FACT_REF.sub(lambda m, k=key: _lookup_fact(m.group(1), facts, key=k), value)
     return out
 
 
-_PAIR = 2  # "<namespace>.<attr>" — parent.id, parent.addr
-_TRIPLE = 3  # "<namespace>.<key>.<attr>" — host.<id>.addr
+def _check_well_formed(key: str, value: str) -> None:
+    """Refuse *value* when one of its ``${otto:`` markers is not a complete, well-formed ref."""
+    complete = {m.start(): m.group(1) for m in _FACT_REF.finditer(value)}
+    start = value.find(_OTTO_PREFIX)
+    while start != -1:
+        path = complete.get(start)
+        if path is None or "" in path.split("."):
+            raise UseCaseResolutionError(
+                f"malformed otto fact ref in {key!r} ({value!r}) — expected "
+                f'"${{otto:<path>}}" with a non-empty path, no empty segment and a '
+                f"closing brace."
+            )
+        start = value.find(_OTTO_PREFIX, start + 1)
 
 
-def _lookup_fact(path: str, facts: "Mapping[str, object]") -> str:
+def _refused(key: str, path: str, says: str) -> UseCaseResolutionError:
+    """Return the refusal of reference *path* in env key *key*, saying *says*."""
+    return UseCaseResolutionError(f"{key!r}: ${{otto:{path}}}: {says}")
+
+
+def _id_list(ids: "Iterable[str]") -> str:
+    """Return *ids* sorted, at most twenty of them, then a count of the rest."""
+    ordered = sorted(ids)
+    shown = ", ".join(ordered[:_ID_LIST_LIMIT]) or "<none>"
+    rest = len(ordered) - _ID_LIST_LIMIT
+    return f"{shown} and {rest} more" if rest > 0 else shown
+
+
+def _lookup_fact(path: str, facts: "Mapping[str, object]", *, key: str) -> str:
+    """Return the text reference *path* (in env key *key*) resolves to over *facts*.
+
+    The five forms are ``use_case``, ``compose_project``,
+    ``host.<host id>.<path>``, ``element.<element id>.<path>`` and
+    ``parent.<path>``; the first segment picks the form, and the facts mapping
+    is never walked generically. The refusals are checked in a fixed order:
+    a ``role`` reference, an unknown form, an unknown id, the old ``addr``
+    spelling, a denied path, a path that cannot be followed, and a path that
+    ends on a table or a list.
+
+    Raises:
+        UseCaseResolutionError: The reference cannot be resolved, naming *key*
+            and the whole reference.
+    """
+    from ..host.lab_record import denied, secret_key_in  # function-scope: import-budget
+
     parts = path.split(".")
-    if parts[0] == "role":
-        raise UseCaseResolutionError(
-            f"${{otto:{path}}}: role facts are gone; use ${{otto:parent.<fact>}} — a use-case "
-            f"deploys on one parent"
+    head = parts[0]
+    if head == "role":
+        raise _refused(
+            key,
+            path,
+            "role facts are gone; use ${otto:parent.<fact>} — a use-case deploys on one parent",
         )
-    try:
-        if parts in (["use_case"], ["compose_project"]):
-            return str(facts[parts[0]])
-        if parts[0] == "parent" and len(parts) == _PAIR and parts[1] in ("id", "addr"):
-            parent = cast("Mapping[str, str]", facts["parent"])
-            return str(parent[parts[1]])
-        if parts[0] == "host" and len(parts) == _TRIPLE and parts[2] == "addr":
-            hosts_by_id = cast("Mapping[str, Mapping[str, str]]", facts["hosts"])
-            return str(hosts_by_id[parts[1]][parts[2]])
-    except KeyError:
-        pass
-    hosts = sorted(cast("Mapping[str, object]", facts.get("hosts", {})))
-    raise UseCaseResolutionError(
-        f"unknown fact ref ${{otto:{path}}}. Known forms: use_case, compose_project, "
-        f"parent.id|addr, host.<id>.addr (hosts: {hosts})."
-    )
+    if parts in (["use_case"], ["compose_project"]):
+        return str(facts[head])
+    if head == "parent":
+        record = cast("Mapping[str, object]", facts["parent"])
+        what, field, named = "the parent", parts[1:], "parent"
+    elif head in ("host", "element") and len(parts) > 1:
+        table = cast("Mapping[str, Mapping[str, object]]", facts[f"{head}s"])
+        ident = parts[1]
+        if ident not in table:
+            raise _refused(
+                key, path, f"no {head} {ident!r} in this deployment; {head} ids: {_id_list(table)}"
+            )
+        record = table[ident]
+        what, field, named = f"{head} {ident!r}", parts[2:], f"{head}.{ident}"
+    else:
+        raise _refused(key, path, f"not a fact reference; {_FORMS}")
+    is_host = head != "element"
+    if is_host and field == ["addr"]:
+        raise _refused(
+            key, path, f"'addr' is now 'ip', as the lab file spells it: write ${{otto:{named}.ip}}"
+        )
+    if field and (denied(field) if is_host else secret_key_in(field)):
+        raise _refused(key, path, "credentials and secrets cannot be referenced")
+    value = _walk(record, field, key=key, path=path, what=what, host=is_host)
+    return _as_text(value, key=key, path=path)
+
+
+def _keys(table: "Mapping[str, object]") -> str:
+    """Return *table*'s keys, sorted, for a refusal."""
+    return ", ".join(sorted(map(str, table))) or "<none>"
+
+
+def _walk(
+    record: "Mapping[str, object]",
+    field: "list[str]",
+    *,
+    key: str,
+    path: str,
+    what: str,
+    host: bool,
+) -> object:
+    """Follow *field* down *record*: the longest matching key at a table, a plain index at a list.
+
+    At a table the longest run of the remaining segments that is a key is
+    taken, and a shorter run is not tried again if the rest then fails. The
+    record holds no denied path, so the keys a refusal lists never name one.
+    """
+    node: object = record
+    i = 0
+    step = ""
+    while i < len(field):
+        if isinstance(node, Mapping):
+            table = cast("Mapping[str, object]", node)
+            for j in range(len(field), i, -1):
+                candidate = ".".join(field[i:j])
+                if candidate in table:
+                    node, i, step = table[candidate], j, candidate
+                    break
+            else:
+                hint = (
+                    "; only fields the lab entry sets can be referenced" if host and i == 0 else ""
+                )
+                raise _refused(
+                    key, path, f"{what} has no {field[i]!r} there (keys: {_keys(table)}){hint}"
+                )
+        elif isinstance(node, list):
+            segment = field[i]
+            plain = (
+                segment.isascii() and segment.isdigit() and (segment == "0" or segment[0] != "0")
+            )
+            if not plain or int(segment) >= len(node):
+                raise _refused(
+                    key,
+                    path,
+                    f"{what}: {segment!r} is not an item of the list there (length {len(node)})",
+                )
+            node, i, step = node[int(segment)], i + 1, segment
+        else:
+            raise _refused(key, path, f"{what}: {field[i]!r} is beneath a single value")
+        if node is None:
+            raise _refused(key, path, f"{what}: the value at {step!r} is null")
+    if isinstance(node, Mapping):
+        raise _refused(
+            key,
+            path,
+            f"{what}: a reference must name a single value; beneath it are the keys "
+            + _keys(cast("Mapping[str, object]", node)),
+        )
+    if isinstance(node, list):
+        raise _refused(
+            key,
+            path,
+            f"{what}: a reference must name a single value; beneath it is a list of length "
+            f"{len(node)}",
+        )
+    return node
+
+
+def _as_text(value: object, *, key: str, path: str) -> str:
+    """Return the text a resolved single value is substituted as."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool):  # before int: a bool is an int
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise _refused(key, path, f"the value {value!r} is not a finite number")
+        return json.dumps(value)
+    raise _refused(key, path, f"a reference must name a single value, not {type(value).__name__}")
 
 
 @dataclass
@@ -311,26 +449,20 @@ def assemble_env(
     return EnvAssembly(env=env, missing_pass_env=missing)
 
 
-class ParentFact(TypedDict):
-    """The parent host's id + address, as carried in facts (spec §7)."""
-
-    id: str
-    addr: str
-
-
-class HostFact(TypedDict):
-    """One host's address, as carried in facts (spec §7)."""
-
-    addr: str
-
-
 class Facts(TypedDict):
-    """The plain-data facts mapping handed to adapters and fact refs (spec §7)."""
+    """The plain-data facts mapping handed to adapters and fact refs.
+
+    ``hosts`` maps each host id in the namespace to its lab record
+    (``otto.host.lab_record.host_record``), ``elements`` maps the id in host
+    ids of each of their elements to that element's fields, and ``parent`` is
+    the parent's entry in ``hosts``.
+    """
 
     use_case: str
     compose_project: str
-    parent: ParentFact
-    hosts: "dict[str, HostFact]"
+    parent: "dict[str, Any]"
+    hosts: "dict[str, dict[str, Any]]"
+    elements: "dict[str, dict[str, Any]]"
     files: "dict[str, str]"
     scratch_dir: str
 
@@ -344,58 +476,61 @@ def build_facts(
     files: "dict[str, str]",
     scratch_dir: str,
 ) -> Facts:
-    """Build the plain-data facts dict handed to adapters and fact refs (spec §7).
+    """Build the plain-data facts dict handed to adapters and fact refs.
 
-    A parent or host with no resolvable address is a configuration error
-    refused here (pure, before anything is staged) rather than silently
-    guessed at — spec §12.
+    A host is in it when it is a lab host (it has a lab record) that a
+    participating project's scope targets; the parent always is. A parent
+    that is not in the lab is a configuration error refused here (pure,
+    before anything is staged) rather than silently guessed at.
     """
-    from ..host.unix_host import UnixHost  # function-scope: import-budget
+    from ..host.lab_record import element_record, host_record  # function-scope: import-budget
     from ..lab_view import whole_lab
 
     # The whole lab: the participating projects' declarations narrow it below.
     whole = whole_lab(lab)
-
-    def _addr(hid: str, *, context: str) -> str:
-        h = whole.hosts.get(hid)
-        if h is None:
-            raise UseCaseResolutionError(
-                f"use-case {selection.use_case!r}: {context} names host {hid!r}, "
-                f"which is not in the active lab — an address cannot be "
-                f"fabricated for a host that does not exist."
-            )
-        ip = getattr(h, "ip", None)
-        if not ip:
-            raise UseCaseResolutionError(
-                f"use-case {selection.use_case!r}: {context} host {hid!r} has no "
-                f"configured address — an address cannot be fabricated for it."
-            )
-        return str(ip)
+    # A lab's hosts are BaseHost instances; host_record answers None for any
+    # that is not a lab host (the local host, a container).
+    lab_hosts = cast("Mapping[str, BaseHost]", whole.hosts)
+    parent = lab_hosts.get(parent_id)
+    parent_record = None if parent is None else host_record(parent)
+    if parent is None or parent_record is None:
+        raise UseCaseResolutionError(
+            f"use-case {selection.use_case!r}: parent_id names host {parent_id!r}, "
+            f"which is not in the active lab as a lab host (the built-in local host and "
+            f"container hosts are not): there is no lab entry for its facts to read."
+        )
 
     # Union of the participating projects' scoped universes: a fact dict serves
     # every participating project at once, so no single project's scope can narrow
-    # it alone (spec §7: "the owning project's scoped universe").
+    # it alone.
     #
     # Deliberately NOT filtered by `docker_capable`, unlike the parent rule.
-    # The parent rule asks "where can this stack RUN"; these facts
-    # answer "what may a deployed service be told the address of", and the
-    # answer includes hosts that will never run a container — the bench DUT a
-    # container is meant to talk to is the motivating case, and spec §7 defines
-    # `hosts` as the scoped universe with no capability qualifier. The scope
-    # clause stays: a host outside every participating project's universe is not
-    # this deployment's business.
+    # The parent rule asks "where can this stack RUN"; these facts answer "what
+    # may a deployed service be told about", and the answer includes hosts that
+    # will never run a container — the bench DUT a container is meant to talk
+    # to is the motivating case. A host outside every participating project's
+    # universe is not this deployment's business; the parent always is.
     project_names = {sf.project.name for sf in selection.fragments}
     scopes = [scope_for_project(name) for name in project_names]
-    hosts: "dict[str, HostFact]" = {
-        hid: {"addr": _addr(hid, context="host")}
-        for hid, h in whole.hosts.items()
-        if isinstance(h, UnixHost) and any(host_targeted(scope, h) for scope in scopes)
-    }
+    hosts: "dict[str, dict[str, Any]]" = {}
+    members: "list[BaseHost]" = []
+    for hid, h in lab_hosts.items():
+        if hid == parent_id:
+            record = parent_record
+        elif any(host_targeted(scope, h) for scope in scopes):
+            record = host_record(h)
+        else:
+            record = None
+        if record is not None:
+            hosts[hid] = record
+            members.append(h)
+    elements = {h.element.slug: element_record(h.element) for h in members if h.element is not None}
     return {
         "use_case": selection.use_case,
         "compose_project": compose_project,
-        "parent": {"id": parent_id, "addr": _addr(parent_id, context="parent_id")},
+        "parent": hosts[parent_id],
         "hosts": hosts,
+        "elements": elements,
         "files": dict(files),
         "scratch_dir": scratch_dir,
     }

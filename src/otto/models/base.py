@@ -190,6 +190,16 @@ secret-fields guard (``tests/unit/models/test_secret_fields_guard.py``) fails
 when the two disagree. ``_secret_slots``, the one walk, reads it."""
 
 
+def is_secret_key(key: object) -> bool:
+    """Return whether a value under table key *key* is a secret (:data:`SECRET_DATA_KEYS`).
+
+    >>> from otto.models.base import is_secret_key
+    >>> is_secret_key("password"), is_secret_key("login")
+    (True, False)
+    """
+    return key in SECRET_DATA_KEYS
+
+
 @final
 class _SecretSlot:
     """The walk's one cursor: the secret it is at, and the containers that lead there.
@@ -230,7 +240,7 @@ def _secret_slots(data: object) -> "Iterator[_SecretSlot]":
     ]
     while walks:
         for key, value in walks[-1]:
-            if key in SECRET_DATA_KEYS and value is not None:  # never a list index
+            if is_secret_key(key) and value is not None:  # never a list index
                 slot.parent, slot.key = parents[-1], key
                 yield slot
             if isinstance(value, (dict, list)):

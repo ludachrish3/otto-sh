@@ -116,11 +116,11 @@ Nothing here knows otto exists.
 [[docker.use_cases]]
 name = "integration"
 composes = ["core"]
-env = { EDGE_ADDR = "${otto:parent.addr}", LOG_LEVEL = "debug" }
+env = { EDGE_ADDR = "${otto:parent.ip}", LOG_LEVEL = "debug" }
 ```
 
-`${otto:parent.addr}` is a **fact reference**. Otto resolves it when it plans
-the deployment, a `-n` preview included — "the address of the parent this stack is being deployed to" — and the
+`${otto:parent.ip}` is a **fact reference**. Otto resolves it when it plans
+the deployment, a `-n` preview included — "the `ip` of the parent this stack is being deployed to" — and the
 resolved value is what enters the env mapping under the product's own name,
 `EDGE_ADDR`.
 
@@ -163,34 +163,167 @@ under the names the product chose. So:
   file to someone with no otto installed and it runs.
 
 (docker-fact-references)=
-### The fact-reference namespace
+### Fact references
 
-{doc}`deliverable` walks through one example end to end: a lab host's address
-in a use-case's `env`, read by a plain compose file.
+{doc}`deliverable` walks through one example end to end: a lab host's
+address, an interface address and a metadata value in a use-case's `env`,
+read by a plain compose file.
 
-The names in a reference are otto's fact names, not lab field names. The
-last column is what each one reads.
+A reference names a field of the lab data **by the path you wrote in the lab
+file**: the keys from the host's lab entry, joined with `.`.
 
-| Reference | Resolves to | Read from |
-| --------- | ----------- | --------- |
-| `${otto:use_case}` | The use-case name being deployed | The use-case named on the command line |
-| `${otto:compose_project}` | The compose project name ({ref}`below <docker-use-case-naming>`) | Computed by otto, not read from the lab |
-| `${otto:host.<id>.addr}` | The address of a named **unix** lab host in scope — including one that runs no containers, such as a DUT | The {ref}`ip <host-ip-field>` field of the lab host whose id is `<id>` |
-| `${otto:parent.addr}` | The address of the parent this stack is being deployed to | The {ref}`ip <host-ip-field>` field of the parent's lab entry |
-| `${otto:parent.id}` | The parent's lab id | The parent's {ref}`host id <host-identity>` |
+#### The common case: a host's address
 
-"In scope" is each participating project's project scope (see {doc}`../projects`),
-unioned across every project taking part in the deployment. It is *not* narrowed to
-docker-capable hosts, so a container can be told the address of the bench
-device it is supposed to drive. Two limits apply — the namespace
-covers **unix** lab hosts only, so a serial-attached or Zephyr target is not
-addressable this way, and a host with no configured address is refused rather
-than fabricated.
+```toml
+[[docker.use_cases]]
+name = "integration"
+composes = ["core"]
+env = { EDGE_ADDR = "${otto:host.edge.ip}", PARENT_ADDR = "${otto:parent.ip}" }
+```
 
-An unknown reference is a configuration refusal naming the known forms and the
-hosts actually available — nothing is staged and nothing is started.
-Anything not matching `${otto:` is passed through untouched, so a product
-`${VAR}` string is safe to use as a literal value.
+- `${otto:host.edge.ip}` reads the `ip` the lab entry of the host `edge`
+  gives ({ref}`host-ip-field`). `edge` is the **host id**: the id `otto host`
+  and every other command use, `test1` or `test1-bb-0`
+  ({ref}`host-identity`). `otto host --list-hosts` prints them.
+- `${otto:parent.ip}` reads the `ip` of the **parent**, the host the stack is
+  deployed on ({ref}`Which host <docker-which-host>`). `parent` reads exactly
+  what `host.<parent id>` reads; use it because a settings file cannot know
+  which host the stack lands on. `${otto:parent.id}` is the parent's host id.
+
+A host's `ip` can be referenced wherever it came from: written in the entry,
+or supplied by its OS profile.
+
+(docker-fact-references-paths)=
+#### Metadata, interfaces and other fields
+
+Every other field the host's lab entry sets is reached by its path, your own
+free-form data, the `metadata` table, included. With this entry:
+
+```json
+{ "ip": "10.0.0.20", "os_type": "unix",
+  "interfaces": { "eth1": "10.1.0.20", "eth0.100": { "ip": "10.2.0.20" } },
+  "metadata": { "vlan": 100, "debug": true, "dns": ["10.0.0.1", "10.0.0.2"] },
+  "ssh_options": { "port": 2222 } }
+```
+
+| Reference | Value |
+| --------- | ----- |
+| `${otto:host.edge.metadata.vlan}` | `100` |
+| `${otto:host.edge.metadata.debug}` | `true` |
+| `${otto:host.edge.metadata.dns.1}` | `10.0.0.2` |
+| `${otto:host.edge.interfaces.eth1.ip}` | `10.1.0.20` |
+| `${otto:host.edge.interfaces.eth0.100.ip}` | `10.2.0.20` |
+| `${otto:host.edge.ssh_options.port}` | `2222` |
+| `${otto:host.edge.os_type}` | `unix` |
+
+- **An interface** written in its short form, `"eth1": "10.1.0.20"`, is the
+  same as `"eth1": { "ip": "10.1.0.20" }`, so its address is
+  `interfaces.eth1.ip`.
+- **A list item** is named by its position, counting from 0, in plain digits:
+  `dns.1` is the second item.
+- **A key with a dot in it**, such as the VLAN interface `eth0.100`, is
+  written as it is. Otto takes the longest run of the path that is a key of
+  the table it is in, so `interfaces.eth0.100.ip` reads the `eth0.100`
+  interface.
+- **A value is written as text.** A string as it is (an empty string
+  included), a whole number in its digits, a decimal number as `0.5`, a
+  boolean as `true` or `false`. A reference must end on one such value, not on
+  a table or a list.
+
+Any lab host is reachable this way, whatever its `os_type` (a unix host, an
+embedded board, a Zephyr target), including one that runs no containers, such
+as a bench device the stack talks to. The hosts are those of each
+participating project's project scope ({doc}`../projects`), unioned across
+every project taking part in the deployment, plus the parent. The built-in
+`local` host and container hosts are not reachable.
+
+(docker-fact-references-elements)=
+#### Elements
+
+`${otto:element.<id>.<path>}` reads a field of a lab element. `<id>` is the
+element's **id in host ids**: its `name` in lower case with every run of
+other characters made one `-` and a `-` at either end dropped, the part every
+host id of that element starts with (`Rack B4` is `rack-b4`, `(Rack B4)` is
+`rack-b4` too). An element's fields are `name`, `metadata`,
+`resources` (a list) and, when the element sets one, `id`, the number written
+in the lab file:
+
+| Reference | Reads |
+| --------- | ----- |
+| `${otto:element.rack-b4.metadata.site}` | the `site` value in the element's `metadata` |
+| `${otto:element.rack-b4.name}` | `Rack B4`, the name as written |
+| `${otto:element.rack-b4.id}` | the element's `id` field |
+
+An element is reachable when one of its hosts is.
+
+#### Only what the lab entry writes
+
+A reference reads what the host's lab entry says, not what otto fills in
+around it. A field the entry does not set cannot be referenced, even when the
+host has a value for it: `os_type` when the entry leaves it out, a value an OS
+profile supplies, a default, or an option value a project's
+`[host_preferences]` sets. So the same lab entry gives the same values,
+whichever projects take part. Two fields are there whether the entry
+writes them or not: `id`, the host id, always, and `ip` whenever the host has
+an address, whatever supplied it (above). So a refusal that lists a host's
+keys always includes `id`.
+
+(docker-fact-references-unreachable)=
+#### What is never reachable
+
+Otto removes what it knows to be a secret:
+
+- every password and passphrase: any value under a `password` or
+  `passphrase` key, wherever it is and whatever it holds
+  (`ssh_options.passphrase`, a `password` key in a host's or an element's
+  `metadata`), and every password in `creds`;
+- `creds`, `snmp.community`, `power_control` and `session_setup`, with
+  everything under them;
+- the `extra` table of every options table (`ssh_options.extra`,
+  `telnet_options.extra` and the rest), `sftp_options.env` and
+  `ftp_options.ssl`.
+
+A resolved value is written into a file on the parent and into a container's
+environment, so these never take part: a host's lab credentials are never
+passed to a container by reference. A secret a container needs comes from
+the environment of the machine running otto, through the use-case's
+`pass_env` ({ref}`docker-env-channels`). A secret you write into free text, such
+as a `metadata` key with another name or a command string, is yours: otto
+cannot tell it is a secret, and it is reachable like any other value.
+
+#### The other forms
+
+| Reference | Resolves to |
+| --------- | ----------- |
+| `${otto:use_case}` | The use-case name being deployed |
+| `${otto:compose_project}` | The compose project name ({ref}`below <docker-use-case-naming>`) |
+
+These, `host.<id>.<path>`, `element.<id>.<path>` and `parent.<path>` are every
+form. Write a reference only in a use-case's `env` table. Anything not
+matching `${otto:` is passed through untouched, so a product `${VAR}` string
+is safe to use as a literal value, and a value from the lab that contains
+`${otto:` is passed on as it is.
+
+(docker-fact-reference-errors)=
+#### When a reference does not resolve
+
+A reference that does not resolve stops the deployment while it is planned,
+a `-n` preview included: nothing is staged and nothing is started. So a
+preview that finishes shows every reference resolved, though it shows each
+value as `<redacted>`; step 3 of {doc}`deliverable` shows how to check the
+values a container got. Each message names the `env` key and the whole
+reference. Checked in this order:
+
+| The message says | Meaning | What to do |
+| ---------------- | ------- | ---------- |
+| `malformed otto fact ref` | A `${otto:` with no closing `}`, an empty path, or an empty part (`host.edge..ip`) | Correct the spelling |
+| `role facts are gone` | A `${otto:role...}` reference | Use `${otto:parent.<path>}`: a use-case deploys on one parent |
+| `not a fact reference; the forms are ...` | The reference is none of the forms (`hosts.edge.ip`, `files.core`, a bare `host`) | Write one of the forms above |
+| `no host 'x' in this deployment; host ids: ...` (or `no element`) | No reachable host or element has that id: a typo, a host out of every participating project's scope, `local` or a container | Pick an id from the list; check `otto host --list-hosts` and the project's scope |
+| `'addr' is now 'ip'` | The earlier spelling, `host.<id>.addr` or `parent.addr` | Write the reference the message gives, ending in `.ip` |
+| `credentials and secrets cannot be referenced` | The path is one of those above, or passes through a `password` or `passphrase` key: a host's lab credentials are never passed to a container | Put the secret in the environment of the machine running otto and name it in the use-case's `pass_env` ({ref}`docker-env-channels`) |
+| `has no 'x' there (keys: ...)`, `is not an item of the list there (length n)`, `is null` | The path does not exist in the lab data; at the top of a host, the message adds that only fields the lab entry sets can be referenced | Check the spelling against the lab file and the keys listed; set the field in the lab entry |
+| `a reference must name a single value` | The path ends on a table or a list | Add the rest of the path; the message names the keys beneath it, or the list's length |
 
 (docker-env-channels)=
 ## Where values come from: the env channels
@@ -469,7 +602,8 @@ from otto.docker import AdapterResult, register_compose_adapter
 def render(facts):
     rendered = my_product.deploy.render(  # product code: zero otto imports
         template_dir=...,
-        edge_addr=facts["parent"]["addr"],
+        edge_addr=facts["parent"]["ip"],
+        site=facts["elements"]["rack-b4"]["metadata"]["site"],
     )
     return AdapterResult(files={"core": rendered}, env={"WORKER_TAG": "1.4"})
 ```
@@ -477,9 +611,20 @@ def render(facts):
 The registration line is the only otto touchpoint; everything beneath it is
 the product's own templating, with its own syntax, owned by the product.
 
-`facts` is plain JSON-able data — `use_case`, `compose_project`, `parent`,
-`hosts`, `files` (the project's winning compose files by handle), and
-`scratch_dir`, a private temp dir the adapter may write to.
+`facts` is plain JSON-able data:
+
+- `facts["hosts"][<host id>]` is a table of the fields that host's lab entry
+  sets, under the same names and with the same values a
+  {ref}`fact reference <docker-fact-references>` reads, plus `id` and `ip`,
+  for every host a reference can reach;
+- `facts["elements"][<element id>]` is an element's fields, the same way;
+- `facts["parent"]` is the parent's entry in `facts["hosts"]`;
+- `use_case`, `compose_project`, `files` (the project's winning compose files
+  by handle), and `scratch_dir`, a private temp dir the adapter may write to.
+
+A field the lab entry does not set is a missing key, and nothing that is never
+reachable by reference appears. Each adapter gets its own copy, so one
+adapter changing it changes nothing another one sees.
 {class}`~otto.docker.adapter.AdapterResult` returns `files` (compose handle ->
 replacement text; omitted handles ship verbatim), `extra_files` (extra files
 staged beside the compose files, for `env_file:`-style references), and `env`,
@@ -638,7 +783,8 @@ and `deploy`, `teardown` and the signatures in {mod}`otto.docker.deployment`.
 ## Errors
 
 Every resolution failure — unknown use-case, empty selection, a provider tie,
-an unknown `${otto:...}` reference, an unknown `--provide` target, a service
+a `${otto:...}` reference that does not resolve
+({ref}`docker-fact-reference-errors`), an unknown `--provide` target, a service
 name nothing declares — is a **configuration refusal**: it names the
 candidates and the knobs, nothing is touched, and the CLI exits 1. An empty
 selection is never a silent exit 0. A parent the rule cannot choose is refused

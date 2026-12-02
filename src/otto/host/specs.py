@@ -1007,7 +1007,8 @@ class HostSpec(OttoModel):
         """Return the constructor keyword arguments *ready* builds, consuming the record.
 
         Walks this spec's fields by kind over the record's :class:`~otto.host.HostBuild`
-        and adds the element to the class field marked ``RuntimeOnly(supplied_by="element")``.
+        and adds the element to the class field marked ``RuntimeOnly(supplied_by="element")``
+        and the context's lab entry to the one marked ``RuntimeOnly(supplied_by="lab_entry")``.
         Refuses a record from another spec, a no-preference record and a consumed one.
         A field the entry left unset is not passed, so the host class's own default
         applies; a ``Resolve`` field is always passed; a ``Consume`` field never is.
@@ -1042,8 +1043,8 @@ class HostSpec(OttoModel):
             kw[name] = value
         for f in dataclasses.fields(ready.cls):
             marker = class_marker(ready.cls, f.name)
-            if f.init and isinstance(marker, RuntimeOnly) and marker.supplied_by == "element":
-                kw[f.name] = build.context.element
+            if f.init and isinstance(marker, RuntimeOnly) and marker.supplied_by is not None:
+                kw[f.name] = getattr(build.context, marker.supplied_by)  # the supplier names it
         return kw
 
     def to_host(self, *, ready: HostReadiness) -> RemoteHost:

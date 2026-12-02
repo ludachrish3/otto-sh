@@ -2131,7 +2131,7 @@ member	otto.host:EmbeddedFileTransfer.supports_mode	attribute
 abstract	otto.host:EmbeddedFileTransfer	@manifest:subclass=false
 name	otto.host:EmbeddedHost	class
 mro	otto.host:EmbeddedHost	{otto.host:RemoteHost} {otto.host:BaseHost}
-call	otto.host:EmbeddedHost	sync	KO:name:S:"" KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:reboot_options:O KO:lab_info:O KO:resources:O KO:element:- KO:inventory_ref:O KO:products:O KO:dev_tools:O KO:shadowed_products:O KO:shadowed_dev_tools:O KO:toolchain:O KO:power_control:N KO:debug_log_globs:O KO:has_bash:B:false KO:ip:- KO:creds:O KO:board:N KO:slot:N KO:site:N KO:rack:N KO:shelf:N KO:hop:N KO:os_type:S:"embedded" KO:os_name:N KO:os_version:N KO:hw_version:N KO:sw_version:N KO:term:S:"telnet" KO:transfer:S:"console" KO:valid_terms:O KO:valid_transfers:O KO:is_virtual:B:false KO:command_frame:N KO:landing_frame:N KO:session_setup:N KO:default_dest_dir:O KO:max_filename_len:I:255 KO:telnet_options:O KO:console_options:O KO:snmp:N KO:metadata:O KO:interfaces:O KO:_lab:N KO:filesystem:O KO:loader:N
+call	otto.host:EmbeddedHost	sync	KO:name:S:"" KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:reboot_options:O KO:lab_info:O KO:resources:O KO:element:- KO:inventory_ref:O KO:products:O KO:dev_tools:O KO:shadowed_products:O KO:shadowed_dev_tools:O KO:toolchain:O KO:power_control:N KO:debug_log_globs:O KO:has_bash:B:false KO:ip:- KO:lab_entry:N KO:creds:O KO:board:N KO:slot:N KO:site:N KO:rack:N KO:shelf:N KO:hop:N KO:os_type:S:"embedded" KO:os_name:N KO:os_version:N KO:hw_version:N KO:sw_version:N KO:term:S:"telnet" KO:transfer:S:"console" KO:valid_terms:O KO:valid_transfers:O KO:is_virtual:B:false KO:command_frame:N KO:landing_frame:N KO:session_setup:N KO:default_dest_dir:O KO:max_filename_len:I:255 KO:telnet_options:O KO:console_options:O KO:snmp:N KO:metadata:O KO:interfaces:O KO:_lab:N KO:filesystem:O KO:loader:N
 member	otto.host:EmbeddedHost.__aenter__	method	coroutine	-
 member	otto.host:EmbeddedHost.__aexit__	method	coroutine	PK:exc_type:- PK:exc:- PK:tb:-
 member	otto.host:EmbeddedHost.__eq__	method	sync	PK:other:-
@@ -2180,6 +2180,7 @@ member	otto.host:EmbeddedHost.is_installed	method	coroutine	KO:owner:N
 member	otto.host:EmbeddedHost.is_reachable	method	coroutine	KO:timeout:F:0x1.4000000000000p+3 KO:fresh:B:false
 member	otto.host:EmbeddedHost.is_uninstalled	method	coroutine	KO:owner:N
 member	otto.host:EmbeddedHost.is_virtual	field
+member	otto.host:EmbeddedHost.lab_entry	field
 member	otto.host:EmbeddedHost.lab_info	field
 member	otto.host:EmbeddedHost.landing_frame	field
 member	otto.host:EmbeddedHost.load	method	coroutine	PK:file:- KO:name:- KO:show_progress:B:false KO:timeout:F:0x1.e000000000000p+6
@@ -2496,6 +2497,7 @@ member	otto.host:HostContext.__hash__	method	sync	-
 member	otto.host:HostContext.element	field
 member	otto.host:HostContext.entry	field
 member	otto.host:HostContext.host_id	field
+member	otto.host:HostContext.lab_entry	field
 member	otto.host:HostContext.preferences	field
 member	otto.host:HostContext.profile	field
 abstract	otto.host:HostContext	@final @manifest:subclass=false
@@ -3038,7 +3040,7 @@ call	otto.host:RawLandingError	sync	@builtin:builtins.RuntimeError
 abstract	otto.host:RawLandingError	-
 name	otto.host:RemoteHost	class
 mro	otto.host:RemoteHost	{otto.host:BaseHost}
-call	otto.host:RemoteHost	sync	KO:name:S:"" KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:reboot_options:O KO:lab_info:O KO:resources:O KO:element:- KO:inventory_ref:O KO:products:O KO:dev_tools:O KO:shadowed_products:O KO:shadowed_dev_tools:O KO:toolchain:O KO:power_control:N KO:debug_log_globs:O KO:has_bash:B:true KO:ip:- KO:creds:O KO:board:N KO:slot:N KO:site:N KO:rack:N KO:shelf:N KO:hop:N KO:os_type:S:"unix" KO:os_name:N KO:os_version:N KO:hw_version:N KO:sw_version:N KO:term:S:"ssh" KO:transfer:S:"scp" KO:valid_terms:O KO:valid_transfers:O KO:is_virtual:B:false KO:command_frame:N KO:landing_frame:N KO:session_setup:N KO:default_dest_dir:O KO:max_filename_len:I:255 KO:telnet_options:O KO:console_options:O KO:snmp:N KO:metadata:O KO:interfaces:O KO:_lab:N
+call	otto.host:RemoteHost	sync	KO:name:S:"" KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:reboot_options:O KO:lab_info:O KO:resources:O KO:element:- KO:inventory_ref:O KO:products:O KO:dev_tools:O KO:shadowed_products:O KO:shadowed_dev_tools:O KO:toolchain:O KO:power_control:N KO:debug_log_globs:O KO:has_bash:B:true KO:ip:- KO:lab_entry:N KO:creds:O KO:board:N KO:slot:N KO:site:N KO:rack:N KO:shelf:N KO:hop:N KO:os_type:S:"unix" KO:os_name:N KO:os_version:N KO:hw_version:N KO:sw_version:N KO:term:S:"ssh" KO:transfer:S:"scp" KO:valid_terms:O KO:valid_transfers:O KO:is_virtual:B:false KO:command_frame:N KO:landing_frame:N KO:session_setup:N KO:default_dest_dir:O KO:max_filename_len:I:255 KO:telnet_options:O KO:console_options:O KO:snmp:N KO:metadata:O KO:interfaces:O KO:_lab:N
 member	otto.host:RemoteHost.__aenter__	method	coroutine	-
 member	otto.host:RemoteHost.__aexit__	method	coroutine	PK:exc_type:- PK:exc:- PK:tb:-
 member	otto.host:RemoteHost.__eq__	method	sync	PK:other:-
@@ -3083,6 +3085,7 @@ member	otto.host:RemoteHost.is_installed	method	coroutine	KO:owner:N
 member	otto.host:RemoteHost.is_reachable	method	coroutine	KO:timeout:F:0x1.4000000000000p+3 KO:fresh:B:false
 member	otto.host:RemoteHost.is_uninstalled	method	coroutine	KO:owner:N
 member	otto.host:RemoteHost.is_virtual	field
+member	otto.host:RemoteHost.lab_entry	field
 member	otto.host:RemoteHost.lab_info	field
 member	otto.host:RemoteHost.landing_frame	field
 member	otto.host:RemoteHost.log	field
@@ -3423,7 +3426,7 @@ abstract	otto.host:TransferMetadata	@final @manifest:subclass=false
 name	otto.host:TransferProgressHandler	alias
 name	otto.host:UnixHost	class
 mro	otto.host:UnixHost	{otto.host:PosixPrivilege} {otto.host:PosixFileOps} {otto.host:RemoteHost} {otto.host:BaseHost}
-call	otto.host:UnixHost	sync	KO:name:S:"" KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:reboot_options:O KO:lab_info:O KO:resources:O KO:element:- KO:inventory_ref:O KO:products:O KO:dev_tools:O KO:shadowed_products:O KO:shadowed_dev_tools:O KO:toolchain:O KO:power_control:N KO:debug_log_globs:O KO:has_bash:B:true KO:ip:- KO:creds:O KO:board:N KO:slot:N KO:site:N KO:rack:N KO:shelf:N KO:hop:N KO:os_type:S:"unix" KO:os_name:S:"Linux" KO:os_version:N KO:hw_version:N KO:sw_version:N KO:term:S:"ssh" KO:transfer:S:"scp" KO:valid_terms:O KO:valid_transfers:O KO:is_virtual:B:false KO:command_frame:N KO:landing_frame:N KO:session_setup:N KO:default_dest_dir:O KO:max_filename_len:I:255 KO:telnet_options:O KO:console_options:O KO:snmp:N KO:metadata:O KO:interfaces:O KO:_lab:N KO:docker_capable:B:false KO:docker_priority:I:0 KO:impairer:S:"netem" KO:valid_impairers:O KO:ssh_options:O KO:sftp_options:O KO:scp_options:O KO:ftp_options:O KO:nc_options:O KO:userland_options:O KO:shell_history:B:false KO:init_timeout:N
+call	otto.host:UnixHost	sync	KO:name:S:"" KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:reboot_options:O KO:lab_info:O KO:resources:O KO:element:- KO:inventory_ref:O KO:products:O KO:dev_tools:O KO:shadowed_products:O KO:shadowed_dev_tools:O KO:toolchain:O KO:power_control:N KO:debug_log_globs:O KO:has_bash:B:true KO:ip:- KO:lab_entry:N KO:creds:O KO:board:N KO:slot:N KO:site:N KO:rack:N KO:shelf:N KO:hop:N KO:os_type:S:"unix" KO:os_name:S:"Linux" KO:os_version:N KO:hw_version:N KO:sw_version:N KO:term:S:"ssh" KO:transfer:S:"scp" KO:valid_terms:O KO:valid_transfers:O KO:is_virtual:B:false KO:command_frame:N KO:landing_frame:N KO:session_setup:N KO:default_dest_dir:O KO:max_filename_len:I:255 KO:telnet_options:O KO:console_options:O KO:snmp:N KO:metadata:O KO:interfaces:O KO:_lab:N KO:docker_capable:B:false KO:docker_priority:I:0 KO:impairer:S:"netem" KO:valid_impairers:O KO:ssh_options:O KO:sftp_options:O KO:scp_options:O KO:ftp_options:O KO:nc_options:O KO:userland_options:O KO:shell_history:B:false KO:init_timeout:N
 member	otto.host:UnixHost.__aenter__	method	coroutine	-
 member	otto.host:UnixHost.__aexit__	method	coroutine	PK:exc_type:- PK:exc:- PK:tb:-
 member	otto.host:UnixHost.__eq__	method	sync	PK:other:-
@@ -3481,6 +3484,7 @@ member	otto.host:UnixHost.is_installed	method	coroutine	KO:owner:N
 member	otto.host:UnixHost.is_reachable	method	coroutine	KO:timeout:F:0x1.4000000000000p+3 KO:fresh:B:false
 member	otto.host:UnixHost.is_uninstalled	method	coroutine	KO:owner:N
 member	otto.host:UnixHost.is_virtual	field
+member	otto.host:UnixHost.lab_entry	field
 member	otto.host:UnixHost.lab_info	field
 member	otto.host:UnixHost.landing_frame	field
 member	otto.host:UnixHost.load	method	coroutine	PK:file:- KO:name:N KO:params:S:"" KO:dest_dir:N KO:show_progress:B:false
@@ -3797,6 +3801,7 @@ member	otto.host:ZephyrHost.is_installed	method	coroutine	KO:owner:N
 member	otto.host:ZephyrHost.is_reachable	method	coroutine	KO:timeout:F:0x1.4000000000000p+3 KO:fresh:B:false
 member	otto.host:ZephyrHost.is_uninstalled	method	coroutine	KO:owner:N
 member	otto.host:ZephyrHost.is_virtual	field
+member	otto.host:ZephyrHost.lab_entry	field
 member	otto.host:ZephyrHost.lab_info	field
 member	otto.host:ZephyrHost.landing_frame	field
 member	otto.host:ZephyrHost.load	method	coroutine	PK:file:- KO:name:- KO:show_progress:B:false KO:timeout:F:0x1.e000000000000p+6

@@ -241,7 +241,7 @@ async def test_merged_stack_displaces_mock(parent, project):
 
         env = await _env_of(parent, edge)
         assert env.get("EDGE_ADDR") == parent.ip, (
-            f"`${{otto:parent.addr}}` did not reach the container's environment: {env}"
+            f"`${{otto:parent.ip}}` did not reach the container's environment: {env}"
         )
         assert env.get("EDGE_ORIGIN") == parent.ip, (
             f"the mapping did not reach compose at PARSE time — `EDGE_ORIGIN` fell "

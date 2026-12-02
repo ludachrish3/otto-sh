@@ -102,7 +102,8 @@ def test_a_spec_field_the_class_lacks_is_refused():
 def test_an_unknown_supplier_is_refused():
     with pytest.raises(
         ValueError,
-        match=r"BadSupplierHost\.extra: RuntimeOnly supplied_by must be None or 'element'",
+        match=r"BadSupplierHost\.extra: RuntimeOnly supplied_by must be one of "
+        r"\(None, 'element', 'lab_entry'\), got 'lab'",
     ):
         register_host_class("t-supplier", BadSupplierHost)
 

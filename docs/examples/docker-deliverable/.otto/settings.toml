@@ -33,11 +33,17 @@ path = "docker/api/compose.yml"
 services = ["api"]
 
 # The lab data: ${otto:...} is written here, in settings, and nowhere else.
-# Each key is a variable the compose file reads as plain ${EDGE_ADDR}.
+# Each key is a variable the compose file reads as plain ${EDGE_ADDR}. Each
+# reference is the path of a field in lab_data/lab.json.
 [[docker.use_cases]]
 name = "deliverable"
 composes = ["api"]
-env = { EDGE_ADDR = "${otto:host.edge.addr}", PARENT_ADDR = "${otto:parent.addr}" }
+
+[docker.use_cases.env]
+EDGE_ADDR = "${otto:host.edge.ip}"
+EDGE_DATA_ADDR = "${otto:host.edge.interfaces.eth1.ip}"
+EDGE_VLAN = "${otto:host.edge.metadata.vlan}"
+PARENT_ADDR = "${otto:parent.ip}"
 # doc: end compose
 
 # doc: begin products

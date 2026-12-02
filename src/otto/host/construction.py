@@ -20,7 +20,7 @@ import dataclasses
 import inspect
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from typing_extensions import final, override
 
@@ -95,18 +95,28 @@ class Resolve(_Marker):
         self.fn = fn
 
 
+Supplier = Literal["element", "lab_entry"]
+"""What the stock builder can pass to a ``RuntimeOnly`` field: each names the
+:class:`HostContext` attribute whose value is passed."""
+
+
 @final
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class RuntimeOnly:
     """Marks a host-class field no spec field supplies, in ``field(metadata={"otto": ...})``.
 
     *supplied_by* ``"element"`` means the stock builder passes the factory's
-    element; ``None`` means the field keeps its runtime default and is never
-    passed.
+    element; ``"lab_entry"`` means it passes the host's :class:`LabEntry`
+    (read through ``otto.host.lab_record.host_record``); ``None`` means the
+    field keeps its runtime default and is never passed.
     """
 
     reason: str
-    supplied_by: Literal["element"] | None = None
+    supplied_by: "Supplier | None" = None
+
+
+_SUPPLIERS: "tuple[str | None, ...]" = (None, *(str(name) for name in get_args(Supplier)))
+"""The values :attr:`RuntimeOnly.supplied_by` may take."""
 
 
 @final
@@ -199,8 +209,8 @@ def check_coverage(where: str, cls: type, spec: type) -> None:
     spec field or marked ``RuntimeOnly``; no name is both a spec field and
     ``RuntimeOnly``; every marker is well formed; and every constructor
     parameter without a default has a supplier: a required ``Pass`` or
-    ``Convert`` spec field, a ``Resolve`` field, or
-    ``RuntimeOnly(supplied_by="element")``.
+    ``Convert`` spec field, a ``Resolve`` field, or a ``RuntimeOnly`` with a
+    supplier (``"element"`` or ``"lab_entry"``).
 
     Raises:
         ValueError: Naming *where*, both classes, and every gap with its fix.
@@ -242,10 +252,10 @@ def check_coverage(where: str, cls: type, spec: type) -> None:
             continue
         if not isinstance(marker.reason, str) or not marker.reason:
             problems.append(f"{cls.__name__}.{f.name}: RuntimeOnly needs a non-empty reason")
-        if marker.supplied_by not in (None, "element"):
+        if marker.supplied_by not in _SUPPLIERS:
             problems.append(
-                f"{cls.__name__}.{f.name}: RuntimeOnly supplied_by must be None or 'element', "
-                f"got {marker.supplied_by!r}"
+                f"{cls.__name__}.{f.name}: RuntimeOnly supplied_by must be one of "
+                f"{_SUPPLIERS!r}, got {marker.supplied_by!r}"
             )
     spec_fields = spec.model_fields  # ty: ignore[missing-attribute] — a HostSpec subclass
     for name in _required_params(cls):
@@ -256,7 +266,7 @@ def check_coverage(where: str, cls: type, spec: type) -> None:
         supplied = (
             isinstance(kind, Resolve)
             or (isinstance(kind, (Pass, Convert)) and spec_fields[name].is_required())
-            or (isinstance(marker, RuntimeOnly) and marker.supplied_by == "element")
+            or (isinstance(marker, RuntimeOnly) and marker.supplied_by is not None)
         )
         if not supplied:
             problems.append(
@@ -320,6 +330,23 @@ class HostValidationError(OttoError, ValueError):
 
 @final
 @dataclasses.dataclass(frozen=True)
+class LabEntry:
+    """A host's lab entry as given and the spec it first validated to.
+
+    Kept raw, credentials included: never shown, logged or dumped. Its
+    reachable fields are read on demand through
+    ``otto.host.lab_record.host_record``, which removes every secret.
+    """
+
+    entry: "Mapping[str, Any]" = dataclasses.field(repr=False)
+    """The host entry as the lab gave it (an inventory reference already resolved)."""
+
+    spec: "HostSpec" = dataclasses.field(repr=False)
+    """The entry's validated spec, before a project's ``[host_preferences]`` merge over it."""
+
+
+@final
+@dataclasses.dataclass(frozen=True)
 class HostContext:
     """Everything contextual validation reads about one entry beyond the entry itself."""
 
@@ -337,6 +364,10 @@ class HostContext:
 
     preferences: "FlatPreferences | None"
     """The host's selections, or ``None`` when preferences are unknown (no-preference mode)."""
+
+    lab_entry: "LabEntry | None" = dataclasses.field(default=None, compare=False)
+    """The lab entry and its validated spec, or ``None`` for a context built without one;
+    the built host keeps it."""
 
 
 @final

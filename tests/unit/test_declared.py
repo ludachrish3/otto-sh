@@ -702,7 +702,9 @@ def test_unstamped_host_carve_outs_unchanged(projects_table, monkeypatch):
 
     The declaration excludes it on both axes, and both providers and the
     declared entry still reach it; the docker facts, which have no carve-out,
-    still leave an unstamped host out under a declaration.
+    still leave an unstamped host out under a declaration. The parent is in
+    the facts whatever the declaration says: a container is always told where
+    it runs.
     """
     from unittest.mock import MagicMock, patch
 
@@ -735,7 +737,7 @@ def test_unstamped_host_carve_outs_unchanged(projects_table, monkeypatch):
             files={},
             scratch_dir="/tmp/s",
         )
-    assert facts["hosts"] == {}
+    assert facts["hosts"] == {"p1": {"id": "p1", "ip": "192.0.2.1"}}
 
 
 def test_declared_for_host_reads_the_result_a_running_composition_published():

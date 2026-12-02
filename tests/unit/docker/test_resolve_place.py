@@ -50,9 +50,9 @@ def test_a_role_fact_ref_is_refused_with_the_replacement_named():
     with pytest.raises(
         UseCaseResolutionError, match=r"role facts are gone; use \$\{otto:parent\.<fact>\}"
     ):
-        resolve_fact_refs({"DB": "${otto:role.db.addr}"}, {"parent": {"addr": "1.2.3.4"}})
+        resolve_fact_refs({"DB": "${otto:role.db.addr}"}, {"parent": {"ip": "1.2.3.4"}})
 
 
 def test_a_parent_fact_ref_still_resolves():
-    facts = {"parent": {"id": "test3", "addr": "1.2.3.4"}}
-    assert resolve_fact_refs({"DB": "${otto:parent.addr}"}, facts) == {"DB": "1.2.3.4"}
+    facts = {"parent": {"id": "test3", "ip": "1.2.3.4"}}
+    assert resolve_fact_refs({"DB": "${otto:parent.ip}"}, facts) == {"DB": "1.2.3.4"}

@@ -92,7 +92,7 @@ def world(tmp_path, monkeypatch):
     envf.write_text("C=1\n")
     project = _project(
         "a",
-        _frag(env={"EDGE": "${otto:parent.addr}"}, pass_env=("SHELL_TOKEN",)),
+        _frag(env={"EDGE": "${otto:parent.ip}"}, pass_env=("SHELL_TOKEN",)),
         composes=[compose],
         images=(image, archived),
     )
@@ -580,5 +580,16 @@ def test_a_fragment_cannot_name_the_files_fact_so_its_paths_never_reach_the_dige
 
     project, env_files = _copy_of_a_project_at(tmp_path / where)
     project.docker_settings.use_cases = (_frag(env={"F": "${otto:files.core}"}),)
-    with pytest.raises(UseCaseResolutionError, match=r"unknown fact ref \$\{otto:files\.core\}"):
+    with pytest.raises(
+        UseCaseResolutionError, match=r"'F': \$\{otto:files\.core\}: not a fact reference"
+    ):
         _receipt_of(project, env_files)
+
+
+def test_migrating_addr_to_ip_leaves_the_receipt_unchanged(tmp_path):
+    """The receipt digests resolved values: ``${otto:parent.ip}`` digests as the address itself."""
+    project, env_files = _copy_of_a_project_at(tmp_path / "p")
+    project.docker_settings.use_cases = (_frag(env={"EDGE": "${otto:parent.ip}"}),)
+    by_reference = _receipt_of(project, env_files)
+    project.docker_settings.use_cases = (_frag(env={"EDGE": "10.10.200.13"}),)
+    assert _receipt_of(project, env_files) == by_reference

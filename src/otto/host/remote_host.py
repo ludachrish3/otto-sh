@@ -41,7 +41,7 @@ from ..result import CommandResult
 from ..utils import Status
 from .capability import menu_capability
 from .connections import LOGINLESS, ConsoleEndpoint, connect_and_describe
-from .construction import RuntimeOnly
+from .construction import LabEntry, RuntimeOnly
 from .errors import ConsoleError
 from .host import PROBE_TIMEOUT_S, BaseHost, _ProbeAnswer, is_dry_run
 from .options import ConsoleOptions, SshOptions, TelnetOptions
@@ -181,6 +181,17 @@ class RemoteHost(BaseHost):
     :attr:`~otto.host.host.BaseHost.element` for what it carries. REQUIRED
     here, unlike on the base: a networked host always belongs to one. Keyword-
     only, so narrowing it cannot shift the positional order."""
+
+    lab_entry: "LabEntry | None" = field(
+        default=None,
+        repr=False,
+        compare=False,
+        metadata={"otto": RuntimeOnly(reason="the host's lab entry", supplied_by="lab_entry")},
+    )
+    """The lab entry this host was built from and its validated spec, or
+    ``None`` for a host built without one. Raw, credentials included: read it
+    only through ``otto.host.lab_record.host_record``, which returns the
+    entry's fields as plain data with every secret removed."""
 
     creds: list[Cred] = field(default_factory=list)
     """Login credentials for this host — one :class:`~otto.host.login_proxy.Cred`
