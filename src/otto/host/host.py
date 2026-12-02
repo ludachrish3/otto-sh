@@ -3944,15 +3944,22 @@ class BaseHost(ABC):
         (``otto host <id> install``, ``otto run install``, ``--ensure``, a
         library ``await host.install()``) reaches it through :meth:`install`.
         Each product's ``is_installed`` is read in turn, all of them before
-        anything is staged. True passes the product over and logs
-        ``<product>: skipped — already installed``; False keeps it, including a
-        False because the probe could not read the host (the install that
-        follows may or may not report a failure, depending on the product). An
-        exception propagates, so the install stops before anything is staged.
+        anything is staged. True then asks the product's ``is_current``: True
+        passes the product over and logs ``<product>: skipped — already
+        installed``; False keeps it and logs ``<product>: installed, not
+        current — updating``. ``is_installed`` False keeps the product without
+        asking ``is_current``, including a False because the probe could not
+        read the host (the install that follows may or may not report a
+        failure, depending on the product). An exception propagates, so the
+        install stops before anything is staged.
         """
         pending: list[Product] = []
         for product in self._owned_products(owner):
             if await product.is_installed(cast("Host", self)):
+                if not await product.is_current(cast("Host", self)):
+                    self._log_command(f"{product.name}: installed, not current — updating")
+                    pending.append(product)
+                    continue
                 self._log_outcome(
                     product.name,
                     "installed",
@@ -3967,9 +3974,11 @@ class BaseHost(ABC):
         """Stage, then install every product that is not installed yet.
 
         Reads every product's ``is_installed`` first, before anything is
-        staged. An installed product is passed over, neither staged nor
-        installed, and logged as ``<product>: skipped — already installed``;
-        ``stage_only`` passes over it too. There is no force mode: to
+        staged. An installed product that is current (``is_current``) is
+        passed over, neither staged nor installed, and logged as
+        ``<product>: skipped — already installed``; ``stage_only`` passes over
+        it too. An installed product that is not current is staged and
+        installed like one that is not installed. There is no force mode: to
         reinstall a product, uninstall it first. An exception raised by a
         probe propagates before anything is staged.
 

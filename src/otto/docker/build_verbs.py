@@ -24,8 +24,9 @@ from .build import (
     BuildOptions,
     build_command,
     build_images,
-    build_staging_key,
     check_declared_paths,
+    planned_builds,
+    selected_images,
 )
 from .observe import DockerVerbError, docker_parent
 from .reports import BuildReport, ProjectBuild
@@ -79,9 +80,7 @@ def _check_images(projects: "Sequence[Project]", images: "Sequence[str] | None")
                 field="images",
             )
     for r in projects:
-        for img in r.docker_settings.images:
-            if images is not None and img.name not in images:
-                continue
+        for img in selected_images(r, images):
             check_declared_paths(r.name, img)
     if not declared:
         raise DockerVerbError(
@@ -106,9 +105,7 @@ def _check_images(projects: "Sequence[Project]", images: "Sequence[str] | None")
         )
     for r in projects:
         by_key: "dict[str, str]" = {}
-        for img in r.docker_settings.images:
-            if images is not None and img.name not in images:
-                continue
+        for img in selected_images(r, images):
             key = stage_key(img.name)
             other = by_key.setdefault(key, img.name)
             if other != img.name:
@@ -129,11 +126,9 @@ def _dependency_order(projects: "Sequence[Project]") -> "list[Project]":
 
 def _names_for(project: "Project", images: "Sequence[str] | None") -> "list[str] | None":
     """Return the subset of *images* this project declares (None = all), in declared order."""
-    declared = [img.name for img in project.docker_settings.images]
     if images is None:
         return None
-    wanted = set(images)
-    return [n for n in declared if n in wanted]
+    return [img.name for img in selected_images(project, images)]
 
 
 def _check_tags(
@@ -144,8 +139,7 @@ def _check_tags(
         return
     selected: "list[str]" = []
     for _parent, project, names in plan:
-        declared = [img.name for img in project.docker_settings.images]
-        selected.extend(declared if names is None else names)
+        selected.extend(img.name for img in selected_images(project, names))
     if len(selected) > 1:
         raise DockerVerbError(
             f"tags name one image, and {len(selected)} are selected ({', '.join(selected)}); "
@@ -194,8 +188,7 @@ def _plan_text(
     """
     by_host: "dict[str, list[str]]" = {}
     for parent, project, names in plan:
-        declared = [img.name for img in project.docker_settings.images]
-        chosen = declared if names is None else names
+        chosen = [img.name for img in selected_images(project, names)]
         if not chosen:
             continue
         by_host.setdefault(parent.id, []).append(f"{project.name}[{','.join(chosen)}]")
@@ -204,10 +197,9 @@ def _plan_text(
     displaced_note = f" Displaced: {displaced_text}." if displaced_text else ""
     commands = [
         f"on {parent.id}: "
-        + build_command(parent_staging_root(parent), build_staging_key(project.name), img, options)
+        + build_command(parent_staging_root(parent), build.key, build.image, build.options)
         for parent, project, names in plan
-        for img in project.docker_settings.images
-        if names is None or img.name in names
+        for build in planned_builds(project, image_names=names, options=options)
     ]
     command_note = f" Would run: {'; '.join(commands)}." if commands else ""
     return (

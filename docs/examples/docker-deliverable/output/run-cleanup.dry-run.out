@@ -1,0 +1,22 @@
+$ otto --lab example_lab -n run cleanup
+docker-deliverable
+  edge
+  docker-host.deliverable.api
+    uninstall    agent  rm -f /opt/deliverable/agent
+  docker-host
+    uninstall    api-stack  sh /tmp/otto-docker-admin/example_lab-deliverable-me/compose/otto-env.sh docker compose -p example_lab-deliverable-me -f /tmp/otto-docker-admin/example_lab-deliverable-me/compose/0/api.yml down --timeout 1
+  not checked:
+    edge: product logs: each product's get_logs files and its debug_log_globs are collected before anything is removed
+    docker-host.deliverable.api: product logs: each product's get_logs files and its debug_log_globs are collected before anything is removed
+    docker-host.deliverable.api: coverage data: find /cov/agent -name '*.gcda' -type f -exec rm -f {} \;, then find /cov/agent -depth -type d -exec rmdir {} \;
+    docker-host.deliverable.api: staged files: rm -f /opt/deliverable/agent, then { for d in /opt/deliverable; do test -k "$d" || rmdir "$d" 2>/dev/null; done; true; }
+    docker-host: api-stack: any env_file: sidecar the compose files name (found only by reading them)
+    docker-host: api-stack: if the staged files are gone from docker-host, teardown falls back to the project label
+    docker-host: api-stack: the files install stages on docker-host first (the build contexts, the compose files and the env launcher)
+    docker-host: api-stack: whether the running stack is current
+    docker-host: product logs: each product's get_logs files and its debug_log_globs are collected before anything is removed
+    docker-host: docker staging: rm -rf /tmp/otto-docker-admin/otto-docker-deliverable-me unless that stack still has containers; rm -rf /tmp/otto-docker-admin/example_lab-deliverable-me unless that stack still has containers
+after every project
+  lab
+    impairments  would attempt to clear otto-owned impairments on eligible links (live eligibility unchecked)
+    tunnels      would remove otto tunnels on every tunnel-capable host

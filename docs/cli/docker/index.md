@@ -83,6 +83,13 @@ selects, so build that image there: `otto docker build --parent <that host>`. Wi
 `--parent` the build goes to the default parent, which in a lab with
 several docker hosts may be another one.
 
+A `docker_compose` product ({ref}`docker-compose-kind`) deploys its use-case
+on the host its `match` selects. The verbs keep the rules above. Without
+`--parent`, `otto docker compose up`, `down` and `logs` act on the default
+parent only, so pass `--parent <that host>` when the product's host is not
+the default parent. `otto docker compose ps` asks every docker-capable host
+without it, so it finds the stack either way.
+
 `--parent` is otto's flag, not docker's `-H/--host`: it names the lab host,
 never a daemon socket.
 
@@ -152,11 +159,13 @@ otto host test3.integration.api put ./local /remote/path
 otto host test3.integration.api get /etc/os-release ./
 ```
 
-Unless the default-parent rule ({ref}`Which host <docker-which-host>`)
-refuses, a declared container's id exists before any `otto docker compose
-up`: otto derives it when the lab loads, under the default parent, so
-`--list-hosts` and tab completion show it at once. A lab whose rule refuses
-has no such ids until a stack is up.
+A declared container's id exists before any `otto docker compose up`: otto
+derives it when the lab loads, so `--list-hosts` and tab completion show it
+at once. Every declared use-case gets ids under the default parent, unless
+the default-parent rule ({ref}`Which host <docker-which-host>`) refuses; a
+lab whose rule refuses has none of these until a stack is up. A use-case
+declared as a `docker_compose` product ({ref}`docker-compose-kind`) also
+gets ids under the product's host, whatever the rule says.
 
 Which projects get these ids is judged from the loaded labs and the `-I` /
 `-E` switches, before the lab's hosts are read: a project outside the loaded

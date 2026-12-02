@@ -344,6 +344,15 @@ class KindEntry(Generic[T]):
     factory: "KindFactory[T] | Ref"
     """The kind's factory; a :class:`~otto.registry.Ref` is imported at its first use."""
 
+    kind_class: "type | Ref | None" = None
+    """The kind's class, which a ``class =`` entry may subclass; ``None`` for a kind without one.
+
+    A :class:`~otto.registry.Ref` names the class's DEFINING module
+    (``"pkg.mod:Class"``, the class's ``__module__`` and ``__qualname__``),
+    so a ``class =`` entry is matched to its kind by name, without importing
+    any other kind's module. The class must have a ``from_entry``
+    classmethod, which builds the entry."""
+
 
 def _check_kind_factory(name: str, factory: object) -> None:
     """Refuse a kind whose factory is not callable.
@@ -356,15 +365,33 @@ def _check_kind_factory(name: str, factory: object) -> None:
         raise TypeError(f"kind {name!r}: factory {factory!r} is not callable")
 
 
+def _check_kind_class(name: str, kind_class: object) -> None:
+    """Refuse a kind class that cannot build an entry (it has no ``from_entry``).
+
+    Called like :func:`_check_kind_factory`: on an eager class at
+    registration, on the class a ``Ref`` named once imported.
+    """
+    if kind_class is not None and not (
+        isinstance(kind_class, type) and callable(getattr(kind_class, "from_entry", None))
+    ):
+        raise TypeError(
+            f"kind {name!r}: kind class {kind_class!r} has no from_entry classmethod "
+            "to build an entry with"
+        )
+
+
 def _validate_kind_entry(name: str, entry: "KindEntry[Any]", _proposed: object) -> None:
-    """Check an eager factory now (a kind registry's ``validate``)."""
+    """Check an eager factory and kind class now (a kind registry's ``validate``)."""
     if not isinstance(entry.factory, Ref):
         _check_kind_factory(name, entry.factory)
+    if not isinstance(entry.kind_class, Ref):
+        _check_kind_class(name, entry.kind_class)
 
 
 def _check_resolved_kind_entry(name: str, entry: "KindEntry[Any]") -> None:
-    """Check the factory a ``Ref`` named (a kind registry's ``check_resolved``)."""
+    """Check the factory and kind class a ``Ref`` named (a kind registry's ``check_resolved``)."""
     _check_kind_factory(name, resolved(entry.factory))
+    _check_kind_class(name, resolved(entry.kind_class))
 
 
 class KindBuilder(Generic[T]):

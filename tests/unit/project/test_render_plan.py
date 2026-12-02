@@ -3,7 +3,8 @@ from otto.project.plan import HostPlan, ProductPlanEntry, ProjectPlan
 from otto.project.render import render_plan
 
 ENSURE = (
-    "whether the lab is already installed (--ensure skips the whole install when it is; "
+    "whether the lab is already installed and current "
+    "(--ensure skips the whole install when it is; "
     "a partial install is torn down first because --recover-partial is on)"
 )
 

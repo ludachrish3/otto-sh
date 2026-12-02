@@ -4,12 +4,23 @@
 ``docs/examples/docker-deliverable/``: a Dockerfile that ``ADD``s a tarball
 living elsewhere in the project, the ``[[docker.images]]`` entry whose
 ``context_files`` places it, and lab data reaching a plain compose file through
-the use-case's ``env`` table. Each test below pins one sentence of that page;
-the last holds the dry-run output the page shows to what otto prints.
+the use-case's ``env`` table; then the stack as a ``docker_compose`` product,
+with a ``shell`` product in its container whose ``cov_dir`` is in a mounted
+directory. Each test pins one sentence of that page, and the dry-run tests hold
+the output the page shows to what otto prints. The ``class =`` customization
+under ``pylib/deliverable/`` is the kind's worked example on
+``docs/configuration/declared-products-tools.md``.
+
+The ``otto run`` captures are written by the real CLI; after changing the
+example, regenerate them with
+``uv run python -m tests.unit.docs.test_docker_deliverable_example``.
 """
 
+import dataclasses
 import json
 import re
+import shutil
+import sys
 import tarfile
 from pathlib import Path
 
@@ -19,8 +30,10 @@ import yaml
 
 from otto.config.project import Project
 from scripts.build_example_archives import build
+from tests._fixtures.entry_runner import run_entry
 from tests._fixtures.example_project import copy_project, invoke_app
 from tests._fixtures.paths import CHECKOUT_ROOT
+from tests._fixtures.project_scaffold import make_project
 
 EXAMPLE = CHECKOUT_ROOT / "docs" / "examples" / "docker-deliverable"
 PAGE = CHECKOUT_ROOT / "docs" / "cli" / "docker" / "deliverable.md"
@@ -56,10 +69,11 @@ def test_otto_reads_the_value_anchored_to_the_project_root():
 
 
 def test_the_compose_file_reads_plain_variables_and_never_otto():
+    """Every variable it reads comes from the use-case's env or the product's env_files."""
     text = (EXAMPLE / COMPOSE["path"]).read_text()
     assert "otto:" not in text
     read = set(re.findall(r"\$\{([A-Z_]+)\}", text))
-    assert read == set(USE_CASE["env"])
+    assert read == set(USE_CASE["env"]) | set(_env_file_keys())
     assert list(yaml.safe_load(text)["services"]) == COMPOSE["services"]
 
 
@@ -77,7 +91,7 @@ def test_the_page_includes_only_markers_the_settings_file_has():
     text = (EXAMPLE / ".otto" / "settings.toml").read_text()
     page = PAGE.read_text()
     used = set(re.findall(r":start-after: \"# doc: begin (\S+)\"", page))
-    assert used == {"image", "compose"}
+    assert used == {"image", "compose", "products", "coverage"}
     for marker in used:
         assert f"# doc: begin {marker}\n" in text
         assert f"# doc: end {marker}\n" in text
@@ -120,6 +134,11 @@ def test_the_example_ships_as_a_download_holding_every_file_the_page_names(tmp_p
         IMAGE["dockerfile"],
         COMPOSE["path"],
         *IMAGE["context_files"].values(),
+        *SETTINGS["products"][0]["env_files"],
+        "src/agent/agent.c",
+        "pylib/deliverable/__init__.py",
+        "pylib/deliverable/custom_compose.py",
+        "pylib/deliverable/custom_compose.toml",
     ):
         assert f"docker-deliverable/{member}" in names, sorted(names)
     page = PAGE.read_text()
@@ -148,3 +167,201 @@ def test_the_values_the_page_states_are_the_lab_files_ips():
         assert row, (key, ip)
         assert f"{key}={ip}" in page
     assert page.count('"ip": "') == 0  # the page includes lab.json rather than retyping it
+
+
+# ── the stack as a product ───────────────────────────────────────────────────
+
+[STACK, AGENT] = SETTINGS["products"]
+OUTPUT = EXAMPLE / "output"
+CUSTOM = EXAMPLE / "pylib" / "deliverable"
+SHOWN_ROOT = "/home/you/docker-deliverable"
+"""Where the captures show the project root, so they carry no temporary directory."""
+SHOWN_STRIP = len(Path(SHOWN_ROOT).parts) - 1
+"""``{gcov_prefix_strip}`` for a project at :data:`SHOWN_ROOT` (the default build root)."""
+CAPTURES = {
+    "install": OUTPUT / "run-install.dry-run.out",
+    "cleanup": OUTPUT / "run-cleanup.dry-run.out",
+}
+
+
+def _env_file_keys() -> list[str]:
+    """The keys the stack product's env_files give, read by otto's own env-file parser."""
+    from otto.docker.deployment import _env_file_pairs
+
+    return [key for name in STACK["env_files"] for key in _env_file_pairs(EXAMPLE / name)]
+
+
+def _plan_text(output: str, root: Path) -> str:
+    """The plan block of an ``otto -n run <verb>`` output, as a capture shows it.
+
+    From the project's line to the line before the dry-run summary; the
+    project root shows as :data:`SHOWN_ROOT` and the strip count as the one
+    a project there gets.
+    """
+    lines = output.splitlines()
+    start = lines.index("docker-deliverable")
+    end = next(i for i, line in enumerate(lines) if line.startswith("dry run: "))
+    text = "\n".join(lines[start:end]) + "\n"
+    strip = len(root.parts) - 1
+    text = text.replace(f"GCOV_PREFIX_STRIP={strip} ", f"GCOV_PREFIX_STRIP={SHOWN_STRIP} ")
+    return text.replace(str(root), SHOWN_ROOT)
+
+
+def _dry_run(root: Path, verb: str) -> str:
+    """Run ``otto --lab example_lab -n run <verb>`` in the copied project; return it as shown."""
+    with pytest.MonkeyPatch.context() as patch:
+        # The console script's entry, as a shell runs it: otto's log lines and
+        # its plan reach the capture in the order they were produced, and the
+        # log queue is drained before the capture ends.
+        result = run_entry(patch, ["--lab", "example_lab", "-n", "run", verb])
+    assert result.exit_code == 0, result.output
+    return f"$ otto --lab example_lab -n run {verb}\n{_plan_text(result.output, root)}"
+
+
+def _copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A copy of the example as ``OTTOPATH``'s only project, with the captures' environment."""
+    root = copy_project(EXAMPLE, "docker-deliverable", tmp_path, monkeypatch)
+    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("OTTO_XDIR", str(tmp_path / "xdir"))
+    monkeypatch.setenv("OTTO_COMPOSE_SUFFIX", "me")
+    monkeypatch.setenv("NO_COLOR", "1")
+    return root
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    return _copy(tmp_path, monkeypatch)
+
+
+def _forget_example_package() -> None:
+    """Drop the customization's package from ``sys.modules``, so no other test sees it."""
+    for name in [n for n in sys.modules if n.split(".")[0] == "deliverable"]:
+        sys.modules.pop(name)
+
+
+def test_the_stack_product_names_the_use_case_and_a_docker_capable_host():
+    assert STACK["kind"] == "docker_compose"
+    assert STACK["use_case"] == USE_CASE["name"]
+    capable = [e["name"] for e in LAB["elements"] if e["hosts"][0].get("docker_capable")]
+    assert STACK["match"] == {"id": capable[0]}
+    assert _env_file_keys() == ["LOG_LEVEL"]
+
+
+def test_the_stack_entry_builds_a_docker_compose_product():
+    from otto.bootstrap import _register_compose_kind as register_compose_kind
+    from otto.docker import DockerComposeProduct
+    from otto.host.product import PRODUCT_KIND_BUILDER
+
+    register_compose_kind()
+    [entry, _agent] = Project(root=EXAMPLE).declared_products
+    entry = dataclasses.replace(entry, match={})  # built for any host, not matched to one
+    (built,) = PRODUCT_KIND_BUILDER.build([entry], object())  # ty: ignore[invalid-argument-type]
+    assert type(built) is DockerComposeProduct
+    assert built.use_case == "deliverable"
+    assert built.build is True
+    assert built.env_files == (EXAMPLE / "docker" / "api" / "deliverable.env",)
+
+
+def test_the_agent_lives_in_the_stacks_container_with_its_cov_dir_in_the_mount():
+    """The agent's host is the api service's container, and its cov_dir is under a mount."""
+    service = yaml.safe_load((EXAMPLE / COMPOSE["path"]).read_text())["services"]["api"]
+    targets = [v.split(":")[1] for v in service["volumes"]]
+    assert AGENT["kind"] == "shell"
+    assert AGENT["match"] == {"id": rf"{STACK['match']['id']}\.{USE_CASE['name']}\.api"}
+    assert any(Path(AGENT["cov_dir"]).is_relative_to(t) for t in targets)
+    assert SETTINGS["coverage"]["hosts"] == AGENT["match"]["id"]
+
+
+@pytest.mark.parametrize("verb", sorted(CAPTURES))
+def test_the_run_dry_run_prints_what_the_page_shows(project: Path, verb: str):
+    assert _dry_run(project, verb) == CAPTURES[verb].read_text()
+
+
+def test_install_brings_the_stack_up_first_and_cleanup_takes_it_down_last(project: Path):
+    install = _dry_run(project, "install")
+    assert install.index("docker build") < install.index(" up -d ") < install.index("PUT ")
+    cleanup = _dry_run(project, "cleanup")
+    assert cleanup.index("rm -f /opt/deliverable/agent") < cleanup.index(" down ")
+
+
+# ── the class = customization ────────────────────────────────────────────────
+
+
+def _customized_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A copy of the example that declares the customization in place of its products.
+
+    The settings are scaffolded by ``make_project`` from the example's own,
+    with the products section swapped for the fragment and ``libs`` naming
+    ``pylib`` so the class imports.
+    """
+    root = _copy(tmp_path, monkeypatch)
+    shutil.rmtree(root / ".otto")
+    text = (EXAMPLE / ".otto" / "settings.toml").read_text()
+    body = text[text.index('version = "0.1.0"\n') + len('version = "0.1.0"\n') :]
+    start = body.index("# doc: begin products")
+    end = body.index("# doc: end products")
+    body = body[:start] + (CUSTOM / "custom_compose.toml").read_text() + body[end:]
+    extra = 'libs = ["pylib"]\n' + body
+    return make_project(root, name="docker-deliverable", version="0.1.0", extra=extra)
+
+
+def _customized_dry_run(root: Path) -> str:
+    try:
+        return "\n".join(_dry_run(root, verb) for verb in ("install", "uninstall"))
+    finally:
+        _forget_example_package()
+
+
+def test_the_class_entry_builds_the_subclass(monkeypatch: pytest.MonkeyPatch):
+    from otto.bootstrap import _register_compose_kind as register_compose_kind
+    from otto.docker import DockerComposeProduct
+    from otto.host.product import PRODUCT_KIND_BUILDER
+    from otto.models.settings import SettingsModel
+
+    register_compose_kind()
+    table = tomli.loads((CUSTOM / "custom_compose.toml").read_text())
+    model = SettingsModel.model_validate(
+        {"name": "docker-deliverable", "version": "0.1.0", **table}
+    )
+    (spec,) = model.products
+    entry = spec.to_runtime(owner="docker-deliverable", base_dir=EXAMPLE, seam="products")
+    entry = dataclasses.replace(entry, match={})  # built for any host, not matched to one
+    monkeypatch.syspath_prepend(str(EXAMPLE / "pylib"))
+    try:
+        (built,) = PRODUCT_KIND_BUILDER.build([entry], object())  # ty: ignore[invalid-argument-type]
+    finally:
+        _forget_example_package()
+    assert isinstance(built, DockerComposeProduct)
+    assert type(built).__module__ == "deliverable.custom_compose"
+    assert type(built).__name__ == "PrunedStack"
+    assert built.image == "deliverable-api:latest"  # ty: ignore[unresolved-attribute]
+
+
+def test_the_class_entrys_dry_run_prints_what_the_page_shows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    want = (CUSTOM / "custom_compose.dry-run.out").read_text()
+    assert _customized_dry_run(_customized_copy(tmp_path, monkeypatch)) == want
+
+
+def test_the_kinds_section_includes_the_customization():
+    page = (CHECKOUT_ROOT / "docs" / "configuration" / "declared-products-tools.md").read_text()
+    for name in ("custom_compose.toml", "custom_compose.py", "custom_compose.dry-run.out"):
+        assert f"../examples/docker-deliverable/pylib/deliverable/{name}" in page, name
+
+
+def _regenerate(scratch: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Write the captures from the real CLI."""
+    for verb, path in CAPTURES.items():
+        path.write_text(_dry_run(_copy(scratch / verb, monkeypatch), verb))
+    shown = _customized_dry_run(_customized_copy(scratch / "custom", monkeypatch))
+    (CUSTOM / "custom_compose.dry-run.out").write_text(shown)
+
+
+if __name__ == "__main__":
+    # After changing the example:
+    # uv run python -m tests.unit.docs.test_docker_deliverable_example
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as scratch, pytest.MonkeyPatch.context() as mp:
+        _regenerate(Path(scratch), mp)

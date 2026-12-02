@@ -27,7 +27,9 @@ INFO     @docker-host > | t d
 INFO     @docker-host > | d /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose/0
 INFO     @docker-host > | f /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose/0/tools.yml
 INFO     @docker-host > | f /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose/otto-env.sh
-INFO     @docker-host > | n 3
+INFO     @docker-host > | f
+         /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose/otto-receipt.json
+INFO     @docker-host > | n 4
 INFO     @docker-host   | test -s
          /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose/otto-env.sh
 INFO     @docker-host   | sh

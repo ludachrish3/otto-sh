@@ -532,3 +532,33 @@ def test_a_cache_with_the_narrower_by_lab_buckets_is_not_served(tmp_path, monkey
     assert cc.SCHEMA_VERSION > _PRE_SUPERSET_SCHEMA
     assert shim.SCHEMA == cc.SCHEMA_VERSION
     assert cc.read_cache([project]) is None
+
+
+_PRE_EVERY_CAPABLE_HOST_SCHEMA = 36
+
+
+def test_a_cache_offering_container_ids_under_targeted_parents_only_is_not_served(
+    tmp_path, monkeypatch
+):
+    """Schema 36 offered declared container ids only under the parents a scope targets.
+
+    Any docker-capable host can be a ``--parent`` or a ``docker_compose``
+    product's host, so the ids now sit under every one. The payload's shape
+    did not change; only the bump keeps a TAB from serving the narrower ids.
+    """
+    from otto import _shim_complete as shim
+
+    monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
+    project = _project(tmp_path, {}, hosts=[])
+    cc.write_cache([project], instructions=[], hosts=["local"])
+    assert cc.read_cache([project]) is not None, "control: a current entry is served"
+
+    path = cc._cache_path()
+    assert path is not None
+    data = json.loads(path.read_text())
+    data["schema"] = _PRE_EVERY_CAPABLE_HOST_SCHEMA
+    path.write_text(json.dumps(data))
+
+    assert cc.SCHEMA_VERSION > _PRE_EVERY_CAPABLE_HOST_SCHEMA
+    assert shim.SCHEMA == cc.SCHEMA_VERSION
+    assert cc.read_cache([project]) is None

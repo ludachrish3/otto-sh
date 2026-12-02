@@ -149,6 +149,11 @@ entry a `class` whose `stage` does nothing ({ref}`class-entries`), and keep
 reads the product's objects from. `otto run install` installs into a project's
 own container once its stack is up, as the track does
 ({ref}`a project's own containers <fleet-owned-containers>`).
+To have `otto run install` bring the stack up as well, declare the use-case
+as a `docker_compose` product ({ref}`docker-compose-kind`; the order is
+{ref}`stacks-that-are-products`). {doc}`../../docker/deliverable` is the
+worked example, with a product's `cov_dir` in a directory the compose file
+mounts.
 `docker_image` is the opposite shape — the image *is* the deliverable, run
 as a product on a host that already exists.
 {doc}`../../docker/use-cases` is the compose reference. Otto does not start a

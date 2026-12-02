@@ -180,3 +180,28 @@ async def test_cli_and_marker_build_the_same_options(widget_lab) -> None:
     for field in content_fields:
         assert getattr(cli_opts, field) == getattr(marker_opts, field), field
     assert cli_opts.lab_env == "prod"
+
+
+@pytest.mark.asyncio
+async def test_cli_and_marker_both_update_an_out_of_date_lab(widget_lab, monkeypatch) -> None:
+    """An INSTALLED lab with an out-of-date product is installed by both converge paths."""
+    from otto.suite import pytest_plugin
+
+    async def out_of_date(*, opts):
+        del opts
+        return ProjectStatus(
+            overall=InstallState.INSTALLED,
+            projects={"widget": InstallState.INSTALLED},
+            scoping={},
+            out_of_date={"widget": ["h0/stack"]},
+        )
+
+    monkeypatch.setattr(orchestrator, "status", out_of_date)
+    await orchestrator.run_project_instruction(
+        "install", {"ensure": True, "recover_partial": True, "lab_env": "prod", "variant": "field"}
+    )
+    register_options(SuiteOpts, verbs=["test"])
+    test_ctx = OttoContext(lab=Lab(name="test"))
+    test_ctx.bind_verb_options(verb="test", kwargs={"lab_env": "prod"})
+    await pytest_plugin._converge("installed", test_ctx.verb_option_source())
+    assert [opts.lab_env for opts in widget_lab] == ["prod", "prod"]

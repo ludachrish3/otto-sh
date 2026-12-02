@@ -15,7 +15,6 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from otto.config.scope import DockerCompose
 from otto.docker import deployment as deploy_mod
 from otto.docker import resolve as resolve_mod
 from otto.docker.adapter import AdapterResult
@@ -25,12 +24,9 @@ from otto.docker.reports import ImageBuild, TeardownReport
 from otto.docker.resolve import UseCaseResolutionError
 from otto.docker.staging import compose_dir, use_case_launcher
 from otto.host.docker_host import staging_root
-from otto.host.element import Element
 from otto.host.errors import HostCommandError, StagingRefusedError
-from otto.host.login_proxy import Cred
 from otto.host.unix_host import UnixHost
-from otto.labs.loader import Lab
-from otto.result import CommandNotRunError, CommandResult, Result
+from otto.result import CommandNotRunError, CommandResult
 from otto.utils import Status
 from tests._fixtures.bootstrap_seam import fake_bootstrap_result
 from tests._fixtures.docker_outputs import NETWORK_RACE
@@ -38,6 +34,18 @@ from tests._fixtures.fake_project import fake_project
 from tests._fixtures.private_root import ParentPaths
 from tests.conftest import active_context
 
+from .deploy_doubles import (  # noqa: F401 — re-exported for the modules that import them from here
+    _COMPOSE_YAML,
+    _compose_file,
+    _host,
+    _image,
+    _install,
+    _lab,
+    _ok,
+    _project,
+    _staged_walk,
+    _wire,
+)
 from .test_resolve_select import _frag  # reuse the fragment table builder
 
 
@@ -57,129 +65,13 @@ def _declared_paths_exist(monkeypatch):
 # Helpers
 # ---------------------------------------------------------------------------
 
-_COMPOSE_YAML = "services:\n  api:\n    image: alpine\n"
-
-
-def _ok(out: str = "", command: str = "") -> CommandResult:
-    return CommandResult(status=Status.Success, value=out, command=command, retcode=0)
-
 
 def _fail(out: str = "boom", command: str = "") -> CommandResult:
     return CommandResult(status=Status.Failed, value=out, command=command, retcode=1)
 
 
-def _compose_file(
-    tmp_path: Path, handle: str, *, services=("api",), text=None, users=()
-) -> DockerCompose:
-    path = tmp_path / f"{handle}.yml"
-    path.write_text(text if text is not None else _COMPOSE_YAML)
-    return DockerCompose(path=path, name=handle, services=tuple(services), users=tuple(users))
-
-
-def _image(name):
-    return SimpleNamespace(
-        name=name,
-        dockerfile=Path("/ctx/Dockerfile"),
-        context=Path("/ctx"),
-        target=None,
-        build_args=(),
-        is_archive=False,
-        dockerfile_in_archive="",
-    )
-
-
-def _project(name, *fragments, composes=(), images=()):
-    """A project table with docker settings, in the shape resolve/deploy read.
-
-    ``images`` names are wrapped as ``SimpleNamespace(name=...)`` (not bare
-    strings): ``deploy`` only ever checks the tuple's truthiness, but
-    ``compose_build``'s ``_names_for`` (the placement differential pins the
-    two verbs against each other) reads ``.name`` off each declared image,
-    the same shape ``DockerImage`` carries (``is_archive`` is what the
-    build verbs' pre-flight asks of each, and a build dry run renders each
-    one's ``docker build`` command from the rest).
-    """
-    return fake_project(
-        name,
-        docker_settings=SimpleNamespace(
-            use_cases=tuple(fragments),
-            composes=tuple(composes),
-            images=tuple(_image(n) for n in images),
-        ),
-    )
-
-
 ROOT = staging_root("vagrant")
 """The private staging root of :func:`_host`'s login."""
-
-
-def _host(host_id: str, ip: str) -> UnixHost:
-    return UnixHost(
-        ip=ip,
-        element=Element(name=host_id),
-        creds=[Cred(login="vagrant", password="vagrant")],
-        docker_capable=True,
-    )
-
-
-def _wire(host: UnixHost, *, already_up: bool = False, cid: str = "cid1") -> UnixHost:
-    """Mock the host's transport, recording commands and staged file content.
-
-    ``host.commands`` is every ``exec`` string in order; ``host.staged`` is a
-    list of ``(basename, remote dir, content)`` triples from ``put``.
-    """
-    commands: list[str] = []
-    staged: list[tuple[str, str, str]] = []
-
-    async def _exec(cmd, *_a, **_kw):
-        commands.append(cmd)
-        if "com.docker.compose.service=" in cmd:
-            return _ok(cid)
-        if "docker ps -q --filter label=com.docker.compose.project=" in cmd:
-            return _ok("running-cid" if already_up else "")
-        if "w() { for p in" in cmd:
-            return _staged_walk(cmd, staged)
-        return _ok(command=cmd)
-
-    async def _put(paths, dest, mode=None):
-        staged.extend((Path(p).name, str(dest), Path(p).read_text()) for p in paths)
-        return Result(status=Status.Success, value={})
-
-    host.exec = AsyncMock(side_effect=_exec)  # type: ignore[method-assign]
-    host.put = AsyncMock(side_effect=_put)  # type: ignore[method-assign]
-    host.commands = commands  # type: ignore[attr-defined]
-    host.staged = staged  # type: ignore[attr-defined]
-    return host
-
-
-def _staged_walk(probe: str, staged: "list[tuple[str, str, str]]") -> CommandResult:
-    """Answer the host's tree walk (``walk_script``) the way its shell would.
-
-    Every directory and file ``put`` under the walked root, in the walk's
-    framing, or ``t -`` when nothing was put there: the parent's view of what
-    staging left behind.
-    """
-    root = re.search(r"if \[ -d (\S+) \]; then printf 't d", probe).group(1)  # type: ignore[union-attr]
-    files = sorted(f"{d}/{name}" for name, d, _ in staged if d == root or d.startswith(root + "/"))
-    if not files:
-        return _ok("t -\nn 0\n", command=probe)
-    dirs = sorted(
-        {
-            str(parent)
-            for f in files
-            for parent in Path(f).parents
-            if str(parent).startswith(root + "/")
-        }
-    )
-    lines = ["t d", *(f"d {d}" for d in dirs), *(f"f {f}" for f in files)]
-    return _ok("\n".join([*lines, f"n {len(lines) - 1}"]) + "\n", command=probe)
-
-
-def _lab(*hosts: UnixHost, name: str = "unix") -> Lab:
-    lab = Lab(name=name)
-    for host in hosts:
-        lab.add_host(host)
-    return lab
 
 
 def _up_command(host: UnixHost) -> str:
@@ -192,21 +84,6 @@ def _up_command(host: UnixHost) -> str:
 def _staged_launcher_text(host: UnixHost) -> str:
     (text,) = [c for name, _dir, c in host.staged if name == "otto-env.sh"]  # type: ignore[attr-defined]
     return text
-
-
-@contextmanager
-def _install(lab, projects, ordered=None):
-    """Install a run on *lab* and patch the composition root for the block.
-
-    The deployment reads its lab off the active run and the run's projects from
-    the context, which composes them through the patched root.
-    """
-    result = fake_bootstrap_result(projects, ordered=ordered or None)
-    with (
-        active_context(lab),
-        patch("otto.bootstrap.bootstrap", return_value=result),
-    ):
-        yield
 
 
 @contextmanager
@@ -2288,3 +2165,226 @@ async def test_deploy_build_dry_run_refuses_a_missing_context_files_source(
         await deploy("integration", parent="test3", build=True)
     builder.assert_not_awaited()
     assert single.host.exec.await_count == 0
+
+
+# ---------------------------------------------------------------------------
+# The receipt
+# ---------------------------------------------------------------------------
+
+
+def _receipts(host: UnixHost) -> "list[str]":
+    """The text of every receipt the deploy put on *host*."""
+    from otto.docker.receipt import RECEIPT_NAME
+
+    return [text for name, _dir, text in host.staged if name == RECEIPT_NAME]  # type: ignore[attr-defined]
+
+
+def _local(**kw):
+    from otto.docker.receipt import local_receipt
+
+    return local_receipt("integration", parent="test3", **kw)
+
+
+@pytest.mark.asyncio
+async def test_a_deploy_writes_the_receipt_of_its_inputs_after_up_before_registration(single):
+    import json
+
+    from otto.docker.receipt import RECEIPT_NAME, receipt_path
+
+    order: "list[str]" = []
+    wired = single.host.exec.side_effect
+
+    async def _exec(cmd, *a, **kw):
+        order.append("up" if " up -d" in cmd else "register" if "service=" in cmd else "exec")
+        return await wired(cmd, *a, **kw)
+
+    put = single.host.put.side_effect
+
+    async def _put(paths, dest, mode=None):
+        order.extend(f"put {Path(p).name}" for p in paths)
+        return await put(paths, dest, mode=mode)
+
+    single.host.exec.side_effect = _exec
+    single.host.put.side_effect = _put
+    with _install(single.lab, [single.project]):
+        stack = await deploy("integration", parent="test3")
+        expected = _local(build=False)
+
+    (text,) = _receipts(single.host)
+    assert json.loads(text) == {
+        "version": expected.version,
+        "deploy": expected.deploy,
+        "build": None,
+    }
+    (dest,) = [d for name, d, _ in single.host.staged if name == RECEIPT_NAME]  # type: ignore[attr-defined]
+    assert Path(dest) / RECEIPT_NAME == receipt_path(ROOT, stack.projects["test3"])
+    at = order.index(f"put {RECEIPT_NAME}")
+    assert order.index("up") < at < order.index("register")
+
+
+@pytest.mark.asyncio
+async def test_a_deploy_adds_only_the_receipt_transfer(single):
+    """A project with no compose product: the same commands as before, one more put."""
+    from otto.docker.receipt import RECEIPT_NAME
+
+    async def _no_receipt(*_a, **_kw):
+        return None
+
+    baseline = _wire(_host("test3", "10.10.200.13"))
+    with (
+        _install(_lab(baseline), [single.project]),
+        patch.object(deploy_mod, "write_receipt", side_effect=_no_receipt),
+    ):
+        await deploy("integration", parent="test3")
+    with _install(single.lab, [single.project]):
+        await deploy("integration", parent="test3")
+
+    assert single.host.commands == baseline.commands  # type: ignore[attr-defined]
+    before = [(n, d) for n, d, _t in baseline.staged]  # type: ignore[attr-defined]
+    after = [(n, d) for n, d, _t in single.host.staged]  # type: ignore[attr-defined]
+    extra = [entry for entry in after if entry not in before]
+    assert [e for e in after if e not in extra] == before
+    assert [n for n, _d in extra] == [RECEIPT_NAME]
+
+
+@pytest.mark.asyncio
+async def test_a_building_deploy_records_the_build_digest(single):
+    project = _project("a", _frag(), composes=[single.compose], images=("img",))
+    with (
+        _install(single.lab, [project]),
+        patch.object(deploy_mod, "build_images", AsyncMock(return_value={})),
+    ):
+        await deploy("integration", parent="test3", build=True)
+        expected = _local(build=True)
+
+    assert expected.build is not None
+    assert expected.build in _receipts(single.host)[0]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_build_writes_no_receipt(tmp_path):
+    project = _project("a", _frag(), composes=[_compose_file(tmp_path, "core")], images=("img",))
+    host = _wire(_host("test3", "10.10.200.13"))
+    failed = {"img": ImageBuild("img", [], None, _fail("no such base image"))}
+    with (
+        _install(_lab(host), [project]),
+        patch.object(deploy_mod, "build_images", AsyncMock(return_value=failed)),
+        pytest.raises(HostCommandError),
+    ):
+        await deploy("integration", parent="test3", build=True)
+
+    assert _receipts(host) == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_up_writes_no_receipt(single):
+    wired = single.host.exec.side_effect
+
+    async def _exec(cmd, *a, **kw):
+        if " up -d" in cmd:
+            single.host.commands.append(cmd)
+            return _fail("port already allocated")
+        return await wired(cmd, *a, **kw)
+
+    single.host.exec.side_effect = _exec
+    with _install(single.lab, [single.project]), pytest.raises(HostCommandError):
+        await deploy("integration", parent="test3")
+
+    assert _receipts(single.host) == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_receipt_write_rolls_the_stack_back_with_no_host_registered(single):
+    from otto.result import Result
+
+    put = single.host.put.side_effect
+
+    async def _put(paths, dest, mode=None):
+        if any(Path(p).name == "otto-receipt.json" for p in paths):
+            return Result(status=Status.Failed, msg="disk full")
+        return await put(paths, dest, mode=mode)
+
+    single.host.put.side_effect = _put
+    with (
+        _install(single.lab, [single.project]),
+        pytest.raises(HostCommandError, match="disk full"),
+    ):
+        await deploy("integration", parent="test3")
+
+    assert [c for c in single.host.commands if " down " in c]  # type: ignore[attr-defined]
+    assert not [c for c in single.host.commands if "service=" in c]  # type: ignore[attr-defined]
+    assert "api" not in single.lab.hosts
+
+
+@pytest.mark.asyncio
+async def test_the_receipt_is_taken_before_any_input_is_read(single):
+    """An input that changes during the deploy leaves a receipt that no longer matches."""
+    real = deploy_mod._plan_host
+
+    def _plan_host(**kw):
+        single.compose.path.write_text(single.compose.path.read_text() + "# edited\n")
+        return real(**kw)
+
+    with (
+        _install(single.lab, [single.project]),
+        patch.object(deploy_mod, "_plan_host", side_effect=_plan_host),
+    ):
+        await deploy("integration", parent="test3")
+        after = _local(build=False)
+
+    assert after.deploy not in _receipts(single.host)[0]
+
+
+@pytest.mark.asyncio
+async def test_a_dry_run_writes_no_receipt(single):
+    with (
+        _install(single.lab, [single.project]),
+        patch.object(deploy_mod, "is_dry_run", return_value=True),
+        pytest.raises(CommandNotRunError),
+    ):
+        await deploy("integration", parent="test3")
+
+    assert _receipts(single.host) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "kw",
+    [{"env": {"X": "1"}}, {"services": ["api"]}],
+    ids=["env", "narrowed"],
+)
+async def test_a_deploy_with_caller_choices_is_not_the_plain_receipt(single, tmp_path, kw):
+    """A stack the verb brought up with --env or narrowed services never reads as the plain one."""
+    compose = _compose_file(tmp_path, "core", services=("api", "db"))
+    project = _project("a", _frag(), composes=[compose])
+    with _install(single.lab, [project]):
+        await deploy("integration", parent="test3", **kw)
+        plain = _local(build=False)
+
+    assert plain.deploy not in _receipts(single.host)[0]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_receipt_write_on_an_already_running_stack_leaves_it_up(single):
+    """Someone else's stack stays up, nothing new is registered, and no receipt is left."""
+    from otto.result import Result
+
+    _wire(single.host, already_up=True)
+    put = single.host.put.side_effect
+
+    async def _put(paths, dest, mode=None):
+        if any(Path(p).name == "otto-receipt.json" for p in paths):
+            return Result(status=Status.Failed, msg="disk full")
+        return await put(paths, dest, mode=mode)
+
+    single.host.put.side_effect = _put
+    with (
+        _install(single.lab, [single.project]),
+        pytest.raises(HostCommandError, match="disk full"),
+    ):
+        await deploy("integration", parent="test3")
+
+    assert not [c for c in single.host.commands if " down " in c]  # type: ignore[attr-defined]
+    assert not [c for c in single.host.commands if "service=" in c]  # type: ignore[attr-defined]
+    assert "api" not in single.lab.hosts
+    assert _receipts(single.host) == []

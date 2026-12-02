@@ -15,7 +15,6 @@ as intended, not a limitation.
 """
 
 import dataclasses
-import functools
 import importlib
 import inspect
 import string
@@ -26,6 +25,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, cast
 
 from ..declared import DeclaredEntry
+from ..registry import Ref, resolved
 from ..utils import anchor_path
 from .dev_tool import ShellTool
 from .product import (
@@ -37,12 +37,10 @@ from .product import (
 )
 
 if TYPE_CHECKING:
+    from ..declared import KindEntry
+    from ..registry import Registry
     from .dev_tool import DevTool
-    from .docker_image_kind import DockerImageProduct
-    from .embedded_kind import EmbeddedProduct
     from .host import Host
-    from .kmod_kind import KmodProduct
-    from .kmod_tool_kind import KmodTool
 
 
 def entry_label(entry: DeclaredEntry) -> str:
@@ -514,73 +512,120 @@ def _shell_tool_kind(entry: DeclaredEntry, host: "Host") -> "ShellTool":
     return ShellTool.from_entry(entry, host)
 
 
-if TYPE_CHECKING:
-    ProductKindClass = type[ShellProduct | KmodProduct | DockerImageProduct | EmbeddedProduct]
-    """Any product kind class, or a subclass of one: what a ``[[products]]`` ``class =`` names."""
-
-    DevToolKindClass = type[ShellTool | KmodTool]
-    """Any dev-tool kind class, or a subclass of one (``KmodcovTool`` is a ``KmodTool``)."""
+T_co = typing.TypeVar("T_co", covariant=True)
+"""Type variable for what a :class:`BuildsFromEntry` kind class builds."""
 
 
-@functools.cache
-def product_kind_classes() -> dict[str, type]:
-    """Return each built-in product kind's name and class: what a ``[[products]]`` class subclasses.
+class BuildsFromEntry(typing.Protocol[T_co]):
+    """A kind class seen as what builds an entry: its ``from_entry`` classmethod.
 
-    A function, not a table, because the kind modules import this one.
+    :class:`~otto.host.product.Product` declares no ``from_entry``; every
+    kind class does, and a registered kind class without one is refused at
+    registration (:class:`~otto.declared.KindEntry`).
     """
-    from .docker_image_kind import DockerImageProduct
-    from .embedded_kind import EmbeddedProduct
-    from .kmod_kind import KmodProduct
 
+    def from_entry(self, entry: DeclaredEntry, host: "Host", /) -> T_co:
+        """Build *entry* for *host*."""
+        ...
+
+
+def _kinds(seam: str) -> "Registry[KindEntry[Any]]":
+    """Return the kind registry of *seam* (``"products"`` or ``"dev_tools"``)."""
+    from .dev_tool import DEV_TOOL_KINDS
+    from .product import PRODUCT_KINDS
+
+    return PRODUCT_KINDS if seam == "products" else DEV_TOOL_KINDS
+
+
+def _kind_classes(seam: str) -> dict[str, type]:
+    """Every kind of *seam* registered with a class, by name, each class resolved."""
+    registry = _kinds(seam)
     return {
-        "shell": ShellProduct,
-        "kmod": KmodProduct,
-        "docker_image": DockerImageProduct,
-        "embedded": EmbeddedProduct,
+        name: cast("type", resolved(registry.get(name).kind_class))
+        for name, entry in registry.raw_items()
+        if entry.kind_class is not None
     }
 
 
-@functools.cache
-def dev_tool_kind_classes() -> dict[str, type]:
-    """Return each built-in dev-tool kind's name and class: what a dev-tool class subclasses.
+def product_kind_classes() -> dict[str, type]:
+    """Return each product kind's name and class: what a ``[[products]]`` class subclasses.
 
-    A function, not a table, because the kind modules import this one.
+    Read from the kind registry, its one home, so every registered class is
+    imported; a ``class =`` entry is matched without that (:func:`kind_class_of`).
     """
-    from .kmod_tool_kind import KmodcovTool, KmodTool
-
-    return {"shell": ShellTool, "kmod": KmodTool, "kmodcov": KmodcovTool}
+    return _kind_classes("products")
 
 
-def kind_class_of(cls: type, kinds: Mapping[str, type] | None = None) -> type | None:
+def dev_tool_kind_classes() -> dict[str, type]:
+    """Return each dev-tool kind's name and class: what a dev-tool class subclasses."""
+    return _kind_classes("dev_tools")
+
+
+def _class_path(module: str, qualname: str) -> str:
+    """Name a kind class by its public path: ``otto.<package>.<Name>``, else ``module:qualname``."""
+    parts = module.split(".")
+    if parts[0] == "otto" and len(parts) > 1:
+        return f"otto.{parts[1]}.{qualname}"
+    return f"{module}:{qualname}"
+
+
+def _kind_class_path(kind_class: "type | Ref") -> str:
+    """Return a registered kind class's public path, read without importing a ``Ref``'d one."""
+    if isinstance(kind_class, Ref):
+        module, _, qualname = kind_class.target.partition(":")
+        return _class_path(module, qualname)
+    return _class_path(kind_class.__module__, kind_class.__qualname__)
+
+
+def _matches(kind_class: "type | Ref", base: type) -> bool:
+    """Whether the registered *kind_class* is *base*, comparing a ``Ref`` by name only."""
+    if isinstance(kind_class, Ref):
+        return kind_class.target == f"{base.__module__}:{base.__qualname__}"
+    return kind_class is base
+
+
+def _kind_of(cls: type, seam: str) -> "tuple[str, type] | None":
+    """Return the kind of *seam* that *cls* is or subclasses, the most derived one, or ``None``.
+
+    Each registered class is compared with *cls*'s bases by name, so only
+    the matching kind's ``Ref`` is resolved (its module is already imported:
+    *cls* subclasses its class); resolving it also imports that kind's
+    factory module. The most derived wins, so a
+    ``KmodcovTool`` subclass answers ``kmodcov``, never ``kmod``.
+    """
+    registry = _kinds(seam)
+    entries = [(n, e.kind_class) for n, e in registry.raw_items() if e.kind_class is not None]
+    for base in cls.__mro__:
+        for name, kind_class in entries:
+            if _matches(kind_class, base):
+                found = resolved(registry.get(name).kind_class)
+                if found is base:
+                    return name, base
+    return None
+
+
+def kind_class_of(cls: type) -> type | None:
     """Return the kind class *cls* is or subclasses, the most derived one, or ``None``.
 
-    *kinds* defaults to both seams' kind classes. The most derived wins, so a
-    ``KmodcovTool`` subclass answers ``KmodcovTool``, never ``KmodTool``.
+    Asks both seams' kind registries; a class belongs to one seam only.
     """
-    pool = (
-        [*product_kind_classes().values(), *dev_tool_kind_classes().values()]
-        if kinds is None
-        else list(kinds.values())
-    )
-    return next((k for k in cls.__mro__ if k in pool), None)
+    found = _kind_of(cls, "products") or _kind_of(cls, "dev_tools")
+    return found[1] if found is not None else None
 
 
 _SEAM_NOUNS = {"products": "product", "dev_tools": "dev-tool"}
 
 
-def _resolve_kind_class(
-    entry: DeclaredEntry, own: Mapping[str, type], other: Mapping[str, type]
-) -> type:
-    """Import a ``class =`` entry's class and check it subclasses one of *own*'s kind classes.
+def _resolve_kind_class(entry: DeclaredEntry, seam: str) -> "BuildsFromEntry[Any]":
+    """Import a ``class =`` entry's class and check it subclasses one of its seam's kind classes.
 
     A class of the other seam's kinds is told which class of this seam to
     subclass instead. A class that fails to import -- including a
     ``TypeError`` its dataclass definition raised -- is the same named
     refusal. It resolves through :class:`~otto.registry.Ref`, so the import
-    runs outside the test-file loading phase like every kind's.
+    runs outside the test-file loading phase like every kind's. No kind's
+    module is imported to decide which kind the class belongs to.
     """
-    from ..registry import Ref
-
     prefix = f"[[{entry.seam}]] {entry.name!r}: {entry_label(entry)}"
     if entry.cls is None:  # pragma: no cover — the registry routes only class entries here
         raise ValueError(f"[[{entry.seam}]] {entry.name!r}: no class to build")
@@ -588,43 +633,41 @@ def _resolve_kind_class(
         obj = Ref(target=entry.cls).resolve()
     except (ImportError, AttributeError, ValueError, TypeError) as e:
         raise ValueError(f"{prefix} — {e}") from e
-    noun = _SEAM_NOUNS.get(entry.seam, entry.seam)
-    names = ", ".join(f"otto.host.{c.__name__}" for c in own.values())
+    other_seam = "dev_tools" if seam == "products" else "products"
+    noun = _SEAM_NOUNS[seam]
+    own = [(n, e.kind_class) for n, e in _kinds(seam).raw_items() if e.kind_class is not None]
+    names = ", ".join(_kind_class_path(c) for _, c in own)
     if isinstance(obj, type):
-        if kind_class_of(obj, own) is not None:
-            return obj
-        theirs = kind_class_of(obj, other)
+        if _kind_of(obj, seam) is not None:
+            return cast("BuildsFromEntry[Any]", obj)
+        theirs = _kind_of(obj, other_seam)
         if theirs is not None:
-            kind = next(k for k, c in other.items() if c is theirs)
-            mine = own.get(kind)
+            kind, theirs_cls = theirs
+            mine = next((c for n, c in own if n == kind), None)
             fix = (
-                f"subclass otto.host.{mine.__name__}, the {noun} class of kind {kind!r}"
+                f"subclass {_kind_class_path(mine)}, the {noun} class of kind {kind!r}"
                 if mine is not None
                 else f"no {noun} kind is {kind!r}; subclass one of: {names}"
             )
             raise ValueError(
-                f"{prefix} subclasses {theirs.__name__}, which is not a {noun} class; {fix}"
+                f"{prefix} subclasses {theirs_cls.__name__}, which is not a {noun} class; {fix}"
             )
     raise ValueError(
         f"{prefix} is not a subclass of a {noun} kind class (got {obj!r}); subclass one of: {names}"
     )
 
 
-def resolve_product_class(
-    entry: DeclaredEntry,
-) -> "type[ShellProduct | KmodProduct | DockerImageProduct | EmbeddedProduct]":
+def resolve_product_class(entry: DeclaredEntry) -> "BuildsFromEntry[Product]":
     """Resolve a ``[[products]]`` ``class =`` entry's class, a product kind class's subclass.
 
     The registry runs this before any match, so a typo'd path fails every ingest.
     """
-    resolved = _resolve_kind_class(entry, product_kind_classes(), dev_tool_kind_classes())
-    return cast("ProductKindClass", resolved)
+    return _resolve_kind_class(entry, "products")
 
 
-def resolve_dev_tool_class(entry: DeclaredEntry) -> "type[ShellTool | KmodTool]":
+def resolve_dev_tool_class(entry: DeclaredEntry) -> "BuildsFromEntry[DevTool]":
     """Resolve a ``[[dev_tools]]`` ``class =`` entry's class, a dev-tool kind class's subclass."""
-    resolved = _resolve_kind_class(entry, dev_tool_kind_classes(), product_kind_classes())
-    return cast("DevToolKindClass", resolved)
+    return _resolve_kind_class(entry, "dev_tools")
 
 
 def build_product_class(entry: DeclaredEntry, host: "Host") -> Product:

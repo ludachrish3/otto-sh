@@ -70,6 +70,7 @@ from otto.project import (
     InstallState,
     InstallToolsOptions,
     ProjectActions,
+    ProjectStatus,
     UninstallOptions,
     UninstallToolsOptions,
     orchestrator,
@@ -98,13 +99,21 @@ from tests._fixtures.log_text import shown
 class _FakeItem:
     """Product / dev-tool double: an owner stamp and a fixed install state."""
 
-    def __init__(self, owner, installed=False):
+    creates_hosts = False
+
+    def __init__(self, owner, installed=False, current=True, name="p"):
         self.owner = owner
         self.installed = installed
+        self.current = current
+        self.name = name
 
     async def is_installed(self, host):
         del host
         return self.installed
+
+    async def is_current(self, host):
+        del host
+        return self.current
 
 
 class _FakeHost:
@@ -305,11 +314,10 @@ def _recording_actions(
             return await self._note("uninstall_tools", dev=opts.dev, toolchain=opts.toolchain)
 
         async def status(self, opts):
-            del opts
             questions.append((self.project.name, "status"))
             if isinstance(state, dict):
                 return state[self.project.name]
-            return state if state is not None else await super().status()
+            return state if state is not None else await super().status(opts)
 
         async def is_clean(self):
             questions.append((self.project.name, "is_clean"))
@@ -1329,6 +1337,38 @@ async def test_status_aggregate_follows_a_single_partial_project(monkeypatch):
     assert (await project.status()).overall is InstallState.PARTIAL
 
 
+def _wire_stale(monkeypatch, flags):
+    """One default-actions project 'app' on h0; *flags* are (installed, current) pairs."""
+    products = [
+        _FakeItem("app", installed=i, current=c, name=f"p{n}") for n, (i, c) in enumerate(flags)
+    ]
+    _wire_lab(monkeypatch, ["app"], _FakeCtx([_FakeHost("h0", [], products=products)]))
+
+
+@pytest.mark.asyncio
+async def test_status_reports_an_out_of_date_product_without_changing_the_state(monkeypatch):
+    _wire_stale(monkeypatch, [(True, False), (True, True)])
+    st = await project.status()
+    assert st.overall is InstallState.INSTALLED
+    assert st.projects == {"app": InstallState.INSTALLED}
+    assert st.out_of_date == {"app": ["h0/p0"]}
+
+
+@pytest.mark.asyncio
+async def test_status_asks_currency_only_of_an_installed_project(monkeypatch):
+    # A PARTIAL project is already going to be installed; its freshness is not news.
+    _wire_stale(monkeypatch, [(True, False), (False, False)])
+    st = await project.status()
+    assert st.overall is InstallState.PARTIAL
+    assert st.out_of_date == {}
+
+
+@pytest.mark.asyncio
+async def test_status_of_a_current_lab_carries_no_out_of_date_entries(monkeypatch):
+    _wire_stale(monkeypatch, [(True, True)])
+    assert (await project.status()).out_of_date == {}
+
+
 @pytest.mark.asyncio
 async def test_status_aggregate_is_uninstalled_when_every_counted_project_is(monkeypatch):
     _wire_status(monkeypatch, {"base": (None, [False]), "app": (None, [False])})
@@ -1868,6 +1908,66 @@ async def test_ensure_installed_already_installed_is_a_skip_not_a_fresh_install(
     _wire(monkeypatch, projects=["app"], state=InstallState.INSTALLED)
     result = await project.ensure_installed()
     assert result.status is Status.Skipped  # "nothing to converge", not "installed it"
+
+
+def _stale_status(monkeypatch, out_of_date):
+    async def scripted(*, opts=None):
+        del opts
+        return ProjectStatus(
+            overall=InstallState.INSTALLED,
+            projects={"app": InstallState.INSTALLED},
+            out_of_date=out_of_date,
+        )
+
+    monkeypatch.setattr(orchestrator, "status", scripted)
+
+
+@pytest.mark.asyncio
+async def test_ensure_installed_updates_an_installed_lab_that_is_out_of_date(monkeypatch):
+    lab = _wire(monkeypatch, projects=["app"])
+    _stale_status(monkeypatch, {"app": ["h0/p"]})
+    result = await project.ensure_installed()
+    assert _verbs(lab.events) == ["install"]  # a plain install: no teardown first
+    assert result.is_ok
+    assert result.status is not Status.Skipped
+
+
+@pytest.mark.asyncio
+async def test_ensure_installed_skips_an_installed_lab_with_nothing_out_of_date(monkeypatch):
+    lab = _wire(monkeypatch, projects=["app"])
+    _stale_status(monkeypatch, {})
+    result = await project.ensure_installed()
+    assert _verbs(lab.events) == []
+    assert result.status is Status.Skipped
+
+
+@pytest.mark.asyncio
+async def test_ensure_installed_reports_the_update_install_s_failure(monkeypatch):
+    lab = _wire(monkeypatch, projects=["app"], failing=("app", "install"))
+    _stale_status(monkeypatch, {"app": ["h0/p"]})
+    result = await project.ensure_installed()
+    assert _verbs(lab.events) == ["install"]
+    assert not result.is_ok
+
+
+@pytest.mark.asyncio
+async def test_ensure_uninstalled_tears_down_an_out_of_date_or_partly_installed_project(
+    monkeypatch,
+):
+    # Presence alone decides: a project whose one product is installed but not
+    # current, and one with a second product not installed, are both torn down.
+    for flags in ([(True, False)], [(True, False), (False, False)]):
+        products = [
+            _FakeItem("app", installed=i, current=c, name=f"p{n}") for n, (i, c) in enumerate(flags)
+        ]
+        events: list = []
+        cls = _recording_actions(events, [], [])
+        _register_actions("app", cls)
+        _wire_lab(monkeypatch, ["app"], _FakeCtx([_FakeHost("h0", events, products=products)]))
+        _wire_infra(monkeypatch, events)
+        assert not await project.is_uninstalled()
+        await project.ensure_uninstalled()
+        assert "uninstall" in _verbs(events), flags
 
 
 @pytest.mark.asyncio

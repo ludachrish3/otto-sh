@@ -164,6 +164,16 @@ class ProjectStatus:
     ``[project]`` reports a row per project rather than nothing at all.
     """
 
+    out_of_date: "dict[str, list[str]]" = field(default_factory=dict)
+    """Per INSTALLED project, the ``"<host id>/<product>"`` products that are not current.
+
+    Keyed by project name, and present only for a project that answered
+    INSTALLED and named at least one product
+    (:meth:`otto.project.actions.ProjectActions.out_of_date`). It never changes
+    :attr:`overall` or the exit code: an out-of-date product is installed, and
+    ``install --ensure`` updates it.
+    """
+
 
 class Cleanliness(enum.Enum):
     """Tri-state cleanliness answer for one thing ``cleanup`` would take off.

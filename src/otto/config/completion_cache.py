@@ -309,7 +309,11 @@ CACHE_FILENAME = "completion_cache.json"
 #      it is dropped. A verb a class inherits unchanged from a built-in class
 #      carries "inherits", that class's name; a view verb without it is
 #      rebuilt from its rows (the key's absence is never an error).
-SCHEMA_VERSION = 36
+# v37: the declared container ids sit under every docker-capable host of a
+#      lab, not only the default parent and the hosts a scope targets: any
+#      of them can be a `--parent` or a `docker_compose` product's host. The
+#      shape is unchanged; a v36 entry would under-offer, so it is dropped.
+SCHEMA_VERSION = 37
 
 # A conftest holds no test of its own, but pytest loads it before collecting
 # anything under its directory, so the per-file tables watch every one.
@@ -2614,34 +2618,20 @@ def _placeholder_parents_by_lab(
     """Each lab to every parent a run may place its declared containers on; none: absent.
 
     A run places a lab's placeholders under the default parent among the
-    hosts its participating projects target
-    (``otto.docker.compose.register_declared_container_hosts``), which a TAB,
-    loading no lab, cannot judge. So this is the superset: the lab's
+    hosts its participating projects target, and under the host of each
+    ``docker_compose`` product
+    (``otto.docker.compose.register_declared_container_hosts``); a verb's
+    ``--parent`` may name any docker-capable host. A TAB, loading no lab,
+    judges none of that, so this is the superset: the lab's
     canonical default parent (:func:`_default_parents_by_lab`, the whole lab
-    and every project), then each other docker-capable host of the lab that
-    some project declaring a ``[project]`` scope targets
-    (:func:`~otto.config.scope.project_targets`, its ``host_patterns``
-    included), in the lab's host order. Any project's patterns count, not
-    only a docker declarer's: a scoped run chooses among the union of its
-    participating declared projects' targets (every host when no project
-    declares a scope, which is the canonical parent's case). The patterns
-    only ever widen the answer here, at write time; a TAB never narrows by
-    them.
+    and every project), then every other docker-capable host of the lab, in
+    the lab's host order. A host that cannot run docker is never a parent.
     """
-    from .scope import project_targets
-
     canonical = _default_parents_by_lab(projects, resolution, profiles)
-    scopes = [p.project_scope for p in projects if p.project_scope is not None]
     out: dict[str, list[str]] = {}
     for lab, summaries in sorted(_summaries_by_lab(projects, resolution, profiles).items()):
         parents = [canonical[lab]] if lab in canonical else []
-        parents += [
-            s.id
-            for s in summaries
-            if s.docker_capable
-            and s.id not in parents
-            and any(project_targets(scope, lab, s.id) for scope in scopes)
-        ]
+        parents += [s.id for s in summaries if s.docker_capable and s.id not in parents]
         if parents:
             out[lab] = parents
     return out

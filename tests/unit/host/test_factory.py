@@ -955,7 +955,7 @@ class TestProductProviders:
 
         register_product_provider(
             lambda host: (
-                [SimpleNamespace(name="myapp", owner=None, cov_dir=None)]
+                [SimpleNamespace(name="myapp", owner=None, cov_dir=None, uses_cov_dir=True)]
                 if host.os_type == "unix"
                 else None
             )

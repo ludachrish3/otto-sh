@@ -166,10 +166,8 @@ def check_project_images(project: Project, image_names: "Iterable[str] | None" =
     every image it will build BEFORE the first build and before its dry-run
     arm, since the answer is settled from configuration alone.
     """
-    wanted = None if image_names is None else set(image_names)
-    for image in project.docker_settings.images:
-        if wanted is None or image.name in wanted:
-            check_declared_paths(project.name, image)
+    for image in selected_images(project, image_names):
+        check_declared_paths(project.name, image)
 
 
 @final
@@ -370,6 +368,48 @@ async def _build_one(
     return ImageBuild(image.name, found, image_id, result)
 
 
+def selected_images(project: Project, image_names: "Iterable[str] | None") -> list[DockerImage]:
+    """Return *project*'s declared images, narrowed to *image_names* when given, in declared order.
+
+    The one image selection every build path and its checks share.
+    """
+    images = project.docker_settings.images
+    if image_names is None:
+        return list(images)
+    wanted = set(image_names)
+    return [img for img in images if img.name in wanted]
+
+
+@final
+@dataclass(frozen=True)
+class PlannedBuild:
+    """One image :func:`build_images` builds: where its inputs stage and with what flags."""
+
+    key: str
+    """The staging key its inputs go under (:func:`build_staging_key`)."""
+    image: DockerImage
+    """The declared image to build."""
+    options: BuildOptions
+    """The ``docker build`` flags it is built with: the caller's, or none added."""
+
+
+def planned_builds(
+    project: Project,
+    *,
+    image_names: "Iterable[str] | None" = None,
+    options: "BuildOptions | None" = None,
+) -> list[PlannedBuild]:
+    """Return what :func:`build_images` builds for these arguments, in order. PURE.
+
+    The one place the build's staging key, image selection and options are
+    decided: :func:`build_images` iterates it, and a planner given the same
+    arguments names the same builds.
+    """
+    key = build_staging_key(project.name)
+    opts = options or BuildOptions()
+    return [PlannedBuild(key, image, opts) for image in selected_images(project, image_names)]
+
+
 async def build_images(
     *,
     project: Project,
@@ -405,11 +445,8 @@ async def build_images(
     if not settings.images:
         return {}
 
-    selected = (
-        [img for img in settings.images if img.name in set(image_names)]
-        if image_names is not None
-        else list(settings.images)
-    )
+    planned = planned_builds(project, image_names=image_names, options=options)
+    selected = [p.image for p in planned]
 
     # Settled from configuration, so it refuses a dry run too (check_project_images).
     for image in selected:
@@ -431,8 +468,7 @@ async def build_images(
             detail="No context was staged and no image was built.",
         )
 
-    key = build_staging_key(project.name)
     results: dict[str, ImageBuild] = {}
-    for image in selected:
-        results[image.name] = await _build_one(parent, key, image, options or BuildOptions())
+    for build in planned:
+        results[build.image.name] = await _build_one(parent, build.key, build.image, build.options)
     return results

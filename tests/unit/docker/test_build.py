@@ -423,3 +423,33 @@ async def test_build_images_stages_under_the_suffixed_stack_key(tmp_path, monkey
 
     cmds = [c.args[0] for c in parent.exec.call_args_list]
     assert any(c.endswith(f" {ROOT}/otto-project1-u/build/api") for c in cmds), cmds
+
+
+@pytest.mark.asyncio
+async def test_a_generator_of_image_names_builds_every_image_it_names(tmp_path):
+    """The selection is read once: a one-shot iterable still selects what it names."""
+    from types import SimpleNamespace
+
+    from otto.docker import build as build_mod
+    from tests._fixtures.fake_project import fake_project
+
+    images = []
+    for name in ("one", "two", "three"):
+        ctx = tmp_path / name
+        ctx.mkdir()
+        (ctx / "Dockerfile").write_text("FROM alpine\n")
+        images.append(DockerImage(name=name, dockerfile=ctx / "Dockerfile", context=ctx))
+    project = fake_project("p", docker_settings=SimpleNamespace(images=tuple(images)))
+    built: list[str] = []
+
+    async def _one(_parent, _key, image, _options):
+        built.append(image.name)
+        return SimpleNamespace(name=image.name)
+
+    with patch.object(build_mod, "_build_one", _one):
+        results = await build_mod.build_images(
+            project=project, parent=object(), image_names=(n for n in ("three", "one"))
+        )
+
+    assert built == ["one", "three"]
+    assert list(results) == ["one", "three"]

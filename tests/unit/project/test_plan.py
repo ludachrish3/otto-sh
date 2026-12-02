@@ -24,6 +24,8 @@ from tests._fixtures.fake_project import fake_project
 class _Planned:
     """A product/dev tool whose plan is scripted."""
 
+    creates_hosts = False
+
     def __init__(self, name, owner, plan):
         self.name, self.owner, self._plan = name, owner, plan
 
@@ -129,8 +131,8 @@ def test_install_lists_every_owned_product_in_declaration_order_and_lifts_its_ga
 
 
 _ALREADY_INSTALLED = (
-    "already installed: each product's is_installed is read first; an installed "
-    "product is neither staged nor installed"
+    "already installed: each product's is_installed and is_current are read first; "
+    "an installed, current product is neither staged nor installed"
 )
 
 
@@ -230,11 +232,13 @@ def test_an_overriding_host_class_is_a_gap_on_that_host(monkeypatch):
 
 
 _ENSURE_RECOVER = (
-    "whether the lab is already installed (--ensure skips the whole install when it is; "
+    "whether the lab is already installed and current "
+    "(--ensure skips the whole install when it is; "
     "a partial install is torn down first because --recover-partial is on)"
 )
 _ENSURE_OVER_PARTIAL = (
-    "whether the lab is already installed (--ensure skips the whole install when it is; "
+    "whether the lab is already installed and current "
+    "(--ensure skips the whole install when it is; "
     "--no-recover-partial installs over a partial install as it stands)"
 )
 
@@ -1087,3 +1091,41 @@ def test_the_plan_agrees_with_the_run_when_every_project_overrides_with_another_
     converges = walk.source.build(InstallOptions).ensure
     assert converges is (argv == "--ensure")
     assert (_ENSURE_RECOVER in project.gaps) is converges
+
+
+class _CreatingPlanned(_Planned):
+    creates_hosts = True
+
+
+def _phased_hosts():
+    return [
+        _Host("plain", products=[_Planned("app", "r1", _plan(install=["i"]))]),
+        _Host("parent", products=[_CreatingPlanned("stack", "r1", _plan(install=["up"]))]),
+        _Host("parent.stack.web", products=[_Planned("web", "r1", _plan(install=["i"]))]),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("name", "order"),
+    [
+        ("install", ["parent", "plain", "parent.stack.web"]),
+        ("uninstall", ["plain", "parent.stack.web", "parent"]),
+        ("cleanup", ["plain", "parent.stack.web", "parent"]),
+        ("install-tools", ["plain", "parent", "parent.stack.web"]),
+    ],
+)
+def test_the_previews_show_the_phased_host_order_the_real_run_uses(monkeypatch, name, order):
+    ctx = _Ctx(_phased_hosts())
+    _wire(monkeypatch, ["r1"], ctx)
+    [project] = plan_instruction(name=name, ctx=ctx, kwargs={})
+    assert [h.host_id for h in project.hosts] == order
+
+
+def test_without_a_creating_product_the_previews_keep_the_fleet_order(monkeypatch):
+    hosts = _phased_hosts()
+    hosts[1].products = [_Planned("stack", "r1", _plan(install=["up"]))]
+    for name in ("install", "uninstall", "cleanup"):
+        ctx = _Ctx(hosts)
+        _wire(monkeypatch, ["r1"], ctx)
+        [project] = plan_instruction(name=name, ctx=ctx, kwargs={})
+        assert [h.host_id for h in project.hosts] == ["plain", "parent", "parent.stack.web"]

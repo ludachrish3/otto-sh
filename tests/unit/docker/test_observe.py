@@ -7,7 +7,6 @@ import pytest
 
 from otto.config.scope import DockerUseCase
 from otto.docker import deployment as observe_deployment
-from otto.docker import observe as observe_mod
 from otto.docker.deployment import UseCaseResolution
 from otto.docker.observe import (
     CONTAINERS_PROBE,
@@ -256,7 +255,9 @@ async def test_compose_ps_runs_docker_compose_ps_with_the_project_on_every_actin
 ):
     with (
         _resolved_each(lab, tmp_path),
-        patch.object(observe_mod, "use_case_project", return_value="unix-integration-x") as project,
+        patch(
+            "otto.docker.deployment.use_case_project", return_value="unix-integration-x"
+        ) as project,
     ):
         report = await compose_ps(use_case="integration", all=True)
     assert [h.host_id for h in report.hosts] == ["test3", "alt2"]
@@ -271,7 +272,7 @@ async def test_compose_ps_without_all_asks_for_the_running_containers_only(
 ):
     with (
         _resolved_each(lab, tmp_path),
-        patch.object(observe_mod, "use_case_project", return_value="p"),
+        patch("otto.docker.deployment.use_case_project", return_value="p"),
     ):
         report = await compose_ps(use_case="integration", parent="test3")
     assert [h.command for h in report.hosts] == ["docker compose -p p ps"]
@@ -283,7 +284,7 @@ async def test_compose_ps_hands_parent_and_provide_to_the_shared_resolution(
 ):
     with (
         _resolved_each(lab, tmp_path) as resolve,
-        patch.object(observe_mod, "use_case_project", return_value="p"),
+        patch("otto.docker.deployment.use_case_project", return_value="p"),
     ):
         await compose_ps(use_case="integration", parent="alt2", provide={"cap": "r1"})
     assert resolve.call_args == call("integration", parent="alt2", provide={"cap": "r1"})
@@ -299,7 +300,7 @@ async def test_compose_ps_without_a_parent_covers_the_fleet_even_where_deploy_wo
     # ... but a listing names no parent, so it asks every capable host.
     with (
         _resolved_each(lab, tmp_path) as resolve,
-        patch.object(observe_mod, "use_case_project", return_value="p"),
+        patch("otto.docker.deployment.use_case_project", return_value="p"),
     ):
         report = await compose_ps(use_case="integration")
     assert [h.host_id for h in report.hosts] == ["test3", "alt2"]
@@ -310,7 +311,7 @@ async def test_compose_ps_without_a_parent_covers_the_fleet_even_where_deploy_wo
 async def test_compose_ps_with_a_parent_covers_exactly_that_host(lab, tmp_path, two_hosts):
     with (
         _resolved_each(lab, tmp_path) as resolve,
-        patch.object(observe_mod, "use_case_project", return_value="p"),
+        patch("otto.docker.deployment.use_case_project", return_value="p"),
     ):
         report = await compose_ps(use_case="integration", parent="alt2")
     assert [h.host_id for h in report.hosts] == ["alt2"]
@@ -320,7 +321,7 @@ async def test_compose_ps_with_a_parent_covers_exactly_that_host(lab, tmp_path, 
 def test_resolve_compose_logs_names_the_services_and_carries_the_flags(lab, tmp_path, two_hosts):
     with (
         _resolved_each(lab, tmp_path),
-        patch.object(observe_mod, "use_case_project", return_value="p") as project,
+        patch("otto.docker.deployment.use_case_project", return_value="p") as project,
     ):
         targets = resolve_compose_logs(
             use_case="integration", services=["api"], parent="test3", tail="5", timestamps=True
@@ -341,7 +342,7 @@ def test_resolve_compose_logs_never_mistakes_a_project_named_logs_for_the_verb(
 ):
     with (
         _resolved_each(lab, tmp_path),
-        patch.object(observe_mod, "use_case_project", return_value="logs-integration-x"),
+        patch("otto.docker.deployment.use_case_project", return_value="logs-integration-x"),
     ):
         (target,) = resolve_compose_logs(use_case="integration", services=["api"], parent="test3")
     assert target.command == "docker compose -p logs-integration-x logs api"
@@ -354,7 +355,7 @@ def test_resolve_compose_logs_names_the_requested_services_on_the_one_parent(
     lab.hosts["test3"].docker_priority = 10
     with (
         _resolved_each(lab, tmp_path),
-        patch.object(observe_mod, "use_case_project", return_value="p"),
+        patch("otto.docker.deployment.use_case_project", return_value="p"),
     ):
         targets = resolve_compose_logs(use_case="integration", services=["db"])
     assert [(t.parent.id, t.command) for t in targets] == [
@@ -366,7 +367,7 @@ def test_compose_logs_without_a_parent_targets_the_ranked_host_only(lab, tmp_pat
     lab.hosts["test3"].docker_priority = 10
     with (
         _resolved_each(lab, tmp_path) as resolve,
-        patch.object(observe_mod, "use_case_project", return_value="p"),
+        patch("otto.docker.deployment.use_case_project", return_value="p"),
     ):
         targets = resolve_compose_logs(use_case="integration")
     assert [t.parent.id for t in targets] == ["test3"]
@@ -379,7 +380,7 @@ async def test_compose_logs_at_a_tie_refuses_by_the_rule_while_compose_ps_still_
 ):
     with (
         _resolved_each(lab, tmp_path),
-        patch.object(observe_mod, "use_case_project", return_value="p"),
+        patch("otto.docker.deployment.use_case_project", return_value="p"),
     ):
         with pytest.raises(DockerVerbError) as exc:
             resolve_compose_logs(use_case="integration")
@@ -392,7 +393,7 @@ def test_compose_logs_with_a_parent_targets_that_host(lab, tmp_path, two_hosts):
     lab.hosts["test3"].docker_priority = 10
     with (
         _resolved_each(lab, tmp_path),
-        patch.object(observe_mod, "use_case_project", return_value="p"),
+        patch("otto.docker.deployment.use_case_project", return_value="p"),
     ):
         targets = resolve_compose_logs(use_case="integration", parent="alt2")
     assert [t.parent.id for t in targets] == ["alt2"]
@@ -412,7 +413,7 @@ def test_resolve_compose_logs_refuses_an_undeclared_service_naming_the_declared_
 async def test_compose_logs_execs_its_target_and_keeps_dockers_text(lab, tmp_path, two_hosts):
     with (
         _resolved_each(lab, tmp_path),
-        patch.object(observe_mod, "use_case_project", return_value="p"),
+        patch("otto.docker.deployment.use_case_project", return_value="p"),
     ):
         report = await compose_logs(use_case="integration", parent="alt2", since="1h")
     assert [(h.host_id, h.command) for h in report.hosts] == [
@@ -425,7 +426,7 @@ async def test_compose_logs_execs_its_target_and_keeps_dockers_text(lab, tmp_pat
 async def test_compose_verbs_ask_the_daemon_quietly(lab, tmp_path, two_hosts):
     with (
         _resolved_each(lab, tmp_path),
-        patch.object(observe_mod, "use_case_project", return_value="p"),
+        patch("otto.docker.deployment.use_case_project", return_value="p"),
     ):
         await compose_ps(use_case="integration", parent="test3")
         await compose_logs(use_case="integration", parent="test3")

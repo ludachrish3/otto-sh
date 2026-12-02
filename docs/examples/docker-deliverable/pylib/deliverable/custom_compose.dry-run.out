@@ -1,0 +1,28 @@
+$ otto --lab example_lab -n run install
+docker-deliverable
+  docker-host
+    install  api-stack  BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker build -t deliverable-api:latest -f /tmp/otto-docker-admin/otto-docker-deliverable-me/build/deliverable-api/Dockerfile /tmp/otto-docker-admin/otto-docker-deliverable-me/build/deliverable-api
+                        sh /tmp/otto-docker-admin/example_lab-deliverable-me/compose/otto-env.sh docker compose -p example_lab-deliverable-me -f /tmp/otto-docker-admin/example_lab-deliverable-me/compose/0/api.yml up -d --remove-orphans
+  edge
+  not checked:
+    docker-host: api-stack: any env_file: sidecar the compose files name (found only by reading them)
+    docker-host: api-stack: if the staged files are gone from docker-host, teardown falls back to the project label
+    docker-host: api-stack: the files install stages on docker-host first (the build contexts, the compose files and the env launcher)
+    docker-host: api-stack: whether the running stack is current
+    docker-host: already installed: each product's is_installed and is_current are read first; an installed, current product is neither staged nor installed
+
+$ otto --lab example_lab -n run uninstall
+docker-deliverable
+  edge
+  docker-host
+    uninstall  api-stack  sh /tmp/otto-docker-admin/example_lab-deliverable-me/compose/otto-env.sh docker compose -p example_lab-deliverable-me -f /tmp/otto-docker-admin/example_lab-deliverable-me/compose/0/api.yml down --timeout 1
+                          docker image rm deliverable-api:latest
+  not checked:
+    edge: product logs: each product's get_logs files and its debug_log_globs are collected before anything is removed
+    edge: debug logs: no globs declared; nothing is swept
+    docker-host: api-stack: any env_file: sidecar the compose files name (found only by reading them)
+    docker-host: api-stack: if the staged files are gone from docker-host, teardown falls back to the project label
+    docker-host: api-stack: the files install stages on docker-host first (the build contexts, the compose files and the env launcher)
+    docker-host: api-stack: whether the running stack is current
+    docker-host: product logs: each product's get_logs files and its debug_log_globs are collected before anything is removed
+    docker-host: debug logs: no globs declared; nothing is swept

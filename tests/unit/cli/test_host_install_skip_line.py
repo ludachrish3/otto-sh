@@ -1,6 +1,6 @@
 """``otto host <id> install`` tells the user which products it passed over (#367).
 
-An installed product is neither staged nor installed, and the one line that
+An installed, current product is neither staged nor installed, and the one line that
 says so must reach the terminal: the dispatch seam the CLI composes runs the
 verb, and the production console handler renders what the user sees.
 """

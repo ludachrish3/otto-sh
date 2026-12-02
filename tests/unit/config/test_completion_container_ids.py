@@ -142,3 +142,41 @@ def test_an_id_two_projects_declare_names_both_owners(tmp_path):
     assert owners == {"server47.integration.api": ["acme", "beta"]}, "physical hosts are absent"
     assert "server47" in collect_host_ids(projects)
     assert set(owners) <= set(collect_host_ids_by_lab(projects)["east"])
+
+
+def test_every_docker_capable_host_offers_the_ids_without_a_declared_scope(tmp_path):
+    """Any docker-capable host can be a ``--parent`` (or a ``docker_compose`` product's host).
+
+    No project declares a scope, so a run places the lab's placeholders under
+    the default parent only; completion over-offers the ids under every
+    docker-capable host of the lab, and never under one that cannot run docker.
+    """
+    labs_dir = tmp_path / "labs"
+    labs_dir.mkdir()
+    creds = [{"login": "u", "password": "p"}]
+    capable = {"docker_capable": True}
+    write_lab_json(
+        labs_dir / "lab.json",
+        [
+            {"ip": "10.0.0.1", "element": "main", "labs": ["east"], "creds": creds}
+            | capable
+            | {"docker_priority": 5},
+            {"ip": "10.0.0.2", "element": "spare", "labs": ["east"], "creds": creds} | capable,
+            {"ip": "10.0.0.3", "element": "plain", "labs": ["east"], "creds": creds},
+        ],
+    )
+    docker = DockerSettings(
+        composes=(_compose("core", "api"),),
+        use_cases=(DockerUseCase(name="integration", composes=("core",)),),
+    )
+    project = fake_project(
+        "acme",
+        lab_sources=json_lab_sources(labs_dir.parent, [labs_dir]),
+        root=labs_dir.parent,
+        docker_settings=docker,
+    )
+    ids = set(collect_host_ids([project]))
+
+    assert "main.integration.api" in ids, "the default parent"
+    assert "spare.integration.api" in ids, "a non-default docker-capable host"
+    assert not any(i.startswith("plain.") for i in ids), "plain cannot run docker"

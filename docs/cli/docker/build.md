@@ -165,6 +165,9 @@ Otto copies the archive to the host unopened and gives it to docker on stdin
 then a path inside the archive and is not checked locally, so a wrong path is
 docker's error, relayed.
 
+Because otto never opens the archive, an archive `context` takes no
+`context_files`: settings that give it any are refused when they load.
+
 ## Dry run
 
 Under `--dry-run` (see {doc}`../dry-run`) the verb prints its plan and builds

@@ -336,7 +336,9 @@ def test_factory_applies_declared_entries_alongside_providers_after_the_lab_stam
     _factory_world()
     with registering_project("coderepo"):
         product_mod.register_product_provider(
-            lambda host: [SimpleNamespace(name="extra", owner=None, cov_dir="/tmp/extra")]
+            lambda host: [
+                SimpleNamespace(name="extra", owner=None, cov_dir="/tmp/extra", uses_cov_dir=True)
+            ]
         )
         dev_tool_mod.register_dev_tool_provider(
             lambda host: [SimpleNamespace(name="extra-tool", owner=None)]

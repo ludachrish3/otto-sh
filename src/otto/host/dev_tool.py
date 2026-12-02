@@ -345,6 +345,7 @@ def register_dev_tool_kind(
     factory: "KindFactory[DevTool] | Ref",
     *,
     overwrite: bool = False,
+    kind_class: "type[DevTool] | Ref | None" = None,
 ) -> None:
     """Register a dev tool *kind* — the code a ``[[dev_tools]]`` entry binds to.
 
@@ -359,12 +360,19 @@ def register_dev_tool_kind(
     *factory* may be a :class:`~otto.registry.Ref` (``"module:function"``),
     imported and checked when a declared entry first names the kind.
 
+    *kind_class* is the kind's :class:`DevTool` class, so a ``[[dev_tools]]``
+    ``class =`` entry may subclass it, exactly as
+    :func:`~otto.host.product.register_product_kind`'s *kind_class*.
+
     Raises
     ------
     TypeError
-        If *factory* is not callable.
+        If *factory* is not callable, or *kind_class* has no ``from_entry``
+        classmethod (a ``Ref``'d one is checked once imported).
     """
-    DEV_TOOL_KINDS.register(name=name, entry=KindEntry(factory), overwrite=overwrite)
+    DEV_TOOL_KINDS.register(
+        name=name, entry=KindEntry(factory, kind_class=kind_class), overwrite=overwrite
+    )
 
 
 def apply_declared_dev_tools(host: "Host") -> None:
@@ -462,12 +470,25 @@ def apply_dev_tool_providers(host: "Host") -> None:
 
 def _register_builtin_kinds() -> None:
     """Register otto's built-in kinds by reference; no kind module is imported here."""
-    for kind, module, factory in [
-        ("shell", "otto.host.shell_kind", "_shell_tool_kind"),
-        ("kmod", "otto.host.kmod_tool_kind", "_kmod_tool_kind"),
-        ("kmodcov", "otto.host.kmod_tool_kind", "_kmodcov_tool_kind"),
+    for kind, module, factory, cls in [
+        ("shell", "otto.host.shell_kind", "_shell_tool_kind", "otto.host.dev_tool:ShellTool"),
+        (
+            "kmod",
+            "otto.host.kmod_tool_kind",
+            "_kmod_tool_kind",
+            "otto.host.kmod_tool_kind:KmodTool",
+        ),
+        (
+            "kmodcov",
+            "otto.host.kmod_tool_kind",
+            "_kmodcov_tool_kind",
+            "otto.host.kmod_tool_kind:KmodcovTool",
+        ),
     ]:
-        DEV_TOOL_KINDS.register(name=kind, entry=KindEntry(Ref(target=f"{module}:{factory}")))
+        DEV_TOOL_KINDS.register(
+            name=kind,
+            entry=KindEntry(Ref(target=f"{module}:{factory}"), kind_class=Ref(target=cls)),
+        )
 
 
 _register_builtin_kinds()

@@ -4,12 +4,19 @@
 *How-to guide.*
 
 This page builds one image and deploys it with values from the lab. It covers
-two jobs:
+four jobs:
 
 - your Dockerfile `ADD`s a tarball that lives elsewhere in your project, outside
   the image's build context;
 - your compose file needs a lab host's address, such as the device the
-  container talks to.
+  container talks to;
+- `otto run install` should build the image and bring the stack up, and
+  `otto run cleanup` should take it down;
+- a program under test is installed into the container, and its coverage
+  counters are written to a directory the compose file mounts.
+
+Steps 1 to 3 deploy the stack by hand with `otto docker compose up`. Steps 4
+to 7 make it a product, so the ordinary `otto run` commands do it.
 
 Download {download}`docker-deliverable.tar.gz </_static/generated/examples/docker-deliverable.tar.gz>`
 and unpack it:
@@ -23,11 +30,14 @@ Its layout:
 ```text
 docker-deliverable/
 ├── .otto/settings.toml
-├── lab_data/lab.json            # docker-host (the parent) and edge (a unix host)
+├── lab_data/lab.json            # docker-host (the parent: it runs the containers), edge
 ├── docker/api/
 │   ├── Dockerfile
-│   └── compose.yml
-├── output/compose-up-dry-run.txt # what the preview in step 3 prints
+│   ├── compose.yml
+│   └── deliverable.env          # more env for the stack (step 4)
+├── src/agent/agent.c            # the program under test (step 5)
+├── output/                      # what the previews in steps 3, 4 and 7 print
+├── pylib/deliverable/           # not used here: the kind's customization example
 └── third_party/sdk/sdk-1.0.tar.gz
 ```
 
@@ -77,8 +87,8 @@ key that names a file the context already holds: otto never replaces a file
 you committed. The complete list is in
 {ref}`Files from outside the context <docker-build-context-files>`.
 
-An archive `context` (a `.tar.gz` and the like) is sent to docker unopened, so
-`context_files` with one is refused when settings load.
+An archive `context` takes no `context_files`
+([Tarball contexts](build.md#tarball-contexts)).
 
 The context's `.dockerignore` still applies on the build host, to the added
 files too. A key it excludes is not available to `ADD` or `COPY`.
@@ -92,7 +102,8 @@ Lab data reaches a compose file in two halves, and each half is written in
 its own file.
 
 **The compose file** reads ordinary compose variables, `${EDGE_ADDR}` and
-`${PARENT_ADDR}`. It has no otto syntax in it:
+`${PARENT_ADDR}`. It has no otto syntax in it. (`${LOG_LEVEL}` and the
+`volumes` entry are for steps 4 and 5.)
 
 ```{literalinclude} ../../examples/docker-deliverable/docker/api/compose.yml
 :language: yaml
@@ -107,7 +118,8 @@ not exist. The `extra_hosts` line reads `${EDGE_ADDR}` a second time, so
 the name `edge` resolves to the same address inside the container.
 
 **The settings file** gives those variables their values, in the use-case's
-`env` table:
+`env` table. A use-case is otto's name for a set of compose files deployed
+together on one host ({doc}`use-cases`):
 
 ```{literalinclude} ../../examples/docker-deliverable/.otto/settings.toml
 :language: toml
@@ -132,13 +144,14 @@ reference has a namespace, then for `host` a host id, then a fact:
   host the stack is deployed on: the one `--parent` names or, without it,
   the one the lab's default rule picks ({ref}`Which host <docker-which-host>`).
   In this example that is `docker-host`, the lab's only `docker_capable`
-  host. Its `addr` is again that host's `ip`.
+  host (a lab host field: {doc}`../../configuration/lab/host-fields`). Its `addr` is again that host's `ip`.
 
 This is the example's lab file. Each lab element here has one host, which
 takes the element's `name` as its id. That is the simple case: an element
 with boards or slots forms its ids differently ({ref}`host-identity`), and
-`host.<id>` needs the real id. The host must also be a **unix** lab host in
-the project's scope. The highlighted lines are the two `ip`
+`host.<id>` needs the real id. The host must also be a **unix** lab host
+(`os_type = "unix"`) that the project's `[project]` table admits
+({ref}`project-scope`). The highlighted lines are the two `ip`
 fields the references read:
 
 ```{literalinclude} ../../examples/docker-deliverable/lab_data/lab.json
@@ -168,8 +181,8 @@ file, and docker compose does not know the syntax.
 :::
 
 Because the compose file reads only plain variables, it also runs without otto: set
-`EDGE_ADDR` and `PARENT_ADDR` in your shell and run `docker compose up` from
-`docker/api/`.
+`EDGE_ADDR`, `PARENT_ADDR` and `LOG_LEVEL` in your shell and run
+`docker compose up` from `docker/api/`.
 
 ## 3. Preview, then deploy
 
@@ -200,18 +213,224 @@ directory on the parent after the login they give, and an empty login is
 refused ({ref}`docker-staging`).
 
 Then deploy for real. `--build` builds the image on the parent first, with
-the tarball in its context:
+the tarball in its context. `--env-file` gives the compose file its
+`LOG_LEVEL` (step 4 says where that file comes in):
 
 ```console
-$ otto --lab example_lab docker compose up --build deliverable
+$ otto --lab example_lab docker compose up --build --env-file docker/api/deliverable.env deliverable
 ```
 
 The container sees `EDGE_ADDR=192.0.2.20` and `PARENT_ADDR=192.0.2.10`, the
 addresses in `lab_data/lab.json`. Use your own lab's name and host ids in
-place of `example_lab` and `edge`, and change `[project] lab_patterns` in
+place of `example_lab`, `docker-host` and `edge`, here and in the settings
+of steps 4 and 5, and change `[project] lab_patterns` in
 `.otto/settings.toml` to match your lab: it names `example_lab`, and a
 project whose `lab_patterns` match no loaded lab is inactive
 ({doc}`../projects`).
 
+Take the stack down again before step 4:
+
+```console
+$ otto --lab example_lab docker compose down deliverable
+```
+
+(docker-deliverable-product)=
+## 4. Make the stack a product
+
+Deploying by hand is fine while you work on the stack. To have
+`otto run install` build and bring it up, and `otto run cleanup` take it
+down, declare it as a `docker_compose` product of the host that runs it:
+
+```{literalinclude} ../../examples/docker-deliverable/.otto/settings.toml
+:language: toml
+:start-after: "# doc: begin products"
+:end-before: "# doc: end products"
+```
+
+`api-stack` is the stack:
+
+- `use_case` names the use-case of step 2. Its own project must declare it.
+  Every key of the entry is described in {ref}`docker-compose-kind`.
+- `match` puts the product on `docker-host`, which must be
+  `docker_capable` in the lab file. The stack is deployed there, whatever
+  the default parent is.
+- `env_files` is a list of `KEY=VALUE` files that go into the stack's
+  environment, as `--env-file` did in step 3. A relative path is anchored to
+  the project root. Here it gives `LOG_LEVEL`:
+
+  ```{literalinclude} ../../examples/docker-deliverable/docker/api/deliverable.env
+  :language: text
+  ```
+
+- The product builds the images by default, as `--build` did. Set
+  `build = false` to bring the stack up with the images already on the host.
+
+`agent` is the program under test. Step 5 explains it.
+
+Every key the kind takes, and what it refuses when the lab loads, is in
+{ref}`docker-compose-kind`.
+
+Preview the install. Like step 3's preview, it contacts no host:
+
+```{literalinclude} ../../examples/docker-deliverable/output/run-install.dry-run.out
+:language: console
+```
+
+`docker-host` comes first. The `api-stack` lines are the build and the same
+`up` as step 3. The `not checked:` lines name what the preview cannot know
+without the host. They include the files the install sends there first, and
+whether a stack that is already running is current. Then `docker-host.deliverable.api`
+gets the agent. That host is the stack's `api` container: otto names a
+container `<parent>.<use_case>.<service>`, and it is a lab host from the
+moment the lab loads, before the stack has ever run. `edge` has no products,
+so it has no lines.
+
+## 5. Put a program under test in the container
+
+The container is an ordinary lab host, so the program under test is an
+ordinary `shell` product matched to it ({doc}`../../configuration/declared-products-tools`).
+Otto adds no coverage machinery for containers. The `agent` entry in step 4:
+
+- `match` names the container's host id (a regex, so the dots are escaped).
+- `stage_dir` is set so the agent lands at a known path,
+  `/opt/deliverable`, which the `install`, `check` and `uninstall` commands
+  name.
+- `instrumented = true` says the agent is built with coverage, so `cleanup`
+  sweeps its counters and the previews show that whether or not
+  `build/agent` is built yet ({ref}`the coverage lifecycle <cov-dir-lifecycle>`).
+- `cov_dir = "/cov/agent"` is where its counters go. `/cov` is the
+  directory `compose.yml` mounts from the docker host
+  (`/tmp/deliverable-cov:/cov`), so the counters are files on
+  `docker-host` as well as in the container. Put `cov_dir` in a directory
+  *under* the mount, never the mount point itself: `cleanup` removes the
+  emptied `cov_dir`.
+- `install` runs the agent once with `GCOV_PREFIX` and `GCOV_PREFIX_STRIP`
+  set from the `{cov_dir}` and `{gcov_prefix_strip}`
+  [placeholders](../../configuration/declared-products-tools.md#placeholders), so there
+  are counters to fetch right after the install. In your project, your tests
+  run the program with the same two variables ({doc}`../cov/instrumenting/gcc`).
+
+`[coverage] hosts` names the container, so `otto cov get` collects from it:
+
+```{literalinclude} ../../examples/docker-deliverable/.otto/settings.toml
+:language: toml
+:start-after: "# doc: begin coverage"
+:end-before: "# doc: end coverage"
+```
+
+Build the agent with coverage on. The container runs alpine, which has no
+glibc, so link it statically, on a machine of the docker host's
+architecture:
+
+```console
+$ mkdir -p build
+$ gcc --coverage -O0 -static -o build/agent src/agent/agent.c
+```
+
+Then install:
+
+```console
+$ otto --lab example_lab run install
+```
+
+`docker-host` installs first: otto builds the image, sends the compose file
+and an env launcher to the host, and runs `docker compose up`. Then the rest
+of the fleet, including the `api` container that just started: otto creates
+`/opt/deliverable` in the container, copies `build/agent` there, and runs
+the `install` command ({ref}`the order <stacks-that-are-products>`). The agent prints `agent: ok` and writes its counters
+under `/cov/agent`.
+
+`otto --lab example_lab run status` now reports the project installed, and
+exits 0.
+
+Fetch the coverage while the stack is up, and before `cleanup`, which
+removes the counters ({ref}`the coverage lifecycle <cov-dir-lifecycle>`). `otto cov get` needs the project
+in a git repository ({doc}`../cov/get`); with no tiers declared it writes
+to the implicit `e2e` tier ({doc}`../cov/three-tiers`). Commit the example
+first:
+
+```console
+$ git init -q && git add -A && git commit -qm "docker deliverable example"
+$ otto --lab example_lab cov get
+```
+
+Otto reads `/cov/agent` through the container host, as it reads any file in
+a container, and writes one `capture.json` for `docker-host.deliverable.api`
+/ `agent` ({doc}`../cov/get`). The mount is not what otto reads. It is what
+keeps the counters when the container goes: `otto run uninstall`, or an
+update that recreates the container (step 6), leaves them in
+`/tmp/deliverable-cov` on `docker-host`. Otto still reads them only through
+the container, so `otto cov get` fails for the agent while the stack is down
+({ref}`coverage-container-host-example`):
+bring the stack back with `otto run install`, then fetch.
+
+## 6. Change an input, and install again
+
+Otto keeps a receipt of what it deployed ({ref}`docker-compose-kind`). Change something the stack is
+built or deployed from, for example `LOG_LEVEL=debug` in
+`docker/api/deliverable.env`, and ask for the status:
+
+```console
+$ otto --lab example_lab run status
+```
+
+The project is still installed and the exit code is still 0, with one more
+line after the table ({ref}`run-status`):
+
+```text
+  docker-host/api-stack: installed, out of date (run install to update)
+```
+
+Install again:
+
+```console
+$ otto --lab example_lab run install
+```
+
+An installed product is normally skipped; one that is not current is
+updated instead ({ref}`class-entries`, ground rule 3). Otto builds and runs
+`up` again. Compose recreates the container, because its
+environment changed. The new container does not have the agent, so the
+agent's `check` fails and it is installed again. The counters from the first
+install are still in the mount, and the agent adds to them.
+
+Which changes make a stack out of date, and which ones otto cannot see, are
+listed in {ref}`docker-compose-kind`, with when a stack brought up by hand
+counts as the product's.
+
+## 7. Clean up
+
+Preview the cleanup:
+
+```{literalinclude} ../../examples/docker-deliverable/output/run-cleanup.dry-run.out
+:language: console
+```
+
+The container and the other hosts go first, together: the agent is
+uninstalled, and its counters and staged file are removed. `docker-host`
+goes last: the product's logs are collected, each service's
+`docker compose logs` as `<service>.log`, then the stack goes down, then the
+files otto staged for the project there are removed
+({ref}`the order <stacks-that-are-products>`).
+
+```console
+$ otto --lab example_lab run cleanup
+```
+
+`otto run uninstall` takes the agent and the stack down in the same order,
+and keeps the counters and the files otto staged on `docker-host`.
+
+`cleanup` removes `/cov/agent`, which is `/tmp/deliverable-cov/agent` on
+`docker-host`, but not the mount source `/tmp/deliverable-cov` itself:
+otto never removes it; docker creates it when the container starts
+({ref}`cleanup-leaves`). Remove it with
+`otto --lab example_lab host docker-host exec --sudo 'rm -rf /tmp/deliverable-cov'`
+when you no longer want it.
+
+The image stays on `docker-host`: otto removes no image ({ref}`cleanup-leaves`).
+{ref}`customize-docker-compose-product` is a subclass of this product's
+class that removes it.
+
 See also: {doc}`build` (what a build stages and refuses), {doc}`use-cases`
-(the use-case model and its env channels).
+(the use-case model and its env channels), {ref}`docker-compose-kind` (the
+product kind), {doc}`../run/defaults` (the install and cleanup order).

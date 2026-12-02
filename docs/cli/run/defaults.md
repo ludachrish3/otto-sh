@@ -112,7 +112,8 @@ order to take a lab down in is {ref}`teardown-recipe`.
 **`--ensure` and `--recover-partial`.** `--ensure` turns `install` into a
 converge, which is also what an `ensure("installed")` marker does before a
 test. It reads the lab's state first ([Reading `status`](#reading-status)). An
-installed lab is a skip, and an uninstalled one is installed. A partially
+installed lab is a skip, unless a product on it is out of date: then the
+install runs, and updates that product. An uninstalled lab is installed. A partially
 installed lab is not topped up: with `--recover-partial` (on by default) otto
 runs `uninstall` over the whole lab, every project and every product, then
 installs everything again. If that uninstall fails, nothing is installed.
@@ -122,6 +123,43 @@ are installed. That recovery runs
 `uninstall`, never `cleanup`, so it leaves coverage data alone
 ({ref}`the coverage lifecycle <cov-dir-lifecycle>`).
 
+(stacks-that-are-products)=
+
+## Stacks that are products
+
+A `docker_compose` product ({ref}`docker-compose-kind`) brings up lab hosts
+when it installs: its stack's containers, which can carry products of their
+own. For a project that declares one, the default bodies work in two phases,
+by host:
+
+- `install` installs the hosts that carry such a product first, on their
+  own. It then lists the fleet again, so the containers the stack just
+  brought up are live hosts, and installs every other host. The second
+  phase runs only when the first one succeeded: when the stack's host
+  fails to install, the other hosts are not attempted.
+- `uninstall` and `cleanup` work the other way round: every other host
+  first, then the stack's host last, with all of the project's products on
+  it. The products in the containers are uninstalled, and with `cleanup`
+  their coverage counters and staged files are removed, while the containers
+  still exist ({ref}`the coverage lifecycle <cov-dir-lifecycle>`). Then the
+  stack goes down.
+
+Each preview (`otto -n run install`, `uninstall`, `cleanup`) lists the
+hosts in the order that command walks them. A project with no such product walks its fleet once, as above.
+
+The phases belong to the default bodies. A project that overrides
+`install`, `uninstall` or `cleanup` gets none in the body it overrides, and
+one that overrides `uninstall` gets none in `cleanup` either. These bodies
+are the project's instructions, not the product hooks of the same names
+({doc}`../host/capabilities/products`): a project `uninstall` override that
+does not call `super().uninstall()` runs no product's `uninstall` hook unless
+it runs one itself, so the stack stays up, and so does its `cleanup`, which
+calls that override. The phases are
+also per project: a project whose products live in another project's stack
+must declare that project in its `[dependencies]`
+({doc}`../../configuration/settings`), so the stack is up before
+it installs and goes down after it uninstalls.
+
 ## What a run prints
 
 Each host says what became of every product as it goes: `staged`, then
@@ -129,7 +167,8 @@ Each host says what became of every product as it goes: `staged`, then
 message. `install` reads each product's installed check first, so a product
 that is already there prints `skipped — already installed` and is neither
 staged nor installed again. There is no force mode: to install it again, run
-`uninstall` first. A run over several hosts and products therefore shows which one passed
+`uninstall` first. The one exception is an installed product that is not
+current ({ref}`class-entries`, ground rule 3). A run over several hosts and products therefore shows which one passed
 and which one stopped it. `stage`, `uninstall`, the dev-tool install and the
 dev-tool uninstall report the same way.
 
@@ -414,7 +453,9 @@ stack's files (where its builds stage too) and each of its use-cases' files. `ot
 them, because the next `down` reads them back to scope what it stops. So a
 compose project that still has containers under its label, running or stopped,
 keeps its staging, and `cleanup` comes back `Skipped` naming it: `cleanup`
-never takes a stack down. A stack whose containers cannot be listed keeps its
+never takes a stack down, except a stack declared as a `docker_compose`
+product, whose uninstall is part of `cleanup` ([Stacks that are
+products](#stacks-that-are-products)). A stack whose containers cannot be listed keeps its
 staging the same way, and `--full` shows its project's row as unknown. The
 trees are named for the current `OTTO_COMPOSE_SUFFIX` (or your login when it
 is unset; see
@@ -601,6 +642,8 @@ and carries on. `--require-product-logs` is how a run whose whole purpose was
 the logs turns an empty haul into a failure, and it is asked only of hosts the
 project actually has products on.
 
+(run-status)=
+
 ## Reading `status`
 
 `otto run status` prints each counted project's state and exits on the lab-level
@@ -611,6 +654,17 @@ aggregate, so a script can branch without parsing the table:
 | `0` | INSTALLED | every counted project is installed |
 | `1` | UNINSTALLED | every counted project is uninstalled |
 | `2` | PARTIAL | anything in between — `otto run install --ensure` recovers it |
+
+In a project that is installed, a product that is not current (its
+`is_current` answers False, as a `docker_compose` stack's does when its
+inputs changed; {ref}`docker-compose-kind`) gets one line after the table:
+
+```text
+  docker-host/api-stack: installed, out of date (run install to update)
+```
+
+It is still installed: the line changes neither the project's state nor the
+exit code. `otto run install`, and `install --ensure`, update it.
 
 A project with nothing to say about its install state — no products anywhere, no
 registered actions, a docs-only project — is **not counted**: it is absent from the

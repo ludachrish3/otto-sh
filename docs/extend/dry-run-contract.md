@@ -179,6 +179,18 @@ and `exec` (and `load`, for a kind that loads) record each call as a line in the
 vocabulary above, run the kind's hooks against it, and compare the recorded
 lines with `plan(host)`.
 
+One built-in kind is held to a weaker form. A `docker_compose` product's
+install stages many files on the parent before it builds: the build
+contexts, the compose files, an env launcher, and probes and a receipt
+around them ({ref}`docker-compose-kind`). Its plan does not list those line
+by line. It shows the build commands and the `up` command for install, and
+the `down` through the staged files for uninstall, and its `unchecked` lines
+name the staging it leaves out. Its check is that the plan's lines appear, in
+order, among the commands a real install and then uninstall record. The
+`down` the plan shows is the one teardown runs after an install. When the
+staged files are gone, teardown falls back to a `down` by the compose
+project's label instead, which the plan names as an `unchecked` line.
+
 ## The library contract, for test and script authors
 
 Everything above is about the CLI. If you write tests, instructions or

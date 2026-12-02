@@ -79,19 +79,33 @@ from .session import (
 from .shell_quote import path_operand, shell_operand
 from .transfer.registry import connection_protocol
 
+_ONE_OFF_FILTER = "--filter label=com.docker.compose.oneoff=False"
+"""Leaves ``docker compose run`` one-offs out: they carry the project and service labels too."""
+
 
 def stack_containers_command(
     project: str,
     *,
     all: bool = False,  # noqa: A002 -- docker's flag name
+    fmt: str | None = None,
+    exclude_one_offs: bool = False,
 ) -> str:
-    """Build the ``docker ps`` command listing compose project *project*'s container ids.
+    """Build the ``docker ps`` command listing compose project *project*'s containers.
 
     Matches by the compose project label. *all* adds ``-a`` so a stopped
-    container is listed too.
+    container is listed too. By default it prints ids (``-q``); *fmt* is a
+    ``--format`` template printed instead (docker ignores a custom format
+    beside ``-q``, so the two never combine). *exclude_one_offs* leaves
+    ``docker compose run`` one-offs out.
     """
-    flags = "-aq" if all else "-q"
-    return f"docker ps {flags} --filter label=com.docker.compose.project={shlex.quote(project)}"
+    flags = ("a" if all else "") + ("" if fmt is not None else "q")
+    listed = f"docker ps -{flags} " if flags else "docker ps "
+    command = f"{listed}--filter label=com.docker.compose.project={shlex.quote(project)}"
+    if exclude_one_offs:
+        command += f" {_ONE_OFF_FILTER}"
+    if fmt is not None:
+        command += f" --format {shlex.quote(fmt)}"
+    return command
 
 
 def compose_container_probe(
@@ -110,7 +124,7 @@ def compose_container_probe(
     return (
         f"{stack_containers_command(project, all=all)} "
         f"--filter label=com.docker.compose.service={shlex.quote(service)} "
-        "--filter label=com.docker.compose.oneoff=False"
+        f"{_ONE_OFF_FILTER}"
     )
 
 

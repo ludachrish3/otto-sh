@@ -410,6 +410,41 @@ async def test_extra_files_key_that_escapes_is_refused(tmp_path):
         )
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["otto-receipt.json", "./otto-receipt.json"])
+async def test_an_extra_file_named_like_the_receipt_is_refused(tmp_path, key):
+    """The deploy receipt is staged beside the launcher; an adapter cannot shadow it."""
+    from otto.docker.receipt import RECEIPT_NAME
+
+    assert key.endswith(RECEIPT_NAME)
+    parent = _parent(tmp_path)
+    text = "services: {api: {image: x}}\n"
+    with pytest.raises(UseCaseResolutionError, match="receipt"):
+        await stage_use_case(
+            parent, "p", [ComposeFileToStage("core", text, tmp_path)], "", extra_files={key: "x"}
+        )
+    assert parent.put.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_staging_wipes_the_compose_dir_before_the_first_write(tmp_path):
+    """An older receipt goes with the rest of the old staging: nothing stale survives a restage."""
+    parent = _parent(tmp_path)
+    order: list[str] = []
+    parent.exec.side_effect = lambda cmd, *a, **kw: order.append(cmd) or _ok()
+    parent.put.side_effect = lambda paths, dest, mode=None: (
+        order.append(f"put {dest}") or Result(status=Status.Success)
+    )
+    text = "services: {api: {image: x}}\n"
+    await stage_use_case(parent, "p", [ComposeFileToStage("core", text, tmp_path)], "")
+
+    base = compose_dir(ROOT, "p")
+    wipes = [i for i, c in enumerate(order) if c.startswith(f"rm -rf {base} ")]
+    puts = [i for i, c in enumerate(order) if c.startswith("put ")]
+    assert wipes, order
+    assert wipes[0] < puts[0]
+
+
 # ---------------------------------------------------------------------------
 # M1: previously-dead failure arms
 # ---------------------------------------------------------------------------
@@ -528,7 +563,15 @@ def test_read_back_orders_the_files_by_their_index_not_by_the_walk():
     base = compose_dir(ROOT, "p")
     files = [f"{i}/h{i}.yml" for i in range(11)]
     walk = _walked(
-        base, [*reversed(files), "otto-env.sh", "extra.yml", "0/app.env", "3/conf/x.yml"]
+        base,
+        [
+            *reversed(files),
+            "otto-env.sh",
+            "otto-receipt.json",
+            "extra.yml",
+            "0/app.env",
+            "3/conf/x.yml",
+        ],
     )
 
     staged = _read_back(walk, ROOT, "p")
