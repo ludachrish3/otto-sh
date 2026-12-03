@@ -857,6 +857,10 @@ name	otto.host.app_shell:AppShellActiveError	class
 mro	otto.host.app_shell:AppShellActiveError	{otto.errors:OttoError} @builtin:builtins.RuntimeError @builtin:builtins.Exception @builtin:builtins.BaseException
 call	otto.host.app_shell:AppShellActiveError	sync	@builtin:builtins.RuntimeError
 abstract	otto.host.app_shell:AppShellActiveError	-
+name	otto.host.app_shell:AppShellExitedError	class
+mro	otto.host.app_shell:AppShellExitedError	{otto.errors:OttoError} @builtin:builtins.RuntimeError @builtin:builtins.Exception @builtin:builtins.BaseException
+call	otto.host.app_shell:AppShellExitedError	sync	PK:message:- KO:command:- KO:retcode:- KO:output:-
+abstract	otto.host.app_shell:AppShellExitedError	-
 name	otto.host.app_shell:AppShellLaunchError	class
 mro	otto.host.app_shell:AppShellLaunchError	{otto.errors:OttoError} @builtin:builtins.RuntimeError @builtin:builtins.Exception @builtin:builtins.BaseException
 call	otto.host.app_shell:AppShellLaunchError	sync	PK:message:- KO:launch:- KO:retcode:- KO:output:-

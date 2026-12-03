@@ -220,3 +220,33 @@ async def test_on_write_runs_before_the_shell_sees_the_write():
     with pytest.raises(OSError, match="no"):
         await s.send("hello\n")
     assert s.shell.writes == seen
+
+
+@pytest.mark.asyncio
+async def test_a_line_that_ends_the_app_prints_its_output_then_the_end_record():
+    shell = DialectShell(app_replies={"bye\n": "closing\n"}, app_exits_on={"bye\n": 3}, **_APP)
+    s = await opened_stream_session(shell)
+    m = s.markers
+    await _framed_launch(s, m)
+    await s.expect("mysql> ")
+    await s.send("bye\n")
+    assert "".join(s._chunks) == f"closing\n{m.end_prefix}3__\n"
+    assert shell.mode == "bash"
+    assert shell.pending is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.timeout(5)
+async def test_a_stray_line_at_the_shell_is_answered_or_blocks_it():
+    shell = DialectShell(app_exits_on={"bye\n": 0}, stray_blocks=frozenset({"cat\n"}), **_APP)
+    s = await opened_stream_session(shell)
+    await _framed_launch(s, s.markers)
+    await s.expect("mysql> ")
+    await s.send("bye\n")
+    s._chunks.clear()
+    await s.send("SELECT 1\n")
+    assert "".join(s._chunks) == "bash:SELECT 1\n" + shell.ps1
+    s._chunks.clear()
+    await s.send("cat\n")
+    await _probe(s)
+    assert list(s._chunks) == []

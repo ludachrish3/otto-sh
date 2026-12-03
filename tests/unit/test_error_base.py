@@ -77,6 +77,7 @@ from otto.env.backends import UvNotFoundError
 from otto.errors import EnsureStateError, FieldError, OttoError, describe_refused
 from otto.host.app_shell import (
     AppShellActiveError,
+    AppShellExitedError,
     AppShellLaunchError,
     AppShellTimeoutError,
     ParseMismatch,
@@ -284,6 +285,7 @@ CASES: list[tuple[type[BaseException], type[BaseException]]] = [
     (HostLoopError, RuntimeError),
     (HostLoopForcedError, RuntimeError),
     (AppShellActiveError, RuntimeError),
+    (AppShellExitedError, RuntimeError),
     (AppShellLaunchError, RuntimeError),
     (AppShellTimeoutError, TimeoutError),
     (WaitTimeoutError, TimeoutError),

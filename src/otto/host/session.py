@@ -1054,6 +1054,9 @@ class AppLeave(enum.Enum):
     INTERRUPT = "interrupt"
     """The application is in an unknown state, so it is interrupted and the shell confirmed."""
 
+    NOTHING = "nothing"
+    """The application is known to have exited, so nothing is typed and the shell confirmed."""
+
 
 class ShellSession(ABC):
     """Abstract base for persistent shell sessions.
@@ -2152,11 +2155,31 @@ class ShellSession(ABC):
         Raises asyncio.TimeoutError if the pattern isn't seen within timeout.
         Marks the session as dead if EOF is received or the transport is lost.
         """
+        return (await self._expect_outcome(pattern, timeout=timeout))[0]
+
+    async def _expect_outcome(
+        self,
+        pattern: str | re.Pattern[str],
+        *,
+        timeout: float,
+        or_end: bool = False,
+    ) -> tuple[str, int | None]:
+        """Wait for *pattern*, or with *or_end* for a launch's END record too: ``expect``'s body.
+
+        Returns the text :meth:`expect` returns and ``None``; with *or_end*,
+        a read whose text holds the END record (the application the launch
+        started has exited) returns the RAW text before the record and its
+        status instead, the record consumed. The read is the launch's own
+        (``_build_combined_pattern`` with *started*), so the prompt and the
+        record are told apart as a launch tells them.
+        """
         await self._ensure_ready()
         self._require_alive()
         compiled = re.compile(pattern) if isinstance(pattern, str) else pattern
+        if or_end:
+            compiled = self._build_combined_pattern(None, started=compiled)
         try:
-            return await result_within(
+            data = await result_within(
                 self.read_transport_until(pattern=compiled),
                 timeout=timeout,
             )
@@ -2175,6 +2198,10 @@ class ShellSession(ABC):
         except asyncio.CancelledError:
             self._needs_recovery = True
             raise
+        record = self._end_record_in(data) if or_end else None
+        if record is None:
+            return data, None
+        return record, self._end_record_status(data)
 
     async def run_cmd(
         self,
@@ -2344,6 +2371,8 @@ class ShellSession(ABC):
         ``AppLeave.INTERRUPT`` is for an application in an unknown state
         (a prompt wait timed out): it is interrupted and the shell
         confirmed (``_recover_session``), with no graceful quit.
+        ``AppLeave.NOTHING`` is for an application known to have exited (its
+        END record was read): nothing is typed, the shell is only confirmed.
 
         The session is flagged for recovery before anything that can raise
         or await, and the flag is cleared only once the confirm returned
@@ -2353,7 +2382,9 @@ class ShellSession(ABC):
         command.
         """
         self._needs_recovery = True
-        if isinstance(typing, AppLeave):
+        if typing is AppLeave.NOTHING:
+            await self._confirm_recovered(deadline=deadline)
+        elif typing is AppLeave.INTERRUPT:
             await self._recover_session(deadline=deadline)
         else:
             if announce is not None:
@@ -2709,6 +2740,15 @@ class ShellSession(ABC):
         if self._end_pattern.search(data) is None:
             return None
         return self._before_end_record(data)
+
+    def _end_record_status(self, data: str) -> int:
+        """Return the status the END record in *data* carries, as the frame reads it.
+
+        Called only where a read consumed an application's END record
+        (``_expect_outcome``); a command's status is read from its whole
+        buffer instead.
+        """
+        return self._frame.extract_retcode(data, m=self._markers)
 
     def _log_rest(
         self,
@@ -4601,14 +4641,43 @@ class HostSession:
                 command for a pattern to match — see
                 :func:`~otto.host.host.refuse_declined_match`.
         """
+        return (await self._expect_outcome(pattern, timeout=timeout))[0]
+
+    async def _expect_outcome(
+        self,
+        pattern: str | re.Pattern[str],
+        *,
+        timeout: float,
+        ended: Callable[[int], None] | None = None,
+    ) -> tuple[str, int | None]:
+        """:meth:`expect`'s body; with *ended*, the read may also end on a launch's END record.
+
+        Without *ended* the session's ``expect`` reads and the status is
+        ``None``. With it the session's ``_expect_outcome`` reads for the
+        prompt or the END record; on the record *ended* is called with its
+        status BEFORE anything is logged, then the raw text before the
+        record is logged (never the record) and returned with the status.
+        """
         from .host import _validate_timeout
 
         timeout = _validate_timeout(timeout)
         if is_dry_run():
             refuse_declined_match(pattern, self._host_id, self._log_command)
-        result = await self._session.expect(pattern, timeout=timeout)
-        _relay_expect_read(self._session, result, self._log_output, self._fold_log(LogMode.NORMAL))
-        return result
+        status: int | None = None
+        if ended is None:
+            text = await self._session.expect(pattern, timeout=timeout)
+        else:
+            text, status = await self._session._expect_outcome(  # noqa: SLF001 -- this module's own session
+                pattern, timeout=timeout, or_end=True
+            )
+            if status is not None:
+                ended(status)
+        _relay_expect_read(self._session, text, self._log_output, self._fold_log(LogMode.NORMAL))
+        return text, status
+
+    def _unmapped(self, text: str) -> str:
+        """Return *text* with the session's terminal mapping undone (``_undo_terminal_mapping``)."""
+        return self._session._undo_terminal_mapping(text)  # noqa: SLF001 -- this module's own session
 
     @property
     def _brackets_launch(self) -> bool:

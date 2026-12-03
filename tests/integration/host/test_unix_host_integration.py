@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 
-from otto.host.app_shell import AppShell, AppShellLaunchError
+from otto.host.app_shell import AppShell, AppShellExitedError, AppShellLaunchError
 from otto.host.connections import teardown_step
 from otto.host.errors import UnsupportedOptionError
 from otto.host.host import Host, exec_own
@@ -348,6 +348,21 @@ class TestAppShellLaunch:
             assert session.reads_a_terminal
             async with _PyRepl.attach(session) as py:
                 assert "42" in (await py.cmd("print(6 * 7)")).value
+            assert (await session.run("echo one")).only.value == "one"
+            assert (await session.run("echo two")).only.value == "two"
+
+    @pytest.mark.asyncio
+    async def test_a_cmd_that_ends_the_app_raises_at_once_on_a_terminal_session(self, host1: Host):
+        async with await host1.open_session("appshell_exited_app") as session:
+            assert session.reads_a_terminal
+            async with _PyRepl.attach(session) as py:
+                assert "42" in (await py.cmd("print(6 * 7)")).value
+                with pytest.raises(AppShellExitedError) as caught:
+                    await py.cmd("import os; os._exit(3)")
+                assert (caught.value.command, caught.value.retcode) == (
+                    "import os; os._exit(3)",
+                    3,
+                )
             assert (await session.run("echo one")).only.value == "one"
             assert (await session.run("echo two")).only.value == "two"
 
