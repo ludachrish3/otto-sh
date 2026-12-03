@@ -2,9 +2,10 @@
 
 *Reference.*
 
-`otto link` lists the lab's **static links**, degrades their traffic and
-clears it again. To carry traffic across hosts instead, see
-{doc}`../tunnel/index`.
+`otto link` lists the lab's **static links**, degrades their traffic and clears
+it again. To carry traffic across hosts instead, see {doc}`../tunnel/index`.
+The rules and walkthroughs for `otto link` are under `otto link` in
+{doc}`../topics`.
 
 A link is declared in `lab.json`'s `links` section or derived from each
 host's management `hop` (see {ref}`lab-links`). A link is where `tc qdisc`
@@ -169,13 +170,4 @@ impair
 repair
 list
 check
-```
-
-```{toctree}
-:caption: Topics
-:hidden:
-
-in-path
-port-scoped
-safety
 ```

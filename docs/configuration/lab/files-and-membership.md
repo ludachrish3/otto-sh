@@ -78,7 +78,7 @@ is composed from the element's name and the host's `board` and `slot` —
 {ref}`host-identity` gives the rules and a worked example.  `--list-hosts`
 also prints `local`, the built-in host every lab holds, and `--show-lab`
 shows each host's address
-([Inspecting what a lab holds](../../cli/index.md#inspecting-what-a-lab-holds)).
+([Inspecting what a lab holds](../../cli/selecting-a-lab.md#inspecting-what-a-lab-holds)).
 
 ### Splitting a lab across files
 

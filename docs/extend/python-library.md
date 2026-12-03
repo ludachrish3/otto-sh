@@ -432,7 +432,7 @@ call never prunes old run directories: only an `otto` CLI run's `--log-days`
 retention on the same xdir does, so a script that runs often without the CLI
 leaves `$OTTO_HOME/otto-xdir` to grow. The tree
 these directories share with the CLI is described in
-[Output directories](../cli/index.md#output-directories).
+[Output directories](../cli/output-directories.md).
 
 ## Running tests from Python
 

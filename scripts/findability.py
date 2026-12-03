@@ -31,11 +31,11 @@ Three commands are for the person running a study:
   with one wrapper per task of :data:`TASKS_FILE` (``RUN/<task id>.sh``, which
   runs this tool with that task's trail) and ``RUN/tasks.md`` listing each
   task's question and wrapper. ``--changed BASE`` takes only the tasks whose
-  answer pages the branch added or changed since BASE (a section's index
-  takes its section's tasks; the home page, ``tasks`` and ``overview``, or a
-  change to the site's navigation, theme or search, take the whole set), and
-  refuses a new page, other than an index, that no task answers; ``--task``
-  names tasks by id.
+  answer pages the branch added or changed since BASE (a section's index or
+  ``cli/topics`` takes its directory's tasks; the home page, ``tasks`` and
+  ``overview``, or a change to the site's navigation, theme or search, take
+  the whole set), and refuses a new page, other than an index or
+  ``cli/topics``, that no task answers; ``--task`` names tasks by id.
 - ``score RUN``: read the trails of the tasks the run prepared and print its
   table: per task, whether
   the answer was one of the task's pages, the steps it took, the first step
@@ -386,8 +386,14 @@ def doc_page(path: str) -> str | None:
     return None
 
 
-def _is_index(page: str) -> bool:
-    return page == "index" or page.endswith("/index")
+HUB_PAGES = ("index", "cli/topics")
+"""Page names that list a section's pages rather than answer a question: a
+section's ``index``, and ``cli/topics``, which lists the topic pages beside the
+command reference. A hub covers every task answered under its directory."""
+
+
+def _is_hub(page: str) -> bool:
+    return page in HUB_PAGES or page.endswith("/index")
 
 
 def parse_name_status(lines: list[str]) -> tuple[list[str], list[str], bool]:
@@ -446,8 +452,8 @@ def docs_dirty(repo: Path = REPO_ROOT) -> bool:
 def _covers(page: str, task: dict) -> bool:
     if page in WHOLE_SET_PAGES:
         return True
-    if _is_index(page):
-        prefix = page.removesuffix("index")
+    if _is_hub(page):
+        prefix = page.rsplit("/", 1)[0] + "/" if "/" in page else ""
         return any(a.startswith(prefix) for a in task["answers"])
     return page in task["answers"]
 
@@ -464,11 +470,12 @@ def pick_tasks(
 
     With *ids*, the named tasks. With *whole* (a restructure), or neither *ids*
     nor *added*/*changed*, every task. Otherwise every task a touched page
-    covers: a page covers the tasks it answers; a section's ``index`` covers
-    every task answered under its section; the home page, ``tasks`` and
-    ``overview`` cover the whole set. Raises :class:`StudyError` for an unknown
-    id, and for an added page, other than an index, that no task answers: a
-    new page comes with the question it exists to answer.
+    covers: a page covers the tasks it answers; a section's ``index`` or
+    ``cli/topics`` covers every task answered under its directory; the home
+    page, ``tasks`` and ``overview`` cover the whole set. Raises
+    :class:`StudyError` for an unknown id, and for an added page, other than an
+    index or ``cli/topics``, that no task answers: a new page comes with the
+    question it exists to answer.
     """
     if ids:
         known = {t["id"]: t for t in tasks}
@@ -479,7 +486,7 @@ def pick_tasks(
     if whole or (added is None and changed is None):
         return tasks, []
     answered = {page for t in tasks for page in t["answers"]}
-    orphans = [p for p in added or [] if p not in answered and not _is_index(p)]
+    orphans = [p for p in added or [] if p not in answered and not _is_hub(p)]
     if orphans:
         raise StudyError(
             "no task answers the new page(s) "

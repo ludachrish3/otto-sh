@@ -31,7 +31,7 @@ starting a run.
   reach for.
 
 - **The gate runs in completion too, on its own terms.** Remote-path tab
-  completion for `otto host <id> get` / `put` ({doc}`../../cli/index`)
+  completion for `otto host <id> get` / `put` ([Remote path completion](../../cli/shell-completion.md#remote-path-completion))
   contacts a lab host, so the same required-resource check runs first — before
   a remote connection is opened. Two deliberate differences from the command
   path: `-R` does *not* bypass it (the loud skip warning has nowhere to print

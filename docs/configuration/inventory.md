@@ -184,7 +184,7 @@ An inventory is declared **once per user**, in otto's user-level settings file:
 `~/.otto/settings.toml` is a new file — otto does not create it, and
 `otto init` does not scaffold it. Create it by hand. `OTTO_HOME` relocates
 otto's home wholesale, and this file with it. See
-[The workspace home](../cli/index.md#the-workspace-home).
+[The workspace home](../cli/workspace-home.md).
 ```
 
 The same table shape works in both places it may be written:

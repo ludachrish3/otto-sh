@@ -68,7 +68,7 @@ chmod 600 ~/.otto/tls/monitor-key.pem
 `~/.otto/tls/` is not derived state: otto cannot rebuild it.  Neither can it
 rebuild `~/.otto/otto-xdir/`, your runs' output; only the workspace directories
 beside them are safe to delete (see
-[The workspace home](../index.md#the-workspace-home)).  Deleting your leaf key
+[The workspace home](../workspace-home.md)).  Deleting your leaf key
 means regenerating the cert.
 ```
 

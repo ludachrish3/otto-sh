@@ -180,7 +180,7 @@ dest_dir: Annotated[Path, Arg(remote_path="dir")]
 ```
 
 The marker only affects tab completion — see
-[Remote path completion](../cli/index.md#remote-path-completion) for what
+[Remote path completion](../cli/shell-completion.md#remote-path-completion) for what
 completion offers and when it stays quiet.  It is rejected on a comma-list or
 `key=value` option (which render as a single string the completer can't split);
 make a completable path list a positional list parameter with

@@ -3,8 +3,9 @@
 *Reference.*
 
 Collect CPU, memory, disk and network metrics from lab hosts, and review them
-in a web dashboard. To monitor a test run as it runs, see
-[Monitoring a run](../test/index.md#monitoring-a-run).
+in a web dashboard. To monitor a test run as it runs, see [Monitoring a
+run](../test/index.md#monitoring-a-run). The rules and walkthroughs for `otto
+monitor` are under `otto monitor` in {doc}`../topics`.
 
 ![One host's CPU, memory, and network charts on a shared time axis, each
 point event drawn as a dashed marker and each span as a shaded band across
@@ -66,16 +67,3 @@ otto monitor <SOURCE>
 
 Which hosts `--hosts` selects from, and what each of the four ways a live run
 can come up empty tells you, are on {doc}`live`.
-
-
-```{toctree}
-:caption: Topics
-:hidden:
-
-live
-review
-dashboard
-serving
-tls-certificates
-metrics
-```

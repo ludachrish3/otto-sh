@@ -20,7 +20,7 @@ pages define. {doc}`defining-hosts/inventory` uses the second,
 `getting-started-inventory/`, which loads the first one's code from
 `../getting-started/libs`, so keep the two beside each other. otto finds a
 project through `OTTOPATH`
-([Environment variables](../../cli/index.md#environment-variables)).
+([Environment variables](../../cli/environment-variables.md)).
 
 ```{toctree}
 :maxdepth: 1

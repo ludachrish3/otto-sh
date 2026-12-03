@@ -98,7 +98,7 @@ listing, a dry run, and the background collection behind a test-name TAB.
 While a session runs, otto points `sys.pycache_prefix` at the workspace
 home's `pycache/` directory, `$OTTO_HOME/<workspace key>/pycache/`
 (`~/.otto/<hash8>-<slug>/pycache/` by default; see
-[The workspace home](../cli/index.md#the-workspace-home)), so your test
+[The workspace home](../cli/workspace-home.md)), so your test
 files, and anything else first imported during the session, are compiled
 there rather than into a `__pycache__` beside them. The prefix is set for
 the session only and removed when it ends. If you export
@@ -286,7 +286,7 @@ need. Three structural choices keep it that way.
 
 The `otto` command also switches off pydantic's plugin lookup, which would
 otherwise open a file in every installed package; `PYDANTIC_DISABLE_PLUGINS`
-under [Environment variables](../cli/index.md#environment-variables) says how
+under [Environment variables](../cli/environment-variables.md) says how
 to turn it back on.
 
 ## What holds these numbers in place

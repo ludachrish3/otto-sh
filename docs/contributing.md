@@ -1,7 +1,7 @@
 # Contributing
 
 Before changing code, start at {doc}`architecture/index` — it has one design
-page per functional area, mirroring the CLI Reference's sections, and each page
+page per functional area, mirroring the CLI Reference's commands, and each page
 ends with a "Where the code lives" section pointing at the modules that
 implement it.
 
@@ -2139,9 +2139,11 @@ the two maintainer pages that the Developing otto toctree also lists,
 The type is named by one line directly under the page's title, exactly
 `*Tutorial.*`, `*How-to guide.*`, `*Reference.*` or `*Explanation.*`, and by
 the captioned toctree that lists the page in its section index. Where a
-section's toctree captions are already structural (`cli/`'s Subcommands,
-Topics and Commands, which tests pin) or name an audience (the root index's
-Start here), the type line alone names the type. A
+section's toctree captions are already structural (`cli/`'s Subcommands, and
+CLI topics' Every command and per-command captions, which
+`tests/unit/docs/test_cli_tree.py` keeps to commands and to topics
+respectively) or name an audience (the root
+index's Start here), the type line alone names the type. A
 **tutorial** walks a newcomer through one worked project in order. A **how-to
 guide** gets a reader who knows the basics through one task. **Reference**
 states rules, fields, flags and errors for lookup, with no walkthrough.
@@ -2207,12 +2209,14 @@ pull request; nothing else makes the step happen.
   `configuration/`, `cli/`, `extend/`, `use/`, `tasks.md`, `installation.md`,
   `overview.md`, `glossary.md`) runs the tasks those pages answer, on its own
   built site, before its final review: `prepare <run> --changed origin/main`
-  picks them from the committed diff. A section's index page takes every task
-  answered in its section; the home page, `tasks.md` and `overview.md` take
-  the whole set. A new page, other than an index, comes with a task: the
-  question it exists to answer, in a reader's words; `prepare` refuses a new
-  page no task answers. A changed page no task answers is listed; add its task
-  when the change is about what a reader comes to that page for. A pull
+  picks them from the committed diff. A section's index page, or
+  `cli/topics.md`, which lists the CLI's topic pages, takes every task
+  answered in its directory; the home page, `tasks.md` and `overview.md` take
+  the whole set. A new page, other than an index or `cli/topics.md`, comes
+  with a task: the question it exists to answer, in a reader's words;
+  `prepare` refuses a new page no task answers. A changed page no task
+  answers is listed; add its task when the change is about what a reader
+  comes to that page for. A pull
   request that changes a rendered page's source (its renderer or its data) or
   a file under `docs/examples/` that pages include names the tasks of the
   pages it changes with `--task`, since those pages are not in the diff. A fix
@@ -2664,7 +2668,7 @@ both, so a Rich upgrade that changes them is noticed.
 The `otto` command's shim (`otto._shim._apply_columns_default`) sets
 `COLUMNS` before the CLI imports anything that builds a Rich console: Rich
 reads `COLUMNS` once, in `Console.__init__`. The rule the user sees is the
-`COLUMNS` row in [Environment variables](cli/index.md#environment-variables);
+`COLUMNS` row in [Environment variables](cli/environment-variables.md);
 the "is this a usable terminal" decision behind it is `otto._terminal`'s, shared
 with the `CONSOLE` size pin in `otto.console` and the login's remote terminal
 size. Keep both of those in that one module.

@@ -172,3 +172,45 @@ id = "hosts-from-own-database"
 ask = "Our machines are listed in an in-house asset database, not NetBox. Can otto read them from it?"
 answers = ["extend/inventory-backends"]
 source = "a task for #1429's Extend lead lines: what a reader comes to that page for"
+
+[[task]]
+id = "global-option-placement"
+ask = "I put --lab at the end of my otto test command and otto rejected it. Where do options like that go?"
+answers = ["cli/global-options"]
+source = "a task for #1483's split of the CLI page: what a reader comes to that page for"
+
+[[task]]
+id = "hosts-in-a-lab"
+ask = "Before I run anything, how do I see which hosts my lab has and how they connect?"
+answers = ["cli/selecting-a-lab"]
+source = "a task for #1483's split of the CLI page: what a reader comes to that page for"
+
+[[task]]
+id = "lab-from-the-shell"
+ask = "I'm tired of typing my lab name on every command. Can my shell remember it?"
+answers = ["cli/environment-variables", "cli/selecting-a-lab", "cli/global-options"]
+source = "a task for #1483's split of the CLI page: what a reader comes to that page for"
+
+[[task]]
+id = "tab-remote-paths"
+ask = "TAB completes remote file paths on one of my hosts but not on another. Why?"
+answers = ["cli/shell-completion"]
+source = "a task for #1483's split of the CLI page: what a reader comes to that page for"
+
+[[task]]
+id = "where-are-my-logs"
+ask = "Where did otto put the logs from the run I just did?"
+answers = ["cli/output-directories", "use/joining"]
+source = "a task for #1483's split of the CLI page: what a reader comes to that page for"
+
+[[task]]
+id = "what-is-dot-otto"
+ask = "My ~/.otto folder is getting big. What is in it, and is it safe to delete?"
+answers = ["cli/workspace-home", "cli/cache/index"]
+source = "a task for #1483's split of the CLI page: what a reader comes to that page for"
+
+[[task]]
+id = "exit-codes-for-ci"
+ask = "Our CI job has to tell a failing test apart from otto itself erroring. How can it tell?"
+answers = ["cli/exit-codes"]
+source = "a task for #1483's split of the CLI page: what a reader comes to that page for"

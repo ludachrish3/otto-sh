@@ -4,7 +4,8 @@
 
 `otto docker` builds container images and deploys **use-case** stacks on the
 lab's docker-capable hosts. To mark which hosts can run containers, see
-{doc}`../../configuration/lab/docker`.
+{doc}`../../configuration/lab/docker`. The rules and walkthroughs for `otto
+docker` are under `otto docker` in {doc}`../topics`.
 
 The containers it brings up become first-class lab hosts: they appear in
 `--list-hosts` and accept every `otto host` verb.
@@ -453,13 +454,4 @@ compose/up
 compose/down
 compose/ps
 compose/logs
-```
-
-```{toctree}
-:caption: Topics
-:hidden:
-
-first-deploy
-use-cases
-deliverable
 ```

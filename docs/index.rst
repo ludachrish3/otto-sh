@@ -46,6 +46,7 @@ Know what you want to do but not where the docs keep it? Start at
    :maxdepth: 2
 
    cli/index
+   cli/topics
    configuration/index
    glossary
    dependencies

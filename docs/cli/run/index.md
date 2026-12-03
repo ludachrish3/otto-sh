@@ -4,7 +4,8 @@
 
 Run **instructions**, the async functions that act on the lab's hosts: each one
 is its own subcommand with typed options. To write an instruction of your own,
-see {doc}`../../setup/writing-instructions`.
+see {doc}`../../setup/writing-instructions`. More on `otto run`:
+{doc}`defaults` and {doc}`taking-a-lab-down`.
 
 ## `otto run --help`
 
@@ -52,7 +53,7 @@ Every `otto run` invocation creates an output directory in the xdir:
 
 The timestamp is UTC with millisecond precision (e.g.
 `run/20260702_143512_042_deploy/`), so directories sort chronologically —
-see the [CLI reference](../index.md#output-directories) for the
+see [Output directories](../output-directories.md) for the
 layout every command uses.  Use the active context's `output_dir` to
 write artifacts there:
 
@@ -102,11 +103,3 @@ The seven first-party project instructions (`install`, `uninstall`, `cleanup`,
 what happens to a project whose declaration admits no host in this run is in
 [When a declaration and the loaded lab
 disagree](defaults.md#when-a-declaration-and-the-loaded-lab-disagree).
-
-```{toctree}
-:caption: Topics
-:hidden:
-
-defaults
-taking-a-lab-down
-```

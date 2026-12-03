@@ -29,7 +29,7 @@ otto host <HOST_ID> get SRC... DEST
 destination directory.  For `put`, sources are local paths; for `get`, sources
 are remote paths.  The remote side of each — `get`'s sources and `put`'s
 destination — completes against the host itself
-([Remote path completion](../index.md#remote-path-completion)).
+([Remote path completion](../shell-completion.md#remote-path-completion)).
 
 Without `-r`, create `DEST` before the transfer: do not rely on it being
 created. What a transfer to a missing `DEST` does depends on the protocol. Over

@@ -4,7 +4,8 @@
 
 The gate that stops a command touching lab hardware you do not hold. otto only
 reads who holds what from your team's own scheduler; to connect that scheduler,
-see {doc}`../../extend/reservation-backends`.
+see {doc}`../../extend/reservation-backends`. The rules and walkthroughs for
+`otto reservation` are under `otto reservation` in {doc}`../topics`.
 
 Otto runs commands against real lab hardware.  If two people kick off
 work against the same rack at the same time, the results of both runs
@@ -244,14 +245,4 @@ Check passes locally but fails in CI
 
 whoami
 check
-```
-
-```{toctree}
-:caption: Topics
-:hidden:
-
-json-backend
-identity
-windows
-skipping
 ```

@@ -18,7 +18,7 @@ line links to the one place that answers it.
 - start working in a project someone else set up — {doc}`use/joining`
 - use several projects in one workspace — [Multi-project workspaces](installation.md#multi-project-workspaces)
 - build my project's Python environment — {doc}`cli/env/index`
-- find where a run wrote its output — [Output directories](cli/index.md#output-directories)
+- find where a run wrote its output — [Output directories](cli/output-directories.md)
 - set otto up for my whole team — {ref}`Setting up otto for a team <team-setup-checklist>`
 - move my machines' facts out of lab files, into a JSON inventory or NetBox — {doc}`configuration/adopting-an-inventory`
 - look up a word these docs use, such as "declared product" or "fleet" — {doc}`glossary`
@@ -29,7 +29,7 @@ line links to the one place that answers it.
 - describe many hosts that are set up the same way — {ref}`When hosts share a shape <lab-config-shared-shape>`
 - split a lab across several files — [Splitting a lab across files](configuration/lab/files-and-membership.md#splitting-a-lab-across-files)
 - use two labs in one run — {ref}`Combining labs with + <combining-labs>`
-- see what a lab holds — [Inspecting what a lab holds](cli/index.md#inspecting-what-a-lab-holds)
+- see what a lab holds — [Inspecting what a lab holds](cli/selecting-a-lab.md#inspecting-what-a-lab-holds)
 - find out where a host's setting came from — {ref}`Where a host's values come from <precedence>`
 - connect over SSH, telnet or a serial console — {ref}`Connection options <connection-options>`
 - give many hosts the same connection settings — {ref}`Product host preferences <host-preferences>`

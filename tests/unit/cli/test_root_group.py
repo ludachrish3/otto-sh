@@ -107,9 +107,7 @@ def test_the_cli_guide_lists_every_group_in_its_table_and_toctree():
     rows = re.findall(r"^\| \[`otto (\S+)`\]", guide, re.MULTILINE)
     assert sorted(rows) == sorted(names), "the Commands table and the registry disagree"
 
-    block = _one_match(
-        r":caption: Commands\n:hidden:\n\n((?:[\w./-]+\n)+)", guide, "Commands toctree"
-    )
+    block = _one_match(r"```\{toctree\}\n:hidden:\n\n((?:[\w./-]+\n)+)", guide, "Commands toctree")
     entries = [line.split("/")[0] for line in block.split()]
     assert sorted(entries) == sorted(names), "the Commands toctree and the registry disagree"
 

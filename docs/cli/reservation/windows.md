@@ -55,7 +55,8 @@ The rules:
 
 ## What tab-completion does with them
 
-Remote-path tab completion ({doc}`../index`) caches its reservation answer for
+Remote-path tab completion
+([Remote path completion](../shell-completion.md#remote-path-completion)) caches its reservation answer for
 up to two minutes, and a booking edge cuts that short. Cross the start or end
 of one of your bookings and the very next TAB re-asks the backend instead of
 trusting a cached answer that a boundary just made wrong. A `None` bound

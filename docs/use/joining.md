@@ -13,8 +13,8 @@ otto --lab my_lab --list-hosts
 otto --lab my_lab run status
 ```
 
-`OTTOPATH` and `OTTO_XDIR` are described in [Environment variables](../cli/index.md#environment-variables). The two list commands are in
-[Inspecting what a lab holds](../cli/index.md#inspecting-what-a-lab-holds),
+`OTTOPATH` and `OTTO_XDIR` are described in [Environment variables](../cli/environment-variables.md). The two list commands are in
+[Inspecting what a lab holds](../cli/selecting-a-lab.md#inspecting-what-a-lab-holds),
 and `run status` is in [Reading status](../cli/run/defaults.md#reading-status).
 The sections below take each step in turn.
 
@@ -39,7 +39,7 @@ export OTTO_XDIR=~/otto-runs
 ```
 
 Global options go **before** the subcommand: `otto --lab my_lab test …`, not
-`otto test --lab my_lab …`. The [global options table](../cli/index.md#global-options) lists them.
+`otto test --lab my_lab …`. The [global options table](../cli/global-options.md) lists them.
 
 ## What's in it
 
@@ -52,7 +52,7 @@ otto --lab my_lab --list-products        # what the project installs, and where
 `--list-hosts` needs `--lab`. Every lab also holds `local`, the machine otto
 runs on. The product table shows each product's kind, its hosts, and the
 directory it is staged to; neither list command contacts a host. See
-[Inspecting what a lab holds](../cli/index.md#inspecting-what-a-lab-holds)
+[Inspecting what a lab holds](../cli/selecting-a-lab.md#inspecting-what-a-lab-holds)
 and {ref}`list-products-flag`.
 
 ```{important}
@@ -64,7 +64,7 @@ where it goes.
 ```
 
 How wide otto renders when its output is piped or captured is set by
-`COLUMNS` ([Environment variables](../cli/index.md#environment-variables)).
+`COLUMNS` ([Environment variables](../cli/environment-variables.md)).
 
 ## Is it installed?
 
