@@ -1847,3 +1847,20 @@ def test_before_tests_sets_collecting_coverage_only_under_cov(
     sessions._before_tests()
     assert ctx.collecting_coverage is collecting
     assert seen == [collecting]
+
+
+def test_a_marker_is_the_projects_when_any_file_under_its_root_registered_it(tmp_path):
+    """#1541: the project's config file and conftests count; pytest's and plugins' do not."""
+    from otto.suite.run import own_markers
+
+    root = tmp_path / "proj"
+    sources = {
+        "hw": [str(root / "tests" / "conftest.py")],
+        "slow": [str(root / "pytest.ini")],
+        "both": ["/site-packages/plugin.py", str(root / "lib" / "plugin.py")],
+        "asyncio": ["/site-packages/pytest_asyncio/plugin.py"],
+        "parametrize": ["/site-packages/_pytest/python.py"],
+        # The install guide puts the virtual environment inside the project.
+        "skipif": [str(root / ".venv" / "lib" / "python3.12" / "site-packages" / "x.py")],
+    }
+    assert own_markers(root, sources) == ["both", "hw", "slow"]

@@ -184,6 +184,7 @@ from .completers import completion_source
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from rich.console import Group, RenderableType
     from rich.panel import Panel
     from rich.tree import Tree
 
@@ -280,7 +281,7 @@ def _markers_completer(ctx: typer.Context, incomplete: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def _render_panels(panels: "list[Panel]") -> None:
+def _render_panels(panels: "Sequence[RenderableType]") -> None:
     from rich.table import Table
 
     table = Table(show_header=False, show_footer=False, box=None, expand=True, padding=(0, 1, 1, 1))
@@ -290,20 +291,34 @@ def _render_panels(panels: "list[Panel]") -> None:
     rprint(table)
 
 
-def _builtin_markers_panel() -> "Panel":
-    """Render the markers otto itself provides, from the one table that registers them."""
+def _shared_markers_column(shared: "list[str]") -> "Group":
+    """Render the markers no project owns, otto's above pytest's and its plugins', in one column.
+
+    otto's own come from the one table that registers them. *shared* are the
+    rest: pytest's built-in markers and those of the plugins installed with
+    otto, each once whatever number of projects knew it.
+    """
+    from rich.console import Group
     from rich.panel import Panel
     from rich.text import Text
 
     from ..suite.markers import OTTO_MARKERS
 
-    content = Text("\n".join(f"• {line}" for line in OTTO_MARKERS.values()))
-    return Panel(
-        content,
-        title=Text("otto (built in)", style="bold not dim"),
-        border_style="dim",
-        padding=(1, 5, 1, 1),
+    def panel(title: str, content: Text) -> Panel:
+        return Panel(
+            content,
+            title=Text(title, style="bold not dim"),
+            border_style="dim",
+            padding=(1, 5, 1, 1),
+        )
+
+    otto = Text("\n".join(f"• {line}" for line in OTTO_MARKERS.values()))
+    others = (
+        Text("\n".join(f"• {m}" for m in shared))
+        if shared
+        else Text("(none collected yet)", style="dim")
     )
+    return Group(panel("otto (built in)", otto), panel("pytest and plugins", others))
 
 
 def list_markers_callback(ctx: typer.Context, value: bool) -> None:
@@ -313,11 +328,15 @@ def list_markers_callback(ctx: typer.Context, value: bool) -> None:
     with a lab, those active for it; without one, the pre-lab selection. A
     project left out is neither collected nor shown.
 
-    A project's markers are the ones pytest knew when it last collected the
-    project's tests: each one a pytest config file, a plugin or a conftest
-    registered, and each one a test applies. A cold table is collected first
-    (``otto.suite.run._refresh_tables``); a warm one is read as it is, with
-    no collection.
+    A project's panel lists only its own markers
+    (``ProjectTable.project_markers``): the
+    ones registered from a file under its root (its pytest config file, its
+    conftests, its own plugins) and the ones its tests apply that nothing
+    registered. The rest, pytest's and its plugins', are listed once, under
+    otto's own in one column (``_shared_markers_column``). Both come
+    from the table pytest wrote when it last collected the project: a cold
+    table is collected first (``otto.suite.run._refresh_tables``); a warm
+    one is read as it is, with no collection.
     """
     if not value or ctx.resilient_parsing:
         return
@@ -331,7 +350,8 @@ def list_markers_callback(ctx: typer.Context, value: bool) -> None:
     from ..suite.run import _refresh_tables
     from .invoke import listing_participation
 
-    panels = []
+    panels: "list[Panel | Group]" = []
+    shared: set[str] = set()
     code = 0
     projects = listing_participation(ctx, get_projects()).kept
     for project, table in zip(projects, _refresh_tables(projects, cold_only=True), strict=True):
@@ -340,9 +360,10 @@ def list_markers_callback(ctx: typer.Context, value: bool) -> None:
             code = 1  # the collection that could not finish logged why
         else:
             # otto's own are pytest-registered too; its panel shows them once.
-            markers = [m for m in table.markers if m not in OTTO_MARKERS]
+            markers = [m for m in table.project_markers if m not in OTTO_MARKERS]
+            shared.update(m for m in table.shared_markers if m not in OTTO_MARKERS)
         panels.append(project.get_markers_panel(markers=markers))
-    panels.append(_builtin_markers_panel())
+    panels.append(_shared_markers_column(sorted(shared)))
     _render_panels(panels)
     raise typer.Exit(code)
 

@@ -135,7 +135,7 @@ class TestGetMarkersPanel:
     def test_empty_panel_shows_placeholder(self, tmp_path):
         project = Project(root=_make_project_root(tmp_path))
         text = _render(project.get_markers_panel(markers=[]))
-        assert "no markers found" in text
+        assert "none of its own" in text
 
 
 # ---------------------------------------------------------------------------
@@ -149,7 +149,51 @@ class TestListMarkers:
         with patch("otto.declared.get_projects", return_value=[Project(root=root)]):
             result = runner.invoke(_test_app(), ["--list-markers"])
         assert result.exit_code == 0
-        assert "no markers found" in result.stdout
+        assert "none of its own" in result.stdout
+
+    def test_each_project_lists_only_its_own_markers_and_the_shared_ones_once(self, tmp_path):
+        """#1541: a project lists what it registered or applies; pytest's are listed once."""
+        conftest_owner = _make_project_root(tmp_path, name="alpha")
+        (conftest_owner / "tests").mkdir(exist_ok=True)
+        (conftest_owner / "tests" / "conftest.py").write_text(
+            "def pytest_configure(config):\n"
+            '    config.addinivalue_line("markers", "alpha_hw: needs alpha hardware")\n'
+        )
+        # Each project's test module has a name of its own: the three are
+        # collected in one process, where pytest imports a basename once.
+        _add_test_file(
+            conftest_owner,
+            "test_alpha.py",
+            "import pytest\n@pytest.mark.alpha_hw\ndef test_a():\n    pass\n",
+        )
+        ini_owner = _make_project_root(tmp_path, name="beta")
+        (ini_owner / "pytest.ini").write_text("[pytest]\nmarkers =\n    beta_slow: slow\n")
+        _add_test_file(ini_owner, "test_beta.py")
+        bare = _make_project_root(tmp_path, name="gamma")
+        _add_test_file(bare, "test_gamma.py")
+        projects = [Project(root=r) for r in (conftest_owner, ini_owner, bare)]
+
+        # Four panels side by side: wide enough that no name or title is cut.
+        wide = Console(width=400, highlight=False)
+        with (
+            patch("otto.declared.get_projects", return_value=projects),
+            patch("rich.get_console", return_value=wide),
+        ):
+            result = runner.invoke(_test_app(), ["--list-markers"])
+
+        assert result.exit_code == 0, result.output
+        out = _flat(result.stdout)
+        for own in ("alpha_hw", "beta_slow"):
+            assert out.count(f"• {own}") == 1, out
+        # pytest's and its plugins' are listed once, in their own panel.
+        assert "pytest and plugins" in out
+        for shared in ("parametrize", "skipif", "asyncio"):
+            assert out.count(f"• {shared}") == 1, out
+        # otto's own two stay apart, in the panel above.
+        assert "otto (built in)" in out
+        assert out.count("• ensure") == 1, out
+        # The project that registers nothing says so in one line.
+        assert out.count("none of its own") == 1, out
 
     def test_list_markers_includes_otto_builtins(self, tmp_path):
         """`ensure` and `retry` are otto's, not the project's — they get their own panel."""

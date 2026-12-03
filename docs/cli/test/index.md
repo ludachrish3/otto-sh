@@ -89,7 +89,7 @@ otto --lab my_lab test -m "not integration"           # by marker expression
 otto --lab my_lab test TestDevice -m slow             # TestDevice's tests marked slow
 otto test --list-tests                                # every test, grouped
 otto test --list-tests --markers slow TestDevice      # what that selection would run
-otto test --list-markers                              # the markers pytest knows, per project
+otto test --list-markers                              # each project's own markers, then the shared ones
 otto --lab my_lab -n test TestDevice                  # dry run: what would run, nothing runs
 ```
 
@@ -116,7 +116,7 @@ under Extend.
 | Option | Default | Description |
 | ------ | ------- | ----------- |
 | `--list-tests` | | List what the names and `--markers` select, grouped by project, module and class, and exit |
-| `--list-markers` | | List each project's markers, as pytest knows them, then otto's built-in markers, and exit |
+| `--list-markers` | | List each project's own markers, then otto's built-in markers and pytest's and its plugins', and exit |
 | `--markers, -m EXPR` | `""` | Pytest marker expression (e.g. `"not integration"`). Narrows the named tests, or selects on its own when no name is given |
 | `--random / --no-random` | on | Shuffle test order (pytest-randomly); the seed is logged at session start. `--no-random` runs tests in collection order |
 | `--seed N` | drawn | Fix the random-order seed to reproduce a previous run's order (implies `--random`; refused with `--no-random`) |
@@ -385,14 +385,26 @@ markers = [
 ```
 
 `otto test --list-markers` prints one panel per participating project (every
-project without `--lab`; see {ref}`project-scope`) and then one for otto.
-A project's panel lists every marker pytest knew when it last collected the
-project's tests: the ones a pytest config declares, the ones pytest itself, a
-plugin or a conftest registers (such as `asyncio`), and the ones a test
-applies. When a project's test-name cache must be collected whole (the first
+project without `--lab`; see {ref}`project-scope`), then one column holding
+two panels, one above the other, for the markers no project owns:
+
+- **A project's panel** lists only that project's own markers: the ones
+  registered from a file in the project (its pytest config, a conftest, a
+  plugin of its own) and the ones its tests apply that nothing registers. A
+  project with none says `(none of its own)`. A plugin installed into the
+  environment is listed as shared, even one only this project depends on or
+  one in a virtual environment kept inside the project.
+- **otto (built in)** lists the markers otto itself adds, `ensure` and
+  `retry`.
+- **pytest and plugins** lists the markers pytest and the plugins otto runs
+  with provide, such as `parametrize`, `skipif` and `asyncio`, once however
+  many projects know them.
+
+The listing reads what pytest recorded when it last collected each project's
+tests. When a project's test-name cache must be collected whole (the first
 time, for instance; see [What the cache can't follow](selection.md#what-the-cache-cant-follow)),
-`--list-markers` collects it first. otto's panel lists the markers otto itself adds, `ensure` and `retry`, which the
-project panels leave out.
+`--list-markers` collects it first; otherwise it collects nothing. TAB for
+`--markers` still offers every marker, whichever panel lists it.
 
 pytest, otto and the plugins otto runs with provide these markers in every
 run:

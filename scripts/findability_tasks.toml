@@ -238,3 +238,9 @@ id = "how-was-this-run-started"
 ask = "A colleague left me the output folder of a test run. How can I tell exactly which command and settings started it?"
 answers = ["cli/output-directories"]
 source = "a task for #1538: the command file in a run's output directory"
+
+[[task]]
+id = "which-markers-are-mine"
+ask = "Which pytest markers has my own project defined, as opposed to the ones that come with pytest?"
+answers = ["cli/test/index"]
+source = "a task for #1541: --list-markers lists each project's own markers apart from pytest's"

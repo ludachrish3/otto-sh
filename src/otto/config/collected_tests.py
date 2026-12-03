@@ -3,7 +3,7 @@
 The completion cache's reserved ``__collected_tests__`` namespace holds one
 **table** per project, keyed by the project's absolute ``root``::
 
-    {"schema_version": 5,
+    {"schema_version": 6,
      "generated_at": 1727400000,
      "env":   {"python": "3.10.12", "prefix": "/path/to/venv",
                "pytest": "9.1.1", "otto": "0.16.1",
@@ -20,7 +20,8 @@ The completion cache's reserved ``__collected_tests__`` namespace holds one
                   "error": null | "SyntaxError: ...",
                   "deps": ["<abs path>", ...],
                   "collected_at": 1727400000}},
-     "registered_markers": ["slow", "hw", "asyncio", ...]}
+     "registered_markers": ["slow", "hw", "asyncio", ...],
+     "own_markers": ["slow", "hw"]}
 
 Only a pytest collection ever writes a record: otto reads no test file
 itself. A **file record** says what one test file held the last time pytest
@@ -101,7 +102,7 @@ if TYPE_CHECKING:
 
     from .project import Project
 
-RECORDS_SCHEMA_VERSION = 5
+RECORDS_SCHEMA_VERSION = 6
 """The per-project table's own schema. A table with any other version reads as absent.
 
 1-3 were one whole-corpus entry per digest of the test tree; one may still
@@ -187,6 +188,12 @@ class ProjectTable:
     the next collection stamps it."""
     registered_markers: list[str] = field(default_factory=list)
     """Every marker pytest registered (``config.getini("markers")``) when it last collected."""
+    own_markers: list[str] = field(default_factory=list)
+    """The :attr:`registered_markers` the project registered itself, from a file under its root.
+
+    Its pytest config file, a conftest, a plugin or library of its own
+    (:func:`otto.suite.run.own_markers`). The rest are pytest's and its
+    plugins'. Kept and replaced with :attr:`registered_markers`."""
     generated_at: int = 0
     """When a collection of the whole tree last built the table, in epoch seconds.
 
@@ -221,6 +228,26 @@ class ProjectTable:
             found.update(record.markers)
         return sorted(found)
 
+    @property
+    def project_markers(self) -> list[str]:
+        """The markers that are the project's own, sorted.
+
+        The ones it registered itself (:attr:`own_markers`) and the ones its
+        tests apply that nothing registered. Every record counts, as for
+        :attr:`names`.
+        """
+        found = set(self.own_markers)
+        registered = set(self.registered_markers)
+        for record in self.files.values():
+            found.update(m for m in record.markers if m not in registered)
+        return sorted(found)
+
+    @property
+    def shared_markers(self) -> list[str]:
+        """The markers pytest and its plugins registered, not the project: sorted."""
+        own = set(self.own_markers)
+        return [m for m in self.registered_markers if m not in own]
+
     def to_json(self) -> dict[str, Any]:
         """Return the table as the cache file stores it."""
         return {
@@ -231,6 +258,7 @@ class ProjectTable:
             "deps": dict(self.deps),
             "files": {key: record.to_json() for key, record in self.files.items()},
             "registered_markers": list(self.registered_markers),
+            "own_markers": list(self.own_markers),
         }
 
 
@@ -292,6 +320,7 @@ def table_from_json(root: Path, raw: object) -> ProjectTable | None:
         return None
     env, dirs, files, deps = (raw.get(k) for k in ("env", "dirs", "files", "deps"))
     generated_at, registered = raw.get("generated_at"), raw.get("registered_markers")
+    own = raw.get("own_markers")
     if not (
         isinstance(env, dict)
         and isinstance(dirs, dict)
@@ -300,6 +329,8 @@ def table_from_json(root: Path, raw: object) -> ProjectTable | None:
     ):
         return None
     if not isinstance(generated_at, int) or not _is_str_list(registered):
+        return None
+    if not _is_str_list(own):
         return None
     if not all(
         isinstance(k, str) and _is_stat(v) for part in (dirs, deps) for k, v in part.items()
@@ -318,6 +349,7 @@ def table_from_json(root: Path, raw: object) -> ProjectTable | None:
         files=records,
         deps=dict(deps),
         registered_markers=list(registered),
+        own_markers=list(own),
         generated_at=generated_at,
     )
 
@@ -733,7 +765,7 @@ _STDLIB = str(Path(os.__file__).parent) + os.sep
 """The standard library's directory (``os`` is always loaded, so this reads no file)."""
 
 
-def _tracked_dependency(path: str) -> bool:
+def tracked_dependency(path: str) -> bool:
     """Whether a dependency file gets its own stat: every module ``env`` cannot see move.
 
     ``env`` stats the site-packages directories, so an installed distribution
@@ -761,7 +793,7 @@ def _missing_dependencies(
     """
     missing: set[str] = set()
     for dep in {d for record in records.values() for d in record.deps}:
-        if not _tracked_dependency(dep):
+        if not tracked_dependency(dep):
             continue
         if dep in classification.deps:
             stat = classification.deps[dep]
@@ -814,6 +846,7 @@ def updated_table(
     records: dict[str, FileRecord],
     *,
     registered_markers: list[str] | None = None,
+    own_markers: list[str] | None = None,
     whole_tree: bool = False,
     dirs: dict[str, list[int] | None] | None = None,
     dep_stats: dict[str, list[int] | None] | None = None,
@@ -863,8 +896,9 @@ def updated_table(
     *whole_tree* says the collection covered the whole tree (so does a
     whole-tree *classification*): the table is dated now
     (:attr:`ProjectTable.generated_at`). *registered_markers* replaces the
-    stored list when given; otherwise the stored one is kept unless the
-    ``env`` moved.
+    stored list when given, and *own_markers* the stored
+    :attr:`ProjectTable.own_markers` with it; otherwise both stored lists
+    are kept unless the ``env`` moved.
     """
     whole_tree = whole_tree or classification.whole_tree
     status: dict[str, str] = {}
@@ -881,7 +915,7 @@ def updated_table(
     def taken(record: FileRecord, stat: list[int] | None, key: str) -> FileRecord:
         own = record.stat if record.stat is not None else stat
         deps = sorted(
-            {d for d in record.deps if d != key and d not in missing and _tracked_dependency(d)}
+            {d for d in record.deps if d != key and d not in missing and tracked_dependency(d)}
         )
         return replace(record, stat=own, deps=deps, collected_at=record.collected_at or now)
 
@@ -916,6 +950,7 @@ def updated_table(
     if registered_markers is None:
         stale = stored is None or classification.whole_tree
         registered_markers = [] if stale or stored is None else list(stored.registered_markers)
+        own_markers = [] if stale or stored is None else list(stored.own_markers)
     deps: dict[str, list[int] | None] = {}
     for dep in sorted({d for record in files.values() for d in record.deps}):
         # The stat from before this collection's read: classify's, which
@@ -935,6 +970,7 @@ def updated_table(
         files=dict(sorted(files.items())),
         deps=deps,
         registered_markers=sorted(registered_markers),
+        own_markers=sorted(own_markers or ()),
         generated_at=now if whole_tree else (stored.generated_at if stored is not None else 0),
     )
     if (

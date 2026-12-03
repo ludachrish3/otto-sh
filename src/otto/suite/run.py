@@ -274,6 +274,28 @@ class _Selection:
         return [] if self.candidates is None else list(self.classification.candidate_dirs)
 
 
+def own_markers(root: Path, sources: "dict[str, list[str]]") -> "list[str]":
+    """Return the markers registered from one of the project's own files, sorted.
+
+    *sources* maps each marker to the files that registered it
+    (:attr:`otto.suite.plugin.OttoPlugin.marker_sources`). A file is the
+    project's when it is under its root *root* and is not an installed
+    distribution or the standard library, the line
+    ``otto.config.collected_tests`` already draws for a dependency's stat: a
+    virtual environment inside the project root holds pytest and its
+    plugins, and their markers are not the project's. A marker registered
+    both by the project and by a plugin is the project's. A plugin a
+    project's own dependencies install is an installed distribution, so its
+    markers are listed as shared.
+    """
+    from ..config.collected_tests import tracked_dependency
+
+    def owned(file: str) -> bool:
+        return Path(file).is_relative_to(root) and tracked_dependency(file)
+
+    return sorted(name for name, files in sources.items() if any(owned(f) for f in files))
+
+
 @dataclasses.dataclass(frozen=True)
 class _SessionOutcome:
     """Result of one inner ``_run_pytest_session``.
@@ -300,6 +322,7 @@ class _SessionOutcome:
     dirs: dict[str, list[int] | None] = dataclasses.field(default_factory=dict)
     dep_stats: dict[str, list[int] | None] = dataclasses.field(default_factory=dict)
     registered_markers: list[str] = dataclasses.field(default_factory=list)
+    marker_sources: dict[str, list[str]] = dataclasses.field(default_factory=dict)
     refusals: "list[RegistrationRefused]" = dataclasses.field(default_factory=list)
     stop_reason: str | None = None
 
@@ -1102,6 +1125,7 @@ def _run_pytest_session(
         selection.classification,
         outcome.records,
         registered_markers=outcome.registered_markers if whole_tree else None,
+        own_markers=own_markers(project.root, outcome.marker_sources) if whole_tree else None,
         whole_tree=whole_tree,
         dirs=outcome.dirs,
         dep_stats=outcome.dep_stats,
@@ -1323,6 +1347,7 @@ def _pytest_session(
         dirs=dict(otto_plugin.dirs),
         dep_stats=dict(otto_plugin.dep_stats),
         registered_markers=list(otto_plugin.registered_markers),
+        marker_sources=dict(otto_plugin.marker_sources),
         refusals=list(otto_plugin.refusals),
         stop_reason=otto_plugin.stop_reason,
     )
