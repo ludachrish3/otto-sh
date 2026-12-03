@@ -47,12 +47,12 @@ jobs:
   # nobody gated is refused here before any validation job spends a runner. A
   # push to main has no pull request to admit (the ruleset judged its PR).
   #
-  # A Dependabot pull request is admitted without the wait. Its head is a bump
-  # nobody has gated yet, and CI's verdict on it is the point: the maintainer
-  # gates and lands it once the hostless lanes say it is worth a bed run
-  # ("Dependency updates" in docs/contributing.md). The ruleset still requires
-  # the `local-gate` status, so nothing Dependabot opens merges ungated, a
-  # maintainer's fix commits pushed onto its branch included. The test reads
+  # A Dependabot pull request is admitted without the wait. Nobody runs a
+  # local gate on a bump: when this workflow passes on one, the
+  # dependabot-local-gate workflow posts the `local-gate` status the ruleset
+  # requires, so the bump lands on green CI alone ("Dependency updates" in
+  # docs/contributing.md). A Dependabot branch a maintainer pushed fixes onto
+  # is not stamped, and is gated with `make gate-tip` like any landing. The test reads
   # the pull request's AUTHOR, never github.actor, which names whoever
   # triggered the event. AWAIT_LOCAL_GATE is the one place the decision is
   # made; every step below reads it.

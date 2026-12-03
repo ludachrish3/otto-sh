@@ -615,7 +615,8 @@ The flow, from a branch whose commits are ready:
    status](#the-landings-gate-is-stamped) against the head, and every
    validation job waits for it. A missing or mismatched status fails it
    with the remedy: `make gate-tip` on this head, then `make gate-status`.
-   A pull request Dependabot opened is admitted without the wait; see
+   A pull request Dependabot opened is admitted without the wait, and CI
+   posts its `local-gate` status when it passes; see
    [Dependency updates](#dependency-updates).
    A branch forked before this flow landed does not carry the admission
    script at its head, so `gate-admission` fails with a Python error until
@@ -688,7 +689,9 @@ gate-status` on it, and the status lands on the head's sha whoever posts it.
 CI's `gate-admission` runs the admission script from the pull request's own
 head, so a fork can edit that script; what it cannot do is post the status,
 which the ruleset requires on its own, so the edit buys a fork nothing but a
-CI run.
+CI run. One writer is not a local gate: the `dependabot-local-gate` workflow
+posts the status on a Dependabot-only head whose CI passed (see
+[Dependency updates](#dependency-updates)).
 
 `main` takes no direct push, from anyone: the pre-push hook refuses it, and
 `main`'s ruleset refuses it too through its `pull_request` rule, which no
@@ -700,22 +703,24 @@ request, [the release](release_process.md)'s included. The one escape is
 
 #### Dependency updates
 
-Dependabot cannot run the local gate, so `gate-admission` admits a pull
-request whose author is `dependabot[bot]` without waiting for the
-`local-gate` status, and CI runs every hostless lane on the bump. That
-verdict tells the maintainer whether the bump is worth a bed run. The
-ruleset still requires the `local-gate` status, so nothing Dependabot opens
-merges ungated. To land one whose CI is green:
+A Dependabot pull request lands on green CI alone: nobody runs a local
+gate on it. `gate-admission` admits a pull request whose author is
+`dependabot[bot]` without waiting for the `local-gate` status, and CI runs
+every hostless lane on the bump. When that run passes, the
+`dependabot-local-gate` workflow posts the `local-gate` status on the head
+the ruleset requires (`scripts/local_gate_status.py stamp-dependabot`), and
+the pull request is ready for **Rebase and merge**. The status says
+`dependabot: CI-only, no local gate`, never a gate's `v1` description. The
+cost is accepted: a bump reaches the lab hosts first in nightly and the
+next `make release`, not before it merges.
 
-1. `gh pr checkout <n>`, then `make gate-scope` to see the lanes; expect
-   bed lanes under [the lease](#bed-lease).
-2. `make gate-tip`. Dependabot's head is already pushed, so its green end
-   posts the `local-gate` status itself; `make gate-status` re-checks it.
-3. **Rebase and merge**.
-
-Dependabot may rebase its pull request (on a conflict, a newer release, or
-an `@dependabot rebase` comment). That makes a new head the status does not
-cover, so gate just before the merge.
+The stamp is only for a branch that is Dependabot's alone: an open pull
+request that `dependabot[bot]` opened, with every commit on it authored by
+Dependabot. A branch someone pushed fixes onto (see below) is a landing
+like any other: `gh pr checkout <n>`, `make gate-tip`, then **Rebase and
+merge**. Dependabot rebases its pull request on a conflict, a newer
+release, or an `@dependabot rebase` comment. Each rebase is a new head, and
+CI stamps it again when it passes.
 
 (dependency-bounds)=
 
@@ -733,8 +738,8 @@ declared range, and on a docs table bound that differs from `pyproject.toml`.
 Dependabot widens a bound when the dependency releases a version past it
 (`versioning-strategy: widen` in `.github/dependabot.yml` keeps the floor and
 raises the bound). Its pull request is the test that the new version works:
-CI runs the hostless lanes on it, `make gate-tip` the bed lanes, and the bound
-moves only when both pass. A bump that needs code fixes takes them on its
+CI runs the hostless lanes on it, and the bound moves only when they pass.
+A bump that needs code fixes takes them on its
 branch, as below. Before a release, land the outstanding bound-widening pull
 requests (see [Cutting a release](release_process.md#cutting-a-release)), so a
 release does not ship a bound below a version that was already out and could

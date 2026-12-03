@@ -410,6 +410,7 @@ enumerate every workflow and are outside the `interpreter_agnostic` family, so e
 :data:`WORKFLOW_ROWS` names the whole list: the family readers route to `make quick-guards`,
 the others to `make quick`."""
 WORKFLOW_ROWS = {
+    ".github/workflows/dependabot-local-gate.yml": WORKFLOW_READERS,
     ".github/workflows/nightly.yml": WORKFLOW_READERS,
     ".github/workflows/release.yml": WORKFLOW_READERS,
     ".github/workflows/release-testpypi.yml": WORKFLOW_READERS,

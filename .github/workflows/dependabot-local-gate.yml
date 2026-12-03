@@ -1,0 +1,46 @@
+name: Dependabot local-gate
+
+# A Dependabot pull request merges on green CI alone ("Dependency updates" in
+# docs/contributing.md). The ruleset requires the `local-gate` status on every
+# pull request, and nobody runs a local gate on a bump, so once CI passes on a
+# Dependabot head this workflow posts that status itself.
+#
+# It runs on `workflow_run`, not as a CI job: CI runs the bump's code (new
+# third-party packages), and that code must never hold a token that can write
+# a status. A `workflow_run` workflow runs from the default branch with this
+# file's permissions. It never checks out or runs the pull request's code: it
+# checks out main, keeps no credentials in the checkout, and only reads the
+# pull request's metadata. It acts on a run of ci.yml only, not on any
+# workflow that happens to be named CI. A Dependabot head whose CI finished
+# before this file reached main gets no stamp until CI runs again on it
+# (`@dependabot rebase`, or a re-run). `stamp-dependabot` decides: an open pull request that
+# dependabot[bot] opened, every commit Dependabot's, CI green. Anything else
+# (a branch someone pushed fixes onto included) is left for `make gate-tip`.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+jobs:
+  stamp:
+    name: Stamp a Dependabot head
+    if: >-
+      github.event.workflow_run.path == '.github/workflows/ci.yml'
+      && github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.conclusion == 'success'
+      && startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      # local_gate_status.py is stdlib only, so this job needs no uv.
+      - name: Post local-gate on a Dependabot-only head whose CI passed
+        run: python3 scripts/local_gate_status.py stamp-dependabot --repo-slug "$GITHUB_REPOSITORY" --sha "${{ github.event.workflow_run.head_sha }}"
