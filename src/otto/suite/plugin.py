@@ -451,6 +451,23 @@ class OttoPlugin:
         the session loaded, and pytest's own. Read then, not in
         ``pytest_configure``: pytest's built-in plugins and the conftests of
         nested directories register theirs after this plugin is configured."""
+        self.marker_sources: dict[str, list[str]] = {}
+        """Every marker in :attr:`registered_markers`, with the files that registered it.
+
+        A marker a hook registered (``config.addinivalue_line("markers",
+        ...)``) names the file of the code that called it: a conftest, a
+        plugin, pytest's own module. One declared in the pytest config file
+        names that file. Which of them a project owns is decided from these
+        (:func:`otto.suite.run.own_markers`). Filled with
+        :attr:`registered_markers`."""
+        self._registrations: dict[str, set[str]] = {}
+        """The files each marker was registered from, as :meth:`pytest_cmdline_main` set up."""
+        self._declared: frozenset[str] = frozenset()
+        """The markers pytest knew when :meth:`pytest_cmdline_main` ran: the config file's.
+
+        A plugin that registers a marker from an earlier hook (rare: markers
+        are registered in ``pytest_configure``) is counted with them; pytest
+        offers no supported way to read the config file's own lines."""
         self.iteration_failures_only: bool = False
         """Whether every failure pytest counted was a failed iteration of a repeated run.
 
@@ -477,6 +494,38 @@ class OttoPlugin:
         Set and cleared by ``_otto_session_monitor``. The per-test events and
         the per-class collection task read it here, through
         ``request.config.stash[otto_plugin_key]`` where they have no ``self``."""
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_cmdline_main(self, config: pytest.Config) -> None:
+        """Note the file of every caller that registers a marker, from before any registers one.
+
+        pytest runs this hook after its command line is parsed and before any
+        ``pytest_configure``, where markers are registered, so every
+        ``config.addinivalue_line("markers", ...)`` a conftest, a plugin or
+        pytest itself makes passes the recorder, which keeps the calling
+        frame's file (:attr:`marker_sources`) and adds the line as pytest
+        would. It returns nothing, so pytest's own main loop still runs. The
+        markers pytest already knows then are the ones the config file
+        declares.
+        """
+        import sys
+
+        from ..config.project import marker_name
+
+        self._declared = frozenset(
+            name for line in config.getini("markers") if (name := marker_name(str(line)))
+        )
+
+        add = config.addinivalue_line
+        registrations = self._registrations
+
+        def recorded(name: str, line: str) -> None:
+            if name == "markers" and (marker := marker_name(str(line))):
+                caller = sys._getframe(1).f_code.co_filename  # noqa: SLF001 — the registering file
+                registrations.setdefault(marker, set()).add(caller)
+            add(name, line)
+
+        config.addinivalue_line = recorded  # type: ignore[method-assign]
 
     def pytest_configure(self, config: pytest.Config) -> None:
         """Enforce auto asyncio mode for the tests otto runs.
@@ -984,6 +1033,18 @@ class OttoPlugin:
         self.registered_markers = sorted(
             {name for line in config.getini("markers") if (name := marker_name(str(line)))}
         )
+        # The config file declared the markers pytest knew before any hook
+        # registered one; a marker with neither source names no file.
+        config_file = [str(config.inipath)] if config.inipath is not None else []
+        self.marker_sources = {
+            name: sorted(
+                {
+                    *self._registrations.get(name, ()),
+                    *(config_file if name in self._declared else ()),
+                }
+            )
+            for name in self.registered_markers
+        }
 
     def _library_stats(self, deps: set[str]) -> dict[str, list[int] | None]:
         """Return the stat to record for each library in *deps* an earlier session met.
@@ -993,13 +1054,13 @@ class OttoPlugin:
         conftest: a module no session evicts. One met for the first time is
         noted at the caller's stat for it, or at one taken now.
         """
-        from ..config.collected_tests import _stat_pair, _tracked_dependency
+        from ..config.collected_tests import _stat_pair, tracked_dependency
         from ..config.completion_cache import CONFTEST_FILENAME
 
         found: dict[str, list[int] | None] = {}
         for dep in sorted(deps):
             if (
-                not _tracked_dependency(dep)
+                not tracked_dependency(dep)
                 or self._in_the_test_dirs(dep)
                 or Path(dep).name == CONFTEST_FILENAME
             ):

@@ -559,11 +559,11 @@ class Project:
         )
 
     def get_markers_panel(self, *, markers: list[str]) -> "Panel":
-        """Rich panel listing *markers*, the markers pytest knows in this project's tests."""
+        """Rich panel listing *markers*, the markers that are this project's own."""
         from rich.text import Text
 
         lines = [f"• {m}" for m in markers]
-        content = Text("\n".join(lines)) if lines else Text("(no markers found)", style="dim")
+        content = Text("\n".join(lines)) if lines else Text("(none of its own)", style="dim")
         return self._make_test_panel(f"{self.name} {self.version}", content)
 
     def get_otto_settings_path(

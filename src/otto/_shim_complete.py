@@ -72,7 +72,7 @@ def marker_path(cache_dir: str, which: str) -> str:
 
 
 TABLES_KEY = "__collected_tests__"
-TABLE_SCHEMA = 5
+TABLE_SCHEMA = 6
 """``otto.config.collected_tests.RECORDS_SCHEMA_VERSION``."""
 TABLE_TTL_SECONDS = 24 * 60 * 60
 """``otto.config.completion_cache.CACHE_TTL_SECONDS``, which a table's ``generated_at`` obeys."""

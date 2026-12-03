@@ -627,7 +627,7 @@ def test_a_test_inherited_from_another_module_names_it_as_a_dependency(
     _run(pytester, tests, plugin)
 
     # The namespace also names what pytest's assertion rewriting put there
-    # (site-packages): the table drops those, see _tracked_dependency.
+    # (site-packages): the table drops those, see tracked_dependency.
     assert _own(plugin.records[str(tests / "test_derived.py")].deps, pytester) == [
         str(tests / "helpers" / "base.py")
     ]

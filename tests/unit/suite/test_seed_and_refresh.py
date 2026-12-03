@@ -421,5 +421,5 @@ def test_a_directory_whose_conftest_breaks_is_tried_again_once_it_is_fixed(proje
 def test_the_table_has_no_source_field(project, sessions):
     _seed(project, sessions)
     raw = json.loads(cc._cache_path().read_text())[cc.COLLECTED_TESTS_KEY][str(project.root)]
-    assert raw["schema_version"] == tr.RECORDS_SCHEMA_VERSION == 5
+    assert raw["schema_version"] == tr.RECORDS_SCHEMA_VERSION == 6
     assert all("source" not in record for record in raw["files"].values())

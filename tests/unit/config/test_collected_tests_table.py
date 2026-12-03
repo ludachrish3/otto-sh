@@ -235,7 +235,7 @@ def test_a_table_round_trips_through_the_cache_file(project):
     assert back.dirs == table.dirs
     assert back.env == table.env
     raw = json.loads(cc._cache_path().read_text())[cc.COLLECTED_TESTS_KEY][str(project.root)]
-    assert raw["schema_version"] == tr.RECORDS_SCHEMA_VERSION == 5
+    assert raw["schema_version"] == tr.RECORDS_SCHEMA_VERSION == 6
     assert all("source" not in record for record in raw["files"].values())
     # Only the records are stored: every reader, the shim included, derives
     # the names from them, dropping a file that is gone.
@@ -960,3 +960,30 @@ def test_read_tables_with_a_home_sees_nothing_when_the_cache_is_off(project, tmp
     assert tr.read_tables([project], home=home)  # on: the stored table is read back
     set_cache_enabled(False)
     assert tr.read_tables([project], home=home) == {}
+
+
+def test_a_projects_own_markers_are_what_it_registered_or_applies_unregistered(tmp_path):
+    """#1541: the listing's split, from a table alone: no collection."""
+    table = tr.ProjectTable(
+        root=tmp_path,
+        env={},
+        dirs={},
+        files={
+            str(tmp_path / "tests" / "test_a.py"): tr.FileRecord(
+                stat=None, markers=["hw", "adhoc", "parametrize"]
+            )
+        },
+        registered_markers=["asyncio", "hw", "parametrize", "slow"],
+        own_markers=["hw", "slow"],
+    )
+
+    assert table.project_markers == ["adhoc", "hw", "slow"]
+    assert table.shared_markers == ["asyncio", "parametrize"]
+
+
+def test_own_markers_survive_a_round_trip_through_the_cache_file(project):
+    table = dataclasses.replace(_table(project), registered_markers=["a", "b"], own_markers=["b"])
+    tr.write_tables([table])
+    back = tr.read_table(project)
+    assert back is not None
+    assert back.own_markers == ["b"]
