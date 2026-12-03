@@ -2187,6 +2187,74 @@ and `make -f Makefile` still are. A page that a pending docs track will rewrite
 carries an exact ceiling of findings in `EXEMPT`: a fix lowers the ceiling, a
 new finding fails, and the list only shrinks until each track lands.
 
+### Measuring findability
+
+A page can read clearly and still go unfound. A **findability study** measures
+whether a reader who knows nothing about otto can reach the page that answers
+a real question, using only the published site's navigation and search. Run
+one before and after a change that moves pages, renames sections or changes
+the search, and compare the two runs; the places readers got stuck become the
+next structure and search fixes.
+
+The task set is `scripts/findability_tasks.toml`: each task is a question in a
+reader's own words, the pages that answer it outright, and where it came from.
+Keep it fixed between the runs you compare; a new task goes at the end, and its
+first run is its own baseline.
+
+1. Build the site and its search index from the commit you are measuring:
+   `make docs`. A study measures the built site, so a stale build measures the
+   wrong commit. Then `uv run python scripts/findability.py check` confirms the
+   reader's tool still sees the sidebar and the search: a theme or Pagefind
+   upgrade can change the markup it reads.
+2. Prepare a new run directory:
+   `uv run python scripts/findability.py prepare <run>`. It writes one wrapper
+   per task, `<run>/<task id>.sh`, which runs the reader's tool with that task's
+   trail, and `<run>/tasks.md`, listing each task's question and wrapper. It
+   refuses a directory that already holds files, since a reused one would add
+   to the old trails.
+3. For each task, start one reader with the prompt below, filling in the task's
+   question and wrapper from `tasks.md`. Use the same small model for every
+   task and every run you compare (Haiku; Sonnet if Haiku is unavailable), and
+   note which one with the table.
+4. Score the run: `uv run python scripts/findability.py score <run>`. It
+   prints one row per task: found, wrong, gave up or no trail; the steps taken;
+   the first step that put an answer page in front of the reader; the pages
+   opened; and the searches. A task over the command limit is marked. The
+   trail is what is scored, never the reader's own account.
+5. Record the table on the issue or pull request the run belongs to, with the
+   reader model, the commit measured, and a note per stuck task from the
+   reader's two-line account: where it looked and what misled it.
+
+The reader runs in a checkout, so it could read the task file and its answers;
+the prompt forbids that, and a found task with no first-surfaced step (no
+search or link ever showed it an answer page) is a protocol miss, not a find.
+
+The reader's prompt, the same every run:
+
+```text
+You are new to otto, a test-automation tool, and know nothing about it.
+Find the page of its documentation that answers this question:
+
+    <the task's question>
+
+Use only these commands, and nothing else: no other file, no source code,
+no web access, no prior knowledge of otto, no other tools.
+
+    <wrapper> search "<words>" [--area "<area>"]
+    <wrapper> open <page> [--offset <n>]
+    <wrapper> answer <page>
+
+Start from the home page (open index.html) or a search, as a person on the
+site would. Stop after 12 commands. When you find the page, run answer with
+it; if you cannot, stop without answering. Then say in two lines where you
+looked and what misled you, if anything.
+```
+
+The tool (`scripts/findability.py`) shows a reader what a person on the site
+sees: the site's own search, with the sections the search box would show, and
+each page's title, sidebar, contents, text and links. `make docs` runs its
+`check`, so a theme or search change that blinds it fails the build.
+
 ### Docstring rules of thumb
 
 - **New public function or class?** Add a Google-style docstring with a
