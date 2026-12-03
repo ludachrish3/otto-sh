@@ -14,6 +14,8 @@ dir, which writes the marker).
 
     <run>/
       .otto-run                           the marker: otto made this run dir
+      command                             the otto command line that made it
+      console.log, verbose.log            the run's two log files
       logs/<host_id>/<product>/product/   Product.get_logs output
       logs/<host_id>/<product>/debug/     the product's debug_log_globs haul
       logs/<host_id>/debug/               the host's debug_log_globs haul
@@ -35,6 +37,9 @@ COV_DIR = "cov"
 COV_REPORT_DIR = "cov_report"
 PRODUCT_LOGS_DIR = "product"
 DEBUG_DIR = "debug"
+
+COMMAND_FILE = "command"
+"""The file in a CLI run's directory that holds the command line which made the run."""
 
 RESERVED_PRODUCT_NAMES: frozenset[str] = frozenset({DEBUG_DIR})
 """Names a product may not take — each names a sibling directory in the tree."""
@@ -128,6 +133,11 @@ def make_run_dir(path: Path, *, exist_ok: bool = False) -> Path:
     path.mkdir(parents=True, exist_ok=exist_ok)
     (path / RUN_MARKER).touch()
     return path
+
+
+def command_file(run: Path) -> Path:
+    """``<run>/command``: the otto command line, as entered, that made the run *run*."""
+    return run / COMMAND_FILE
 
 
 def is_run_dir(path: Path) -> bool:

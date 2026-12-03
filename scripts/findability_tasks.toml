@@ -232,3 +232,9 @@ id = "air-gap-lock-wants-gojsonnet"
 ask = "Inside our air gap, `uv add otto-sh` fails on an x86 Linux host with an error naming gojsonnet, though we staged the wheels as the docs say. What do I change?"
 answers = ["installation"]
 source = "a task for #1588: the air-gapped project's environments must name the machine type"
+
+[[task]]
+id = "how-was-this-run-started"
+ask = "A colleague left me the output folder of a test run. How can I tell exactly which command and settings started it?"
+answers = ["cli/output-directories"]
+source = "a task for #1538: the command file in a run's output directory"

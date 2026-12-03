@@ -42,13 +42,6 @@ run, such as `/test/` or `/run/`.
   directories made before otto wrote the marker (including any old
   `otto-output/` tree) carry none and are never pruned: delete them by hand.
 
-When a command fails, both log files (`console.log` and `verbose.log`) keep
-its traceback, with every frame's local variables, whatever `--log-level`
-is: a crash's full traceback, the one the console printed, and the frames
-of a failure the console showed as a single `error:` line. The local variables of the libraries that handle
-passwords (asyncssh, telnetlib3, aioftp and a few others) are left out, in
-the files as on the console.
-
 Read-only commands create no directory: `otto reservation`, `otto inventory`,
 `otto schema`, and `otto init` opt out entirely, as do `otto cov clean` and
 read-only {doc}`host verbs <host/index>` such as `ls`, `exists`, `read-file`,
@@ -69,6 +62,8 @@ and they share one shape below `<kind>/<host_id>/`:
 ```text
 <run>/
   .otto-run                            the marker: otto made this run directory
+  command                              how the run was started (below)
+  console.log, verbose.log             the run's two log files (below)
   logs/<host_id>/<product>/product/    each product's own get_logs output
   logs/<host_id>/<product>/debug/      that product's debug_log_globs haul
   logs/<host_id>/debug/                the host's own debug_log_globs haul
@@ -103,3 +98,33 @@ pytest ID — see [Where a run's files go](test/index.md#where-a-runs-files-go).
 `<run>` is the per-invocation output directory above, unless a caller passes
 an explicit destination: `dest=` on the log verbs, or `--cov-dir`, which
 names a run directory and stages coverage into its `cov/`.
+
+(run-directory-files)=
+### The command file and the log files
+
+Besides its `.otto-run` marker, every run directory the `otto` command
+creates holds three files of its own, beside the artifacts its command
+writes:
+
+- `command`: how the run was started, on one line you can paste back into a
+  shell. Every otto environment variable that was set (`OTTOPATH` and each
+  `OTTO_*` name) comes first as `NAME=value`, then the program's name
+  (`otto`, or `python -m otto`) and every argument exactly as you typed it.
+  The value of a secret option is written as `<hidden>` after its flag,
+  the same mask `--dry-run` uses. A variable's value is written only when
+  otto knows it is not a secret: `OTTOPATH`, `OTTO_HOME`, otto's machine
+  settings, and each variable that sets one of the command's options that
+  is not secret (`OTTO_LAB` and `OTTO_XDIR` among them). Any other `OTTO_*`
+  variable, some of otto's own included, is written as `NAME='<hidden>'`.
+  The file is written when the directory is created, so a run that fails
+  or is interrupted still has it.
+- `console.log`: the log records the console showed, at `--log-level`.
+- `verbose.log`: every log record at INFO and above (DEBUG too with
+  `--log-level DEBUG`), including the ones the console hid.
+
+When a command fails, both log files keep its traceback, with every frame's
+local variables, whatever `--log-level` is: a crash's full traceback, the
+one the console printed, and the frames of a failure the console showed as
+a single `error:` line. The local variables of the libraries that handle
+passwords (asyncssh, telnetlib3, aioftp and a few others) are left out, in
+the files as on the console.

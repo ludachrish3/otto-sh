@@ -1789,8 +1789,9 @@ def entry(cache_stale: bool = False) -> None:
                             )
 
         from ..errors import OttoError
-        from .invoke import print_error, render_instrumentation_refusal
+        from .invoke import print_error, record_entered_argv, render_instrumentation_refusal
 
+        record_entered_argv(sys.argv)
         try:
             with contextlib.redirect_stdout(shell) if shell else contextlib.nullcontext():
                 app()
@@ -1848,6 +1849,9 @@ def entry(cache_stale: bool = False) -> None:
             render_crash(e)
             raise SystemExit(1) from e
         finally:
+            # The record belongs to this invocation: an in-process caller that
+            # drives the app next (a test, an embedding) must not inherit it.
+            record_entered_argv(None)
             if completion:
                 # After the answer is printed: a completer that answered from a
                 # table with moved files asked for the refresh behind it.

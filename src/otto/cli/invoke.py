@@ -12,6 +12,7 @@ import contextlib
 import dataclasses
 import functools
 import inspect
+import os
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from logging import getLogger
 from pathlib import Path
@@ -268,6 +269,13 @@ class LeafOptionSpec:
     build: "tuple[type, ...]"
     walk: "tuple[type, ...]" = ()
 
+    @property
+    def sensitive(self) -> frozenset[str]:
+        """The field names, over every class offered (*build* and *walk*), whose value is masked."""
+        from ..params import sensitive_names
+
+        return sensitive_names(self.build + self.walk)
+
 
 @dataclasses.dataclass(frozen=True)
 class LeafOptions:
@@ -377,7 +385,7 @@ def prepare_leaf_options(
     A value that fails a class's validation raises ``typer.BadParameter``.
     """
     from ..config._typer import given_names
-    from ..params import RecordedOptions, build_offered, command_options, sensitive_names
+    from ..params import RecordedOptions, build_offered, command_options
     from ..run_context import record_options, try_get_context
 
     offered = spec.build + spec.walk
@@ -392,7 +400,7 @@ def prepare_leaf_options(
     recorded = RecordedOptions(
         group=spec.group, parsed=parsed, given=given, offered=offered, instances=dict(instances)
     )
-    sensitive = sensitive_names(offered)
+    sensitive = spec.sensitive
     ctx = try_get_context()
     if ctx is None:
         return LeafOptions(
@@ -1822,7 +1830,9 @@ def ensure_lab_session(ctx: typer.Context, spec: "CommandSpec") -> None:
         # ``ctx.command.name`` differs.
         leaf_name = ctx.command.name
         sub = None if leaf_name == spec.name else (leaf_name or spec.name)
-        get_context().policy.output_dir = management.create_output_dir(spec.name, sub)
+        output_dir = management.create_output_dir(spec.name, sub)
+        write_command_file(ctx, output_dir)
+        get_context().policy.output_dir = output_dir
 
 
 def open_live_lab(ctx: typer.Context, spec: "CommandSpec", *, gate: bool) -> None:
@@ -2586,7 +2596,7 @@ def _param_words(ctx: typer.Context) -> "list[str]":
         masked = name in sensitive
         items = list(value) if isinstance(value, (list, tuple)) else [value]
         for item in items:
-            word = "<hidden>" if masked else shlex.quote(str(item))
+            word = HIDDEN if masked else shlex.quote(str(item))
             if not opts:  # a positional argument: the value IS the word
                 words.append(word)
             elif isinstance(item, bool):
@@ -2625,6 +2635,214 @@ def would_run_line(ctx: typer.Context) -> str:
         if depth:
             words.extend(_param_words(node))
     return " ".join(words)
+
+
+_entered_argv: "list[str] | None" = None
+"""The command line this process was started with, recorded by :func:`otto.cli.main.entry`.
+
+``None`` when otto's command line is driven without ``entry()`` (an embedding
+process, a ``CliRunner`` test): ``sys.argv`` is then some other program's, so
+no ``command`` file is written for that run.
+"""
+
+
+def record_entered_argv(argv: "list[str] | None") -> None:
+    """Keep *argv*, as entered, for the run's ``command`` file; ``None`` clears it."""
+    global _entered_argv  # noqa: PLW0603 — the invocation's one record, set and cleared by entry()
+    _entered_argv = None if argv is None else list(argv)
+
+
+HIDDEN = "<hidden>"
+"""What a secret's value is written as, wherever otto echoes a command line."""
+
+
+@dataclasses.dataclass(frozen=True)
+class CommandLevel:
+    """The spellings one level of a command line (the root, a group, the leaf) parses."""
+
+    name: str = ""
+    """The level's name as typed (``test``), which ends the level above; empty for the root."""
+    masked: frozenset[str] = frozenset()
+    """Every spelling of a masked option (``--token``, ``-t``); the value after one is hidden."""
+    valued_short: frozenset[str] = frozenset()
+    """Every short spelling (``-l``) of an option that takes a value, masked or not.
+
+    In a bundle of short flags (``-Rltest_lab``) the first of these takes
+    the rest of the word as its value, so no letter after it is a flag.
+    """
+    valued_long: frozenset[str] = frozenset()
+    """Every long spelling (``--lab``) of an option that takes a value.
+
+    Without ``=`` its value is the next word, which is never a level's name.
+    """
+
+
+@dataclasses.dataclass(frozen=True)
+class MaskedSpellings:
+    """What the ``command`` file masks and shows, per level of the command line."""
+
+    levels: "tuple[CommandLevel, ...]" = ()
+    """The levels from the root to the leaf; a word is judged by the level it is in."""
+    shown: frozenset[str] = frozenset()
+    """The otto variables whose value may be written, otto's own and non-secret options'.
+
+    Any other otto variable may be a secret otto cannot vouch for, such as
+    one a project that is not taking part reads, so its value is hidden.
+    """
+
+
+def _masked_spellings(ctx: typer.Context) -> MaskedSpellings:
+    """Return what the ``command`` file of the command *ctx* invokes masks and shows.
+
+    The masked names are the command's offer's (:attr:`LeafOptionSpec.sensitive`,
+    what :func:`_param_words` masks), read from the offer the parse already
+    kept, before the options are prepared: the run's ``command`` file is
+    written as soon as its directory exists. Each level of the context chain
+    gives its own spellings, so a leaf's masked ``-t`` is never matched
+    against the root's ``-t``. The variables shown are the ones a parameter
+    of the invocation reads (otto's root options among them) and is not
+    masked, ``OTTOPATH``, ``OTTO_HOME`` and otto's machine settings
+    (:func:`~otto.config.env.machine_env_vars`).
+    """
+    from ..config.env import OTTOPATH_ENV_VAR, machine_env_vars
+    from ..home_root import HOME_ENV_VAR
+
+    offer = offered_options(ctx, command_spec(ctx))
+    names = offer.spec.sensitive if offer is not None else frozenset()
+    shown: set[str] = {OTTOPATH_ENV_VAR, HOME_ENV_VAR, *machine_env_vars()}
+    levels: list[CommandLevel] = []
+    node: Any = ctx
+    while node is not None:
+        masked: set[str] = set()
+        short: set[str] = set()
+        long: set[str] = set()
+        for param in node.command.get_params(node):
+            opts = [o for o in (getattr(param, "opts", None) or []) if o.startswith("-")]
+            if not getattr(param, "is_flag", True):
+                short.update(o for o in opts if len(o) == _SHORT)
+                long.update(o for o in opts if o.startswith("--"))
+            envvar = getattr(param, "envvar", None)
+            variables = [envvar] if isinstance(envvar, str) else list(envvar or ())
+            if node is not ctx or getattr(param, "name", None) not in names:
+                shown.update(variables)
+                continue
+            for spellings in (opts, getattr(param, "secondary_opts", None)):
+                masked.update(o for o in (spellings or []) if o.startswith("-"))
+        name = (node.info_name or "") if node.parent is not None else ""
+        levels.append(CommandLevel(name, frozenset(masked), frozenset(short), frozenset(long)))
+        node = node.parent
+    return MaskedSpellings(tuple(reversed(levels)), frozenset(shown))
+
+
+_SHORT = len("-t")
+"""A short flag's length: what a joined value (``-tVALUE``) follows."""
+
+
+def _masked_words(words: "list[str]", levels: "tuple[CommandLevel, ...]") -> "list[str]":
+    """Hide the value given to each masked flag as ``<hidden>``, as :func:`_param_words` does.
+
+    *words* are the arguments after the program's name; the scan starts at
+    the root level and moves down one level at each level's name. The flag
+    itself stays, so the line still says the option was given: ``--token
+    VALUE`` keeps ``--token``, ``--token=VALUE`` becomes ``--token=<hidden>``
+    and a short flag's joined value (``-tVALUE``, or bundled as ``-RtVALUE``)
+    becomes ``-t<hidden>`` (``-Rt<hidden>``). A value-taking option's value
+    is passed over, so it is never read as a flag or a level's name. Nothing
+    after ``--`` is a flag.
+    """
+    if not levels:
+        return list(words)
+    depth = 0
+    masked: list[str] = []
+    hide_next = skip_next = False
+    for index, word in enumerate(words):
+        level = levels[depth]
+        if hide_next or skip_next:
+            masked.append(HIDDEN if hide_next else word)
+            hide_next = skip_next = False
+        elif word == "--":
+            masked.extend(words[index:])
+            break
+        elif word.startswith("--"):
+            flag, joined, _ = word.partition("=")
+            secret = flag in level.masked
+            masked.append(f"{flag}={HIDDEN}" if secret and joined else word)
+            hide_next = secret and not joined
+            skip_next = not secret and not joined and flag in level.valued_long
+        elif word.startswith("-") and len(word) >= _SHORT:
+            kept, hide_next, skip_next = _masked_short_bundle(word, level)
+            masked.append(kept)
+        else:
+            masked.append(word)
+            if depth + 1 < len(levels) and word == levels[depth + 1].name:
+                depth += 1
+    return masked
+
+
+def _masked_short_bundle(word: str, level: CommandLevel) -> "tuple[str, bool, bool]":
+    """Return *word*, a bundle of short flags of *level*, with a masked flag's value hidden.
+
+    The scan stops at the first flag that takes a value (a masked one, or
+    :attr:`CommandLevel.valued_short`): the rest of the word is its value, so
+    ``-ltest_lab`` is kept as typed. The second item says a masked flag's
+    value is the next word, the third that another flag's is.
+    """
+    for index, letter in enumerate(word[1:], start=1):
+        flag = f"-{letter}"
+        last = index + 1 == len(word)
+        if flag in level.masked:
+            return (word, True, False) if last else (f"{word[: index + 1]}{HIDDEN}", False, False)
+        if flag in level.valued_short:
+            return word, False, last
+    return word, False, False
+
+
+def command_line_text(argv: "list[str]", env: "dict[str, str]", masked: MaskedSpellings) -> str:
+    """Render *argv* run with otto's variables from *env* as one line a shell can run again.
+
+    Every otto variable that is set (:func:`~otto.config.env.is_otto_env_var`)
+    comes first as a ``NAME=value`` assignment, sorted by name, then the
+    program's name and every argument as entered, each quoted as a shell
+    needs (``shlex.join``). The program's name is the last part of its path
+    (``python -m otto`` for otto's ``__main__.py``). A masked option's value
+    is ``<hidden>`` (``_masked_words``), and so is the value of every otto
+    variable *masked* does not show (:attr:`MaskedSpellings.shown`).
+    """
+    import shlex
+
+    from ..config.env import is_otto_env_var
+
+    program = Path(argv[0]).name if argv else "otto"
+    if program == "__main__.py":
+        program = "python -m otto"
+    assignments = [
+        f"{name}={shlex.quote(value if name in masked.shown else HIDDEN)}"
+        for name, value in sorted(env.items())
+        if is_otto_env_var(name)
+    ]
+    rest = _masked_words(list(argv[1:]), masked.levels)
+    words = [shlex.join(rest)] if rest else []
+    return " ".join([*assignments, program, *words]) + "\n"
+
+
+def write_command_file(ctx: typer.Context, run: Path) -> None:
+    """Write the run's ``command`` file: how this invocation was started, secrets masked.
+
+    Written as the run's directory is created, so a run that fails or is
+    interrupted later still has it. Nothing is written when ``entry()`` did
+    not record a command line (``_entered_argv``).
+    """
+    if _entered_argv is None:
+        return
+    from .. import layout
+
+    text = command_line_text(_entered_argv, dict(os.environ), _masked_spellings(ctx))
+    try:
+        layout.command_file(run).write_text(text, encoding="utf-8")
+    except OSError as e:
+        # A run is never stopped by its record of how it started, as a log
+        # file otto cannot open does not stop it either.
+        getLogger(__name__).warning("could not write the run's command file: %s", e)
 
 
 def _lab_line(references: "list[LabReference]") -> str:
@@ -2666,7 +2884,7 @@ def _options_line(instance: Any) -> str:
     """
     sensitive = sensitive_field_names(type(instance))
     parts = [
-        f"{f.name}=<hidden>" if f.name in sensitive else f"{f.name}={getattr(instance, f.name)!r}"
+        f"{f.name}={HIDDEN}" if f.name in sensitive else f"{f.name}={getattr(instance, f.name)!r}"
         for f in dataclasses.fields(instance)
     ]
     return f"{type(instance).__name__}: {', '.join(parts)}"
