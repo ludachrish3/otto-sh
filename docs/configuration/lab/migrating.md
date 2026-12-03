@@ -2,6 +2,9 @@
 
 *How-to guide.*
 
+Rewrite a `lab.json` from before v2, with a top-level `hosts` array, into
+elements. For the current shape of a lab file, see {doc}`files-and-membership`.
+
 Before v2, a `lab.json` carried a top-level `hosts` array, and each host entry
 declared its own `element`, `element_id`, and `labs` (and, then as now, its
 own `resources`).  That shape

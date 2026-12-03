@@ -4,6 +4,10 @@
 
 *How-to guide.*
 
+Record each Unix host's userland once, so later commands need not probe it
+again. For what each recorded capability means, see
+{doc}`../../cli/host/capabilities/userland`.
+
 Run `otto --lab <lab> host <id> probe` once for every Unix host, BusyBox
 included, and paste what it prints into the host's entry. Probe once the host
 answers its first command.

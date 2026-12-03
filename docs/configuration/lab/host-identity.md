@@ -4,6 +4,9 @@
 
 *Reference.*
 
+How otto builds a host's id from its element, board and slot, and the rules a
+name must follow. For the host entry's other fields, see {doc}`host-fields`.
+
 There is no `id` field on a host entry.  The **element's `name`** is the id
 source.  Every portion is **slugged** — lower-cased, every run of characters
 outside `[a-z0-9]` (spaces, punctuation, `_`) collapsed to one `-`, ends

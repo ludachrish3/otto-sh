@@ -2,10 +2,12 @@
 
 *Reference.*
 
-Otto discovers your project through a `.otto/settings.toml` file at the
-repository root.  This page explains every setting and what happens during
-project initialization. Adopting otto for a team, step by step, is
+Every setting in `.otto/settings.toml`, and what otto does with it at
+startup. To adopt otto for a team step by step, see
 {doc}`team-setup`.
+
+Otto discovers your project through a `.otto/settings.toml` file at the
+repository root.
 
 ```{note}
 The `.otto` name is shared by three directories holding three different

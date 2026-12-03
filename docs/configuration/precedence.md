@@ -4,8 +4,11 @@
 
 *Reference.*
 
-otto builds each host from several layers of configuration. This page is the
-order they are applied in; each layer's own rules live on the page it links.
+The order in which otto applies a host's layers of configuration, and how to
+see which layer set a value. For where the hosts themselves come from, see {doc}`host-sources`.
+
+otto builds each host from several layers of configuration; each layer's own
+rules live on the page it links.
 `otto -l NAME lab explain HOST_ID` shows, for one host, which layer each value
 came from ([Seeing it for one host](#seeing-it-for-one-host)).
 

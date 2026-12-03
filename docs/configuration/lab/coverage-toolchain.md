@@ -4,8 +4,11 @@
 
 *Reference.*
 
-The `toolchain` object points to the cross-toolchain binaries used by the
-coverage pipeline.  See {doc}`../../cli/cov/index`.
+The `toolchain` object on a host entry, which points otto's coverage pipeline
+at the cross-toolchain binaries. To collect and report coverage, see
+{doc}`../../cli/cov/index`.
+
+Host-wide tools such as a cross-built `gdbserver` are {doc}`toolchain-tools`.
 
 | Field | Type | Description |
 |-------|------|-------------|

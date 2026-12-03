@@ -4,6 +4,10 @@
 
 *Reference.*
 
+Shared connection settings for a product's hosts, written once in
+`[host_preferences]` instead of on every host entry. For one host's own
+settings, see {doc}`../host-options`.
+
 Most products share a common set of connection conventions — a non-standard
 SSH port, a longer connect timeout, an alternate `nc` binary, preferred
 terminal or transfer backend.  Restating those values on every host entry is

@@ -2,12 +2,14 @@
 
 *How-to guide.*
 
-A team moves its machine facts out of lab files in three stages: a JSON
-inventory file, then NetBox, then keeping NetBox healthy for otto. This page
-walks that bridge from lab files to NetBox, then shows a three-host `unix` lab
-at stage 1 and the settings change that starts stage 2.
+Move a lab's machine facts out of its lab files into an inventory: a JSON file
+first, then NetBox. For the inventory's fields and settings, see {doc}`inventory`.
 
-Read {doc}`inventory` first. This page uses its terms without restating them:
+The move has three stages: a JSON inventory file, then NetBox, then keeping
+NetBox healthy for otto. This page walks them, then shows a three-host `unix`
+lab at stage 1 and the settings change that starts stage 2.
+
+This page uses {doc}`inventory`'s terms without restating them:
 a host entry's inventory reference and inline form, `supplies`, the `[creds]`
 store, and NetBox's `ip_source`, `filter`, `token_env` and custom-field
 mapping ([The mapping](inventory.md#the-mapping)).

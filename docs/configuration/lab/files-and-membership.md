@@ -2,6 +2,9 @@
 
 *Reference.*
 
+Where otto finds lab files, their three sections, and how the `labs` table
+declares each lab. For how an element joins a lab, see {doc}`elements`.
+
 (lab-files)=
 
 ## Lab files

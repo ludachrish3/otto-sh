@@ -2,6 +2,10 @@
 
 *How-to guide.*
 
+Decide how otto checks SSH host keys on a CI runner, so that a rebuilt lab
+neither fails every job nor goes unchecked. For the host-key settings
+themselves, see {ref}`host-key-settings`.
+
 otto checks each host's SSH key against a `known_hosts` file and records an
 unknown key there, under the host's ID, at first use ({ref}`host-key-settings`).
 On a CI runner that needs a decision. A job that fails with a changed-key error

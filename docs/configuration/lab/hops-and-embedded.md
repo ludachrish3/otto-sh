@@ -2,6 +2,10 @@
 
 *Reference.*
 
+The `hop` field that sends otto's connection to a host through another host,
+and the fields only embedded hosts take. For a data-plane route between two
+hosts, see {doc}`links`.
+
 ## Hops
 
 A host's `hop` field (see {doc}`host-fields`) names the host otto connects

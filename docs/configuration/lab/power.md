@@ -4,6 +4,10 @@
 
 *Reference.*
 
+The `power_control` block that lets otto switch a host off and on through a
+controller. To power a host on or off, or reboot it, at run time, see
+{doc}`../../cli/host/capabilities/power`.
+
 The optional `power_control` block configures a pluggable power controller for
 the host.  The built-in `"command"` controller runs configured shell commands on
 a *controller* host in the lab:

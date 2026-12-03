@@ -2,6 +2,10 @@
 
 *Reference.*
 
+How a host's `os_type` picks its host class and the field defaults that come
+with it, and how to name a bundle of defaults of your own. To write a new host
+class in Python, see {doc}`../extend/custom-host-classes`.
+
 The `os_type` field in a `lab.json` entry is a *selector* that resolves to an
 `OsProfile`.  A profile names a registered host class (its `base`) and carries
 an optional bundle of raw field defaults merged beneath each host's own fields.

@@ -2,9 +2,12 @@
 
 *Reference.*
 
-Toolchain tools are host-wide artifacts (a cross-built `gdbserver`, a runtime
-`.so`), declared alongside the coverage toolchain in the host's `lab.json`
-entry:
+The toolchain tools a host's lab entry declares: host-wide artifacts such as a
+cross-built `gdbserver`. For the dev tools a project installs on its
+hosts, see {doc}`../declared-products-tools`.
+
+A runtime `.so` is one too. They sit beside the coverage toolchain in the
+host's `lab.json` entry:
 
 ```json
 "toolchain": {
