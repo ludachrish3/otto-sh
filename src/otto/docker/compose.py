@@ -16,7 +16,7 @@ import re
 import shlex
 from collections.abc import AsyncGenerator, Iterable, Sequence
 from dataclasses import dataclass, field, replace
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, TypeGuard
 
 from typing_extensions import final
@@ -397,6 +397,40 @@ async def _resolve_container_id(
     return found[0]
 
 
+def declared_image_refs(project: Project) -> "list[str]":
+    """Return the references *project*'s declared images are tagged with when built.
+
+    The images a removal through docker may run for *project*'s staging, as
+    :func:`~otto.docker.build.image_references` derives them with no typed
+    tags.
+    """
+    from .build import BuildOptions, image_references  # late: `compose <-> build` cycle
+
+    return [
+        ref
+        for image in project.docker_settings.images
+        for ref in image_references(image, BuildOptions())
+    ]
+
+
+def _compose_texts(composes: "Iterable[DockerCompose]") -> "list[str]":
+    """Return the text of each compose file that can be read; an unreadable one is left out."""
+    texts: list[str] = []
+    for compose in composes:
+        text = _readable_text(compose.path)
+        if text is not None:
+            texts.append(text)
+    return texts
+
+
+def _readable_text(path: PurePath) -> "str | None":
+    """Return the text of local file *path*, or ``None`` when it cannot be read as text."""
+    try:
+        return Path(path).read_text()
+    except (OSError, ValueError):
+        return None
+
+
 async def compose_up(
     *,
     project: Project,
@@ -472,13 +506,20 @@ async def compose_up(
                     f"build for image {name!r} failed before compose up: {built.result.value}"
                 )
 
-    from .staging import stage_compose_files
+    from .staging import TrustedRefs, stage_compose_files, trusted_refs_for
+
+    def trusted() -> TrustedRefs:
+        # Read only when a removal goes through docker: the images the
+        # project declares, then those its compose files name outright.
+        return trusted_refs_for(declared_image_refs(project), _compose_texts(settings.composes))
 
     # Stage under the compose-project key (e.g. ``otto-project1-vagrant`` or a
     # ``OTTO_COMPOSE_SUFFIX``-suffixed variant) rather than ``project.name`` so
     # concurrent ``otto docker compose up`` invocations with different suffixes
     # don't ``rm -rf`` each other's compose dir mid-stage.
-    remote_files = await stage_compose_files(parent_host, proj, list(settings.composes))
+    remote_files = await stage_compose_files(
+        parent_host, proj, list(settings.composes), trusted_refs=trusted
+    )
     remote_file_strs = [str(p) for p in remote_files]
 
     # `is True`, so an UNKNOWN answer (a failed probe) means this call is
@@ -858,7 +899,12 @@ async def compose_down(
             detail="No container was stopped and no host was unregistered from the lab.",
         )
 
-    from .staging import stage_compose_files
+    from .staging import TrustedRefs, stage_compose_files, trusted_refs_for
+
+    def trusted() -> TrustedRefs:
+        # The declared images only: a teardown was not asked to bring up the
+        # images its compose files name.
+        return trusted_refs_for(declared_image_refs(project))
 
     # See compose_up() for the staging-key rationale: keyed on the compose
     # project (suffix-aware) so concurrent stacks don't collide.
@@ -875,7 +921,7 @@ async def compose_down(
         # advisory would name by the time it could fire, so on this path it
         # reports a loss that has happened, about a stack being torn down.
         remote_files = await stage_compose_files(
-            parent_host, proj, list(settings.composes), warn=False
+            parent_host, proj, list(settings.composes), warn=False, trusted_refs=trusted
         )
     except RuntimeError as e:
         # .error, not .exception: this is returned as a failed CommandResult,
@@ -1678,7 +1724,7 @@ async def remove_project_staging(host: Host, project: Project) -> Result:
     naming each failure, and ``Status.NotRun`` under a dry run, which removes
     nothing.
     """
-    from .staging import STAGING_KEPT, STAGING_UNREADABLE, cleanup_outcome, cleanup_project
+    from .staging import STAGING_KEPT, STAGING_UNREADABLE, remove_project_tree, trusted_refs_for
 
     if not staging_keys_on(host, project):
         return Result(status=Status.Success)
@@ -1693,15 +1739,22 @@ async def remove_project_staging(host: Host, project: Project) -> Result:
     kept = list(survey.kept)
     unreadable = list(survey.unreadable)
     failed: list[str] = []
+    declared = declared_image_refs(project)
     for staging in survey.remove:
         try:
-            removed = await cleanup_project(host, staging.key, stack=staging.stack)
+            removal = await remove_project_tree(
+                host,
+                staging.key,
+                stack=staging.stack,
+                trusted_refs=lambda: trusted_refs_for(declared),
+            )
         except Exception as e:  # noqa: BLE001 -- best-effort: one key must not strand the rest
             failed.append(f"{staging.key}: {e}")
             continue
-        outcome = cleanup_outcome(removed)
+        removed, outcome = removal.result, removal.outcome
         if not removed.is_ok:
-            failed.append(f"{staging.key}: {removed.value.strip()}")
+            # The note quotes the refusal's first line: not `rm`'s line per file.
+            failed.append(f"{staging.key}: {removal.note or removed.value.strip()}")
         elif outcome == STAGING_KEPT:
             kept.append(staging.key)
         elif outcome == STAGING_UNREADABLE:

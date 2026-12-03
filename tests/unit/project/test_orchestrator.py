@@ -2120,14 +2120,15 @@ async def test_ensure_clean_cleans_a_lab_dirty_only_in_docker_staging(monkeypatc
         del host, project
         return StagingSurvey([StagingKey("stack-a", True)] if left else [], [], [])
 
-    async def _cleanup_project(host, key, *, stack):
-        del stack
+    async def _remove_project_tree(host, key, *, stack, trusted_refs):
+        del stack, trusted_refs
         removed.append((host.id, key))
-        return Result(status=Status.Success, value="")  # a removed tree prints nothing
+        # A removed tree prints nothing.
+        return staging_mod.StagingRemoval(Result(status=Status.Success, value=""), None, "")
 
     monkeypatch.setattr(compose_mod, "staging_keys_on", lambda h, p: [StagingKey("stack-a", True)])
     monkeypatch.setattr(compose_mod, "staging_to_remove", _survey)
-    monkeypatch.setattr(staging_mod, "cleanup_project", _cleanup_project)
+    monkeypatch.setattr(staging_mod, "remove_project_tree", _remove_project_tree)
     events = []
     ctx = _FakeCtx([_FakeHost("h0", events)])
     _wire_lab(monkeypatch, ["app"], ctx)

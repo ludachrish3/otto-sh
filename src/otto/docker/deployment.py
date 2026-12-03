@@ -21,7 +21,7 @@ import logging
 import os
 import shlex
 import tempfile
-from collections.abc import AsyncGenerator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -47,6 +47,7 @@ from .compose import (
     _stack_already_up,
     compose_command,
     compose_down_project,
+    declared_image_refs,
     is_docker_capable,
     merge_declared_users,
     register_stack_hosts,
@@ -68,10 +69,12 @@ from .resolve import (
 )
 from .staging import (
     ComposeFileToStage,
+    TrustedRefs,
     image_archive_path,
     image_build_dir,
     stage_use_case,
     staged_use_case,
+    trusted_refs_for,
     use_case_compose_paths,
     use_case_compose_paths_for,
     use_case_launcher,
@@ -188,6 +191,22 @@ class _ProjectUnit:
 
     project: "Project"
     handles: "list[str]"
+
+
+def _trusted_refs(
+    frags: "list[SelectedFragment]", files: "list[ComposeFileToStage]"
+) -> "Callable[[], TrustedRefs]":
+    """Return the images a removal of this host's compose staging may run, read when asked.
+
+    Those every participating project declares, then those the rendered
+    compose files name outright.
+    """
+
+    def trusted() -> TrustedRefs:
+        declared = [ref for unit in _units(frags) for ref in declared_image_refs(unit.project)]
+        return trusted_refs_for(declared, [f.text for f in files])
+
+    return trusted
 
 
 def _units(frags: "list[SelectedFragment]") -> "list[_ProjectUnit]":
@@ -1048,6 +1067,7 @@ async def deploy(
                 plan.files,
                 plan.launcher_text,
                 extra_files=plan.extra_files,
+                trusted_refs=_trusted_refs(frags, plan.files),
             )
             # `is True`, so an UNKNOWN probe answer counts as "we brought it
             # up" and the rollback below will clean up after us. The opposite

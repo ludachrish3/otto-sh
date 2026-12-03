@@ -18,6 +18,8 @@ import pytest
 
 from otto.host.docker_host import (
     DockerContainerHost,
+    OwnershipProbe,
+    PathOwnership,
     _ownership_command,
     _read_ownership,
     ensure_private_root,
@@ -457,3 +459,35 @@ def test_each_answer_form_reads_as_type_owner_and_mode(line, kind, uid, mode):
     found = probe.paths[ROOT]
     assert found is not None
     assert (found.kind, found.uid, found.mode) == (kind, uid, mode)
+
+
+# ---------------------------------------------------------------------------
+# An owned directory: the shared cases of `problem`, with no mode judged
+# ---------------------------------------------------------------------------
+
+_OWN = Path("/r/own")
+
+
+@pytest.mark.parametrize(
+    ("found", "unreadable", "why"),
+    [
+        (PathOwnership("directory", 1000, 0o775), False, None),
+        (
+            PathOwnership("symbolic link", 1000, 0o777),
+            False,
+            "it is a symbolic link, not a directory",
+        ),
+        (
+            PathOwnership("directory", 0, 0o700),
+            False,
+            "it is owned by UID 0, not by this session's UID 1000",
+        ),
+        (None, False, "it does not exist"),
+        (None, True, "its type, owner and mode cannot be read"),
+    ],
+)
+def test_an_owned_directory_is_judged_by_kind_and_owner_only(found, unreadable, why):
+    probe = OwnershipProbe(uid=1000, paths={_OWN: found}, unreadable=[_OWN] if unreadable else [])
+    assert probe.owned_directory_problem(_OWN) == why
+    if why is not None:
+        assert probe.problem(_OWN, kind="directory", private=False) == why

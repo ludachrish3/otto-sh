@@ -37,15 +37,25 @@ Who removes what, under the private root:
 - ``build/`` — the build removes its staged input, archive or context, once
   ``docker build`` has run, and the dirs that leaves empty. Best-effort: a
   failed removal is a warning, and the next stage recovers from it.
+- ``compose/`` of a stack — emptied and re-created by each staging of the
+  stack's compose files (:func:`stage_compose_files`, :func:`stage_use_case`).
 - the whole ``<key>/`` tree of a compose stack — never ``down``: it is the
   record a later ``down`` reads back to scope what it removes.
 - every tree a project owns — ``otto run cleanup``, through
-  :func:`cleanup_project` (:func:`~otto.docker.compose.remove_project_staging`),
+  :func:`remove_project_tree` (:func:`~otto.docker.compose.remove_project_staging`),
   except a stack's while that stack still has containers. A stack's removal
   checks that in the same shell command (:func:`stack_cleanup_command`); it
   does not lock the tree, so cleanup must not run while the same stack (same
   user and suffix) is being deployed or built. Nothing removes staging under
   the older shared root; that stays a manual step.
+
+A stack's tree and its ``compose/`` directory are removed by one function,
+:func:`remove_staging_path`: a container may have written files there, through
+a relative bind source, that the login cannot delete, and it removes those
+through docker with an image the stack or its project vouches for, or says
+why it did not. Build inputs, a build-only key's tree and the files staged
+into a container or for an image product are removed plainly: only the
+login wrote them.
 
 The directory layout is stable across runs so nothing leaks into
 per-invocation subdirs.
@@ -54,6 +64,7 @@ per-invocation subdirs.
 import logging
 import os
 import re
+import secrets
 import tarfile
 import tempfile
 from dataclasses import dataclass
@@ -69,11 +80,13 @@ from ..host.docker_host import (
 )
 from ..host.errors import HostCommandError, HostUnreachableError, StagingRefusedError
 from ..host.host import Host, exec_own, is_dry_run
-from ..host.shell_quote import path_operand, rm_f_command, rmdir_if_empty
+from ..host.shell_quote import path_operand, rm_f_command, rmdir_if_empty, shell_operand
 from ..result import CommandNotRunError, CommandResult
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    import asyncio
+    from collections.abc import Callable, Iterable, Sequence
+    from typing import Any
 
     from ..host.recursive_transfer import RemoteListing
     from ..host.unix_host import UnixHost
@@ -99,6 +112,31 @@ def _staging_failure(
     ``timed_out`` to ask about.
     """
     return HostUnreachableError(message) if result.timed_out else HostCommandError(message)
+
+
+@dataclass(frozen=True)
+class StagingRemoval:
+    """What :func:`remove_staging_path` did, for its caller to act on."""
+
+    result: CommandResult
+    """The command result the caller acts on."""
+
+    outcome: "str | None"
+    """:data:`STAGING_KEPT` or :data:`STAGING_UNREADABLE` when the guard reported one."""
+
+    note: str
+    """Why the removal through docker did not happen or did not succeed; empty otherwise."""
+
+
+@dataclass(frozen=True)
+class TrustedRefs:
+    """The image references a caller vouches for, for the removal helper container."""
+
+    refs: "tuple[str, ...]" = ()
+    """Image references, in the order they are tried after the stack's own containers' images."""
+
+    skipped: bool = False
+    """Whether a compose ``image:`` was left out of *refs* for holding ``$``."""
 
 
 def compose_staging_root(root: Path, project: str) -> Path:
@@ -247,14 +285,14 @@ async def stage_image_context(
 
     remote_dir = image_build_dir(await ensure_private_root(parent), project, image.name)
 
+    # A plain removal: only the login writes a build context, and a failed
+    # build's best-effort cleanup must never start a container.
     # Wipe and recreate to avoid mixing leftover files from an earlier build.
     # Checked, because `&&` makes a failed rm skip the mkdir silently and the
     # `tar -xf` below OVERLAYS rather than replaces: docker build would then
     # see a context still holding a file the user deleted locally, and produce
     # an image that still holds the deleted file.
-    prepared = await exec_own(
-        parent, f"rm -rf {path_operand(remote_dir)} && mkdir -p {path_operand(remote_dir)}"
-    )
+    prepared = await exec_own(parent, recreate_command(remote_dir))
     if not prepared.status.is_ok:
         raise _staging_failure(
             prepared,
@@ -307,6 +345,7 @@ async def stage_compose_files(
     composes: list[DockerCompose],
     *,
     warn: bool = True,
+    trusted_refs: "Callable[[], TrustedRefs]" = TrustedRefs,
 ) -> list[Path]:
     """Copy compose files to numbered directories on the parent.
 
@@ -320,6 +359,10 @@ async def stage_compose_files(
     directory the advisory would name -- so there it is a warning about a
     loss that has happened, on a path that is tearing the stack down anyway.
     The callers that actually stand a stack up keep the default.
+
+    The directory is emptied by :func:`remove_staging_path`: files a container
+    left there that the login cannot delete are removed through docker with
+    one of *trusted_refs*.
 
     Raises:
         ~otto.result.CommandNotRunError: this is a dry run -- same reasoning
@@ -336,15 +379,8 @@ async def stage_compose_files(
             detail="No compose file was copied to the parent.",
         )
 
-    base = compose_dir(await ensure_private_root(parent), project)
-    prepared = await exec_own(
-        parent, f"rm -rf {path_operand(base)} && mkdir -p {path_operand(base)}"
-    )
-    if not prepared.status.is_ok:
-        raise _staging_failure(
-            prepared,
-            f"failed to prepare the compose staging dir {base} on the parent: {prepared.value}",
-        )
+    base = compose_dir(parent_staging_root(parent), project)
+    await _prepare_compose_dir(parent, project, base, trusted_refs)
 
     out: list[Path] = []
     for idx, compose in enumerate(composes):
@@ -382,27 +418,130 @@ STAGING_UNREADABLE = "otto-staging-unreadable"
 """What :func:`stack_cleanup_command` prints when the stack's containers could not be listed."""
 
 
-async def cleanup_project(parent: Host, project: str, *, stack: bool) -> CommandResult:
+async def cleanup_project(
+    parent: Host,
+    project: str,
+    *,
+    stack: bool,
+) -> CommandResult:
     """Remove the staging tree under *project* on the parent. Best-effort.
+
+    The command result of :func:`remove_project_tree`, for callers that act on
+    the result alone: they check ``.is_ok`` and :func:`cleanup_outcome`;
+    best-effort callers ignore it.
+    """
+    removal = await remove_project_tree(parent, project, stack=stack)
+    return removal.result
+
+
+async def remove_project_tree(
+    parent: Host,
+    project: str,
+    *,
+    stack: bool,
+    trusted_refs: "Callable[[], TrustedRefs]" = TrustedRefs,
+) -> StagingRemoval:
+    """Remove the staging tree under *project* on the parent, saying why it could not.
 
     The tree is under the parent's private staging root, which is verified
     first (:func:`~otto.host.docker_host.ensure_private_root`): a root otto
     cannot trust raises rather than have ``rm -rf`` run through it.
 
-    A compose stack's tree (*stack*) goes through :func:`stack_cleanup_command`,
-    which checks the stack's containers in the same shell command as the
-    removal; any other key's through :func:`cleanup_command`. Returns the
-    command's own :class:`~otto.result.CommandResult` — callers that care check
-    ``.is_ok`` and :func:`cleanup_outcome`; best-effort callers ignore it.
+    A compose stack's tree (*stack*) goes through :func:`remove_staging_path`,
+    guarded by the stack's container check (:func:`stack_cleanup_command`), so
+    files a container left there that the login cannot delete are removed
+    through docker with one of *trusted_refs*. Any other key's tree holds only
+    build inputs the login uploaded, and is removed by a plain
+    :func:`cleanup_command`: no container ever wrote there.
     """
+    if stack:
+        return await remove_staging_path(
+            parent,
+            compose_staging_root(parent_staging_root(parent), project),
+            key=project,
+            guarded=True,
+            trusted_refs=trusted_refs,
+        )
     root = await ensure_private_root(parent)
-    command = stack_cleanup_command(root, project) if stack else cleanup_command(root, project)
-    return await exec_own(parent, command)
+    return StagingRemoval(await exec_own(parent, cleanup_command(root, project)), None, "")
 
 
 def cleanup_command(root: Path, project: str) -> str:
     """Return the ``rm -rf`` of *project*'s tree under *root*: what cleanup removes, previewed."""
     return f"rm -rf {path_operand(compose_staging_root(root, project))}"
+
+
+def make_dir_command(path: Path) -> str:
+    """Return the command that makes staging directory *path* and its missing parents."""
+    return f"mkdir -p {path_operand(path)}"
+
+
+def recreate_command(path: Path) -> str:
+    """Return the command that empties staging directory *path*: remove it, then make it again."""
+    return f"rm -rf {path_operand(path)} && {make_dir_command(path)}"
+
+
+_UNSTAGE_MOUNT = "/otto-staging"
+"""Where the removal helper container sees the directory it empties."""
+
+
+def unstage_command(path: Path, image_id: str, names: "Sequence[str]", *, container: str) -> str:
+    """Return the ``docker run`` that removes each of *names* inside directory *path* as root.
+
+    The container runs ``rm`` from image *image_id* with no network, no
+    pull and no health check, mounts *path* without its sub-mounts, and is
+    removed when ``rm`` exits. An empty *names* raises :class:`ValueError`.
+    Check :func:`mount_refusal` first: a path or name it refuses cannot be
+    carried by this command.
+    """
+    if not names:
+        raise ValueError("no name to remove: `rm -rf` with no operand succeeds and removes nothing")
+    mount = f"type=bind,src={path},dst={_UNSTAGE_MOUNT},bind-recursive=disabled"
+    operands = " ".join(path_operand(f"{_UNSTAGE_MOUNT}/{name}") for name in names)
+    return (
+        "docker run --rm --pull never --no-healthcheck --network none --user 0:0"
+        f" --security-opt label=disable --name {shell_operand(container)}"
+        f" --mount {shell_operand(mount)}"
+        f" --entrypoint rm {shell_operand(image_id)} -rf {operands}"
+    )
+
+
+def mount_refusal(path: Path, names: "Sequence[str]") -> "str | None":
+    """Return why :func:`unstage_command` cannot carry *path* and *names*, or ``None`` when it can.
+
+    ``--mount`` splits its value at ``,`` and reads ``"`` as quoting, so
+    a path holding either (or a newline) cannot be named there; a name holding a newline
+    was listed ambiguously and is never passed to ``rm``, nor is ``.``, ``..``
+    or a name holding ``/``, which would not name an entry directly in *path*.
+    """
+    for char in (",", '"', "\n"):
+        if char in str(path):
+            return f"{path} holds a {char!r}, which docker's --mount cannot carry"
+    if any("\n" in name for name in names):
+        return f"a name in {path} holds a newline"
+    for name in names:
+        if name in (".", "..") or "/" in name:
+            return f"{name!r} in {path} is not a single file name"
+    return None
+
+
+def direct_names_command(path: Path) -> str:
+    """Return the command that prints each name directly in directory *path*, one per line.
+
+    Hidden names included, ``.`` and ``..`` not. It exits 4 when *path*
+    cannot be read and searched (its globs would match nothing and read as
+    empty), and 3 as soon as a name holds a newline, which one name per line
+    cannot carry.
+    """
+    q = path_operand(path)
+    return (
+        f"[ -r {q} ] && [ -x {q} ] || exit 4; "
+        "nl=$(printf '\\nx'); nl=${nl%x}; "
+        f"for f in {q}/* {q}/.[!.]* {q}/..?*; do "
+        '[ -e "$f" ] || [ -L "$f" ] || continue; '
+        'case "${f##*/}" in *"$nl"*) exit 3;; esac; '
+        "printf '%s\\n' \"${f##*/}\"; done"
+    )
 
 
 def stack_cleanup_command(root: Path, project: str) -> str:
@@ -441,6 +580,8 @@ def build_input_cleanup_command(root: Path, project: str, path: Path) -> str:
     input or the compose staging still uses is not empty, and stays. The private
     *root* itself is never removed.
     """
+    # A plain removal: only the login writes a build input, and a failed
+    # build's best-effort cleanup must never start a container.
     emptied = rmdir_if_empty(build_root(root, project), compose_staging_root(root, project))
     return f"rm -rf {path_operand(path)} && {emptied}"
 
@@ -449,6 +590,560 @@ def present_roots_command(root: Path, projects: "Sequence[str]") -> str:
     """Return a command printing each of *projects*' trees under *root* that exists, one a line."""
     trees = " ".join(path_operand(compose_staging_root(root, p)) for p in projects)
     return f'for d in {trees}; do [ -e "$d" ] && echo "$d"; done; true'
+
+
+# ── removing a stack's staging that holds files the login cannot delete ──────
+
+_HELPER_TIMEOUT_SECONDS = 120.0
+"""How long one run of the removal helper container may take."""
+
+_HELPER_REMOVAL_SECONDS = 30.0
+"""How long the one attempt to remove a helper container that did not finish may take."""
+
+
+@dataclass(frozen=True)
+class _Fallback:
+    """How the removal through docker ended: what stopped it, or that it reached the finish."""
+
+    reason: str = ""
+    """What stopped it, as a clause; empty when it reached the final removal."""
+
+    result: "CommandResult | None" = None
+    """A command that did not run to an exit status: reported instead of the refusal."""
+
+    running: bool = False
+    """It stopped because the stack has, or may have, a running container."""
+
+    root_can_delete: bool = False
+    """It stopped once the path's shape and the stack's state had been checked."""
+
+    image: str = ""
+    """The image reference whose helper ran ``rm`` on what was left, when one ran."""
+
+    removal: "CommandResult | None" = None
+    """That helper run's result: it ran to an exit status, whatever the status."""
+
+
+def _ran(result: CommandResult) -> bool:
+    """Return whether *result* is of a command that ran to an exit status."""
+    return not result.timed_out and result.retcode >= 0
+
+
+def _unfinished(result: CommandResult) -> str:
+    """Describe a command that did not run to an exit status."""
+    return "timed out" if result.timed_out else "did not run"
+
+
+def _first_line(result: CommandResult) -> str:
+    """Return the first non-empty line a command that ran printed, else its exit status."""
+    for line in str(result.value).splitlines():
+        if line.strip():
+            return line.strip()
+    return f"exit status {result.retcode}"
+
+
+def _nonce() -> str:
+    """Return a random name part for the proof file and the helper container."""
+    return secrets.token_hex(8)
+
+
+def _refuse_staging_path(parent: Host, path: Path, key: str) -> None:
+    """Raise :class:`StagingRefusedError` unless *path* is *key*'s tree or its compose directory."""
+    if not key or key in (".", "..") or "/" in key:
+        raise StagingRefusedError(
+            f"{parent.id}: {key!r} is not one path component; otto removes no staging by it"
+        )
+    root = parent_staging_root(parent)
+    if path not in (compose_staging_root(root, key), compose_dir(root, key)):
+        raise StagingRefusedError(
+            f"{parent.id}: {path} is not the staging tree of {key} or its compose "
+            f"directory under {root}; otto does not remove it"
+        )
+
+
+def _removal_note(parent: Host, path: Path, key: str, refusal: str, fallback: _Fallback) -> str:
+    """Build the note on a removal through docker that did not happen or did not succeed."""
+    note = f"this login could not delete {path} ({refusal}); {fallback.reason}"
+    if fallback.running:
+        from .compose import label_down_command  # compose imports this module
+
+        note += (
+            f". Take the stack down on {parent.id} with `{label_down_command(key)}` "
+            "(it removes every container under the project's label), then repeat "
+            "the operation"
+        )
+    if fallback.root_can_delete:
+        note += (
+            f". Someone with root on {parent.id} can delete {path} there, after "
+            f"checking that nothing is mounted beneath it, for example with "
+            f"`sudo rm -rf {path_operand(path)}`; then repeat the operation"
+        )
+    return note + "."
+
+
+async def remove_staging_path(
+    parent: Host,
+    path: Path,
+    *,
+    key: str,
+    then: str = "",
+    guarded: bool = False,
+    trusted_refs: "Callable[[], TrustedRefs]" = TrustedRefs,
+) -> StagingRemoval:
+    """Remove *key*'s staging tree or its compose directory *path* on *parent*, then run *then*.
+
+    The one removal of a stack's staging. It first runs ``rm -rf`` of *path*
+    (under the stack's container check, :func:`stack_cleanup_command`, when
+    *guarded*; *path* must then be the whole tree) followed by *then*, and
+    returns that when it succeeds or the guard keeps the tree. On a failure
+    it runs the removal alone, so a failed *then*, a full disk or a host
+    that does not answer is never taken for a refused removal; when that
+    removal succeeds, *then* runs and is the result.
+
+    When the removal alone is refused too, the files were most likely left
+    by a container as another account, and otto removes them through docker,
+    in order, stopping at the first thing that fails: every directory from
+    the private root down to *path* must be one this session owns (read
+    without following links); the stack must have no running container (an
+    answer otto cannot read counts as running); the names directly in
+    *path* are listed; a trusted image is resolved to its id (the images of
+    the stack's own containers, then *trusted_refs*, called only here); a
+    container of that image, as root, removes a file otto has just created
+    there, which proves the daemon sees this directory and the image's
+    ``rm`` works (an image that cannot start or has no ``rm`` gives way to
+    the next); the same container then removes the listed names; and the
+    first command runs again and is the result, logged as a WARNING when it
+    succeeds. Only a command that ran to an exit status is evidence: one that
+    timed out or did not run stops all of this and is the result. A helper
+    container that did not finish is removed by name, once, under its own
+    bound; a cancellation is re-raised after that. A tree that is gone by the
+    time its directories are checked needs no docker: the first command runs
+    again and is the result.
+
+    The fallback's cost is linear in the number of trusted images: each one
+    may get an inspection and a proof run, and each proof run has its own
+    time limit. The two container checks count differently on purpose. The
+    cleanup guard (*guarded*) keeps the tree while the stack has ANY
+    container, stopped ones included, because that staging scopes the
+    stack's next ``down``. The fallback's own check stops only for a RUNNING
+    container, because only a running one can still write into the tree
+    while the helper empties it; a stopped one is harmless, and its image is
+    the first one tried.
+
+    The returned ``note`` is empty unless the removal through docker was
+    entered and did not succeed. It is one or more sentences opening on a
+    lower-case clause with no leading separator and ending with a full stop;
+    a caller joins it after its own message with ``"; "``. It names the
+    refused removal's first line, what stopped otto, the take-down command
+    when the stack runs, and a root removal only once otto has checked the
+    path and the stack.
+
+    Raises:
+        ~otto.host.errors.StagingRefusedError: *key* is not one path
+            component, or *path* is neither of its two directories; nothing
+            was run. Also from the private root's check.
+        ~otto.host.errors.HostUnreachableError: reading the ownership of the
+            directories never completed.
+        ValueError: *guarded* with a *path* other than the whole tree.
+    """
+    _refuse_staging_path(parent, path, key)
+    root = await ensure_private_root(parent)
+    if guarded and path != compose_staging_root(root, key):
+        raise ValueError("the stack's container check guards the removal of its whole tree only")
+    removal = stack_cleanup_command(root, key) if guarded else f"rm -rf {path_operand(path)}"
+    command = f"{removal} && {then}" if then else removal
+
+    first = await exec_own(parent, command)
+    if not _ran(first):
+        return StagingRemoval(first, None, "")
+    outcome = cleanup_outcome(first) if guarded else None
+    if first.status.is_ok or outcome is not None:
+        return StagingRemoval(first, outcome, "")
+
+    refused = first
+    if then:
+        second = await exec_own(parent, removal)
+        if not _ran(second):
+            return StagingRemoval(second, None, "")
+        outcome = cleanup_outcome(second) if guarded else None
+        if outcome is not None:
+            return StagingRemoval(second, outcome, "")
+        if second.status.is_ok:
+            return StagingRemoval(await exec_own(parent, then), None, "")
+        refused = second
+
+    refusal = _first_line(refused)
+    fallback = await _through_docker(parent, root, path, key, trusted_refs)
+    if fallback.reason:
+        result = fallback.result if fallback.result is not None else refused
+        note = _removal_note(parent, path, key, refusal, fallback)
+        return StagingRemoval(result, None, note)
+
+    finish = await exec_own(parent, command)
+    outcome = cleanup_outcome(finish) if guarded and _ran(finish) else None
+    if outcome is not None:
+        return StagingRemoval(finish, outcome, "")
+    if _ran(finish) and finish.status.is_ok:
+        if fallback.image:
+            logger.warning(
+                f"{parent.id}: {path} held files this login could not delete ({refusal}); "
+                f"otto deleted them through docker with {fallback.image}"
+            )
+        return StagingRemoval(finish, None, "")
+    ended = _first_line(finish) if _ran(finish) else _unfinished(finish)
+    if fallback.image and fallback.removal is not None:
+        ran = fallback.removal
+        if ran.retcode == 0:
+            through = f"otto removed what was left in it through docker with {fallback.image}"
+        else:
+            through = (
+                f"a container of {fallback.image} ran `rm` on what was left in it and exited "
+                f"{ran.retcode} ({_first_line(ran)})"
+            )
+        why = _Fallback(
+            reason=f"{through}, and this login's removal then still failed: {ended}",
+            root_can_delete=True,
+        )
+    else:
+        why = _Fallback(
+            reason="nothing was left inside it, and this login's removal then still failed: "
+            f"{ended}"
+        )
+    return StagingRemoval(finish, None, _removal_note(parent, path, key, refusal, why))
+
+
+async def _through_docker(
+    parent: Host,
+    root: Path,
+    path: Path,
+    key: str,
+    trusted_refs: "Callable[[], TrustedRefs]",
+) -> _Fallback:
+    """Check *path* and the stack, then remove what is left in *path* through a trusted image.
+
+    Returns what stopped it, or a record with no reason once the names in
+    *path* are removed (or there were none) and the final removal is due.
+    """
+    stopped = await _shape_and_stack(parent, root, path, key)
+    if stopped is not None:
+        return stopped
+    names = await _names_left(parent, path)
+    if isinstance(names, _Fallback):
+        return names
+    if not names:
+        return _Fallback()
+    images = await _trusted_images(parent, key, trusted_refs)
+    if isinstance(images, _Fallback):
+        return images
+    return await _prove_and_remove(parent, path, key, names, images)
+
+
+_NOT_THROUGH_DOCKER = "otto did not delete it through docker: "
+"""How a note opens its reason when otto stopped before any container ran."""
+
+
+async def _shape_and_stack(parent: Host, root: Path, path: Path, key: str) -> "_Fallback | None":
+    """Return why *path* may not be emptied through docker, or ``None`` when it may.
+
+    Every directory from *root* down to *path* must be one this session owns,
+    read without following links, and the stack *key* must have no running
+    container (an answer otto cannot read counts as running).
+    """
+    stack_tree = compose_staging_root(root, key)
+    chain = [root, stack_tree] if path == stack_tree else [root, stack_tree, path]
+    try:
+        probe = await probe_ownership(parent, chain)
+    except StagingRefusedError as e:
+        return _Fallback(reason=f"{_NOT_THROUGH_DOCKER}the shape check failed: {e}")
+    if probe.missing(path):
+        # Gone since the refusal: nothing is left to remove through docker,
+        # and the final command (the removal and *then*) is the answer.
+        return _Fallback()
+    for directory in chain:
+        problem = probe.owned_directory_problem(directory)
+        if problem is not None:
+            return _Fallback(
+                reason=f"{_NOT_THROUGH_DOCKER}the shape check failed: {directory}: {problem}"
+            )
+
+    from .compose import _stack_already_up  # compose imports this module
+
+    if await _stack_already_up(parent, key) is not False:
+        return _Fallback(
+            reason=f"{_NOT_THROUGH_DOCKER}the stack {key} has a running container, or otto "
+            "could not tell whether it has one",
+            running=True,
+        )
+    return None
+
+
+_NAME_HOLDS_NEWLINE = 3
+"""The exit status of :func:`direct_names_command` when a name holds a newline."""
+
+
+async def _names_left(parent: Host, path: Path) -> "list[str] | _Fallback":
+    """Return the names directly in *path*, or why they cannot be passed to a helper."""
+    listed = await exec_own(parent, direct_names_command(path))
+    if not _ran(listed):
+        return _Fallback(
+            reason=f"otto stopped: listing what is left in {path} {_unfinished(listed)}",
+            result=listed,
+        )
+    if listed.retcode == _NAME_HOLDS_NEWLINE:
+        return _Fallback(reason=f"{_NOT_THROUGH_DOCKER}a name in {path} holds a newline")
+    if not listed.status.is_ok:
+        return _Fallback(reason=f"{_NOT_THROUGH_DOCKER}otto could not list what is left in {path}")
+    # Only a newline separates names: any other line break is part of a name.
+    names = [name for name in str(listed.value).split("\n") if name]
+    refusal = mount_refusal(path, names)
+    if refusal is not None:
+        return _Fallback(reason=f"{_NOT_THROUGH_DOCKER}{refusal}")
+    return names
+
+
+_NO_TRUSTED_IMAGE = (
+    f"{_NOT_THROUGH_DOCKER}no trusted image was found (otto runs only "
+    "the image of one of the stack's own containers, an image the project declares, or "
+    "an image named outright in the compose files it was asked to bring up)"
+)
+
+
+async def _trusted_images(
+    parent: Host, key: str, trusted_refs: "Callable[[], TrustedRefs]"
+) -> "list[tuple[str, str]] | _Fallback":
+    """Return each trusted image's ``(id, reference)``, each id once, or what stopped the search.
+
+    The images of the stack's own containers come first, then the caller's
+    references. A reference the daemon has no image for is dropped; an
+    inspection that did not run to an exit status stops the search.
+    """
+    from ..host.docker_cli import image_id_of, inspect_container
+    from ..host.docker_host import stack_containers_command
+
+    found: "dict[str, str]" = {}
+    listed = await exec_own(parent, stack_containers_command(key, all=True))
+    if not _ran(listed):
+        return _Fallback(
+            reason=f"otto stopped: listing the stack's containers {_unfinished(listed)}",
+            result=listed,
+            root_can_delete=True,
+        )
+    containers = str(listed.value).split() if listed.status.is_ok else []
+    for container in containers:
+        inspection = await inspect_container(parent, container)
+        if not _ran(inspection.result):
+            return _Fallback(
+                reason=f"otto stopped: inspecting the container {container} "
+                f"{_unfinished(inspection.result)}",
+                result=inspection.result,
+                root_can_delete=True,
+            )
+        state = inspection.state
+        if state is not None and state.image_id:
+            found.setdefault(state.image_id, state.image_ref or state.image_id)
+    trusted = trusted_refs()
+    for reference in trusted.refs:
+        image = await image_id_of(parent, reference)
+        if not _ran(image.result):
+            return _Fallback(
+                reason=f"otto stopped: inspecting the image {reference} "
+                f"{_unfinished(image.result)}",
+                result=image.result,
+                root_can_delete=True,
+            )
+        if image.id is not None:
+            found.setdefault(image.id, reference)
+    if not found:
+        reason = _NO_TRUSTED_IMAGE
+        if trusted.skipped:
+            reason += (
+                "; a compose image name holding `$` was not used, since otto does not interpolate"
+            )
+        return _Fallback(reason=reason, root_can_delete=True)
+    return list(found.items())
+
+
+async def _remove_helper(
+    parent: Host, container: str, *, held: "asyncio.CancelledError | None" = None
+) -> bool:
+    """Remove the helper *container* once, under its own bound; return whether that is confirmed.
+
+    With *held*, the cancellation is re-raised once the attempt has ended.
+    """
+    from ..host.docker_cli import missing, rm_container_command
+    from ..lifecycle import compensate
+
+    try:
+        removed = await compensate(
+            exec_own(
+                parent,
+                rm_container_command(container, force=True),
+                timeout=_HELPER_REMOVAL_SECONDS,
+            ),
+            timeout=_HELPER_REMOVAL_SECONDS,
+            what=f"{parent.id}: remove the helper container {container}",
+            held=held,
+        )
+    except Exception:  # noqa: BLE001 -- unconfirmed, and said so in the note
+        return False
+    return (
+        removed is not None
+        and _ran(removed)
+        and (removed.status.is_ok or missing(removed, "container"))
+    )
+
+
+async def _remove_proof(
+    parent: Host, proof_path: Path, *, held: "asyncio.CancelledError | None" = None
+) -> None:
+    """Remove otto's proof file once, under its own bound; with *held*, re-raise it after."""
+    from ..lifecycle import compensate
+
+    try:
+        await compensate(
+            exec_own(parent, rm_f_command(proof_path), timeout=_HELPER_REMOVAL_SECONDS),
+            timeout=_HELPER_REMOVAL_SECONDS,
+            what=f"{parent.id}: remove otto's test file {proof_path}",
+            held=held,
+        )
+    except Exception:  # noqa: BLE001 -- best effort; the stop the caller reports stands
+        return
+
+
+async def _run_helper(parent: Host, command: str, container: str) -> "tuple[CommandResult, str]":
+    """Run a helper container; return its result and, when it did not finish, what is known of it.
+
+    A helper that did not run to an exit status, or a cancellation or error
+    while it runs, is removed by name (:func:`_remove_helper`); the error is
+    re-raised after that.
+    """
+    from ..lifecycle import held_cancellation
+
+    try:
+        result = await exec_own(parent, command, timeout=_HELPER_TIMEOUT_SECONDS)
+    except BaseException as exc:
+        await _remove_helper(parent, container, held=held_cancellation(exc))
+        raise
+    if _ran(result):
+        return result, ""
+    if await _remove_helper(parent, container):
+        return result, f"the helper container {container} {_unfinished(result)}, and was removed"
+    return result, (
+        f"the helper container {container} {_unfinished(result)}; it may still be there, "
+        "its state is unknown"
+    )
+
+
+async def _prove_and_remove(
+    parent: Host,
+    path: Path,
+    key: str,
+    names: "list[str]",
+    images: "list[tuple[str, str]]",
+) -> _Fallback:
+    """Find an image whose helper removes a file otto made in *path*, then remove *names* with it.
+
+    The proof file is removed on every way out of the proof.
+    """
+    from ..lifecycle import held_cancellation
+
+    nonce = _nonce()
+    proof = f".otto-unstage-{nonce}"
+    proof_path = path / proof
+    container = f"otto-unstage-{key}-{nonce}"
+    made = await exec_own(parent, f": > {path_operand(proof_path)}")
+    if not _ran(made):
+        return _Fallback(
+            reason=f"otto stopped: creating its test file in {path} {_unfinished(made)}",
+            result=made,
+            root_can_delete=True,
+        )
+    if not made.status.is_ok:
+        return _Fallback(
+            reason=f"{_NOT_THROUGH_DOCKER}it could not create its test "
+            f"file in {path}: {_first_line(made)}",
+            root_can_delete=True,
+        )
+    try:
+        chosen = await _proof(parent, path, proof, container, images)
+    except BaseException as exc:
+        await _remove_proof(parent, proof_path, held=held_cancellation(exc))
+        raise
+    await _remove_proof(parent, proof_path)
+    if isinstance(chosen, _Fallback):
+        return chosen
+    image_id, reference = chosen
+    removed, unfinished = await _run_helper(
+        parent, unstage_command(path, image_id, names, container=container), container
+    )
+    if unfinished:
+        return _Fallback(
+            reason=f"otto stopped removing what is left in it through docker with {reference}: "
+            f"{unfinished}",
+            result=removed,
+            root_can_delete=True,
+        )
+    return _Fallback(image=reference, removal=removed)
+
+
+_CANNOT_START = (125, 126, 127)
+"""``docker run`` exits: the daemon could not start the container, or its ``rm`` cannot run."""
+
+
+async def _proof(
+    parent: Host,
+    path: Path,
+    proof: str,
+    container: str,
+    images: "list[tuple[str, str]]",
+) -> "tuple[str, str] | _Fallback":
+    """Return the first image whose helper removed the file *proof* in *path*, else what stopped."""
+    proof_path = path / proof
+    could_not_start: "list[str]" = []
+    for image_id, reference in images:
+        ran, unfinished = await _run_helper(
+            parent, unstage_command(path, image_id, [proof], container=container), container
+        )
+        if unfinished:
+            return _Fallback(
+                reason=f"otto stopped while trying {reference}: {unfinished}",
+                result=ran,
+                root_can_delete=True,
+            )
+        if ran.retcode in _CANNOT_START:
+            could_not_start.append(f"{reference}: exit {ran.retcode} ({_first_line(ran)})")
+            continue
+        if ran.retcode != 0:
+            return _Fallback(
+                reason=f"otto stopped: a container of {reference} exited {ran.retcode} "
+                f"({_first_line(ran)})",
+                root_can_delete=True,
+            )
+        q = path_operand(proof_path)
+        looked = await exec_own(parent, f"test -e {q} || test -L {q}")
+        if not _ran(looked):
+            return _Fallback(
+                reason=f"otto stopped: looking for its test file in {path} {_unfinished(looked)}",
+                result=looked,
+                root_can_delete=True,
+            )
+        if looked.retcode == 0:
+            return _Fallback(
+                reason=f"otto stopped: the docker daemon does not see this directory (a "
+                f"container of {reference} exited 0 and otto's test file is still there)",
+                root_can_delete=True,
+            )
+        if looked.retcode != 1:
+            return _Fallback(
+                reason=f"otto stopped: it could not tell whether its test file in {path} "
+                f"is gone ({_first_line(looked)})",
+                root_can_delete=True,
+            )
+        return image_id, reference
+    return _Fallback(
+        reason="otto stopped: no trusted image could run `rm` there: " + "; ".join(could_not_start),
+        root_can_delete=True,
+    )
 
 
 @dataclass
@@ -586,33 +1281,111 @@ def _env_file_refs(handle: str, ef: object) -> list[str]:
     )
 
 
-def _collect_env_file_refs(handle: str, text: str) -> list[str]:
-    """Relative env_file references in a rendered compose text (spec §8).
+def _parse_compose(text: str) -> "dict[str, Any] | BaseException | str":
+    """Parse a rendered compose text: its top-level mapping, or why it has none.
 
-    The rendered text must be valid YAML and its top level must be a mapping
-    — that is the adapter contract; a template that is only valid post-render
-    belongs INSIDE the adapter.
+    Returns the mapping (``{}`` for an empty file), the YAML error when the
+    text does not parse, or the top level's type name when it parses to
+    something other than a mapping. Never raises.
     """
     import yaml  # function-scope: keep staging import-light
 
     try:
         doc = yaml.safe_load(text)
     except yaml.YAMLError as e:
+        return e
+    if doc is None:
+        return {}
+    if not isinstance(doc, dict):
+        return type(doc).__name__
+    return doc
+
+
+def _compose_mapping_or_raise(handle: str, text: str) -> "dict[str, Any]":
+    """Return the top-level mapping of compose file *handle*, refusing a text that has none.
+
+    The rendered text must be valid YAML and its top level must be a mapping
+    — that is the adapter contract; a template that is only valid post-render
+    belongs INSIDE the adapter.
+    """
+    parsed = _parse_compose(text)
+    if isinstance(parsed, BaseException):
         raise _resolution_error(
             f"compose file {handle!r}: rendered text is not valid YAML — the "
-            f"adapter must return a fully rendered file: {e}"
-        ) from e
-    if doc is not None and not isinstance(doc, dict):
+            f"adapter must return a fully rendered file: {parsed}"
+        ) from parsed
+    if isinstance(parsed, str):
         raise _resolution_error(
             f"compose file {handle!r}: rendered text's top level is a "
-            f"{type(doc).__name__}, not a mapping — the adapter must return "
+            f"{parsed}, not a mapping — the adapter must return "
             "a fully rendered compose document"
         )
+    return parsed
+
+
+def _services_in(doc: "dict[str, Any]") -> "list[dict[str, Any]]":
+    """Return the service mappings of a parsed compose document, skipping any that is not one."""
+    services = doc.get("services") or {}
+    if not isinstance(services, dict):
+        return []
+    return [svc for svc in services.values() if isinstance(svc, dict)]
+
+
+def _services_of(text: str) -> "list[dict[str, Any]] | None":
+    """Return the service mappings of a compose text, or ``None`` when it has no top-level mapping.
+
+    ``None`` for a text that does not parse (any error the parser raises)
+    or whose top level is not a mapping; an empty file has no services
+    (``[]``). Never raises.
+    """
+    try:
+        parsed = _parse_compose(text)
+    except Exception:  # noqa: BLE001 — a reader that never raises: a bad date, deep nesting
+        return None
+    return _services_in(parsed) if isinstance(parsed, dict) else None
+
+
+def _literal_images(texts: "Iterable[str]") -> "tuple[list[str], bool]":
+    """Return each service's literal ``image:`` in order, once, and whether one held ``$``."""
     refs: list[str] = []
-    services = (doc or {}).get("services") or {}
-    for svc in services.values() if isinstance(services, dict) else []:
-        if not isinstance(svc, dict):
-            continue
+    skipped = False
+    for text in texts:
+        for svc in _services_of(text) or []:
+            image = svc.get("image")
+            if not isinstance(image, str) or not image:
+                continue
+            if "$" in image:
+                skipped = True
+            elif image not in refs:
+                refs.append(image)
+    return refs, skipped
+
+
+def trusted_refs_for(declared: "Iterable[str]", texts: "Iterable[str]" = ()) -> TrustedRefs:
+    """Return the images a removal through docker may run: *declared*, then those *texts* name.
+
+    The one place the rule is written: the references of the images a
+    project declares, then each literal ``image:`` of the compose *texts*,
+    in order, each once. An ``image:`` counts when it is a non-empty string
+    without ``$`` (compose interpolates that at ``up`` time, which a static
+    read cannot; ``skipped`` records that one was left out); a text that
+    does not parse contributes nothing. Never raises.
+    """
+    named, skipped = _literal_images(texts)
+    refs = list(dict.fromkeys(declared))
+    refs += [ref for ref in named if ref not in refs]
+    return TrustedRefs(tuple(refs), skipped=skipped)
+
+
+def _collect_env_file_refs(handle: str, text: str) -> list[str]:
+    """Relative env_file references in a rendered compose text (spec §8).
+
+    The text is read through :func:`_compose_mapping_or_raise`, which states
+    the adapter contract it refuses.
+    """
+    doc = _compose_mapping_or_raise(handle, text)
+    refs: list[str] = []
+    for svc in _services_in(doc):
         refs.extend(_env_file_refs(handle, svc.get("env_file")))
     return refs
 
@@ -624,26 +1397,9 @@ def _relative_bind_sources(handle: str, text: str) -> "list[str]":
     absolute ones are the author's own business (§ the design's silent
     case), and a bare name is a named volume, not a bind.
     """
-    import yaml  # function-scope: keep staging import-light
-
-    try:
-        doc = yaml.safe_load(text)
-    except yaml.YAMLError as e:
-        raise _resolution_error(
-            f"compose file {handle!r}: rendered text is not valid YAML — the "
-            f"adapter must return a fully rendered file: {e}"
-        ) from e
-    if doc is not None and not isinstance(doc, dict):
-        raise _resolution_error(
-            f"compose file {handle!r}: rendered text's top level is a "
-            f"{type(doc).__name__}, not a mapping — the adapter must return "
-            "a fully rendered compose document"
-        )
+    doc = _compose_mapping_or_raise(handle, text)
     out: "list[str]" = []
-    services = (doc or {}).get("services") or {}
-    for svc in services.values() if isinstance(services, dict) else []:
-        if not isinstance(svc, dict):
-            continue
+    for svc in _services_in(doc):
         volumes = svc.get("volumes")
         if not isinstance(volumes, list):
             continue  # a mapping or bare string here is not valid Compose; nothing to walk
@@ -963,6 +1719,8 @@ async def stage_use_case(
     files: list[ComposeFileToStage],
     launcher_text: str,
     extra_files: dict[str, str] | None = None,
+    *,
+    trusted_refs: "Callable[[], TrustedRefs]" = TrustedRefs,
 ) -> StagedUseCase:
     """Stage a use-case's compose files, sidecars, and env launcher.
 
@@ -976,6 +1734,9 @@ async def stage_use_case(
     sidecar would get. Any *extra_files* key left unclaimed by a reference
     is genuinely-unreferenced content and is shipped once, under
     ``compose/`` preserving its own relative directory.
+
+    The compose directory is emptied first, as :func:`stage_compose_files`
+    empties it, with *trusted_refs* for what the login cannot delete.
 
     Raises:
         ~otto.result.CommandNotRunError: this is a dry run — staging is all
@@ -1001,8 +1762,9 @@ async def stage_use_case(
     # The layout under the root the parent's login names, computed without
     # touching the parent, so the validation below can name paths in its
     # warnings and refusals. The root itself is created or verified after the
-    # validation, before the first write, and staging writes under the root
-    # that check returns.
+    # validation, before the first write (the compose directory's removal
+    # verifies it), and it is the root the login names, so these paths are
+    # the ones staged.
     planned = parent_staging_root(parent)
     planned_paths = use_case_compose_paths(planned, compose_project, files)
 
@@ -1051,18 +1813,10 @@ async def stage_use_case(
                 f"under; rename the extra file"
             )
 
-    root = await ensure_private_root(parent)
-    compose_paths = use_case_compose_paths(root, compose_project, files)
-    launcher_remote = use_case_launcher(root, compose_project)
-    base = compose_dir(root, compose_project)
-    prepared = await exec_own(
-        parent, f"rm -rf {path_operand(base)} && mkdir -p {path_operand(base)}"
-    )
-    if not prepared.status.is_ok:
-        raise _staging_failure(
-            prepared,
-            f"failed to prepare the compose staging dir {base} on the parent: {prepared.value}",
-        )
+    compose_paths = planned_paths
+    launcher_remote = use_case_launcher(planned, compose_project)
+    base = compose_dir(planned, compose_project)
+    await _prepare_compose_dir(parent, compose_project, base, trusted_refs)
 
     with tempfile.TemporaryDirectory(prefix="otto-usecase-") as tmp:
         tmpdir = Path(tmp)
@@ -1105,10 +1859,24 @@ async def stage_use_case(
     return StagedUseCase(compose_paths=compose_paths, launcher=launcher_remote)
 
 
+async def _prepare_compose_dir(
+    parent: Host, key: str, base: Path, trusted_refs: "Callable[[], TrustedRefs]"
+) -> None:
+    """Empty and re-create *key*'s compose directory *base*, or raise naming why it could not."""
+    removal = await remove_staging_path(
+        parent, base, key=key, then=make_dir_command(base), trusted_refs=trusted_refs
+    )
+    if removal.result.status.is_ok:
+        return
+    prefix = f"failed to prepare the compose staging dir {base} on the parent"
+    detail = f"; {removal.note}" if removal.note else f": {removal.result.value}"
+    raise _staging_failure(removal.result, prefix + detail)
+
+
 async def _mkdir_and_put(
     parent: Host, dest: Path, paths: list[Path], *, mode: "int | None" = None
 ) -> None:
-    made = await exec_own(parent, f"mkdir -p {path_operand(dest)}")
+    made = await exec_own(parent, make_dir_command(dest))
     if not made.status.is_ok:
         raise _staging_failure(made, f"failed to create {dest} on the parent: {made.value}")
     put_result = await parent.put(paths, dest, mode=mode)

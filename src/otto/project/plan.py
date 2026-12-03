@@ -214,13 +214,22 @@ def _add_entries(
     return gaps
 
 
-def _docker_staging_gap(host: "Host", project: "Project") -> str | None:
-    """Say which ``rm -rf`` cleanup's docker-staging step runs on *host*, or None.
+_DOCKER_FALLBACK_GAP = (
+    "docker staging: a removal the host refuses is retried through docker when the stack "
+    "has no running container and a trusted image is on the host"
+)
+"""What a stack's staging removal does that a preview cannot show: no daemon is asked."""
+
+
+def _docker_staging_gaps(host: "Host", project: "Project") -> list[str]:
+    """Say which ``rm -rf`` cleanup's docker-staging step runs on *host*, if any.
 
     The keys and the command come from the step's own functions, so the
     preview names what the run removes. Whether a tree exists and whether a
     stack still has containers are live reads, so the line names every key the
-    step would consider and says which removals depend on a stack.
+    step would consider and says which removals depend on a stack. When a key
+    is a stack's, a second line says a refused removal is retried through
+    docker.
     """
     # Lazy: the docker layer is needed only when a cleanup is previewed.
     from ..docker.compose import staging_keys_on
@@ -229,14 +238,17 @@ def _docker_staging_gap(host: "Host", project: "Project") -> str | None:
 
     keys = staging_keys_on(host, project)
     if not keys:
-        return None
+        return []
     root = parent_staging_root(host)
     removals = [
         cleanup_command(root, k.key)
         + (" unless that stack still has containers" if k.stack else "")
         for k in keys
     ]
-    return f"docker staging: {'; '.join(removals)}"
+    gaps = [f"docker staging: {'; '.join(removals)}"]
+    if any(k.stack for k in keys):
+        gaps.append(_DOCKER_FALLBACK_GAP)
+    return gaps
 
 
 def _coverage_sweep_gap(host: "Host", owner: str) -> str | None:
@@ -327,9 +339,7 @@ def _cleanup_host_plan(
     staged = _staged_files_gap(host, owner)
     if staged is not None:
         host_plan.gaps.append(staged)
-    staging = _docker_staging_gap(host, project)
-    if staging is not None:
-        host_plan.gaps.append(staging)
+    host_plan.gaps += _docker_staging_gaps(host, project)
     return host_plan
 
 

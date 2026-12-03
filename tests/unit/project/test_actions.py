@@ -524,14 +524,15 @@ def staging_survey(monkeypatch):
         del host, project
         return state["survey"]
 
-    async def _cleanup_project(host, key, *, stack):
-        del stack
+    async def _remove_project_tree(host, key, *, stack, trusted_refs):
+        del stack, trusted_refs
         state["removed"].append((host.id, key))
-        return state["rm"]
+        rm = state["rm"]
+        return staging_mod.StagingRemoval(rm, staging_mod.cleanup_outcome(rm), "")
 
     monkeypatch.setattr(compose_mod, "staging_keys_on", lambda h, p: [StagingKey("s", True)])
     monkeypatch.setattr(compose_mod, "staging_to_remove", _survey)
-    monkeypatch.setattr(staging_mod, "cleanup_project", _cleanup_project)
+    monkeypatch.setattr(staging_mod, "remove_project_tree", _remove_project_tree)
 
     def _script(remove=(), kept=(), unreadable=()):
         state["survey"] = StagingSurvey(

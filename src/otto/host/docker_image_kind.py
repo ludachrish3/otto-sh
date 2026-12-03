@@ -255,6 +255,7 @@ class DockerImageProduct(ArtifactProduct):
 
     def _cleanup_command(self, staged: str) -> str:
         """Remove the staged tarball at *staged* (quoted here)."""
+        # A plain removal: the login uploaded this file, and it has its own lifecycle.
         from .shell_quote import rm_f_command  # function-local: off the host import path
 
         return rm_f_command(staged)
