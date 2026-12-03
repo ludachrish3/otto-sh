@@ -1767,7 +1767,7 @@ member	otto.host:BaseHost.log_dest	method	sync	KO:dest:N
 member	otto.host:BaseHost.login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:BaseHost.logout	method	coroutine	-
 member	otto.host:BaseHost.name	field
-member	otto.host:BaseHost.open_session	method	coroutine	PK:name:- KO:terminal:N
+member	otto.host:BaseHost.open_session	method	sync	PK:name:- KO:terminal:N
 member	otto.host:BaseHost.power	method	coroutine	PK:state:N
 member	otto.host:BaseHost.power_control	field
 member	otto.host:BaseHost.probe_bound	method	sync	KO:timeout:F:0x1.4000000000000p+3
@@ -2036,7 +2036,7 @@ member	otto.host:DockerContainerHost.mount_for	method	sync	KO:container_path:-
 member	otto.host:DockerContainerHost.mounts	field
 member	otto.host:DockerContainerHost.mv	method	coroutine	PK:src:- PK:dst:-
 member	otto.host:DockerContainerHost.name	field
-member	otto.host:DockerContainerHost.open_session	method	coroutine	PK:name:- KO:terminal:N
+member	otto.host:DockerContainerHost.open_session	method	sync	PK:name:- KO:terminal:N
 member	otto.host:DockerContainerHost.parent	field
 member	otto.host:DockerContainerHost.parent_path	method	sync	PK:container_path:-
 member	otto.host:DockerContainerHost.power	method	coroutine	PK:state:N
@@ -2213,7 +2213,7 @@ member	otto.host:EmbeddedHost.metadata	field
 member	otto.host:EmbeddedHost.mkdir	method	coroutine	PK:path:- KO:parents:B:true
 member	otto.host:EmbeddedHost.mv	method	coroutine	PK:src:- PK:dst:-
 member	otto.host:EmbeddedHost.name	field
-member	otto.host:EmbeddedHost.open_session	method	coroutine	PK:name:- KO:terminal:N
+member	otto.host:EmbeddedHost.open_session	method	sync	PK:name:- KO:terminal:N
 member	otto.host:EmbeddedHost.os_name	field
 member	otto.host:EmbeddedHost.os_type	field
 member	otto.host:EmbeddedHost.os_version	field
@@ -2441,7 +2441,7 @@ member	otto.host:Host.log_dest	method	sync	KO:dest:N
 member	otto.host:Host.login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:Host.logout	method	coroutine	-
 member	otto.host:Host.name	field
-member	otto.host:Host.open_session	method	coroutine	PK:name:- KO:terminal:N
+member	otto.host:Host.open_session	method	sync	PK:name:- KO:terminal:N
 member	otto.host:Host.power	method	coroutine	PK:state:N
 member	otto.host:Host.power_control	field
 member	otto.host:Host.products	field
@@ -2789,7 +2789,7 @@ member	otto.host:LocalHost.ls	method	coroutine	PK:path:S:"." KO:all:B:false
 member	otto.host:LocalHost.mkdir	method	coroutine	PK:path:- KO:parents:B:true
 member	otto.host:LocalHost.mv	method	coroutine	PK:src:- PK:dst:-
 member	otto.host:LocalHost.name	field
-member	otto.host:LocalHost.open_session	method	coroutine	PK:name:- KO:terminal:N
+member	otto.host:LocalHost.open_session	method	sync	PK:name:- KO:terminal:N
 member	otto.host:LocalHost.power	method	coroutine	PK:state:N
 member	otto.host:LocalHost.power_control	field
 member	otto.host:LocalHost.probe	method	coroutine	KO:user:N KO:scan_ports:N
@@ -3114,7 +3114,7 @@ member	otto.host:RemoteHost.logout	method	coroutine	-
 member	otto.host:RemoteHost.max_filename_len	field
 member	otto.host:RemoteHost.metadata	field
 member	otto.host:RemoteHost.name	field
-member	otto.host:RemoteHost.open_session	method	coroutine	PK:name:- KO:terminal:N
+member	otto.host:RemoteHost.open_session	method	sync	PK:name:- KO:terminal:N
 member	otto.host:RemoteHost.os_name	field
 member	otto.host:RemoteHost.os_type	field
 member	otto.host:RemoteHost.os_version	field
@@ -3520,7 +3520,7 @@ member	otto.host:UnixHost.mkdir	method	coroutine	PK:path:- KO:parents:B:true
 member	otto.host:UnixHost.mv	method	coroutine	PK:src:- PK:dst:-
 member	otto.host:UnixHost.name	field
 member	otto.host:UnixHost.nc_options	field
-member	otto.host:UnixHost.open_session	method	coroutine	PK:name:- KO:terminal:N
+member	otto.host:UnixHost.open_session	method	sync	PK:name:- KO:terminal:N
 member	otto.host:UnixHost.os_name	field
 member	otto.host:UnixHost.os_type	field
 member	otto.host:UnixHost.os_version	field
@@ -3836,7 +3836,7 @@ member	otto.host:ZephyrHost.metadata	field
 member	otto.host:ZephyrHost.mkdir	method	coroutine	PK:path:- KO:parents:B:true
 member	otto.host:ZephyrHost.mv	method	coroutine	PK:src:- PK:dst:-
 member	otto.host:ZephyrHost.name	field
-member	otto.host:ZephyrHost.open_session	method	coroutine	PK:name:- KO:terminal:N
+member	otto.host:ZephyrHost.open_session	method	sync	PK:name:- KO:terminal:N
 member	otto.host:ZephyrHost.os_name	field
 member	otto.host:ZephyrHost.os_type	field
 member	otto.host:ZephyrHost.os_version	field
@@ -6658,6 +6658,15 @@ member	otto.utils:Arg.help	field
 member	otto.utils:Arg.name	field
 member	otto.utils:Arg.remote_path	field
 abstract	otto.utils:Arg	@final @manifest:subclass=false
+name	otto.utils:AwaitableContext	class
+mro	otto.utils:AwaitableContext	-
+call	otto.utils:AwaitableContext	sync	PK:coro:-
+member	otto.utils:AwaitableContext.__aenter__	method	coroutine	-
+member	otto.utils:AwaitableContext.__aexit__	method	coroutine	PK:exc_type:- PK:exc:- PK:tb:-
+member	otto.utils:AwaitableContext.close	method	sync	-
+member	otto.utils:AwaitableContext.send	method	sync	PK:value:-
+member	otto.utils:AwaitableContext.throw	method	sync	VP:args:-
+abstract	otto.utils:AwaitableContext	@final @manifest:subclass=false
 name	otto.utils:Exclude	value
 name	otto.utils:Opt	class
 mro	otto.utils:Opt	-

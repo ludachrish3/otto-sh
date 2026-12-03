@@ -18,14 +18,11 @@ preserving shell state in each stream, use
 >>> from otto.host import LocalHost
 >>> host = LocalHost()
 >>> async def parallel_sessions():
-...     s1 = await host.open_session("worker1")
-...     s2 = await host.open_session("worker2")
-...     await s1.run("cd /tmp")
-...     await s2.run("cd /var")
-...     r1 = (await s1.run("pwd")).only
-...     r2 = (await s2.run("pwd")).only
-...     await s1.close()
-...     await s2.close()
+...     async with host.open_session("worker1") as s1, host.open_session("worker2") as s2:
+...         await s1.run("cd /tmp")
+...         await s2.run("cd /var")
+...         r1 = (await s1.run("pwd")).only
+...         r2 = (await s2.run("pwd")).only
 ...     return r1.value, r2.value
 >>> run(parallel_sessions())
 ('/tmp', '/var')
@@ -35,15 +32,22 @@ Each named session maintains its own working directory, environment
 variables, and shell state — independent of the default session and all
 other named sessions.
 
-### Async context manager
+### Closing a session
 
-Sessions support the async context manager protocol for automatic cleanup:
+`async with host.open_session(...)` closes the session when the block ends,
+also when the block raises. To keep a session open past one block, await it
+instead and close it yourself:
 
 ```python
-async with await host.open_session("monitor") as mon:
+mon = await host.open_session("monitor")
+try:
     result = await mon.run("stat /tmp/file.bin")
-# session is closed automatically
+finally:
+    await mon.close()
 ```
+
+A session you awaited can still be entered later:
+`async with mon:` closes it at the end of that block.
 
 ### Log modes on a named session
 

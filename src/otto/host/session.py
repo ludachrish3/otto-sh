@@ -4165,8 +4165,9 @@ def _stamp_of(session: "ShellSession") -> Callable[[str], None]:
 class HostSession:
     """A named persistent shell session on any host type.
 
-    Obtained via ``await host.open_session(name)``. Supports the async context
-    manager protocol for automatic cleanup.
+    Obtained via ``async with host.open_session(name)``, which closes it when
+    the block ends, or ``await host.open_session(name)``, which leaves closing
+    it to the caller. It is an async context manager itself, too.
 
     **This class answers for itself under a dry run.** It talks to its
     :class:`ShellSession` directly and never passes through ``BaseHost.run`` /
@@ -4192,7 +4193,7 @@ class HostSession:
 
     Example::
 
-        async with await host.open_session("monitor") as mon:
+        async with host.open_session("monitor") as mon:
             result = await mon.run("stat /tmp/file.bin")
 
     Or without a context manager::

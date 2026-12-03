@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 from ..host.capability_grid import HostCapabilities, RunOption, SessionIdentity, UserSupport
 from ..host.construction import check_coverage
 from ..host.errors import UnsupportedOptionError
-from ..host.host import BaseHost, Host
+from ..host.host import OPENS_AWAITABLE_CONTEXT, BaseHost, Host
 from ..host.os_profile import _resolve_host_spec, _validate_host_class
 from ..host.transfer.base import BaseFileTransfer, ProgressGranularity
 from ..labs.loader import Lab
@@ -317,8 +317,11 @@ def assert_host_conforms(cls: type, *, instance: "Host | None" = None) -> None:
     Structural rules always run: *cls* is a
     :class:`~otto.host.host.BaseHost` subclass carrying a
     :class:`~otto.host.capability_grid.HostCapabilities` declaration (which
-    :func:`~otto.host.os_profile.register_host_class` also demands), and its
-    ``run``/``exec``/``put``/``get``/``open_session``/``login`` are async and
+    :func:`~otto.host.os_profile.register_host_class` also demands), its
+    ``run``/``exec``/``put``/``get``/``login`` are async, its ``open_session``
+    returns an :class:`~otto.utils.AwaitableContext` (which
+    :class:`~otto.host.host.BaseHost` arranges for an override that is a plain
+    function, ``async def`` or not), and all six
     accept, by keyword, every parameter the ``Host`` protocol names — read off
     the protocol's own signatures at call time, so adding a parameter there
     asks every conforming class for it rather than silently exempting them.
@@ -394,10 +397,18 @@ def assert_host_conforms(cls: type, *, instance: "Host | None" = None) -> None:
         if actual is None:
             c.expect(False, msg=f"Host.{verb}: missing")
             continue
-        c.expect(
-            inspect.iscoroutinefunction(actual),
-            msg=f"Host.{verb}: must be an async def — production awaits it",
-        )
+        if verb == "open_session":
+            c.expect(
+                getattr(actual, OPENS_AWAITABLE_CONTEXT, False),
+                msg="Host.open_session: must return an AwaitableContext, which production "
+                "awaits or enters with `async with` — BaseHost wraps an override that is "
+                f"a plain function, so define it as one (got {actual!r})",
+            )
+        else:
+            c.expect(
+                inspect.iscoroutinefunction(actual),
+                msg=f"Host.{verb}: must be an async def — production awaits it",
+            )
         _check_signature(c, f"Host.{verb}", getattr(Host, verb), actual)
     _expect_identity_members(c, cls)
     if instance is not None and declared:

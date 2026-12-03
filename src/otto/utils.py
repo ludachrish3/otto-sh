@@ -23,7 +23,7 @@ import re
 import sys
 import time
 import types
-from collections.abc import Awaitable, Callable, Generator
+from collections.abc import Awaitable, Callable, Coroutine, Generator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
@@ -41,14 +41,14 @@ from typing import (
     overload,
 )
 
-from typing_extensions import final
+from typing_extensions import final, override
 
 from .errors import OttoError
 
 if TYPE_CHECKING:
     import asyncio
 
-__all__ = ["Arg", "Exclude", "Opt", "Status", "cli_exposed"]
+__all__ = ["Arg", "AwaitableContext", "Exclude", "Opt", "Status", "cli_exposed"]
 
 
 @overload
@@ -1065,3 +1065,61 @@ class Status(Enum):
     def is_ok(self) -> bool:
         """True for statuses that should be treated as passing (Success, Skipped)."""
         return self in (Status.Success, Status.Skipped)
+
+
+OpenedT = TypeVar("OpenedT", bound=contextlib.AbstractAsyncContextManager[Any])
+"""What an :class:`AwaitableContext` opens: an async context manager, such as a session."""
+
+
+@final
+class AwaitableContext(Coroutine[Any, Any, OpenedT], Generic[OpenedT]):
+    """What a call that opens something returns: await it, or enter it with ``async with``.
+
+    ``thing = await opener(...)`` hands back the opened object, which the
+    caller closes. ``async with opener(...) as thing`` opens it on entry and
+    leaves through the object's own ``__aexit__``, so the body's exception is
+    never swallowed. The coroutine is made at the call, so a call that is
+    neither awaited nor entered still draws Python's never-awaited warning.
+
+    It is a coroutine itself, delegating to the one it wraps, so what took
+    the opener's coroutine before (``asyncio.create_task``, ``gather``)
+    takes it unchanged. Like that coroutine, it is used once.
+    """
+
+    __slots__ = ("_coro", "_opened")
+
+    def __init__(self, coro: Coroutine[Any, Any, OpenedT]) -> None:
+        self._coro = coro
+        self._opened: OpenedT | None = None
+
+    @override
+    def __await__(self) -> Generator[Any, None, OpenedT]:
+        return self._coro.__await__()
+
+    @override
+    def send(self, value: Any) -> Any:
+        return self._coro.send(value)
+
+    @override
+    def throw(self, *args: Any) -> Any:
+        return self._coro.throw(*args)
+
+    @override
+    def close(self) -> None:
+        self._coro.close()
+
+    async def __aenter__(self) -> OpenedT:
+        opened = await self._coro
+        self._opened = opened
+        return await opened.__aenter__()
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: types.TracebackType | None,
+    ) -> bool | None:
+        opened, self._opened = self._opened, None
+        if opened is None:  # pragma: no cover - __aexit__ never runs without __aenter__
+            return None
+        return await opened.__aexit__(exc_type, exc, tb)

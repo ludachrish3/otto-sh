@@ -37,6 +37,8 @@ and the reference can link them. The public names are on :doc:`/api/utils`.
 
 .. autofunction:: otto.utils.complete_marker_expression
 
+.. autodata:: otto.utils.OpenedT
+
 .. autoexception:: otto.utils.WaitTimeoutError
 
 .. autofunction:: otto.utils.wait_for

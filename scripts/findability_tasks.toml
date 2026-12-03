@@ -214,3 +214,9 @@ id = "exit-codes-for-ci"
 ask = "Our CI job has to tell a failing test apart from otto itself erroring. How can it tell?"
 answers = ["cli/exit-codes"]
 source = "a task for #1483's split of the CLI page: what a reader comes to that page for"
+
+[[task]]
+id = "close-extra-session"
+ask = "My test opens a second shell session on a device to watch a log while it works. How do I make sure that session gets closed even when the test fails partway?"
+answers = ["extend/sessions"]
+source = "a task for #1539: async with host.open_session(...)"
