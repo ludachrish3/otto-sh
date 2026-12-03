@@ -514,9 +514,11 @@ fails.
    must not read the host: for the directory the kind stages its file into,
    call `self.planned_stage_dir(host)`, which returns the directory the
    kind's plan names (`None` when it refuses, or when the kind stages nothing: an embedded
-   product, or a docker image pulled by reference). A hook, which may read the
-   host, gets the real directory from `await self.resolved_stage_dir(host)`;
-   the staged file is that directory `/ self.artifact.name`.
+   product, or a docker image pulled by reference), and name the file in it
+   with `staged_file(where, self.artifact)` ({func}`~otto.host.staged_file`). A hook, which may read the
+   host, gets the staged file's real path from `await staged_path(self, host)`
+   ({func}`~otto.host.staged_path`), and the directory alone from
+   `await self.resolved_stage_dir(host)`.
 
 **Without a `plan` override** otto still shows the kind's lines and adds a
 noted step ({ref}`noted step <noted-step>`) for each hook your class replaces, under

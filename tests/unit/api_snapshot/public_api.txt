@@ -1458,6 +1458,10 @@ name	otto.host.product:register_product_provider	function
 call	otto.host.product:register_product_provider	sync	PK:provider:-
 name	otto.host.product:stage_lines	function
 call	otto.host.product:stage_lines	sync	KO:host:- KO:local:- KO:directory:-
+name	otto.host.product:staged_file	function
+call	otto.host.product:staged_file	sync	PK:directory:- PK:artifact:-
+name	otto.host.product:staged_path	function
+call	otto.host.product:staged_path	coroutine	PK:item:- PK:host:-
 name	otto.host.product:sudo_line	function
 call	otto.host.product:sudo_line	sync	KO:command:-
 name	otto.host.product:unplanned	function
@@ -3948,6 +3952,10 @@ name	otto.host:registered_product_providers	function
 call	otto.host:registered_product_providers	sync	-
 name	otto.host:resolve_os_profile	function
 call	otto.host:resolve_os_profile	sync	KO:name:- KO:data:-
+name	otto.host:staged_file	function
+call	otto.host:staged_file	sync	PK:directory:- PK:artifact:-
+name	otto.host:staged_path	function
+call	otto.host:staged_path	coroutine	PK:item:- PK:host:-
 name	otto.host:validate_host_dict	function
 call	otto.host:validate_host_dict	sync	KO:host_data:- KO:element:- KO:profiles:N
 name	otto.init:AREA_NAMES	value

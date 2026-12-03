@@ -122,6 +122,8 @@ if TYPE_CHECKING:
     from .product import ShellProduct as ShellProduct
     from .product import register_product_provider as register_product_provider
     from .product import registered_product_providers as registered_product_providers
+    from .product import staged_file as staged_file
+    from .product import staged_path as staged_path
     from .remote_host import OsType as OsType
     from .remote_host import RemoteHost as RemoteHost
     from .session import Expect as Expect
@@ -250,6 +252,8 @@ _LAZY_ATTRS: dict[str, str] = {
     "ProductPlan": "otto.host.product",
     "register_product_provider": "otto.host.product",
     "registered_product_providers": "otto.host.product",
+    "staged_file": "otto.host.product",
+    "staged_path": "otto.host.product",
     "OsType": "otto.host.remote_host",
     "RemoteHost": "otto.host.remote_host",
     "Expect": "otto.host.session",
@@ -428,5 +432,7 @@ __all__ = [
     "registered_dev_tool_providers",
     "registered_product_providers",
     "resolve_os_profile",
+    "staged_file",
+    "staged_path",
     "validate_host_dict",
 ]

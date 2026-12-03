@@ -23,7 +23,7 @@ import typer
 
 import otto
 from otto import OttoContext
-from otto.host import Host, ShellProduct, UnixHost
+from otto.host import Host, ShellProduct, UnixHost, staged_path
 from otto.instructions import instruction
 from otto.lab import all_hosts
 from otto.result import Result
@@ -56,8 +56,7 @@ class Agent(ShellProduct):
     async def install(self, host: Host) -> Result:
         """Install the staged agent with the options the user gave."""
         level = otto.get_options(Acme).debug_level
-        stage = await self.resolved_stage_dir(host)
-        args = f"{stage / self.artifact.name} --log-level {level}"
+        args = f"{await staged_path(self, host)} --log-level {level}"
         args += f" --channel {otto.get_options(AcmeInstall).channel}"
         return await host.run(f"agent-install {args}")
         # doc: end product

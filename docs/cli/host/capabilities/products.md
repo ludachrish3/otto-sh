@@ -27,12 +27,12 @@ example per kind. For an artifact with verbs of its own, subclass `Product`,
 or `ArtifactProduct` for one file staged with `host.put`, or `ShellProduct`
 as below, and implement the project-specific halves:
 
-    from pathlib import Path
-    from otto.host import ShellProduct
+    from otto.host import ShellProduct, staged_path
 
     class MyApp(ShellProduct):
         async def install(self, host):
-            return await host.run(f"tar xzf {self.artifact.name}")
+            tarball = await staged_path(self, host)
+            return await host.run(f"mkdir -p /opt/myapp && tar xzf {tarball} -C /opt/myapp")
         async def uninstall(self, host):
             return await host.run("rm -rf /opt/myapp")
         async def is_installed(self, host):

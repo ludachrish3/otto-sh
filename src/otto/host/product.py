@@ -73,6 +73,8 @@ __all__ = [
     "register_product_kind",
     "register_product_provider",
     "stage_lines",
+    "staged_file",
+    "staged_path",
     "sudo_line",
     "unplanned",
 ]
@@ -379,11 +381,15 @@ def staged_file(directory: "Path | str", artifact: "Path | str") -> Path:
 async def staged_path(item: StagedEntry, host: "Host") -> Path:
     """Return where *item*'s staged file is on *host*: its resolved stage directory, then the file.
 
-    :func:`staged_file` over :meth:`Product.resolved_stage_dir` (a dev tool
-    has the same method), so it asks the host for the login home when
-    neither the entry nor the host declares a directory, and raises what
-    :func:`resolve_stage_dir` raises.
+    The path a product's or dev tool's own ``install`` names, in a class that
+    subclasses a staging kind (``await staged_path(self, host)``): the
+    directory the kind staged the artifact into, then the artifact's file
+    name, the same path otto's own staging, install and cleanup use. It is
+    right when the entry omits ``stage_dir``, since the directory is then
+    asked of the host (its login home).
 
+    :func:`staged_file` over :meth:`Product.resolved_stage_dir` (a dev tool
+    has the same method), so it raises what :func:`resolve_stage_dir` raises.
     """
     return staged_file(await item.resolved_stage_dir(host), item.artifact)
 

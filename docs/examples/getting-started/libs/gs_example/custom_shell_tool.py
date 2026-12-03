@@ -6,7 +6,7 @@ own ``settings.toml``. The docs page that teaches it
 """
 
 # doc: begin example
-from otto.host import Host, ProductPlan, ShellTool
+from otto.host import Host, ProductPlan, ShellTool, staged_file, staged_path
 from otto.result import Result
 
 
@@ -17,13 +17,14 @@ class CheckedProbe(ShellTool):
         """Run the entry's install command, then the script once."""
         result = await super().install(host)  # the entry's `install` command, if any
         if result.is_ok:
-            script = (await self.resolved_stage_dir(host)) / self.artifact.name
+            script = await staged_path(self, host)
             result = await host.run(f"{script} --version")
         return result
 
     def plan(self, host: Host) -> ProductPlan:
         """Preview the kind's lines and the script's run, so ``otto -n`` shows every step."""
         plan = super().plan(host)  # the kind's staging and `install` command lines
-        if not plan.install_refused:
-            plan.install.append(f"{self.planned_stage_dir(host)}/{self.artifact.name} --version")
+        where = self.planned_stage_dir(host)  # None when the kind refused the install
+        if where is not None and not plan.install_refused:
+            plan.install.append(f"{staged_file(where, self.artifact)} --version")
         return plan

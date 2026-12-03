@@ -11,7 +11,7 @@ host is not one of its two placeholders, so that install is code.
 # doc: begin product-class
 import shlex
 
-from otto.host import Host, ShellProduct
+from otto.host import Host, ShellProduct, staged_path
 from otto.result import Result
 
 
@@ -28,7 +28,7 @@ class AgentBinary(ShellProduct):
         components so each counter lands at its project-relative path. The role is the one
         per-host value: it differs by element, so no declared string carries it.
         """
-        binary = (await self.resolved_stage_dir(host)) / self.artifact.name
+        binary = await staged_path(self, host)
         element = host.element
         role = element.metadata.get("role", "node") if element is not None else "node"
         env = f"GCOV_PREFIX={self.cov_dir} GCOV_PREFIX_STRIP={self.gcov_prefix_strip}"
