@@ -246,7 +246,7 @@ def _scoped_equivalent(expected: ScopedState, got: ScopedState) -> bool:
     fields exactly. That is too strict for a post-write read-back: netem
     quantizes delay/jitter to 64ns kernel ticks, so a value like ``0.7`` ms
     can genuinely read back as ``0.699`` ms with no error at all (see
-    :mod:`otto.link.params`'s ``equivalent`` docstring). ``otto.link.manage``
+    :mod:`otto.link.params`'s ``equivalent`` docstring). ``otto.link.sitecore``
     already compares its own post-apply verify this way (``_verify_scoped``,
     the whole-link branch of ``impair``); read-back must use the same
     tolerance or it would flag a healthy kernel round-trip as a otto bug.

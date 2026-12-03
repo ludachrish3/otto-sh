@@ -53,7 +53,7 @@ from ..host.host import is_dry_run
 from ..host.identity import is_root
 from ..result import CommandResult
 from . import _check_rows as rows
-from ._check_rows import ProbeCtx, far_end, origin_end
+from ._check_rows import ProbeCtx
 from .check_live import (
     LIVE_EXPIRE_S,
     LIVE_FEATURES,
@@ -62,6 +62,7 @@ from .check_live import (
     live_worst_case_s,
     run_live,
 )
+from .commands import single_command, site_commands, whole_clear_script
 from .judge import (
     judge_corrupt,
     judge_duplicate,
@@ -77,12 +78,14 @@ from .params import FIRST_SELECTOR_BAND, ImpairmentParams, ScopedState, Selector
 from .placement import (
     FlowDirection,
     Placement,
-    endpoint_placements,
+    far_end,
     impairment_refusal,
     inpath_placements,
+    origin_end,
     parse_ip_addr,
 )
 from .probes import PingStats, pick_backend
+from .resolve import lab_placements
 from .sandbox import (
     SUBNET,
     Sandbox,
@@ -189,18 +192,24 @@ class _SandboxCtx(ProbeCtx):
 
 
 async def _apply_whole(ctx: _SandboxCtx, params: ImpairmentParams) -> None:
-    await rows.apply(ctx, ctx.imp.apply_command(ctx.dev, params=params))
+    await rows.apply(ctx, single_command(ctx.imp, ctx.dev, ScopedState.whole_link(params=params)))
 
 
 async def _apply_scoped(ctx: _SandboxCtx, params: ImpairmentParams, selector: Selector) -> None:
-    await rows.apply(
-        ctx,
-        ctx.imp.scoped_root_command(netdev=ctx.dev),
-        ctx.imp.scoped_band_command(netdev=ctx.dev, band=FIRST_SELECTOR_BAND, params=params),
-        *ctx.imp.scoped_filter_commands(
-            netdev=ctx.dev, band=FIRST_SELECTOR_BAND, selector=selector
-        ),
-    )
+    await rows.apply(ctx, *_scoped_install(ctx.imp, ctx.dev, params, selector))
+
+
+def _scoped_install(
+    imp: NetEmImpairer, dev: str, params: ImpairmentParams, selector: Selector
+) -> list[str]:
+    """Return the commands that install *selector* alone on a clean *dev*: root, band, filters."""
+    target = ScopedState.from_selectors(selectors={selector: (FIRST_SELECTOR_BAND, params)})
+    return list(site_commands(imp, dev, current=ScopedState.clean(), target=target))
+
+
+def _clear(ctx: _SandboxCtx) -> str:
+    """Return the one command that clears the veth."""
+    return single_command(ctx.imp, ctx.dev, ScopedState.clean())
 
 
 async def _read(ctx: _SandboxCtx) -> ScopedState:
@@ -220,7 +229,7 @@ async def _run_read_back(ctx: _SandboxCtx) -> FeatureResult:
     params = ImpairmentParams(delay_ms=_DELAY_MS)
     await _apply_whole(ctx, params)
     whole = judge_readback(ScopedState.whole_link(params=params), await _read(ctx))
-    await rows.root(ctx, ctx.imp.clear_command(ctx.dev))
+    await rows.root(ctx, _clear(ctx))
     refused = await rows.rejection(_apply_scoped(ctx, params, rows.RANGE_SELECTOR))
     if refused is not None:
         # A tc that cannot build the port-scoped tree has nothing to read
@@ -298,7 +307,7 @@ async def _run_expire(ctx: _SandboxCtx) -> FeatureResult:
         # The timer is the same `bash -c 'sleep … && tc …'` `impair --expire` launches.
         return rows.missing_tool("expire", f"needs bash on {ctx.host.id}")
     await _apply_whole(ctx, ImpairmentParams(delay_ms=_DELAY_MS))
-    clear = ctx.imp.clear_command(ctx.dev)
+    clear = whole_clear_script(ctx.imp, ctx.dev)
     try:
         launch = await launch_clear_timer(ctx.host, ctx.sb.name, ctx.dev, clear, _EXPIRE_S)
     except UnsupportedOnUserlandError as e:
@@ -329,7 +338,7 @@ async def _run_row(ctx: _SandboxCtx, feature: str) -> FeatureResult:
     """Run one feature's runner, attach its evidence, then clear the veth."""
     ctx.ran, ctx.said = [], []
     result = await rows.guarded(ctx, feature, functools.partial(_RUNNERS[feature], ctx))
-    await check_root_run(ctx.host, ctx.imp.clear_command(ctx.dev))
+    await check_root_run(ctx.host, _clear(ctx))
     return rows.with_evidence(ctx, result)
 
 
@@ -476,17 +485,18 @@ class _Resolved:
 
 
 async def _placements(lab: Any, link: Link, directions: frozenset[FlowDirection]) -> _Resolved:
-    if not link.impair:
-        placements = endpoint_placements(link, directions)
+    placements = lab_placements(link, directions)
+    if placements is not None:
         # Each direction lands on its ORIGIN endpoint, whose ip is on that netdev.
         origins = {p: origin_end(link, p.direction) for p in placements}
         return _Resolved(placements, {p: end.ip for p, end in origins.items() if end.ip})
-    middlebox = lab_host(lab, link.impair)
+    middlebox_id = link.impair or ""
+    middlebox = lab_host(lab, middlebox_id)
     addr = await check_read(middlebox, _ADDR_SHOW_COMMAND)
     if not addr.is_ok:
         return _Resolved([], {}, unresolved=addr)
     table = parse_ip_addr(addr.value or "")
-    placements = inpath_placements(link, link.impair, table, directions)
+    placements = inpath_placements(link, middlebox_id, table, directions)
     addresses = {}
     for p in placements:
         target = ip_address(far_end(link, p.direction).ip)
@@ -500,16 +510,16 @@ def _dry_run_plan(
     lab: Any, link: Link, directions: frozenset[FlowDirection], features: list[str], *, live: bool
 ) -> list[str]:
     """Build the lines saying what a real run would do, from lab data alone."""
-    if link.impair:
-        lab_host(lab, link.impair)
-        middlebox = link.impair
+    placements = lab_placements(link, directions)
+    if placements is None:
+        middlebox = link.impair or ""
+        lab_host(lab, middlebox)
         lines = [
             f"placement on middlebox {middlebox}: resolved from its live address table at run time"
         ]
         wheres = dict.fromkeys(directions, f"{middlebox}/<resolved at run time>")
-        host_ids = [link.impair]
+        host_ids = [middlebox]
     else:
-        placements = endpoint_placements(link, directions)
         lines = [f"placement {p.direction.value} on {p.host_id}/{p.netdev}" for p in placements]
         wheres = {p.direction: f"{p.host_id}/{p.netdev}" for p in placements}
         host_ids = list(dict.fromkeys(p.host_id for p in placements))
@@ -582,7 +592,7 @@ async def check_link(
         ValueError: an unknown feature, link, ``--from`` host or lab host.
         ~otto.check.CheckHostUnreachableError: a host the check needed did not
             answer. A down host is never reported as a skip.
-        ~otto.link.manage.LinkHostUnreachableError: under *live*, a placement
+        ~otto.link.hostio.LinkHostUnreachableError: under *live*, a placement
             host did not answer ``impair`` or ``repair``.
     """
     wanted = requested_features(features)
@@ -723,10 +733,10 @@ def _row_worst_s(feature: str) -> float:
     """
     k = COMMAND_ALLOWANCE_S
     imp, sb = NetEmImpairer(), new_sandbox("000000")
-    filters = imp.scoped_filter_commands(
-        netdev=sb.veth, band=FIRST_SELECTOR_BAND, selector=rows.RANGE_SELECTOR
+    install = _scoped_install(
+        imp, sb.veth, ImpairmentParams(delay_ms=_DELAY_MS), rows.RANGE_SELECTOR
     )
-    scoped = (2 + len(filters)) * k  # the root, the band, then its filters
+    scoped = len(install) * k  # the root, the band, then its filters
     read = len(imp.scoped_read_commands(netdev=sb.veth)) * k
     cost = {
         "read-back": k + read + k + scoped + read,

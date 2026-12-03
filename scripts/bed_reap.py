@@ -165,7 +165,7 @@ async def kill_echoes(host: Any, pids: list[int]) -> None:
 
 async def cancel_timers(host: Any) -> int:
     """Cancel every otto expire-timer on *host*; the count."""
-    from otto.link.manage import cancel_all_timers
+    from otto.link.sitecore import cancel_all_timers
 
     return await cancel_all_timers(host)
 
@@ -184,12 +184,13 @@ async def clear_qdisc(host: Any, netdev: str) -> None:
     Through the link layer's privileged run (sudo unless root); its result is
     checked here, as every other removal's is.
     """
-    from otto.link.manage import _root_run
+    from otto.link.commands import site_commands
+    from otto.link.hostio import root_run
     from otto.link.netem import NetEmImpairer
+    from otto.link.params import ScopedState
 
-    _hygiene().check_probe_result(
-        host.id, await _root_run(host, NetEmImpairer().clear_command(netdev))
-    )
+    for command in site_commands(NetEmImpairer(), netdev, current=None, target=ScopedState.clean()):
+        _hygiene().check_probe_result(host.id, await root_run(host, command))
 
 
 async def kill_listeners(host: Any, pids: list[int]) -> None:

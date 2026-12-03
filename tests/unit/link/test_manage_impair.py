@@ -389,7 +389,7 @@ class TestRefusalsAndSafety:
         cancel landing while the restore command is actually in flight must
         not tear it — that is exactly what lifecycle.compensate's shield at
         this call site is for. Without it (bare `await _rollback(...)`), the
-        second cancel lands inside `_restore_state`'s `_root_run` await and
+        second cancel lands inside `restore_site`'s `root_run` await and
         test1's restore command never reaches the host."""
         lab, test1, test2, _ = _bed()
         test1.qdisc_texts = [
@@ -1022,7 +1022,7 @@ class TestExpireOnAHostWithoutBash:
     async def test_a_port_scoped_expire_is_refused_too(self) -> None:
         """The v2 timer is a SECOND launch site on a mutually exclusive branch.
 
-        `--port` routes through `_launch_selector_timer`, which the whole-link
+        `--port` routes through `launch_selector_timer`, which the whole-link
         test above never touches; both funnel through `_launch_daemon`, and
         this is what says so.
         """

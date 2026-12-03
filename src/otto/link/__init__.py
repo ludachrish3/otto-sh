@@ -28,6 +28,9 @@ if TYPE_CHECKING:
     from .check import check_link as check_link
     from .derive import DeclaredLinkEntry as DeclaredLinkEntry
     from .derive import HostAddressing as HostAddressing
+    from .hostio import LinkCommandFailedError as LinkCommandFailedError
+    from .hostio import LinkHostUnreachableError as LinkHostUnreachableError
+    from .hostio import LinkNotMeasuredError as LinkNotMeasuredError
     from .impairer import IMPAIRERS as IMPAIRERS
     from .impairer import build_impairer as build_impairer
     from .impairer import register_impairer as register_impairer
@@ -35,9 +38,6 @@ if TYPE_CHECKING:
     from .manage import DirectionState as DirectionState
     from .manage import DryRunPlan as DryRunPlan
     from .manage import ImpairReport as ImpairReport
-    from .manage import LinkCommandFailedError as LinkCommandFailedError
-    from .manage import LinkHostUnreachableError as LinkHostUnreachableError
-    from .manage import LinkNotMeasuredError as LinkNotMeasuredError
     from .manage import LinkState as LinkState
     from .manage import RepairAllReport as RepairAllReport
     from .manage import RepairReport as RepairReport
@@ -79,9 +79,9 @@ _LAZY_ATTRS: dict[str, str] = {
     "DirectionState": "otto.link.manage",
     "DryRunPlan": "otto.link.manage",
     "ImpairReport": "otto.link.manage",
-    "LinkCommandFailedError": "otto.link.manage",
-    "LinkHostUnreachableError": "otto.link.manage",
-    "LinkNotMeasuredError": "otto.link.manage",
+    "LinkCommandFailedError": "otto.link.hostio",
+    "LinkHostUnreachableError": "otto.link.hostio",
+    "LinkNotMeasuredError": "otto.link.hostio",
     "LinkState": "otto.link.manage",
     "RepairAllReport": "otto.link.manage",
     "RepairReport": "otto.link.manage",

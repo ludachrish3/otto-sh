@@ -78,6 +78,13 @@ def encode_impair_sentinel_v3(link_id: str, netdev: str, selector: Selector) -> 
     )
 
 
+def timer_sentinel(link_id: str, netdev: str, selector: Selector | None) -> str:
+    """Return the sentinel for an expire timer: v3 for one *selector*, v1 for the whole link."""
+    if selector is None:
+        return encode_impair_sentinel(link_id, netdev)
+    return encode_impair_sentinel_v3(link_id, netdev, selector)
+
+
 def _selector_or_none(port_text: str, proto_text: str, side_text: str) -> Selector | None:
     """Decode a sentinel's selector segments; ``None`` = not a selector otto writes."""
     try:

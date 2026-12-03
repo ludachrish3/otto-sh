@@ -90,12 +90,12 @@ qdisc cannot degrade a path: enforcing them on a clear would only ever protect
 an impairment from the operator trying to remove it.
 
 **Mutations are verified, never half-applied.** Applying an impairment is
-merge-read-modify-verify ({mod}`otto.link.manage`): otto reads a placement's
+merge-read-modify-verify ({mod}`otto.link.sitecore`): otto reads a placement's
 current netem, overlays only the parameters this call changed, writes the
 result, then re-reads to confirm it matches. If any placement in a
 multi-placement call fails, every placement already touched is rolled back to
 its prior state before the error surfaces, so a partly-applied impairment is
-never left behind.
+never left behind ({mod}`otto.link.manage` owns that rollback).
 
 ## Tunnels
 
@@ -217,8 +217,18 @@ Static links — `otto.link`:
   impairer by reference, so reading it never imports netem
 - {mod}`otto.link.netem` — the `tc`/netem impairer: whole-interface and the
   scoped `prio` tree
-- {mod}`otto.link.manage` — the merge-read-modify-verify orchestration behind
-  `impair`/`repair`/`list`
+- {mod}`otto.link.hostio` — how a read or a privileged command reaches a host,
+  and the three errors a link's host work raises
+- {mod}`otto.link.commands` — the order of every `tc` command that changes an
+  interface, and the scripts and command line an expire timer runs
+- {mod}`otto.link.site` — what an interface-and-way is: the place an
+  impairment lives and what was verified there
+- {mod}`otto.link.sitecore` — impair, clear, read and restore on one site,
+  with the merge-read-modify-verify of each mutation, and the expire timers
+  that are launched and cancelled there
+- {mod}`otto.link.resolve` — which placements lab data alone gives a link
+- {mod}`otto.link.manage` — the orchestration behind `impair`/`repair`/`list`:
+  resolving a link to placements, the rollback across them and the reports
 - {mod}`otto.link.sentinel` — tags the detached `--expire` timer processes
 
 Tunnels — `otto.tunnel`:
