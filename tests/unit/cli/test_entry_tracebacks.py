@@ -159,7 +159,16 @@ def workspace(tmp_path):
                 "element": "host1",
                 "labs": ["test_lab"],
                 "creds": [{"login": "admin", "password": "pass"}],
-            }
+            },
+            # Nothing listens on port 1 of the loopback address: a host verb
+            # on this host is refused at once, a failure otto renders as one line.
+            {
+                "ip": "127.0.0.1",
+                "element": "closed",
+                "labs": ["test_lab"],
+                "creds": [{"login": "admin", "password": "pass"}],
+                "ssh_options": {"port": 1, "connect_timeout": 5.0},
+            },
         ],
     )
     project = make_project(
@@ -309,6 +318,18 @@ def test_a_staging_refusal_from_the_lab_is_one_error_line_not_a_crash(workspace,
     assert "Traceback" not in out, out
     assert "error: " in out, out
     assert says in " ".join(out.split()), out
+
+
+def test_a_host_verb_that_cannot_reach_its_host_keeps_its_frames_in_both_log_files(workspace):
+    """A host verb's one-line failure demotes its frames; the log files keep them (#1537)."""
+    p, files = _otto(workspace, "host", "closed", "exec", "true")
+
+    assert p.returncode == 1, p.stderr
+    assert "host 'closed' exec:" in p.stdout + p.stderr
+    assert "Traceback" not in p.stderr, p.stderr
+    for name, text in files.items():
+        assert "Traceback" in text, f"{name} lost the demoted frames:\n{text}"
+        assert "host 'closed' exec:" in text, f"{name} lacks the line the console printed:\n{text}"
 
 
 def test_an_otto_error_writes_its_traceback_even_at_log_level_critical(workspace):

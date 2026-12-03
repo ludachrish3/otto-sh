@@ -140,11 +140,12 @@ def make_method_command(
         except Exception as e:
             if not _is_unreachable_host_error(e):
                 raise
-            from .main import print_traceback_if_debug
+            from .main import record_one_line_failure
 
-            print_traceback_if_debug()
             # `str()` of a bare timeout is empty, so its type names it instead.
-            fail(f"host {host_label!r} {verb}: {str(e) or type(e).__name__}")
+            line = f"host {host_label!r} {verb}: {str(e) or type(e).__name__}"
+            record_one_line_failure(e, line)
+            fail(line)
         finally:
             with teardown_step(host_label, "post-verb host close"):
                 await host.close()

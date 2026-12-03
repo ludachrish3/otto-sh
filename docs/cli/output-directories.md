@@ -42,6 +42,13 @@ run, such as `/test/` or `/run/`.
   directories made before otto wrote the marker (including any old
   `otto-output/` tree) carry none and are never pruned: delete them by hand.
 
+When a command fails, both log files (`console.log` and `verbose.log`) keep
+its traceback, with every frame's local variables, whatever `--log-level`
+is: a crash's full traceback, the one the console printed, and the frames
+of a failure the console showed as a single `error:` line. The local variables of the libraries that handle
+passwords (asyncssh, telnetlib3, aioftp and a few others) are left out, in
+the files as on the console.
+
 Read-only commands create no directory: `otto reservation`, `otto inventory`,
 `otto schema`, and `otto init` opt out entirely, as do `otto cov clean` and
 read-only {doc}`host verbs <host/index>` such as `ls`, `exists`, `read-file`,
