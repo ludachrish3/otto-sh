@@ -9,10 +9,10 @@ the author's machine ran the tip lanes on that tree, and CI's ``gate-admission``
 job recomputes the same description from the pushed head and refuses a mismatch.
 
 This file is the only writer and the only reader of that status, and of the
-CI verdict the release consults: ``post`` and ``fail`` write it, ``await`` and
-``admit`` verify it, ``ci-verdict`` reads the run it gates, and
-``stamp-dependabot`` writes it for a Dependabot-only pull request whose CI
-passed (no local gate runs on one). It is stdlib only
+CI verdict the release consults (:func:`ci_verdict`, read by
+``release_record.py pending``): ``post`` and ``fail`` write it, ``await`` and
+``admit`` verify it, and ``stamp-dependabot`` writes it for a Dependabot-only
+pull request whose CI passed (no local gate runs on one). It is stdlib only
 because CI runs it with ``uv run --no-project --with tomli python``; the
 ``await`` command imports ``scripts.gate_scope`` lazily for the same reason.
 """
@@ -40,11 +40,6 @@ ADMISSION_JOB = "gate-admission"
 WORKFLOW = "ci.yml"
 EXCLUDED_FROM_VERDICT = [CONTEXT, ADMISSION_JOB]
 """Required contexts the CI verdict does not read from the run: the status and its verifier."""
-
-CLI_SLEEP: "Callable[[float], None]" = time.sleep
-"""The sleep the CLI commands wait with. Tests replace this name, never ``time.sleep``
-itself: ``subprocess`` polls a child with ``time.sleep`` too (Python 3.10's ``Popen.wait``),
-so a patched global records the fake ``gh``'s own waits beside the command's."""
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -261,21 +256,15 @@ class Verdict:
     """No run was read: none exists yet, or ``gh`` could not list or view it (``detail`` says)."""
 
 
-def ci_refusal(verdict: Verdict, main_sha: str, wait_s: int) -> str:
-    """Why *verdict* does not certify main's tip, or ``""`` when it is green.
+def ci_refusal(verdict: Verdict, main_sha: str) -> str:
+    """Why *verdict*, read once, does not certify main's tip, or ``""`` when it is green.
 
-    *wait_s* is how long the caller waited for the verdict; under a minute
-    (``0`` is a single read) drops the "after N minutes" clause and a pending
-    run names the run to wait for.
+    A pending run names the run to wait for: the reader never waits itself.
     """
     on = f"main's CI on {main_sha[:12]}"
-    minutes = wait_s // 60
-    after = f" after {minutes} minutes" if minutes else ""
     if verdict.unread:
-        return f"{on} cannot be read{after}: {'; '.join(verdict.detail)}"
+        return f"{on} cannot be read: {'; '.join(verdict.detail)}"
     if verdict.pending:
-        if minutes:
-            return f"{on} is still running{after}: {verdict.run_url}"
         return f"{on} is still running; wait for {verdict.run_url}"
     if not verdict.green:
         return f"{on} is not green: {', '.join(verdict.detail)}; {verdict.run_url}"
@@ -424,35 +413,6 @@ def ci_verdict(
         elif job.get("conclusion") != "success":
             detail.append(f"{name}: {job.get('conclusion')}")
     return Verdict(not detail and not pending, pending, view.get("url", run.get("url", "")), detail)
-
-
-def await_verdict(
-    slug: str,
-    sha: str,
-    required: "list[str]",
-    *,
-    wait_s: float,
-    interval: float,
-    gh: GhRunner = run_gh,
-    sleep: "Callable[[float], None]" = time.sleep,
-    clock: "Callable[[], float]" = time.monotonic,
-) -> Verdict:
-    """Read :func:`ci_verdict` until it settles or *wait_s* seconds pass; the last verdict read.
-
-    The one waiter on CI's verdict. Its own loop is the only wait (each read is
-    one probe, ``appear_s=0``), so no read overruns the deadline. A run not read
-    yet (absent, or ``gh`` failing) is waited for like a pending one; at the
-    deadline a still-pending verdict comes back pending, an unread one ``unread``
-    with the cause in ``detail``.
-    """
-    latest: list[Verdict] = []
-
-    def settled() -> bool:
-        latest[:] = [ci_verdict(slug, sha, required, gh=gh, appear_s=0, sleep=sleep, clock=clock)]
-        return not (latest[0].pending or latest[0].unread)
-
-    poll(settled, timeout_s=wait_s, interval=interval, sleep=sleep, clock=clock)
-    return latest[0]
 
 
 def admit_pr_run(
@@ -614,25 +574,6 @@ def _await_command(args: argparse.Namespace) -> int:
     return 1 if lines else 0
 
 
-def _ci_verdict_command(args: argparse.Namespace) -> int:
-    try:
-        required = required_contexts_under(REPO_ROOT, Path(args.required))
-    except RequiredContextsError as err:
-        print(f"ci-verdict: {err}", file=sys.stderr)
-        return 1
-    verdict = await_verdict(
-        args.repo_slug,
-        args.sha,
-        required,
-        wait_s=args.wait_minutes * 60,
-        interval=10.0,
-        sleep=CLI_SLEEP,
-    )
-    print("\n".join(verdict.detail))
-    print(verdict.run_url)
-    return 0 if verdict.green else 1
-
-
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -649,11 +590,6 @@ def _parser() -> argparse.ArgumentParser:
     admit = commands.add_parser("admit")
     for flag in ("--repo-slug", "--sha"):
         admit.add_argument(flag, required=True)
-    verdict = commands.add_parser("ci-verdict")
-    for flag in ("--repo-slug", "--sha"):
-        verdict.add_argument(flag, required=True)
-    verdict.add_argument("--required", default=REQUIRED_CONTEXTS_FILE)
-    verdict.add_argument("--wait-minutes", type=float, default=0)
     stamp = commands.add_parser("stamp-dependabot")
     for flag in ("--repo-slug", "--sha"):
         stamp.add_argument(flag, required=True)
@@ -661,7 +597,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: "list[str] | None" = None) -> int:
-    """Run the command line: post, fail, await, admit, ci-verdict, stamp-dependabot."""
+    """Run the command line: post, fail, await, admit, stamp-dependabot."""
     args = _parser().parse_args(argv)
     if args.command == "post":
         return _post_command(args, "success")
@@ -669,11 +605,9 @@ def main(argv: "list[str] | None" = None) -> int:
         return _post_command(args, "failure")
     if args.command == "await":
         return _await_command(args)
-    if args.command == "admit":
-        return admit_pr_run(args.repo_slug, args.sha)
     if args.command == "stamp-dependabot":
         return _stamp_dependabot_command(args)
-    return _ci_verdict_command(args)
+    return admit_pr_run(args.repo_slug, args.sha)
 
 
 if __name__ == "__main__":

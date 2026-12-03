@@ -20,9 +20,9 @@ The distribution name is `otto-sh`; the installed CLI command is `otto`.
 `main` takes no direct push, so a release lands like any change: through a
 pull request ([Gating a branch before it
 lands](contributing.md#gating-a-branch-before-it-lands)). It takes four steps
-and, end to end, about two hours: `make release` (about an hour), the release
-pull request's CI (about 25 minutes) and the merge, then `make release-tag`,
-which waits the 25 minutes of `main`'s own CI run before it tags.
+and, end to end, about an hour and a half: `make release` (about an hour), the
+release pull request's CI (about 25 minutes) and the merge, then `make
+release-tag`, which tags at once.
 
 Before step 1, land the outstanding dependency bound-widening pull requests
 (the rule is in {ref}`Dependency updates <dependency-bounds>`), so the release
@@ -102,7 +102,7 @@ does not ship a bound below a version that was already out.
       (`tests/unit/test_landing_ruleset.py`), so it needs `gh` auth and the
       network. You can run `make release-preflight` by hand.
    3. The **pending record**: `release_record.py pending` reads `main`'s CI
-      verdict on HEAD once, with the same reader `make release-tag` uses, and
+      verdict on HEAD once, and
       writes `reports/release/record.json` as `pending` only when that run is
       green (a run that fails anywhere later leaves a pending record, never an
       older certificate). It does not wait. It refuses with one of:
@@ -176,21 +176,21 @@ does not ship a bound below a version that was already out.
    should land while the release pull request is open, and until the tag is
    pushed: `make release-tag` tags only the tree the run certified.
 
-4. **Run `make release-tag`** from the same checkout. It tags `main`'s tip
-   and pushes the tag, which fires the release workflow (below). It
-   refuses, in this order, unless:
+4. **Run `make release-tag`** from the same checkout, right after the merge.
+   It tags `main`'s tip and pushes the tag, which fires the release workflow
+   (below). It refuses, in this order, unless:
 
    - the record is `certified`, `landed` or `tip-certified` (a missing
      record, or a `pending` one, which is a run that never finished, is
      refused before anything touches the remote);
    - `main`'s tip tree is the record's tree (a rebase-merge changes the
      commits, never the tree, so another tree means something else landed)
-     and its `pyproject.toml` carries the record's version;
-   - `main`'s CI on that tip is green, judged by the same verdict the release
-     workflow's guard reads; it waits while the run is pending, up to 70
-     minutes, and refuses naming the run's URL on expiry;
-   - `main` did not move during the wait: CI certifies a commit, not a tree,
-     so a new tip with the same tree is still an unchecked commit.
+     and its `pyproject.toml` carries the record's version.
+
+   It does not wait for `main`'s CI on the merged commit. That tree is the
+   one `make release` certified, `make gate-tip` gated and the release pull
+   request's CI passed before the merge, and the tree check above refuses
+   any other. Another run on `main` would test the same files again.
 
    The tag's name and message are `[tool.bumpversion]`'s `tag_name` and
    `tag_message` in `pyproject.toml`. When an earlier run tagged and then
@@ -218,8 +218,8 @@ breaking change landed between the bump and the merge) runs an ordinary
 release that bumps again; a census below it is refused.
 
 A [hotfix](contributing.md#hotfix) that leaves `main`'s CI red blocks the
-release until its follow-up lands: `make release-tag` and the release
-workflow's guard both require green CI on the commit they tag.
+release until its follow-up lands: `make release`'s pending record requires
+green CI on the tip it starts from.
 
 ### The import-budget delta
 
@@ -315,13 +315,11 @@ Pushing a `v*` tag fires [`.github/workflows/release.yml`](https://github.com/lu
 - A **guard** job inspects the tag. Only final-version tags (`vX.Y.Z`)
   proceed to PyPI. Prerelease tags (`v0.4.0rc1`, `a2`, `b1`, `.dev0`) are
   skipped here — those are for the TestPyPI dry-run workflow instead. For a
-  final tag it then checks the landing: the tag's commit must be on `main`
-  (an ancestor of `origin/main`), and `main`'s CI on that commit must be
-  green by the same verdict `make release-tag` waits for
-  (`scripts/local_gate_status.py ci-verdict`: every job
-  `.github/required_contexts.json` lists, less `local-gate` and
-  `gate-admission`, which judge pull requests). A tag made by hand off `main`, or on a
-  commit whose CI is red or pending, publishes nothing.
+  final tag it then checks that the tag's commit is on `main` (an ancestor
+  of `origin/main`). It does not read `main`'s CI on that commit:
+  `make release-tag` tags only the certified tree, which passed its local
+  gate and its pull request's CI before the merge. A tag made by hand off
+  `main` publishes nothing.
 - **build** produces the sdist and wheel via `make wheel-check`: it builds
   the web frontends first (they ship inside the wheel for air-gapped labs),
   runs the air-gap/brand gates, then `uv build` plus embed assertions —

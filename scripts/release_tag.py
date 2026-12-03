@@ -11,12 +11,12 @@ in this order:
    never finished;
 2. ``main``'s tip tree is the record's tree (a rebase-merge changes the
    commits, never the tree, so another tree means something else landed) and
-   its ``pyproject.toml`` carries the record's version;
-3. ``main``'s CI on that tip is green, read through
-   ``local_gate_status.await_verdict``, the one waiter on the verdict the
-   release workflow's guard reads too, up to a ceiling while the run is pending;
-4. ``main`` did not move during the wait: CI certifies a commit, not a tree,
-   so a new tip with the same tree is still an unchecked commit.
+   its ``pyproject.toml`` carries the record's version.
+
+It does not wait for ``main``'s CI on the merged commit (#1554): the tree it
+tags is the one ``make release`` certified, ``make gate-tip`` gated and the
+release pull request's CI passed before the merge, and check 2 refuses any
+other tree. A run on ``main`` would test the same files again.
 
 The tag's name and message are ``[tool.bumpversion]``'s ``tag_name`` and
 ``tag_message`` (:func:`tag_for`), read from the same ``pyproject.toml`` at
@@ -32,8 +32,6 @@ Usage, as the Makefile's ``release-tag`` recipe runs it::
 
 import argparse
 import sys
-import time
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -42,28 +40,7 @@ import tomli
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))  # run by path, only scripts/ is on sys.path
 from scripts import release_record  # noqa: E402
-from scripts.gate_stamp_common import (  # noqa: E402
-    GateError,
-    _git,
-    fetch_main,
-    remote_slug,
-    tree_hash,
-)
-from scripts.local_gate_status import (  # noqa: E402
-    REQUIRED_CONTEXTS_FILE,
-    GhRunner,
-    RequiredContextsError,
-    await_verdict,
-    ci_refusal,
-    required_contexts_under,
-    run_gh,
-)
-
-WAIT_MINUTES = 70
-"""The CI wait's ceiling: the longest required job's own timeout is 60 minutes."""
-
-INTERVAL_S = 10
-"""Seconds between two reads of the CI verdict."""
+from scripts.gate_stamp_common import GateError, _git, fetch_main, tree_hash  # noqa: E402
 
 
 def _bumpversion_at(repo: Path, sha: str) -> dict:
@@ -135,17 +112,7 @@ def _refuse(message: str) -> int:
     return 1
 
 
-def release_tag(
-    repo: Path,
-    *,
-    remote: str,
-    required: "list[str]",
-    wait_s: int,
-    interval: int,
-    gh: GhRunner = run_gh,
-    sleep: "Callable[[float], None]" = time.sleep,
-    clock: "Callable[[], float]" = time.monotonic,
-) -> int:
+def release_tag(repo: Path, *, remote: str) -> int:
     """Tag *remote*'s main tip for the certified release; the exit code."""
     record = release_record.read(repo)
     if record is None:
@@ -154,7 +121,6 @@ def release_tag(
         return _refuse(
             f"the record is {record.state}; the last make release did not finish, run it again"
         )
-    slug = remote_slug(repo, remote)
     main_sha = fetch_main(repo, remote)
     tree = tree_hash(repo, main_sha)
     if tree != record.tree:
@@ -176,18 +142,6 @@ def release_tag(
     stale = _stale_tag(existing, name, message, main_sha)
     if stale:
         return _refuse(stale)
-    verdict = await_verdict(
-        slug, main_sha, required, wait_s=wait_s, interval=interval, gh=gh, sleep=sleep, clock=clock
-    )
-    unsettled = ci_refusal(verdict, main_sha, wait_s)
-    if unsettled:
-        return _refuse(unsettled)
-    again = fetch_main(repo, remote)
-    if again != main_sha:
-        return _refuse(
-            f"main moved during the wait ({main_sha[:12]} -> {again[:12]}); the new tip's CI "
-            "is unchecked, run make release-tag again once it is green"
-        )
     if existing is None:
         _git(repo, "tag", "-a", name, "-m", message, main_sha)
     else:
@@ -202,21 +156,10 @@ def main(argv: "list[str] | None" = None) -> int:
     parser = argparse.ArgumentParser(prog="release_tag", description=__doc__.splitlines()[0])
     parser.add_argument("--repo", type=Path, default=REPO_ROOT, help="the checkout to tag from")
     parser.add_argument("--remote", default="origin", help="the remote whose main is tagged")
-    parser.add_argument("--required", type=Path, default=Path(REQUIRED_CONTEXTS_FILE))
-    parser.add_argument("--wait-minutes", type=int, default=WAIT_MINUTES)
-    parser.add_argument("--interval", type=int, default=INTERVAL_S)
     args = parser.parse_args(argv)
-    repo: Path = args.repo.resolve()
     try:
-        required = required_contexts_under(repo, args.required)
-        return release_tag(
-            repo,
-            remote=args.remote,
-            required=required,
-            wait_s=args.wait_minutes * 60,
-            interval=args.interval,
-        )
-    except (release_record.ReleaseError, GateError, RequiredContextsError) as exc:
+        return release_tag(args.repo.resolve(), remote=args.remote)
+    except (release_record.ReleaseError, GateError) as exc:
         return _refuse(str(exc))
 
 

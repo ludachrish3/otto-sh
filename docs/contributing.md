@@ -1031,9 +1031,9 @@ gate or CI cannot be made green in the time the fix can wait.
    BASE=<the hotfix's base>` on a branch at that tip) to learn whether the bed
    lanes pass on the hotfixed tree; the status it would post is
    informational, since the ruleset judges pull-request heads. The follow-up
-   that makes the checks green lands through the normal flow. The release
-   workflow's guard requires green CI on the commit it tags, so a hotfix that
-   leaves `main` red blocks releases until that follow-up lands.
+   that makes the checks green lands through the normal flow. `make
+   release`'s pending record requires green CI on the tip it starts from, so a
+   hotfix that leaves `main` red blocks releases until that follow-up lands.
 
 ### The landing's gate is stamped
 

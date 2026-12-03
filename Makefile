@@ -568,7 +568,7 @@ release-preflight: ## (Build & Release) The release's first stage: refuse main a
 	@uv run python scripts/release_preflight.py --remote origin
 	@OTTO_RULESET_CHECK=1 uv run pytest tests/unit/test_landing_ruleset.py -q -n0 -p no:randomly -p no:cacheprovider --no-cov
 
-release-tag: ## (Build & Release) After the release pull request merged: tag main's tip when the record is certified, main's tree and version are the record's, main's CI is green (the shared verdict reader) and main did not move during the wait; pushes the tag, which fires release.yml
+release-tag: ## (Build & Release) After the release pull request merged: tag main's tip when the record is certified, and main's tree and version are the record's (no wait for main's CI: the certified tree passed its gate and its pull request's CI); pushes the tag, which fires release.yml
 	@uv run --locked python scripts/release_tag.py --remote origin
 
 nox-unit: ## Run the unit suite across all supported Pythons (no VMs; the `interpreter_agnostic` family runs on 3.10 only). Fastest safe test. Override iterations with COUNT=N (default 1); JUnit XML lands in reports/junit/nox-unit/.

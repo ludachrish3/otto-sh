@@ -13,10 +13,7 @@ jobs:
     name: Gate prereleases
     runs-on: ubuntu-latest
     permissions:
-      actions: read
       contents: read
-    env:
-      GH_TOKEN: ${{ github.token }}
     outputs:
       is_release: ${{ steps.check.outputs.is_release }}
     steps:
@@ -34,14 +31,15 @@ jobs:
         if: steps.check.outputs.is_release == 'true'
         with:
           fetch-depth: 0
-      # A release publishes only a commit that reached main with green CI.
-      # ci-verdict is stdlib, so this job needs no uv.
-      - name: The tag's commit is on main and its CI is green
+      # A release publishes only a commit on main. It does not wait for main's
+      # CI on that commit (#1554): `make release-tag` tags only the tree the
+      # release certified, which passed its local gate and its pull request's
+      # CI before the merge.
+      - name: The tag's commit is on main
         if: steps.check.outputs.is_release == 'true'
         run: |
           commit="$(git rev-parse "${{ github.ref_name }}^{commit}")"
           git merge-base --is-ancestor "$commit" origin/main || { echo "::error::$commit is not on main"; exit 1; }
-          python3 scripts/local_gate_status.py ci-verdict --repo-slug "$GITHUB_REPOSITORY" --sha "$commit"
 
   build:
     name: Build distribution

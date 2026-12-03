@@ -1050,15 +1050,8 @@ def test_a_failed_recertification_invalidates_the_earlier_certificate(tmp_path: 
     )  # a second run in the same scratch repo
     assert again.completed.returncode != 0
     assert _state(t.repo) == "pending"
-    rc = scripts.release_tag.release_tag(
-        t.repo.root,
-        remote="origin",
-        required=[],
-        wait_s=0,
-        interval=1,
-        gh=lambda args: pytest.fail(f"gh called: {args}"),
-    )
-    # judged before the remote: the filesystem origin is never resolved
+    rc = scripts.release_tag.release_tag(t.repo.root, remote="origin")
+    # judged before the remote: the record refuses before main is fetched
     assert rc == 1
     assert "the record is pending; the last make release did not finish" in capsys.readouterr().err
 
