@@ -2,8 +2,11 @@
 
 *Reference.*
 
-An `elements` entry is one piece of equipment and the host entries that
-address it.  It carries identity, lab membership, and metadata — and nothing
+The fields of an `elements` entry: one piece of equipment, the labs it joins
+and the host entries that address it. For each host entry's fields, see
+{doc}`host-fields`.
+
+An element carries identity, lab membership, and metadata — and nothing
 operational.  There is no element-to-host inheritance: credentials, hops, and
 option tables stay on the host entries.
 

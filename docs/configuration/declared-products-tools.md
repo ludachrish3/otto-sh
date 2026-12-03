@@ -2,11 +2,12 @@
 
 *Reference.*
 
-`[[products]]` and `[[dev_tools]]` entries in `.otto/settings.toml` attach
-products and dev tools to hosts without writing a provider. The two arrays
-share one schema and one behavior; only the seam differs. Code providers ({doc}`../extend/product-providers`) are for products
-that must be computed; a name is defined in data **or** in code
-({ref}`one-definition`).
+The fields of the `[[products]]` and `[[dev_tools]]` entries in
+`.otto/settings.toml`, which attach products and dev tools to hosts without
+code. To compute products in Python instead, see {doc}`../extend/product-providers`.
+
+The two arrays share one schema and one behavior; only the seam differs. A
+name is defined in data **or** in code ({ref}`one-definition`).
 
 To see which hosts a product lands on, run `otto --lab X --list-products`
 (`--list-tools` for dev tools); see {ref}`list-products-flag`.

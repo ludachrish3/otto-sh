@@ -2,6 +2,9 @@
 
 *Reference.*
 
+The fields of a host entry inside its element. For the element's own fields,
+see {doc}`elements`.
+
 ## Per-host fields
 
 A host entry is one addressable endpoint of its element.  `element`,

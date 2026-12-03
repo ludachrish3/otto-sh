@@ -4,6 +4,10 @@
 
 *How-to guide.*
 
+Make the one-time decisions a team needs when it adopts otto, as a checklist.
+To scaffold a first project and run a first command, see
+{doc}`../setup/shared-setup`.
+
 Most of otto's configuration is a **one-time, team-level** decision. New
 contributors then just clone and run. Work through this map once when adopting
 otto for a team:

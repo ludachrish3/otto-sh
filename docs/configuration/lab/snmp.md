@@ -2,9 +2,12 @@
 
 *Reference.*
 
+The `snmp` block that makes `otto monitor` poll a host's metrics. For what
+otto does with the readings, see {doc}`../../cli/monitor/metrics`.
+
 The optional `snmp` block configures SNMP polling for a host's metrics — add
 it to a host entry in `lab.json` and `otto monitor` starts collecting for that
-host.  See {doc}`../../cli/monitor/metrics` for what otto does with the readings.
+host.
 
 The `address` and `port` are the endpoint reachable from the otto host — for
 an embedded device behind a hop this is typically the local end of a UDP relay

@@ -4,8 +4,11 @@
 
 *Reference.*
 
-A `links` entry in `lab.json` declares a data-plane route between two hosts —
-distinct from the `hop` field's SSH/telnet *management* path. It is resolved
+The `links` entries in `lab.json` that declare a data-plane route between two
+hosts. For the management path otto logs in through, see
+{doc}`hops-and-embedded`.
+
+A link is distinct from the `hop` field's SSH/telnet *management* path. It is resolved
 into a runtime `Link` object (`otto.link`) at lab-load time: the edge that
 `otto tunnel add` (see {doc}`../../cli/tunnel/index`) rides to actually stand up traffic, and
 that `otto link impair` (see {doc}`../../cli/link/index`) targets to impair it:

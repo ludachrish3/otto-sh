@@ -2,6 +2,10 @@
 
 *Reference.*
 
+How a host entry takes its machine facts from an inventory (a JSON file or
+NetBox), and the settings and mapping for each. To move a lab onto an
+inventory step by step, see {doc}`adopting-an-inventory`.
+
 Otto reads a host from two places. The **lab file** holds otto's business —
 which labs exist, which element joins which, and how otto should talk to each
 host. The **inventory** holds the machine's business — its management address,
@@ -15,8 +19,6 @@ the code, while the machine facts are owned **once**, outside it — by a JSON
 file the lab team maintains, or by a NetBox instance that already exists. None
 of it is required: a host entry that carries its own `ip` and `creds` works
 exactly as it always has, and the two forms sit side by side in one lab file.
-Moving a lab onto an inventory, stage by stage, with a worked example, is
-{doc}`adopting-an-inventory`.
 
 ## Three files, one key, one order
 

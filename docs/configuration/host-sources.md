@@ -2,6 +2,10 @@
 
 *Reference.*
 
+The `[[lab.sources]]` entries that say where a project's lab data comes from,
+and how otto combines several sources. For the contents of a lab file itself,
+see {doc}`lab-config`.
+
 Otto builds its lab — the set of hosts a command can touch — from an ordered
 list of **host sources**. Each project lists its sources as `[[lab.sources]]`
 entries in `.otto/settings.toml`: the built-in `json` backend reading

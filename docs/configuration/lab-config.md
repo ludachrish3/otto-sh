@@ -1,5 +1,9 @@
 # Lab configuration
 
+What a lab file holds, shown as a minimal lab, and the pages that cover each
+level: the `labs` table, elements, host entries and links. For project-level settings such as paths, libs
+and init modules, see {doc}`settings`.
+
 A *lab* is a named set of hosts (and the routes between them), described in
 one or more `lab.json` files.  A lab is **declared**: it exists only once
 some source lists it in the top-level `labs` table, which is also where what
@@ -13,10 +17,7 @@ in — and it joins by **pattern**, so one element can serve a whole family of
 labs named by a scheme.  A host entry is one addressable portion of its
 element: a board, a console, a management interface.
 
-This page starts with a minimal lab and lists the pages, one per
-area, that cover all four levels: the `labs` table, the element entry, the
-host entry, and the declared link.  For project-level
-settings (paths, libs, init modules) see {doc}`settings`; for how a project
+For how a project
 declares the sources it reads lab data from, see {doc}`host-sources`.
 
 ## A minimal lab

@@ -1,5 +1,9 @@
 # Configuration
 
+How a project is configured: its settings file, its lab files and where its
+hosts come from. To set up a new project step by step, see
+{doc}`../setup/index`.
+
 A project is configured in two files, and `otto init` scaffolds both.
 `.otto/settings.toml`, at the repository root, says what the project is — its
 tests, products, coverage and labs' sources ({doc}`settings`). `lab.json` says

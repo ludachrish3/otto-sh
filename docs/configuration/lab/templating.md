@@ -4,6 +4,10 @@
 
 *How-to guide.*
 
+Write a lab's shape once in Jsonnet and let otto render the lab documents for
+every lab that shares it. For the rules a template follows, see
+{doc}`templating-reference`.
+
 A lab file states each element by hand. When several labs share one shape,
 and only their names, addresses and ports change from lab to lab, a
 **templated lab** writes the shape once, in [Jsonnet](https://jsonnet.org),

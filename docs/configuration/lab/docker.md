@@ -2,7 +2,11 @@
 
 *Reference.*
 
-Mark hosts that can host containers.  `docker_capable` is a *host* field, so
+The host fields that mark a host as able to run containers and rank it among
+the docker hosts. To describe the containers themselves, see
+{doc}`../../cli/docker/use-cases`.
+
+`docker_capable` is a *host* field, so
 it goes on the host entry inside its element, and `docker_priority` sits beside
 it:
 

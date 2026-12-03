@@ -2,9 +2,14 @@
 
 *Reference.*
 
-Persistent per-host connection tuning, declared in `lab.json`. (For
-per-invocation overrides, see {doc}`../cli/host/connections`; for the custom netcat backend,
-see {doc}`../cli/host/netcat`.)
+The connection tuning a host entry in `lab.json` carries: connection options,
+timeouts, shell history, session setup, `nc_options`, `reboot_options` and
+concurrency. For a host entry's other fields, see
+{doc}`lab/host-fields`.
+
+For a one-off override on the command line, see
+{doc}`../cli/host/connections`; for the custom netcat backend, see
+{doc}`../cli/host/netcat`.
 
 (connection-options)=
 

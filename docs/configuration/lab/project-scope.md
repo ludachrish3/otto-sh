@@ -4,6 +4,10 @@
 
 *Reference.*
 
+The `[project]` table: the labs a project applies to and the hosts it targets
+in them. For where a project reads its lab data from, see
+{doc}`../host-sources`.
+
 A lab database can describe every host an organization owns; a given project
 usually cares about a fraction of them.  The `[project]` table in
 `.otto/settings.toml` is where a project declares its **fleet of interest** — the

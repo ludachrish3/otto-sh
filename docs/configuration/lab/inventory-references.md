@@ -2,6 +2,10 @@
 
 *Reference.*
 
+The forms of a host entry's `inventory` reference, bare and qualified, with
+provenance and duplicate declarations. For the
+inventory backends themselves, see {doc}`../inventory`.
+
 A host entry may name an **inventory key** instead of carrying the machine's
 own facts:
 
