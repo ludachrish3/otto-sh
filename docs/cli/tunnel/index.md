@@ -4,7 +4,8 @@
 
 `otto tunnel` creates, lists, and removes **host-resident bidirectional
 tunnels** that carry a service's traffic across one or more lab hosts. To
-degrade a link's traffic instead, see {doc}`../link/index`.
+degrade a link's traffic instead, see {doc}`../link/index`. The rules and
+walkthroughs for `otto tunnel` are under `otto tunnel` in {doc}`../topics`.
 
 A tunnel is an ordered chain of `socat` processes, tagged and spawned
 directly on lab hosts, that carries the traffic end-to-end across
@@ -197,13 +198,4 @@ add
 list
 remove
 check
-```
-
-```{toctree}
-:caption: Topics
-:hidden:
-
-identity
-endpoints
-portability
 ```

@@ -4,7 +4,8 @@
 
 Run commands, move files, open a shell and use a host's capabilities from the
 command line, without writing a test or an instruction. To define a host in
-`lab.json`, see {doc}`../../configuration/lab-config`.
+`lab.json`, see {doc}`../../configuration/lab-config`. The rules and
+walkthroughs for `otto host` are under `otto host` in {doc}`../topics`.
 
 ```{raw} html
 :file: ../../_static/generated/termynal/help-host.html
@@ -254,16 +255,4 @@ exec
 put
 get
 login
-```
-
-```{toctree}
-:caption: Topics
-:hidden:
-
-connections
-netcat
-netcat-compatibility
-embedded
-capabilities/index
-families
 ```

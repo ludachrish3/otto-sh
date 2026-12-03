@@ -7,7 +7,7 @@ that answers a bash TAB straight from the completion cache, standard
 library only, whenever the cache's own bookkeeping says it still describes
 the world. Anything it cannot answer that way runs today's path unchanged;
 see
-{doc}`the CLI page <../../cli/index>` and
+{doc}`Shell completion <../../cli/shell-completion>` and
 {doc}`the cache page <../../cli/cache/index>` for the user-facing
 behavior this subsystem serves.
 
@@ -223,7 +223,7 @@ The import budget (`scripts/import_budget.py`; what it counts and how its
 ceilings work is on {doc}`../startup-performance`) measures one warm surface
 for each of these cost profiles. Each is gated in every Python minor's
 ceilings file. `unix+templated` is two labs [combined with
-`+`](../../cli/index.md#combining-labs-with-): the generated project's json `unix`
+`+`](../../cli/selecting-a-lab.md#combining-labs-with-): the generated project's json `unix`
 lab and the `templated` lab its jsonnet source renders, so one answer holds a host
 from each.
 

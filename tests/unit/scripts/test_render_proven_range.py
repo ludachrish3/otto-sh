@@ -169,7 +169,7 @@ def test_the_rendered_page_is_build_output_and_reachable() -> None:
     assert "docs/cli/known-good.md" in [line.strip() for line in ignored]
     assert "docs/cli/link/known-good.md" not in [line.strip() for line in ignored]
     assert PAGE_PATH.relative_to(CHECKOUT_ROOT).as_posix() == "docs/cli/known-good.md"
-    index = (CHECKOUT_ROOT / "docs" / "cli" / "index.md").read_text(encoding="utf-8")
-    assert "known-good" in [line.strip() for line in index.splitlines()]
+    topics = (CHECKOUT_ROOT / "docs" / "cli" / "topics.md").read_text(encoding="utf-8")
+    assert "known-good" in [line.strip() for line in topics.splitlines()]
     link_index = (CHECKOUT_ROOT / "docs" / "cli" / "link" / "index.md").read_text(encoding="utf-8")
     assert "known-good" not in [line.strip() for line in link_index.splitlines()]

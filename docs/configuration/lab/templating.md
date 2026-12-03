@@ -87,7 +87,7 @@ example uses. `otto lab render` prints an inline password redacted
 
 Point otto at the project, from inside `benches/`. otto finds projects
 through `OTTOPATH`, never through the current directory
-([Environment variables](../../cli/index.md#environment-variables)):
+([Environment variables](../../cli/environment-variables.md)):
 
 ```bash
 export OTTOPATH=$PWD
@@ -198,7 +198,7 @@ role.
 
 Point otto at the project, from inside `routers/`. otto finds projects through
 `OTTOPATH`, never through the current directory
-([Environment variables](../../cli/index.md#environment-variables)):
+([Environment variables](../../cli/environment-variables.md)):
 
 ```bash
 export OTTOPATH=$PWD

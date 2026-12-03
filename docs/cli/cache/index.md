@@ -7,7 +7,7 @@ the cache off. To rebuild the orchestration environment instead, see
 {doc}`../env/index`.
 
 The caches live under
-[the workspace home](../index.md#the-workspace-home): the completion cache and its remote-path sidecar (with the shim's two marker files), and the
+[the workspace home](../workspace-home.md): the completion cache and its remote-path sidecar (with the shim's two marker files), and the
 two directories otto's pytest sessions write: `pycache/` (their bytecode) and
 `pytest-cache/` (pytest's cache). One home-level directory is reached as well:
 `lab-names/`, where each scoped `jsonnet` lab source keeps the names of the
@@ -137,7 +137,7 @@ console script from the cache alone when the entry's recorded files and
 directories still stat the same (or were checked within the last minute);
 `handing over — <reason>` names why the next TAB will run the full path instead
 (which still answers correctly, just slower). See
-[the CLI page's completion section](../index.md#shell-completion) for how the
+[Shell completion](../shell-completion.md) for how the
 shim fits into completion overall.
 
 `test names` is what the next test-name TAB would do: answer from the

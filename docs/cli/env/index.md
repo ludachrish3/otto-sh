@@ -42,7 +42,7 @@ code runs in; the other two, and the uv-workspace alternative, are in
 
 Under the workspace home — `~/.otto/<hash8>-<slug>/env` — so one environment
 serves every invocation against the same projects, from wherever you run them.
-See [The workspace home](../index.md#the-workspace-home) for the layout and for
+See [The workspace home](../workspace-home.md) for the layout and for
 what `OTTO_HOME` moves.
 
 ```console

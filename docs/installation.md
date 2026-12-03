@@ -638,7 +638,7 @@ SSH host key verification
 
 Log retention
 : Otto stores logs and artifacts in the xdir, `$OTTO_HOME/otto-xdir` unless
-  `--xdir` names another ([Output directories](cli/index.md#output-directories)).  On isolated systems
+  `--xdir` names another ([Output directories](cli/output-directories.md)).  On isolated systems
   with limited disk, use the `--log-days` setting (default: 30 days) to control
   automatic cleanup.
 

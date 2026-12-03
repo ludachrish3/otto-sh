@@ -4,7 +4,8 @@
 
 Collect gcov coverage from the products on a lab's hosts and render it as one
 HTML report across tiers. For a walk from instrumented build to report, see
-{doc}`../../setup/coverage`.
+{doc}`../../setup/coverage`. The rules and walkthroughs for `otto cov` are
+under `otto cov` in {doc}`../topics`.
 
 Coverage tiers — `system` (e2e), `unit`, `manual`, or any other name — are
 declared in `.otto/settings.toml`; three commands drive the workflow:
@@ -222,19 +223,4 @@ the run may walk fails the command with the pattern and the wildcard hint.
 get
 report
 clean
-```
-
-```{toctree}
-:caption: Topics
-:hidden:
-
-tiers
-three-tiers
-tickets
-exclusions
-thresholds
-during-tests
-long-running
-store
-instrumenting/index
 ```

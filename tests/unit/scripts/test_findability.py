@@ -389,6 +389,12 @@ def test_a_new_page_no_task_answers_is_refused() -> None:
         findability.pick_tasks([TASK], added=["cli/new-page"], changed=[])
 
 
+def test_the_cli_topics_page_needs_no_task_and_takes_the_cli_tasks() -> None:
+    cov = {**OTHER, "id": "daemon", "answers": ["cli/cov/long-running"]}
+    tasks, _ = findability.pick_tasks([TASK, cov], added=["cli/topics"], changed=[])
+    assert tasks == [cov]
+
+
 def test_a_new_page_with_its_task_runs_it() -> None:
     new = {**OTHER, "answers": ["cli/new-page"]}
     tasks, _ = findability.pick_tasks([TASK, new], added=["cli/new-page"], changed=[])

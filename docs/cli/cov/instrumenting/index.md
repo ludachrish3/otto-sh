@@ -13,18 +13,7 @@ collecting and reporting, which is the same for every product, see
 | a container image run by a docker daemon | {doc}`containers` |
 
 Which toolchain otto reaches for is resolved per `<host>/<product>`
-directory — see {ref}`coverage-gcov-resolution`.
-
-```{toctree}
-:caption: Topics
-:hidden:
-
-gcc
-clang
-embedded
-embedded-reference
-kernel-modules
-kmodcov-reference
-kmodcov-matrix
-containers
-```
+directory — see {ref}`coverage-gcov-resolution`. The rules for embedded and
+kernel-module coverage are in {doc}`embedded-reference` and
+{doc}`kmodcov-reference`, and otto_kmodcov's compatibility matrix is in
+{doc}`kmodcov-matrix`.

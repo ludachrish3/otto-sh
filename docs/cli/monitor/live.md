@@ -156,7 +156,7 @@ after the signal otto stamps the session's end, closes the archive and exits
 (130 for SIGINT, 143 for SIGTERM; `timeout` itself reports 124). Send the
 signal once: a second one, or a cleanup that outlives `OTTO_TEARDOWN_DEADLINE`
 (10 seconds by default, [Environment
-variables](../index.md#environment-variables)), abandons the stop, which may
+variables](../environment-variables.md)), abandons the stop, which may
 leave the session's `end` empty. The points collected up to then are still in
 the archive.
 

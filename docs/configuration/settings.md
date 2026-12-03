@@ -16,7 +16,7 @@ config, committed with the code.  The xdir holds run outputs, and
 `~/.otto` — otto's user-level home — holds derived state otto can rebuild,
 beside the default run tree `otto-xdir/` and the `tls/` convention, which it
 cannot.
-See [The workspace home](../cli/index.md#the-workspace-home).
+See [The workspace home](../cli/workspace-home.md).
 ```
 
 ## The settings file

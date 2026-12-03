@@ -3,7 +3,8 @@
 *Reference.*
 
 Run your projects' pytest tests, chosen by name or by marker expression. To
-write a test, see {doc}`../../setup/writing-tests`.
+write a test, see {doc}`../../setup/writing-tests`. More on `otto test`:
+{doc}`selection`.
 
 Each [project](../../overview.md#projects-project-roots-and-ottopath)
 keeps a `.otto/settings.toml` at its project root, and its **test
@@ -49,7 +50,7 @@ otto test --list-markers
   `--lab` they show only the projects active for that lab and contact no host.
 - **Global options go before `test`.** `--lab`, `-n` (dry run) and
   `--log-level` belong to `otto` itself
-  ([Global options](../index.md#global-options)):
+  ([Global options](../global-options.md)):
   `otto --lab my_lab --log-level DEBUG test TestDevice`.
 
 ## Coming from pytest
@@ -67,7 +68,7 @@ otto test --list-markers
 command line adds:
 
 - **the lab:** `otto --lab NAME test ...` picks the lab whose hosts the
-  tests reach ([Global options](../index.md#global-options));
+  tests reach ([Global options](../global-options.md));
 - **options:** the flags of every options class that covers `otto test`
   (an entry `"test"`, or `otto.EVERY_VERB`; [Options](#options));
 - **repeating:** `--iterations`, `--duration` and `--threshold`
@@ -242,7 +243,7 @@ error.
 ### Where a run's files go
 
 Each run writes into its own output directory,
-`<xdir>/test/<timestamp>/` ([Output directories](../index.md#output-directories)),
+`<xdir>/test/<timestamp>/` ([Output directories](../output-directories.md)),
 called `<run dir>` on this page, and prints the path when it ends. The run's
 logs and `junit.xml` sit at the top. Below them, the directories the
 [`module_dir` and `test_dir` fixtures](../../setup/test-reference.md#what-every-test-gets)
@@ -309,7 +310,7 @@ failing test in a run that is not repeated (1). With several projects in one
 run, the largest pytest code among them is the run's, and the threshold
 decides only when failed iterations are all that failed in every project.
 3 means an unstable run and nothing else; see
-[Exit codes](../index.md#exit-codes).
+[Exit codes](../exit-codes.md).
 
 Each iteration gets its own artifact directory, so one repeat's logs and
 files cannot overwrite the previous one's. The `test_dir` a test writes into
@@ -415,10 +416,3 @@ run:
 : Run a test, class or module on an event loop of its own (`"class"`,
   `"module"` or `"function"`) instead of the run's one loop; see
   {doc}`../../setup/host-scopes`.
-
-```{toctree}
-:caption: Topics
-:hidden:
-
-selection
-```
