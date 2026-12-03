@@ -357,13 +357,12 @@ made *before* `.value` is read, not that it is made on a particular field.
 nothing.
 
 ```python
-session = await host.open_session("demo")
-
-session.alive  # False
-session.current_user  # the configured login user — from config, not the device
-await session.run(...)  # Results of declines, each announced
-await session.send(...)  # announces, does nothing, returns None
-await session.expect(...)  # RAISES CommandNotRunError
+async with host.open_session("demo") as session:
+    session.alive  # False
+    session.current_user  # the configured login user — from config, not the device
+    await session.run(...)  # Results of declines, each announced
+    await session.send(...)  # announces, does nothing, returns None
+    await session.expect(...)  # RAISES CommandNotRunError
 ```
 
 `run` returns a `Results` collection, which carries declines natively. `send`

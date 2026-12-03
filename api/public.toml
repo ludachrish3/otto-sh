@@ -4028,6 +4028,19 @@ subclass = false
 [symbols."otto.utils:Opt"]
 subclass = false
 
+[symbols."otto.utils:AwaitableContext"]
+subclass = false
+positional = ["coro"]
+why = "implementer-facing: a Host that does not subclass BaseHost wraps its own open_session coroutine"
+
+[symbols."otto.utils:AwaitableContext.send"]
+positional = ["value"]
+why = "the coroutine protocol: asyncio calls send(value) positionally"
+
+[symbols."otto.utils:AwaitableContext.throw"]
+positional = ["args"]
+why = "the coroutine protocol: throw(exc) is called positionally"
+
 [symbols."otto.utils:cli_exposed"]
 positional = ["fn"]
 why = "a decorator: `@cli_exposed` applies it to the method positionally"

@@ -1,11 +1,20 @@
 """Async host abstraction: the Host protocol, BaseHost ABC, and run helpers."""
 
 import asyncio
+import functools
+import inspect
 import re
 import shlex
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Mapping, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    Awaitable,
+    Callable,
+    Generator,
+    Mapping,
+    Sequence,
+)
 from contextlib import (
     AbstractAsyncContextManager,
     AbstractContextManager,
@@ -50,6 +59,7 @@ from ..logger.mode import ExecLogContext, LogMode, effective_mode
 from ..result import CommandNotRunError, CommandResult, NotRunResult, Result, Results
 from ..utils import (
     Arg,
+    AwaitableContext,
     Exclude,
     Opt,
     Status,
@@ -1223,12 +1233,12 @@ class Host(Protocol):
         """
         ...
 
-    async def open_session(
+    def open_session(
         self,
         name: str,
         *,
         terminal: bool | None = None,
-    ) -> "HostSession":
+    ) -> "AwaitableContext[HostSession]":
         """Open a named auxiliary session on this host.
 
         *terminal* chooses whether the session has a terminal, as on
@@ -1236,8 +1246,10 @@ class Host(Protocol):
 
         Named sessions are independent of the host's default persistent
         session and of each other, allowing concurrent shell interactions.
-        The caller is responsible for closing the returned
-        :class:`~otto.host.session.HostSession` when done.
+        ``async with host.open_session(name) as session:`` closes the
+        session when the block ends; ``session = await
+        host.open_session(name)`` leaves closing the
+        :class:`~otto.host.session.HostSession` to the caller.
 
         Under a dry run nothing is opened and the handle is a
         :class:`~otto.host.session.DeclinedSession`, whose methods announce
@@ -1721,6 +1733,42 @@ class _LineTurn:
                 yield
         finally:
             self._lock.release()
+
+
+OPENS_AWAITABLE_CONTEXT = "__otto_opens_awaitable_context__"
+"""The mark on an ``open_session`` whose call returns an :class:`~otto.utils.AwaitableContext`.
+
+:meth:`BaseHost.open_session` carries it, and so does every subclass override
+``BaseHost.__init_subclass__`` wraps; the conformance check
+(:func:`~otto.testing.assert_host_conforms`) reads it.
+"""
+
+
+_OpenerT = TypeVar("_OpenerT", bound="Callable[..., Any]")
+
+
+def _opens_awaitable_context(fn: _OpenerT) -> _OpenerT:
+    """Mark *fn* as an ``open_session`` whose call returns an AwaitableContext."""
+    setattr(fn, OPENS_AWAITABLE_CONTEXT, True)
+    return fn
+
+
+def _awaitable_context_of(opener: "Callable[..., Any]") -> "Callable[..., Any]":
+    """Wrap a subclass's own ``open_session`` so its call returns an AwaitableContext.
+
+    Decided per call, not by the override's shape: an ``async def``, and a
+    plain ``def`` that returns a coroutine (an ``async def`` under a tracing or
+    retry decorator), both hand back a coroutine, which is wrapped. What is
+    already an :class:`~otto.utils.AwaitableContext` (the override returned
+    ``super().open_session(...)``), or not a coroutine at all, passes through.
+    """
+
+    @functools.wraps(opener)
+    def open_session(*args: Any, **kwargs: Any) -> Any:
+        opened = opener(*args, **kwargs)
+        return AwaitableContext(opened) if inspect.iscoroutine(opened) else opened
+
+    return _opens_awaitable_context(open_session)
 
 
 @dataclass(kw_only=True)
@@ -3371,12 +3419,30 @@ class BaseHost(ABC):
             **_owned_choice(owned),
         )
 
-    async def open_session(
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """Give a subclass's own ``open_session`` both spellings of the base's.
+
+        A project host that overrides :meth:`open_session` (an ``async def``,
+        or a decorated one) is wrapped so that what it returns is an
+        :class:`~otto.utils.AwaitableContext`, as the base's is: its callers
+        may ``await`` it or enter it with ``async with``, and the override
+        need not do the wrapping itself. An override that is not a plain
+        function (a ``staticmethod``) is left as it is, and the conformance
+        check reports it.
+        """
+        super().__init_subclass__(**kwargs)
+        own = cls.__dict__.get("open_session")
+        if inspect.isfunction(own) and not getattr(own, OPENS_AWAITABLE_CONTEXT, False):
+            # The wrapper takes any arguments; the override's own signature is what it keeps.
+            cls.open_session = _awaitable_context_of(own)  # ty: ignore[invalid-assignment]
+
+    @_opens_awaitable_context
+    def open_session(
         self,
         name: str,
         *,
         terminal: bool | None = None,
-    ) -> "HostSession":
+    ) -> "AwaitableContext[HostSession]":
         """Open a named persistent shell session.
 
         Unlike :meth:`~otto.host.host.BaseHost.run`, which uses a single default
@@ -3384,12 +3450,16 @@ class BaseHost(ABC):
         creates an additional named session that can run commands
         concurrently with the default session (or other named sessions).
 
-        The session is established eagerly — any connection errors surface
-        here. Call :meth:`~otto.host.session.HostSession.close` when done, or
-        use the async context manager protocol::
+        Open it with ``async with``, which closes the session when the block
+        ends, also when the block raises::
 
-            async with await host.open_session("monitor") as mon:
+            async with host.open_session("monitor") as mon:
                 result = await mon.run("stat /tmp/file.bin")
+
+        ``mon = await host.open_session("monitor")`` opens it without a
+        block; the caller then calls
+        :meth:`~otto.host.session.HostSession.close` when done. Either way the
+        session is established eagerly — any connection errors surface here.
 
         Under a dry run nothing is dialled, spawned or asked of a daemon and
         the handle is a :class:`~otto.host.session.DeclinedSession` — see
@@ -3421,8 +3491,10 @@ class BaseHost(ABC):
                 :ref:`terminal-switch`.
 
         Returns:
-            A :class:`~otto.host.session.HostSession` proxy exposing ``run``,
-            ``send``, ``expect``, and ``close``.
+            An :class:`~otto.utils.AwaitableContext`: awaited, the
+            :class:`~otto.host.session.HostSession` proxy exposing ``run``,
+            ``send``, ``expect``, and ``close``; entered with ``async with``,
+            that same session, closed when the block ends.
 
         Raises:
             ~otto.host.errors.UnsupportedOptionError: *terminal* asks for a
@@ -3435,6 +3507,10 @@ class BaseHost(ABC):
 
             :meth:`~otto.host.host.BaseHost.run`: default persistent session.
         """
+        return AwaitableContext(self._open_session(name, terminal=terminal))
+
+    async def _open_session(self, name: str, *, terminal: bool | None) -> "HostSession":
+        """Open the session :meth:`open_session` hands back; see that method."""
         self._refuse_terminal(terminal, verb="open_session")
         if is_dry_run():
             return self._dry_run_session(name)
