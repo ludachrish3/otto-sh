@@ -867,3 +867,123 @@ def test_ci_refusal_with_a_wait_says_after_how_long():
     assert "is still running after 70 minutes: https://r/2" in lgs.ci_refusal(
         pending, "abc123def456", 70 * 60
     )
+
+
+# ---- stamp-dependabot (#1555): a Dependabot-only head gets local-gate from CI ----
+
+_BOT = lgs.DEPENDABOT
+
+
+def _pulls(*, user: str = _BOT, state: str = "open", head: str = SHA, number: int = 7) -> str:
+    return json.dumps(
+        [
+            {
+                "number": number,
+                "state": state,
+                "head": {"sha": head},
+                "base": {"sha": BASE},
+                "user": {"login": user},
+            }
+        ]
+    )
+
+
+def _commits(*authors: "str | None") -> str:
+    """A compare answer: the commits SHA carries over the base, by author login."""
+    return json.dumps(
+        {
+            "commits": [
+                {"sha": f"{i:040d}", "author": None if a is None else {"login": a}}
+                for i, a in enumerate(authors)
+            ]
+        }
+    )
+
+
+def _stamp(*replies: fg.GhReply) -> "tuple[int, str, list[list[str]]]":
+    gh = fg.scripted_gh(list(replies))
+    code, message = lgs.stamp_dependabot("o/r", SHA, gh=gh)
+    return code, message, gh.calls  # ty: ignore[unresolved-attribute]
+
+
+def _post_calls(calls: "list[list[str]]") -> "list[list[str]]":
+    return [c for c in calls if "POST" in c]
+
+
+def _without_description(argv: "list[str]") -> "list[str]":
+    return [a for a in argv if not a.startswith("description=")]
+
+
+def test_a_dependabot_only_head_is_stamped_with_a_non_v1_description():
+    code, message, calls = _stamp(
+        fg.GhReply([f"commits/{SHA}/pulls"], stdout=_pulls()),
+        fg.GhReply([f"compare/{BASE}...{SHA}"], stdout=_commits(_BOT, _BOT)),
+        fg.GhReply([f"statuses/{SHA}"], stdout="{}"),
+    )
+    assert code == 0
+    assert message == f"stamped local-gate on #7's head {SHA[:12]}"
+    [post] = _post_calls(calls)
+    assert "context=local-gate" in post
+    assert "state=success" in post
+    assert f"description={lgs.DEPENDABOT_DESCRIPTION}" in post
+    # the stamp never reads as a local gate's attestation
+    assert lgs.parse_description(lgs.DEPENDABOT_DESCRIPTION) is None
+
+
+@pytest.mark.parametrize(
+    ("pulls", "commits", "said"),
+    [
+        pytest.param(_pulls(user="someone"), None, "#7 is not Dependabot's", id="human-pr"),
+        pytest.param(
+            _pulls(),
+            _commits(_BOT, "someone"),
+            f"#7 carries commits that are not Dependabot's ({'1'.zfill(40)[:12]})",
+            id="fix-pushed-onto-the-branch",
+        ),
+        pytest.param(_pulls(), _commits(_BOT, None), "not Dependabot's", id="unlinked-author"),
+        pytest.param(_pulls(), _commits(), "carries no commits over its base", id="no-commits"),
+        pytest.param(_pulls(state="closed"), None, "heads no open pull request", id="closed"),
+        pytest.param(_pulls(head="d" * 40), None, "heads no open pull request", id="not-head"),
+        pytest.param("[]", None, "heads no open pull request", id="no-pr"),
+    ],
+)
+def test_anything_but_a_dependabot_only_head_is_left_for_the_local_gate(pulls, commits, said):
+    replies = [fg.GhReply([f"commits/{SHA}/pulls"], stdout=pulls)]
+    if commits is not None:
+        replies.append(fg.GhReply([f"compare/{BASE}...{SHA}"], stdout=commits))
+    code, message, calls = _stamp(*replies)
+    assert code == 0
+    assert said in message
+    assert _post_calls(calls) == []
+
+
+def test_a_gh_failure_is_exit_1_and_posts_nothing():
+    code, message, calls = _stamp(
+        fg.GhReply([f"commits/{SHA}/pulls"], status=1, stderr="HTTP 403: forbidden")
+    )
+    assert code == 1
+    assert message == f"cannot list the pull requests of {SHA[:12]}: HTTP 403: forbidden"
+    assert _post_calls(calls) == []
+    code, message, _ = _stamp(
+        fg.GhReply([f"commits/{SHA}/pulls"], stdout=_pulls()),
+        fg.GhReply([f"compare/{BASE}...{SHA}"], stdout=_commits(_BOT)),
+        fg.GhReply([f"statuses/{SHA}"], status=1, stderr="HTTP 403: no statuses:write"),
+    )
+    assert code == 1
+    assert message == f"cannot post local-gate on {SHA[:12]}: HTTP 403: no statuses:write"
+
+
+def test_the_stamp_and_a_gate_post_share_the_one_status_writer():
+    """post_status and stamp_dependabot write the same endpoint and context; only the
+    description differs."""
+    gate = fg.scripted_gh([fg.GhReply(["statuses/"], stdout="{}")])
+    lgs.post_status("o/r", SHA, _desc(), state="success", gh=gate)
+    _, _, calls = _stamp(
+        fg.GhReply([f"commits/{SHA}/pulls"], stdout=_pulls()),
+        fg.GhReply([f"compare/{BASE}...{SHA}"], stdout=_commits(_BOT)),
+        fg.GhReply([f"statuses/{SHA}"], stdout="{}"),
+    )
+    [stamp] = _post_calls(calls)
+    [gated] = gate.calls  # ty: ignore[unresolved-attribute]
+    assert _without_description(stamp) == _without_description(gated)
+    assert stamp != gated

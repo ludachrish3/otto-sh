@@ -10,7 +10,9 @@ job recomputes the same description from the pushed head and refuses a mismatch.
 
 This file is the only writer and the only reader of that status, and of the
 CI verdict the release consults: ``post`` and ``fail`` write it, ``await`` and
-``admit`` verify it, ``ci-verdict`` reads the run it gates. It is stdlib only
+``admit`` verify it, ``ci-verdict`` reads the run it gates, and
+``stamp-dependabot`` writes it for a Dependabot-only pull request whose CI
+passed (no local gate runs on one). It is stdlib only
 because CI runs it with ``uv run --no-project --with tomli python``; the
 ``await`` command imports ``scripts.gate_scope`` lazily for the same reason.
 """
@@ -155,11 +157,9 @@ class PostOutcome:
     no_commit: bool
 
 
-def post_status(
-    slug: str, sha: str, desc: Description, *, state: str, gh: GhRunner = run_gh
-) -> PostOutcome:
-    """Post the ``local-gate`` status for *sha* in *state* (``success`` or ``failure``)."""
-    result = gh(
+def _post(slug: str, sha: str, *, state: str, description: str, gh: GhRunner) -> GhResult:
+    """Post a ``local-gate`` status on *sha*: the one place the status is written."""
+    return gh(
         [
             "api",
             "-X",
@@ -170,9 +170,16 @@ def post_status(
             "-f",
             f"context={CONTEXT}",
             "-f",
-            f"description={format_description(desc)}",
+            f"description={description}",
         ]
     )
+
+
+def post_status(
+    slug: str, sha: str, desc: Description, *, state: str, gh: GhRunner = run_gh
+) -> PostOutcome:
+    """Post the ``local-gate`` status for *sha* in *state* (``success`` or ``failure``)."""
+    result = _post(slug, sha, state=state, description=format_description(desc), gh=gh)
     if result.status == 0:
         return PostOutcome(True, "", False)
     if "No commit found" in result.stderr + result.stdout:
@@ -506,6 +513,67 @@ def admit_pr_run(
     return 0
 
 
+DEPENDABOT = "dependabot[bot]"
+"""The login of the pull requests (and their commits) that CI stamps instead of a local gate."""
+
+DEPENDABOT_DESCRIPTION = "dependabot: CI-only, no local gate (docs/contributing.md)"
+"""The ``local-gate`` description of a stamped Dependabot head; never a ``v1`` description."""
+
+
+def stamp_dependabot(slug: str, sha: str, *, gh: GhRunner = run_gh) -> "tuple[int, str]":
+    """Post ``local-gate`` success on *sha* when it heads a Dependabot-only pull request.
+
+    A Dependabot pull request merges on green CI alone: nobody runs a local gate
+    on it, so CI's ``dependabot-local-gate`` workflow calls this once the CI run
+    on *sha* passed. *sha* is stamped only when it is the head of an open pull
+    request that ``dependabot[bot]`` opened and every commit on it is
+    Dependabot's. A branch someone pushed fixes onto is gated as usual. Returns
+    ``(exit code, what happened)``: a head that is not stamped is exit 0, since
+    that is the answer for every other pull request, and a ``gh`` failure is 1.
+    """
+    pulls = _gh_json(gh(["api", f"repos/{slug}/commits/{sha}/pulls"]))
+    if pulls.data is None:
+        return 1, f"cannot list the pull requests of {sha[:12]}: {pulls.error}"
+    heads = [
+        pr
+        for pr in pulls.data["value"]
+        if pr.get("state") == "open" and (pr.get("head") or {}).get("sha") == sha
+    ]
+    if not heads:
+        return 0, f"{sha[:12]} heads no open pull request; nothing to stamp"
+    pr = heads[0]
+    number = pr.get("number")
+    if (pr.get("user") or {}).get("login") != DEPENDABOT:
+        return 0, f"#{number} is not Dependabot's; it is gated with make gate-tip"
+    # The commits *sha* itself carries over the base, never the pull request's
+    # current head: the branch may move while this runs.
+    base = (pr.get("base") or {}).get("sha", "")
+    compared = _gh_json(gh(["api", f"repos/{slug}/compare/{base}...{sha}"]))
+    if compared.data is None:
+        return 1, f"cannot list the commits of #{number} at {sha[:12]}: {compared.error}"
+    carried = (compared.data["value"] or {}).get("commits", [])
+    if not carried:
+        return 0, f"#{number} carries no commits over its base at {sha[:12]}; nothing to stamp"
+    others = [
+        c.get("sha", "")[:12] for c in carried if (c.get("author") or {}).get("login") != DEPENDABOT
+    ]
+    if others:
+        return 0, (
+            f"#{number} carries commits that are not Dependabot's ({', '.join(others)}); "
+            "it is gated with make gate-tip"
+        )
+    posted = _post(slug, sha, state="success", description=DEPENDABOT_DESCRIPTION, gh=gh)
+    if posted.status != 0:
+        return 1, f"cannot post local-gate on {sha[:12]}: {posted.stderr.strip()}"
+    return 0, f"stamped local-gate on #{number}'s head {sha[:12]}"
+
+
+def _stamp_dependabot_command(args: argparse.Namespace) -> int:
+    code, message = stamp_dependabot(args.repo_slug, args.sha)
+    print(message, file=sys.stderr if code else sys.stdout)
+    return code
+
+
 def _post_command(args: argparse.Namespace, state: str) -> int:
     outcome = post_status(
         args.repo_slug, args.sha, Description(args.tree, args.base, args.digest), state=state
@@ -586,11 +654,14 @@ def _parser() -> argparse.ArgumentParser:
         verdict.add_argument(flag, required=True)
     verdict.add_argument("--required", default=REQUIRED_CONTEXTS_FILE)
     verdict.add_argument("--wait-minutes", type=float, default=0)
+    stamp = commands.add_parser("stamp-dependabot")
+    for flag in ("--repo-slug", "--sha"):
+        stamp.add_argument(flag, required=True)
     return parser
 
 
 def main(argv: "list[str] | None" = None) -> int:
-    """Run the command line: post, fail, await, admit, ci-verdict."""
+    """Run the command line: post, fail, await, admit, ci-verdict, stamp-dependabot."""
     args = _parser().parse_args(argv)
     if args.command == "post":
         return _post_command(args, "success")
@@ -600,6 +671,8 @@ def main(argv: "list[str] | None" = None) -> int:
         return _await_command(args)
     if args.command == "admit":
         return admit_pr_run(args.repo_slug, args.sha)
+    if args.command == "stamp-dependabot":
+        return _stamp_dependabot_command(args)
     return _ci_verdict_command(args)
 
 

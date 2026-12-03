@@ -360,6 +360,9 @@ and a digest of its lanes. `check-breaking` is the one live goal, never
 stamped, because it depends on the pushed range: the pre-push hook runs it
 over the landing range, and CI's `lint-python` over the pull request's. See
 [the landing's gate is stamped](../contributing.md#the-landings-gate-is-stamped).
+The one exception is a Dependabot pull request: no local gate runs on it,
+and CI posts its `local-gate` status once the hostless lanes pass (see
+{ref}`Dependency updates <dependency-updates>`).
 
 **CI admits the pull request on that status**: its first job,
 `gate-admission`, refuses a head whose `local-gate` status does not match,

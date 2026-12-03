@@ -68,7 +68,7 @@ def test_only_a_pull_request_dependabot_did_not_author_awaits_the_status():
     decision = job["env"]["AWAIT_LOCAL_GATE"]
     assert decision == (
         "${{ github.event_name == 'pull_request'"
-        " && github.event.pull_request.user.login != 'dependabot[bot]' }}"
+        f" && github.event.pull_request.user.login != '{local_gate_status.DEPENDABOT}' }}}}"
     )
     assert "github.actor" not in decision
     conditions = [s["if"] for s in job["steps"]]
@@ -156,6 +156,34 @@ def test_the_release_guard_checks_out_verifies_ancestry_and_asks_the_verdict_rea
     assert "merge-base --is-ancestor" in verify[0]["run"]
     assert "python3 scripts/local_gate_status.py ci-verdict" in verify[0]["run"]
     assert not any("|| true" in s.get("run", "") for s in guard["steps"])
+
+
+def test_a_dependabot_head_gets_local_gate_from_a_workflow_that_never_runs_its_code():
+    """#1555: once CI passes on a Dependabot pull request, a workflow_run workflow posts
+    local-gate through stamp-dependabot. It checks out main (no ref), never the head."""
+    stamp = yaml.safe_load((_WORKFLOWS / "dependabot-local-gate.yml").read_text())
+    # PyYAML reads the bare `on:` key as True
+    assert stamp[True] == {"workflow_run": {"workflows": [CI["name"]], "types": ["completed"]}}
+    [job] = stamp["jobs"].values()
+    for clause in (
+        f"github.event.workflow_run.path == '.github/workflows/{local_gate_status.WORKFLOW}'",
+        "github.event.workflow_run.event == 'pull_request'",
+        "github.event.workflow_run.conclusion == 'success'",
+        "startsWith(github.event.workflow_run.head_branch, 'dependabot/')",
+    ):
+        assert clause in job["if"]
+    assert job["permissions"] == {
+        "contents": "read",
+        "pull-requests": "read",
+        "statuses": "write",
+    }
+    checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout"))
+    # main's scripts, never the pull request's, and no credentials left behind
+    assert checkout["with"] == {"persist-credentials": False}
+    [run] = [s["run"] for s in job["steps"] if "run" in s]
+    assert run.startswith("python3 scripts/local_gate_status.py stamp-dependabot ")
+    assert '--sha "${{ github.event.workflow_run.head_sha }}"' in run
+    assert "|| true" not in run
 
 
 def test_nightly_has_a_dashboard_soak_job_the_failure_report_watches():
