@@ -408,3 +408,23 @@ async def test_a_tree_without_a_stack_is_removed_by_a_bare_rm(parent, tmp_path):
 
     assert _sent(parent)[-1] == _rm("otto-acme-u")
     assert result.status is Status.Success, result.msg
+
+
+# ── files the login cannot delete ────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_build_only_tree_that_is_refused_never_starts_a_container(parent, tmp_path):
+    """A build-only key holds only what the login uploaded: its removal stays a plain one."""
+    refused = _fail("rm: can't remove '/x/build/api/f': Permission denied")
+    parent.exec = AsyncMock(
+        side_effect=lambda cmd, *_a, **_k: (
+            _ok(f"{_root('otto-acme-u')}\n") if "for d in" in cmd else refused
+        )
+    )
+
+    result = await remove_project_staging(parent, _images_only(tmp_path))
+
+    assert result.status is Status.Failed
+    assert "Permission denied" in result.msg
+    assert not [c for c in _sent(parent) if c.startswith("docker ")]

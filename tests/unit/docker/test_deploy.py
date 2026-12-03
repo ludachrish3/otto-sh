@@ -2416,3 +2416,40 @@ async def test_a_failed_receipt_write_on_an_already_running_stack_leaves_it_up(s
     assert not [c for c in single.host.commands if "service=" in c]  # type: ignore[attr-defined]
     assert "api" not in single.lab.hosts
     assert _receipts(single.host) == []
+
+
+class _StagedError(RuntimeError):
+    """Raised by the staging stand-in once it has the deploy's image references."""
+
+
+@pytest.mark.asyncio
+async def test_a_deploy_trusts_every_participant_s_images_then_those_its_files_name(
+    tmp_path, monkeypatch
+):
+    from otto.docker.staging import TrustedRefs
+
+    captured: list = []
+
+    async def stage(*_args, trusted_refs, **_kw):
+        captured.append(trusted_refs)
+        raise _StagedError
+
+    monkeypatch.setattr(deploy_mod, "stage_use_case", stage)
+    text = "services:\n  api:\n    image: redis:7\n  web:\n    image: ${WEB}\n"
+    a = _project(
+        "a", _frag(), composes=[_compose_file(tmp_path, "core", text=text)], images=("img",)
+    )
+    b = _project(
+        "b",
+        _frag(composes=("side",)),
+        composes=[_compose_file(tmp_path, "side", services=("web",))],
+        images=("other",),
+    )
+    lab = _lab(_wire(_host("test3", "10.10.200.13")))
+    with _install(lab, [a, b]), pytest.raises(_StagedError):
+        await deploy("integration", parent="test3")
+
+    [trusted] = captured
+    assert trusted() == TrustedRefs(
+        ("img:latest", "other:latest", "redis:7", "alpine"), skipped=True
+    )

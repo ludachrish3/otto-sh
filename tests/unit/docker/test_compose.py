@@ -40,6 +40,7 @@ from otto.docker.compose import (
 )
 from otto.docker.observe import DockerVerbError
 from otto.docker.reports import ImageBuild
+from otto.docker.staging import TrustedRefs
 from otto.host import product as product_mod
 from otto.host.docker_host import DockerContainerHost
 from otto.host.element import Element
@@ -2805,3 +2806,68 @@ async def test_a_rollback_after_a_cancellation_is_bounded_by_the_teardown_deadli
         reset_binding(binding)
     assert len(sent) == 1  # the second down never started
     assert "rolling back p on test3, q on test3 abandoned" in caplog.text
+
+
+# ── the images a removal of the compose staging may run ──────────────────
+
+
+class _StagedError(RuntimeError):
+    """Raised by the staging stand-in once it has the caller's image references."""
+
+
+def _capture_trusted_refs(monkeypatch) -> list:
+    """Stand in for `stage_compose_files`: keep its `trusted_refs`, then stop the caller."""
+    from otto.docker import staging
+
+    captured: list = []
+
+    async def stage(*_args, trusted_refs, **_kw):
+        captured.append(trusted_refs)
+        raise _StagedError
+
+    monkeypatch.setattr(staging, "stage_compose_files", stage)
+    return captured
+
+
+_NAMED_IMAGES = "services:\n  db:\n    image: postgres:16\n  web:\n    image: ${WEB}\n"
+
+
+@pytest.mark.asyncio
+async def test_compose_up_trusts_the_declared_images_then_those_its_files_name(
+    tmp_path, monkeypatch
+):
+    project = _make_project(tmp_path)
+    (tmp_path / "project1" / "docker" / "compose.yml").write_text(_NAMED_IMAGES)
+    captured = _capture_trusted_refs(monkeypatch)
+
+    with pytest.raises(_StagedError):
+        await compose_up(project=project, lab=_make_lab())
+
+    [trusted] = captured
+    assert trusted() == TrustedRefs(("api:latest", "postgres:16"), skipped=True)
+
+
+@pytest.mark.asyncio
+async def test_compose_up_s_unreadable_compose_file_names_no_image(tmp_path, monkeypatch):
+    project = _make_project(tmp_path)
+    (tmp_path / "project1" / "docker" / "compose.yml").write_bytes(b"\xff\xfe")
+    captured = _capture_trusted_refs(monkeypatch)
+
+    with pytest.raises(_StagedError):
+        await compose_up(project=project, lab=_make_lab())
+
+    assert captured[0]() == TrustedRefs(("api:latest",))
+
+
+@pytest.mark.asyncio
+async def test_compose_down_trusts_the_declared_images_only(tmp_path, monkeypatch):
+    """A teardown was not asked to bring up the images its compose files name."""
+    project = _make_project(tmp_path)
+    (tmp_path / "project1" / "docker" / "compose.yml").write_text(_NAMED_IMAGES)
+    captured = _capture_trusted_refs(monkeypatch)
+
+    result = await compose_down(project=project, lab=_make_lab())
+
+    assert result.status is Status.Failed
+    [trusted] = captured
+    assert trusted() == TrustedRefs(("api:latest",))

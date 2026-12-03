@@ -580,7 +580,11 @@ def test_cleanup_names_the_docker_staging_it_removes_on_a_docker_parent(monkeypa
         (
             f"docker staging: rm -rf {root}/unix-integration-u unless that stack "
             f"still has containers; rm -rf {root}/otto-r1-u"
-        )
+        ),
+        (
+            "docker staging: a removal the host refuses is retried through docker when the "
+            "stack has no running container and a trusted image is on the host"
+        ),
     ]
     assert on_h1.gaps == []
 

@@ -136,3 +136,9 @@ id = "flag-for-my-commands"
 ask = "Add a --fast flag to my project's commands and read its value in my code."
 answers = ["setup/options-classes"]
 source = "a task from the reader checks of #1429's lead lines"
+
+[[task]]
+id = "staging-permission-denied"
+ask = "otto's cleanup fails with \"Permission denied\" while removing its docker staging directory on my host. Why, and what do I do?"
+answers = ["cli/docker/index"]
+source = "#1540"

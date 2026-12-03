@@ -345,6 +345,46 @@ nothing. If a variable-driven source resolves to something relative, it is
 wiped exactly like a literal `./data` source — otto just can't tell you so in
 advance.
 
+#### Files a container left there that you cannot delete
+
+Docker creates a relative bind's directory itself, owned by `root`, and a
+container that writes into it as `root` leaves files your login on the
+parent cannot delete. otto removes its staging as that login, so the plain
+removal is refused. When that happens, and the stack has no running
+container, otto deletes what is left through docker and carries on, with one
+warning naming the path and the image it used. That covers the next
+`otto docker compose up` or deploy, `otto docker compose down` of a stopped
+stack, and cleanup once the stack has no container left.
+
+otto runs only an image it can tie to the stack for this: the image of one
+of the stack's own containers, an image the project declares under
+`[[docker.images]]`, or an image named outright in the compose files it was
+just asked to bring up. An image name holding `$` does not count, because
+otto does not interpolate it. At cleanup only the declared images apply: as
+before, cleanup keeps the staging of a stack that still has a container,
+running or stopped, and warns that it did.
+
+What it will not do:
+
+- **Delete under a running stack.** A container whose bind directory is
+  deleted keeps running against a directory that is gone. An
+  `otto docker compose up`, a deploy or an `otto docker compose down` fails
+  and names the `docker compose -p <project> down` to run on the parent,
+  which removes every container under the project's label. Run it, then
+  repeat the command. `otto docker compose down` is in that list because it
+  stages the compose files before it takes the stack down.
+- **Run an image it cannot tie to the stack.** When no such image is on the
+  parent (cleanup of a stack that only used pulled images, for example), the
+  command fails, says so, and names the directory for someone with root on
+  the parent to delete.
+
+This needs docker 25 or later on the parent, and has been measured on a
+rootful daemon. With an older docker, the command fails with docker's own
+message and the same directory to delete by hand.
+
+An absolute bind source or a named volume avoids all of this: neither lives
+in the directory otto deletes.
+
 ### Docker's auto-create behavior
 
 A missing **absolute** bind source is not an error: docker creates it on

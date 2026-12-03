@@ -288,6 +288,29 @@ class OwnershipProbe:
         """
         return path not in self.unreadable and self.paths.get(path) is None
 
+    def owned_directory_problem(self, path: Path) -> "str | None":
+        """Return why *path* is not a directory this session owns, or ``None`` when it is.
+
+        The same judgement as :meth:`problem` without the mode: its type and
+        owner could be read, it is there, it is a directory (a symbolic link
+        never is), and the session's UID owns it.
+        """
+        found = self._owned(path, "directory")
+        return found if isinstance(found, str) else None
+
+    def _owned(self, path: Path, kind: str) -> "str | PathOwnership":
+        """Return *path*'s ownership when it is a present *kind* this session owns, else why not."""
+        if path in self.unreadable:
+            return "its type, owner and mode cannot be read"
+        found = self.paths.get(path)
+        if found is None:
+            return "it does not exist"
+        if found.kind != kind:
+            return f"it is a {found.kind}, not a {kind}"
+        if found.uid != self.uid:
+            return f"it is owned by UID {found.uid}, not by this session's UID {self.uid}"
+        return found
+
     def problem(self, path: Path, *, kind: str, private: bool) -> "str | None":
         """Return why *path* cannot be trusted, or ``None`` when it can.
 
@@ -298,15 +321,9 @@ class OwnershipProbe:
         unsearchable directory hides what is under it, so nothing below it
         could be read).
         """
-        if path in self.unreadable:
-            return "its type, owner and mode cannot be read"
-        found = self.paths.get(path)
-        if found is None:
-            return "it does not exist"
-        if found.kind != kind:
-            return f"it is a {found.kind}, not a {kind}"
-        if found.uid != self.uid:
-            return f"it is owned by UID {found.uid}, not by this session's UID {self.uid}"
+        found = self._owned(path, kind)
+        if isinstance(found, str):
+            return found
         if private and found.mode != _PRIVATE_MODE:
             return f"its mode is {found.mode:04o}, not {_PRIVATE_MODE:04o}"
         if not private and found.mode & 0o022:
@@ -1694,6 +1711,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
     @staticmethod
     def _unstage_command(stage: Path) -> str:
         """Remove one call's staging dir, and with it everything the call staged."""
+        # A plain removal: `docker cp` writes here as the client user, never a container.
         return f"rm -rf {path_operand(stage)}"
 
     @override

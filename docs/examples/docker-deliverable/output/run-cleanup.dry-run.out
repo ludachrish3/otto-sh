@@ -16,6 +16,7 @@ docker-deliverable
     docker-host: api-stack: whether the running stack is current
     docker-host: product logs: each product's get_logs files and its debug_log_globs are collected before anything is removed
     docker-host: docker staging: rm -rf /tmp/otto-docker-admin/otto-docker-deliverable-me unless that stack still has containers; rm -rf /tmp/otto-docker-admin/example_lab-deliverable-me unless that stack still has containers
+    docker-host: docker staging: a removal the host refuses is retried through docker when the stack has no running container and a trusted image is on the host
 after every project
   lab
     impairments  would attempt to clear otto-owned impairments on eligible links (live eligibility unchecked)
