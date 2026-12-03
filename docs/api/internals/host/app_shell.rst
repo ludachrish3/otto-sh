@@ -10,5 +10,3 @@ and the reference can link them. The public names are on :doc:`/api/host/app_she
 .. autoexception:: otto.host.app_shell.ParseMismatch
 
 .. autofunction:: otto.host.app_shell.parse_all
-
-.. autoexception:: otto.host.app_shell.AppShellTimeoutError

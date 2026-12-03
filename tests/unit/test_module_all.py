@@ -61,6 +61,8 @@ FIRST_ALL = {
     "otto.host.app_shell": [
         "AppShell",
         "AppShellActiveError",
+        "AppShellLaunchError",
+        "AppShellTimeoutError",
         "Parsed",
         "apply_parse",
         "parse_one",

@@ -26,12 +26,13 @@ from collections.abc import (
     AsyncGenerator,
     Awaitable,
     Callable,
+    Coroutine,
     Iterable,
     Sequence,
 )
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar, overload
 
 from pydantic import SecretStr
 from typing_extensions import Never, Self, override
@@ -49,6 +50,7 @@ from .command_frame import (
     RawFrame,
     SessionMarkers,
     WorkShellLines,
+    _launch_is_bracketed,
     begin_line_ending,
     command_value,
     frame_or_default,
@@ -174,6 +176,9 @@ _SESSION_ID_LEN = 12
 _LOG_PREVIEW_FRAMED = 256  # max chars of a framed command payload in the log
 _LOG_PREVIEW_HANDSHAKE = 512  # max chars of handshake data shown in the log
 _LOG_PREVIEW_BUFFER = 1024  # buffer length above which run_cmd shows head+tail excerpt
+
+_R = TypeVar("_R")
+"""What a step run by ``ShellSession._run_bounded`` returns."""
 
 # Timeout for session recovery after Ctrl+C
 _RECOVERY_TIMEOUT = 5.0
@@ -473,6 +478,44 @@ def begin_exec_log(
     return xl
 
 
+@overload
+async def _log_and_run(
+    session: "ShellSession",
+    log_command: Callable[[str, LogMode], None],
+    log_output: Callable[[str, LogMode], None],
+    cmd: str,
+    *,
+    mode: LogMode,
+    expects: "list[Expect | CredentialExpect] | None",
+    timeout: float,
+    exec_input: "ExecInput | None",
+    host: str,
+    write_progress: "Callable[[int, int], None] | None" = None,
+    owned: bool = False,
+    started: None = None,
+    framed: bool = False,
+) -> CommandResult: ...
+
+
+@overload
+async def _log_and_run(
+    session: "ShellSession",
+    log_command: Callable[[str, LogMode], None],
+    log_output: Callable[[str, LogMode], None],
+    cmd: str,
+    *,
+    mode: LogMode,
+    expects: "list[Expect | CredentialExpect] | None",
+    timeout: float,
+    exec_input: "ExecInput | None",
+    host: str,
+    write_progress: "Callable[[int, int], None] | None" = None,
+    owned: bool = False,
+    started: re.Pattern[str],
+    framed: bool,
+) -> CommandResult | None: ...
+
+
 async def _log_and_run(  # noqa: PLR0913 — the one live step: each keyword is one thing its three callers already resolved
     session: "ShellSession",
     log_command: Callable[[str, LogMode], None],
@@ -486,7 +529,9 @@ async def _log_and_run(  # noqa: PLR0913 — the one live step: each keyword is 
     host: str,
     write_progress: "Callable[[int, int], None] | None" = None,
     owned: bool = False,
-) -> CommandResult:
+    started: re.Pattern[str] | None = None,
+    framed: bool = False,
+) -> CommandResult | None:
     """Log *cmd* unless *mode* is NEVER, then run it on *session*, its sink and redaction set.
 
     The one live step of a typed command under its folded *mode*: the host's
@@ -497,11 +542,24 @@ async def _log_and_run(  # noqa: PLR0913 — the one live step: each keyword is 
     delegated call (``exec_input.exec_log``) logs as ``resolve_exec_log``
     answers instead. *owned* (a command otto wrote) reaches the session only
     when set; the log names *cmd*, never the wrapper the session types it in.
+    With *started*, *cmd* launches an application instead
+    (``ShellSession._launch_cmd``), logged and refused as a command is;
+    ``None`` then means the application prompted; *framed* is whether the
+    launch is typed inside the frame (``HostSession._brackets_launch``).
     """
     # Before the command is logged: a refused command was never sent. *host*
     # names the host in the refusal.
     session._refuse_untypable(cmd=cmd, host=host)  # noqa: SLF001 -- this module's own session
     xl = begin_exec_log(cmd, mode, log_command, log_output, exec_input=exec_input)
+    if started is not None:
+        return await session._launch_cmd(  # noqa: SLF001 -- this module's own session
+            cmd=cmd,
+            started=started,
+            framed=framed,
+            timeout=timeout,
+            on_output=_sink_for(xl.context.log_output, xl.context.mode),
+            redact=xl.redact,
+        )
     return await session.run_cmd(
         cmd=cmd,
         expects=expects,
@@ -988,6 +1046,13 @@ class _WorkShell(enum.Enum):
 
     ENTERED = enum.auto()
     """The session started a work shell, proved it, and runs in it."""
+
+
+class AppLeave(enum.Enum):
+    """What ``ShellSession._leave_app`` types, other than a quit line, before it confirms."""
+
+    INTERRUPT = "interrupt"
+    """The application is in an unknown state, so it is interrupted and the shell confirmed."""
 
 
 class ShellSession(ABC):
@@ -2178,16 +2243,6 @@ class ShellSession(ABC):
                 f"{self._log_tag}: run() in a raw landing — use send()/expect() to reach "
                 f"the target shell, then enter_frame() before run()"
             )
-        await self._ensure_ready()
-        # A stop that could not confirm the shell (an unconfirmed restore
-        # after a timed-out or cancelled exec) left it dead: nothing more is
-        # typed into it.
-        self._require_alive()
-        sink = on_output if on_output is not None else self._on_output
-        output = ExecOutput(valuer=self._partial_value())
-        # A live frame's line logger, begun at the BEGIN line; a buffered
-        # frame never begins it and logs its parsed output instead.
-        line_log = self._line_log(sink)
         # What an interrupted command leaves to restore: only an exec that ran
         # isolated has a tail of its own that the interrupt skipped.
         restore = (
@@ -2195,23 +2250,188 @@ class ShellSession(ABC):
         )
         # A pooled exec's session is closed after a stop, so nothing confirms it.
         disposable = exec_input is not None and exec_input.disposable
+        return await self._run_bounded(
+            lambda sink, output, line_log: self._run_cmd_inner(
+                cmd,
+                expects,
+                sink,
+                output,
+                line_log,
+                redact,
+                write_progress,
+                exec_input=exec_input,
+                owned=owned,
+            ),
+            cmd=cmd,
+            timeout=timeout,
+            on_output=on_output,
+            lost=lambda exc: self._lost_result(cmd, exc),
+            restore=restore,
+            disposable=disposable,
+        )
+
+    async def _launch_cmd(
+        self,
+        *,
+        cmd: str,
+        started: re.Pattern[str],
+        framed: bool,
+        timeout: float,
+        on_output: Callable[[str], None] | None = None,
+        redact: bool = False,
+    ) -> CommandResult | None:
+        """Start an application with *cmd* and wait for its prompt, *started*, or its end.
+
+        With *framed* (the active frame brackets a launch:
+        ``HostSession._brackets_launch``, which the caller read once),
+        *cmd* is typed inside the frame, as a ``run`` is: an application
+        that exits before it prompts ends the frame, and its result comes
+        back. Elsewhere the bare line is typed and only the prompt ends the
+        wait. Either way the read, the timeout and a cancellation are the
+        ones a ``run`` gets. This takes no lock: the caller holds the
+        session for the application.
+
+        Returns:
+            ``None`` when the application prompted; the finished
+            :class:`~otto.result.CommandResult` when the launch ended first;
+            a timed-out result, the session already stopped, when neither
+            came within *timeout*.
+
+        Raises:
+            asyncio.IncompleteReadError: or another lost-transport error; the
+                session is marked dead.
+        """
+
+        def lost(exc: BaseException) -> CommandResult:
+            self._alive = False
+            raise exc
+
+        def step(
+            sink: Callable[[str], None], output: "ExecOutput", line_log: "OutputLog"
+        ) -> Coroutine[Any, Any, CommandResult | None]:
+            if framed:
+                return self._run_cmd_inner(
+                    cmd, None, sink, output, line_log, redact, started=started
+                )
+            return self._launch_bare(cmd, started, sink, output, line_log, redact=redact)
+
+        return await self._run_bounded(
+            step, cmd=cmd, timeout=timeout, on_output=on_output, lost=lost, framed=framed
+        )
+
+    async def _leave_app(
+        self,
+        *,
+        typing: "str | AppLeave",
+        deadline: float,
+        announce: Callable[[], None] | None = None,
+        written: bool = True,
+    ) -> None:
+        """Leave the application this session runs, then confirm the shell is back.
+
+        *typing* picks what is typed first. A ``str`` is the application's
+        quit line: *announce* (its log delivery) runs, then, when *written*
+        (false under a dry run, which writes and reads nothing), the session
+        must be alive, the line is written and the shell is confirmed
+        within *deadline*. No interrupt is sent on this path: a SIGINT
+        racing the application's own exit can interrupt its stdin read and
+        discard the quit line, wedging it at its prompt (every recovery
+        probe then reads as its input), so only the confirm runs, with a
+        load-tolerant *deadline*. The line is written past ``send``'s
+        readiness check, which would see the flag below and interrupt the
+        application before the quit was typed.
+
+        ``AppLeave.INTERRUPT`` is for an application in an unknown state
+        (a prompt wait timed out): it is interrupted and the shell
+        confirmed (``_recover_session``), with no graceful quit.
+
+        The session is flagged for recovery before anything that can raise
+        or await, and the flag is cleared only once the confirm returned
+        with the session alive: an exception or a cancellation anywhere in
+        here (the announcement's included) leaves it flagged, so its next
+        use recovers first, and an unread END record never reaches a
+        command.
+        """
+        self._needs_recovery = True
+        if isinstance(typing, AppLeave):
+            await self._recover_session(deadline=deadline)
+        else:
+            if announce is not None:
+                announce()
+            if not written:
+                return
+            self._require_alive()
+            await self.write_transport(data=typing)
+            await self._confirm_recovered(deadline=deadline)
+        if self._alive:
+            self._needs_recovery = False
+
+    async def _launch_bare(
+        self,
+        cmd: str,
+        started: re.Pattern[str],
+        on_output: Callable[[str], None],
+        read: "ExecOutput",
+        line_log: "OutputLog",
+        *,
+        redact: bool,
+    ) -> None:
+        """Type *cmd* as a bare line and read until *started*, on a frame that cannot bracket it.
+
+        Nothing but the prompt ends the read. Its lines are logged from the
+        write on (``_deliver_started``); what followed the prompt stays unread.
+        """
+        if not redact:
+            logger.debug(f"{self._log_tag}: bare launch cmd={cmd!r}")
+        await self.write_transport(data=cmd + "\n")
+        completed = read.feed(await self.read_transport_until(pattern=started))
+        self._deliver_started(
+            lambda: self._log_rest(
+                line_log, on_output, ended=completed, tail=read.tail(), value=None
+            )
+        )
+
+    async def _run_bounded(
+        self,
+        step: Callable[[Callable[[str], None], "ExecOutput", "OutputLog"], Coroutine[Any, Any, _R]],
+        *,
+        cmd: str,
+        timeout: float,
+        on_output: Callable[[str], None] | None,
+        lost: Callable[[BaseException], CommandResult],
+        restore: ExecRestore | None = None,
+        disposable: bool = False,
+        framed: bool = True,
+    ) -> _R | CommandResult:
+        """Run *step* on a ready, live session under *timeout*, stopping it on any interrupt.
+
+        The one body the command entries share: readiness, the output
+        context *step* writes into, the bound, and what a timeout, a refused
+        credential, a cancellation or a lost transport inside *step* becomes.
+        A transport lost while getting ready propagates; one lost inside
+        *step* is handed to *lost*, whose result is returned.
+        Without *framed* (a bare line typed with no frame around it) the
+        output context is the raw read: a timeout reports it with the
+        terminal mapping undone, and its log begins at the write.
+        """
+        await self._ensure_ready()
+        # A stop that could not confirm the shell (an unconfirmed restore
+        # after a timed-out or cancelled exec) left it dead: nothing more is
+        # typed into it.
+        self._require_alive()
+        sink = on_output if on_output is not None else self._on_output
+        if framed:
+            output = ExecOutput(valuer=self._partial_value())
+            # A live frame's line logger, begun at the BEGIN line; a buffered
+            # frame never begins it and logs its parsed output instead.
+            line_log = self._line_log(sink)
+        else:
+            output = ExecOutput(valuer=self._undo_terminal_mapping)
+            line_log = self._line_log(sink, begun=True, clean=False)
         try:
             # Always bounded: `inf` never fires, so an intentionally unbounded
             # command needs no separate branch.
-            return await result_within(
-                self._run_cmd_inner(
-                    cmd,
-                    expects,
-                    sink,
-                    output,
-                    line_log,
-                    redact,
-                    write_progress,
-                    exec_input=exec_input,
-                    owned=owned,
-                ),
-                timeout=timeout,
-            )
+            return await result_within(step(sink, output, line_log), timeout=timeout)
         except asyncio.TimeoutError:
             # The value is what the command had written when the budget ran
             # out: what the reader holds past its last match, taken before
@@ -2265,22 +2485,26 @@ class ShellSession(ABC):
             # observe the death via a read, so it only surfaces on the next
             # write). Give the caller the same truthful, already-rendered
             # CommandResult shape rather than letting a raw traceback escape.
-            self._alive = False
-            reason = (
-                "EOF"
-                if isinstance(exc, asyncio.IncompleteReadError)
-                else "broken pipe"
-                if isinstance(exc, BrokenPipeError)
-                else "connection reset"
-                if isinstance(exc, ConnectionResetError)
-                else "connection lost"
-            )
-            return CommandResult(
-                status=Status.Error,
-                value=f"Session died unexpectedly ({reason})",
-                command=cmd,
-                retcode=-1,
-            )
+            return lost(exc)
+
+    def _lost_result(self, cmd: str, exc: BaseException) -> CommandResult:
+        """Mark the session dead and render *exc*, a lost transport, as *cmd*'s result."""
+        self._alive = False
+        reason = (
+            "EOF"
+            if isinstance(exc, asyncio.IncompleteReadError)
+            else "broken pipe"
+            if isinstance(exc, BrokenPipeError)
+            else "connection reset"
+            if isinstance(exc, ConnectionResetError)
+            else "connection lost"
+        )
+        return CommandResult(
+            status=Status.Error,
+            value=f"Session died unexpectedly ({reason})",
+            command=cmd,
+            retcode=-1,
+        )
 
     # --- Internal implementation ---
 
@@ -2296,17 +2520,25 @@ class ShellSession(ABC):
             return text.replace("\r\n", "\n")
         return text
 
-    def _line_log(self, on_output: Callable[[str], None]) -> "OutputLog":
+    def _line_log(
+        self, on_output: Callable[[str], None], *, begun: bool = False, clean: bool = True
+    ) -> "OutputLog":
         """Return a command's line logger, begun at its BEGIN line (:meth:`_begin_line_log`).
 
         Each line is folded as the frame's parse folds its output: the
         terminal mapping undone, then what the frame's shell adds removed
         (:meth:`~otto.host.command_frame.CommandFrame.clean_output`).
+        A bare application launch has no BEGIN line: its log is *begun* at
+        the write, and without *clean* its lines are folded as
+        :meth:`_logged_lines` folds what :meth:`expect` reads, the mapping
+        undone and nothing removed.
         """
+        if not clean:
+            return OutputLog(on_output, fold=self._undo_terminal_mapping, begun=begun)
         return OutputLog(
             on_output,
             fold=lambda raw: self._frame.clean_output(self._undo_terminal_mapping(raw)),
-            begun=False,
+            begun=begun,
         )
 
     def _begin_line_log(self, line_log: "OutputLog", data: str) -> None:
@@ -2467,6 +2699,88 @@ class ShellSession(ABC):
         end = self._end_pattern.search(data)
         return data if end is None else data[: end.start()]
 
+    def _end_record_in(self, data: str) -> str | None:
+        """Return the raw text of *data* before its END record, or ``None`` when it holds none.
+
+        The one test of whether a read holds the END record. It calls no
+        frame hook: a command's status is read from its whole buffer once
+        it ended.
+        """
+        if self._end_pattern.search(data) is None:
+            return None
+        return self._before_end_record(data)
+
+    def _log_rest(
+        self,
+        line_log: "OutputLog",
+        on_output: Callable[[str], None],
+        *,
+        ended: list[str],
+        tail: str,
+        value: str | None,
+    ) -> None:
+        """Log what a command's line log has not: *ended*, its complete raw lines, and *tail*.
+
+        A frame that held its newest lines back logs the rest of *value*'s
+        lines (what it held may be its tail); a begun log logs *ended* and
+        finishes on *tail*; a log never begun (a buffered frame) logs
+        *value*'s lines at once, and nothing when *value* is ``None`` (the
+        command never ran).
+        """
+        if line_log.holds:
+            line_log.end(ended, tail, log_lines(value or ""))
+        elif line_log.begun:
+            for raw in ended:
+                line_log.line(raw)
+            line_log.finish(tail)
+        elif value is not None:
+            for line in log_lines(value):
+                on_output(line)
+
+    def _deliver_started(self, deliver: Callable[[], None]) -> None:
+        """Run *deliver*, a started launch's logging, with the session flagged for recovery.
+
+        The flag is cleared only when *deliver* returned: a sink that raises
+        leaves a session an application owns flagged, so its next use
+        recovers it first. Readiness has already cleared any earlier flag,
+        so clearing it here hides nothing.
+        """
+        self._needs_recovery = True
+        deliver()
+        self._needs_recovery = False
+
+    @overload
+    async def _run_cmd_inner(
+        self,
+        cmd: str,
+        expects: list[Expect | CredentialExpect] | None,
+        on_output: Callable[[str], None],
+        read: "ExecOutput",
+        line_log: "OutputLog",
+        redact: bool = ...,
+        write_progress: Callable[[int, int], None] | None = ...,
+        *,
+        exec_input: ExecInput | None = ...,
+        owned: bool = ...,
+        started: None = ...,
+    ) -> CommandResult: ...
+
+    @overload
+    async def _run_cmd_inner(
+        self,
+        cmd: str,
+        expects: list[Expect | CredentialExpect] | None,
+        on_output: Callable[[str], None],
+        read: "ExecOutput",
+        line_log: "OutputLog",
+        redact: bool = ...,
+        write_progress: Callable[[int, int], None] | None = ...,
+        *,
+        exec_input: ExecInput | None = ...,
+        owned: bool = ...,
+        started: re.Pattern[str],
+    ) -> CommandResult | None: ...
+
     async def _run_cmd_inner(
         self,
         cmd: str,
@@ -2479,11 +2793,22 @@ class ShellSession(ABC):
         *,
         exec_input: ExecInput | None = None,
         owned: bool = False,
-    ) -> CommandResult:
+        started: re.Pattern[str] | None = None,
+    ) -> CommandResult | None:
         """Send sentinel-wrapped command, handle expects, surface output.
 
         *owned* is :meth:`run_cmd`'s: the payload is rendered from the
         command's :meth:`~otto.host.command_frame.CommandFrame.own_body`.
+
+        *started* is an application's prompt (``_launch_cmd``): after the
+        BEGIN line the read waits for it or the END record, with no line
+        breaks between (``_build_combined_pattern``). A read that holds no
+        END record has started the application: its lines are logged
+        (``_deliver_started``) and ``None`` is returned, with what followed
+        the prompt left unread. An END record ends the launch as it ends a
+        command, except that one with no BEGIN before it raises
+        :exc:`asyncio.TimeoutError`: the application may still be starting,
+        so the session is stopped as on a timeout.
 
         Output is read line-by-line. How it reaches ``on_output`` depends on the
         frame's :attr:`~otto.host.command_frame.CommandFrame.streams_output_live`:
@@ -2505,6 +2830,7 @@ class ShellSession(ABC):
         # Built before the write, so a caller pattern it refuses
         # (scoped_source) sends nothing.
         combined = self._build_combined_pattern(expects)
+        launch = None if started is None else self._build_combined_pattern(None, started=started)
 
         # Write the framed command. The framing — BEGIN/END sentinels and how
         # the exit code is captured — is supplied by the session's CommandFrame
@@ -2555,23 +2881,34 @@ class ShellSession(ABC):
         # a live frame logs once the command ended.
         before_end = ExecOutput()
         ended: list[str] = []
+        # The complete lines of the read that took a launch's prompt.
+        prompted: list[str] | None = None
         try:
             while True:
                 # Where this read starts in the line in progress, for a
                 # credential's read to be cut from it.
                 prior = read.tail()
                 start = len(prior)
-                data = await self.read_transport_until(pattern=combined)
+                data = await self.read_transport_until(
+                    pattern=launch if launch is not None and seen_begin else combined
+                )
 
-                end = self._end_pattern.search(data)
-                if end:
+                record = self._end_record_in(data)
+                if record is not None:
                     # Nothing at or after the END record is ever logged,
                     # whatever the read spans (an expect match can carry it
-                    # past the record): only the text before it is.
+                    # past the record): only the text before it is. A
+                    # launch's read that holds the record ended, whatever
+                    # its prompt pattern matched across.
                     read.feed(data)
-                    ended = before_end.feed(prior + self._before_end_record(data))
+                    ended = before_end.feed(prior + record)
                     break
                 completed = read.feed(data)
+                if launch is not None and seen_begin:
+                    # The application's prompt, after BEGIN and with no end
+                    # record: the launch started.
+                    prompted = completed
+                    break
 
                 # BEGIN first, and on every chunk, including one an expect
                 # matches: a credential answer is gated on it. The begin marker
@@ -2601,6 +2938,21 @@ class ShellSession(ABC):
             line_log.stop()
             raise
 
+        if prompted is not None:
+            # The application owns the session now: it is flagged before its
+            # lines reach the sink, so a sink that fails on them leaves it so.
+            # The debug record is part of the delivery: a handler that
+            # raises on it leaves the session flagged too.
+            def deliver() -> None:
+                if not redact:
+                    logger.debug(f"{self._log_tag}: launch started cmd={cmd!r}")
+                self._log_rest(
+                    line_log, on_output, ended=prompted, tail=read.tail(), value=read.value()
+                )
+
+            self._deliver_started(deliver)
+            return None
+
         # Everything that decides the session's health and the command's
         # result happens before the tail is logged, so a sink that fails on
         # it costs only log lines.
@@ -2613,6 +2965,11 @@ class ShellSession(ABC):
             # one the session was switched to.
             self._identity_lost = True
             logger.warning(f"{self._log_tag}: switched shell gone; the command was not run")
+        if not begun and started is not None:
+            # A launch's END record with no BEGIN before it is not a finished
+            # launch: the frame was typed and the application may be
+            # starting, so the session is stopped as on a timeout.
+            raise asyncio.TimeoutError
         if begun:
             output = self._frame.parse_output(buffer, cmd=cmd, m=self._markers)
             retcode = (
@@ -2634,17 +2991,13 @@ class ShellSession(ABC):
         # prompts or the retcode scaffolding. A command that never ran
         # printed nothing: its value is otto's sentence, never logged as
         # output, on every frame.
-        if line_log.holds:
-            # A frame that held its newest lines back logs the rest of its
-            # value's lines: what it held may be its tail.
-            line_log.end(ended, before_end.tail(), log_lines(output))
-        elif line_log.begun:
-            for raw in ended:
-                line_log.line(raw)
-            line_log.finish(before_end.tail())
-        elif begun:
-            for line in log_lines(output):
-                on_output(line)
+        self._log_rest(
+            line_log,
+            on_output,
+            ended=ended,
+            tail=before_end.tail(),
+            value=output if begun else None,
+        )
         # Log a per-command summary at the seam. The full buffer is dumped at
         # DEBUG so a future-dialect bring-up can see exactly what the frame's
         # extract_retcode / parse_output had to work with.
@@ -2740,6 +3093,8 @@ class ShellSession(ABC):
     def _build_combined_pattern(
         self,
         expects: list[Expect | CredentialExpect] | None,
+        *,
+        started: re.Pattern[str] | None = None,
     ) -> re.Pattern[str]:
         r"""Build a combined regex: expect patterns | end sentinel | newline.
 
@@ -2752,7 +3107,16 @@ class ShellSession(ABC):
         Each caller pattern joins as :func:`scoped_source` renders it, so it
         matches with its own flags, as it would alone under ``re.search``,
         and lends none of them to otto's parts or to another caller's.
+
+        With *started* (an application's prompt, *expects* then ``None``) it
+        is the launch's pattern instead: the prompt first, then the end
+        record, both unnamed so the prompt keeps its own group numbers and
+        names, and no newline alternative, so the prompt sees everything
+        since the last match as one text. A caller's pattern, it is never
+        recorded as bounded.
         """
+        if started is not None:
+            return re.compile(f"{scoped_source(started)}|(?:{self._end_pattern.pattern})")
         parts: list[str] = []
         if expects:
             for i, expect in enumerate(expects):
@@ -4204,13 +4568,25 @@ class HostSession:
         arm the host-level ``send`` carries, and for the same reason: a raw
         write is an action, and returning ``None`` invents no device fact.
         """
-        # The caller's mode with the host's standing mode folded in, as `run`'s.
+        announce, written = self._sent_line(text, log)
+        announce()
+        if written:
+            await self._session.send(text)
+
+    def _sent_line(
+        self, text: str | SecretStr, log: LogMode = LogMode.NORMAL
+    ) -> tuple[Callable[[], None], bool]:
+        """Return how a raw write of *text* is logged, and whether it is written at all.
+
+        The one decision for every raw write a handle makes (:meth:`send`,
+        an application's quit line): the caller's *log* mode with the host's
+        standing mode folded in, as ``run``'s; under a dry run the write is
+        announced and not written, else it is logged as sent.
+        """
         mode = self._fold_log(log)
         if is_dry_run():
-            _announce_dry_send(self._log_command, text, mode)
-            return
-        _log_sent(self._log_command, text, mode)
-        await self._session.send(text)
+            return (lambda: _announce_dry_send(self._log_command, text, mode)), False
+        return (lambda: _log_sent(self._log_command, text, mode)), True
 
     async def expect(
         self,
@@ -4233,6 +4609,68 @@ class HostSession:
         result = await self._session.expect(pattern, timeout=timeout)
         _relay_expect_read(self._session, result, self._log_output, self._fold_log(LogMode.NORMAL))
         return result
+
+    @property
+    def _brackets_launch(self) -> bool:
+        """Whether a launch on the active frame is typed inside the frame, so it can end.
+
+        The one reader of that decision: the caller passes it on to
+        :meth:`_launch`. See
+        :attr:`~otto.host.command_frame.CommandFrame.reads_frame_before_running`.
+        """
+        return _launch_is_bracketed(type(self._session._frame))  # noqa: SLF001 -- this module's own session
+
+    async def _launch(
+        self, launch: str, *, started: re.Pattern[str], framed: bool, timeout: float
+    ) -> CommandResult | None:
+        """Launch an application with *launch* and wait for its prompt, *started*, or its end.
+
+        The command log names the bare *launch* under this session's folded
+        mode, and a line the terminal would act on is refused before anything
+        is typed, as a ``run``'s. Under a dry run the launch is announced and
+        its match refused (``_decline_launch``). *framed* is
+        :attr:`_brackets_launch`, read once by the caller. Returns what
+        ``ShellSession._launch_cmd`` returns.
+        """
+        from .host import _validate_timeout
+
+        timeout = _validate_timeout(timeout)
+        if is_dry_run():
+            self._decline_launch(launch, started)
+        return await _log_and_run(
+            self._session,
+            self._log_command,
+            self._log_output,
+            launch,
+            mode=self._fold_log(LogMode.NORMAL),
+            expects=None,
+            timeout=timeout,
+            exec_input=None,
+            host=self._host_id or self._name,
+            started=started,
+            framed=framed,
+        )
+
+    async def _leave_app(self, typing: "str | AppLeave", *, deadline: float) -> None:
+        """Leave this session's application through ``ShellSession._leave_app``.
+
+        A quit line is logged as a ``send``'s is, under this session's folded
+        mode; under a dry run it is announced and nothing is written or read.
+        """
+        if isinstance(typing, AppLeave):
+            await self._session._leave_app(  # noqa: SLF001 -- this module's own session
+                typing=typing, deadline=deadline
+            )
+            return
+        announce, written = self._sent_line(typing)
+        await self._session._leave_app(  # noqa: SLF001 -- this module's own session
+            typing=typing, deadline=deadline, announce=announce, written=written
+        )
+
+    def _decline_launch(self, launch: str, started: re.Pattern[str]) -> Never:
+        """Announce the launch a dry run will not type, and refuse to invent its prompt."""
+        _announce_dry_send(self._log_command, launch + "\n", self._fold_log(LogMode.NORMAL))
+        refuse_declined_match(started, self._host_id, self._log_command)
 
     async def enter_frame(self, *, timeout: float | None = None) -> None:
         """Enter the host's ``command_frame`` now, from inside a session-setup hook.
@@ -4482,6 +4920,16 @@ class DeclinedSession(HostSession):
 
         _validate_timeout(timeout)
         refuse_declined_match(pattern, self._host_id, self._log_command)
+
+    @override
+    async def _launch(
+        self, launch: str, *, started: re.Pattern[str], framed: bool, timeout: float
+    ) -> CommandResult | None:
+        """Announce the launch and refuse to invent its prompt."""
+        from .host import _validate_timeout
+
+        _validate_timeout(timeout)
+        self._decline_launch(launch, started)
 
     @override
     async def switch_user(self, *, user: str = "", password: str | SecretStr | None = None) -> None:

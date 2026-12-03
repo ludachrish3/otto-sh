@@ -49,7 +49,11 @@ import pytest
 import pytest_asyncio
 
 from otto import AppShell, Parsed, register_login_proxy
-from otto.host.app_shell import AppShellActiveError
+from otto.host.app_shell import (
+    AppShellActiveError,
+    AppShellLaunchError,
+    AppShellTimeoutError,
+)
 from otto.host.element import Element
 from otto.host.factory import create_host_from_dict
 from otto.host.local_host import LocalHost
@@ -161,6 +165,68 @@ async def test_run_blocked_while_attached(local_host: LocalHost) -> None:
         # (2) Recovery proof: the SAME session's run works after detach. A broken
         # _recover_session would leave the shell wedged, timing this run out.
         assert (await session.run("echo ok")).only.value == "ok"
+    finally:
+        await session.close()
+
+
+class NoSuchApp(AppShell):
+    """An AppShell whose launch command does not exist."""
+
+    launch = "otto-no-such-app --version"
+    prompt = re.compile(r"nosuch> \Z")
+
+
+@pytest.mark.hostless
+@pytest.mark.asyncio
+async def test_a_launch_that_fails_raises_at_once_and_leaves_the_session_usable(local_host):
+    session = await local_host.open_session("appshell_failed_launch")
+    try:
+        with pytest.raises(AppShellLaunchError) as caught:
+            async with NoSuchApp.attach(session):
+                pytest.fail("the body must not run when the launch fails")
+        error = caught.value
+        assert (error.launch, error.retcode) == (NoSuchApp.launch, 127)
+        assert "not found" in error.output
+        # A stale end record would show on the second run.
+        assert (await session.run("echo one")).only.value == "one"
+        assert (await session.run("echo two")).only.value == "two"
+    finally:
+        await session.close()
+
+
+@pytest.mark.hostless
+@pytest.mark.asyncio
+async def test_a_caller_owned_attach_leaves_no_stray_output_for_later_runs(local_host):
+    session = await local_host.open_session("appshell_caller_owned")
+    try:
+        async with PyRepl.attach(session) as py:
+            assert (await py.cmd("print(6 * 7)")).value == "42\n"
+        assert (await session.run("echo one")).only.value == "one"
+        assert (await session.run("echo two")).only.value == "two"
+    finally:
+        await session.close()
+
+
+class NeverPrompts(AppShell):
+    """An AppShell whose launch runs, never prints its prompt, and dies on SIGINT."""
+
+    launch = "sleep 600"
+    prompt = re.compile(r"never> \Z")
+
+
+@pytest.mark.hostless
+@pytest.mark.asyncio
+async def test_a_launch_timeout_recovers_the_shell_and_leaves_exact_runs(local_host):
+    session = await local_host.open_session("appshell_launch_timeout")
+    try:
+        # The prompt never comes: this bound is expected to expire.
+        with pytest.raises(AppShellTimeoutError):
+            async with NeverPrompts.attach(session, timeout=1.0):
+                pytest.fail("the body must not run when the launch never prompts")
+        # The stop interrupted ``sleep`` and recovered the shell: a stale end
+        # record would show on the second run.
+        assert (await session.run("echo one")).only.value == "one"
+        assert (await session.run("echo two")).only.value == "two"
     finally:
         await session.close()
 

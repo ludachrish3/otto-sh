@@ -32,8 +32,8 @@ from otto.host.session_setup import (
 from otto.host.unix_host import UnixHost
 from otto.logger.mode import LogMode
 from otto.utils import Status
-from tests._fixtures.dialect_shell import DialectSession, DialectShell
-from tests._fixtures.fake_shell import is_resync
+from tests._fixtures.dialect_shell import DialectSession, DialectShell, DialectStreamSession
+from tests._fixtures.fake_shell import is_resync, parse_bash_frame
 from tests.conftest import active_context
 from tests.unit.host._sessions import session_manager
 
@@ -87,7 +87,7 @@ class _Harness:
 
         def factory():
             shell = DialectShell(menu=menu, **app_kw)
-            s = DialectSession(
+            s = (DialectStreamSession if app else DialectSession)(
                 shell,
                 command_frame=landing or target or BashFrame(),
                 shell_history=shell_history,
@@ -581,7 +581,11 @@ async def test_frame_entry_after_an_app_shell_exit_sends_exactly_one_handshake()
     try:
         await h.mgr._ensure_session()
         writes = h.shells[0].writes
-        assert _App.launch + "\n" in writes  # the app really was attached
+        # the app really was attached
+        assert any(
+            (framed := parse_bash_frame(w)) is not None and framed.cmd == _App.launch
+            for w in writes
+        )
         recover = next(i for i, w in enumerate(writes) if "RECOVER__" in w)
         readies = [i for i, w in enumerate(writes) if "READY__" in w]
         assert len(readies) == 2, writes  # landing handshake + frame entry

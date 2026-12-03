@@ -45,7 +45,15 @@ from .host import DEFAULT_COMMAND_TIMEOUT
 if TYPE_CHECKING:
     from .session import HostSession
 
-__all__ = ["AppShell", "AppShellActiveError", "Parsed", "apply_parse", "parse_one"]
+__all__ = [
+    "AppShell",
+    "AppShellActiveError",
+    "AppShellLaunchError",
+    "AppShellTimeoutError",
+    "Parsed",
+    "apply_parse",
+    "parse_one",
+]
 
 
 class ParseMismatch(OttoError, ValueError):  # noqa: N818 — spec-mandated public name; an `Error` suffix would break the documented AppShell API
@@ -207,8 +215,38 @@ class AppShellActiveError(OttoError, RuntimeError):
     """
 
 
+class AppShellLaunchError(OttoError, RuntimeError):
+    """An :class:`AppShell`'s launch command ended before the application's prompt.
+
+    Nothing timed out: the launch finished, typically because the application
+    is not installed or refused to start, and the session is back at its shell
+    prompt, usable again. ``launch`` is the launch line, ``retcode``
+    the status it ended with, and ``output`` everything it printed; the
+    message quotes only the last lines of that output.
+    """
+
+    def __init__(self, message: str, *, launch: str, retcode: int, output: str) -> None:
+        super().__init__(message)
+        self.launch = launch
+        self.retcode = retcode
+        self.output = output
+
+
+# How many of the last lines read an AppShell error message quotes.
+_ERROR_TAIL_LINES = 5
+
+
+def _last_lines(text: str) -> str:
+    """Return the last ``_ERROR_TAIL_LINES`` lines of *text*, its final newline dropped."""
+    return "\n".join(text.removesuffix("\n").split("\n")[-_ERROR_TAIL_LINES:])
+
+
 class AppShellTimeoutError(OttoError, TimeoutError):
     """The application REPL's prompt did not return within the timeout.
+
+    Not raised for a launch that ended before its prompt, on a session that
+    can tell (:class:`AppShellLaunchError` is); the message quotes the last
+    lines read.
 
     A *state* failure (the REPL is left in an unknown state), distinct from a
     *data* mismatch: :meth:`AppShell.cmd` marks the shell broken and the
@@ -287,6 +325,9 @@ class AppShell:
         # Set when a prompt wait times out: the REPL state is unknown, so exit
         # skips quit_cmd and goes straight to POSIX-shell recovery.
         self._broken = False
+        # Whether the session's command frame can tell a launch that ended
+        # from a slow one; decided once at launch, from the active frame.
+        self._bracketed = False
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Reject a subclass missing ``launch``/``prompt``; compile a ``str`` prompt.
@@ -323,8 +364,9 @@ class AppShell:
         :attr:`quit_cmd` (unless the shell is broken), confirms the POSIX shell
         via the command-frame recovery handshake, and releases the lock; the
         session itself is left open. Raises :class:`AppShellActiveError` if the
-        session already has a shell attached, or :class:`AppShellTimeoutError`
-        if the launch prompt never arrives.
+        session already has a shell attached, :class:`AppShellLaunchError` if
+        the launch command ends before the prompt, or
+        :class:`AppShellTimeoutError` if the launch prompt never arrives.
 
         ``timeout``, if given, becomes this session's default prompt-wait: it
         governs the launch wait below and is used by :meth:`cmd` for every call
@@ -332,14 +374,17 @@ class AppShell:
         :attr:`cmd_timeout` when omitted.
 
         .. note::
-           After an :class:`AppShellTimeoutError`, treat this session as spent:
-           discard it and open a fresh one rather than reusing it. On this
-           caller-owned ``attach`` path the shell may be left parked inside the
-           application REPL, and the recovery handshake cannot always confirm
-           the POSIX shell is back — a REPL that ignores Ctrl+C and echoes the
-           recovery marker back can spoof a successful recovery.
-           :meth:`~otto.host.host.BaseHost.app_shell` is unaffected: it owns and
-           closes the session for you.
+           A launch that times out is stopped before :class:`AppShellTimeoutError`
+           is raised: the session interrupts the application and confirms its
+           POSIX shell, as a timed-out ``run`` does. When the application
+           survives the interrupt the session is marked dead and the error
+           arrives up to about six seconds later, and the interrupt and the
+           recovery probes are typed into that application. After a timeout
+           inside the block, a REPL that ignores Ctrl+C and echoes the
+           recovery marker back can spoof a successful recovery, so on this
+           caller-owned ``attach`` path discard the session rather than reuse
+           it. :meth:`~otto.host.host.BaseHost.app_shell` is unaffected: it
+           owns and closes the session for you.
         """
         shell = cls(session=session, timeout=timeout)
         await shell._enter()
@@ -366,8 +411,10 @@ class AppShell:
 
         The lock is released here on *any* launch failure — because ``_enter``
         raising means the :meth:`attach` context manager never runs its exit
-        path, so nothing else would release it. A prompt timeout is translated
-        to :class:`AppShellTimeoutError`; a dead transport or cancellation
+        path, so nothing else would release it. A launch that ends before its
+        prompt raises :class:`AppShellLaunchError`; one that neither ends nor
+        prompts in time raises :class:`AppShellTimeoutError`, its session
+        already stopped by the launch step; a dead transport or cancellation
         surfaces unchanged. Either way a shell that never started leaves the
         session unlocked (and its ``run`` usable again).
         """
@@ -379,29 +426,44 @@ class AppShell:
                 f"AppShells do not nest"
             )
         inner._app_shell = self  # noqa: SLF001 — intra-package write taking the ShellSession app-shell lock
+        self._bracketed = self._session._brackets_launch  # noqa: SLF001 — intra-package read of the session's frame capability
         try:
-            await self._session.send(self.launch + "\n")
-            await self._session.expect(self.prompt, timeout=self._timeout)
-        except (TimeoutError, asyncio.TimeoutError) as exc:
-            inner._app_shell = None  # noqa: SLF001 — release the lock: the app never reached its prompt
-            # The launch line was typed into a REPL that never returned its
-            # prompt, so the caller's session may be parked inside a live app
-            # (the #1 authoring error, a wrong `prompt` regex, hits exactly
-            # this). Flag it for recovery: _ensure_ready re-confirms the POSIX
-            # shell on the session's next use instead of typing a frame into
-            # the app. Harmless on the host.app_shell owned-session path
-            # (close() never calls _ensure_ready).
-            inner._needs_recovery = True  # noqa: SLF001 — mark the ShellSession for recovery on next use
-            raise AppShellTimeoutError(
-                f"{type(self).__name__}: prompt {self.prompt.pattern!r} not seen "
-                f"within {self._timeout}s of launch {self.launch!r}"
-            ) from exc
+            result = await self._session._launch(  # noqa: SLF001 — intra-package launch step
+                self.launch, started=self.prompt, framed=self._bracketed, timeout=self._timeout
+            )
         except BaseException:
-            # Non-timeout launch failure (dead transport, cancellation): the
-            # shell never attached, so release the lock and let the real error
-            # surface instead of a misleading AppShellActiveError on next run().
+            # The launch failed before the shell attached (dead transport,
+            # cancellation, a refused line): release the lock and let the real
+            # error surface instead of a misleading AppShellActiveError on the
+            # next run().
             inner._app_shell = None  # noqa: SLF001 — release the lock: launch failed before the shell attached
             raise
+        if result is None:
+            return
+        inner._app_shell = None  # noqa: SLF001 — release the lock: the app never reached its prompt
+        name = type(self).__name__
+        if result.timed_out:
+            read = result.value.removeprefix(result.msg).removeprefix("\n")
+            message = (
+                f"{name}: prompt {self.prompt.pattern!r} not seen "
+                f"within {self._timeout}s of launch {self.launch!r}"
+            )
+            if not self._bracketed:
+                message += (
+                    "; this session's command frame cannot tell a failed launch from a slow one"
+                )
+            if read:
+                message += f"; last lines read:\n{_last_lines(read)}"
+            raise AppShellTimeoutError(message)
+        output = result.value or ""
+        message = (
+            f"{name}: launch {self.launch!r} ended with status {result.retcode} before its prompt"
+        )
+        if output:
+            message += f": {_last_lines(output)}"
+        raise AppShellLaunchError(
+            message, launch=self.launch, retcode=result.retcode, output=output
+        )
 
     async def cmd(
         self,
@@ -472,28 +534,21 @@ class AppShell:
     async def _exit(self) -> None:
         """Leave the REPL and confirm the POSIX shell, always releasing the lock.
 
-        Sends :attr:`quit_cmd` unless the shell is broken (best-effort), then
-        runs the command-frame recovery handshake to prove the underlying POSIX
-        shell is responsive again. The lock is cleared in a ``finally`` so the
+        Sends :attr:`quit_cmd`, or interrupts a broken shell, and confirms the
+        underlying POSIX shell is responsive again
+        (``ShellSession._leave_app``); one that does not confirm leaves the
+        session dead, and one that raises or is cancelled leaves it flagged
+        for recovery. The lock is cleared in a ``finally`` so the
         session is always unlocked, even if quit or recovery raises.
         """
-        inner = self._session._session  # noqa: SLF001 — intra-package access to the HostSession's ShellSession for recovery + lock release
+        # Imported here, not at module scope: session.py imports this module lazily.
+        from .session import AppLeave
+
+        inner = self._session._session  # noqa: SLF001 — intra-package access to the HostSession's ShellSession for the lock release
         try:
-            if self._broken:
-                # The REPL is in an unknown/hung state (a prompt wait timed out),
-                # so no graceful quit was sent — interrupt it (Ctrl+C / SIGINT)
-                # to break out, then confirm the POSIX shell is back.
-                await inner._recover_session(deadline=_EXIT_RECOVERY_TIMEOUT)  # noqa: SLF001 — intra-package interrupt+confirm for a hung app
-            else:
-                # Graceful path: quit_cmd was accepted, so the app is exiting on
-                # its own. Do NOT send an interrupt here — a SIGINT racing the
-                # app's own exit can interrupt the REPL's stdin read and discard
-                # the quit line, wedging it at its prompt forever (it then treats
-                # every recovery probe as REPL input and never hands the POSIX
-                # shell back — the app-shell recovery e2e flake under CPU load).
-                # Just confirm the shell returned, with a load-tolerant budget so
-                # a slow-to-quit REPL under starvation still confirms.
-                await self._session.send(self.quit_cmd + "\n")
-                await inner._confirm_recovered(deadline=_EXIT_RECOVERY_TIMEOUT)  # noqa: SLF001 — intra-package confirm-only after a graceful app exit
+            await self._session._leave_app(  # noqa: SLF001 — intra-package: the handle leaves the app it launched
+                AppLeave.INTERRUPT if self._broken else self.quit_cmd + "\n",
+                deadline=_EXIT_RECOVERY_TIMEOUT,
+            )
         finally:
             inner._app_shell = None  # noqa: SLF001 — always release the app-shell lock

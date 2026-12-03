@@ -75,7 +75,12 @@ from otto.env import (
 )
 from otto.env.backends import UvNotFoundError
 from otto.errors import EnsureStateError, FieldError, OttoError, describe_refused
-from otto.host.app_shell import AppShellActiveError, AppShellTimeoutError, ParseMismatch
+from otto.host.app_shell import (
+    AppShellActiveError,
+    AppShellLaunchError,
+    AppShellTimeoutError,
+    ParseMismatch,
+)
 from otto.host.connections import TermBackendError, TermConstructionError
 from otto.host.construction import HostValidationError
 from otto.host.errors import (
@@ -279,6 +284,7 @@ CASES: list[tuple[type[BaseException], type[BaseException]]] = [
     (HostLoopError, RuntimeError),
     (HostLoopForcedError, RuntimeError),
     (AppShellActiveError, RuntimeError),
+    (AppShellLaunchError, RuntimeError),
     (AppShellTimeoutError, TimeoutError),
     (WaitTimeoutError, TimeoutError),
     (LoginProxyError, ConnectionError),
