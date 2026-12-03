@@ -2,10 +2,12 @@
 
 *How-to guide.*
 
+Create the certificate authority, key and certificate a dashboard served over
+TLS needs. For the `[monitor]` settings that point at them, see
+[Enabling TLS](serving.md#enabling-tls).
+
 These steps make the three artifacts in
-[Who creates which certificate](serving.md#who-creates-which-certificate)
-for a dashboard served over TLS. The `[monitor]` settings that point at them
-are in [Enabling TLS](serving.md#enabling-tls).
+[Who creates which certificate](serving.md#who-creates-which-certificate).
 
 **Step 1 — obtain a CA.** The common case: your organisation already runs a
 CA, and every machine in the lab already trusts it. Then there is nothing to

@@ -2,6 +2,10 @@
 
 *Reference.*
 
+What the web dashboard shows and how to work it: sources and saving, the
+topology view, charts, events, undo and live status. To open it from another
+machine or over TLS, see {doc}`serving`.
+
 In both modes, `otto monitor` serves a web server: it binds an OS-assigned
 free port and logs the dashboard URL at startup (`Server running at
 http://<ip>:<port>`, one URL per non-loopback interface).

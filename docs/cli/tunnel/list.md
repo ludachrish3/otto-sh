@@ -2,6 +2,9 @@
 
 *Reference.*
 
+List every live tunnel otto finds on the lab's hosts, with its endpoints, hops,
+port and status. For the lab's static links, see {doc}`../link/list`.
+
 ```bash
 otto --lab unix tunnel list
 ```

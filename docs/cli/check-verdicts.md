@@ -2,13 +2,14 @@
 
 *Reference.*
 
+The verdicts, reasons, exit codes and report file that `otto link check` and
+`otto tunnel check` answer with. For the versions otto has proven its features
+on, see {doc}`known-good`.
+
 otto's setup checks survey your lab and tell you which of otto's features
-work there. There are two: {doc}`otto link check <link/check>` for one link's
-impairments, and {doc}`otto tunnel check <tunnel/check>` for one tunnel
-path. They all answer in the same words, which this page defines: the verdict on each
-row, the reason an `unmeasured` row gives, the exit code, the `--report`
-file, and the labels that say how your hosts compare with the versions otto
-has been proven on.
+work there. There are two, {doc}`otto link check <link/check>` for one link's
+impairments and {doc}`otto tunnel check <tunnel/check>` for one tunnel path,
+and they answer in the same words.
 
 ## Verdicts
 

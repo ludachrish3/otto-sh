@@ -2,6 +2,9 @@
 
 *Reference.*
 
+Clear a link's impairments, all of them or one port selector's, or every
+link's at once. To apply an impairment, see {doc}`impair`.
+
 ```bash
 otto --lab unix link repair edge
 otto --lab unix link repair --all

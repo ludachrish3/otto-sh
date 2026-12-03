@@ -2,7 +2,8 @@
 
 *Reference.*
 
-Tear a use-case's stack down and unregister its container hosts.
+Tear a use-case's stack down and unregister its container hosts. To bring a
+stack up, see {doc}`up`.
 
 ```text
 otto docker compose down [USE_CASE [SERVICE]...] [--parent HOST] [--provide CAP=PROJECT]...

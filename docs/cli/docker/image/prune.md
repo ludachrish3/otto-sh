@@ -3,7 +3,7 @@
 *Reference.*
 
 Run `docker image prune` on every docker-capable host in the lab, and print
-what docker printed on each.
+what docker printed on each. To remove images by name, see {doc}`rm`.
 
 ```text
 otto docker image prune -f|--force [-a|--all] [--filter FILTER]... [--parent HOST]

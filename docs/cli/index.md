@@ -2,11 +2,12 @@
 
 *Reference.*
 
-`otto` is one command with fifteen subcommand groups. This page covers what is
-true of all of them — how an invocation is shaped, the options the top-level
-command owns, the environment variables that back them, and where each run
-writes its output. Each group then has its own page, and every subcommand of
-that group has a page under it.
+What is true of every `otto` command: how an invocation is shaped, the global
+options and environment variables, and where a run writes its output. To start
+from the task you have in mind, see {doc}`../tasks`.
+
+`otto` is one command with fifteen subcommand groups. Each group has its own
+page, and every subcommand of that group has a page under it.
 
 ```{raw} html
 :file: ../_static/generated/termynal/help-otto.html

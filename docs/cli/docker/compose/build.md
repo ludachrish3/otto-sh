@@ -2,7 +2,9 @@
 
 *Reference.*
 
-Build the images a deployment of a use-case would use, on the parent it would use.
+Build the images a deployment of a use-case would use, on the parent it would
+use. To build a project's declared images by name, without a use-case, see
+{doc}`../build`.
 
 ```text
 otto docker compose build [USE_CASE [IMAGE]...] [--parent HOST] [--provide CAP=PROJECT]...

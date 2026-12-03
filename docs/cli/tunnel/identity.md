@@ -2,6 +2,9 @@
 
 *Reference.*
 
+How a tunnel's id is formed, and how otto finds the live tunnels with no
+ledger to read. To list them, see {doc}`list`.
+
 ## Tunnel identity
 
 Every tunnel gets an id of the form `tun-<hex>-<port>` — `--hosts

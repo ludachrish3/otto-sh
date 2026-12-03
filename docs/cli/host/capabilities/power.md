@@ -2,6 +2,10 @@
 
 *Reference.*
 
+Power a host on or off, reboot it or shut it down at run time, and wait until
+it is reachable again. To configure a host's power controller in `lab.json`,
+see {doc}`../../../configuration/lab/power`.
+
 Full signatures: {class}`~otto.host.host.BaseHost`.
 
 ## Power control

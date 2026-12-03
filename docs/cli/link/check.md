@@ -2,6 +2,10 @@
 
 *Reference.*
 
+Find out which of otto's impairment features work on the hosts that would
+impair one link, in a sandbox or on the link itself. To apply an impairment,
+see {doc}`impair`.
+
 ```text
 otto link check <link> [--live] [--feature <name>[,<name>...]] [--from <host>]
                         [--report <path>] [--verbose]
@@ -17,15 +21,13 @@ otto -n --lab unix link check edge --live
 Nothing is written unless you pass `--report`, so pass it the first time:
 the file is what you attach if a row turns out to need a report.
 
-`otto link check` tells you which of otto's impairment features work on the
-hosts that would impair one link. A link is a route between two lab hosts,
-declared in `lab.json` (see {doc}`index`); `otto link list` shows every link
-and its id. otto impairs a link with netem, the Linux kernel's network
-emulator, which it configures with `tc`. How well that works depends on
-things that vary from lab to lab: the kernel, the `tc` version, BusyBox
-versus GNU tools, the installed probe tools. So instead of hoping otto works
-on your hosts, run this once when you set up a lab, add a host, or see an
-impairment misbehave.
+A link is a route between two lab hosts, declared in `lab.json` (see
+{doc}`index`); `otto link list` shows every link and its id. otto impairs a
+link with netem, the Linux kernel's network emulator, which it configures with
+`tc`. How well that works depends on things that vary from lab to lab: the
+kernel, the `tc` version, BusyBox versus GNU tools, the installed probe tools.
+So instead of hoping otto works on your hosts, run `otto link check` once when
+you set up a lab, add a host, or see an impairment misbehave.
 
 On each host that would impair the link, otto builds a throwaway network
 namespace, applies each feature (delay, loss, rate, and so on) inside it, and

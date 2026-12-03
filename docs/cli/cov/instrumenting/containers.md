@@ -2,6 +2,10 @@
 
 *Reference.*
 
+How a product shipped as a docker image gets its coverage counters out of the
+container and onto a host otto fetches from. For a container that is itself
+under test, brought up by compose, see {doc}`../../docker/deliverable`.
+
 A `kind = "docker_image"` product is a docker image, installed with `docker
 run -d` and removed with `docker rm -f -v` instead of copied onto the host and
 run directly. Its coverage story reuses the ordinary `GCOV_PREFIX` machinery

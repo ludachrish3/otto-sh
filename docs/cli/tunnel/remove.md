@@ -2,6 +2,10 @@
 
 *Reference.*
 
+Remove one tunnel by id, or every otto tunnel in the lab, and confirm its
+processes are gone. To see which tunnels are live, see
+{doc}`list`.
+
 ```bash
 otto tunnel remove <id>
 otto tunnel remove --all

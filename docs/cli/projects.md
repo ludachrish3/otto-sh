@@ -2,10 +2,12 @@
 
 *Reference.*
 
-**The labs you load decide which projects a command deals with, and the
-switches override that decision in either direction.** A project that is not
-active for an invocation is not walked, cannot have its instructions
-dispatched, and cannot fail your run by being broken.
+Which projects a command deals with, decided by the labs you load, and the
+switches that override that in either direction. To declare the labs and hosts
+a project targets, see {doc}`../configuration/lab/project-scope`.
+
+A project that is not active for an invocation is not walked, cannot have its
+instructions dispatched, and cannot fail your run by being broken.
 
 ## The model
 

@@ -2,6 +2,10 @@
 
 *Reference.*
 
+Build the HTML coverage report from every tier's data: e2e captures, unit
+counters and the committed manual store. To fetch captures from the lab's
+hosts, see {doc}`get`.
+
 ```bash
 otto --lab my_lab cov report <output_dir> --dir ./my_report
 ```

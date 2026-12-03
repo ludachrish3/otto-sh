@@ -2,17 +2,17 @@
 
 *Reference.*
 
-Netcat (`nc`) is otto's most customizable file-transfer backend. Unlike SCP/SFTP/
-FTP — standard tools otto drives directly — the netcat backend has to *find a free
-port* on the remote and *verify the listener is ready*, both with configurable,
-auto-detecting strategies. This page collects everything netcat-specific.
+How the netcat file-transfer backend finds a free port on the host and checks
+that its listener is ready, and how to pin either strategy. Which netcat
+implementations work on which hosts is {doc}`netcat-compatibility`.
+
+Netcat (`nc`) is otto's most customizable file-transfer backend; SCP, SFTP and
+FTP need neither step.
 
 Select it per invocation with `--transfer nc` (see {doc}`Connection control <connections>`) or
 persist it with `"transfer": "nc"` in `lab.json`.
 
-Which netcat implementations and which strategies work on which hosts is on
-{doc}`netcat-compatibility`, written from what the test bed proves. otto starts
-the remote listener as `<exec_name> -l -p <port>` and adds no other flag, so
+otto starts the remote listener as `<exec_name> -l -p <port>` and adds no other flag, so
 the netcat in `nc_options.exec_name` has to accept that form.
 
 ## Through hops

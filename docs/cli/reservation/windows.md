@@ -2,6 +2,10 @@
 
 *Reference.*
 
+How otto uses the start and end of each reservation: the expiry warning, and
+what tab completion does with them. To write a backend that returns these
+times, see {doc}`../../extend/reservation-backends`.
+
 Every reservation otto reads carries the times of the booking that holds it.
 There is no opt-in and no capability to check: a backend returns
 [`Reservation`](../../api/reservations.rst) records, and each one has a

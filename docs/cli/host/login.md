@@ -2,7 +2,9 @@
 
 *Reference.*
 
-Open a fully interactive shell on a remote host with `login`:
+Open an interactive shell on a host with `otto host <id> login`, and put a
+serial console back at its `login:` prompt with `logout`. To run one command
+and return, see {doc}`exec`.
 
 ```bash
 otto --lab my_lab host router1 login

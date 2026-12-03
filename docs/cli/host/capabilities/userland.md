@@ -4,8 +4,10 @@
 
 *Reference.*
 
-Setting up a lab? {doc}`../../../configuration/lab/probing-hosts` is the step
-to follow; this page is the reference behind it.
+How otto finds out a host's userland, such as its elevation mechanism, its
+`timeout` form and whether it has `base64`, and how to pin the answers. To
+probe and pin a lab's hosts step by step, see
+{doc}`../../../configuration/lab/probing-hosts`.
 
 otto adapts to the device's userland rather than assuming a GNU one: which
 elevation mechanism exists, which `timeout` calling convention the applet

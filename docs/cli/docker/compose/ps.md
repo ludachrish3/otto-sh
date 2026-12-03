@@ -2,8 +2,9 @@
 
 *Reference.*
 
-Print `docker compose ps` for a use-case's compose project on each docker-capable
-host, exactly as docker printed it.
+Print `docker compose ps` for a use-case's compose project on each
+docker-capable host, exactly as docker printed it. For every container on the
+lab's docker hosts, whatever deployed it, see {doc}`../ps`.
 
 ```text
 otto docker compose ps [USE_CASE] [-a|--all] [--parent HOST] [--provide CAP=PROJECT]...

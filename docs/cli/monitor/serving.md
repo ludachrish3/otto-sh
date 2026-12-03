@@ -2,9 +2,11 @@
 
 *Reference.*
 
-`otto monitor` binds `0.0.0.0`, so the dashboard can be viewed from across
-the LAN. Every run is protected by a per-run access key, with optional TLS
-layered on top when a lab needs it.
+How the dashboard is reached from across the LAN: its per-run access key,
+which URL to open, and TLS. To create the TLS certificates, see
+{doc}`tls-certificates`.
+
+`otto monitor` binds `0.0.0.0`; TLS is optional.
 
 ## Access key
 

@@ -2,11 +2,12 @@
 
 *Reference.*
 
-`otto test` runs the tests its names and `-m` select, across every project
-that takes part in the run. A project that does not is not searched and not
+How `otto test` picks the tests to run from its names and `-m`, across every
+project in the run. For which projects take part, see {doc}`../projects`.
+
+A project that does not take part in the run is not searched and not
 listed; [what the command says about it](../projects.md#tests-and-listings-search-only-the-active-projects)
-is on one page, and {ref}`project-scope` says who takes part. This page is how
-that selection works.
+is on that page, and a project declares its scope in {ref}`project-scope`.
 
 ## Names
 

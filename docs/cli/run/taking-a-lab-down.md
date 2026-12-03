@@ -4,8 +4,10 @@
 
 *How-to guide.*
 
-Take a lab down in this order. Each verb is described in {doc}`defaults`, and
-what `cleanup` leaves behind in {ref}`cleanup-leaves`.
+Take a lab down in order: products, dev tools, compose stacks, then everything
+else. For what each of those commands does on its own, see {doc}`defaults`.
+
+What `cleanup` leaves behind is in {ref}`cleanup-leaves`.
 
 1. `otto --lab my_lab run uninstall` takes every project's products off and
    leaves their coverage data ({ref}`the coverage lifecycle <cov-dir-lifecycle>`).

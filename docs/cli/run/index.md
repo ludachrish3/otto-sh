@@ -2,9 +2,9 @@
 
 *Reference.*
 
-`otto run` executes **instructions** -- async functions that have full access
-to the lab's hosts.  Each instruction becomes its own subcommand with typed
-CLI options.
+Run **instructions**, the async functions that act on the lab's hosts: each one
+is its own subcommand with typed options. To write an instruction of your own,
+see {doc}`../../setup/writing-instructions`.
 
 ## `otto run --help`
 

@@ -2,6 +2,9 @@
 
 *Reference.*
 
+Run a link's impairment on an in-path middlebox host instead of the link's own
+endpoints. To impair the endpoints themselves, see {doc}`impair`.
+
 By default (**endpoint mode**) a link's two directions land on the netem
 placement resolved by their own physical endpoint — the {ref}`lab-links`
 `endpoints[].interface`. A link can instead declare an `impair` field: a

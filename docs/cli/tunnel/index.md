@@ -3,8 +3,11 @@
 *Reference.*
 
 `otto tunnel` creates, lists, and removes **host-resident bidirectional
-tunnels** — an ordered chain of `socat` processes, tagged and spawned
-directly on lab hosts, that carries a service's traffic end-to-end across
+tunnels** that carry a service's traffic across one or more lab hosts. To
+degrade a link's traffic instead, see {doc}`../link/index`.
+
+A tunnel is an ordered chain of `socat` processes, tagged and spawned
+directly on lab hosts, that carries the traffic end-to-end across
 one or more hops. A tunnel rides one or more **links**: the topology edges
 declared in `lab.json`, or derived from each host's management `hop` (see
 {ref}`lab-links`). Links document routes that exist;
@@ -12,9 +15,7 @@ declared in `lab.json`, or derived from each host's management `hop` (see
 builds exactly one tunnel, so a second `add` on the same route with a
 different port is a second, coexisting tunnel. Links are the static
 underlay, tunnels the dynamic overlay riding it (see
-{doc}`../../architecture/subsystems/network` for the model) — for impairing a
-link's traffic (delay, loss, rate, ...) rather than tunneling over it, see
-{doc}`../link/index`.
+{doc}`../../architecture/subsystems/network` for the model).
 
 Every capability is a plain callable first — `otto tunnel` is a thin CLI
 wrapper over `otto.tunnel.add_tunnel` / `remove_tunnel` /

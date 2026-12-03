@@ -2,8 +2,12 @@
 
 *Reference.*
 
-`otto lab` shows what otto's lab sources make of their files. No verb touches
-a host: every verb is read-only and creates no output directory.
+See what otto's lab sources make of their files: the rendered lab, and where
+each of a host's values came from. To change those files, see
+{doc}`../../configuration/lab-config`.
+
+No verb touches a host: every verb is read-only and creates no output
+directory.
 
 ```{raw} html
 :file: ../../_static/generated/termynal/help-lab.html

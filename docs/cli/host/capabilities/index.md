@@ -2,9 +2,11 @@
 
 *Reference.*
 
-Beyond the four core commands, hosts expose **capabilities** — richer behaviors
-like power control, product lifecycle, privilege elevation, and on-host file
-operations. Many are also `otto host` verbs (auto-exposed from `@cli_exposed`
+What a host can do beyond the four core commands: power, products, logs,
+tools, files, kernel modules, userland and privilege, and which of them are
+`otto host` verbs. For the core commands, see {doc}`../index`.
+
+Many capabilities are also `otto host` verbs (auto-exposed from `@cli_exposed`
 methods); some are Python-only. Full method signatures live in the
 {doc}`API reference <../../../api/host/index>`; this page covers what each capability
 is for and how to use it.

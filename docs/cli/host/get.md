@@ -2,7 +2,9 @@
 
 *Reference.*
 
-Retrieve files from a remote host with `get`:
+Copy files from a host to your machine with `otto host <id> get`, and what
+happens to `/proc` and `/sys` files and to file modes. To copy files to a host,
+see {doc}`put`.
 
 ```bash
 otto --lab my_lab host router1 get /var/log/syslog ./logs/

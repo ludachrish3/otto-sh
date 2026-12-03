@@ -2,6 +2,10 @@
 
 *Reference.*
 
+Keep reservations in a JSON file with the built-in backend: its settings, its
+file format and where to put it. To connect your team's own scheduler instead,
+see {doc}`../../extend/reservation-backends`.
+
 The built-in JSON backend is the fastest way to experiment and, for
 small teams, a perfectly adequate production setup.
 

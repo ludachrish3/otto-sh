@@ -2,6 +2,10 @@
 
 *Reference.*
 
+Collect metrics from a lab's hosts with `otto monitor --live`: which hosts,
+how often, and how to save the run as a session. To open a saved capture
+without touching any host, see {doc}`review`.
+
 `--live` is the explicit opt-in that touches hardware; it is never the
 default. By default it polls every real host in the lab:
 

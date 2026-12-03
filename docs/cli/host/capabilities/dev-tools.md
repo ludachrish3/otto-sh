@@ -2,6 +2,10 @@
 
 *Reference.*
 
+The Python calls and `otto host` verbs that install and remove a host's dev
+tools and toolchain tools, and who owns each kind. To declare a dev tool in your settings, see
+{doc}`../../../configuration/declared-products-tools`.
+
 Full signatures: {class}`~otto.host.dev_tool.DevTool` and
 {class}`~otto.host.toolchain.ToolchainTool`. A dev tool's classes are its own,
 never a product's: `ShellTool`, `KmodTool` and `KmodcovTool` are the classes of

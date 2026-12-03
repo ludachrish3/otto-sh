@@ -2,7 +2,8 @@
 
 *Reference.*
 
-Print one container's `docker logs`, exactly as docker printed it.
+Print one container's `docker logs`, exactly as docker printed it. For the logs
+of a use-case's services, see {doc}`compose/logs`.
 
 ```text
 otto docker logs CONTAINER [--tail N] [--since T] [-t|--timestamps] [-f|--follow] [--parent HOST]

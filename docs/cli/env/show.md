@@ -2,7 +2,8 @@
 
 *Reference.*
 
-Report this workspace's orchestration environment and what is in it.
+Report this workspace's orchestration environment and what is in it. To bring
+it up to date, see {doc}`sync`.
 
 ```text
 otto env show

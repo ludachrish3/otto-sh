@@ -2,7 +2,9 @@
 
 *Reference.*
 
-Run one command on a host with `exec`:
+Run one command on a host from the command line, as another user or elevated,
+with or without a terminal. To open an interactive shell instead, see
+{doc}`login`.
 
 ```bash
 otto --lab my_lab host router1 exec "uname -a"

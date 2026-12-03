@@ -2,7 +2,8 @@
 
 *Reference.*
 
-Transfer local files to a remote host with `put`:
+Copy files from your machine to a host with `otto host <id> put`. To copy
+files back, see {doc}`get`.
 
 ```bash
 otto --lab my_lab host router1 put firmware.bin /tmp/

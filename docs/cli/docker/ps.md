@@ -3,7 +3,7 @@
 *Reference.*
 
 Print `docker ps` from every docker-capable host in the lab, exactly as
-docker printed it.
+docker printed it. For one use-case's containers, see {doc}`compose/ps`.
 
 ```text
 otto docker ps [-a|--all] [--parent HOST]

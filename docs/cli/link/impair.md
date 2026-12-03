@@ -2,6 +2,10 @@
 
 *Reference.*
 
+Degrade a link's traffic with delay, jitter, loss, a rate limit, corruption,
+duplication or reordering, in both directions or one. To impair only some
+ports, see {doc}`port-scoped`.
+
 ```text
 otto link impair <link> [--delay <time>] [--jitter <time>] [--loss <percent>] [--rate <rate>]
                          [--corrupt <percent>] [--duplicate <percent>] [--reorder <percent>]

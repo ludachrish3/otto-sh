@@ -2,6 +2,9 @@
 
 *Reference.*
 
+List the lab's static links, with each link's middlebox and its impairments in
+each direction. For the live tunnels, see {doc}`../tunnel/list`.
+
 ```bash
 otto --lab unix link list
 ```

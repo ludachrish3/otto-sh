@@ -2,7 +2,10 @@
 
 *Reference.*
 
-An exclusion rule removes lines and branches from the **measured** data.
+The rules that remove lines and branches from the measured coverage data, and
+how to declare each kind. To change the cutoffs that color a report instead,
+see {doc}`thresholds`.
+
 The excluded records are deleted from the merged store before any
 percentage is computed, so an excluded line leaves the denominator
 everywhere at once: the file page, the directory rollups, per-ticket

@@ -2,11 +2,12 @@
 
 *How-to guide.*
 
-Embedded RTOS targets (Zephyr) have no filesystem that otto can `scp` or
-`sftp` from, so otto pulls their coverage over the console instead. This guide sets up a
-product to emit coverage that way. How the console pipeline works, the
-product's configuration and the board's limits are in
+Set up a Zephyr LLEXT product to report its coverage over the board's console.
+For how the console pipeline works and the board's limits, see
 {doc}`embedded-reference`.
+
+Embedded RTOS targets (Zephyr) have no filesystem that otto can `scp` or
+`sftp` from, so otto pulls their coverage over the console instead.
 
 ## Setting up a product
 

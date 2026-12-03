@@ -3,7 +3,8 @@
 *Reference.*
 
 Deploy a use-case: one merged compose stack on the parent, with every
-resulting container registered as a lab host.
+resulting container registered as a lab host. To deploy a first image step by
+step, see {doc}`../first-deploy`.
 
 ```text
 otto docker compose up [USE_CASE [SERVICE]...] [--parent HOST] [--build] [--force-recreate]

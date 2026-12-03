@@ -2,10 +2,12 @@
 
 *Reference.*
 
-Otto collects gcov coverage data from remote hosts and renders
-multi-tier HTML coverage reports.  Coverage tiers — `system` (e2e),
-`unit`, `manual`, or any other name — are declared in
-`.otto/settings.toml`; three commands drive the workflow:
+Collect gcov coverage from the products on a lab's hosts and render it as one
+HTML report across tiers. For a walk from instrumented build to report, see
+{doc}`../../setup/coverage`.
+
+Coverage tiers — `system` (e2e), `unit`, `manual`, or any other name — are
+declared in `.otto/settings.toml`; three commands drive the workflow:
 
 1. **`otto cov get`** (also run implicitly by `otto test --cov`) —
    fetches `.gcda` counters from each instrumented **product** on each

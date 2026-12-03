@@ -2,6 +2,9 @@
 
 *How-to guide.*
 
+Set up VS Code, Neovim or snippets so your editor completes and checks otto's
+hand-edited files. To generate the schema files themselves, see {doc}`export`.
+
 otto can generate [JSON Schema](https://json-schema.org/) for the files you edit
 by hand — `lab.json`, `settings.toml`, the reservations JSON, and a `json`
 inventory file — so your editor offers field autocomplete and flags typos.
@@ -16,8 +19,8 @@ and `lab.json` (`$schema` key) so single files self-wire, writes
 exist (an existing file is never modified — add the associations below by
 hand). The `otto init` doctor also flags stale schemas after an upgrade
 ([Upgrades and drift](export.md#upgrades-and-drift)). The
-manual steps below are for existing projects or other editors — generate the
-files first with {doc}`export`.
+manual steps below are for existing projects or other editors, and use the
+files {doc}`export` writes.
 
 ## VS Code
 

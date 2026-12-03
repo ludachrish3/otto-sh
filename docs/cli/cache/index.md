@@ -2,16 +2,17 @@
 
 *Reference.*
 
-`otto cache` inspects, clears, and prunes the per-workspace caches otto keeps
-under [the workspace home](../index.md#the-workspace-home) — the completion
-cache and its remote-path sidecar (with the shim's two marker files), and the
+Inspect, clear and prune the caches otto keeps in the workspace home, or switch
+the cache off. To rebuild the orchestration environment instead, see
+{doc}`../env/index`.
+
+The caches live under
+[the workspace home](../index.md#the-workspace-home): the completion cache and its remote-path sidecar (with the shim's two marker files), and the
 two directories otto's pytest sessions write: `pycache/` (their bytecode) and
 `pytest-cache/` (pytest's cache). One home-level directory is reached as well:
 `lab-names/`, where each scoped `jsonnet` lab source keeps the names of the
 labs it last declared, so that a source that is down can still show them as
-unavailable. Nothing else is ever removed. It can also
-switch the cache off and on again: see
-[Turning the cache off](#turning-the-cache-off).
+unavailable. `otto cache` removes nothing else.
 Everything it removes is rebuildable: deleting it changes nothing about what
 otto does next, only how much it has to redo. What the completion cache holds,
 when otto trusts it, and which invocations rebuild it is explained on

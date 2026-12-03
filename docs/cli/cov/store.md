@@ -3,9 +3,12 @@
 
 *Reference.*
 
-`store.json` is the canonical, versioned artifact `otto cov report`
-writes for downstream consumers — external tooling, a foreign report
-viewer — to read back; the in-process renderer consumes the same store
+The fields of `store.json`, the versioned coverage store that `otto cov report`
+writes for other tools to read. For the per-ticket export instead, see
+{ref}`coverage-tickets-json`.
+
+`store.json` is the canonical artifact for downstream consumers, such as external
+tooling or a foreign report viewer; the in-process renderer consumes the same store
 directly, in memory, before it is ever serialized. `CoverageStore.save`
 (`otto.coverage.store.model`) stamps every file with a top-level `"format"`
 key: the one version otto writes (`STORE_WRITE_VERSIONS` in
