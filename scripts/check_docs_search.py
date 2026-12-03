@@ -19,6 +19,8 @@ It prints one ``FAIL`` line per finding and exits 1, or prints ``search: OK``.
 import argparse
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
@@ -66,27 +68,38 @@ def pages_to_check(site: Path) -> list[str]:
     return ["", "index.html", *(by_depth[depth] for depth in sorted(by_depth))]
 
 
-def check(site: Path) -> list[str]:
-    """Search the site served from *site* from each page :func:`pages_to_check` picks."""
+@contextmanager
+def served_site(site: Path, name: str = "docs-search") -> Iterator[tuple[object, str, str]]:
+    """Serve *site* under :data:`PREFIX` and yield ``(browser, origin, base)``.
+
+    *browser* is a headless Chromium (a playwright ``Browser``); *origin* is the
+    server's ``http://host:port``; *base* is the site's root URL,
+    ``origin + PREFIX``. The server and browser stop when the block ends.
+    """
     from playwright.sync_api import sync_playwright
 
-    failures: list[str] = []
     with tempfile.TemporaryDirectory() as tmp:
         mount = Path(tmp) / PREFIX.strip("/")
         mount.parent.mkdir(parents=True)
         mount.symlink_to(site.resolve(), target_is_directory=True)
-        server = ThreadedStaticServer(_QuietHandler, tmp, name="docs-search").start()
+        server = ThreadedStaticServer(_QuietHandler, tmp, name=name).start()
         try:
-            url = server.origin + PREFIX
             with sync_playwright() as pw:
                 browser = pw.chromium.launch()
                 try:
-                    for rel in pages_to_check(site):
-                        failures.extend(_search_from(browser, server.origin, url + rel, rel))
+                    yield browser, server.origin, server.origin + PREFIX
                 finally:
                     browser.close()
         finally:
             server.stop()
+
+
+def check(site: Path) -> list[str]:
+    """Search the site served from *site* from each page :func:`pages_to_check` picks."""
+    failures: list[str] = []
+    with served_site(site) as (browser, origin, url):
+        for rel in pages_to_check(site):
+            failures.extend(_search_from(browser, origin, url + rel, rel))
     return failures
 
 
