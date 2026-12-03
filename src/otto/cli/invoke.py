@@ -54,6 +54,7 @@ if TYPE_CHECKING:
     from contextlib import AbstractContextManager
 
     from _typeshed import DataclassInstance
+    from rich.text import Text
     from typer.core import TyperGroup
 
     from ..config.project import Project
@@ -857,6 +858,32 @@ def lab_context_refusals() -> "Generator[None, None, None]":
         report_lab_context_error(e)
 
 
+def reservation_unavailable_text(err: "ReservationBackendError", *, skip_hint: bool) -> "Text":
+    """Build the one sentence otto prints when the reservation backend cannot answer.
+
+    Every command that meets a
+    :class:`~otto.reservations.check.ReservationBackendError` prints this, so
+    the wording is decided here only. *skip_hint* adds the line naming
+    ``--skip-reservation-check`` / ``-R``: right for a command the check
+    stands in front of, and left off by ``otto reservation``, whose job the
+    check is.
+    """
+    from rich.text import Text
+
+    text = Text.assemble(("Reservation backend unavailable:", "bold red"), " ", str(err))
+    if skip_hint:
+        text.append_text(
+            Text.assemble(
+                "\nPass ",
+                ("--skip-reservation-check", "bold"),
+                " / ",
+                ("-R", "bold"),
+                " to proceed without the check.",
+            )
+        )
+    return text
+
+
 def report_lab_context_error(err: "LabBuildError | ReservationBackendError") -> "NoReturn":
     """Render a lab-context refusal the loud way, in today's words, and exit with today's code.
 
@@ -903,18 +930,7 @@ def report_lab_context_error(err: "LabBuildError | ReservationBackendError") -> 
             assert_never(kind)
         raise typer.Exit(code=1)
     if isinstance(err, ReservationBackendError):
-        rprint(
-            Text.assemble(
-                ("Reservation backend unavailable:", "bold red"),
-                " ",
-                str(err),
-                "\nPass ",
-                ("--skip-reservation-check", "bold"),
-                " / ",
-                ("-R", "bold"),
-                " to proceed without the check.",
-            )
-        )
+        rprint(reservation_unavailable_text(err, skip_hint=True))
         raise typer.Exit(code=1)
     # Unreachable for a well-typed caller. A stray error is handed back to the
     # boundary frame as itself, never dressed up as a reservation failure.
