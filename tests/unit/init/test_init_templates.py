@@ -260,3 +260,21 @@ def test_settings_template_validates_both_ways() -> None:
         (None, {"key": "site-labs"}),
         ("json", {"paths": ["lab_data"]}),
     ]
+
+
+def _section(text: str, header: str) -> str:
+    """The comment block of SETTINGS_TEMPLATE from *header* to the next `# ---` banner."""
+    start = text.index(header)
+    end = text.find("\n# ---", start + len(header))
+    return text[start : end if end != -1 else len(text)]
+
+
+def test_the_scaffold_says_a_declared_product_or_dev_tool_needs_the_project_table() -> None:
+    """#1515: bootstrap refuses a declared [[products]]/[[dev_tools]] entry with no
+    [project] table, so the scaffold names that condition, not only a provider."""
+    project = _section(SETTINGS_TEMPLATE, "# --- [project]")
+    assert "[[products]]" in project
+    assert "[[dev_tools]]" in project
+    assert "REQUIRED" in project
+    declared = _section(SETTINGS_TEMPLATE, "# --- [[products]] / [[dev_tools]]")
+    assert "requires the [project]" in declared

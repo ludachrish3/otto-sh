@@ -38,15 +38,17 @@ init = ["{init_module}"]           # modules imported at startup (register instr
 #optional = ["nice-to-have-project"]
 
 # --- [project] — which labs and hosts this project targets -------------------
-# Optional until this project registers a product/dev-tool provider; REQUIRED
-# after (bootstrap fails loud without it). Regexes are FULL matches: "bench"
-# does not match "bench-2"; write "bench.*" to prefix-match.
+# Optional until this project declares a [[products]] or [[dev_tools]] entry
+# below, or registers a product/dev-tool provider; REQUIRED after (bootstrap
+# fails loud without it). Regexes are FULL matches: "bench" does not match
+# "bench-2"; write "bench.*" to prefix-match.
 #[project]
 #lab_patterns = ["example_lab"]   # labs this project applies to
 #host_patterns = [".*"]           # hosts of interest within those labs
 
 # --- [[products]] / [[dev_tools]] — attach things to hosts without a provider -
-# Same schema, different seam. See
+# Same schema, different seam. Declaring either one requires the [project]
+# table above: uncomment it too. See
 # https://otto-sh.readthedocs.io/en/stable/configuration/declared-products-tools.html
 #[[products]]
 #name = "firmware"
