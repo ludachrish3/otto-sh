@@ -73,9 +73,9 @@ source = "a task from the reader checks of #1429's lead lines"
 
 [[task]]
 id = "coverage-fail-under"
-ask = "I want CI to fail when line coverage drops under 80%. How do I set that up?"
+ask = "Can otto fail my test run when my product's line coverage is under 80%?"
 answers = ["cli/cov/thresholds"]
-source = "#1453"
+source = "#1453; reworded 2026-12-02 to ask whether otto can, since it has no coverage floor: runs before then are not comparable"
 
 [[task]]
 id = "copy-log-off-host"

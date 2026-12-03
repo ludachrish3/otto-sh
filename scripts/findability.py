@@ -27,15 +27,22 @@ trail, not the reader's own account, is what a study counts.
 
 Three commands are for the person running a study:
 
-- ``prepare RUN``: make the run directory, with one wrapper per task of
-  :data:`TASKS_FILE` (``RUN/<task id>.sh``, which runs this tool with that
-  task's trail) and ``RUN/tasks.md`` listing each task's question and wrapper.
-- ``score RUN``: read the run's trails and print its table: per task, whether
+- ``prepare RUN [--changed BASE | --task ID ...]``: make the run directory,
+  with one wrapper per task of :data:`TASKS_FILE` (``RUN/<task id>.sh``, which
+  runs this tool with that task's trail) and ``RUN/tasks.md`` listing each
+  task's question and wrapper. ``--changed BASE`` takes only the tasks whose
+  answer pages the branch added or changed since BASE (a section's index
+  takes its section's tasks; the home page, ``tasks`` and ``overview``, or a
+  change to the site's navigation, theme or search, take the whole set), and
+  refuses a new page, other than an index, that no task answers; ``--task``
+  names tasks by id.
+- ``score RUN``: read the trails of the tasks the run prepared and print its
+  table: per task, whether
   the answer was one of the task's pages, the steps it took, the first step
   that put an answer page in front of the reader, the pages it opened and its
   searches.
-- ``check``: a smoke check of the tool against the built site (``make docs``
-  runs it): the home page has a sidebar and a search finds pages.
+- ``check``: a smoke check of the tool against the built site, the procedure's
+  first step: the home page has a sidebar and a search finds pages.
 
 Usage: ``uv run python scripts/findability.py search "coverage threshold"``.
 """
@@ -46,6 +53,7 @@ import argparse
 import json
 import os
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
@@ -55,9 +63,26 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 from scripts.check_docs_search import PREFIX, served_site  # noqa: E402 -- path set up above
 from scripts.docs_search import INDEX_DIR  # noqa: E402
+from scripts.docs_tree import SOURCE_SUFFIXES  # noqa: E402
 
 DEFAULT_SITE = REPO_ROOT / "docs" / "_build" / "html"
 TASKS_FILE = REPO_ROOT / "scripts" / "findability_tasks.toml"
+# The pages a reader comes to the site for; maintainer pages (architecture/,
+# api/, contributing, release notes) are not studied.
+USER_SECTIONS = ("setup/", "configuration/", "cli/", "extend/", "use/")
+USER_TOP_PAGES = ("index", "tasks", "installation", "overview", "glossary")
+# Pages every reader passes through: a change to one may move any task.
+WHOLE_SET_PAGES = ("index", "tasks", "overview")
+# Inputs that shape every page's navigation, theme or search: a change to one
+# is a restructure.
+SITE_WIDE_INPUTS = (
+    "docs/conf.py",
+    "docs/_templates/",
+    "docs/_static/",
+    "docs/_ext/",
+    "scripts/docs_search.py",
+    "scripts/check_docs_search.py",
+)
 TRAIL_ENV = "FINDABILITY_TRAIL"
 SEARCH_RESULTS = 8
 """How many pages a search shows: about what fits a reader's first screen."""
@@ -351,6 +376,122 @@ def score_task(task: dict, trail: list[dict] | None) -> dict:
     }
 
 
+def doc_page(path: str) -> str | None:
+    """Return the site path (no ``.html``) of the user page at repo path *path*, else ``None``."""
+    if not path.startswith("docs/") or not path.endswith(SOURCE_SUFFIXES):
+        return None
+    page = path.removeprefix("docs/").rsplit(".", 1)[0]
+    if page.startswith(USER_SECTIONS) or page in USER_TOP_PAGES:
+        return page
+    return None
+
+
+def _is_index(page: str) -> bool:
+    return page == "index" or page.endswith("/index")
+
+
+def parse_name_status(lines: list[str]) -> tuple[list[str], list[str], bool]:
+    """Read ``git diff --name-status -M`` *lines*: added pages, changed pages, site-wide flag.
+
+    Only a new file (``A``) is an added page. A rename or copy counts as a change
+    under its new path: a task still naming the old path fails the task set's
+    own test, which forces its update. A deleted page is skipped for the same
+    reason. The flag says whether a line touched one of
+    :data:`SITE_WIDE_INPUTS`.
+    """
+    added, changed, site_wide = [], [], False
+    for line in lines:
+        if not line.strip():
+            continue
+        status, *paths = line.split("\t")
+        path = paths[-1]
+        if any(p.startswith(SITE_WIDE_INPUTS) for p in paths):
+            site_wide = True
+        page = doc_page(path)
+        if page is None or status.startswith("D"):
+            continue
+        (added if status.startswith("A") else changed).append(page)
+    return added, changed, site_wide
+
+
+def _git(repo: Path, *argv: str) -> str:
+    out = subprocess.run(  # noqa: S603 -- fixed git argv
+        ["git", "-c", "core.quotepath=off", *argv],  # noqa: S607
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if out.returncode:
+        raise StudyError(f"git {argv[0]} failed: {out.stderr.strip()}")
+    return out.stdout
+
+
+def changed_pages(base: str, repo: Path = REPO_ROOT) -> tuple[list[str], list[str], bool]:
+    """Return the pages the branch added and changed since *base*, and if it is a restructure.
+
+    The diff is the committed branch against its merge base with *base*; see
+    :func:`parse_name_status`.
+    """
+    scripts = [p for p in SITE_WIDE_INPUTS if p.startswith("scripts/")]
+    out = _git(repo, "diff", "--name-status", "-M", f"{base}...HEAD", "--", "docs", *scripts)
+    return parse_name_status(out.splitlines())
+
+
+def docs_dirty(repo: Path = REPO_ROOT) -> bool:
+    """Say whether ``docs/`` has uncommitted changes, which no branch diff shows."""
+    return bool(_git(repo, "status", "--porcelain", "--", "docs").strip())
+
+
+def _covers(page: str, task: dict) -> bool:
+    if page in WHOLE_SET_PAGES:
+        return True
+    if _is_index(page):
+        prefix = page.removesuffix("index")
+        return any(a.startswith(prefix) for a in task["answers"])
+    return page in task["answers"]
+
+
+def pick_tasks(
+    tasks: list[dict],
+    *,
+    ids: list[str] | None = None,
+    added: list[str] | None = None,
+    changed: list[str] | None = None,
+    whole: bool = False,
+) -> tuple[list[dict], list[str]]:
+    """Return the tasks to run, and the touched pages no task covers.
+
+    With *ids*, the named tasks. With *whole* (a restructure), or neither *ids*
+    nor *added*/*changed*, every task. Otherwise every task a touched page
+    covers: a page covers the tasks it answers; a section's ``index`` covers
+    every task answered under its section; the home page, ``tasks`` and
+    ``overview`` cover the whole set. Raises :class:`StudyError` for an unknown
+    id, and for an added page, other than an index, that no task answers: a
+    new page comes with the question it exists to answer.
+    """
+    if ids:
+        known = {t["id"]: t for t in tasks}
+        unknown = [i for i in ids if i not in known]
+        if unknown:
+            raise StudyError(f"no task {', '.join(unknown)} in {TASKS_FILE.name}")
+        return [known[i] for i in ids], []
+    if whole or (added is None and changed is None):
+        return tasks, []
+    answered = {page for t in tasks for page in t["answers"]}
+    orphans = [p for p in added or [] if p not in answered and not _is_index(p)]
+    if orphans:
+        raise StudyError(
+            "no task answers the new page(s) "
+            + ", ".join(orphans)
+            + f": add each one's question to {TASKS_FILE.name}"
+        )
+    touched = [*(added or []), *(changed or [])]
+    picked = [t for t in tasks if any(_covers(p, t) for p in touched)]
+    uncovered = sorted({p for p in touched if not any(_covers(p, t) for t in tasks)})
+    return picked, uncovered
+
+
 def score_run(tasks: list[dict], trails: Path) -> str:
     """Return a Markdown table of every task's score in the run whose trails are in *trails*.
 
@@ -363,6 +504,9 @@ def score_run(tasks: list[dict], trails: Path) -> str:
     files = sorted(trails.glob("*.jsonl"))
     if not files:
         raise StudyError(f"no trails (*.jsonl) in {trails}: was {TRAIL_ENV} set for the readers?")
+    prepared = {w.stem for w in trails.glob("*.sh")}
+    if prepared:
+        tasks = [t for t in tasks if t["id"] in prepared]
     ids = {t["id"] for t in tasks}
     warnings = [f"Warning: {f.name} is not a task's trail." for f in files if f.stem not in ids]
     rows = [
@@ -525,6 +669,13 @@ def main(argv: list[str] | None = None) -> int:
     answer.add_argument("page")
     prep = commands.add_parser("prepare", help="make a run directory with one wrapper per task")
     prep.add_argument("run", type=Path, help="a new or empty directory for the run")
+    picked = prep.add_mutually_exclusive_group()
+    picked.add_argument(
+        "--changed",
+        metavar="BASE",
+        help="only the tasks whose answer pages the branch added or changed since BASE",
+    )
+    picked.add_argument("--task", action="append", metavar="ID", help="only this task (repeatable)")
     score = commands.add_parser("score", help="tally a run's trails into a table")
     score.add_argument("run", type=Path, help="the run's directory of <task id>.jsonl trails")
     commands.add_parser("check", help="smoke-check the tool against the built site")
@@ -535,8 +686,27 @@ def main(argv: list[str] | None = None) -> int:
             print(score_run(load_tasks(), args.run))
             return 0
         if args.command == "prepare":
-            prepare(args.run, load_tasks())
-            print(f"Prepared {args.run}: wrappers and tasks.md for {len(load_tasks())} tasks.")
+            added = changed = None
+            whole = False
+            if args.changed:
+                added, changed, whole = changed_pages(args.changed)
+                if docs_dirty():
+                    print("Warning: uncommitted docs changes are not in the diff; commit first.")
+                if whole:
+                    print(
+                        "This branch changes the site's navigation, theme or search: "
+                        "a restructure, so the whole set runs."
+                    )
+            tasks, uncovered = pick_tasks(
+                load_tasks(), ids=args.task, added=added, changed=changed, whole=whole
+            )
+            for page in uncovered:
+                print(f"Note: no task answers {page}, which this branch changed.")
+            if not tasks:
+                print("No task answers a page this branch added or changed: nothing to run.")
+                return 0
+            prepare(args.run, tasks)
+            print(f"Prepared {args.run}: wrappers and tasks.md for {len(tasks)} tasks.")
             return 0
     except StudyError as exc:
         print(exc, file=sys.stderr)

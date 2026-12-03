@@ -2191,10 +2191,43 @@ new finding fails, and the list only shrinks until each track lands.
 
 A page can read clearly and still go unfound. A **findability study** measures
 whether a reader who knows nothing about otto can reach the page that answers
-a real question, using only the published site's navigation and search. Run
-one before and after a change that moves pages, renames sections or changes
-the search, and compare the two runs; the places readers got stuck become the
-next structure and search fixes.
+a real question, using only the published site's navigation and search. It
+complements a reader review of a page: that review checks the page reads
+clearly, the study that a reader can find it. It is part of every change to a user page,
+and it is a review step, not a CI check: the readers are a model, so a run is
+judged, never gated. The final branch review checks that the table is on the
+pull request; nothing else makes the step happen.
+
+- **A pull request that adds or changes a user page** (`index.rst`, `setup/`,
+  `configuration/`, `cli/`, `extend/`, `use/`, `tasks.md`, `installation.md`,
+  `overview.md`, `glossary.md`) runs the tasks those pages answer, on its own
+  built site, before its final review: `prepare <run> --changed origin/main`
+  picks them from the committed diff. A section's index page takes every task
+  answered in its section; the home page, `tasks.md` and `overview.md` take
+  the whole set. A new page, other than an index, comes with a task: the
+  question it exists to answer, in a reader's words; `prepare` refuses a new
+  page no task answers. A changed page no task answers is listed; add its task
+  when the change is about what a reader comes to that page for. A pull
+  request that changes a rendered page's source (its renderer or its data) or
+  a file under `docs/examples/` that pages include names the tasks of the
+  pages it changes with `--task`, since those pages are not in the diff. A fix
+  that changes no heading, title, lead line or link and rewrites no more than
+  a sentence (a typo, a sentence's grammar) is exempt; say so in the pull
+  request.
+- **A restructure** (pages moved or renamed, sections regrouped, the
+  navigation, theme or search changed) runs the whole set before and after,
+  and compares the two runs. `prepare --changed` runs the whole set on its own
+  when the branch changes `docs/conf.py`, `docs/_templates/`, `docs/_static/`,
+  `docs/_ext/` or the search scripts.
+
+A task that gives up or answers the wrong page is rerun once; a repeated miss
+is a review finding, fixed before the pull request lands like any other. So is
+a task that takes more than two steps over its last recorded run, on the rerun
+too. Its last recorded run is the most recent table that ran it: the baseline
+on #1431, or a later pull request's. A task that also misses on the base
+commit's site is not this pull request's to fix: record it on the pull request
+and file an issue. The places readers got stuck become the next structure and
+search fixes.
 
 The task set is `scripts/findability_tasks.toml`: each task is a question in a
 reader's own words, the pages that answer it outright, and where it came from.
@@ -2207,7 +2240,9 @@ first run is its own baseline.
    reader's tool still sees the sidebar and the search: a theme or Pagefind
    upgrade can change the markup it reads.
 2. Prepare a new run directory:
-   `uv run python scripts/findability.py prepare <run>`. It writes one wrapper
+   `uv run python scripts/findability.py prepare <run> --changed origin/main`
+   for a pull request's tasks, or without `--changed` for the whole set (a
+   restructure, or a baseline); `--task <id>` names tasks. It writes one wrapper
    per task, `<run>/<task id>.sh`, which runs the reader's tool with that task's
    trail, and `<run>/tasks.md`, listing each task's question and wrapper. It
    refuses a directory that already holds files, since a reused one would add
@@ -2221,9 +2256,11 @@ first run is its own baseline.
    the first step that put an answer page in front of the reader; the pages
    opened; and the searches. A task over the command limit is marked. The
    trail is what is scored, never the reader's own account.
-5. Record the table on the issue or pull request the run belongs to, with the
+5. Record the table on the pull request (or issue) the run belongs to, with the
    reader model, the commit measured, and a note per stuck task from the
-   reader's two-line account: where it looked and what misled it.
+   reader's two-line account: where it looked and what misled it. When
+   `prepare --changed` finds nothing to run, record "no task touched" and the
+   pages it listed as uncovered.
 
 The reader runs in a checkout, so it could read the task file and its answers;
 the prompt forbids that, and a found task with no first-surfaced step (no

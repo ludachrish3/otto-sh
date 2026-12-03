@@ -348,3 +348,120 @@ def test_every_task_names_pages_that_exist_and_has_a_unique_id() -> None:
         assert task["ask"].strip(), task["id"]
         assert task["source"].strip(), task["id"]
         assert task["answers"], task["id"]
+
+
+OTHER = {
+    "id": "jump-host",
+    "ask": "?",
+    "answers": ["configuration/lab/hops-and-embedded"],
+    "source": "#2",
+}
+
+
+@pytest.mark.parametrize(
+    ("path", "page"),
+    [
+        ("docs/setup/host-scopes.md", "setup/host-scopes"),
+        ("docs/cli/reservation/index.md", "cli/reservation/index"),
+        ("docs/tasks.md", "tasks"),
+        ("docs/index.rst", "index"),
+        ("docs/glossary.md", "glossary"),
+        ("docs/architecture/testing.md", None),
+        ("docs/contributing.md", None),
+        ("docs/setup/_static/shot.png", None),
+        ("src/otto/cli.py", None),
+    ],
+)
+def test_only_user_pages_are_studied(path: str, page: str | None) -> None:
+    assert findability.doc_page(path) == page
+
+
+def test_a_branch_runs_the_tasks_whose_answer_pages_it_changed() -> None:
+    tasks, uncovered = findability.pick_tasks(
+        [TASK, OTHER], added=[], changed=["setup/host-scopes", "cli/dry-run"]
+    )
+    assert tasks == [TASK]
+    assert uncovered == ["cli/dry-run"]
+
+
+def test_a_new_page_no_task_answers_is_refused() -> None:
+    with pytest.raises(findability.StudyError, match="cli/new-page"):
+        findability.pick_tasks([TASK], added=["cli/new-page"], changed=[])
+
+
+def test_a_new_page_with_its_task_runs_it() -> None:
+    new = {**OTHER, "answers": ["cli/new-page"]}
+    tasks, _ = findability.pick_tasks([TASK, new], added=["cli/new-page"], changed=[])
+    assert tasks == [new]
+
+
+def test_tasks_picked_by_id_and_an_unknown_id_refused() -> None:
+    assert findability.pick_tasks([TASK, OTHER], ids=["jump-host"]) == ([OTHER], [])
+    with pytest.raises(findability.StudyError, match="no-such-task"):
+        findability.pick_tasks([TASK], ids=["no-such-task"])
+
+
+def test_no_selection_runs_every_task() -> None:
+    assert findability.pick_tasks([TASK, OTHER]) == ([TASK, OTHER], [])
+
+
+def test_score_counts_only_the_tasks_the_run_prepared(tmp_path: pathlib.Path) -> None:
+    findability.prepare(tmp_path, [TASK], repo=pathlib.Path("/repo"))
+    _write_trail(tmp_path, "log-in-once", [_step("answer", "setup/host-scopes.html")])
+    table = findability.score_run([TASK, OTHER], tmp_path)
+    assert table.startswith("1 of 1 found")
+    assert "jump-host" not in table
+
+
+def test_name_status_lines_are_read_into_added_changed_and_site_wide() -> None:
+    lines = [
+        "A\tdocs/cli/new.md",
+        "M\tdocs/setup/host-scopes.md",
+        "D\tdocs/cli/gone.md",
+        "R100\tdocs/cli/old.md\tdocs/cli/renamed.md",
+        "T\tdocs/use/joining.md",
+        "M\tdocs/architecture/testing.md",
+        "",
+    ]
+    assert findability.parse_name_status(lines) == (
+        ["cli/new"],
+        ["setup/host-scopes", "cli/renamed", "use/joining"],
+        False,
+    )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "M\tdocs/conf.py",
+        "A\tdocs/_templates/partials/search.html",
+        "M\tdocs/_static/termynal-init.js",
+        "M\tdocs/_ext/otto_api.py",
+        "M\tscripts/docs_search.py",
+    ],
+)
+def test_a_site_wide_input_makes_the_branch_a_restructure(line: str) -> None:
+    assert findability.parse_name_status([line])[2] is True
+
+
+def test_a_restructure_runs_every_task() -> None:
+    assert findability.pick_tasks([TASK, OTHER], added=[], changed=[], whole=True) == (
+        [TASK, OTHER],
+        [],
+    )
+
+
+def test_a_section_index_takes_its_sections_tasks() -> None:
+    tasks, uncovered = findability.pick_tasks([TASK, OTHER], added=[], changed=["setup/index"])
+    assert tasks == [TASK]
+    assert uncovered == []
+
+
+@pytest.mark.parametrize("page", ["index", "tasks", "overview"])
+def test_a_page_every_reader_passes_takes_the_whole_set(page: str) -> None:
+    assert findability.pick_tasks([TASK, OTHER], added=[], changed=[page])[0] == [TASK, OTHER]
+
+
+def test_a_new_index_page_needs_no_task_of_its_own() -> None:
+    tasks, _ = findability.pick_tasks([TASK, OTHER], added=["configuration/lab/index"], changed=[])
+    assert tasks == [OTHER]
