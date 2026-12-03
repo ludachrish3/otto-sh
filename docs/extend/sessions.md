@@ -2,6 +2,11 @@
 
 *How-to guide.*
 
+Run several stateful command streams on one host at once with named sessions,
+drive interactive programs with send and expect, and run a command at a fixed
+interval. To share one host connection across many tests, see
+{doc}`../setup/host-scopes`.
+
 ## Named sessions
 
 By default, `run` uses a single persistent shell session per host.
@@ -64,8 +69,6 @@ What an `exec` shares with `run` is {ref}`exec-session`. The exec frame around
 each command ({ref}`exec-frame`), how a session closes ({ref}`closing-a-session`)
 and the hooks a new session transport implements ({ref}`session-transport-hooks`)
 are in {doc}`exec-reference`.
-
-To share one host connection across many tests, see {doc}`../setup/host-scopes`.
 
 ## Send and expect
 

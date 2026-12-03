@@ -261,7 +261,7 @@ pid regardless of which carrier built them.
 
 ## The tunnel Python API
 
-Every command above has a callable counterpart in `otto.tunnel` — see the
+Every `otto tunnel` command has a callable counterpart in `otto.tunnel` — see the
 {doc}`API reference <../api/tunnel>` for full signatures:
 
 ```python

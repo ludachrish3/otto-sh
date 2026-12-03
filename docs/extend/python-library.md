@@ -2,12 +2,17 @@
 
 *How-to guide.*
 
-otto is not limited to the `otto` CLI. You can use it directly in your own
-async Python scripts — for example, one-off automation, CI tooling, or
-integration scripts that operate on lab hosts without needing tests or
-instructions. otto ships inline type annotations under [PEP 561](https://peps.python.org/pep-0561/)
-(a `py.typed` marker in the installed package), so a consumer's type checker
-sees otto's real signatures rather than treating `import otto` as untyped.
+Drive otto from your own async Python script, outside the `otto` CLI: hosts,
+instructions, tests, coverage and Docker. To add a command under `otto run`
+instead, see {doc}`../setup/writing-instructions`.
+
+Typical uses are one-off automation, CI tooling and integration scripts that
+operate on lab hosts.
+
+otto ships inline type annotations under
+[PEP 561](https://peps.python.org/pep-0561/) (a `py.typed` marker in the
+installed package), so a consumer's type checker sees otto's real signatures
+rather than treating `import otto` as untyped.
 
 ## Imports are side-effect-free; `open_context()` runs the composition root
 

@@ -2,12 +2,13 @@
 
 *How-to guide.*
 
-Beyond instructions (`otto run ...`) and tests (`otto test ...`), otto lets a
-project register entirely new **top-level commands** — a single leaf command
-or a whole command group — that show up in `otto --help` and tab completion
-next to the built-ins (`run`, `test`, `monitor`, `host`, ...) while the project
-takes part in the run ({ref}`project-scope-help`). First-party and
-third-party commands travel the exact same path:
+Register a top-level command or a whole command group of your own, beside
+`run` and `test` in `otto --help`. For a command under `otto run` instead, see
+{doc}`../setup/writing-instructions`.
+
+A registered command also appears in tab completion, and is listed only while
+its project takes part in the run ({ref}`project-scope-help`).
+First-party and third-party commands travel the exact same path:
 {func}`~otto.cli.registry.register_cli_command` and the
 {func}`~otto.cli.registry.cli_command` decorator built on top of it.
 

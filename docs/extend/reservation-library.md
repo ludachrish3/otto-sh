@@ -2,12 +2,13 @@
 
 *How-to guide.*
 
-otto's own reservation commands are in {doc}`../cli/reservation/index`, and the
-backend contract in {doc}`reservation-backends`. The library itself —
-`otto.reservations` — has no dependency on Typer, rich, or any other part of
-otto's CLI, so a completely separate tool (a deploy script, a CI gate, your
-own CLI) can run the exact same check without going through `otto` at all.
-The example CLI below does it the way otto's own commands do, in five steps:
+Run otto's reservation check from a tool of your own, without going through
+`otto`. For otto's own reservation commands, see
+{doc}`../cli/reservation/index`.
+
+`otto.reservations` has no dependency on Typer, rich or any other part of
+otto's CLI. The example CLI below uses it the way otto's own commands do, in
+five steps:
 
 1. **Parse** the flags. `--holder` and `-R` / `--skip-reservation-check` are
    otto's own spellings; reuse them so your tool reads like otto.

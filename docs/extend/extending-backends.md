@@ -2,6 +2,10 @@
 
 *Reference.*
 
+The contracts for the connection, file-transfer, login-proxy, session-setup and
+power-controller backends a project registers, with a worked example. For new
+embedded shells, filesystems and loaders, see {doc}`extending-embedded`.
+
 otto reaches a host over a **connection** (the interactive shell transport) and
 moves files with a **transfer** backend (the file-copy protocol). Both are
 selected by a registered string in lab data, and both are open the same way

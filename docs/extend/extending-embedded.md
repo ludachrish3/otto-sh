@@ -2,9 +2,12 @@
 
 *How-to guide.*
 
-otto's embedded-host support is built to be extended from your own project —
-the same way you register instructions and options classes. Three seams matter when you
-bring up a target otto doesn't ship support for:
+Add support for an embedded target otto does not ship: its shell dialect, its
+on-device filesystem and how binaries load onto it. For a connection or
+file-transfer backend instead, see {doc}`extending-backends`.
+
+Three seams matter, each registered from your own project the same way as
+instructions and options classes:
 
 - a **command frame** — the shell *dialect*: how a command is wrapped to send
   and how its echoed output is parsed back into `(output, retcode)`;

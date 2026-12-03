@@ -2,11 +2,15 @@
 
 *How-to guide.*
 
-A `[[products]]` entry is one product. When the products a host carries must
-be computed — one per version in the host's metadata, a different artifact
-under `--field` than under `--debug`, a set a match table cannot express — the
-project registers a **provider**: a function otto runs once per host as the
-lab is ingested, returning the products that host should carry.
+Compute a host's products and dev tools in Python when a match table cannot
+express them: one per version in the host's metadata, a different artifact
+per variant, or any rule of your own. For products and dev tools declared in data, see
+{doc}`../configuration/declared-products-tools`.
+
+A `[[products]]` entry is one product. A **provider** is a function otto runs
+once per host as the lab is ingested, returning the products that host should
+carry; a variant is, for example, a different artifact under `--field` than
+under `--debug`.
 
 ```{literalinclude} ../examples/getting-started/libs/gs_example/versions.py
 :language: python

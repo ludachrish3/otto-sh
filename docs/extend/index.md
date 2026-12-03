@@ -1,7 +1,8 @@
 # Extend otto
 
 Advanced usage: teach otto new products, hosts, metrics and backends, or drive
-it from Python.
+it from Python. To configure a project without writing code, see
+{doc}`../configuration/index`.
 
 ```{toctree}
 :caption: How-to guides

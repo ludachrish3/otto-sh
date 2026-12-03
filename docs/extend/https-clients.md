@@ -2,6 +2,10 @@
 
 *How-to guide.*
 
+Make a backend's HTTPS calls trust the CA your organisation installed on the
+machine, with one call to {mod}`otto.tls`. To serve otto's monitor dashboard
+over HTTPS instead, see {doc}`../cli/monitor/tls-certificates`.
+
 A reservation, creds or inventory backend usually talks to a scheduler, a
 vault or a CMDB over HTTPS. Inside an organisation that server is signed by
 an internal CA, and a plain `requests.post()` fails with an `SSLError`,
@@ -13,7 +17,7 @@ system** — the CA that lets a browser on the machine open the dashboard also
 lets otto's NetBox client, `curl` and `git` reach the same servers, with no
 otto-specific trust configuration anywhere (the reasoning is on the
 [security page](../architecture/subsystems/security.md#client-side-trust)).
-{mod}`otto.tls` gives your backend the same trust in one call.
+{mod}`otto.tls` gives your backend the same trust.
 
 ## A requests session
 
