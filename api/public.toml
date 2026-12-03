@@ -1278,6 +1278,14 @@ why = "implementer-facing"
 positional = ["name", "factory"]
 why = "registrar: the name, then what it registers"
 
+[symbols."otto.host.product:staged_file"]
+positional = ["directory", "artifact"]
+why = "implementer-facing"
+
+[symbols."otto.host.product:staged_path"]
+positional = ["item", "host"]
+why = "implementer-facing"
+
 [symbols."otto.host.product:register_product_provider"]
 positional = ["provider"]
 
@@ -2837,6 +2845,14 @@ why = "registrar: the name, then what it registers"
 
 [symbols."otto.host:register_power_controller"]
 positional = ["type_name"]
+
+[symbols."otto.host:staged_file"]
+positional = ["directory", "artifact"]
+why = "implementer-facing"
+
+[symbols."otto.host:staged_path"]
+positional = ["item", "host"]
+why = "implementer-facing"
 
 [symbols."otto.host:register_product_provider"]
 positional = ["provider"]

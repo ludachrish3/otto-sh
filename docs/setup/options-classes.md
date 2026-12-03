@@ -74,16 +74,17 @@ Without `lab_patterns` in a `[project]` table, otto exits 1 at startup
 
 `Agent` subclasses {class}`~otto.host.product.ShellProduct` and
 replaces only `install`. Its `artifact` and `stage_dir` keys become the fields
-`self.artifact` and `self.stage_dir`, both `Path`s. `install` reads the
-staging directory with `self.resolved_stage_dir(host)` and the file's name
-from `self.artifact`. Staging the artifact, `check` and
+`self.artifact` and `self.stage_dir`, both `Path`s. `install` gets the
+staged file's path on the host from `await staged_path(self, host)`
+({func}`~otto.host.staged_path`), which is right even when the entry omits
+`stage_dir` and the file lands in the host's login home. Staging the artifact, `check` and
 `uninstall` come from the entry ({ref}`class-entries`; {doc}`defining-products-and-tools`
 walks through a whole product). Put the class in a module of your own,
 `pylib/my_lab_instructions/products.py` here, with these imports:
 
 ```python
 import otto
-from otto.host import Host, ShellProduct
+from otto.host import Host, ShellProduct, staged_path
 from otto.result import Result
 
 from my_lab_instructions import Acme  # in a generated project: ProjectOptions
@@ -93,7 +94,7 @@ from my_lab_instructions import Acme  # in a generated project: ProjectOptions
 :language: python
 :start-after: "# doc: begin product"
 :end-before: "# doc: end product"
-:lines: 1-8,10
+:lines: 1-7,9
 ```
 
 otto imports `products.py` itself when it builds the entry, from the
@@ -220,7 +221,7 @@ is the one this step adds to the class of step 2:
 :language: python
 :start-after: "# doc: begin product"
 :end-before: "# doc: end product"
-:emphasize-lines: 9
+:emphasize-lines: 8
 ```
 
 Both flags reach the installer:

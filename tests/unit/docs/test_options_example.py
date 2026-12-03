@@ -16,6 +16,7 @@ import re
 import sys
 import types
 import warnings
+from pathlib import Path
 
 import pytest
 import tomli
@@ -114,6 +115,35 @@ async def test_the_debug_level_reaches_the_install_hook_from_a_run_flag(example,
     finally:
         reset_context(binding)
     assert host.ran == ["agent-install /opt/agent/agent.tar.gz --log-level 3 --channel stable"]
+
+
+class _HomeHost(_FakeHost):
+    """A host whose entry left ``stage_dir`` out: the file is staged in its login home."""
+
+    id = "h1"
+    default_dest_dir = Path()
+    products = ()
+
+    async def login_home(self) -> Path:
+        return Path("/home/u")
+
+
+@pytest.mark.asyncio
+async def test_without_a_stage_dir_the_install_names_the_file_in_the_login_home(
+    example, make_otto_context
+):
+    """``staged_path`` asks the host, so the example is right when the entry omits ``stage_dir``."""
+    table = {k: v for k, v in _page_entry().items() if k != "stage_dir"}
+    spec = DeclaredEntrySpec.model_validate(table)
+    entry = spec.to_runtime(owner="my-lab", base_dir=CHECKOUT_ROOT, seam="products")
+    host = _HomeHost()
+    agent = example.Agent.from_entry(entry, host)  # ty: ignore[invalid-argument-type]
+    binding = set_context(make_otto_context())
+    try:
+        await agent.install(host)  # ty: ignore[invalid-argument-type]
+    finally:
+        reset_context(binding)
+    assert host.ran == ["agent-install /home/u/agent.tar.gz --log-level 0 --channel stable"]
 
 
 @pytest.mark.asyncio
@@ -286,7 +316,7 @@ def _product_snippet() -> "list[str]":
 
 
 def test_step_two_shows_the_hook_without_the_step_three_read():
-    """Step 2 drops snippet line 9, the one read of ``AcmeInstall``; step 3 highlights it."""
+    """Step 2 drops snippet line 8, the one read of ``AcmeInstall``; step 3 highlights it."""
     page = _PAGE.read_text(encoding="utf-8")
     includes = re.findall(
         r"^```\{literalinclude\}[^\n]*\n:language: python\n"
@@ -294,12 +324,12 @@ def test_step_two_shows_the_hook_without_the_step_three_read():
         page,
         re.MULTILINE | re.DOTALL,
     )
-    assert [":lines: 1-8,10" in i for i in includes] == [True, False]
-    assert ":emphasize-lines: 9" in includes[1]
+    assert [":lines: 1-7,9" in i for i in includes] == [True, False]
+    assert ":emphasize-lines: 8" in includes[1]
     snippet = _product_snippet()
     assert snippet[0] == "class Agent(ShellProduct):"
-    assert [n for n, line in enumerate(snippet, 1) if "AcmeInstall" in line] == [9]
-    shown = [snippet[n - 1] for n in (1, 2, 3, 4, 5, 6, 7, 8, 10)]
+    assert [n for n, line in enumerate(snippet, 1) if "AcmeInstall" in line] == [8]
+    shown = [snippet[n - 1] for n in (1, 2, 3, 4, 5, 6, 7, 9)]
     assert "channel" not in "\n".join(shown)
     assert shown[-1].strip() == 'return await host.run(f"agent-install {args}")'
 

@@ -21,10 +21,6 @@ and the reference can link them. The public names are on :doc:`/api/host/product
 
 .. autofunction:: otto.host.product.resolve_stage_dir
 
-.. autofunction:: otto.host.product.staged_file
-
-.. autofunction:: otto.host.product.staged_path
-
 .. autofunction:: otto.host.product.has_stage_destination
 
 .. autofunction:: otto.host.product.places_staged_file
