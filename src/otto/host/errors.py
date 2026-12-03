@@ -23,8 +23,8 @@ and a caller catching one must not silently catch the other. Both keep
 :func:`exec_or_raise` is the control flow those types exist to express. It
 takes the two classes as arguments rather than hard-coding them, because the
 sequence is what repeats and the taxonomy is the caller's: ``otto.link`` names
-its own :class:`~otto.link.manage.LinkHostUnreachableError` /
-:class:`~otto.link.manage.LinkCommandFailedError` so an ``except`` around an
+its own :class:`~otto.link.hostio.LinkHostUnreachableError` /
+:class:`~otto.link.hostio.LinkCommandFailedError` so an ``except`` around an
 impair can mean "link work failed" rather than "some host call failed", and it
 gets the same three checks by passing them in. Its siblings share the same
 core: :func:`exec_or_unreachable` (the same run, a non-ok result returned),

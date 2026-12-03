@@ -53,6 +53,50 @@ def parse_ip_addr(output: str) -> dict[str, list[IPv4Interface]]:
     return table
 
 
+def origin_end(link: Link, direction: FlowDirection) -> LinkEndpoint:
+    """Return the endpoint *direction*'s traffic leaves from."""
+    return link.a if direction is FlowDirection.A_TO_B else link.b
+
+
+def far_end(link: Link, direction: FlowDirection) -> LinkEndpoint:
+    """Return the endpoint *direction*'s traffic travels toward."""
+    return link.b if direction is FlowDirection.A_TO_B else link.a
+
+
+class LocalRole(enum.Enum):
+    """The part the local host plays in a link: none, an endpoint, or its middlebox."""
+
+    NONE = "none"
+    ENDPOINT = "endpoint"
+    MIDDLEBOX = "middlebox"
+
+
+def local_role(link: Link) -> LocalRole:
+    """Return the part the local host plays in *link*; an endpoint wins over the middlebox.
+
+    The local host's connectivity to the bed is otto's management path in
+    every placement mode, so every refusal of a local link asks this function.
+    """
+    if BUILTIN_LOCAL_HOST_ID in (link.a.host, link.b.host):
+        return LocalRole.ENDPOINT
+    if link.impair == BUILTIN_LOCAL_HOST_ID:
+        return LocalRole.MIDDLEBOX
+    return LocalRole.NONE
+
+
+def unnamed_origins(link: Link, directions: Collection[FlowDirection]) -> list[FlowDirection]:
+    """Return the *directions* whose origin endpoint names no interface, ``a->b`` first.
+
+    Endpoint mode places each direction on its origin endpoint's interface,
+    so these are the directions endpoint mode has no placement for.
+    """
+    return [
+        d
+        for d in (FlowDirection.A_TO_B, FlowDirection.B_TO_A)
+        if d in directions and origin_end(link, d).interface is None
+    ]
+
+
 def ensure_not_local_link(link: Link) -> None:
     """Refuse any link with the local host as an endpoint OR its middlebox (spec §9).
 
@@ -60,13 +104,13 @@ def ensure_not_local_link(link: Link) -> None:
     EVERY mode — as an endpoint, or (``link.impair``) as the in-path middlebox
     that would service the impairment on otto's own machine.
     """
-    for end in (link.a, link.b):
-        if end.host == BUILTIN_LOCAL_HOST_ID:
-            raise ValueError(
-                f"link {link.id!r} has the local host as an endpoint — otto's own "
-                "path to the bed; refusing to impair it in any placement mode"
-            )
-    if link.impair == BUILTIN_LOCAL_HOST_ID:
+    role = local_role(link)
+    if role is LocalRole.ENDPOINT:
+        raise ValueError(
+            f"link {link.id!r} has the local host as an endpoint — otto's own "
+            "path to the bed; refusing to impair it in any placement mode"
+        )
+    if role is LocalRole.MIDDLEBOX:
         raise ValueError(
             f"link {link.id!r} has the local host as its in-path middlebox (impair) — "
             "otto's own path to the bed; refusing to impair it in any placement mode"
@@ -123,10 +167,11 @@ def impairment_refusal(
 ) -> str | None:
     """Why *link* cannot be impaired in *directions*, or ``None`` if it can.
 
-    The structural half of ``otto.link.manage._resolve_placements``, pulled
-    out so the same rule can be ASKED rather than only discovered by catching
-    the ValueError it raises — no lab, no await, no live address fetch, so it
-    is callable from a completer or a table renderer.
+    It words the same predicates the placement resolvers raise on
+    (:func:`local_role` and :func:`unnamed_origins`), so the rule can be ASKED
+    rather than only discovered by catching the ValueError — no lab, no
+    await, no live address fetch, so it is callable from a completer or a
+    table renderer.
 
     It exists because "``find_link`` resolves it" and "a command can act on
     it" are different questions, and the gap is not small: EVERY implicit link
@@ -151,36 +196,34 @@ def impairment_refusal(
     :func:`~otto.link.placement.inpath_placements` rejects — needs data this
     function does not have.
     """
-    for end in (link.a, link.b):
-        if end.host == BUILTIN_LOCAL_HOST_ID:
-            return f"{end.host!r} is otto's own path to the bed"
-    if link.impair == BUILTIN_LOCAL_HOST_ID:
+    role = local_role(link)
+    if role is LocalRole.ENDPOINT:
+        end = link.a if link.a.host == BUILTIN_LOCAL_HOST_ID else link.b
+        return f"{end.host!r} is otto's own path to the bed"
+    if role is LocalRole.MIDDLEBOX:
         return f"the middlebox {link.impair!r} is otto's own path to the bed"
     if link.impair:
         return None
-    origins = {
-        FlowDirection.A_TO_B: link.a,
-        FlowDirection.B_TO_A: link.b,
-    }
-    unnamed = [origins[d].host for d in origins if d in directions and origins[d].interface is None]
+    unnamed = unnamed_origins(link, directions)
     if unnamed:
-        return f"{', '.join(repr(h) for h in unnamed)} has no named interface"
+        hosts = ", ".join(repr(origin_end(link, d).host) for d in unnamed)
+        return f"{hosts} has no named interface"
     return None
 
 
 def endpoint_placements(link: Link, directions: Collection[FlowDirection]) -> list[Placement]:
     """Endpoint mode: each direction lands on its ORIGIN endpoint's interface."""
+    unnamed = unnamed_origins(link, directions)
+    if unnamed:
+        raise ValueError(
+            f"link {link.id!r}: endpoint {origin_end(link, unnamed[0]).host!r} has no named "
+            "interface — not impairable (spec §4)"
+        )
     out: list[Placement] = []
     for direction in (FlowDirection.A_TO_B, FlowDirection.B_TO_A):
-        if direction not in directions:
-            continue
-        end = link.a if direction is FlowDirection.A_TO_B else link.b
-        if end.interface is None:
-            raise ValueError(
-                f"link {link.id!r}: endpoint {end.host!r} has no named interface — "
-                "not impairable (spec §4)"
-            )
-        out.append(Placement(end.host, end.interface, direction))
+        if direction in directions:
+            end = origin_end(link, direction)
+            out.append(Placement(end.host, end.interface or "", direction))
     return out
 
 
@@ -199,7 +242,7 @@ def inpath_placements(
     for direction in (FlowDirection.A_TO_B, FlowDirection.B_TO_A):
         if direction not in directions:
             continue
-        toward = link.b if direction is FlowDirection.A_TO_B else link.a
+        toward = far_end(link, direction)
         netdev = _facing_netdev(addr_table, toward)
         if netdev is None:
             raise ValueError(

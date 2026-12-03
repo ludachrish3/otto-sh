@@ -1,0 +1,148 @@
+"""Host reads, privileged runs and the errors they raise for link work.
+
+Reads go through :func:`~otto.host.errors.exec_or_raise` (no privilege needed);
+mutations through :func:`~otto.host.errors.root_run_or_unreachable`. Every host
+call passes ``timeout=IMPAIR_HOST_TIMEOUT`` and a down host is a loud,
+host-named :class:`LinkHostUnreachableError`, never a skip.
+"""
+
+from typing import Any
+
+from ..errors import OttoError
+from ..host.errors import exec_or_raise, root_run_or_unreachable
+from ..host.host import is_dry_run
+
+IMPAIR_HOST_TIMEOUT = 30.0
+VERIFY_FAILED = "post-apply verify failed"
+"""How every post-apply verify mismatch's :class:`LinkCommandFailedError` message begins.
+
+The one outcome ``otto link check --live`` must tell apart from the other
+command failures: it means otto could not read back the tree it just wrote.
+"""
+
+
+class LinkHostUnreachableError(OttoError, RuntimeError):
+    """A placement host could not be reached, or never answered in time.
+
+    Nothing was learned about the netdev's qdisc state — which is why
+    ``list`` reports the link as unreachable and why the best-effort
+    timer-cancel step is allowed to skip on it.
+    """
+
+
+class LinkCommandFailedError(OttoError, RuntimeError):
+    """The host answered and the command failed (or the result was wrong).
+
+    A reachable host whose ``tc``/``ps`` is broken, a mutation that did not
+    take, a post-apply verify that observed the wrong shape. Distinct from
+    :class:`LinkHostUnreachableError` because it is a real failure about a
+    reachable host, never a scan the caller may quietly skip.
+
+    Domain-named rather than reusing
+    :class:`~otto.host.errors.HostCommandError`: an ``except`` around
+    ``impair_link`` should be able to mean "link work failed" without also
+    catching every unrelated host command a future implementation runs.
+    """
+
+
+class LinkNotMeasuredError(OttoError, RuntimeError):
+    """A device read was attempted under ``--dry-run``, where none may happen.
+
+    A THIRD outcome, and neither of the two above: the host was not reached
+    AND did not answer — it was never asked. ``--dry-run`` is documented as
+    "Preview without running commands", so every answer this package gives
+    under one has to come from lab data and the user's own arguments.
+
+    ``exec_read`` raises this rather than letting ``BaseHost.exec``'s synthetic
+    reply through, because that reply WAS ``Status.Skipped`` (``is_ok`` is
+    ``True``) with the literal value ``"[DRY RUN] Command not executed"`` and
+    this package PARSES it: the impairer saw ``"[DRY"`` as ``tokens[0]`` and
+    reported the netdev CLEAN, ``parse_ip_addr`` yielded an EMPTY address table
+    so the two self-lockout refusals could not match, and ``impair_link``'s
+    post-apply verify compared one fabrication against another. A raise cannot
+    be mistaken for a measurement; a clean read can.
+
+    The primitive has since been hardened to return a ``Status.NotRun``
+    decline whose ``value`` raises
+    (:exc:`~otto.result.CommandNotRunError`), so those parses would now break
+    instead of lying. This backstop STAYS: it names the link and the read, it
+    is raised before any device call is even attempted, and belt-and-braces is
+    the design's stated position.
+
+    ``RuntimeError``, like the two errors above, because three consumers bucket
+    on that base and all three must keep working: :func:`~otto.link.manage.read_link_states`
+    promises never to raise per link, :func:`~otto.link.manage.repair_all` collects a
+    ``RuntimeError`` as a failure rather than aborting the sweep, and the CLI
+    catches ``ValueError``/``RuntimeError``. A class outside that hierarchy
+    would escape all three.
+    """
+
+
+async def exec_read(host: Any, cmd: str) -> Any:
+    """Run a read-only *cmd* on *host*; timeout/transport errors are host-named.
+
+    The shared :func:`~otto.host.errors.exec_or_raise` sequence with this
+    package's OWN pair of errors substituted — transport, then timed-out, then
+    non-ok. The messages are unchanged because they are where that helper's
+    pattern came from.
+
+    **THE DRY-RUN BACKSTOP LIVES HERE**, at the single funnel every read in
+    this package goes through — :func:`~otto.link.sitecore.read_site`, the
+    placement resolver's address-table read and the timer cancels all arrive
+    by it. A dry run reaching this line
+    means some path above forgot to short-circuit, and the ONLY safe answer is
+    to fail loudly: ``BaseHost.exec`` would otherwise hand back an ``is_ok``
+    ``CommandResult`` whose value is a banner, and every caller here PARSES
+    what it gets. That is the guarantee that no read path added later can
+    quietly start fabricating — see :class:`LinkNotMeasuredError`.
+
+    It is a backstop and NOT the answer. On its own it turns every command
+    into an error, which is honest and is not a product: a dry run with no
+    preview is useless rather than safe. It also cannot build one — the
+    preview needs the caller's whole intent (params, ``--port``, ``--expire``,
+    the directions), none of which is visible from a command string. So
+    ``impair_link`` and ``repair_link`` short-circuit ABOVE this, where
+    that intent lives, and never reach it.
+
+    ``read_link_state`` is the deliberate exception: it has no plan to build —
+    reading IS its whole job — so it lets this fire and catches it, which is
+    what gives ``list`` its "not read" state and keeps this arm live rather
+    than a tripwire nothing ever trips. :func:`root_run`, the MUTATING twin,
+    gets the opposite treatment: nothing parses its output, so it needs no
+    backstop, and a dry run never reaches it either.
+    """
+    if is_dry_run():
+        raise LinkNotMeasuredError(
+            f"{cmd!r} was not run on host {host.id!r}: a dry run makes no device contact, "
+            f"so nothing about this host's state was measured"
+        )
+    return await exec_or_raise(
+        host,
+        cmd,
+        timeout=IMPAIR_HOST_TIMEOUT,
+        unreachable=LinkHostUnreachableError,
+        failed=LinkCommandFailedError,
+    )
+
+
+async def root_run(host: Any, cmd: str) -> Any:
+    """Run a mutating *cmd* on *host*, sudo'd unless already root.
+
+    *cmd* must be ONE simple command: it is sent exactly as given, and
+    elevation is a prefix, so a ``;`` list, a pipe or a redirection would
+    split around it (see :func:`otto.check.fingerprint.one_command`, which
+    the check's own compound probes go through). Every command here is one
+    -- the impairer's ``tc`` lines, ``kill_command``, and
+    ``launch_command``'s single ``bash -c`` word -- so a sudoers rule naming
+    ``tc`` keeps matching. The elevate-unless-root decision and the error
+    mapping are :func:`~otto.host.errors.root_run_or_unreachable`'s, the
+    core :func:`otto.check.fingerprint.check_root_run` shares.
+
+    A non-ok result is deliberately NOT raised here — a command that reaches the
+    host but reports failure is caught by the caller's own re-read
+    (``impair_link``'s post-apply verify, ``repair_link``'s post-clear
+    re-read), never silently swallowed here.
+    """
+    return await root_run_or_unreachable(
+        host, cmd, timeout=IMPAIR_HOST_TIMEOUT, unreachable=LinkHostUnreachableError
+    )

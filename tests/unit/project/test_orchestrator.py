@@ -1537,7 +1537,7 @@ async def test_is_clean_is_false_while_a_link_carries_a_port_scoped_impairment(m
 @pytest.mark.asyncio
 async def test_is_clean_ignores_a_foreign_qdisc_because_cleanup_refuses_it(monkeypatch):
     # AGREEMENT CUTS BOTH WAYS. A qdisc otto did not create is one `repair_all`
-    # declines to touch (`_ensure_not_foreign`), deliberately — clearing it
+    # declines to touch (`ensure_not_foreign`), deliberately — clearing it
     # would clobber tc config a human put on a shared host. Reporting the lab
     # unclean for it would send every `ensure_clean` into a cleanup that
     # provably cannot change the answer.

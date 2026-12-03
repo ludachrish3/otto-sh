@@ -31,9 +31,8 @@ from ..check.verdict import FeatureResult, UnmeasuredReason, Verdict
 from ..result import CommandResult
 from ..utils import WaitTimeoutError, wait_for_async
 from .judge import judge_control, judge_delay, judge_loss, judge_port_range, judge_rate, judge_side
-from .model import Link, LinkEndpoint
 from .params import ImpairmentParams, Selector
-from .placement import FlowDirection
+from .placement import origin_end  # noqa: F401 — re-bound for the tests that import it from here
 from .probes import (
     PING_REPLY_WAIT_S,
     PROBE_TIMEOUT_S,
@@ -168,16 +167,6 @@ class _ReadFailedError(Exception):
         super().__init__(cmd)
         self.cmd = cmd
         self.result = result
-
-
-def origin_end(link: Link, direction: FlowDirection) -> LinkEndpoint:
-    """Return the endpoint *direction*'s traffic leaves from."""
-    return link.a if direction is FlowDirection.A_TO_B else link.b
-
-
-def far_end(link: Link, direction: FlowDirection) -> LinkEndpoint:
-    """Return the endpoint *direction*'s traffic travels toward."""
-    return link.b if direction is FlowDirection.A_TO_B else link.a
 
 
 async def root(ctx: ProbeCtx, cmd: str) -> CommandResult:

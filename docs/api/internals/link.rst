@@ -25,6 +25,26 @@ link internals
    :ignore-module-all:
    :members:
 
+.. automodule:: otto.link.hostio
+   :ignore-module-all:
+   :members:
+
+.. automodule:: otto.link.commands
+   :ignore-module-all:
+   :members:
+
+.. automodule:: otto.link.site
+   :ignore-module-all:
+   :members:
+
+.. automodule:: otto.link.sitecore
+   :ignore-module-all:
+   :members:
+
+.. automodule:: otto.link.resolve
+   :ignore-module-all:
+   :members:
+
 .. automodule:: otto.link.manage
    :ignore-module-all:
    :members:

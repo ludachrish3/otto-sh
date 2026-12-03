@@ -677,7 +677,7 @@ class TestDryRunListReportsNotMeasured:
         warm host — and this test IS that change, made locally: a
         `_resolve_placements` that hands back a placement without contacting
         anything. Nothing else is faked; the raise comes from the real backstop
-        under the real `_read_state`.
+        under the real `read_site`.
 
         Simulated, and deliberately not skipped as "cannot happen": the arm can
         be shown red (delete the `except LinkNotMeasuredError: raise` and this

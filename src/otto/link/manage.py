@@ -1,18 +1,21 @@
-"""Impair/repair/list orchestration — kernel qdisc state is the ONLY state.
+"""Link-level impair/repair/list orchestration — kernel qdisc state is the ONLY state.
 
-Reads go through :func:`~otto.host.host.exec_own` (no privilege needed); mutations through
-:func:`~otto.host.errors.root_run_or_unreachable`, which sends them through
-:func:`~otto.host.host.run_own`, sudo'd unless the session user is root. Every host call passes
-``timeout=_IMPAIR_HOST_TIMEOUT`` and a down host is a loud, host-named
-:class:`LinkHostUnreachableError` — never a skip (spec §9, dev-VM rule). A
-host that ANSWERS and reports failure is the other class,
-:class:`LinkCommandFailedError`; both subclass ``RuntimeError``, so a caller
+This module resolves a link to its placements, calls the per-interface core
+for each one, rolls the placements back when a later one fails, plans the dry
+run, builds the reports and reads a link's state; it calls
+:mod:`otto.link.sitecore`, :mod:`otto.link.hostio`, :mod:`otto.link.commands`,
+:mod:`otto.link.site` and :mod:`otto.link.resolve` for the rest (the
+architecture page's network subsystem says what each one decides).
+
+A down host is a loud, host-named :class:`~otto.link.hostio.LinkHostUnreachableError`,
+never a skip. A host that ANSWERS and reports failure is the other class,
+:class:`~otto.link.hostio.LinkCommandFailedError`; both subclass ``RuntimeError``, so a caller
 that only wants "something went wrong" is unaffected, but ``list`` and the
 timer-cancel hygiene step both act on the difference.
 
 These four functions — :func:`impair_link`, :func:`repair_link`,
 :func:`repair_all`, :func:`read_link_states` — plus :func:`find_link` ARE the
-public API (spec's single-API constraint): the CLI, the future GUI topology
+public API: the CLI, the future GUI topology
 overlay, and any direct importer call exactly these. ``otto link check``
 also shares the lookups those five resolve a link with —
 :func:`resolve_directions`, :func:`lab_host` and :func:`read_link_state` —
@@ -21,49 +24,58 @@ prints or knows about exit codes/colors.
 """
 
 import contextlib
-from collections.abc import Callable
 from dataclasses import dataclass
 from dataclasses import field as dc_field
 from typing import TYPE_CHECKING, Any
 
 from typing_extensions import final
 
-from ..errors import OttoError
 from ..host.builtin_hosts import BUILTIN_LOCAL_HOST_ID
-from ..host.daemon import kill_command, launch_command, refuse_if_launch_wrapper_needs_bash
-from ..host.errors import exec_or_raise, root_run_or_unreachable
+from ..host.daemon import launch_command, refuse_if_launch_wrapper_needs_bash
 from ..host.host import is_dry_run
 from ..result import CommandResult
+from .commands import single_command
+from .hostio import IMPAIR_HOST_TIMEOUT as _IMPAIR_HOST_TIMEOUT  # noqa: F401 — re-bound for the modules and tests that import it from here
+from .hostio import (
+    VERIFY_FAILED,  # noqa: F401 — re-bound for the modules and tests that import it from here
+    LinkCommandFailedError,
+    LinkHostUnreachableError,
+    LinkNotMeasuredError,
+)
+from .hostio import exec_read as _exec
+from .hostio import root_run as _root_run
 from .impairer import build_impairer
 from .model import Link
 from .params import (
-    FIRST_SELECTOR_BAND,
-    MAX_SELECTORS,
     ImpairmentParams,
     LinkImpairer,
     ScopedState,
     Selector,
-    collides,
-    equivalent,
 )
 from .placement import (
     BOTH_DIRECTIONS,
     FlowDirection,
     Placement,
-    endpoint_placements,
     ensure_not_hop_transit,
-    ensure_not_local_link,
     ensure_not_mgmt,
     impairment_refusal,
     inpath_placements,
     parse_ip_addr,
 )
-from .sentinel import (
-    IMPAIR_PS_COMMAND,
-    ImpairTimer,
-    encode_impair_sentinel,
-    encode_impair_sentinel_v3,
-    parse_impair_ps,
+from .resolve import lab_placements
+from .sentinel import timer_sentinel
+from .site import SiteOwner, site_of
+from .sitecore import (
+    cancel_all_timers,  # noqa: F401 — re-bound for the bed reap and tests that import it from here
+    cancel_site_timers,
+    clear_site,
+    impair_site,
+    launch_whole_timer,
+    read_site,
+    restore_site,
+)
+from .sitecore import (
+    ensure_selector_capable as _ensure_selector_capable,
 )
 
 if TYPE_CHECKING:
@@ -71,72 +83,8 @@ if TYPE_CHECKING:
 
     from ..lab_view import LabView
 
-_IMPAIR_HOST_TIMEOUT = 30.0
-VERIFY_FAILED = "post-apply verify failed"
-"""How every post-apply verify mismatch's :class:`LinkCommandFailedError` message begins.
-
-The one outcome ``otto link check --live`` must tell apart from the other
-command failures: it means otto could not read back the tree it just wrote.
-"""
 _BOTH = BOTH_DIRECTIONS
 _ADDR_SHOW_COMMAND = "ip -o addr show"
-
-
-class LinkHostUnreachableError(OttoError, RuntimeError):
-    """A placement host could not be reached, or never answered in time.
-
-    Nothing was learned about the netdev's qdisc state — which is why
-    ``list`` reports the link as unreachable and why the best-effort
-    timer-cancel step is allowed to skip on it.
-    """
-
-
-class LinkCommandFailedError(OttoError, RuntimeError):
-    """The host answered and the command failed (or the result was wrong).
-
-    A reachable host whose ``tc``/``ps`` is broken, a mutation that did not
-    take, a post-apply verify that observed the wrong shape. Distinct from
-    :class:`LinkHostUnreachableError` because it is a real failure about a
-    reachable host, never a scan the caller may quietly skip.
-
-    Domain-named rather than reusing
-    :class:`~otto.host.errors.HostCommandError`: an ``except`` around
-    ``impair_link`` should be able to mean "link work failed" without also
-    catching every unrelated host command a future implementation runs.
-    """
-
-
-class LinkNotMeasuredError(OttoError, RuntimeError):
-    """A device read was attempted under ``--dry-run``, where none may happen.
-
-    A THIRD outcome, and neither of the two above: the host was not reached
-    AND did not answer — it was never asked. ``--dry-run`` is documented as
-    "Preview without running commands", so every answer this package gives
-    under one has to come from lab data and the user's own arguments.
-
-    ``_exec`` raises this rather than letting ``BaseHost.exec``'s synthetic
-    reply through, because that reply WAS ``Status.Skipped`` (``is_ok`` is
-    ``True``) with the literal value ``"[DRY RUN] Command not executed"`` and
-    this package PARSES it: the impairer saw ``"[DRY"`` as ``tokens[0]`` and
-    reported the netdev CLEAN, ``parse_ip_addr`` yielded an EMPTY address table
-    so the two self-lockout refusals could not match, and ``impair_link``'s
-    post-apply verify compared one fabrication against another. A raise cannot
-    be mistaken for a measurement; a clean read can.
-
-    The primitive has since been hardened to return a ``Status.NotRun``
-    decline whose ``value`` raises
-    (:exc:`~otto.result.CommandNotRunError`), so those parses would now break
-    instead of lying. This backstop STAYS: it names the link and the read, it
-    is raised before any device call is even attempted, and belt-and-braces is
-    the design's stated position (see the dry-run contract spec, section 4).
-
-    ``RuntimeError``, like the two errors above, because three consumers bucket
-    on that base and all three must keep working: :func:`read_link_states`
-    promises never to raise per link, :func:`repair_all` collects a
-    ``RuntimeError`` as a failure rather than aborting the sweep, and the CLI
-    catches ``ValueError``/``RuntimeError``. A class outside that hierarchy
-    would escape all three.
-    """
 
 
 @final
@@ -450,75 +398,6 @@ def _refuse_out_of_scope_link(lab: Any, ident: str) -> None:
                 ) from refused
 
 
-async def _exec(host: Any, cmd: str) -> Any:
-    """Run a read-only *cmd* on *host*; timeout/transport errors are host-named.
-
-    The shared :func:`~otto.host.errors.exec_or_raise` sequence with this
-    package's OWN pair of errors substituted — transport, then timed-out, then
-    non-ok. The messages are unchanged because they are where that helper's
-    pattern came from.
-
-    **THE DRY-RUN BACKSTOP LIVES HERE**, at the single funnel every read in
-    this package goes through — :func:`_read_state`, :func:`_resolve_placements`
-    and ``_cancel_timers`` all arrive by it. A dry run reaching this line
-    means some path above forgot to short-circuit, and the ONLY safe answer is
-    to fail loudly: ``BaseHost.exec`` would otherwise hand back an ``is_ok``
-    ``CommandResult`` whose value is a banner, and every caller here PARSES
-    what it gets. That is the guarantee that no read path added later can
-    quietly start fabricating — see :class:`LinkNotMeasuredError`.
-
-    It is a backstop and NOT the answer. On its own it turns every command
-    into an error, which is honest and is not a product: a dry run with no
-    preview is useless rather than safe. It also cannot build one — the
-    preview needs the caller's whole intent (params, ``--port``, ``--expire``,
-    the directions), none of which is visible from a command string. So
-    :func:`impair_link` and :func:`repair_link` short-circuit ABOVE this, where
-    that intent lives, and never reach it.
-
-    :func:`read_link_state` is the deliberate exception: it has no plan to build —
-    reading IS its whole job — so it lets this fire and catches it, which is
-    what gives ``list`` its "not read" state and keeps this arm live rather
-    than a tripwire nothing ever trips. :func:`_root_run`, the MUTATING twin,
-    gets the opposite treatment: nothing parses its output, so it needs no
-    backstop, and a dry run never reaches it either.
-    """
-    if is_dry_run():
-        raise LinkNotMeasuredError(
-            f"{cmd!r} was not run on host {host.id!r}: a dry run makes no device contact, "
-            f"so nothing about this host's state was measured"
-        )
-    return await exec_or_raise(
-        host,
-        cmd,
-        timeout=_IMPAIR_HOST_TIMEOUT,
-        unreachable=LinkHostUnreachableError,
-        failed=LinkCommandFailedError,
-    )
-
-
-async def _root_run(host: Any, cmd: str) -> Any:
-    """Run a mutating *cmd* on *host*, sudo'd unless already root.
-
-    *cmd* must be ONE simple command: it is sent exactly as given, and
-    elevation is a prefix, so a ``;`` list, a pipe or a redirection would
-    split around it (see :func:`otto.check.fingerprint.one_command`, which
-    the check's own compound probes go through). Every command here is one
-    -- the impairer's ``tc`` lines, ``kill_command``, and
-    ``launch_command``'s single ``bash -c`` word -- so a sudoers rule naming
-    ``tc`` keeps matching. The elevate-unless-root decision and the error
-    mapping are :func:`~otto.host.errors.root_run_or_unreachable`'s, the
-    core :func:`otto.check.fingerprint.check_root_run` shares.
-
-    A non-ok result is deliberately NOT raised here — a command that reaches the
-    host but reports failure is caught by the caller's own re-read
-    (:func:`impair_link`'s post-apply verify, :func:`repair_link`'s post-clear
-    re-read), never silently swallowed here.
-    """
-    return await root_run_or_unreachable(
-        host, cmd, timeout=_IMPAIR_HOST_TIMEOUT, unreachable=LinkHostUnreachableError
-    )
-
-
 def lab_host(lab: Any, host_id: str) -> Any:
     """Look up *host_id* in *lab*; a miss is a rich :class:`ValueError`.
 
@@ -651,35 +530,6 @@ def _hop_dependents(lab: Any, transit_host_id: str) -> list[tuple[str, str]]:
     return dependents
 
 
-def _clearable_directions(
-    link: Link, directions: frozenset[FlowDirection]
-) -> frozenset[FlowDirection]:
-    """Narrow *directions* to those whose origin endpoint names an interface.
-
-    A bare endpoint could never have been impaired —
-    :func:`~otto.link.placement.endpoint_placements` refuses to place there —
-    so the direction provably holds no otto state and dropping it loses
-    nothing. Dropping rather than raising is what lets a clear finish the
-    OTHER direction: ``impair --from <the named end>`` against a link whose far
-    end is bare is explicitly supported (:func:`~otto.link.placement.impairment_refusal`
-    documents it), and a bare far end used to make the resulting impairment
-    unrepairable — ``repair`` resolves both directions and died on the one that
-    could hold nothing.
-
-    When NO direction survives there is nothing to clear anywhere, and the link
-    is refused as before so ``repair --all`` still skips it and names it.
-    """
-    origins = {FlowDirection.A_TO_B: link.a, FlowDirection.B_TO_A: link.b}
-    named = frozenset(d for d in directions if origins[d].interface is not None)
-    if not named:
-        bare = ", ".join(repr(origins[d].host) for d in sorted(directions, key=lambda d: d.value))
-        raise ValueError(
-            f"link {link.id!r}: no endpoint names an interface ({bare}) — "
-            "nothing could have been impaired here (spec §4)"
-        )
-    return named
-
-
 async def _resolve_placements(
     lab: Any, link: Link, directions: frozenset[FlowDirection], *, clearing: bool = False
 ) -> list[Placement]:
@@ -704,17 +554,13 @@ async def _resolve_placements(
     applies at the read, and a clearing call resolves no address table at all —
     the fetch existed only to feed the two guards being skipped.
     """
-    ensure_not_local_link(link)
     tables: dict[str, dict[str, list["IPv4Interface"]]] = {}
-    if link.impair:
-        middlebox = lab_host(lab, link.impair)
+    placements = lab_placements(link, directions, clearing=clearing)
+    if placements is None:
+        middlebox = lab_host(lab, link.impair or "")
         table = parse_ip_addr((await _exec(middlebox, _ADDR_SHOW_COMMAND)).value)
-        tables[link.impair] = table
-        placements = inpath_placements(link, link.impair, table, directions)
-    elif clearing:
-        placements = endpoint_placements(link, _clearable_directions(link, directions))
-    else:
-        placements = endpoint_placements(link, directions)
+        tables[link.impair or ""] = table
+        placements = inpath_placements(link, link.impair or "", table, directions)
     if clearing:
         return placements
     dependents: dict[str, list[tuple[str, str]]] = {}
@@ -730,50 +576,6 @@ async def _resolve_placements(
     return placements
 
 
-async def _read_state(host: Any, impairer: LinkImpairer, netdev: str) -> ScopedState:
-    """Read *netdev*'s full impairment shape on *host* as a :class:`ScopedState`.
-
-    Scoped-capable impairers read qdisc + filters and discriminate all four
-    kinds; legacy impairers keep their single-command read and can only ever
-    report ``clean`` or ``whole`` (their read contract predates selectors).
-    """
-    if impairer.supports_selectors:
-        qdisc_cmd, filter_cmd = impairer.scoped_read_commands(netdev=netdev)
-        qdisc_out = (await _exec(host, qdisc_cmd)).value
-        filter_out = (await _exec(host, filter_cmd)).value
-        return impairer.parse_scoped(qdisc_output=qdisc_out, filter_output=filter_out)
-    params = impairer.parse_read((await _exec(host, impairer.read_command(netdev))).value)
-    return ScopedState.whole_link(params=params) if params is not None else ScopedState.clean()
-
-
-def _ensure_not_foreign(host: Any, netdev: str, state: ScopedState) -> None:
-    """Refuse to mutate a root qdisc otto did not generate (spec §1).
-
-    A ``ValueError``, matching this module's convention for a STRUCTURAL
-    refusal (``find_link``, ``resolve_directions``, the exclusivity raises): nothing
-    failed, otto is declining. That is what makes :func:`repair_all` skip the
-    link rather than collect it as a failure — a foreign qdisc was never
-    otto's impairment, so "repair every link" has nothing to do here. The
-    single-link paths still refuse loudly: the CLI catches ``ValueError`` and
-    ``RuntimeError`` alike.
-    """
-    if state.kind == "foreign":
-        raise ValueError(
-            f"{host.id}/{netdev} has a foreign qdisc otto did not create — "
-            "refusing to modify it (clear it manually with tc if it is expendable)"
-        )
-
-
-async def _apply_or_clear(
-    host: Any, impairer: LinkImpairer, netdev: str, merged: ImpairmentParams
-) -> None:
-    """Replace *netdev*'s qdisc with *merged*, or clear it when *merged* is empty."""
-    if merged.is_empty():
-        await _root_run(host, impairer.clear_command(netdev))
-    else:
-        await _root_run(host, impairer.apply_command(netdev, params=merged))
-
-
 async def _cancel_timers(
     host: Any,
     link_id: str,
@@ -784,58 +586,10 @@ async def _cancel_timers(
 ) -> int:
     """Kill live expire-timers for (*link_id*, *netdev*) on *host*, scoped.
 
-    ``everything=True`` reaps every v1 AND per-selector (v2/v3) timer (bare
-    repair). Otherwise ``selector=None`` matches only v1 whole-link timers
-    (today's exact semantics — scoped state can't hold v1 timers,
-    exclusivity guarantees it) and ``selector=S`` matches only S's own
-    per-selector (v2/v3) timer.
-
-    Best-effort ONLY against an unreachable host: cancellation is a hygiene
-    step, not the operation itself, and every caller's next ``_exec`` on the
-    same host raises loudly anyway. A reachable host whose ``ps`` FAILED is
-    not hygiene — it means the scan cannot see the timers that are about to
-    fire against state this call is changing — so that propagates, as does
-    any bare ``RuntimeError`` from the host stack beneath.
-
-    Deliberately NOT widened the way :func:`read_link_state`'s read arms were:
-    this is a MUTATING path, where raising IS the right answer. The outcome is
-    unchanged either way — the caller's very next ``_read_state`` hits the
-    same dead session and raises — so the only difference is that the failure
-    now names the step that actually failed rather than the one after it.
+    See :func:`~otto.link.sitecore.cancel_site_timers` for what each argument
+    selects and why only an unreachable host is skipped.
     """
-    return await _cancel_timers_matching(
-        host,
-        lambda t: (
-            t.link_id == link_id and t.netdev == netdev and (everything or t.selector == selector)
-        ),
-    )
-
-
-async def cancel_all_timers(host: Any) -> int:
-    """Kill every live otto expire-timer on *host*, whatever its link or netdev.
-
-    The bed reap's sweep: a timer is otto's by its sentinel, including one on a
-    link a test created and never declared. Same scan-and-kill as
-    ``_cancel_timers``, with the one predicate that matches every timer.
-    """
-    return await _cancel_timers_matching(host, lambda _timer: True)
-
-
-async def _cancel_timers_matching(host: Any, keep: "Callable[[ImpairTimer], bool]") -> int:
-    """Kill every timer the sentinel scan lists that *keep* accepts: the one scan-and-kill.
-
-    Best-effort against an unreachable host (0, no error); a reachable host
-    whose scan fails propagates. See ``_cancel_timers`` for why.
-    """
-    try:
-        result = await _exec(host, IMPAIR_PS_COMMAND)
-    except LinkHostUnreachableError:
-        return 0
-    pids = [t.pid for t in parse_impair_ps(result.value) if keep(t)]
-    if not pids:
-        return 0
-    await _root_run(host, kill_command(pids))
-    return len(pids)
+    return await cancel_site_timers(host, link_id, netdev, selector=selector, everything=everything)
 
 
 def _expire_refusal_context(sentinel: str | None = None) -> str:
@@ -875,7 +629,7 @@ async def _launch_daemon(host: Any, sentinel: str, argv: list[str]) -> "TimerLau
     already been applied and verified by the time we get here, so the refusal
     propagates into ``impair_link``'s no-half-impairments handler and the
     mutation is rolled back. What it replaces is worse than a wasted round
-    trip. :func:`_root_run` deliberately does not raise on a non-ok result -- a
+    trip. :func:`~otto.link.hostio.root_run` deliberately does not raise on a non-ok result -- a
     qdisc mutation's failure is caught by the caller's own re-read instead --
     and NOTHING re-reads after a timer launch, so on a bash-less host the launch
     line used to come back ``bash: not found``, be discarded, and leave
@@ -917,216 +671,19 @@ async def launch_clear_timer(
     """Launch a detached, sentinel-tagged timer that runs *clear_command* after *expire* seconds.
 
     Public so ``otto link check`` can drive the SAME timer path
-    ``impair --expire`` uses (``_launch_timer``, below, now a one-line
-    call to this) rather than a second, drifting reimplementation.
+    ``impair --expire`` uses rather than a second, drifting reimplementation.
     """
-    sentinel = encode_impair_sentinel(link_id, netdev)
-    argv = ["bash", "-c", f"sleep {int(expire)} && {clear_command}"]
+    return await launch_whole_timer(
+        host, link_id, netdev, clear_command, expire, launch=_launch_through_daemon
+    )
+
+
+async def _launch_through_daemon(host: Any, sentinel: str, argv: list[str]) -> TimerLaunch:
+    """Hand a launch to :func:`_launch_daemon`, looked up at call time."""
     return await _launch_daemon(host, sentinel, argv)
 
 
-async def _launch_timer(
-    host: Any, link: Link, placement: Placement, impairer: LinkImpairer, expire: int
-) -> None:
-    """Launch a detached, sentinel-tagged timer that clears *placement* after *expire*s."""
-    await launch_clear_timer(
-        host, link.id, placement.netdev, impairer.clear_command(placement.netdev), expire
-    )
-
-
-def _assign_band(link_id: str, host: Any, netdev: str, state: ScopedState) -> int:
-    """Lowest free selector band; a full tree is a loud cap error (spec §1)."""
-    used = {band for band, _params in state.selectors.values()}
-    for band in range(FIRST_SELECTOR_BAND, FIRST_SELECTOR_BAND + MAX_SELECTORS):
-        if band not in used:
-            return band
-    raise ValueError(
-        f"link {link_id} already has {MAX_SELECTORS} port-scoped impairments on "
-        f"{host.id}/{netdev} (limit {MAX_SELECTORS}) — repair one first"
-    )
-
-
-def _ensure_selector_capable(host: Any, impairer: LinkImpairer) -> None:
-    """--port routed to a non-supporting impairer is a loud capability error."""
-    if not impairer.supports_selectors:
-        name = getattr(host, "impairer", None) or type(impairer).__name__
-        raise ValueError(
-            f"impairer {name!r} does not support port-scoped impairment (--port); "
-            f"host {host.id!r} needs a selector-capable impairer"
-        )
-
-
-def _repair_hint(link: Link, selector: Selector) -> str:
-    """Build the exact ``otto link repair`` line that clears *selector* — for refusal text."""
-    port = str(selector.port) if selector.end is None else f"{selector.port}:{selector.end}"
-    flags = f"--port {port}"
-    if selector.proto:
-        flags += f" --proto {selector.proto}"
-    if selector.side:
-        flags += f" --side {selector.side}"
-    return f"otto link repair {link.name or link.id} {flags}"
-
-
-def _ensure_no_collision(
-    host: Any, link: Link, placement: Placement, state: ScopedState, selector: Selector
-) -> None:
-    """Refuse *selector* when it overlaps an existing one without strict nesting.
-
-    A ``ValueError`` — this module's structural refusal: nothing failed, otto
-    is declining, and no state has been touched. Overlapping selectors must
-    nest so "the narrowest wins" always names one of them; see
-    :func:`~otto.link.params.collides`.
-    """
-    for existing in state.selectors:
-        if not collides(selector, existing):
-            continue
-        same_scope = selector.protos == existing.protos and selector.sides == existing.sides
-        reason = "same scope" if same_scope else "neither scope is narrower"
-        lo, hi = max(selector.port, existing.port), min(selector.last, existing.last)
-        span = str(lo) if lo == hi else f"{lo}:{hi}"
-        # A selector that already names both proto and side has no narrower
-        # scope, so offering to narrow it would be advice nobody can follow.
-        narrow = (
-            "narrow it (--proto/--side on the CLI, proto/side on the API) so it "
-            f"nests inside {existing.describe()}, "
-            if selector.proto is None or selector.side is None
-            else ""
-        )
-        raise ValueError(
-            f"{selector.describe()} collides with {existing.describe()} on "
-            f"{link.name or link.id} {placement.direction.value} "
-            f"({host.id}/{placement.netdev}): {reason}, overlapping ports {span}. "
-            f"Clear it first ({_repair_hint(link, existing)}), {narrow}"
-            "or choose a non-overlapping range."
-        )
-
-
-async def _launch_selector_timer(
-    host: Any,
-    link: Link,
-    placement: Placement,
-    impairer: LinkImpairer,
-    selector: Selector,
-    band: int,
-    expire: int,
-) -> None:
-    """Detached v3 timer clearing one selector after *expire* seconds.
-
-    The timer can't know whether it will be the LAST selector when it fires,
-    so the script ends with a conditional root cleanup: if no filters remain
-    under the scoped root, delete the root — restoring pristine, per spec §2
-    'clearing the last selector deletes the root'.
-    """
-    sentinel = encode_impair_sentinel_v3(link.id, placement.netdev, selector)
-    clear_seq = " && ".join(
-        impairer.scoped_clear_selector_commands(
-            netdev=placement.netdev, band=band, selector=selector
-        )
-    )
-    filter_show = impairer.scoped_read_commands(netdev=placement.netdev)[1]
-    root_del = impairer.clear_command(placement.netdev)
-    script = (
-        f'sleep {int(expire)} && {clear_seq} && if [ -z "$({filter_show})" ]; then {root_del}; fi'
-    )
-    await _launch_daemon(host, sentinel, ["bash", "-c", script])
-
-
-def _expected_scoped_mapping(
-    state: ScopedState, selector: Selector, merged: ImpairmentParams
-) -> dict[Selector, ImpairmentParams]:
-    """Build the post-mutation selector->params mapping the verify re-read must show."""
-    expected = {sel: params for sel, (_band, params) in state.selectors.items()}
-    if merged.is_empty():
-        expected.pop(selector, None)
-    else:
-        expected[selector] = merged
-    return expected
-
-
-def _verify_scoped(
-    host: Any,
-    placement: Placement,
-    expected: dict[Selector, ImpairmentParams],
-    observed: ScopedState,
-) -> None:
-    """Post-apply verify for a scoped mutation: same selectors, equivalent params."""
-    observed_map = {sel: params for sel, (_band, params) in observed.selectors.items()}
-    ok = (
-        (observed.kind == "scoped" or (observed.kind == "clean" and not expected))
-        and set(observed_map) == set(expected)
-        and all(equivalent(a=observed_map[sel], b=expected[sel]) for sel in expected)
-    )
-    if not ok:
-        exp_text = ", ".join(f"{s.describe()} [{p.describe()}]" for s, p in expected.items()) or (
-            "clean"
-        )
-        obs_text = (
-            ", ".join(f"{s.describe()} [{p.describe()}]" for s, p in observed_map.items())
-            or observed.kind
-        )
-        raise LinkCommandFailedError(
-            f"{VERIFY_FAILED} on {host.id}/{placement.netdev}: "
-            f"expected [{exp_text}], observed [{obs_text}]"
-        )
-
-
-async def _apply_selector(
-    host: Any,
-    link: Link,
-    placement: Placement,
-    impairer: LinkImpairer,
-    state: ScopedState,
-    selector: Selector,
-    merged: ImpairmentParams,
-) -> int | None:
-    """One selector's mutation on one placement (state already exclusivity-checked).
-
-    Returns the band the selector landed in, or ``None`` when the call was a
-    clear (merged-to-empty). The caller launches any expire timer AFTER its
-    own verify succeeds — the fresh-timer-only-after-verify invariant is
-    today's rule, unchanged.
-    """
-    netdev = placement.netdev
-    prior = state.selectors.get(selector)
-    if merged.is_empty():
-        if prior is None:
-            return None
-        if len(state.selectors) == 1:
-            await _root_run(host, impairer.clear_command(netdev))
-        else:
-            for cmd in impairer.scoped_clear_selector_commands(
-                netdev=netdev, band=prior[0], selector=selector
-            ):
-                await _root_run(host, cmd)
-        return None
-    band = prior[0] if prior is not None else _assign_band(link.id, host, netdev, state)
-    if state.kind == "clean":
-        await _root_run(host, impairer.scoped_root_command(netdev=netdev))
-    await _root_run(host, impairer.scoped_band_command(netdev=netdev, band=band, params=merged))
-    if prior is None:
-        for cmd in impairer.scoped_filter_commands(netdev=netdev, band=band, selector=selector):
-            await _root_run(host, cmd)
-    return band
-
-
 _RollbackEntry = tuple[Placement, Any, LinkImpairer, ScopedState]
-
-
-async def _restore_state(
-    host: Any, impairer: LinkImpairer, netdev: str, state: ScopedState
-) -> None:
-    """Rebuild *netdev* to exactly *state* (clean / whole params / full scoped mapping)."""
-    if state.kind == "whole" and state.whole is not None:
-        await _root_run(host, impairer.apply_command(netdev, params=state.whole))
-        return
-    await _root_run(host, impairer.clear_command(netdev))
-    if state.kind != "scoped":
-        return
-    await _root_run(host, impairer.scoped_root_command(netdev=netdev))
-    for selector, (band, params) in state.selectors.items():
-        await _root_run(host, impairer.scoped_band_command(netdev=netdev, band=band, params=params))
-        for cmd in impairer.scoped_filter_commands(netdev=netdev, band=band, selector=selector):
-            await _root_run(host, cmd)
 
 
 async def _rollback(
@@ -1157,37 +714,7 @@ async def _rollback(
     for placement, host, impairer, prior in reversed(entries):
         with contextlib.suppress(Exception):
             await _cancel_timers(host, link_id, placement.netdev, selector=selector)
-            await _restore_state(host, impairer, placement.netdev, prior)
-
-
-def _describe_state(params: ImpairmentParams | None) -> str:
-    """Human summary of a placement state for error text (``None`` = clean)."""
-    return params.describe() if params is not None else "clean"
-
-
-def _raise_verify_mismatch(
-    host: Any,
-    placement: Placement,
-    expected: ImpairmentParams | None,
-    observed: ImpairmentParams | None,
-) -> None:
-    """Raise for a post-apply verify mismatch (TRY301: kept out of the try body)."""
-    raise LinkCommandFailedError(
-        f"{VERIFY_FAILED} on {host.id}/{placement.netdev}: "
-        f"expected [{_describe_state(expected)}], observed [{_describe_state(observed)}]"
-    )
-
-
-def _raise_scoped_exclusivity(link_id: str) -> None:
-    """Raise for a bare impair hitting port-scoped state (TRY301: kept out of the try body)."""
-    raise ValueError(
-        f"link {link_id} has port-scoped impairments — repair them first or impair with --port"
-    )
-
-
-def _raise_whole_link_exclusivity(link_id: str) -> None:
-    """Raise for a scoped impair hitting whole-link state (TRY301: kept out of the try body)."""
-    raise ValueError(f"link {link_id} has a whole-link impairment — repair it first")
+            await restore_site(host, impairer, site_of(placement), prior)
 
 
 ####################
@@ -1263,20 +790,19 @@ def _planned_placements(
       sentence about a fabricated measurement, and the wrong story for the
       actual cause.
 
-    ``ensure_not_local_link`` runs here, exactly as it does at the top of
-    :func:`_resolve_placements`: it needs no lab and no device, so a dry run
+    Both go through :func:`~otto.link.resolve.lab_placements`, which refuses a local
+    link before anything else: it needs no lab and no device, so a dry run
     refuses a local link for the same reason and with the same message a real
     run does.
     """
-    ensure_not_local_link(link)
-    if link.impair:
+    placements = lab_placements(link, directions)
+    if placements is None:
         # Resolves the middlebox so a lab-data error (a link naming a host that
         # is not in the lab, or one outside the run's scope) is still the loud
         # ValueError a real run raises, rather than being lost behind "could
         # not be resolved".
-        lab_host(lab, link.impair)
-        return None
-    return endpoint_placements(link, directions)
+        lab_host(lab, link.impair or "")
+    return placements
 
 
 def _plan_one_placement(
@@ -1318,9 +844,10 @@ def _plan_one_placement(
         desc = as_if_clean.describe() or "clear this selector"
         lines = [f"{where}: {selector.describe()} {desc}"]
     elif as_if_clean.is_empty():
-        lines = [f"{where}: {impairer.clear_command(placement.netdev)}"]
+        lines = [f"{where}: {single_command(impairer, placement.netdev, ScopedState.clean())}"]
     else:
-        lines = [f"{where}: {impairer.apply_command(placement.netdev, params=as_if_clean)}"]
+        whole = ScopedState.whole_link(params=as_if_clean)
+        lines = [f"{where}: {single_command(impairer, placement.netdev, whole)}"]
     if expire is not None:
         lines.append(f"{where}: launch an expire timer that clears it after {expire}s")
     return lines
@@ -1377,11 +904,7 @@ def _plan_impair(
         if selector is not None:
             _ensure_selector_capable(host, impairer)
         if expire is not None:
-            sentinel = (
-                encode_impair_sentinel_v3(link.id, placement.netdev, selector)
-                if selector is not None
-                else encode_impair_sentinel(link.id, placement.netdev)
-            )
+            sentinel = timer_sentinel(link.id, placement.netdev, selector)
             refuse_if_launch_wrapper_needs_bash(host, attempted=_expire_refusal_context(sentinel))
         would.extend(_plan_one_placement(placement, impairer, params, selector, expire))
     if selector is not None:
@@ -1438,7 +961,7 @@ def _plan_repair(lab: Any, link: Link, *, selector: Selector | None) -> DryRunPl
         where = f"{placement.host_id}/{placement.netdev}"
         if selector is None:
             would.append(
-                f"{where}: {impairer.clear_command(placement.netdev)} "
+                f"{where}: {single_command(impairer, placement.netdev, ScopedState.clean())} "
                 f"(only if the netdev carries otto impairment)"
             )
             would.append(f"{where}: cancel every live expire timer for this link")
@@ -1534,54 +1057,24 @@ async def impair_link(
         for placement in placements:
             host = lab_host(lab, placement.host_id)
             impairer = _impairer_for(host)
-            if selector is not None:
-                _ensure_selector_capable(host, impairer)
-            await _cancel_timers(host, link.id, placement.netdev, selector=selector)
-            state = await _read_state(host, impairer, placement.netdev)
-            _ensure_not_foreign(host, placement.netdev, state)
-            if selector is None and state.kind == "scoped":
-                _raise_scoped_exclusivity(link.id)
-            if selector is not None and state.kind == "whole":
-                _raise_whole_link_exclusivity(link.id)
-            if selector is not None:
-                _ensure_no_collision(host, link, placement, state, selector)
-            # Register the rollback entry BEFORE mutating: a verify or timer
-            # failure on THIS placement must roll its own just-applied mutation
-            # back too, not only the earlier placements' (final-review 2026-07-10).
-            rollback_entries.append((placement, host, impairer, state))
-            if selector is not None:
-                prior_entry = state.selectors.get(selector)
-                base = prior_entry[1] if prior_entry is not None else ImpairmentParams()
-                merged = params.merged_over(base=base)
-                merged.validate()
-                band = await _apply_selector(
-                    host, link, placement, impairer, state, selector, merged
-                )
-                expected_map = _expected_scoped_mapping(state, selector, merged)
-                observed_state = await _read_state(host, impairer, placement.netdev)
-                _verify_scoped(host, placement, expected_map, observed_state)
-                if expire is not None and band is not None:
-                    await _launch_selector_timer(
-                        host, link, placement, impairer, selector, band, expire
-                    )
-                applied.append(AppliedPlacement(placement, merged, selector))
-                continue
-            base = state.whole if state.whole is not None else ImpairmentParams()
-            merged = params.merged_over(base=base)
-            merged.validate()
-            await _apply_or_clear(host, impairer, placement.netdev, merged)
-            observed_state = await _read_state(host, impairer, placement.netdev)
-            observed = observed_state.whole
-            expected = None if merged.is_empty() else merged
-            # tc canonicalizes on display, so `observed` may spell the same
-            # impairment differently than `expected`; compare by MEANING.
-            observed_params = observed if observed is not None else ImpairmentParams()
-            expected_params = expected if expected is not None else ImpairmentParams()
-            if not equivalent(a=observed_params, b=expected_params):
-                _raise_verify_mismatch(host, placement, expected, observed)
-            if expire is not None:
-                await _launch_timer(host, link, placement, impairer, expire)
-            applied.append(AppliedPlacement(placement, merged))
+            owner = SiteOwner(link.id, link.name or link.id, placement.direction.value)
+            # The rollback entry is registered BEFORE anything is mutated: a
+            # verify or timer failure on THIS placement must roll its own
+            # just-applied mutation back too, not only the earlier placements'.
+            record = await impair_site(
+                host,
+                impairer,
+                site_of(placement),
+                owner,
+                params,
+                selector=selector,
+                expire=expire,
+                on_prior=lambda prior, p=placement, h=host, i=impairer: rollback_entries.append(
+                    (p, h, i, prior)
+                ),
+                launch=_launch_through_daemon,
+            )
+            applied.append(AppliedPlacement(placement, record.params, record.selector))
     except BaseException as exc:
         # BaseException, not Exception: a Ctrl+C (CancelledError) mid-impair
         # must trigger the same no-half-impairments restore. compensate()
@@ -1650,44 +1143,11 @@ async def repair_link(
             outside.append(placement)
             continue
         impairer = _impairer_for(host)
-        if selector is not None:
-            _ensure_selector_capable(host, impairer)
-        timers_cancelled += await _cancel_timers(
-            host, link.id, placement.netdev, selector=selector, everything=selector is None
-        )
-        state = await _read_state(host, impairer, placement.netdev)
-        _ensure_not_foreign(host, placement.netdev, state)
-        if selector is None:
-            if state.kind == "clean":
-                continue
-            await _root_run(host, impairer.clear_command(placement.netdev))
-            still = await _read_state(host, impairer, placement.netdev)
-            if still.kind != "clean":
-                raise LinkCommandFailedError(
-                    f"repair failed on {host.id}/{placement.netdev}: impairment still present"
-                )
+        owner = SiteOwner(link.id, link.name or link.id, placement.direction.value)
+        outcome = await clear_site(host, impairer, site_of(placement), owner, selector=selector)
+        timers_cancelled += outcome.timers_cancelled
+        if outcome.cleared:
             cleared.append(placement)
-            continue
-        if state.kind == "whole":
-            raise ValueError(
-                f"link {link.id} has a whole-link impairment — repair it without --port"
-            )
-        entry = state.selectors.get(selector)
-        if entry is None:
-            continue
-        if len(state.selectors) == 1:
-            await _root_run(host, impairer.clear_command(placement.netdev))
-        else:
-            for cmd in impairer.scoped_clear_selector_commands(
-                netdev=placement.netdev, band=entry[0], selector=selector
-            ):
-                await _root_run(host, cmd)
-        still = await _read_state(host, impairer, placement.netdev)
-        if selector in still.selectors or still.kind in ("whole", "foreign"):
-            raise LinkCommandFailedError(
-                f"repair failed on {host.id}/{placement.netdev}: impairment still present"
-            )
-        cleared.append(placement)
     return RepairReport(
         link.id, cleared, timers_cancelled, unreachable=unreachable, outside=outside
     )
@@ -1788,7 +1248,7 @@ async def read_link_state(lab: Any, link: Link) -> LinkState:
     honest answer is whatever the read attempt produces, and the backstop in
     ``_exec`` produces exactly it. The structural refusal above is still
     answered first (it is pure, and it is real information a dry run CAN
-    give); everything after it raises :class:`LinkNotMeasuredError` from the
+    give); everything after it raises :class:`~otto.link.hostio.LinkNotMeasuredError` from the
     first address-table read, and the arm below turns that into
     :attr:`LinkState.not_measured`. Routing it this way rather than adding a
     second ``is_dry_run()`` here is what keeps that arm LIVE — a hand-written
@@ -1806,7 +1266,7 @@ async def read_link_state(lab: Any, link: Link) -> LinkState:
             host = lab_host(lab, placement.host_id)
             impairer = _impairer_for(host)
             try:
-                state = await _read_state(host, impairer, placement.netdev)
+                state = await read_site(host, impairer, site_of(placement))
                 by_direction[placement.direction] = DirectionState(
                     whole=state.whole,
                     scoped={sel: params for sel, (_band, params) in state.selectors.items()},

@@ -364,7 +364,7 @@ while a test marked `ensure("clean")` calls the converge directly.
 - `is_clean()` returns a `bool` and so, like `host.is_clean()`, raises rather
   than answering as soon as something it needs was not measured — the
   toolchain probe, a link whose impairment state was declined
-  ({class}`~otto.link.manage.LinkNotMeasuredError`), or a tunnel scan that
+  ({class}`~otto.link.hostio.LinkNotMeasuredError`), or a tunnel scan that
   asked nobody ({class}`~otto.tunnel.discovery.TunnelNotMeasuredError`).
 
 ## `otto docker` previews the exact command

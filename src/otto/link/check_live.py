@@ -58,12 +58,11 @@ from ..check.verdict import FeatureResult, Verdict
 from ..host.daemon import PS_FAILED, etime_seconds, kill_command, ps_failed, ps_listing
 from ..host.errors import UnsupportedOnUserlandError
 from . import _check_rows as rows
-from ._check_rows import ProbeCtx, far_end, origin_end
+from ._check_rows import ProbeCtx
+from .hostio import VERIFY_FAILED, LinkCommandFailedError
 from .judge import describe_shape
 from .manage import (
-    VERIFY_FAILED,
     DirectionState,
-    LinkCommandFailedError,
     LinkState,
     impair_link,
     read_link_state,
@@ -71,7 +70,7 @@ from .manage import (
 )
 from .model import Link
 from .params import ImpairmentParams, Selector, equivalent
-from .placement import FlowDirection
+from .placement import FlowDirection, far_end, origin_end
 from .probes import pick_backend
 from .sandbox import new_sandbox
 
@@ -348,12 +347,13 @@ _IMPAIR_COMMANDS = 10
 """Host commands one ``impair_link`` call sends, at most: resolve the placement,
 cancel an old timer (list, kill), read the tree, apply it (a scoped apply is a
 root, a band and its filters), read it back, and launch the expire timer.
-Counted from :mod:`otto.link.manage`, rounded up: update it when adding a host
-command to :func:`~otto.link.manage.impair_link`."""
+Counted from the commands :mod:`otto.link.sitecore` sends, rounded up: update it
+when adding a host command to :func:`~otto.link.manage.impair_link`."""
 _REPAIR_COMMANDS = 10
 """Host commands one ``repair_link`` call sends, at most: resolve, cancel the
-timer, read, clear, read back. Counted from :mod:`otto.link.manage`, rounded up:
-update it when adding a host command to :func:`~otto.link.manage.repair_link`."""
+timer, read, clear, read back. Counted from the commands :mod:`otto.link.sitecore`
+sends, rounded up: update it when adding a host command to
+:func:`~otto.link.manage.repair_link`."""
 _STATE_COMMANDS = 6
 """Host commands one ``read_link_state`` sends: the tree reads on each endpoint.
 
@@ -680,7 +680,7 @@ async def run_live(
 
     Raises:
         ~otto.check.CheckHostUnreachableError: a probe host did not answer.
-        ~otto.link.manage.LinkHostUnreachableError: a placement host did not
+        ~otto.link.hostio.LinkHostUnreachableError: a placement host did not
             answer ``impair`` or ``repair``. A down host is never a skip.
     """
     live = _Live(lab, link, features, new_sandbox().name, dict(fingerprints))

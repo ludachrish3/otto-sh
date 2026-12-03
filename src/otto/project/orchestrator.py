@@ -888,8 +888,8 @@ async def _reset_impairments(ctx: "OttoContext") -> Result:
 
     Goes through :func:`otto.link.manage.repair_all`, which walks the lab's own
     static links -- refusing the ones it could never have impaired -- and keeps
-    the ``_ensure_not_foreign`` rail: a root qdisc otto did not create is never
-    cleared. That rail is the reason this step is not a device-side "delete
+    the :func:`otto.link.sitecore.ensure_not_foreign` rail: a root qdisc otto
+    did not create is never cleared. That rail is the reason this step is not a device-side "delete
     every qdisc" enumeration -- such a sweep would clobber the ``tc``
     configuration a human put on a shared host, and a cleanup that does that
     once is a cleanup nobody runs again.
@@ -1546,7 +1546,7 @@ async def _impairment_items(ctx: "OttoContext") -> "list[CleanlinessItem]":
     changes nothing.
 
     THE SCOPE IS THE ONE ``repair_all`` ACTS ON, deliberately, and the foreign
-    qdisc is where that bites: :func:`otto.link.manage._ensure_not_foreign`
+    qdisc is where that bites: :func:`otto.link.sitecore.ensure_not_foreign`
     refuses to clear a root qdisc otto did not create, so a link carrying one
     is a link ``cleanup`` provably cannot change. Counting it as unclean would
     make every :func:`ensure_clean` run a cleanup that cannot move the answer,
