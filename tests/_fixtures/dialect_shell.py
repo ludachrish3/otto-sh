@@ -49,14 +49,25 @@ second handshake, so the bridge is friendlier in production than it is here.
 
 import asyncio
 import re
+from collections import deque
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from pydantic import SecretStr
 
 from otto.host.command_frame import _PROBE_VAR, READY_SUFFIX, RECOVER_SUFFIX
+from otto.host.output_codec import PatternReader
 from otto.host.secret_wire import reveal
-from otto.host.session import ShellSession
+from otto.host.session import ShellSession, _PatternReaderTransport
 from otto.host.terminal_mapping import CALIBRATION_COMMAND, SAVED_SETTINGS_PROBE
-from tests._fixtures.fake_shell import end_record_for, parse_bash_frame, probe_marker, replay
+from tests._fixtures.fake_shell import (
+    BashFramed,
+    end_record_for,
+    parse_bash_frame,
+    probe_marker,
+    replay,
+    unquoted_body,
+)
 
 _ZEPHYR_FRAME_RE = re.compile(
     r"(__OTTO_[0-9a-f]+_BEGIN__)\r(.*)\rretval\r(__OTTO_[0-9a-f]+_END__)\r"
@@ -76,7 +87,7 @@ CHANGED_SETTINGS = (
 
 
 class DialectShell:
-    def __init__(
+    def __init__(  # noqa: PLR0913 — one keyword per scripted behaviour of the fake
         self,
         *,
         transition: str = "python3\n",
@@ -86,6 +97,12 @@ class DialectShell:
         app_launch: str | None = None,
         app_prompt: str = "app> ",
         app_quit: str = "quit\n",
+        app_banner: str = "",
+        app_replies: dict[str, str] | None = None,
+        app_greets: bool = True,
+        app_dies_on_interrupt: bool = False,
+        replies: dict[str, tuple[str, int]] | None = None,
+        end_with_probe: bool = False,
     ) -> None:
         self.transition = transition
         self.menu = menu
@@ -98,6 +115,25 @@ class DialectShell:
         self.app_launch = app_launch
         self.app_prompt = app_prompt
         self.app_quit = app_quit
+        # What the app prints before its prompt, the lines it answers (each
+        # reply is followed by the prompt), whether it prints anything for its
+        # launch, and whether a Ctrl+C ends it.
+        self.app_banner = app_banner
+        self.app_replies = app_replies or {}
+        self.app_greets = app_greets
+        self.app_dies_on_interrupt = app_dies_on_interrupt
+        # Scripted bash commands: the output and status in place of the
+        # default ``bash:<cmd>`` and ``0``.
+        self.replies = replies or {}
+        # Whether the END record a launch frame owes is printed with the quit
+        # line (False) or held and printed ahead of the next probe's reply.
+        self.end_with_probe = end_with_probe
+        # The launch frame the app was started from, whose END record is owed
+        # when the app ends; None for a bare launch line or no app running.
+        self.pending: BashFramed | None = None
+        self._launch_reply: str | None = None
+        self._held_end = ""
+        self._prefix = ""
         self.mode = "bash"
         self.writes: list[str] = []
         self.commands: list[tuple[str, str]] = []  # (mode, command)
@@ -108,24 +144,78 @@ class DialectShell:
 
     def wrote(self, text: str) -> None:
         self.writes.append(text)
+        self._launch_reply = None
+        # A held END record is released by the next probe write only.
+        self._prefix = ""
+        if probe_marker(text) is not None:
+            self._prefix, self._held_end = self._held_end, ""
         if self.mode == "app":
             if text == self.app_quit:
                 self.mode = "bash"
+                self._end_the_app(on_quit=True)
+            elif text == "\x03" and self.app_dies_on_interrupt:
+                self.mode = "bash"
+                self.pending = None
             return
-        if self.app_launch is not None and text == self.app_launch:
+        if self.app_launch is None:
+            if text == self.transition:
+                self.mode = "zephyr"
+            return
+        if text == self.app_launch:
             self.mode = "app"
+            self.pending = None
+            # A bare launch always prints its banner and prompt: app_greets
+            # models only the framed launch.
+            self._launch_reply = self.app_banner + self.app_prompt
+            return
+        framed = parse_bash_frame(text) if self.mode == "bash" else None
+        if framed is not None and unquoted_body(framed.cmd) + "\n" == self.app_launch:
+            self.mode = "app"
+            self.pending = framed
+            if self.app_greets:
+                self._launch_reply = (
+                    f"{self._prompt()}{framed.begin}\n{self.app_banner}{self.app_prompt}"
+                )
+            else:
+                self._launch_reply = ""
             return
         if text == self.transition:
             self.mode = "zephyr"
+
+    def _end_the_app(self, *, on_quit: bool) -> str:
+        """Leave the app: return the END record it owed (with its newline), or ``""``."""
+        framed, self.pending = self.pending, None
+        record = "" if framed is None else end_record_for(framed, 0) + "\n"
+        if on_quit:
+            if self.end_with_probe:
+                self._held_end = record
+            else:
+                self._launch_reply = record or None
+        return record
+
+    def app_exits(self, status: int = 0) -> str:
+        """The app ends on its own: the shell is back, and the END record it owed is returned.
+
+        The text is what the console prints for it (the record and its
+        newline), for a test to feed the stream; ``""`` for a bare launch.
+        """
+        framed, self.pending = self.pending, None
+        self.mode = "bash"
+        return "" if framed is None else end_record_for(framed, status) + "\n"
 
     def reply(self) -> str | None:
         """What the console prints in answer to the LAST write, or None."""
         if not self.writes:
             return None
         text = self.writes[-1]
+        if self._launch_reply is not None:
+            return self._launch_reply or None
         if self.mode == "app":
             return self._app_reply(text)
-        return self._bash_reply(text) if self.mode == "bash" else self._zephyr_reply(text)
+        if self.mode != "bash":
+            return self._zephyr_reply(text)
+        reply = self._bash_reply(text)
+        return None if reply is None else self._prefix + reply
 
     def _app_reply(self, text: str) -> str | None:
         """The application answers its own launch line with its prompt, and nothing else.
@@ -139,16 +229,18 @@ class DialectShell:
         BASH, because by the time it is read the app has already exited and
         ``AppShell._exit`` is probing the shell underneath.
         """
-        return self.app_prompt if text == self.app_launch else None
+        if text == self.app_launch:
+            return self.app_prompt
+        answer = self.app_replies.get(text)
+        return None if answer is None else answer + self.app_prompt
 
     def _bash_reply(self, text: str) -> str | None:
         if self.menu:
             return None
         if (framed := parse_bash_frame(text)) is not None:
             self.commands.append(("bash", framed.cmd))
-            return (
-                f"{self._prompt()}{framed.begin}\nbash:{framed.cmd}\n{end_record_for(framed, 0)}\n"
-            )
+            output, status = self.replies.get(framed.cmd, (f"bash:{framed.cmd}", 0))
+            return f"{self._prompt()}{framed.begin}\n{output}\n{end_record_for(framed, status)}\n"
         marker = probe_marker(text)
         if marker is not None and marker.endswith(RECOVER_SUFFIX):
             # The resync probe names the user after the status; the
@@ -266,3 +358,72 @@ class DialectSession(ShellSession):
         self.closed = True
         self._alive = False
         self._initialized = False
+
+
+class DialectStreamSession(_PatternReaderTransport, DialectSession):
+    """A :class:`DialectSession` that reads one persistent stream, as a real session does.
+
+    The shell's answer to each write is queued as one chunk and a read takes
+    from the session's :class:`~otto.host.output_codec.PatternReader`, so a
+    match is consumed and what lies past it stays for the next read. A read
+    with nothing queued fails at once (a console gone silent), unless
+    :attr:`block_when_silent` makes it wait until cancelled, and
+    :meth:`lose_transport` ends the stream after what was already queued.
+    """
+
+    def __init__(self, shell: DialectShell, **kw: Any) -> None:
+        super().__init__(shell, **kw)
+        self._chunks: deque[str] = deque()
+        self._lost = False
+        self.block_when_silent = False
+        """Wait (until cancelled) on a read with nothing to deliver, rather than failing it."""
+        self.blocked = asyncio.Event()
+        """Set when a read began waiting under :attr:`block_when_silent`."""
+        self.on_write: Callable[[str], Awaitable[None]] | None = None
+        """Awaited with each write before the shell sees it; what it raises is the write's."""
+        self._reader = PatternReader(self._next_chunk)
+
+    def feed(self, text: str) -> None:
+        """Queue *text* as one chunk of what the console prints."""
+        self._chunks.append(text)
+
+    def lose_transport(self) -> None:
+        """End the stream: what is queued is still delivered, then a read sees end of stream."""
+        self._lost = True
+
+    async def _next_chunk(self) -> bytes:
+        if self._chunks:
+            return self._chunks.popleft().encode()
+        if self._lost:
+            return b""
+        if self.block_when_silent:
+            self.blocked.set()
+            await asyncio.Event().wait()
+        raise asyncio.TimeoutError("the console has nothing to say")
+
+    async def write_transport(self, data: str | SecretStr) -> None:
+        text = reveal(data)
+        if self.on_write is not None:
+            await self.on_write(text)
+        self.shell.wrote(text)
+        if self._lost:
+            return
+        reply = self.shell.reply()
+        if reply is not None:
+            self.feed(reply)
+
+    async def read_transport_until(self, pattern: re.Pattern[str]) -> str:
+        assert self._reader is not None
+        return await self._reader.read_transport_until(pattern)
+
+
+async def opened_stream_session(
+    shell: DialectShell | None = None, **session_kw: Any
+) -> DialectStreamSession:
+    """A :class:`DialectStreamSession` over *shell*, opened and handshaken.
+
+    *session_kw* reaches ``ShellSession.__init__`` (``terminal=``, ``command_frame=``).
+    """
+    session = DialectStreamSession(shell or DialectShell(), **session_kw)
+    await session._ensure_initialized()
+    return session

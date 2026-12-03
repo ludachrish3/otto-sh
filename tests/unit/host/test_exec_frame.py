@@ -26,12 +26,15 @@ import pytest
 from otto.host.command_frame import (
     AshFrame,
     BashFrame,
+    CommandFrame,
     ExecInput,
     ExecRestore,
+    RawFrame,
     SessionMarkers,
     ZephyrFrame,
     ZephyrSerialFrame,
     _check_frame_class,
+    _launch_is_bracketed,
 )
 from otto.host.element import Element
 from otto.host.embedded_host import EmbeddedHost
@@ -872,3 +875,94 @@ async def test_a_tab_typed_while_the_previous_command_runs_arrives_as_a_tab(name
         )
     assert "released" in out
     assert hashlib.md5(arg.encode(), usedforsecurity=False).hexdigest() in out, out
+
+
+def _own_frames(base):
+    """A subclass of *base* re-spelling frame and frame_exec, so only the new check judges it."""
+
+    class Own(base):
+        type_name = "own-launch"
+
+        def frame(self, cmd, *, m):
+            return f"{m.begin}\n{cmd}\n{m.end_prefix}\n"
+
+        def frame_exec(self, cmd, *, m, stdin_eof, restore, credential=False):
+            return self.frame(cmd, m=m)
+
+    return Own
+
+
+def test_only_the_bash_family_reads_its_frame_before_running():
+    frames = (CommandFrame, BashFrame, AshFrame, ZephyrFrame, ZephyrSerialFrame, RawFrame)
+    assert [f.reads_frame_before_running for f in frames] == [
+        False,
+        True,
+        True,
+        False,
+        False,
+        False,
+    ]
+
+
+def test_only_the_bash_family_brackets_a_launch():
+    frames = (CommandFrame, BashFrame, AshFrame, ZephyrFrame, ZephyrSerialFrame, RawFrame)
+    assert [_launch_is_bracketed(f) for f in frames] == [False, True, True, False, False, False]
+
+
+def test_a_value_that_is_not_a_bool_is_refused():
+    class Odd(ZephyrFrame):
+        type_name = "odd-launch"
+        reads_frame_before_running = 1  # type: ignore[assignment]
+
+    with pytest.raises(TypeError, match="reads_frame_before_running must be a bool"):
+        _check_frame_class("odd-launch", Odd)
+
+
+def test_a_frame_override_that_inherits_true_is_accepted_and_launches_bare():
+    own = _own_frames(BashFrame)
+    _check_frame_class("own-launch", own)
+    assert not _launch_is_bracketed(own)
+
+
+def test_a_subclass_of_an_unstated_frame_override_launches_bare_too():
+    below = type("Below", (_own_frames(AshFrame),), {"type_name": "below"})
+    _check_frame_class("below", below)
+    assert not _launch_is_bracketed(below)
+
+
+class _FrameMixin:
+    def frame(self, cmd, *, m):
+        return f"{m.begin}\n{cmd}\n{m.end_prefix}\n"
+
+    def frame_exec(self, cmd, *, m, stdin_eof, restore, credential=False):
+        return self.frame(cmd, m=m)
+
+
+def test_a_mixin_that_supplies_frame_ahead_of_bash_launches_bare():
+    class Mixed(_FrameMixin, BashFrame):
+        type_name = "mixed-launch"
+
+    _check_frame_class("mixed-launch", Mixed)
+    assert not _launch_is_bracketed(Mixed)
+
+
+def test_restating_true_ahead_of_a_mixin_opts_in():
+    class Mixed(_FrameMixin, BashFrame):
+        type_name = "mixed-launch"
+        reads_frame_before_running = True
+
+    _check_frame_class("mixed-launch", Mixed)
+    assert _launch_is_bracketed(Mixed)
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_a_frame_override_that_states_the_attribute_brackets_as_stated(value):
+    own = _own_frames(BashFrame)
+    own.reads_frame_before_running = value
+    _check_frame_class("own-launch", own)
+    assert _launch_is_bracketed(own) is value
+
+
+def test_an_inherited_true_with_frame_untouched_is_accepted():
+    _check_frame_class("ash", AshFrame)
+    assert _launch_is_bracketed(AshFrame)

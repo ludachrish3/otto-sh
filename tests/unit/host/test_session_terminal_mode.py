@@ -31,7 +31,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 import pytest_asyncio
 
-from otto.host.command_frame import LITERAL_NEXT, SESSION_SHELL
+from otto.host.command_frame import LITERAL_NEXT, SESSION_SHELL, _launch_is_bracketed
 from otto.host.session import SshSession
 from otto.utils import wait_for_async
 from scripts.process_group import process_state
@@ -238,6 +238,25 @@ async def test_a_session_with_a_terminal_still_asks_for_one():
     assert conn.create_process.await_args.args == ()
     assert conn.create_process.await_args.kwargs["term_type"] == "dumb"
     assert session.reads_a_terminal is True
+
+
+@pytest.mark.asyncio
+async def test_a_launch_timeout_without_a_terminal_ends_the_shell_and_the_next_run_is_refused(
+    openssh,
+):
+    """A launch that never prompts is stopped as a timed-out run is: the shell ends with it."""
+    session = _session(openssh)
+    r = await session._launch_cmd(
+        cmd="sleep 30",
+        started=re.compile(r"never> \Z"),
+        framed=_launch_is_bracketed(type(session._frame)),
+        timeout=0.5,
+    )
+    assert r is not None
+    assert r.timed_out
+    assert not session.alive
+    with pytest.raises(RuntimeError, match="not alive"):
+        await session.run_cmd(cmd="true", timeout=5)
 
 
 @pytest.mark.asyncio

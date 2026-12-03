@@ -487,6 +487,22 @@ class CommandFrame(ABC):
     echo off streams as its raw stream arrives; Zephyr streams with its tail
     held back."""
 
+    reads_frame_before_running: ClassVar[bool] = False
+    """Whether this dialect's shell reads all of :meth:`frame` before the command runs.
+
+    True promises three things: the shell consumes the whole payload
+    ``frame()`` returns before the command starts; the END record is printed
+    by the shell after the command ends, never typed input; and ``frame()``
+    leaves the command's stdin as the session's input. A launch that takes
+    the session's input (an application) may then run inside the frame.
+    False (the default) is the safe one: the launch is typed outside the
+    frame. A wrong True types the frame's tail into the launched
+    application. The value counts only where it is stated on the class
+    that defines ``frame`` or on one ahead of it in the MRO: a ``frame``
+    that comes ahead of the class stating True (a subclass re-spelling
+    ``frame``, or a mixin listed before the stock frame) launches with the
+    bare line, as False does, until True is restated on it."""
+
     live_hold_lines: ClassVar[int] = 0
     """How many of the newest complete lines a streaming dialect holds until END.
 
@@ -1055,6 +1071,7 @@ class BashFrame(CommandFrame):
     type_name = "bash"
     streams_output_live = True  # echo off + single prompt: raw stream == clean output
     measures_terminal_mapping = True  # the handshake carries the calibration line
+    reads_frame_before_running = True  # the shell reads the whole frame, then runs the command
 
     @override
     def handshake(self, m: SessionMarkers, *, prefix: str = "") -> str:
@@ -2090,6 +2107,7 @@ def _check_frame_class(type_name: str, cls: object) -> None:
             "it never measured. Declare None, or its own Limitation."
         )
     _check_exec_frame(type_name, cls)
+    _check_launch_bracket(type_name, cls)
     _check_work_shell(type_name, cls)
 
 
@@ -2166,6 +2184,39 @@ def _check_exec_frame(type_name: str, cls: "type[CommandFrame]") -> None:
                 f"(it overrides frame_exec) but keeps CommandFrame.{name}; an isolating "
                 "frame provides the restore an interrupted exec needs"
             )
+
+
+def _check_launch_bracket(type_name: str, cls: "type[CommandFrame]") -> None:
+    """Refuse a ``reads_frame_before_running`` that is not a bool.
+
+    Whether a True value applies to the class's own ``frame()`` is not
+    refused here: ``_launch_is_bracketed`` answers it, falling back to the
+    bare launch line.
+    """
+    value = cls.reads_frame_before_running
+    if not isinstance(value, bool):
+        raise TypeError(
+            f"register_command_frame({type_name!r}): {cls.__name__}."
+            f"reads_frame_before_running must be a bool, got {value!r}"
+        )
+
+
+def _launch_is_bracketed(cls: "type[CommandFrame]") -> bool:
+    """Whether an application launch on a *cls* frame is typed inside :meth:`CommandFrame.frame`.
+
+    True only when ``reads_frame_before_running`` is True and the class that
+    defines the effective ``frame()`` does not come ahead, in *cls*'s MRO,
+    of the class that states the attribute. A ``frame()`` override ahead of
+    the stating class (a subclass or a mixin re-spelling ``frame`` under an
+    inherited True) never measured the promise, so its launch types the bare
+    line. Restating True on the overriding class, or one ahead of it, opts in.
+    """
+    if cls.reads_frame_before_running is not True:
+        return False
+    mro = cls.__mro__
+    frame_owner = _defining_class(cls, "frame")
+    attr_owner = _defining_class(cls, "reads_frame_before_running")
+    return mro.index(frame_owner) >= mro.index(attr_owner)
 
 
 def _validate_frame_entry(

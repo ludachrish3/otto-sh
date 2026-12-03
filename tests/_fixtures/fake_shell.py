@@ -78,6 +78,21 @@ def _unwrapped(cmd: str) -> "tuple[str, bool]":
     return cmd, False
 
 
+_QUOTED_HEAD, _QUOTED_TAIL = BashFrame().quoted_body(cmd=_OWN_MARK).split(_OWN_MARK)
+"""The quoted-body word's text before and after the body, as the product renders it."""
+
+
+def unquoted_body(cmd: str) -> str:
+    """Return *cmd* out of the ``\\eval '…'`` word ``BashFrame.quoted_body`` renders, else *cmd*.
+
+    The inverse of ``quoted_body``, for a frame a session wrote to a pipe: the
+    body comes out of its single quotes, each ``'\\''`` back to a ``'``.
+    """
+    if cmd.startswith(_QUOTED_HEAD) and cmd.endswith(_QUOTED_TAIL):
+        return cmd[len(_QUOTED_HEAD) : -len(_QUOTED_TAIL)].replace("'\\''", "'")
+    return cmd
+
+
 class BashFramed(NamedTuple):
     """What :func:`parse_bash_frame` reads off a typed bash-family frame."""
 

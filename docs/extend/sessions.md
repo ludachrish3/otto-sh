@@ -155,6 +155,47 @@ never be typed into the app itself. Raw `send`/`expect` stay available for
 power users (`cmd()` is built on them), so the low-level pattern above is
 still there when a REPL's quirks don't fit the `AppShell` mold.
 
+#### What a launch can raise
+
+Entering either entry point launches the app, which can fail in two ways:
+
+- {class}`~otto.host.app_shell.AppShellLaunchError`: the launch command
+  ended before the app's prompt appeared (the app is not installed, its
+  arguments are wrong, it refused the credentials). It is raised at once,
+  without waiting out the timeout. `launch` is the line that was typed,
+  `retcode` the status it ended with, and `output` everything it printed. The
+  session is back at its shell, so `run()` works on it again. It is not a
+  `TimeoutError`: a handler written as `except TimeoutError` does not catch
+  it (`except OttoError` does).
+- {class}`~otto.host.app_shell.AppShellTimeoutError`: neither the prompt nor
+  the end of the launch arrived in time (the `prompt` pattern does not match
+  what the app prints, the app hangs, the launch line is incomplete). The
+  message shows the last lines read, which is usually enough to fix a wrong
+  `prompt`. The session is stopped before the error is raised: it is either
+  back at its shell or marked dead.
+
+```python
+from otto.host.app_shell import AppShellLaunchError
+
+try:
+    async with PyRepl.attach(session) as py:
+        ...
+except AppShellLaunchError as e:
+    print(e.retcode, e.output)  # e.g. 127, "bash: python3: command not found"
+```
+
+A failed launch is reported at once on sessions whose shell is bash or ash
+(ssh, telnet, console, local and container sessions). A Zephyr session, a
+raw landing, and a custom command frame that has not set
+{attr}`~otto.host.command_frame.CommandFrame.reads_frame_before_running` wait
+for the prompt alone, so there a failed launch is still reported as an
+`AppShellTimeoutError`, whose message says that the session cannot tell a
+failed launch from a slow one.
+
+The launch must run in the foreground. A launch such as `app &` ends at once
+with status 0, so it is reported as an `AppShellLaunchError`, and the
+background job may go on writing to the session.
+
 ## Periodic tasks
 
 To run a command at a fixed interval, pair `host.run(...)` with

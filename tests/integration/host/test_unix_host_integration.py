@@ -17,12 +17,14 @@ parametrized ``host1`` fixture lives in :mod:`tests.conftest` and resolves
 
 import hashlib
 import logging
+import re
 import time
 import uuid
 from pathlib import Path
 
 import pytest
 
+from otto.host.app_shell import AppShell, AppShellLaunchError
 from otto.host.connections import teardown_step
 from otto.host.errors import UnsupportedOptionError
 from otto.host.host import Host, exec_own
@@ -302,6 +304,52 @@ class TestNamedSessionIntegration:
         assert not s1.alive
         assert not s2.alive
         assert host1._session_mgr._named_sessions == {}
+
+
+# ---------------------------------------------------------------------------
+# AppShell launch on a terminal session
+# ---------------------------------------------------------------------------
+
+
+class _NoSuchApp(AppShell):
+    launch = "otto-no-such-app --version"
+    prompt = re.compile(r"nosuch> \Z")
+
+
+class _PyRepl(AppShell):
+    launch = "python3 -u -i"
+    prompt = re.compile(r">>> \Z")
+    quit_cmd = "exit()"
+
+
+# The module's 30 s limit equals the AppShell default launch wait, so these
+# keep the default and raise the pytest limit: a regression that waits out the
+# launch surfaces as AppShellTimeoutError, not as a pytest timeout.
+@pytest.mark.parametrize("host1", ["ssh"], indirect=True)
+@pytest.mark.timeout(120)
+class TestAppShellLaunch:
+    @pytest.mark.asyncio
+    async def test_a_launch_that_fails_raises_at_once_on_a_terminal_session(self, host1: Host):
+        async with await host1.open_session("appshell_failed_launch") as session:
+            assert session.reads_a_terminal
+            with pytest.raises(AppShellLaunchError) as caught:
+                async with _NoSuchApp.attach(session):
+                    pytest.fail("the body must not run when the launch fails")
+            assert caught.value.retcode == 127
+            assert "not found" in caught.value.output
+            assert (await session.run("echo one")).only.value == "one"
+            assert (await session.run("echo two")).only.value == "two"
+
+    @pytest.mark.asyncio
+    async def test_a_caller_owned_attach_leaves_no_stray_output_on_a_terminal_session(
+        self, host1: Host
+    ):
+        async with await host1.open_session("appshell_caller_owned") as session:
+            assert session.reads_a_terminal
+            async with _PyRepl.attach(session) as py:
+                assert "42" in (await py.cmd("print(6 * 7)")).value
+            assert (await session.run("echo one")).only.value == "one"
+            assert (await session.run("echo two")).only.value == "two"
 
 
 # ---------------------------------------------------------------------------
