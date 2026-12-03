@@ -2,11 +2,14 @@
 
 *How-to guide.*
 
+Zero and flush the coverage counters of a process that keeps running across a
+clean or a whole test run, on a host or in a container. To reset the counters
+on every host at once, see {doc}`clean`.
+
 A process writes its coverage counters only when it exits
 ({ref}`how it must exit <coverage-process-exit>`), so one that runs across a
-clean or a whole test run needs stopping at the right moments. `otto cov clean`
-is described in {doc}`clean`, and container instrumentation in
-{doc}`instrumenting/containers`.
+clean or a whole test run needs stopping at the right moments. Container
+instrumentation is in {doc}`instrumenting/containers`.
 
 (coverage-clean-running-process)=
 

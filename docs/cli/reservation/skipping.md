@@ -2,6 +2,9 @@
 
 *Reference.*
 
+Bypass the reservation check for one run with `-R`, or disable it for a whole
+team. To run the check on its own, see {doc}`check`.
+
 ```bash
 otto -R run some_instruction
 otto --skip-reservation-check test TestSmoke

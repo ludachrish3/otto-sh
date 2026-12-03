@@ -2,6 +2,10 @@
 
 *Reference.*
 
+Which hosts may be a tunnel's endpoints or relay hops, Docker containers
+included, and what every chain host needs installed. To build a tunnel, see
+{doc}`add`.
+
 ## Docker container endpoints
 
 A Docker container host may be a tunnel **endpoint** — the first or last

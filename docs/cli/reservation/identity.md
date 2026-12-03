@@ -2,6 +2,9 @@
 
 *Reference.*
 
+Which user otto checks reservations as, and how to act as someone else with
+`--holder`. To print the identity otto resolved, see {doc}`whoami`.
+
 By default otto queries the backend using `getpass.getuser()` — i.e.
 your shell login.  Pass `--holder` on the top-level callback to query
 as someone else:

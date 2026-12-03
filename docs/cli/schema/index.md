@@ -1,9 +1,12 @@
 # otto schema
 
-`otto schema` exports otto's own JSON Schema for the files you edit by hand —
-`lab.json`, `.otto/settings.toml`, the reservations file, and a `json`
-inventory file. Point your editor at the generated schemas and you get
-completion, hover documentation, and validation as you type.
+Export otto's JSON Schema for the files you edit by hand, so your editor
+completes and checks them as you type. For what the fields in those files
+mean, see {doc}`../../configuration/index`.
+
+The files are `lab.json`, `.otto/settings.toml`, the reservations file and a
+`json` inventory file; the editor gets completion, hover documentation and
+validation from them.
 
 ```{raw} html
 :file: ../../_static/generated/termynal/help-schema.html

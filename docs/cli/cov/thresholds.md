@@ -3,6 +3,10 @@
 
 *Reference.*
 
+The `[coverage.report]` cutoffs that color a report's percentages green,
+yellow or red; they never fail a run. To remove lines from the measured data instead, see
+{doc}`exclusions`.
+
 `otto cov report` colors every coverage percentage cell it renders —
 the project summary, each tier's column, the sortable file table, and
 every per-file page — against gcovr-style cutoffs: a cell at or above

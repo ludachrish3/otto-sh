@@ -3,8 +3,11 @@
 
 *How-to guide.*
 
-This page builds one image and deploys it with values from the lab. It covers
-four jobs:
+Build one image and deploy it with values from the lab, then make the stack a
+product with a program under test inside. For the smallest deployment, one
+image and no lab values, see {doc}`first-deploy`.
+
+The page covers four jobs:
 
 - your Dockerfile `ADD`s a tarball that lives elsewhere in your project, outside
   the image's build context;

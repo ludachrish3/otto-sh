@@ -1,8 +1,8 @@
 # Instrumenting your product
 
-The collection workflow in {doc}`../index` is the same for every product;
-what differs is how the product itself is built and instrumented. How the
-product is compiled decides which page you need:
+Which page sets up coverage for your product, by how the product is built. For
+collecting and reporting, which is the same for every product, see
+{doc}`../index`.
 
 | If your product is… | Read |
 | --- | --- |

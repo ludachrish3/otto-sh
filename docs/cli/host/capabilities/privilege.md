@@ -2,6 +2,10 @@
 
 *Reference.*
 
+Run commands from Python as another user or elevated: one command with
+`run(sudo=True)`, a block with `as_user`, and where the password goes. To run one elevated command from the command line, see
+{doc}`../exec`.
+
 Privilege elevation is Python-only — there are no CLI verbs for `as_user` or
 `switch_user`. Full signatures: {class}`~otto.host.host.BaseHost`.
 

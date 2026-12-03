@@ -2,10 +2,12 @@
 
 *How-to guide.*
 
-Collect a manual, an e2e and a unit tier and report them together. It assumes
-the setup of {doc}`../../setup/coverage`: a `[coverage]` table and a
-git-tracked project. What each tier kind is, and how tiers are declared, is in
-{doc}`tiers`; a manual capture's `--ticket` is in {doc}`tickets`.
+Collect a manual, an e2e and a unit tier and report them together. For what
+each tier kind is and how tiers are declared, see {doc}`tiers`.
+
+This guide assumes the setup of {doc}`../../setup/coverage`: a `[coverage]`
+table and a git-tracked project. A manual capture's `--ticket` is in
+{doc}`get`.
 
 ## Collect the tiers in order
 

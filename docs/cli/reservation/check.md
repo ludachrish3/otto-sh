@@ -2,12 +2,15 @@
 
 *Reference.*
 
+Find out, before anything touches hardware, whether you hold what the lab
+requires. To bypass the check when the scheduler is wrong or down, see
+{doc}`skipping`.
+
 ```bash
 otto --lab tech1 reservation check
 ```
 
-Runs the check standalone and reports what the lab requires of you before
-anything touches hardware.  Useful as a pre-flight before kicking off a long
+Useful as a pre-flight before kicking off a long
 `otto test` run — you find out in one second instead of twenty minutes.
 `check` is the one reservation subcommand that needs `--lab`: the lab
 defines the required-resource list.  It reads lab *data* only — no host

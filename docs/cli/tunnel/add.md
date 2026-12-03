@@ -2,6 +2,10 @@
 
 *Reference.*
 
+Create a tunnel: a chain of `socat` processes across lab hosts that carries one
+port's traffic end to end. To test whether a path can carry a tunnel
+without building one, see {doc}`check`.
+
 ```text
 otto tunnel add --hosts <h0[@if0],h1[@if1],...,hn-1[@ifn-1]> --port <P> [--protocol tcp|udp] [--dest <host[@if]>] [--carrier <name>] [--idle-timeout <seconds>]
 ```

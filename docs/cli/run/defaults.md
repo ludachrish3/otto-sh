@@ -2,9 +2,12 @@
 
 *Reference.*
 
-Every project with products gets a working `otto run install` — and `uninstall`,
-`cleanup`, `get-logs`, `install-tools`, `uninstall-tools` and `status` — for
-free. Otto declares those seven itself, before it imports any project's init
+The seven commands every project with products gets for free, from `install`
+to `status`, and what each does by default. To change one for your project,
+see {doc}`../../setup/customizing-project-instructions`.
+
+The seven are `install`, `uninstall`, `cleanup`, `get-logs`, `install-tools`,
+`uninstall-tools` and `status`. Otto declares them itself, before it imports any project's init
 modules (the Python modules a project's `init` setting names,
 {doc}`../../configuration/settings`), so a lab that has only declared its
 products can already be installed, torn down, and asked what state it is in.

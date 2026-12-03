@@ -2,6 +2,10 @@
 
 *Reference.*
 
+The gate that stops a command touching lab hardware you do not hold. otto only
+reads who holds what from your team's own scheduler; to connect that scheduler,
+see {doc}`../../extend/reservation-backends`.
+
 Otto runs commands against real lab hardware.  If two people kick off
 work against the same rack at the same time, the results of both runs
 are compromised.  The reservation subsystem is a gate that refuses to

@@ -2,6 +2,10 @@
 
 *Reference.*
 
+List, load and unload a Unix host's kernel modules, from Python or as
+`otto host` verbs. To manage a kernel module as a product, see the `kmod` kind
+in {doc}`../../../configuration/declared-products-tools`.
+
 Full signatures: {class}`~otto.host.unix_host.UnixHost`.
 
 Unix hosts manage kernel modules with three verbs:

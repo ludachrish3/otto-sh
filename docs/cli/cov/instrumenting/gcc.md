@@ -2,10 +2,13 @@
 
 *Reference.*
 
-The default coverage path: a product compiled with GNU GCC on a Unix-like
-target, counters fetched over the network. Everything on the main
-{doc}`../index` page applies as-is; this page collects the GCC-specific
-setup.
+The GCC-specific coverage rules: build flags, where counters land, version
+matching, cross-compiling and stale deploys. For a product built with clang,
+see {doc}`clang`.
+
+This is the default coverage path: a product compiled with GNU GCC on a
+Unix-like target, counters fetched over the network. Everything on the main
+{doc}`../index` page applies as-is.
 
 ## Build flags
 

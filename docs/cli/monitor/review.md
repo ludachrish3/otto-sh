@@ -2,6 +2,9 @@
 
 *Reference.*
 
+Open a saved capture, a `.db` archive or a `.json` export, in the dashboard
+without touching any host. To collect a new capture, see {doc}`live`.
+
 The positional `<SOURCE>` argument serves a previously captured run without
 touching any hosts — no reservation gate, no collection, and no `--lab`:
 

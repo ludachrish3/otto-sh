@@ -2,12 +2,10 @@
 
 *Reference.*
 
-`otto host` provides direct access to host operations from the command line --
-running commands, transferring files, opening an interactive shell, and invoking
-host capabilities -- without writing a test or an instruction.
+Run commands, move files, open a shell and use a host's capabilities from the
+command line, without writing a test or an instruction. To define a host in
+`lab.json`, see {doc}`../../configuration/lab-config`.
 
-Hosts are *defined* in `lab.json` — see {doc}`../../configuration/lab-config`.
-This section is about *using* them.
 ```{raw} html
 :file: ../../_static/generated/termynal/help-host.html
 ```
@@ -19,7 +17,6 @@ action:
 ```text
 otto host <host_id> <command> [ARGS...] [OPTIONS]
 ```
-Run commands, transfer files, log in, and invoke capability verbs on lab hosts.
 
 ```text
 otto host <HOST_ID> exec [--sudo] [--timeout SECS] [--user NAME] [--terminal | --no-terminal] "COMMAND"

@@ -2,15 +2,15 @@
 
 *Reference.*
 
-`otto test` runs your projects' pytest tests, chosen by name or by marker
-expression. Each
-[project](../../overview.md#projects-project-roots-and-ottopath)
+Run your projects' pytest tests, chosen by name or by marker expression. To
+write a test, see {doc}`../../setup/writing-tests`.
+
+Each [project](../../overview.md#projects-project-roots-and-ottopath)
 keeps a `.otto/settings.toml` at its project root, and its **test
 directories** are the ones that file's `tests` setting lists
 ({doc}`../../configuration/settings`). pytest collects them as it
 always does: by default every `test_*.py` file in them, with its
-`Test`-prefixed classes and `test_`-prefixed functions. Writing those tests
-is {doc}`../../setup/writing-tests`.
+`Test`-prefixed classes and `test_`-prefixed functions.
 
 `otto test` is one command: the tests to run are positional name
 arguments, and `--list-tests` lists what they select.

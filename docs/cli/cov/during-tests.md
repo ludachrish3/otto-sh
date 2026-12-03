@@ -2,6 +2,10 @@
 
 *Reference.*
 
+How `otto test` collects coverage by itself when the lab runs instrumented
+builds, and the options that turn it on, off or elsewhere. To fetch coverage
+outside a test run, see {doc}`get`.
+
 ```bash
 otto test TestMyDevice
 ```

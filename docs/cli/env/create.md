@@ -2,7 +2,8 @@
 
 *Reference.*
 
-Build this workspace's orchestration environment from scratch.
+Build this workspace's orchestration environment from scratch. To bring an
+existing one up to date without rebuilding it, see {doc}`sync`.
 
 ```text
 otto env create [--force] [--otto VERSION] [-- INSTALLER_ARGS...]

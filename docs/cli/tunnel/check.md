@@ -2,6 +2,10 @@
 
 *Reference.*
 
+Find out whether a tunnel can be built on one path, and whether TCP and UDP
+payloads get through it intact in both directions. To build the tunnel, see
+{doc}`add`.
+
 ```text
 otto tunnel check --hosts <h0[@if],h1[@if],...,hn-1[@if]> --port <P> [--protocol tcp|udp|both]
                   [--dest <host[@if]>] [--carrier <name>] [--report <path>] [--verbose]
@@ -16,10 +20,8 @@ otto -n --lab unix tunnel check --hosts test1@eth2,test2@eth2,test3@eth2 --port 
 Nothing is written unless you pass `--report`, so pass it the first time:
 the file is what you attach if a row turns out to need a report.
 
-`otto tunnel check` tells you whether a tunnel can be built on one path in
-your lab, and whether TCP and UDP payloads get through it intact, in both
-directions. It takes the same arguments as [`otto tunnel add`](add.md), so a
-path that checks clean can then be built for real with the same command line.
+`otto tunnel check` takes the same arguments as [`otto tunnel add`](add.md),
+so a path that checks clean can then be built for real with the same command line.
 A tunnel depends on things that vary from lab to lab: which tools each hop
 has, their versions, the firewalls and MTUs between the hops. So instead of
 hoping a tunnel will work, run this once when you plan a new path, add a hop,

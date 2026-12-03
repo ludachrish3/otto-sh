@@ -2,9 +2,10 @@
 
 *Reference.*
 
-`otto cov clean` zeroes counters on every one of the lab's coverage hosts
-without fetching anything — useful ahead of a manual session when the
-previous capture has already been retrieved:
+Zero the coverage counters on every coverage host without fetching anything,
+ahead of a fresh collection session. To fetch the counters first, see {doc}`get`.
+
+Run it once the previous capture has been retrieved:
 
 ```bash
 otto cov clean

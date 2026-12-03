@@ -2,6 +2,10 @@
 
 *Reference.*
 
+Write otto's JSON Schema for `lab.json`, `settings.toml`, the reservations file
+and a `json` inventory file into a directory. To point your editor at them,
+see {doc}`editors`.
+
 ```text
 otto schema export [--out DIR] [--builtins-only]
 ```

@@ -2,8 +2,9 @@
 
 *Reference.*
 
-`otto env` builds and maintains the **orchestration environment** — the one
-virtualenv a multi-project run happens in.
+Build and maintain the **orchestration environment**, the one virtualenv a
+multi-project run happens in. To clear otto's caches instead, see
+{doc}`../cache/index`.
 
 Otto is a single process on a single interpreter. When several projects are active
 at once (`OTTOPATH`), their glue code all imports into *that* interpreter,

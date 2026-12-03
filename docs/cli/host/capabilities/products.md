@@ -2,6 +2,11 @@
 
 *Reference.*
 
+The Python calls and `otto host` verbs that stage, install, uninstall and
+clean up a host's products, fetch their logs and handle their coverage. To
+declare a project's products in its settings, see
+{doc}`../../../configuration/declared-products-tools`.
+
 Full signatures: {class}`~otto.host.host.BaseHost` and the `Product` classes.
 
 Every host carries a list of **products** — units of software-under-test it

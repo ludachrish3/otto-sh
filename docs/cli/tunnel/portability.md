@@ -2,6 +2,10 @@
 
 *Reference.*
 
+How `otto tunnel` behaves when a host is down, and how far back its commands
+work on an old OS. For what every chain host needs installed, see
+{doc}`endpoints`.
+
 `otto tunnel` is best-effort and transparent about failure, never silently
 wrong:
 

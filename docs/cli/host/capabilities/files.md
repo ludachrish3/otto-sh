@@ -2,6 +2,10 @@
 
 *Reference.*
 
+The Python calls that manage files already on a host: check, list, create,
+remove, copy, move, read and write. To copy files between your machine and a
+host, see {doc}`../put`.
+
 Full signatures: {class}`~otto.host.unix_host.UnixHost`.
 
 Posix-shell hosts ({class}`~otto.host.unix_host.UnixHost`,

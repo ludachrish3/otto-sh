@@ -152,6 +152,10 @@ def render(matrix: dict, *, rendered_on: "dt.date | None" = None) -> str:
             " schemas/kmodcov_matrix.json; do not edit -->"
         ),
         "",
+        "Which compilers and kernels `otto_kmodcov` was measured working with. To build",
+        "it for a kernel of your own, see the",
+        "[kmodcov reference](kmodcov-reference.md#another-kernel-isa-or-compiler).",
+        "",
         "What the last measured `make kmodcov` run observed, per compiler and per contract, on",
         "this project's dev VM: its unix bed hosts for the bed columns, and for the build columns",
         "its provisioned kernel set (scripts/provision_kmodcov_kernels.sh), each kernel built in a",

@@ -3,9 +3,11 @@
 
 *Reference.*
 
-Otto can answer, for every ticket named in the project's commit history, how
-much of the code it wrote is covered and exactly which lines still aren't —
-the report's tickets page, a per-line gutter chip on the file page, and the
+For every ticket in the commit history, how much of the code it wrote is
+covered and which lines are not, and how to turn that on. To attach a
+ticket to a manual capture, see {doc}`get`.
+
+The report's tickets page, a per-line gutter chip on the file page, and the
 `tickets.json` export ({ref}`coverage-tickets-json`) all read from the same
 attribution. The feature is entirely **opt-in**: with no `[coverage.tickets]`
 block, none of it runs — no git log walk, no tickets page, no gutter column,

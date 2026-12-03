@@ -2,8 +2,9 @@
 
 *Reference.*
 
-Print `docker compose logs` for a use-case's compose project on the parent, exactly as
-docker printed it.
+Print `docker compose logs` for a use-case's compose project on the parent,
+exactly as docker printed it. For one container's logs by name, see
+{doc}`../logs`.
 
 ```text
 otto docker compose logs [USE_CASE [SERVICE]...] [--tail N] [--since WHEN] [-t|--timestamps]

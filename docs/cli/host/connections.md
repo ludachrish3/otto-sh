@@ -2,10 +2,10 @@
 
 *Reference.*
 
-How otto reaches a host for a single invocation: route through SSH jump hosts with
-`--hop`, and override the terminal or file-transfer protocol with `--term` /
-`--transfer`. (For *persistent* connection tuning in `lab.json`, see
-{doc}`Host configuration <../../configuration/host-options>`.)
+The flags that change how otto reaches a host for one invocation: `--hop`
+through SSH jump hosts, and `--term` and `--transfer` for another protocol.
+For persistent connection tuning in `lab.json`, see
+{doc}`../../configuration/host-options`.
 
 ## Reaching hosts through hops
 

@@ -2,8 +2,9 @@
 
 *Reference.*
 
-`otto monitor` collects CPU, memory, disk, and network metrics from remote
-hosts, and serves a web dashboard for reviewing what it collected.
+Collect CPU, memory, disk and network metrics from lab hosts, and review them
+in a web dashboard. To monitor a test run as it runs, see
+[Monitoring a run](../test/index.md#monitoring-a-run).
 
 ![One host's CPU, memory, and network charts on a shared time axis, each
 point event drawn as a dashed marker and each span as a shaded band across

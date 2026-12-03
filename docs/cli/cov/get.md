@@ -2,7 +2,11 @@
 
 *Reference.*
 
-`otto cov get` is the single retrieval command.  It walks every host matched
+Fetch the coverage counters of every instrumented product on the lab's
+coverage hosts, one capture per host and product. To turn captures into a
+report, see {doc}`report`.
+
+`otto cov get` is the single retrieval command: it walks every host matched
 by `[coverage].hosts`, and on each one every **product** whose build is
 instrumented — Unix hosts over the network, embedded boards over the console.
 Each product's counters are discovered under its own `cov_dir`

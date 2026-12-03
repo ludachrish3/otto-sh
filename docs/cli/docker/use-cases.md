@@ -2,8 +2,11 @@
 
 *Reference.*
 
-A **use-case** is a named, cross-project deployment: "bring up `integration`" is
-one command whatever combination of projects is currently active. `otto docker
+How projects declare a use-case, a named deployment they each contribute
+fragments to, and how otto merges the fragments into one compose stack. To
+deploy a first image step by step, see {doc}`first-deploy`.
+
+"Bring up `integration`" is one command whatever combination of projects is currently active. `otto docker
 compose up`, `compose down` and `compose build` all speak use-cases, and so
 does the library API that instructions and tests import.
 

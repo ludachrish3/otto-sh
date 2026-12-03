@@ -3,7 +3,8 @@
 *Reference.*
 
 Run `docker image rm` on every docker-capable host in the lab, and print
-what docker printed on each.
+what docker printed on each. To remove every unused image at once, see
+{doc}`prune`.
 
 ```text
 otto docker image rm IMAGE... [-f|--force] [--no-prune] [--parent HOST]

@@ -4,8 +4,12 @@
 
 *How-to guide.*
 
-Deploy one image as a lab host. The verbs are in {doc}`index`, and the
-cross-project use-case model in {doc}`use-cases`.
+Deploy one image as a lab host, from the smallest declaration to a running
+container. For an image that needs lab data or a file from outside its build
+context, see {doc}`deliverable`.
+
+The verbs are in {doc}`index`, and the cross-project use-case model in
+{doc}`use-cases`.
 
 The smallest project otto can deploy declares one image, one compose file
 and one use-case that names it:

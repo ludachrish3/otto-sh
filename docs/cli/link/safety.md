@@ -2,8 +2,10 @@
 
 *Reference.*
 
-Three refusals guard `impair` against degrading the path otto reaches the bed
-through. The first two are enforced on **every** resolved placement, in both
+The refusals that stop `otto link impair` from degrading the path otto
+reaches its hosts through. To apply an impairment, see {doc}`impair`.
+
+There are three. The first two are enforced on **every** resolved placement, in both
 endpoint and in-path mode, and apply regardless of `--expire`. Neither is
 evaluated under [`--dry-run`](index.md#previewing---dry-run) — both need a live
 address table:

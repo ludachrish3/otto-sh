@@ -2,14 +2,13 @@
 
 *How-to guide.*
 
-A `kind = "kmod"` product is a Linux kernel module, loaded and unloaded with
-`insmod`/`rmmod` instead of staged and run. Declaring one and managing it with
-otto needs nothing on this page: the product entry alone is enough, and it is
-documented under [The `kmod` kind](../../../configuration/declared-products-tools.md#the-kmod-kind).
+Measure a kernel module's coverage, with the `kernel` method or with the
+`module` method and its `otto_kmodcov` library. To load and unload a module
+without measuring it, see [The `kmod` kind](../../../configuration/declared-products-tools.md#the-kmod-kind).
 
-This page is for when you also want to **measure** the module. Coverage is
-optional, and there are two ways to collect it: the `kernel` method and the
-`module` method. Only the `module` method uses `otto_kmodcov`, the library
+A `kind = "kmod"` product is a Linux kernel module, loaded and unloaded with
+`insmod`/`rmmod` instead of staged and run; the product entry alone is enough
+to manage one. Coverage is optional. Only the `module` method uses `otto_kmodcov`, the library
 most of this page sets up; its rules are in {doc}`kmodcov-reference`, and why
 it exists in {doc}`../../../architecture/subsystems/coverage/kernel-modules`.
 

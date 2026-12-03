@@ -3,8 +3,11 @@
 *Reference.*
 
 `otto docker` builds container images and deploys **use-case** stacks on the
-lab's docker-capable hosts. The containers it brings up become first-class lab
-hosts: they appear in `--list-hosts` and accept every `otto host` verb.
+lab's docker-capable hosts. To mark which hosts can run containers, see
+{doc}`../../configuration/lab/docker`.
+
+The containers it brings up become first-class lab hosts: they appear in
+`--list-hosts` and accept every `otto host` verb.
 
 A use-case is one named deployment that several active projects contribute
 fragments to; `compose build`, `compose up`, `compose down`, `compose ps` and

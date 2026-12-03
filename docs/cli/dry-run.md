@@ -2,12 +2,14 @@
 
 *Reference.*
 
-**A dry run never runs a command on any device.** By default it validates and
-stops at the CLI seam, and a command may opt in to a deeper,
-configuration-only preview. Neither contacts a device. The one thing that does
-is `--probe`: it opens, and logs in over, a connection to each host the
-command names, and runs no command, so you can see whether the hosts would
-answer. Read {ref}`dry-run-probe` before using it.
+See what a command would do without running anything on a device, and check
+with `--probe` whether its hosts would answer. To check which of otto's
+features work in your lab, see {doc}`check-verdicts`.
+
+By default a dry run validates and stops at the CLI seam, and a command may
+opt in to a deeper, configuration-only preview; neither contacts a device.
+Read {ref}`dry-run-probe` before using `--probe`: it opens, and logs in over, a
+connection to each host the command names, and runs no command.
 
 ## The default: validate, print, stop
 

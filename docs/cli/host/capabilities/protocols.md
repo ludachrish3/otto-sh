@@ -4,12 +4,11 @@
 
 *Reference.*
 
-Setting up a lab? {doc}`../../../configuration/lab/probing-hosts` is the step
-to follow; this page is the reference behind it.
+What `otto host <id> probe` reports about the terminal, transfer and
+monitoring protocols a host supports, and on which ports. To probe and pin a
+lab's hosts step by step, see {doc}`../../../configuration/lab/probing-hosts`.
 
-`otto host <id> probe` also answers a second question: which term,
-transfer, and monitoring protocols this host really supports, and on
-which ports. It runs after the {doc}`userland section <userland>` and
+The survey runs after the {doc}`userland section <userland>` and
 prints one table, a few footnotes, one terminal-mapping line per term it
 opened a shell session on, the lines on {ref}`otto's own commands
 <own-commands-survey>`, a drift table when something disagrees with the lab

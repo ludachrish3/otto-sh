@@ -2,6 +2,9 @@
 
 *Reference.*
 
+Impair only the traffic on some ports of a link with `--port`, and combine
+several port selectors. To impair a link's whole interface, see {doc}`impair`.
+
 {doc}`impair` impairs a placement's **entire interface** —
 every packet traversing that netdev, degraded the same way. `--port` narrows
 one `impair` call to one port or a range of ports, leaving everything else on
