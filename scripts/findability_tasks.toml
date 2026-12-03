@@ -226,3 +226,9 @@ id = "where-is-my-staged-file"
 ask = "My product class overrides install. How does my code get the path on the host where otto put the product's file?"
 answers = ["configuration/declared-products-tools", "setup/options-classes", "setup/defining-products-and-tools"]
 source = "a task for #1516: staged_path names a product's staged file for a class's own install"
+
+[[task]]
+id = "air-gap-lock-wants-gojsonnet"
+ask = "Inside our air gap, `uv add otto-sh` fails on an x86 Linux host with an error naming gojsonnet, though we staged the wheels as the docs say. What do I change?"
+answers = ["installation"]
+source = "a task for #1588: the air-gapped project's environments must name the machine type"
