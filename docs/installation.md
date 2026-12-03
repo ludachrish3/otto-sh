@@ -580,8 +580,8 @@ package = false
 system-certs = true
 # Only needed for plain HTTP; drop when the index serves HTTPS.
 allow-insecure-host = ["pypi.internal"]
-# Lock for Linux only: the index holds only the Linux wheels from Step 1.
-environments = ["sys_platform == 'linux'"]
+# Lock for the platform Step 1 staged: here Linux on x86-64.
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
 
 [[tool.uv.index]]
 url = "http://pypi.internal:8080/simple/"
@@ -605,11 +605,32 @@ download. So without `environments`, `uv add otto-sh` fails with:
     versions of pytest depend on colorama{sys_platform == 'win32'}>=0.4, ...
 ```
 
-`environments` narrows the lock to the platforms you list. Name every platform your
-hosts run on, such as `"sys_platform == 'darwin'"` alongside Linux. For each one you
-add, run the Step 1 download on that platform too, because otherwise its
-platform-only dependencies are still missing. A host on an unlisted platform is not
-silently mis-installed: its `uv sync` fails and names `tool.uv.environments`.
+`environments` narrows the lock to the platforms you list, and within Linux it must
+name the machine type too. otto depends on one Jsonnet binding per machine type:
+`jsonnet` on x86-64 and `gojsonnet` on ARM64. This is the `colorama` problem again,
+between machine types instead of operating systems: `"sys_platform == 'linux'"` alone
+covers both machine types, so `uv add` and `uv lock` need the other machine type's
+binding, which a Step 1 pass on one machine type never downloads. On an x86-64 host the error names `gojsonnet`; on an ARM64 host
+it names `jsonnet`, as here (the lines are cut short):
+
+```text
+error: Failed to add dependencies
+  cause: No solution found when resolving dependencies for split (markers: sys_platform == 'linux')
+  cause: Because only the following versions of jsonnet{... platform_machine == 'x86_64' and sys_platform == 'linux' ...} are available: ...
+```
+
+So set `environments` for the hosts you have:
+
+- x86-64 hosts: `["sys_platform == 'linux' and platform_machine == 'x86_64'"]`
+- ARM64 hosts: `["sys_platform == 'linux' and platform_machine == 'aarch64'"]`
+- Hosts of both types: list both entries, and run the Step 1 download once on each
+  machine type into the same wheels directory.
+
+The same holds for any other platform you add, such as
+`"sys_platform == 'darwin' and platform_machine == 'arm64'"`: run the Step 1
+download on that platform too, because otherwise its platform-only dependencies are
+still missing. A host on an unlisted platform is not silently mis-installed: its
+`uv sync` fails and names `tool.uv.environments`.
 
 With Tier 1, or without a project checkout:
 
