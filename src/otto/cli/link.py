@@ -15,17 +15,6 @@ from rich import get_console
 from rich import print as rprint
 
 from ..config.completion_cache import collect_link_ids
-from ..link.manage import (
-    DirectionState,
-    ImpairReport,
-    LinkState,
-    RepairReport,
-    describe_out_of_scope,
-    impair_link,
-    read_link_states,
-    repair_all,
-    repair_link,
-)
 from ..link.params import ImpairmentParams, Selector, parse_percent, parse_rate, parse_time_ms
 from ..link.placement import FlowDirection
 from .completers import completion_source, lab_scoped_host_ids, selected_lab_names
@@ -35,6 +24,7 @@ if TYPE_CHECKING:
     from rich.text import Text
 
     from ..link.check import LinkCheckReport
+    from ..link.manage import DirectionState, ImpairReport, LinkState, RepairReport
 
 link_app = typer.Typer(
     name="link",
@@ -118,7 +108,7 @@ def _row(text: "str | Text") -> None:
     print_literal(text)
 
 
-def _print_impair_report(report: ImpairReport) -> None:
+def _print_impair_report(report: "ImpairReport") -> None:
     from rich.text import Text
 
     if report.plan is not None:
@@ -220,6 +210,8 @@ async def impair(  # noqa: PLR0913 — CLI command params
             selector = Selector.parse(port_text=port, proto=proto, side=side)
         except ValueError as e:
             fail(e, 2)
+    from ..link.manage import impair_link
+
     lab = get_lab()
     try:
         report = await impair_link(
@@ -230,7 +222,7 @@ async def impair(  # noqa: PLR0913 — CLI command params
     _print_impair_report(report)
 
 
-def _print_repair_report(report: RepairReport) -> None:
+def _print_repair_report(report: "RepairReport") -> None:
     from rich.text import Text
 
     if report.plan is not None:
@@ -296,6 +288,8 @@ async def repair(
             fail(e, 2)
     # The whole lab: an impairment otto placed stays clearable from here after
     # its link's hosts leave the run's scope.
+    from ..link.manage import describe_out_of_scope, repair_all, repair_link
+
     lab = get_context().unscoped.lab
     if all_:
         sweep = await repair_all(lab=lab)
@@ -358,7 +352,7 @@ async def repair(
 setattr(repair, EMPTY_SCOPE_ATTR, True)
 
 
-def _dir_text(state: LinkState, direction: FlowDirection) -> str:
+def _dir_text(state: "LinkState", direction: FlowDirection) -> str:
     dstate: DirectionState | None = state.by_direction.get(direction)
     if dstate is None:
         # Four ways to have no shape, and they are not the same news:
@@ -391,7 +385,7 @@ def _dir_text(state: LinkState, direction: FlowDirection) -> str:
     return "-"
 
 
-def _read_error_rows(state: LinkState) -> list[str]:
+def _read_error_rows(state: "LinkState") -> list[str]:
     """One row per DISTINCT read failure, naming the directions it hit.
 
     Deduped by message, not printed per direction: the whole-link failure
@@ -408,7 +402,7 @@ def _read_error_rows(state: LinkState) -> list[str]:
     return [f"  read failed ({', '.join(dirs)}): {msg}" for msg, dirs in by_message.items()]
 
 
-def _selector_rows(state: LinkState) -> list[str]:
+def _selector_rows(state: "LinkState") -> list[str]:
     """One indented row per selector, a->b first, sorted by (port, last, proto, side)."""
     rows: list[str] = []
     for direction in (FlowDirection.A_TO_B, FlowDirection.B_TO_A):
@@ -431,6 +425,7 @@ async def list_links() -> None:
     from rich.text import Text
 
     from ..fleet import get_lab
+    from ..link.manage import read_link_states
 
     lab = get_lab()
     states = await read_link_states(lab)

@@ -34,7 +34,7 @@ def _invoke_link_impair(header: str, would: list[str], unchecked: list[str]) -> 
     with (
         active_context(dry_run=True),
         patch("otto.fleet.get_lab", return_value=object()),
-        patch("otto.cli.link.impair_link", AsyncMock(return_value=report)),
+        patch("otto.link.manage.impair_link", AsyncMock(return_value=report)),
     ):
         result = runner.invoke(link_cli.link_app, ["impair", "edge", "--delay", "50"])
     assert result.exit_code == 0, result.output

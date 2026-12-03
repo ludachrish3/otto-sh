@@ -245,8 +245,7 @@ class _DeviceState:
 def device_state(monkeypatch: pytest.MonkeyPatch) -> _DeviceState:
     """Wire the out-of-scope impairment and tunnel into every reader of them."""
     state = _DeviceState()
-    for module in ("otto.link.manage", "otto.cli.link"):
-        monkeypatch.setattr(f"{module}.repair_all", state.repair_all)
+    monkeypatch.setattr("otto.link.manage.repair_all", state.repair_all)
     for module in ("otto.tunnel.manage", "otto.cli.tunnel"):
         monkeypatch.setattr(f"{module}.remove_all_tunnels", state.remove_all_tunnels)
     monkeypatch.setattr("otto.cli.tunnel.discover_tunnels", state.discover_tunnels)

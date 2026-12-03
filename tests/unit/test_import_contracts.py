@@ -93,7 +93,8 @@ IMPORT_CONTRACTS: dict[str, list[str]] = {
     # --- Tracked verbs whose module-top edges were cut. ---
     "import otto.cli.cache": ["rich.table"],
     "import otto.cli.inventory": ["rich.table"],
-    "import otto.cli.link": ["otto.fleet", "rich.table"],
+    # The link command bodies import the impair machinery when they run.
+    "import otto.cli.link": ["otto.fleet", "otto.host.host", "otto.link.manage", "rich.table"],
     "import otto.cli.tunnel": ["otto.fleet", "rich.table"],
     # --- The env package: uv is located lazily, never by importing otto.env. ---
     "import otto.env.preflight": ["uv"],

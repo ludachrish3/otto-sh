@@ -45,7 +45,7 @@ class TestImpairCommand:
         )
         with (
             patch("otto.fleet.get_lab", return_value=object()),
-            patch("otto.cli.link.impair_link", AsyncMock(return_value=report)),
+            patch("otto.link.manage.impair_link", AsyncMock(return_value=report)),
         ):
             result = runner.invoke(link_app, ["impair", "edge", "--delay", "50"])
         assert result.exit_code == 0, result.output
@@ -66,7 +66,7 @@ class TestImpairCommand:
         with (
             patch("otto.fleet.get_lab", return_value=object()),
             patch(
-                "otto.cli.link.impair_link",
+                "otto.link.manage.impair_link",
                 AsyncMock(side_effect=ValueError("management interface")),
             ),
         ):
@@ -109,8 +109,8 @@ class TestRepairCommand:
         one = AsyncMock(return_value=RepairReport("lnk-abc"))
         with (
             active_context(Lab(name="rig")),
-            patch("otto.cli.link.repair_all", sweep),
-            patch("otto.cli.link.repair_link", one),
+            patch("otto.link.manage.repair_all", sweep),
+            patch("otto.link.manage.repair_link", one),
         ):
             assert runner.invoke(link_app, ["repair", "--all"]).exit_code == 0
             assert runner.invoke(link_app, ["repair", "edge"]).exit_code == 0
@@ -123,7 +123,7 @@ class TestRepairCommand:
         sweep = RepairAllReport(failures=["lnk-abc: host down"])
         with (
             active_context(),
-            patch("otto.cli.link.repair_all", AsyncMock(return_value=sweep)),
+            patch("otto.link.manage.repair_all", AsyncMock(return_value=sweep)),
         ):
             result = runner.invoke(link_app, ["repair", "--all"])
         assert result.exit_code == 1
@@ -140,7 +140,7 @@ class TestRepairCommand:
         )
         with (
             active_context(),
-            patch("otto.cli.link.repair_all", AsyncMock(return_value=sweep)),
+            patch("otto.link.manage.repair_all", AsyncMock(return_value=sweep)),
         ):
             result = runner.invoke(link_app, ["repair", "--all"])
         assert result.exit_code == 0, result.output
@@ -164,7 +164,7 @@ class TestRepairCommand:
         )
         with (
             active_context(),
-            patch("otto.cli.link.repair_all", AsyncMock(return_value=sweep)),
+            patch("otto.link.manage.repair_all", AsyncMock(return_value=sweep)),
         ):
             result = runner.invoke(link_app, ["repair", "--all"])
         assert result.exit_code == 0, result.output
@@ -191,7 +191,7 @@ class TestRepairCommand:
         )
         with (
             active_context(),
-            patch("otto.cli.link.repair_link", AsyncMock(return_value=report)),
+            patch("otto.link.manage.repair_link", AsyncMock(return_value=report)),
         ):
             result = runner.invoke(link_app, ["repair", "edge"])
         assert result.exit_code == 1, result.output
@@ -211,7 +211,7 @@ class TestRepairCommand:
         )
         with (
             active_context(),
-            patch("otto.cli.link.repair_link", AsyncMock(return_value=report)),
+            patch("otto.link.manage.repair_link", AsyncMock(return_value=report)),
         ):
             result = runner.invoke(link_app, ["repair", "edge"])
         assert result.exit_code == 0, result.output
@@ -240,7 +240,7 @@ class TestListCommand:
         )
         with (
             patch("otto.fleet.get_lab", return_value=object()),
-            patch("otto.cli.link.read_link_states", AsyncMock(return_value=[state, down])),
+            patch("otto.link.manage.read_link_states", AsyncMock(return_value=[state, down])),
         ):
             result = runner.invoke(link_app, ["list"])
         assert result.exit_code == 0
@@ -251,7 +251,7 @@ class TestListCommand:
     def _list_output(state: LinkState) -> str:
         with (
             patch("otto.fleet.get_lab", return_value=object()),
-            patch("otto.cli.link.read_link_states", AsyncMock(return_value=[state])),
+            patch("otto.link.manage.read_link_states", AsyncMock(return_value=[state])),
         ):
             result = runner.invoke(link_app, ["list"])
         assert result.exit_code == 0, result.output
@@ -351,7 +351,7 @@ class TestScopedCli:
         mock = AsyncMock(return_value=report)
         with (
             patch("otto.fleet.get_lab", return_value=object()),
-            patch("otto.cli.link.impair_link", mock),
+            patch("otto.link.manage.impair_link", mock),
         ):
             result = runner.invoke(
                 link_app,
@@ -373,7 +373,7 @@ class TestScopedCli:
         )
         with (
             patch("otto.fleet.get_lab", return_value=object()),
-            patch("otto.cli.link.impair_link", AsyncMock(return_value=report)),
+            patch("otto.link.manage.impair_link", AsyncMock(return_value=report)),
         ):
             result = runner.invoke(link_app, ["impair", "edge", "--delay", "200", "--port", "5201"])
         assert "test1/eth1.100: 5201/tcp delay 200ms" in result.output
@@ -393,7 +393,7 @@ class TestScopedCli:
         mock = AsyncMock(return_value=ImpairReport(link_id="lnk-abc", applied=[]))
         with (
             patch("otto.fleet.get_lab", return_value=object()),
-            patch("otto.cli.link.impair_link", mock),
+            patch("otto.link.manage.impair_link", mock),
         ):
             result = runner.invoke(
                 link_app,
@@ -435,7 +435,7 @@ class TestScopedCli:
         refusal = ValueError("5205/tcp collides with 5200:5220/tcp")  # short: Rich wraps at 80 cols
         with (
             patch("otto.fleet.get_lab", return_value=object()),
-            patch("otto.cli.link.impair_link", AsyncMock(side_effect=refusal)),
+            patch("otto.link.manage.impair_link", AsyncMock(side_effect=refusal)),
         ):
             result = runner.invoke(
                 link_app,
@@ -450,7 +450,7 @@ class TestScopedCli:
         mock = AsyncMock(return_value=RepairReport("lnk-abc"))
         with (
             active_context(),
-            patch("otto.cli.link.repair_link", mock),
+            patch("otto.link.manage.repair_link", mock),
         ):
             result = runner.invoke(link_app, ["repair", "edge", "--port", "53", "--proto", "udp"])
         assert result.exit_code == 0, result.output
@@ -466,7 +466,7 @@ class TestScopedCli:
         mock = AsyncMock(return_value=RepairReport("lnk-abc"))
         with (
             active_context(),
-            patch("otto.cli.link.repair_link", mock),
+            patch("otto.link.manage.repair_link", mock),
         ):
             result = runner.invoke(
                 link_app, ["repair", "edge", "--port", "5000:5010", "--side", "src"]
@@ -498,7 +498,7 @@ class TestScopedCli:
         )
         with (
             patch("otto.fleet.get_lab", return_value=object()),
-            patch("otto.cli.link.read_link_states", AsyncMock(return_value=[scoped])),
+            patch("otto.link.manage.read_link_states", AsyncMock(return_value=[scoped])),
         ):
             result = runner.invoke(link_app, ["list"])
         assert result.exit_code == 0, result.output
@@ -526,7 +526,7 @@ class TestScopedCli:
         )
         with (
             patch("otto.fleet.get_lab", return_value=object()),
-            patch("otto.cli.link.read_link_states", AsyncMock(return_value=[scoped])),
+            patch("otto.link.manage.read_link_states", AsyncMock(return_value=[scoped])),
         ):
             result = runner.invoke(link_app, ["list"])
         assert result.exit_code == 0, result.output
@@ -551,7 +551,7 @@ class TestScopedCli:
         )
         with (
             patch("otto.fleet.get_lab", return_value=object()),
-            patch("otto.cli.link.read_link_states", AsyncMock(return_value=[broken])),
+            patch("otto.link.manage.read_link_states", AsyncMock(return_value=[broken])),
         ):
             result = runner.invoke(link_app, ["list"])
         assert result.exit_code == 0, result.output
@@ -573,7 +573,7 @@ class TestScopedCli:
         )
         with (
             patch("otto.fleet.get_lab", return_value=object()),
-            patch("otto.cli.link.read_link_states", AsyncMock(return_value=[mixed])),
+            patch("otto.link.manage.read_link_states", AsyncMock(return_value=[mixed])),
         ):
             result = runner.invoke(link_app, ["list"])
         assert result.exit_code == 0, result.output
@@ -596,7 +596,7 @@ class TestScopedCli:
         )
         with (
             patch("otto.fleet.get_lab", return_value=object()),
-            patch("otto.cli.link.read_link_states", AsyncMock(return_value=[both])),
+            patch("otto.link.manage.read_link_states", AsyncMock(return_value=[both])),
         ):
             result = runner.invoke(link_app, ["list"])
         assert result.output.count("ip -o addr show' failed on 'test1'") == 1
@@ -611,7 +611,7 @@ class TestScopedCli:
         )
         with (
             patch("otto.fleet.get_lab", return_value=object()),
-            patch("otto.cli.link.read_link_states", AsyncMock(return_value=[gone])),
+            patch("otto.link.manage.read_link_states", AsyncMock(return_value=[gone])),
         ):
             result = runner.invoke(link_app, ["list"])
         assert "a->b: ?" in result.output
@@ -1051,7 +1051,7 @@ class TestDryRunRendering:
         sweep = RepairAllReport(repaired=[RepairReport("lnk-abc")])
         with (
             active_context(),
-            patch("otto.cli.link.repair_all", AsyncMock(return_value=sweep)),
+            patch("otto.link.manage.repair_all", AsyncMock(return_value=sweep)),
         ):
             result = runner.invoke(link_app, ["repair", "--all"])
         assert "repaired 1 link(s)" in result.output
@@ -1106,7 +1106,7 @@ class TestLiteralOutput:
     def _list_output(*states: LinkState) -> str:
         with (
             patch("otto.fleet.get_lab", return_value=object()),
-            patch("otto.cli.link.read_link_states", AsyncMock(return_value=list(states))),
+            patch("otto.link.manage.read_link_states", AsyncMock(return_value=list(states))),
         ):
             result = runner.invoke(link_app, ["list"])
         assert result.exit_code == 0, result.output
