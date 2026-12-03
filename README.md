@@ -16,8 +16,9 @@ data.
 
 ## Two ways to use otto
 
-- **CLI users** — interact with otto through the `otto run`, `otto test`,
-  `otto monitor`, and `otto cov` commands.
+- **CLI users** — interact with otto through the `otto host`, `otto run`,
+  `otto test`, `otto monitor`, and `otto cov` commands, among others
+  (`otto --help` lists them all).
 - **API builders** — import otto's Python packages to build higher-level
   automation on top of hosts, tests, and the monitor.
 
@@ -54,31 +55,37 @@ tunnels through automatically. Hops can be chained for multi-hop paths
 (`otto -> hop1 -> hop2 -> target`). All file transfer protocols (SCP, SFTP,
 FTP, netcat) work through hops. Embedded hosts use their own `console`/`tftp`
 transfer backends instead (see the embedded-hosts guide). Set the `hop` field
-in a host's JSON definition or use `--hop` on the CLI.
+in a host's JSON definition, or pass `--hop` to `otto host`.
 
-A **Lab** is a JSON file that describes a set of hosts and their topology.
-Otto loads labs at startup (via `--lab` or the `OTTO_LAB` environment
-variable) and makes every host available to instructions, tests, and
-the monitor. Multiple labs can be merged by combining their names with `+`
-(`--lab lab_a+lab_b`).
+A **lab** is a named set of hosts and their topology, described in one or
+more `lab.json` files. Otto loads labs at startup (via `--lab` or the
+`OTTO_LAB` environment variable) and makes every host available to
+instructions, tests, and the monitor. Multiple labs can be merged by
+combining their names with `+` (`--lab lab_a+lab_b`).
+
+A minimal lab, `bench`, with one element whose one host is `devbox`:
 
 ```json
-[
-    {
-        "ip": "192.168.1.1",
-        "ne": "router1",
-        "osType": "unix",
-        "term": "ssh",
-        "creds": [{ "login": "admin", "password": "secret" }]
-    },
-    {
-        "ip": "192.168.1.2",
-        "ne": "switch1",
-        "term": "telnet",
-        "creds": [{ "login": "admin", "password": "secret" }]
-    }
-]
+{
+    "labs": {"bench": {}},
+    "elements": [
+        {
+            "name": "devbox",
+            "labs": ["bench"],
+            "hosts": [
+                {
+                    "ip": "10.0.0.5",
+                    "os_type": "unix",
+                    "creds": [{"login": "dev", "password": "secret"}]
+                }
+            ]
+        }
+    ]
+}
 ```
+
+The full format is in
+[docs/configuration/lab-config.md](docs/configuration/lab-config.md).
 
 ### Projects and settings
 
@@ -115,11 +122,14 @@ lab's hosts and can accept their own CLI options via Typer annotations:
 
 ```python
 import logging
+from typing import Annotated
 
-from otto import all_hosts
+import typer
+
 from otto.instructions import instruction
+from otto.lab import all_hosts
 
-logger = logging.getLogger("otto")
+logger = logging.getLogger(__name__)
 
 
 @instruction()
@@ -163,7 +173,7 @@ otto -l my_lab test TestDevice --firmware 2.1
 otto test --iterations 10 --threshold 95 TestDevice
 ```
 
-Tests get pytest markers (`timeout`, `retry`, `parametrize`, `integration`),
+Tests get pytest markers (`timeout`, `retry`, `ensure`, `parametrize`),
 non-fatal assertions via the `expect` fixture, per-test artifact directories,
 and built-in monitoring.
 
@@ -177,13 +187,14 @@ take.
 ### Monitor (`otto monitor`)
 
 The monitor collects live performance metrics (CPU, memory, disk, network)
-from one or more hosts and serves an interactive web dashboard:
+from one or more hosts and serves an interactive web dashboard. Live
+collection is an explicit `--live`; a saved export is reviewed by naming it:
 
 ```bash
-otto -l my_lab monitor                     # all hosts, default 5 s interval
-otto monitor host1,host2 --interval 2.0    # specific hosts, faster polling
-otto monitor --db metrics.db               # persist data for later viewing
-otto monitor --file metrics.db             # replay saved data
+otto -l my_lab monitor --live                            # all hosts, default 5 s interval
+otto -l my_lab monitor --live --hosts 'router.*' -i 2    # hosts whose id matches, faster polling
+otto -l my_lab monitor --live --db metrics.db            # persist data for later viewing
+otto monitor metrics.db                                  # review saved data (no lab needed)
 ```
 
 A test can also start a monitor of its own through the `monitor` fixture:
@@ -196,8 +207,8 @@ renders multi-tier HTML reports — e2e, unit, and manual coverage merged
 into a single per-line view:
 
 ```bash
-otto -l my_lab test TestDevice --cov   # collect coverage during a test run
-otto cov report                        # renders under this invocation's output dir (path printed)
+otto -l my_lab test TestDevice --cov-report   # collect coverage and render the report after the run
+otto cov report RUN_DIR                       # (re)render from a run's output directory
 ```
 
 This works for GCC- and clang-built products on Unix hosts (`.gcda`
@@ -231,7 +242,7 @@ per-build-type instrumenting subpages (GCC, clang, embedded).
 4. **Monitor hosts:**
 
    ```bash
-   otto -l my_lab monitor
+   otto -l my_lab monitor --live
    ```
 
 ## Documentation
