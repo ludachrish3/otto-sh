@@ -2,8 +2,10 @@
 
 *How-to guide.*
 
-Otto uses `asyncio` throughout for managing concurrent operations on remote
-hosts.  This page demonstrates the most common patterns.
+Run commands with `asyncio`: in sequence with `run`, concurrently with `exec`
+and `asyncio.gather`, or across the lab with `run_on_all_hosts` and
+`do_for_all_hosts`. To run several stateful command streams on one host at
+once, see {doc}`sessions`.
 
 ## Running a single command
 

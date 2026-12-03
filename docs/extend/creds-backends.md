@@ -2,15 +2,16 @@
 
 *Reference.*
 
+The contract a creds store implements to hand otto a machine's logins from a
+vault, a secrets manager or a team database, and how to select and prove one.
+For the `[creds]` table and how credentials merge, see
+{doc}`../configuration/inventory`.
+
 Otto reads credentials through a **creds store**: a small class that answers
 "which logins does the machine with this inventory key accept?" with the same
 `creds` entries a lab file spells. One ships with otto, the `json` file
-({ref}`credentials-layered`); anything else — a vault, a secrets manager, a
-team database — is a store you register from your own project.
-
-This page is the contract. The user-facing side — the `[creds]` table, the
-three-layer merge, what the doctor checks — lives in
-{doc}`../configuration/inventory`.
+({ref}`credentials-layered`); anything else is a store you register from your
+own project.
 
 ## The protocol
 

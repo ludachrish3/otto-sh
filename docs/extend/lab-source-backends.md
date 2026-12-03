@@ -2,11 +2,14 @@
 
 *Reference.*
 
+The contract a lab source backend implements to read hosts from a CMDB, an
+inventory API or a scheduler's asset list, and how to register and verify one.
+For declaring sources and their merge order, see
+{doc}`../configuration/host-sources`.
+
 Otto reads its hosts through **host-data sources** declared in
-`[[lab.sources]]` — see {doc}`../configuration/host-sources` for the
-declaration syntax and merge order. The `json` backend ships with otto;
-anything else (a CMDB, an inventory API, a scheduler's asset list) is a
-backend you register from your own project. This page is that contract.
+`[[lab.sources]]`. The `json` and `jsonnet` backends ship with otto; anything
+else is a backend you register from your own project.
 
 ## The interface
 

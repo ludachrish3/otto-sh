@@ -2,6 +2,11 @@
 
 *How-to guide.*
 
+Tune how otto connects over each protocol, with recipes for a non-standard SSH
+port, host-key checking, port forwards, FTPS, SCP block size, Telnet resize and
+per-call overrides. For every field each options table takes in `lab.json`, see
+{doc}`../configuration/host-options`.
+
 Each network protocol otto speaks — SSH, Telnet, SFTP, SCP, FTP,
 netcat — has a dedicated options dataclass in
 {mod}`otto.host.options`.  The default
@@ -28,15 +33,6 @@ Merging between layers (1)–(3) is per-key, so each layer fills in only
 the fields it sets.  Layer (4) **replaces** the matching `*_options`
 field on the returned host wholesale, so the caller is responsible for
 constructing the full options instance they want.
-
-This page collects the recipes you actually reach for: pushing a
-common setting up to project-wide defaults, setting a non-standard port,
-disabling host-key checking on a lab host, pinning a port-forward,
-switching to FTPS, tuning SCP for slow links, and reaching for a
-transient override at a call site.
-
-For the reference table of every field, see the
-{ref}`connection options section in the host guide <connection-options>`.
 
 ## Product-wide preferences
 

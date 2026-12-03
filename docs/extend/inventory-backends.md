@@ -2,17 +2,18 @@
 
 *Reference.*
 
+The contract an inventory backend implements to read machine facts from your
+own CMDB, asset database or service, and how to select, cache and verify one.
+For the `json` and `netbox` backends otto ships, see
+{doc}`../configuration/inventory`.
+
 Otto reads the tool-agnostic half of a host — address, interfaces,
 credentials, versions, location — through an **inventory backend**: a small
 class that answers "what is true about the machine with this key?". Two ship
-with otto, the `json` file and `netbox`
-({doc}`../configuration/inventory`); anything else is a backend you
-register from your own project, because your source of record is a CMDB, an asset
-database, or a service nobody else has.
+with otto, the `json` file and `netbox`; anything else is a backend you
+register from your own project.
 
-This page is the contract. The user-facing side — the partition rule, the
-settings table — lives in {doc}`../configuration/inventory`, and the adoption
-path in {doc}`../configuration/adopting-an-inventory`.
+Moving a lab onto an inventory is {doc}`../configuration/adopting-an-inventory`.
 
 ## The protocol
 

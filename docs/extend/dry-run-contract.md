@@ -2,10 +2,9 @@
 
 *Reference.*
 
-What `--dry-run` means to code you write — how a declined operation is
-reported, why reading its value raises, and how to adapt
-run-parse-branch code. For the CLI behaviour, see
-{doc}`../cli/dry-run`.
+What `--dry-run` means to code you write: how a command or product kind opts in
+to a preview, how a declined operation is reported, and why reading its value
+raises. For the CLI behaviour, see {doc}`../cli/dry-run`.
 
 ## Opting in: `dry_run_preview=True`
 

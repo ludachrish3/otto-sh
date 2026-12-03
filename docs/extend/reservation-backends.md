@@ -2,6 +2,10 @@
 
 *Reference.*
 
+The contract a reservation backend implements to read who holds what from your
+team's scheduler, and how to select and verify one. To keep reservations in a
+JSON file with the built-in backend, see {doc}`../cli/reservation/json-backend`.
+
 Otto reads reservation state through a **backend**: a small class that
 answers "who holds this resource right now, and until when?" against whatever
 scheduler your team already uses. The `json` backend ships with otto

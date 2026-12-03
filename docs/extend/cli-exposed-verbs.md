@@ -2,14 +2,13 @@
 
 *Reference.*
 
-Any method a host class exposes with {func}`~otto.utils.cli_exposed`
-becomes an `otto host <id> <verb>` subcommand, with its signature inferred
-into CLI arguments and options. This page is the authoring contract: how a
-method is exposed and how its parameters are inferred. Registering the product
-and dev-tool providers whose verbs appear the same way is in
-{doc}`product-providers`.
-For what the resulting verbs *do*, see
-{doc}`../cli/host/capabilities/index`.
+How a host-class method becomes an `otto host <id> <verb>` subcommand, and how
+its signature becomes the verb's arguments and options. For what the built-in
+verbs do, see {doc}`../cli/host/index`.
+
+A method is exposed with {func}`~otto.utils.cli_exposed`. Registering product
+and dev-tool providers is in {doc}`product-providers`.
+
 ## Methods as CLI verbs
 
 Any host coroutine method decorated with `@cli_exposed` is automatically an

@@ -2,10 +2,13 @@
 
 *How-to guide.*
 
-A **code profile** registers a host *class*: Python that changes how otto
-talks to a host, not just what the lab entry says about it. Data profiles —
-named bundles of lab-data defaults — are configuration and live in
+Register a host class of your own, in Python, for a kind of host otto does not
+ship: its console prompts, its own lab fields and what its verbs promise. For
+bundles of lab-data defaults that need no code, see
 {doc}`../configuration/os-profiles`.
+
+A **code profile** registers a host *class*: Python that changes how otto
+talks to a host, not just what the lab entry says about it.
 
 ## Code profiles
 
