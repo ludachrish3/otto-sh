@@ -26,7 +26,7 @@ from ..reservations.check import (
     announce_expiring,
 )
 from ..reservations.factory import build_reservation_gate
-from .invoke import fail
+from .invoke import fail, reservation_unavailable_text
 
 reservation_app = typer.Typer(
     name="reservation",
@@ -82,7 +82,7 @@ def _reservation_gate(ctx: typer.Context) -> ReservationGate | None:
             cwd_fallback=Path.cwd(),
         )
     except ReservationBackendError as e:
-        rprint(Text.assemble(("Reservation backend unavailable:", "bold red"), " ", str(e)))
+        rprint(reservation_unavailable_text(e, skip_hint=False))
         raise typer.Exit(1) from e
     ctx.meta["otto_reservation"] = gate
     return gate

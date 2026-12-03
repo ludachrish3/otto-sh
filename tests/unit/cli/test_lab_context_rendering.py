@@ -48,6 +48,40 @@ def test_a_reservation_backend_failure_keeps_its_hint(capsys):
     assert "-R" in out
 
 
+def test_both_entry_points_frame_one_backend_failure_with_one_sentence(capsys):
+    """#850: `otto reservation` and every lab command print the same sentence for
+    the same failure; only the lab commands add the -R hint."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from otto.cli import reservation
+    from otto.reservations import ReservationBackendError
+
+    err = ReservationBackendError("backend down")
+
+    with pytest.raises(typer.Exit) as lab_exit:
+        report_lab_context_error(err)
+    lab_command = capsys.readouterr().out
+    assert lab_exit.value.exit_code == 1
+
+    opts = SimpleNamespace(holder=None, skip_reservation_check=False)
+    with (
+        patch("otto.cli.invoke.maybe_root_options", return_value=opts),
+        patch("otto.declared.get_projects", return_value=[]),
+        patch.object(reservation, "build_reservation_gate", side_effect=err),
+        pytest.raises(typer.Exit) as exc,
+    ):
+        reservation._reservation_gate(SimpleNamespace(meta={}))  # ty: ignore[invalid-argument-type]
+    reservation_command = capsys.readouterr().out
+
+    assert exc.value.exit_code == 1
+    sentence = "Reservation backend unavailable: backend down\n"
+    assert reservation_command == sentence
+    assert lab_command.startswith(sentence)
+    assert "-R" in lab_command
+    assert "-R" not in reservation_command
+
+
 def test_the_context_manager_renders_a_refusal_raised_inside(capsys):
     from otto.cli.invoke import lab_context_refusals
 
