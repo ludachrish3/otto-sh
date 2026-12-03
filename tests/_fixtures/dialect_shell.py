@@ -103,6 +103,8 @@ class DialectShell:
         app_dies_on_interrupt: bool = False,
         replies: dict[str, tuple[str, int]] | None = None,
         end_with_probe: bool = False,
+        app_exits_on: dict[str, int] | None = None,
+        stray_blocks: frozenset[str] = frozenset(),
     ) -> None:
         self.transition = transition
         self.menu = menu
@@ -128,6 +130,16 @@ class DialectShell:
         # Whether the END record a launch frame owes is printed with the quit
         # line (False) or held and printed ahead of the next probe's reply.
         self.end_with_probe = end_with_probe
+        # The app lines that end the app with a status: the line's reply (if
+        # any), then the owed END record, and the shell is back. Once an app
+        # has so exited (or ended on its own, ``app_exits``), an unframed line
+        # typed at the shell is answered as a command bash cannot find, or,
+        # for a line in *stray_blocks*, starts something that never answers
+        # again (probes included).
+        self.app_exits_on = app_exits_on or {}
+        self.stray_blocks = stray_blocks
+        self._app_exited = False
+        self._blocked = False
         # The launch frame the app was started from, whose END record is owed
         # when the app ends; None for a bare launch line or no app running.
         self.pending: BashFramed | None = None
@@ -150,7 +162,11 @@ class DialectShell:
         if probe_marker(text) is not None:
             self._prefix, self._held_end = self._held_end, ""
         if self.mode == "app":
-            if text == self.app_quit:
+            if text in self.app_exits_on:
+                self.mode = "bash"
+                record = self.app_exits(self.app_exits_on[text])
+                self._launch_reply = self.app_replies.get(text, "") + record
+            elif text == self.app_quit:
                 self.mode = "bash"
                 self._end_the_app(on_quit=True)
             elif text == "\x03" and self.app_dies_on_interrupt:
@@ -201,11 +217,12 @@ class DialectShell:
         """
         framed, self.pending = self.pending, None
         self.mode = "bash"
+        self._app_exited = True
         return "" if framed is None else end_record_for(framed, status) + "\n"
 
     def reply(self) -> str | None:
         """What the console prints in answer to the LAST write, or None."""
-        if not self.writes:
+        if not self.writes or self._blocked:
             return None
         text = self.writes[-1]
         if self._launch_reply is not None:
@@ -251,6 +268,12 @@ class DialectShell:
             return f"{self._prompt()}{marker}0__{user}__\n"
         if marker is not None and marker.endswith(READY_SUFFIX):
             return self._bash_handshake_reply(text, marker)
+        if self._app_exited and marker is None and text.endswith("\n"):
+            # A line meant for the app that is gone, read by the shell.
+            if text in self.stray_blocks:
+                self._blocked = True
+                return None
+            return f"bash:{text}{self.ps1}"
         return None
 
     def _prompt(self) -> str:

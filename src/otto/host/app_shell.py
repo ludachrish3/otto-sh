@@ -48,6 +48,7 @@ if TYPE_CHECKING:
 __all__ = [
     "AppShell",
     "AppShellActiveError",
+    "AppShellExitedError",
     "AppShellLaunchError",
     "AppShellTimeoutError",
     "Parsed",
@@ -232,6 +233,26 @@ class AppShellLaunchError(OttoError, RuntimeError):
         self.output = output
 
 
+class AppShellExitedError(OttoError, RuntimeError):
+    """The application of an :class:`AppShell` has exited; the session is at its POSIX shell.
+
+    Raised by :meth:`AppShell.cmd` on a session that can tell, at once rather
+    than after its timeout: by the call that reads the application's end
+    (status 0 included, so a line that quits the application raises it too),
+    and by every later call, which types nothing. ``command`` is that call's
+    line, ``retcode`` the status the application ended with, and ``output``
+    what it printed before it ended (empty for a later call); the message
+    quotes only the last lines of that output. The shell stays attached, so
+    ``run`` is still refused until its block is left.
+    """
+
+    def __init__(self, message: str, *, command: str, retcode: int, output: str) -> None:
+        super().__init__(message)
+        self.command = command
+        self.retcode = retcode
+        self.output = output
+
+
 # How many of the last lines read an AppShell error message quotes.
 _ERROR_TAIL_LINES = 5
 
@@ -244,9 +265,12 @@ def _last_lines(text: str) -> str:
 class AppShellTimeoutError(OttoError, TimeoutError):
     """The application REPL's prompt did not return within the timeout.
 
-    Not raised for a launch that ended before its prompt, on a session that
-    can tell (:class:`AppShellLaunchError` is); the message quotes the last
-    lines read.
+    It means the application is still running, or the session cannot tell
+    otherwise. On a session whose command frame can tell a launch that ended,
+    it is not raised for a launch that ended before its prompt
+    (:class:`AppShellLaunchError` is), nor for an application that exited
+    during or before a :meth:`AppShell.cmd` (:class:`AppShellExitedError` is).
+    The message quotes the last lines read.
 
     A *state* failure (the REPL is left in an unknown state), distinct from a
     *data* mismatch: :meth:`AppShell.cmd` marks the shell broken and the
@@ -328,6 +352,9 @@ class AppShell:
         # Whether the session's command frame can tell a launch that ended
         # from a slow one; decided once at launch, from the active frame.
         self._bracketed = False
+        # The status the application ended with, once a read saw its end:
+        # every later cmd() is refused, and the exit types nothing.
+        self._exited: int | None = None
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Reject a subclass missing ``launch``/``prompt``; compile a ``str`` prompt.
@@ -480,24 +507,54 @@ class AppShell:
         ``parse`` the output is also the ``value``; with a ``parse`` spec the
         output is fed to :func:`apply_parse`. A parse mismatch is a *data*
         problem — it returns a failed :class:`~otto.result.ShellResult` with the
-        output preserved, not an exception. A prompt timeout is a *state*
-        problem — the shell is marked broken and :class:`AppShellTimeoutError`
-        is raised.
+        output preserved, not an exception. Two errors say the application is
+        not answering, and each means one thing:
+
+        - :class:`AppShellExitedError`: the application has exited (the line
+          quit it, status 0 included, or it had already ended). Raised at once,
+          on a session whose command frame can tell a launch that ended; the
+          shell is not marked broken, every later call raises it too without
+          typing its line, and leaving the block types no quit line.
+        - :class:`AppShellTimeoutError`: the prompt did not come back in time
+          while the application may still be running (or on a session that
+          cannot tell that it exited). The shell is marked broken.
 
         ``timeout``, if given, overrides this session's default prompt-wait for
         this call only; otherwise the session default set at :meth:`attach`
         time is used (which itself falls back to :attr:`cmd_timeout`).
         """
+        name = type(self).__name__
+        if self._exited is not None:
+            raise AppShellExitedError(
+                f"{name}: the application has exited (status {self._exited}); "
+                f"{text!r} was not sent",
+                command=text,
+                retcode=self._exited,
+                output="",
+            )
         await self._session.send(text + "\n")
         wait = timeout if timeout is not None else self._timeout
         try:
-            out = await self._session.expect(self.prompt, timeout=wait)
+            if self._bracketed:
+                out, status = await self._session._expect_outcome(  # noqa: SLF001 — intra-package: the prompt or the launch's end
+                    self.prompt, timeout=wait, ended=self._record_exit
+                )
+            else:
+                out, status = await self._session.expect(self.prompt, timeout=wait), None
         except (TimeoutError, asyncio.TimeoutError) as exc:
             self._broken = True
             raise AppShellTimeoutError(
-                f"{type(self).__name__}: prompt {self.prompt.pattern!r} not seen "
-                f"within {wait}s of {text!r}"
+                f"{name}: prompt {self.prompt.pattern!r} not seen within {wait}s of {text!r}"
             ) from exc
+        if status is not None:
+            output = self._reduced(text, self._session._unmapped(out))  # noqa: SLF001 — intra-package: undo the terminal mapping once
+            message = (
+                f"{name}: the application had exited with status {status} "
+                f"when {text!r} was sent or answered"
+            )
+            if output:
+                message += f": {_last_lines(output)}"
+            raise AppShellExitedError(message, command=text, retcode=status, output=output)
         body = self._strip_output(text, out)
         if parse is None:
             return ShellResult(status=Status.Success, value=body, command=text, output=body)
@@ -509,23 +566,33 @@ class AppShell:
             )
         return ShellResult(status=Status.Success, value=value, command=text, output=body)
 
-    def _strip_output(self, text: str, out: str) -> str:
-        """Reduce a raw ``expect`` capture to the command's output.
+    def _record_exit(self, status: int) -> None:
+        """Record that the application ended with *status*, before its text is logged."""
+        self._exited = status
 
-        Removes ANSI control sequences, the trailing matched prompt, and a
-        leading echoed copy of ``text`` (apps differ on whether they echo the
-        input line). A multi-line ``text`` is only echo-matched on its first
-        line, which is acceptable for the single-line commands AppShell targets.
+    def _strip_output(self, text: str, out: str) -> str:
+        """Reduce a raw ``expect`` capture, which ends at the prompt, to the command's output."""
+        return self._reduced(text, out, prompt=self.prompt)
+
+    @staticmethod
+    def _reduced(text: str, body: str, *, prompt: re.Pattern[str] | None = None) -> str:
+        """Reduce *body*, read for the line *text*, to the command's output.
+
+        Removes ANSI control sequences, then, when a *prompt* is given, cuts
+        at its last match, then drops a leading echoed copy of ``text`` (apps
+        differ on whether they echo the input line). A multi-line ``text`` is
+        only echo-matched on its first line, which is acceptable for the
+        single-line commands AppShell targets.
         """
-        body = _ANSI_RE.sub("", out)
-        # `expect` returns data up to and including the prompt match, so the
-        # prompt is at the tail — take the last match's start as the cut point.
-        last: re.Match[str] | None = None
-        for match in self.prompt.finditer(body):
-            last = match
-        if last is not None:
-            body = body[: last.start()]
-        # Drop a leading echoed command line, if the app echoed the input.
+        body = _ANSI_RE.sub("", body)
+        if prompt is not None:
+            # The read returns data up to and including the prompt match, so
+            # the prompt is at the tail: take the last match's start as the cut.
+            last: re.Match[str] | None = None
+            for match in prompt.finditer(body):
+                last = match
+            if last is not None:
+                body = body[: last.start()]
         first, sep, rest = body.partition("\n")
         if sep and first.rstrip("\r") == text:
             body = rest
@@ -534,7 +601,8 @@ class AppShell:
     async def _exit(self) -> None:
         """Leave the REPL and confirm the POSIX shell, always releasing the lock.
 
-        Sends :attr:`quit_cmd`, or interrupts a broken shell, and confirms the
+        Sends :attr:`quit_cmd`, interrupts a broken shell, or types nothing
+        for an application that has exited, and confirms the
         underlying POSIX shell is responsive again
         (``ShellSession._leave_app``); one that does not confirm leaves the
         session dead, and one that raises or is cancelled leaves it flagged
@@ -547,7 +615,11 @@ class AppShell:
         inner = self._session._session  # noqa: SLF001 — intra-package access to the HostSession's ShellSession for the lock release
         try:
             await self._session._leave_app(  # noqa: SLF001 — intra-package: the handle leaves the app it launched
-                AppLeave.INTERRUPT if self._broken else self.quit_cmd + "\n",
+                AppLeave.NOTHING
+                if self._exited is not None
+                else AppLeave.INTERRUPT
+                if self._broken
+                else self.quit_cmd + "\n",
                 deadline=_EXIT_RECOVERY_TIMEOUT,
             )
         finally:

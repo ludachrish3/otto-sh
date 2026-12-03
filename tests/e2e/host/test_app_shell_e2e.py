@@ -51,6 +51,7 @@ import pytest_asyncio
 from otto import AppShell, Parsed, register_login_proxy
 from otto.host.app_shell import (
     AppShellActiveError,
+    AppShellExitedError,
     AppShellLaunchError,
     AppShellTimeoutError,
 )
@@ -201,6 +202,22 @@ async def test_a_caller_owned_attach_leaves_no_stray_output_for_later_runs(local
     try:
         async with PyRepl.attach(session) as py:
             assert (await py.cmd("print(6 * 7)")).value == "42\n"
+        assert (await session.run("echo one")).only.value == "one"
+        assert (await session.run("echo two")).only.value == "two"
+    finally:
+        await session.close()
+
+
+@pytest.mark.hostless
+@pytest.mark.asyncio
+async def test_a_cmd_that_ends_the_app_raises_at_once_and_leaves_the_session_usable(local_host):
+    session = await local_host.open_session("appshell_exited_app")
+    try:
+        async with PyRepl.attach(session) as py:
+            with pytest.raises(AppShellExitedError) as caught:
+                await py.cmd("import os; os._exit(3)")
+            assert (caught.value.command, caught.value.retcode) == ("import os; os._exit(3)", 3)
+        # A stale end record would show on the second run.
         assert (await session.run("echo one")).only.value == "one"
         assert (await session.run("echo two")).only.value == "two"
     finally:

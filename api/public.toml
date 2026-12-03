@@ -667,6 +667,9 @@ why = "a session-setup function: otto calls it as fn(session, ctx) (SessionSetup
 [symbols."otto.host.app_shell:AppShell.attach"]
 positional = ["session"]
 
+[symbols."otto.host.app_shell:AppShellExitedError"]
+positional = ["message"]
+
 [symbols."otto.host.app_shell:AppShellLaunchError"]
 positional = ["message"]
 

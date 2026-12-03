@@ -155,6 +155,8 @@ never be typed into the app itself. Raw `send`/`expect` stay available for
 power users (`cmd()` is built on them), so the low-level pattern above is
 still there when a REPL's quirks don't fit the `AppShell` mold.
 
+(appshell-launch-errors)=
+
 #### What a launch can raise
 
 Entering either entry point launches the app, which can fail in two ways:
@@ -195,6 +197,44 @@ failed launch from a slow one.
 The launch must run in the foreground. A launch such as `app &` ends at once
 with status 0, so it is reported as an `AppShellLaunchError`, and the
 background job may go on writing to the session.
+
+#### What a `cmd()` can raise
+
+If the app has exited (it crashed, or a line such as its own quit command
+ended it), `cmd()` raises {class}`~otto.host.app_shell.AppShellExitedError`
+at once, status 0 included. `command` is the line that was sent, `retcode`
+the status the app ended with (128+N when a signal killed it), and `output`
+what it printed before it ended. It is not a `TimeoutError`: a handler
+written as `except TimeoutError` does not catch it (`except OttoError` does).
+
+```python
+from otto.host.app_shell import AppShellExitedError
+
+async with PyRepl.attach(session) as py:
+    try:
+        await py.cmd("import sys; sys.exit(3)")
+    except AppShellExitedError as e:
+        print(e.retcode)  # 3
+```
+
+After that, every `cmd()` on the same shell raises the same error and sends
+nothing, and leaving the block confirms the session's shell without typing
+the quit command. `run()` is still refused inside the block, so leave the
+block first. {class}`~otto.host.app_shell.AppShellTimeoutError` still means
+the prompt did not come back while the app was running.
+
+This is detected on the same sessions that
+{ref}`detect a failed launch <appshell-launch-errors>`; elsewhere a `cmd()` on an
+app that has exited still times out. Its limits:
+
+- When the app died on its own between two calls, the next `cmd()` is still
+  typed, and the session's shell runs that line before the error is raised.
+- A `prompt` pattern that is not anchored can match the app's last output, so
+  the error arrives one `cmd()` later.
+- A launch written as `exec app`, and an app killed by an interrupt, are not
+  detected: there a `cmd()` still times out or loses the session (an
+  `exec app` ends the shell with the app, so the session's connection is
+  lost).
 
 ## Periodic tasks
 

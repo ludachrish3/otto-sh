@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import re
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -12,7 +13,7 @@ from otto.host.command_frame import BashFrame, RawFrame, ZephyrFrame, _launch_is
 from otto.host.errors import UntypableCommandError
 from otto.host.host import _validate_timeout
 from otto.host.output_codec import is_bounded
-from otto.host.session import CommandResult, DeclinedSession, identity_fold
+from otto.host.session import AppLeave, CommandResult, DeclinedSession, identity_fold
 from otto.logger.mode import LogMode
 from otto.result import CommandNotRunError
 from otto.utils import Status
@@ -21,7 +22,7 @@ from tests._fixtures.dialect_shell import (
     DialectStreamSession,
     opened_stream_session,
 )
-from tests._fixtures.fake_shell import end_record, parse_bash_frame
+from tests._fixtures.fake_shell import end_record, parse_bash_frame, probe_marker
 from tests.conftest import active_context
 from tests.unit.host._sessions import Unbracketed, app_session, confirms_fail_fast
 
@@ -583,3 +584,187 @@ async def test_leave_app_does_not_interrupt_the_app_before_the_quit_line():
     await s._leave_app(typing="quit\n", deadline=app_shell_mod._EXIT_RECOVERY_TIMEOUT)
     assert s.shell.writes[before] == "quit\n"
     assert "\x03" not in s.shell.writes[before:]
+
+
+# --- expect, or the END record of an application that exited ---
+
+
+@pytest.mark.asyncio
+async def test_plain_expect_is_unchanged_and_never_ends_on_the_record():
+    s = await _launch_session()
+    s.feed(_end(s, 0) + "mysql> ")
+    assert await s.expect(PROMPT) == _end(s, 0) + "mysql> "
+
+
+@pytest.mark.asyncio
+async def test_the_prompt_first_is_the_text_expect_returns():
+    s = await _launch_session(app_greets=True, app_replies={"SELECT 1\n": "SELECT 1\n1\n"})
+    await _launch(s, PROMPT)
+    await s.send("SELECT 1\n")
+    assert await s._expect_outcome(PROMPT, timeout=5.0, or_end=True) == (
+        "SELECT 1\n1\nmysql> ",
+        None,
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_end_record_first_gives_the_raw_text_before_it_and_the_status():
+    s = await _launch_session()
+    s.feed("closing\r\n" + _end(s, 3))
+    assert await s._expect_outcome(PROMPT, timeout=5.0, or_end=True) == ("closing\r\n", 3)
+    assert s._reader.unmatched == "\r\n"
+
+
+@pytest.mark.asyncio
+async def test_a_read_holding_the_prompt_and_the_end_record_has_ended_on_expect():
+    s = await _launch_session()
+    s.feed("mysql> bye\r\n" + _end(s, 0))
+    _text, status = await s._expect_outcome(r"(?s)mysql> .*", timeout=5.0, or_end=True)
+    assert status == 0
+
+
+@pytest.mark.asyncio
+async def test_an_unanchored_prompt_then_the_record_in_one_chunk_returns_the_prompt():
+    s = await _launch_session()
+    s.feed("mysql> " + _end(s, 0))
+    assert await s._expect_outcome(r"mysql> ", timeout=5.0, or_end=True) == ("mysql> ", None)
+    assert s._reader.unmatched == _end(s, 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.timeout(5)
+async def test_neither_prompt_nor_end_times_out_dead_and_cancelled_as_expect_does():
+    s = await _launch_session()
+    with pytest.raises(asyncio.TimeoutError):
+        await s._expect_outcome(PROMPT, timeout=5.0, or_end=True)
+    lost = await _launch_session()
+    lost.lose_transport()
+    with pytest.raises(asyncio.IncompleteReadError):
+        await lost._expect_outcome(PROMPT, timeout=5.0, or_end=True)
+    assert not lost.alive
+    held = await _launch_session()
+    held.block_when_silent = True
+    task = asyncio.ensure_future(held._expect_outcome(PROMPT, timeout=5.0, or_end=True))
+    await held.blocked.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert held._needs_recovery
+
+
+@pytest.mark.asyncio
+async def test_the_handle_logs_the_text_before_the_record_once_and_never_the_record():
+    session, inner, _commands, outputs = await app_session()
+    statuses: list[int] = []
+    # The app wrote CRLF and the terminal's onlcr added a CR.
+    inner.feed("closing\r\r\n" + end_record(inner.markers, 3) + "\r\n")
+    got = await session._expect_outcome(PROMPT, timeout=5.0, ended=statuses.append)
+    assert got == ("closing\r\r\n", 3)
+    assert statuses == [3]
+    assert outputs[-1] == ("closing\r", LogMode.NORMAL)
+    assert [text for text, _mode in outputs].count("closing\r") == 1
+    assert session._unmapped("closing\r\r\n") == "closing\r\n"
+    assert not any("__OTTO_" in text for text, _mode in outputs)
+
+
+@pytest.mark.asyncio
+async def test_the_handle_reports_the_status_before_it_logs():
+    statuses: list[int] = []
+
+    def raising(_text: str, _mode: LogMode) -> None:
+        raise ValueError("sink")
+
+    session, inner, _commands, _outputs = await app_session()
+    session._log_output = raising
+    inner.feed("closing\r\n" + end_record(inner.markers, 3) + "\r\n")
+    with pytest.raises(ValueError, match="sink"):
+        await session._expect_outcome(PROMPT, timeout=5.0, ended=statuses.append)
+    assert statuses == [3]
+
+
+@pytest.mark.asyncio
+async def test_plain_expect_on_the_handle_still_calls_the_session_s_expect():
+    session, inner, _commands, outputs = await app_session()
+    inner.expect = AsyncMock(return_value="x")
+    assert await session.expect("x") == "x"
+    inner.expect.assert_awaited_once()
+    assert outputs[-1] == ("x", LogMode.NORMAL)
+
+
+@pytest.mark.asyncio
+async def test_the_or_end_form_validates_and_refuses_as_expect_does():
+    session, inner, _commands, _outputs = await app_session()
+    statuses: list[int] = []
+    pending = end_record(inner.markers, 3) + "\r\n"
+    inner.feed(pending)
+    with pytest.raises(ValueError, match="NaN") as plain:
+        await session.expect(PROMPT, timeout=float("nan"))
+    with pytest.raises(type(plain.value), match=re.escape(str(plain.value))):
+        await session._expect_outcome(PROMPT, timeout=float("nan"), ended=statuses.append)
+    with active_context(dry_run=True), pytest.raises(CommandNotRunError) as dry:
+        await session.expect(PROMPT)
+    with (
+        active_context(dry_run=True),
+        pytest.raises(type(dry.value), match=re.escape(str(dry.value))),
+    ):
+        await session._expect_outcome(PROMPT, timeout=5.0, ended=statuses.append)
+    assert statuses == []
+    assert list(inner._chunks) == [pending]
+
+
+async def _exited_app() -> DialectStreamSession:
+    s = await _launch_session(app_greets=True, app_exits_on={"bye\n": 0})
+    await _launch(s, PROMPT)
+    await s.send("bye\n")
+    await s.expect(s._end_pattern)
+    return s
+
+
+@pytest.mark.asyncio
+async def test_leave_app_with_nothing_types_only_the_probe():
+    s = await _exited_app()
+    before = len(s.shell.writes)
+    await s._leave_app(typing=AppLeave.NOTHING, deadline=app_shell_mod._EXIT_RECOVERY_TIMEOUT)
+    typed = s.shell.writes[before:]
+    assert typed
+    assert all(probe_marker(w) is not None for w in typed)
+    assert s.alive
+    assert not s._needs_recovery
+    first = await s.run_cmd(cmd="echo one")
+    second = await s.run_cmd(cmd="echo two")
+    assert (first.value, first.retcode) == ("bash:echo one", 0)
+    assert (second.value, second.retcode) == ("bash:echo two", 0)
+
+
+@pytest.mark.asyncio
+async def test_leave_app_with_nothing_stays_flagged_when_its_confirm_fails(monkeypatch):
+    confirms_fail_fast(monkeypatch)
+    s = await _exited_app()
+
+    async def on_write(_text: str) -> None:
+        raise OSError("gone")
+
+    s.on_write = on_write
+    with pytest.raises(OSError, match="gone"):
+        await s._leave_app(typing=AppLeave.NOTHING, deadline=app_shell_mod._EXIT_RECOVERY_TIMEOUT)
+    assert s._needs_recovery
+
+
+@pytest.mark.asyncio
+async def test_leave_app_with_nothing_stays_flagged_when_its_confirm_is_cancelled():
+    s = await _exited_app()
+    writing = asyncio.Event()
+
+    async def on_write(_text: str) -> None:
+        writing.set()
+        await asyncio.Event().wait()
+
+    s.on_write = on_write
+    task = asyncio.ensure_future(
+        s._leave_app(typing=AppLeave.NOTHING, deadline=app_shell_mod._EXIT_RECOVERY_TIMEOUT)
+    )
+    await writing.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert s._needs_recovery

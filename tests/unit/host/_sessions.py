@@ -9,6 +9,7 @@ unless the test passes a ``fold_log`` of its own.
 """
 
 import re
+from collections.abc import Callable
 from typing import Any
 
 from pydantic import SecretStr
@@ -18,7 +19,6 @@ from otto.host import app_shell as app_shell_mod
 from otto.host import session as session_mod
 from otto.host.command_frame import BashFrame
 from otto.host.session import (
-    DEFAULT_COMMAND_TIMEOUT,
     HostSession,
     SessionManager,
     _SessionProxyIO,
@@ -60,7 +60,8 @@ class RecordingHostSession(HostSession):
     ``calls`` holds ``("switch_user", user, n)`` (*n* is how many writes the
     shell had seen when it was asked; the switch is recorded and NOT carried
     out) and ``("close", None)`` (recorded, then carried out). ``expected``
-    holds each ``expect`` as ``(pattern, timeout)``, then delegates it;
+    holds each ``expect`` (plain, or ending on a launch's end) as
+    ``(pattern, timeout)``, then delegates it;
     ``launches`` holds each ``_launch`` as ``(launch, started, timeout)``, then
     delegates it.
     """
@@ -82,9 +83,15 @@ class RecordingHostSession(HostSession):
         await super().close()
 
     @override
-    async def expect(self, pattern: Any, *, timeout: float = DEFAULT_COMMAND_TIMEOUT) -> str:
+    async def _expect_outcome(
+        self,
+        pattern: Any,
+        *,
+        timeout: float,
+        ended: Callable[[int], None] | None = None,
+    ) -> tuple[str, int | None]:
         self.expected.append((pattern, timeout))
-        return await super().expect(pattern, timeout=timeout)
+        return await super()._expect_outcome(pattern, timeout=timeout, ended=ended)
 
     @override
     async def _launch(

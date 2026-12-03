@@ -495,6 +495,12 @@ class CommandFrame(ABC):
     by the shell after the command ends, never typed input; and ``frame()``
     leaves the command's stdin as the session's input. A launch that takes
     the session's input (an application) may then run inside the frame.
+    True promises a fourth thing too: on a session whose launch was bracketed,
+    ``cmd()`` on the application reads the application's exit as the END
+    record alone, with no BEGIN before it, and asks :meth:`extract_retcode`
+    for the status on that one read; a frame whose ``extract_retcode`` needs
+    the whole command's buffer must handle a buffer that holds only the END
+    record.
     False (the default) is the safe one: the launch is typed outside the
     frame. A wrong True types the frame's tail into the launched
     application. The value counts only where it is stated on the class
