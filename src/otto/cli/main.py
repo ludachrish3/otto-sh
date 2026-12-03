@@ -1431,10 +1431,27 @@ def render_crash(exc: BaseException) -> None:
     print_crash_traceback(exc)
 
 
+def record_one_line_failure(exc: BaseException, line: str) -> None:
+    """Keep the frames of a failure the console shows as the one line *line*.
+
+    For an ``except`` leg that renders a failure as one line: the frames are
+    demoted, not destroyed. Both log files get *line* and the traceback, with
+    every frame's locals, whatever the log level
+    (:func:`~otto.logger.management.record_command_failure`), and the console
+    shows the frames too when logging at DEBUG
+    (:func:`print_traceback_if_debug`). Every leg that demotes a traceback
+    calls this, so the files never lose frames the console hid.
+    """
+    print_traceback_if_debug()
+    from ..logger.management import record_command_failure
+
+    record_command_failure(exc, line)
+
+
 def print_traceback_if_debug() -> None:
     """Print the exception being handled to stderr, only when logging at DEBUG.
 
-    For an ``except`` leg that renders a failure as one line: the frames are
+    The console half of :func:`record_one_line_failure`: the frames are
     demoted, not destroyed, because the maintainer chasing a failure that
     should not have happened needs them.
 
@@ -1802,10 +1819,7 @@ def entry(cache_stale: bool = False) -> None:
             # files always keep them. The files take the FULL message: a coverage
             # refusal's plain verdict listing lives in `str(e)`, and a log file
             # cannot hold the table the console gets instead.
-            print_traceback_if_debug()
-            from ..logger.management import record_command_failure
-
-            record_command_failure(e, f"error: {e}")
+            record_one_line_failure(e, f"error: {e}")
             # A coverage refusal carries its per-product verdicts as structure as
             # well as text; on a console those render as the rounded table and the
             # error line keeps only the headline. Here rather than in a leaf
