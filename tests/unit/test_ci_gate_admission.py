@@ -145,16 +145,18 @@ def test_the_status_and_the_job_have_different_names():
     assert job_name != local_gate_status.CONTEXT
 
 
-def test_the_release_guard_checks_out_verifies_ancestry_and_asks_the_verdict_reader():
+def test_the_release_guard_checks_the_tag_is_on_main_and_never_reads_ci():
+    """#1554: the guard publishes a tag on main without waiting for main's CI on it."""
     guard = RELEASE["jobs"]["guard"]
-    assert guard["permissions"] == {"actions": "read", "contents": "read"}
-    assert guard["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert guard["permissions"] == {"contents": "read"}
+    assert "env" not in guard
     checkout = next(s for s in guard["steps"] if s.get("uses", "").startswith("actions/checkout"))
     assert checkout["with"] == {"fetch-depth": 0}
-    verify = [s for s in guard["steps"] if "ci-verdict" in s.get("run", "")]
+    verify = [s for s in guard["steps"] if "merge-base --is-ancestor" in s.get("run", "")]
     assert len(verify) == 1
-    assert "merge-base --is-ancestor" in verify[0]["run"]
-    assert "python3 scripts/local_gate_status.py ci-verdict" in verify[0]["run"]
+    runs = "\n".join(s.get("run", "") for s in guard["steps"])
+    assert "ci-verdict" not in runs
+    assert "gh " not in runs
     assert not any("|| true" in s.get("run", "") for s in guard["steps"])
 
 

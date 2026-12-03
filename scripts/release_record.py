@@ -307,7 +307,7 @@ def _pending(args: argparse.Namespace, run: RunIdentity, gh: GhRunner) -> None:
     repo: Path = args.repo
     required = required_contexts_under(repo, args.required)
     head, verdict = read_verdict(repo, remote=args.remote, required=required, gh=gh)
-    refusal = ci_refusal(verdict, head, 0)
+    refusal = ci_refusal(verdict, head)
     if refusal:
         raise ReleaseError(refusal)
     write_pending(repo, run, trusted_run=verdict.run_url, trusted_head=head)

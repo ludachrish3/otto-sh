@@ -332,17 +332,11 @@ def _record_pending(repo: TmpGitRepo, required: str) -> int:
     return rr.main([*argv, "--required", required], gh=_gh(None))
 
 
-def _tag_main(repo: TmpGitRepo, required: str) -> int:
-    from scripts import release_tag
-
-    return release_tag.main(["--repo", str(repo.root), "--required", required])
-
-
-@pytest.mark.parametrize("entry", [_record_pending, _tag_main], ids=["pending", "release-tag"])
 def test_a_relative_required_path_resolves_under_the_repo_with_one_refusal(
-    repo: TmpGitRepo, capsys: pytest.CaptureFixture[str], entry
+    repo: TmpGitRepo, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert entry(repo, "missing/contexts.json") == 1
+    # release-tag reads no required contexts since #1554; pending is the one reader
+    assert _record_pending(repo, "missing/contexts.json") == 1
     err = capsys.readouterr().err.strip()
     _, said = err.split(": ", 1)
     want = f"cannot read the required contexts {repo.root / 'missing/contexts.json'}: "

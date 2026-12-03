@@ -381,48 +381,6 @@ def test_ci_verdict_names_a_failed_run_listing_not_a_missing_run():
     assert v.detail == [f"no ci.yml push run on {SHA[:12]}", "gh returned unparsable JSON"]
 
 
-def test_the_cli_ci_verdict_prints_a_failed_listing_s_cause_and_exits_1(
-    tmp_path, monkeypatch, capsys
-):
-    bin_dir = fg.install_fake_gh(
-        tmp_path / "bin",
-        [fg.GhReply(["run", "list"], status=1, stderr="HTTP 403: Resource not accessible")],
-    )
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
-    required = tmp_path / "required.json"
-    required.write_text(json.dumps(REQ))
-    args = ["ci-verdict", "--repo-slug", "o/r", "--sha", SHA, "--required", str(required)]
-    assert lgs.main(args) == 1
-    assert "HTTP 403: Resource not accessible" in capsys.readouterr().out
-
-
-def test_the_cli_ci_verdict_green_path_needs_no_third_party_module(tmp_path):
-    """release.yml runs ci-verdict on the runner's bare python: no tomli, no uv."""
-    green = {n: "success" for n in REQ if n not in lgs.EXCLUDED_FROM_VERDICT}
-    bin_dir = fg.install_fake_gh(
-        tmp_path / "bin",
-        [
-            fg.GhReply(["run", "list"], stdout=_runs((1, "completed", "success"))),
-            fg.GhReply(["run", "view"], stdout=_jobs(**green)),
-        ],
-    )
-    required = tmp_path / "required.json"
-    required.write_text(json.dumps(REQ))
-    args = ["ci-verdict", "--repo-slug", "o/r", "--sha", SHA, "--required", str(required)]
-    code = (
-        "import sys\n"
-        "sys.modules['tomli'] = None\n"
-        f"sys.path.insert(0, {str(CHECKOUT_ROOT)!r})\n"
-        "from scripts import local_gate_status\n"
-        f"raise SystemExit(local_gate_status.main({args!r}))\n"
-    )
-    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
-    done = subprocess.run(
-        [sys.executable, "-I", "-c", code], env=env, capture_output=True, text=True, check=False
-    )
-    assert done.returncode == 0, done.stdout + done.stderr
-
-
 def test_admit_reports_a_failed_run_listing_and_exits_1(capsys):
     gh = fg.scripted_gh(
         [fg.GhReply(["run", "list"], status=1, stderr="HTTP 403: Resource not accessible")]
@@ -688,28 +646,6 @@ def test_admit_fails_when_the_rerun_is_refused():
     assert lgs.admit_pr_run("o/r", SHA, gh=gh, wait_s=10, sleep=clock.sleep, clock=clock) == 1
 
 
-def test_the_cli_ci_verdict_wait_minutes_polls_while_pending(tmp_path, monkeypatch, capsys):
-    pending = _jobs("in_progress", **{"tests_hostless-3.10": None})
-    done = _jobs(**{"tests_hostless-3.10": "success", "lint-python": "success"})
-    run = _runs((1, "in_progress", None))
-    replies = [
-        fg.GhReply(["run", "list"], stdout=run),
-        fg.GhReply(["run", "view"], stdout=pending),
-        fg.GhReply(["run", "list"], stdout=run),
-        fg.GhReply(["run", "view"], stdout=done),
-    ]
-    bin_dir = fg.install_fake_gh(tmp_path / "bin", replies)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
-    slept = []
-    monkeypatch.setattr(lgs, "CLI_SLEEP", slept.append)
-    required = tmp_path / "required.json"
-    required.write_text(json.dumps(REQ))
-    args = ["ci-verdict", "--repo-slug", "o/r", "--sha", SHA, "--required", str(required)]
-    assert lgs.main([*args, "--wait-minutes", "1"]) == 0
-    assert slept == [10.0]
-    assert len(fg.gh_calls(bin_dir)) == 4
-
-
 _REQ_JOBS = [c for c in REQ if c not in lgs.EXCLUDED_FROM_VERDICT]
 
 
@@ -725,49 +661,6 @@ def _pending_then(final: str) -> "list[fg.GhReply]":
             repeat=True,
         ),
     ]
-
-
-@pytest.mark.parametrize(("final", "green"), [("success", True), ("failure", False)])
-def test_await_verdict_keeps_the_verdict_that_settled(final, green):
-    clock = FakeClock()
-    gh = fg.scripted_gh(_pending_then(final))
-    v = lgs.await_verdict(
-        "o/r", SHA, REQ, wait_s=60, interval=10, gh=gh, sleep=clock.sleep, clock=clock
-    )
-    assert v.green is green
-    assert not v.pending
-    assert v.detail == ([] if green else ["lint-python: failure"])
-    assert clock.slept == [10]
-
-
-def test_await_verdict_returns_the_pending_verdict_at_the_deadline():
-    clock = FakeClock()
-    gh = fg.scripted_gh(
-        [
-            fg.GhReply(["run", "list"], stdout=_runs((1, "in_progress", None)), repeat=True),
-            fg.GhReply(
-                ["run", "view"],
-                stdout=_jobs("in_progress", **dict.fromkeys(_REQ_JOBS)),
-                repeat=True,
-            ),
-        ]
-    )
-    v = lgs.await_verdict(
-        "o/r", SHA, REQ, wait_s=30, interval=10, gh=gh, sleep=clock.sleep, clock=clock
-    )
-    assert v.pending
-    assert not v.green
-    assert clock.slept == [10, 10, 10]
-
-
-def test_await_verdict_with_no_wait_reads_once_and_never_sleeps():
-    def no_sleep(_s: float) -> None:
-        pytest.fail("slept")
-
-    gh = fg.scripted_gh(_pending_then("success"))
-    v = lgs.await_verdict("o/r", SHA, REQ, wait_s=0, interval=10, gh=gh, sleep=no_sleep)
-    assert v.pending
-    assert [c[:2] for c in gh.calls] == [["run", "list"], ["run", "view"]]
 
 
 _FORBIDDEN = "HTTP 403: Resource not accessible"
@@ -797,75 +690,23 @@ def test_admit_stops_at_a_failed_run_view_and_names_it(capsys):
     assert len(gh.calls) == 2
 
 
-def test_await_verdict_probes_never_overrun_the_deadline_by_more_than_one_interval():
-    clock = FakeClock()
-    gh = fg.scripted_gh([fg.GhReply(["run", "list"], stdout="[]", repeat=True)])
-    v = lgs.await_verdict(
-        "o/r", SHA, REQ, wait_s=30, interval=10, gh=gh, sleep=clock.sleep, clock=clock
-    )
-    assert clock.now <= 30 + 10
-    assert clock.slept == [10, 10, 10]
-    assert not v.green
-    assert v.detail == [f"no ci.yml push run on {SHA[:12]}"]
-
-
-def test_await_verdict_waits_out_a_failing_listing_and_settles_green():
-    clock = FakeClock()
-    gh = fg.scripted_gh(
-        [
-            fg.GhReply(["run", "list"], status=1, stderr=_FORBIDDEN),
-            fg.GhReply(["run", "list"], status=1, stderr=_FORBIDDEN),
-            fg.GhReply(["run", "list"], stdout=_runs((1, "completed", "success"))),
-            fg.GhReply(
-                ["run", "view"],
-                stdout=_jobs(**dict.fromkeys(_REQ_JOBS, "success")),
-            ),
-        ]
-    )
-    v = lgs.await_verdict(
-        "o/r", SHA, REQ, wait_s=60, interval=10, gh=gh, sleep=clock.sleep, clock=clock
-    )
-    assert v.green
-    assert clock.slept == [10, 10]
-
-
-def test_await_verdict_returns_a_listing_that_kept_failing_with_its_cause():
-    clock = FakeClock()
-    gh = fg.scripted_gh([fg.GhReply(["run", "list"], status=1, stderr=_FORBIDDEN, repeat=True)])
-    v = lgs.await_verdict(
-        "o/r", SHA, REQ, wait_s=30, interval=10, gh=gh, sleep=clock.sleep, clock=clock
-    )
-    assert not v.green
-    assert not v.pending
-    assert v.unread
-    assert _FORBIDDEN in v.detail
-    assert clock.slept == [10, 10, 10]
-
-
 def test_ci_refusal_is_empty_for_green_and_names_unread_pending_and_red():
     sha = "abc123def456"
-    assert lgs.ci_refusal(lgs.Verdict(True, False, "https://r/1", []), sha, 0) == ""
+    assert lgs.ci_refusal(lgs.Verdict(True, False, "https://r/1", []), sha) == ""
     unread = lgs.Verdict(False, False, "", ["no ci.yml push run on abc123def456"], unread=True)
     assert (
-        lgs.ci_refusal(unread, sha, 0)
+        lgs.ci_refusal(unread, sha)
         == "main's CI on abc123def456 cannot be read: no ci.yml push run on abc123def456"
     )
     pending = lgs.Verdict(False, True, "https://r/2", [])
     assert (
-        lgs.ci_refusal(pending, sha, 0)
+        lgs.ci_refusal(pending, sha)
         == "main's CI on abc123def456 is still running; wait for https://r/2"
     )
     red = lgs.Verdict(False, False, "https://r/3", ["docs: failure"])
     assert (
-        lgs.ci_refusal(red, sha, 0)
+        lgs.ci_refusal(red, sha)
         == "main's CI on abc123def456 is not green: docs: failure; https://r/3"
-    )
-
-
-def test_ci_refusal_with_a_wait_says_after_how_long():
-    pending = lgs.Verdict(False, True, "https://r/2", [])
-    assert "is still running after 70 minutes: https://r/2" in lgs.ci_refusal(
-        pending, "abc123def456", 70 * 60
     )
 
 
