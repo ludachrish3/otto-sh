@@ -20,7 +20,7 @@
         "stdlib": 46,
         "workspace": 3
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments for the source lines, and the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged. workspace: the run directory's new command file (#1538)."
+      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same."
     },
     {
       "surface": "host_ssh_exec",
@@ -41,7 +41,7 @@
         "stdlib": 43,
         "workspace": 2
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments for the source lines, and the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged. workspace: the run directory's new command file (#1538)."
+      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same."
     },
     {
       "surface": "host_ssh_exec",
@@ -62,7 +62,7 @@
         "stdlib": 43,
         "workspace": 2
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments for the source lines, and the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged. workspace: the run directory's new command file (#1538)."
+      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same."
     },
     {
       "surface": "host_ssh_exec",
@@ -83,7 +83,7 @@
         "stdlib": 43,
         "workspace": 2
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments for the source lines, and the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged. workspace: the run directory's new command file (#1538)."
+      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same."
     },
     {
       "surface": "host_ssh_exec",
@@ -104,7 +104,7 @@
         "stdlib": 49,
         "workspace": 2
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments for the source lines, and the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged. workspace: the run directory's new command file (#1538)."
+      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same."
     },
     {
       "surface": "host_ssh_login",
@@ -125,7 +125,7 @@
         "stdlib": 46,
         "workspace": 3
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments for the source lines, and the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged. workspace: the run directory's new command file (#1538)."
+      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same."
     },
     {
       "surface": "host_ssh_login",
@@ -146,7 +146,7 @@
         "stdlib": 43,
         "workspace": 2
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments for the source lines, and the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged. workspace: the run directory's new command file (#1538)."
+      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same."
     },
     {
       "surface": "host_ssh_login",
@@ -167,7 +167,7 @@
         "stdlib": 43,
         "workspace": 2
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments for the source lines, and the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged. workspace: the run directory's new command file (#1538)."
+      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same."
     },
     {
       "surface": "host_ssh_login",
@@ -188,7 +188,7 @@
         "stdlib": 43,
         "workspace": 2
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments for the source lines, and the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged. workspace: the run directory's new command file (#1538)."
+      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same."
     },
     {
       "surface": "host_ssh_login",
@@ -209,7 +209,247 @@
         "stdlib": 49,
         "workspace": 2
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments for the source lines, and the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged. workspace: the run directory's new command file (#1538)."
+      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same."
+    },
+    {
+      "surface": "dispatch_local_warm",
+      "minor": "3.10",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "dispatch_local_warm",
+      "minor": "3.11",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "dispatch_local_warm",
+      "minor": "3.12",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "dispatch_local_warm",
+      "minor": "3.13",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "dispatch_local_warm",
+      "minor": "3.14",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "dispatch_project_warm",
+      "minor": "3.10",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "dispatch_project_warm",
+      "minor": "3.11",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "dispatch_project_warm",
+      "minor": "3.12",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "dispatch_project_warm",
+      "minor": "3.13",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "dispatch_project_warm",
+      "minor": "3.14",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "host_local_exec",
+      "minor": "3.10",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "host_local_exec",
+      "minor": "3.11",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "host_local_exec",
+      "minor": "3.12",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "host_local_exec",
+      "minor": "3.13",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "host_local_exec",
+      "minor": "3.14",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "host_local_get",
+      "minor": "3.10",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "host_local_get",
+      "minor": "3.11",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "host_local_get",
+      "minor": "3.12",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "host_local_get",
+      "minor": "3.13",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "host_local_get",
+      "minor": "3.14",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "host_local_put",
+      "minor": "3.10",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "host_local_put",
+      "minor": "3.11",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "host_local_put",
+      "minor": "3.12",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "host_local_put",
+      "minor": "3.13",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "host_local_put",
+      "minor": "3.14",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "test_project",
+      "minor": "3.10",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "test_project",
+      "minor": "3.11",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "test_project",
+      "minor": "3.12",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "test_project",
+      "minor": "3.13",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+    },
+    {
+      "surface": "test_project",
+      "minor": "3.14",
+      "buckets": {
+        "workspace": 1
+      },
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
     }
   ]
 }

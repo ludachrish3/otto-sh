@@ -236,11 +236,12 @@ def test_a_line_that_parses_asks_the_lab_sources_no_earlier(
 
     dispatched = otto_cli(["-l", "alpha1", "flash", "erase", "--a-level", "1"])
     assert "No such option" not in dispatched.text, dispatched
-    # The preamble's one load. Every offer the parse made came before it; the last
-    # offer is the preamble preparing the options, after the load.
+    # The preamble's one load. Every offer the parse made came before it; the
+    # last two are the preamble's, after the load: the run's ``command`` file
+    # asking which values to mask, then the options being prepared.
     assert recording_repository.reads == ["build", "load_lab alpha1"]
-    *parsing, preparing = reads_at_offer
+    *parsing, masking, preparing = reads_at_offer
     assert parsing
     assert all(reads == [] for reads in parsing), reads_at_offer
-    assert preparing == ["build", "load_lab alpha1"]
+    assert masking == preparing == ["build", "load_lab alpha1"]
     assert checked == []
