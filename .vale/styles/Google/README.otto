@@ -1,0 +1,2 @@
+Vendored from https://github.com/errata-ai/Google v0.7.2 (MIT, see LICENSE).
+Update by replacing the directory with a newer release; .vale.ini turns rules off, never edit them here.

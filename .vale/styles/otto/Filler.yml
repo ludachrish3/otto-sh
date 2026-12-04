@@ -1,0 +1,9 @@
+extends: existence
+message: "Cut '%s': it adds nothing a reader needs."
+level: warning
+ignorecase: true
+tokens:
+  - simply
+  - obviously
+  - basically
+  - of course

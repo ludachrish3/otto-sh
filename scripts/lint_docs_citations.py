@@ -250,6 +250,7 @@ MAINTAINER_TARGETS = frozenset(
         "docs-inventories",
         "docs-lint",
         "docs-media",
+        "docs-prose",
         "doctest",
         "doctest-src",
         "format-python",

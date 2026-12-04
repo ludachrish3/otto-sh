@@ -2194,6 +2194,48 @@ and `make -f Makefile` still are. A page that a pending docs track will rewrite
 carries an exact ceiling of findings in `EXEMPT`: a fix lowers the ceiling, a
 new finding fails, and the list only shrinks until each track lands.
 
+### Prose lint
+
+[Vale](https://vale.sh) checks the prose of every docs line a pull request adds
+or edits. `make docs-prose` runs it locally against `origin/main` (`BASE=`
+names another base), and CI's `docs` job runs it against the pull request's
+base. It compares commits, so commit before you run it. Lines a change does
+not touch are not judged, so a page's older findings wait until someone edits
+those lines.
+
+The rules are Google's developer style (vendored in `.vale/styles/Google/`),
+less the rules `.vale.ini` turns off where otto's house style differs, plus
+otto's own in `.vale/styles/otto/`. Each rule has a level: error, warning or
+suggestion. For now only **errors** are reported, and any error on a changed
+line fails. Warnings, then suggestions, follow by lowering `MinAlertLevel` in
+`.vale.ini`, once the docs are ready for them.
+
+The errors checked today:
+
+- **Spelling:** a word must be in the dictionary or in otto's vocabulary,
+  `.vale/styles/config/vocabularies/otto/accept.txt`. A possessive (`uv's`)
+  is not spell-checked. Add a real term to the vocabulary, one per line, written
+  `(?i)term` unless its case matters; put a name from code in backticks
+  instead.
+- **Google's and Vale's:** among them no Latin abbreviations (`for example`,
+  not `e.g.`), no `-ly` adverb hyphenated to its word (`locally modified`), no
+  optional plurals (`file(s)`), numbers with their units spaced (`5 s`),
+  ordinals spelled out, and no word repeated (`the the`).
+
+The warnings waiting for the next step include otto's filler words (`simply`,
+`obviously`, `basically`, `of course`), sentences over 40 words, `will` for
+what happens now, and first person outside the reader-voiced lists.
+
+Passive voice is not linted: it stays a review judgement. Vale reads a
+backtick fence as code, so it skips the prose in a backtick `{note}` fence. It
+checks a `:::{note}` fence. A finding sits on the line its match starts on, so
+a sentence that starts on an untouched line is not judged.
+
+To fix a finding, rewrite the line. When a rule is wrong for otto across the
+docs, turn it off in `.vale.ini` with a comment saying why. A section for
+named pages is only for a page written in another voice, as the reader-voiced
+lists in `tasks.md` and `overview.md` are.
+
 ### Measuring findability
 
 A page can read clearly and still go unfound. A **findability study** measures
