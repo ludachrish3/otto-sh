@@ -417,7 +417,9 @@ done
 ```
 
 Trim the list to the versions you actually deploy — every extra version costs only the
-handful of wheels unique to it. One shared `./wheels` directory is correct and
+handful of wheels unique to it. A project created inside the gap must then name the
+same versions in its `requires-python`; see
+{ref}`Creating the project inside the gap <air-gap-create-project>`. One shared `./wheels` directory is correct and
 intended: wheel filenames encode their own compatibility, identical files collapse, and
 `--find-links` serves the whole set to every interpreter. For the five versions above
 otto resolves to roughly 56 wheels, of which `pydantic-core`, `cffi`, and `tomli`
@@ -565,14 +567,16 @@ uv sync
 
 **Creating the project inside the gap.** Follow the
 [recommended setup](#with-uv-recommended), but before you run `uv add`, give the
-file the index settings from Step 3 and one more `[tool.uv]` key, `environments`.
-The complete file, before `uv add` fills in `dependencies`, reads:
+file the index settings from Step 3, one more `[tool.uv]` key, `environments`, and a
+`requires-python` that names exactly the Python versions Step 1 staged. The complete
+file, before `uv add` fills in `dependencies`, reads:
 
 ```toml
 [project]
 name = "my-project-tests"
 version = "0.1.0"
-requires-python = ">=3.10"
+# The Pythons Step 1 staged: here 3.10 to 3.14.
+requires-python = ">=3.10,<3.15"
 dependencies = []
 
 [tool.uv]
@@ -631,6 +635,26 @@ The same holds for any other platform you add, such as
 download on that platform too, because otherwise its platform-only dependencies are
 still missing. A host on an unlisted platform is not silently mis-installed: its
 `uv sync` fails and names `tool.uv.environments`.
+
+Why `requires-python` needs an upper bound: uv locks for every Python version
+`requires-python` allows, and `">=3.10"` allows every future version too. Several of
+otto's dependencies ship a separate wheel for each Python version, and Step 1
+downloads only the ones for the versions you staged. So the lock also needs wheels
+for a Python no host runs, and `uv add otto-sh` fails, naming a version above the
+newest one you staged (the lines are cut short):
+
+```text
+error: Failed to add dependencies
+  cause: No solution found when resolving dependencies for split (markers: python_full_version >= '3.15' and ...)
+  cause: Because charset-normalizer==3.5.3 has no `platform_machine == 'aarch64' and sys_platform == 'linux'`-compatible wheels and ...
+```
+
+So `requires-python` names the versions of the Step 1 loop: `">=3.10,<3.15"` for the
+loop as given, and `"==3.12.*"` if you staged 3.12 alone. uv locks for every version
+between the bounds, and an exclusion such as `!=3.11.*` does not take one out, so
+stage every version from your oldest to your newest: for hosts on 3.10 and 3.12, stage
+3.11 too, or the error names 3.11. Staging a version later means
+widening `requires-python` to match, and running `uv lock` again.
 
 With Tier 1, or without a project checkout:
 

@@ -8,7 +8,10 @@ finds its own row. These tests keep the three in step: every cell's target has
 a pinned binding, the docs' "Common platform tags" list is exactly the cells'
 tag sets (so each set the docs give is one a nightly cell proves), and nightly
 gives every cell a runner. Both sessions that install the built wheel select
-it through one helper.
+it through one helper. The page's air-gapped project ("Creating the project
+inside the gap"), which every cell also builds, gives only ``environments``
+entries a cell locks for, and its ``requires-python`` is the Step 1 loop's
+versions (#1588).
 """
 
 import ast
@@ -98,3 +101,41 @@ def test_both_wheel_installing_sessions_select_the_wheel_through_one_helper():
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
         }
         assert "_built_wheel" in called, name
+
+
+def _python_versions() -> "list[str]":
+    """``noxfile.py``'s ``PYTHON_VERSIONS``, the Pythons every cell runs on."""
+    (value,) = [
+        node.value
+        for node in _tree().body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "PYTHON_VERSIONS" for t in node.targets)
+    ]
+    return ast.literal_eval(value)
+
+
+def _air_gap_project_section() -> str:
+    text = INSTALLATION.read_text(encoding="utf-8")
+    return text.split("(air-gap-create-project)=", 1)[1].split("\n### ", 1)[0]
+
+
+def test_the_air_gap_project_names_only_environments_a_cell_locks_for():
+    section = _air_gap_project_section()
+    named = set(
+        re.findall(r"\"(sys_platform == '[a-z0-9]+' and platform_machine == '\w+')\"", section)
+    )
+    assert named, "no environments entry found in the air-gapped project section"
+    from noxfile import OFFLINE_CELLS
+
+    assert named <= {cell.environment for cell in OFFLINE_CELLS}, named
+
+
+def test_the_air_gap_project_requires_the_step_1_loops_pythons():
+    text = INSTALLATION.read_text(encoding="utf-8")
+    loops = {loop.strip() for loop in re.findall(r"for PYVER in ([0-9. ]+); do", text)}
+    assert len(loops) == 1, loops
+    versions = loops.pop().split()
+    assert versions == _python_versions()
+    last_minor = int(versions[-1].split(".")[1])
+    expected = f'requires-python = ">={versions[0]},<3.{last_minor + 1}"'
+    assert expected in _air_gap_project_section(), expected
