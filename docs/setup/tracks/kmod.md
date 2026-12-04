@@ -16,10 +16,11 @@ module runs.
 The track does two separate things, and only the first is needed to manage a
 kernel module with otto:
 
-1. **The module as a product.** One `[[products]]` entry of `kind = "kmod"`
-   lets otto load the module, unload it and run tests against it
-   ([The module is a product](#the-module-is-a-product)). That needs no
-   coverage and no library from otto.
+1. **The module as a product.** One `[[products]]` entry lets otto load the
+   module, unload it and run tests against it
+   ([The module is a product](#the-module-is-a-product)). A module of your
+   own declares it with `kind = "kmod"`. That needs no coverage and no
+   library from otto.
 2. **Coverage for the module, which is optional.** This track collects it with
    `otto_kmodcov`, a small helper module otto ships for hosts whose kernel has
    no gcov of its own, which is most production and distribution kernels. A
@@ -67,8 +68,11 @@ inline](../shared-setup.md#one-host-written-inline).
 
 ## The module is a product
 
-A kernel module is a product of `kind = "kmod"`. This entry is the whole
-definition:
+A kernel module is a product of `kind = "kmod"`. The example's entry names a
+class of its own instead, `QsWordcount`, which is the kmod kind with one
+addition, a flag passed to `insmod` ([Options](#options), below). A module of
+your own declares `kind = "kmod"` in its place, and the rest of the entry is
+the same:
 
 ```{literalinclude} ../../examples/quickstart-kmod/.otto/settings.toml
 :language: toml
@@ -476,9 +480,8 @@ page's tests ({doc}`../../configuration/settings`):
 :end-before: "# doc: begin option-registrations"
 ```
 
-The rest of the init module registers the classes of the project's
-`options.py`, which shows the four kinds of options class, and defines two
-hostless instructions that read them ({doc}`../shared-setup`).
+The rest of the init module registers the project's options classes and
+defines two instructions: [Options](#options), below.
 
 ```{literalinclude} ../../examples/quickstart-kmod/tests/test_monitoring.py
 :language: python
@@ -502,6 +505,111 @@ otto --lab example_lab test --no-cov --no-random TestMonitoring
 
 {doc}`../../extend/custom-parsers` covers project-level parsers, and
 {doc}`../../cli/monitor/live` covers watching a lab live.
+
+## Options
+
+The project declares four options classes, one of each kind
+([Options](../shared-setup.md#options)), and each one drives the module on
+`dut`:
+
+```{literalinclude} ../../examples/quickstart-kmod/pylib/quickstart_kmod/options.py
+:language: python
+:caption: pylib/quickstart_kmod/options.py
+:start-after: "# doc: begin option-kinds"
+:end-before: "# doc: end option-kinds"
+```
+
+`--kmod-line` is a line the module counts as it loads. Its `Field` pattern
+refuses a double quote before anything runs ([Validating
+fields](../options-classes.md#validating-fields)). The product's class passes
+it to `insmod` as the module's `line` parameter:
+
+```{literalinclude} ../../examples/quickstart-kmod/pylib/quickstart_kmod/products.py
+:language: python
+:caption: pylib/quickstart_kmod/products.py
+:start-after: "# doc: begin product-class"
+:end-before: "# doc: end product-class"
+```
+
+`QsWordcount` runs the kind's own `install` and `plan` on a copy of the
+product whose `params` end with the line, so the kind still adds the
+`cov_dir` parameter coverage needs. `KmodOptions` is registered for every
+command because `install` runs under more than one ([Which commands run
+which hook](../options-advanced.md#which-commands-run-which-hook)). The dry run
+shows the parameter:
+
+```bash
+otto --lab example_lab -n run install --kmod-line "one two three"
+```
+
+```{literalinclude} ../../examples/captures/qs-kmod-options-dry.txt
+:language: text
+```
+
+`otto run install` skips a module that is already loaded, so a new
+`--kmod-line` needs the module unloaded first:
+
+```bash
+otto --lab example_lab run uninstall
+otto --lab example_lab run install --kmod-line "one two three"
+```
+
+```{literalinclude} ../../examples/captures/qs-kmod-options-install.txt
+:language: text
+```
+
+The init module registers the classes by name, and defines two instructions
+that drive the module. Both read `--kmod-json`; only `kmod-count` takes
+`--kmod-text`:
+
+```{literalinclude} ../../examples/quickstart-kmod/pylib/quickstart_kmod/__init__.py
+:language: python
+:caption: pylib/quickstart_kmod/\_\_init\_\_.py
+:start-after: "# doc: begin option-registrations"
+:end-before: "# doc: end option-registrations"
+```
+
+Read what the module counted when it loaded, as JSON:
+
+```bash
+otto --lab example_lab run kmod-words --kmod-json
+```
+
+```{literalinclude} ../../examples/captures/qs-kmod-options-words.txt
+:language: text
+```
+
+Write a line of your own to the loaded module:
+
+```bash
+otto --lab example_lab run kmod-count --kmod-text "one two"
+```
+
+```{literalinclude} ../../examples/captures/qs-kmod-options-count.txt
+:language: text
+```
+
+`--kmod-text` belongs to `kmod-count` alone: `otto run kmod-words --kmod-text
+x` stops with `No such option`.
+
+A test reads the `otto test` class:
+
+```{literalinclude} ../../examples/quickstart-kmod/tests/test_option_kinds.py
+:language: python
+:caption: tests/test_option_kinds.py
+```
+
+```bash
+otto --lab example_lab test --no-cov --no-random --kmod-rounds 2 TestOptionKinds
+```
+
+```{literalinclude} ../../examples/captures/qs-kmod-options-test.txt
+:language: text
+```
+
+Its `ensure("installed")` loads the module when it is not loaded, and that
+load passes `--kmod-line` too. {doc}`../options-classes` explains each way to
+read a value.
 
 ## Clean up
 

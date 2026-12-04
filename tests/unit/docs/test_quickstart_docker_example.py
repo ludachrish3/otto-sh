@@ -71,7 +71,9 @@ REQUIRED = [
     "tests/unit/test_text.cpp",
     "tests/test_tools.py",
     "pylib/quickstart_docker/__init__.py",
+    "pylib/quickstart_docker/options.py",
     "pylib/quickstart_docker/tools.py",
+    "tests/test_option_kinds.py",
 ]
 
 
@@ -216,22 +218,35 @@ def test_the_archive_holds_every_required_file_and_nothing_built(tmp_path):
     assert not [n for n in names if "/build/" in n or "/bed/" in n or "__pycache__" in n]
 
 
-def _tools() -> ModuleType:
-    """Load the example's tools.py alone, under a name no other test imports."""
+TIMEOUT = 12.5
+"""The stand-in ``--docker-timeout`` read: test_quickstart_options.py tests the real one."""
+
+
+def _tools(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """Load the example's tools.py alone, under a name no other test imports.
+
+    Alone, it has no package to read ``options`` from, so its
+    ``--docker-timeout`` read gives :data:`TIMEOUT`.
+    """
     path = EXAMPLE / "pylib" / "quickstart_docker" / "tools.py"
     spec = importlib.util.spec_from_file_location("qs_docker_tools_under_test", path)
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "_timeout", lambda: TIMEOUT)
     return module
 
 
 def _hosts(result: CommandResult, seen: "list[tuple[str, str]]"):
-    """A ``get_host`` double: the compose container and its parent, each logging what it runs."""
+    """A ``get_host`` double: the compose container and its parent, each logging what it runs.
+
+    Every run must carry the ``--docker-timeout`` read.
+    """
 
     def host(host_id: str, products: "list[object]") -> SimpleNamespace:
-        async def exec_(cmd: str) -> CommandResult:
+        async def exec_(cmd: str, *, timeout: float) -> CommandResult:
+            assert timeout == TIMEOUT
             seen.append((host_id, cmd))
             return result
 
@@ -264,7 +279,7 @@ def _hosts(result: CommandResult, seen: "list[tuple[str, str]]"):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", CONTAINER_PRODUCTS)
 async def test_the_helper_runs_a_container_product_in_its_container(monkeypatch, name):
-    tools = _tools()
+    tools = _tools(monkeypatch)
     seen: "list[tuple[str, str]]" = []
     ok = CommandResult(status=Status.Success, value="out", command="", retcode=0)
     monkeypatch.setattr(tools, "get_host", _hosts(ok, seen))
@@ -279,7 +294,7 @@ async def test_the_helper_runs_a_container_product_in_its_container(monkeypatch,
 
 @pytest.mark.asyncio
 async def test_the_helper_runs_the_image_product_through_docker_exec_on_the_parent(monkeypatch):
-    tools = _tools()
+    tools = _tools(monkeypatch)
     seen: "list[tuple[str, str]]" = []
     ok = CommandResult(status=Status.Success, value="[2] a b", command="", retcode=0)
     monkeypatch.setattr(tools, "get_host", _hosts(ok, seen))
@@ -294,7 +309,7 @@ async def test_the_helper_runs_the_image_product_through_docker_exec_on_the_pare
 
 @pytest.mark.asyncio
 async def test_the_helper_refuses_a_tool_that_failed(monkeypatch):
-    tools = _tools()
+    tools = _tools(monkeypatch)
     failed = CommandResult(
         status=Status.Failed, value="boom", command="/opt/quickstart/shout x", retcode=2
     )
@@ -307,7 +322,7 @@ async def test_the_helper_refuses_a_tool_that_failed(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_the_helper_names_a_product_neither_host_has(monkeypatch):
-    tools = _tools()
+    tools = _tools(monkeypatch)
     seen: "list[tuple[str, str]]" = []
     ok = CommandResult(status=Status.Success, value="", command="", retcode=0)
     monkeypatch.setattr(tools, "get_host", _hosts(ok, seen))

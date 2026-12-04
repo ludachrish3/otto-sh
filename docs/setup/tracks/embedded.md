@@ -301,9 +301,8 @@ The tests call the extension's exported functions through one helper:
 ```
 
 The package is also the project's init module (`init` in `.otto/settings.toml`):
-the rest of it registers the classes of the project's `options.py`, which
-shows the four kinds of options class, and defines two hostless instructions
-that read them ({doc}`../shared-setup`).
+the rest of it registers the project's options classes and defines two
+instructions ([Options](#options), below).
 
 ```{literalinclude} ../../examples/quickstart-embedded/tests/test_mathops.py
 :language: python
@@ -489,6 +488,76 @@ agent and has no Unix shell, so `otto monitor` has nothing to read. For a
 board that does run an agent, SNMP is how otto reads its metrics: {doc}`../../configuration/lab/snmp` configures it and
 {doc}`../../cli/monitor/metrics` covers what the monitor does with the
 readings.
+
+## Options
+
+The project declares four options classes, one of each kind
+([Options](../shared-setup.md#options)), and each one drives the extension on
+`dut`:
+
+```{literalinclude} ../../examples/quickstart-embedded/pylib/quickstart_embedded/options.py
+:language: python
+:caption: pylib/quickstart_embedded/options.py
+:start-after: "# doc: begin option-kinds"
+:end-before: "# doc: end option-kinds"
+```
+
+`--embedded-timeout` is read by `call_fn`, the helper in [An end-to-end
+test](#an-end-to-end-test), which passes it to `dut.exec`. The class is
+registered for every command, but only `otto test` and `otto run` reach the
+helper; other commands accept the flag and ignore it.
+[Which commands run which hook](../options-advanced.md#which-commands-run-which-hook) shows how a flag reaches every command for real.
+
+The init module registers the classes by name, and defines two instructions
+that call the extension. Both read `--embedded-json`; only `embedded-call`
+takes `--embedded-fn`:
+
+```{literalinclude} ../../examples/quickstart-embedded/pylib/quickstart_embedded/__init__.py
+:language: python
+:caption: pylib/quickstart_embedded/\_\_init\_\_.py
+:start-after: "# doc: begin option-registrations"
+:end-before: "# doc: end option-registrations"
+```
+
+Call one exported function:
+
+```bash
+otto --lab example_lab run embedded-call --embedded-fn op_div_zero
+```
+
+```{literalinclude} ../../examples/captures/qs-embedded-options-call.txt
+:language: text
+```
+
+Check all four, with the result as JSON and a longer timeout:
+
+```bash
+otto --lab example_lab run embedded-check --embedded-json --embedded-timeout 60
+```
+
+```{literalinclude} ../../examples/captures/qs-embedded-options-check.txt
+:language: text
+```
+
+`--embedded-fn` belongs to `embedded-call` alone: `otto run embedded-check
+--embedded-fn x` stops with `No such option`.
+
+A test reads the `otto test` class:
+
+```{literalinclude} ../../examples/quickstart-embedded/tests/test_option_kinds.py
+:language: python
+:caption: tests/test_option_kinds.py
+```
+
+```bash
+otto --lab example_lab test --no-cov --no-random --embedded-rounds 2 TestOptionKinds
+```
+
+```{literalinclude} ../../examples/captures/qs-embedded-options-test.txt
+:language: text
+```
+
+{doc}`../options-classes` explains each way to read a value.
 
 ## Clean up
 

@@ -1,11 +1,13 @@
-"""The shell track's project code: one custom monitor metric, and the options classes.
+"""The shell track's project code: a custom monitor metric, the options classes, two instructions.
 
 otto imports this module at startup (``init`` in ``.otto/settings.toml``), so
 the parser it registers is collected from every monitored host, and the
 options classes it registers put their flags on the commands they name.
 """
 
+import json
 import logging
+import shlex
 
 from typing_extensions import override
 
@@ -40,36 +42,41 @@ register_parsers([InstallSize()])
 otto.register_options("quickstart_shell.options:ShellOptions", verbs=otto.EVERY_VERB)
 otto.register_options("quickstart_shell.options:ShellSuiteOptions", verbs=["test"])
 otto.register_options("quickstart_shell.options:ShellRunOptions", verbs=["run"])
-otto.register_options("quickstart_shell.options:ShellGreetOptions", verbs=["run shell-greet"])
+otto.register_options("quickstart_shell.options:ShellCountOptions", verbs=["run shell-count"])
 
 logger = logging.getLogger(__name__)
 
 
-@instruction("shell-greet")
-async def greet(ctx: OttoContext) -> None:
-    """Greet someone, with no host.
+def _report(ctx: OttoContext, result: "dict[str, object]", text: str) -> None:
+    """Log *text*, or *result* as one JSON object under ``--shell-json``."""
+    from .options import ShellRunOptions
 
-    It takes ``--shell-greeting`` (every command), ``--shell-loud`` (every
-    instruction) and ``--shell-name`` (this instruction alone).
-    """
-    from .options import ShellGreetOptions, ShellOptions, ShellRunOptions
-
-    greeting = ctx.options(ShellOptions).shell_greeting
-    text = f"{greeting}, {ctx.options(ShellGreetOptions).shell_name}"
-    logger.info(text.upper() if ctx.options(ShellRunOptions).shell_loud else text)
+    logger.info(json.dumps(result) if ctx.options(ShellRunOptions).shell_json else text)
 
 
-@instruction("shell-wave")
-async def wave(ctx: OttoContext) -> None:
-    """Log the greeting alone, with no host.
+@instruction("shell-count")
+async def count(ctx: OttoContext) -> None:
+    """Count the words of ``--shell-text`` with wordcount on dut."""
+    from .options import ShellCountOptions
+    from .tools import run_tool
 
-    It takes ``--shell-greeting`` and ``--shell-loud``; ``--shell-name`` is
-    ``shell-greet``'s alone.
-    """
-    from .options import ShellOptions, ShellRunOptions
+    text = ctx.options(ShellCountOptions).shell_text
+    words = int(await run_tool("wordcount", shlex.quote(text)))
+    _report(ctx, {"text": text, "words": words}, f"{text!r} holds {words} word(s)")
 
-    text = ctx.options(ShellOptions).shell_greeting
-    logger.info(text.upper() if ctx.options(ShellRunOptions).shell_loud else text)
+
+@instruction("shell-check")
+async def check(ctx: OttoContext) -> None:
+    """Run both tools on dut, and fail unless each gives its known answer."""
+    from .tools import run_tool
+
+    answers = {
+        "wordcount": await run_tool("wordcount", "one two three"),
+        "shout": await run_tool("shout", "hey"),
+    }
+    if answers != {"wordcount": "3", "shout": "HEY"}:
+        raise RuntimeError(f"the tools on dut answered {answers}")
+    _report(ctx, answers, "wordcount and shout gave their known answers")
 
 
 # doc: end option-registrations

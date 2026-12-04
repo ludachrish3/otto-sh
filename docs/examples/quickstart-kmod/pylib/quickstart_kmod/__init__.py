@@ -1,10 +1,11 @@
-"""The kernel-module track's project code: one custom monitor metric, and the options classes.
+"""The kernel-module track's project code: a monitor metric, the options classes, two instructions.
 
 otto imports this module at startup (``init`` in ``.otto/settings.toml``), so
 the parser it registers is collected from every monitored host, and the
 options classes it registers put their flags on the commands they name.
 """
 
+import json
 import logging
 
 from typing_extensions import override
@@ -40,36 +41,36 @@ register_parsers([ModuleSize()])
 otto.register_options("quickstart_kmod.options:KmodOptions", verbs=otto.EVERY_VERB)
 otto.register_options("quickstart_kmod.options:KmodSuiteOptions", verbs=["test"])
 otto.register_options("quickstart_kmod.options:KmodRunOptions", verbs=["run"])
-otto.register_options("quickstart_kmod.options:KmodGreetOptions", verbs=["run kmod-greet"])
+otto.register_options("quickstart_kmod.options:KmodCountOptions", verbs=["run kmod-count"])
 
 logger = logging.getLogger(__name__)
 
 
-@instruction("kmod-greet")
-async def greet(ctx: OttoContext) -> None:
-    """Greet someone, with no host.
+def _report(ctx: OttoContext, result: "dict[str, object]", text: str) -> None:
+    """Log *text*, or *result* as one JSON object under ``--kmod-json``."""
+    from .options import KmodRunOptions
 
-    It takes ``--kmod-greeting`` (every command), ``--kmod-loud`` (every
-    instruction) and ``--kmod-name`` (this instruction alone).
-    """
-    from .options import KmodGreetOptions, KmodOptions, KmodRunOptions
-
-    greeting = ctx.options(KmodOptions).kmod_greeting
-    text = f"{greeting}, {ctx.options(KmodGreetOptions).kmod_name}"
-    logger.info(text.upper() if ctx.options(KmodRunOptions).kmod_loud else text)
+    logger.info(json.dumps(result) if ctx.options(KmodRunOptions).kmod_json else text)
 
 
-@instruction("kmod-wave")
-async def wave(ctx: OttoContext) -> None:
-    """Log the greeting alone, with no host.
+@instruction("kmod-count")
+async def count(ctx: OttoContext) -> None:
+    """Write ``--kmod-text`` to the module on dut, and log the words it counted."""
+    from .options import KmodCountOptions
+    from .wordcount import count_words
 
-    It takes ``--kmod-greeting`` and ``--kmod-loud``; ``--kmod-name`` is
-    ``kmod-greet``'s alone.
-    """
-    from .options import KmodOptions, KmodRunOptions
+    text = ctx.options(KmodCountOptions).kmod_text
+    words = await count_words(text)
+    _report(ctx, {"text": text, "words": words}, f"{text!r} holds {words} word(s)")
 
-    text = ctx.options(KmodOptions).kmod_greeting
-    logger.info(text.upper() if ctx.options(KmodRunOptions).kmod_loud else text)
+
+@instruction("kmod-words")
+async def words(ctx: OttoContext) -> None:
+    """Log how many words the last line the module counted held: the load's line, at first."""
+    from .wordcount import last_count
+
+    n = await last_count()
+    _report(ctx, {"words": n}, f"qs_wordcount last counted {n} word(s)")
 
 
 # doc: end option-registrations

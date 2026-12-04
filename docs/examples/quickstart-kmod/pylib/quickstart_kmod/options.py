@@ -9,6 +9,7 @@ project shares an ``OTTOPATH`` with any other quickstart.
 from typing import Annotated
 
 import typer
+from pydantic import Field
 
 import otto
 
@@ -19,28 +20,37 @@ import otto
 class KmodOptions:
     """Flags every otto command takes (``verbs=otto.EVERY_VERB``)."""
 
-    kmod_greeting: Annotated[str, typer.Option(help="What the samples greet with.")] = "hello"
+    # No double quote: the product passes the line to insmod inside double quotes.
+    kmod_line: Annotated[
+        str, typer.Option(help="A line the module counts as it loads (insmod's line=).")
+    ] = Field(default="", pattern=r'^[^"]*$')
 
 
 @otto.options
 class KmodSuiteOptions:
     """Flags only ``otto test`` takes (``verbs=["test"]``)."""
 
-    kmod_rounds: Annotated[int, typer.Option(help="Times the test greets.")] = 1
+    kmod_rounds: Annotated[
+        int, typer.Option(help="Times TestOptionKinds writes a line to the module on dut.")
+    ] = 1
 
 
 @otto.options
 class KmodRunOptions:
     """Flags every ``otto run`` instruction takes (``verbs=["run"]``)."""
 
-    kmod_loud: Annotated[bool, typer.Option(help="Shout the greeting.")] = False
+    kmod_json: Annotated[
+        bool, typer.Option(help="Log the instruction's result as one JSON object.")
+    ] = False
 
 
 @otto.options
-class KmodGreetOptions:
-    """Flags only ``otto run kmod-greet`` takes (``verbs=["run kmod-greet"]``)."""
+class KmodCountOptions:
+    """Flags only ``otto run kmod-count`` takes (``verbs=["run kmod-count"]``)."""
 
-    kmod_name: Annotated[str, typer.Option(help="Who the greeting is for.")] = "world"
+    kmod_text: Annotated[str, typer.Option(help="The line kmod-count writes to the module.")] = (
+        "hello world"
+    )
 
 
 # doc: end option-kinds

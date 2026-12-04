@@ -24,7 +24,12 @@ async def count_words(line: str) -> int:
         raise ModuleCallError(
             f"writing {line!r} to {PARAMETERS}/line failed on dut: {written.value}"
         )
-    read = await host.exec(f"cat {PARAMETERS}/words")
+    return await last_count()
+
+
+async def last_count() -> int:
+    """Return the module's ``words`` count on dut: how many words the last line held."""
+    read = await get_host("dut").exec(f"cat {PARAMETERS}/words")
     if not read.is_ok:
         raise ModuleCallError(f"reading {PARAMETERS}/words failed on dut: {read.value}")
     try:

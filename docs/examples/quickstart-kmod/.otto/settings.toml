@@ -19,11 +19,13 @@ paths = ["lab_data"]
 lab_patterns = ["example_lab"]
 
 # doc: begin product
-# The module under test. This entry is all otto needs to load it, unload it
-# and test it.
+# The module under test: otto loads it, unloads it and tests it from this
+# entry. Its class is the kmod kind with one addition, --kmod-line passed to
+# insmod (pylib/quickstart_kmod/products.py); a module of your own declares
+# kind = "kmod" instead, and the rest of the entry stays the same.
 [[products]]
 name = "qs_wordcount"
-kind = "kmod"
+class = "quickstart_kmod.products:QsWordcount"
 artifact = "module/qs_wordcount.ko"
 stage_dir = "/tmp"
 match = { id = "dut" }

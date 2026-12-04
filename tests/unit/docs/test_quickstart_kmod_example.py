@@ -77,10 +77,11 @@ def test_the_declared_artifacts_are_where_the_build_commands_put_them():
         r"^obj-m\s*:=\s*qs_wordcount\.o$", (MODULE / "Kbuild").read_text(), re.MULTILINE
     )
     assert product == product | {
-        "kind": "kmod",
+        "class": "quickstart_kmod.products:QsWordcount",
         "artifact": "module/qs_wordcount.ko",
         "coverage": "module",
     }
+    assert "kind" not in product
     makefile = (MODULE / "Makefile").read_text()
     assert "KMODCOV ?= $(abspath $(CURDIR)/../build/kmodcov/lib)" in makefile
     assert re.search(r"^KDIR \?=", makefile, re.MULTILINE), "the page's KDIR override needs ?="
@@ -210,9 +211,13 @@ HOSTLESS_INPUTS = [
     "tests/unit/test_wordcount.cpp",
     "module/wordcount.c",
     "module/wordcount.h",
+    "pylib/quickstart_kmod/__init__.py",
+    "pylib/quickstart_kmod/options.py",
+    "pylib/quickstart_kmod/products.py",
 ]
 """What the hostless check reads (check() in check_docs_examples.py): the settings and lab for
---list-products and -n run install, and every input of the cmake build and ctest."""
+--list-products and -n run install, the product's class and the options it reads, and every
+input of the cmake build and ctest."""
 
 
 def test_the_hostless_path_needs_nothing_otto_init_writes(tmp_path):
@@ -302,6 +307,15 @@ async def test_the_helper_refuses_a_count_that_is_not_a_number(monkeypatch):
     assert len(calls) == 2
 
 
+@pytest.mark.asyncio
+async def test_the_helper_reads_the_last_count_without_writing(monkeypatch):
+    helper = _helper()
+    dut, calls = _dut(_ok("3"))
+    monkeypatch.setattr(helper, "get_host", lambda _name: dut)
+    assert await helper.last_count() == 3
+    assert calls == [("cat /sys/module/qs_wordcount/parameters/words", False)]
+
+
 def _kmod_captures() -> list[rdc.Capture]:
     return [c for c in rdc.load_manifest(rdc.DEFAULT_MANIFEST) if c.project == "quickstart-kmod"]
 
@@ -332,3 +346,16 @@ def test_the_kmod_set_is_bed_only_and_cleans_stale_module_output_before_building
     assert ids.index("qs-kmod-module-clean") < ids.index("qs-kmod-build-module")
     assert ids.index("qs-kmod-build-module") < ids.index("qs-kmod-tree-clean")
     assert ids.index("qs-kmod-uninstall") < ids.index("qs-kmod-test-cov")
+    # The Options captures come after the coverage steps, and unload the module
+    # before the flagged install: install skips a loaded module.
+    options = [i for i in ids if i.startswith("qs-kmod-options-")]
+    assert options == [
+        "qs-kmod-options-dry",
+        "qs-kmod-options-uninstall",
+        "qs-kmod-options-install",
+        "qs-kmod-options-words",
+        "qs-kmod-options-count",
+        "qs-kmod-options-test",
+    ]
+    assert ids.index("qs-kmod-report") < ids.index(options[0])
+    assert ids.index(options[-1]) < ids.index("qs-kmod-cleanup")

@@ -1,10 +1,12 @@
-"""The docker track's project code: the test helpers (``tools``) and the options classes.
+"""The docker track's project code: test helpers (``tools``), options classes, two instructions.
 
 otto imports this module at startup (``init`` in ``.otto/settings.toml``), so
 the options classes it registers put their flags on the commands they name.
 """
 
+import json
 import logging
+import shlex
 
 import otto
 from otto import OttoContext
@@ -16,36 +18,42 @@ from otto.instructions import instruction
 otto.register_options("quickstart_docker.options:DockerOptions", verbs=otto.EVERY_VERB)
 otto.register_options("quickstart_docker.options:DockerSuiteOptions", verbs=["test"])
 otto.register_options("quickstart_docker.options:DockerRunOptions", verbs=["run"])
-otto.register_options("quickstart_docker.options:DockerGreetOptions", verbs=["run docker-greet"])
+otto.register_options("quickstart_docker.options:DockerBannerOptions", verbs=["run docker-banner"])
 
 logger = logging.getLogger(__name__)
 
 
-@instruction("docker-greet")
-async def greet(ctx: OttoContext) -> None:
-    """Greet someone, with no host.
+def _report(ctx: OttoContext, result: "dict[str, object]", text: str) -> None:
+    """Log *text*, or *result* as one JSON object under ``--docker-json``."""
+    from .options import DockerRunOptions
 
-    It takes ``--docker-greeting`` (every command), ``--docker-loud`` (every
-    instruction) and ``--docker-name`` (this instruction alone).
-    """
-    from .options import DockerGreetOptions, DockerOptions, DockerRunOptions
-
-    greeting = ctx.options(DockerOptions).docker_greeting
-    text = f"{greeting}, {ctx.options(DockerGreetOptions).docker_name}"
-    logger.info(text.upper() if ctx.options(DockerRunOptions).docker_loud else text)
+    logger.info(json.dumps(result) if ctx.options(DockerRunOptions).docker_json else text)
 
 
-@instruction("docker-wave")
-async def wave(ctx: OttoContext) -> None:
-    """Log the greeting alone, with no host.
+@instruction("docker-banner")
+async def banner(ctx: OttoContext) -> None:
+    """Hand ``--docker-text`` to banner in its container, and log what it printed."""
+    from .options import DockerBannerOptions
+    from .tools import run_tool
 
-    It takes ``--docker-greeting`` and ``--docker-loud``; ``--docker-name`` is
-    ``docker-greet``'s alone.
-    """
-    from .options import DockerOptions, DockerRunOptions
+    text = ctx.options(DockerBannerOptions).docker_text
+    printed = await run_tool("banner", shlex.quote(text))
+    _report(ctx, {"text": text, "printed": printed}, printed)
 
-    text = ctx.options(DockerOptions).docker_greeting
-    logger.info(text.upper() if ctx.options(DockerRunOptions).docker_loud else text)
+
+@instruction("docker-check")
+async def check(ctx: OttoContext) -> None:
+    """Run the three tools, and fail unless each gives its known answer."""
+    from .tools import run_tool
+
+    answers = {
+        "wordcount": await run_tool("wordcount", "one two three"),
+        "shout": await run_tool("shout", "hey"),
+        "banner": await run_tool("banner", "one two"),
+    }
+    if answers != {"wordcount": "3", "shout": "HEY", "banner": "[2] one two"}:
+        raise RuntimeError(f"the tools answered {answers}")
+    _report(ctx, answers, "wordcount, shout and banner gave their known answers")
 
 
 # doc: end option-registrations

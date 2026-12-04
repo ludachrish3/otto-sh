@@ -9,6 +9,7 @@ project shares an ``OTTOPATH`` with any other quickstart.
 from typing import Annotated
 
 import typer
+from pydantic import Field
 
 import otto
 
@@ -19,28 +20,36 @@ import otto
 class EmbeddedOptions:
     """Flags every otto command takes (``verbs=otto.EVERY_VERB``)."""
 
-    embedded_greeting: Annotated[str, typer.Option(help="What the samples greet with.")] = "hello"
+    embedded_timeout: Annotated[
+        float, typer.Option(help="Seconds each call to the extension may take on dut.")
+    ] = Field(default=30.0, gt=0)
 
 
 @otto.options
 class EmbeddedSuiteOptions:
     """Flags only ``otto test`` takes (``verbs=["test"]``)."""
 
-    embedded_rounds: Annotated[int, typer.Option(help="Times the test greets.")] = 1
+    embedded_rounds: Annotated[
+        int, typer.Option(help="Times TestOptionKinds calls the extension on dut.")
+    ] = 1
 
 
 @otto.options
 class EmbeddedRunOptions:
     """Flags every ``otto run`` instruction takes (``verbs=["run"]``)."""
 
-    embedded_loud: Annotated[bool, typer.Option(help="Shout the greeting.")] = False
+    embedded_json: Annotated[
+        bool, typer.Option(help="Log the instruction's result as one JSON object.")
+    ] = False
 
 
 @otto.options
-class EmbeddedGreetOptions:
-    """Flags only ``otto run embedded-greet`` takes (``verbs=["run embedded-greet"]``)."""
+class EmbeddedCallOptions:
+    """Flags only ``otto run embedded-call`` takes (``verbs=["run embedded-call"]``)."""
 
-    embedded_name: Annotated[str, typer.Option(help="Who the greeting is for.")] = "world"
+    embedded_fn: Annotated[str, typer.Option(help="The exported function embedded-call calls.")] = (
+        "op_clamp_in"
+    )
 
 
 # doc: end option-kinds

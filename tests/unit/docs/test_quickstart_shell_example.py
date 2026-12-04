@@ -99,30 +99,41 @@ def test_the_track_set_is_bed_only_and_starts_from_a_fresh_build():
     assert not caps[0].record
 
 
-def _tools_module() -> ModuleType:
-    """Load the example's tools.py alone: importing its package would register the metric."""
+TIMEOUT = 12.5
+"""The stand-in ``--shell-timeout`` read: test_quickstart_options.py tests the real one."""
+
+
+def _tools_module(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """Load the example's tools.py alone: importing its package would register the metric.
+
+    Alone, it has no package to read ``options`` from, so its ``--shell-timeout``
+    read gives :data:`TIMEOUT`.
+    """
     path = EXAMPLE / "pylib" / "quickstart_shell" / "tools.py"
     spec = importlib.util.spec_from_file_location("qs_shell_tools_under_test", path)
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "_timeout", lambda: TIMEOUT)
     return module
 
 
 def _dut_answering(result: CommandResult) -> SimpleNamespace:
-    async def exec_(cmd: str) -> CommandResult:
+    async def exec_(cmd: str, *, timeout: float) -> CommandResult:
         ran.append(cmd)
+        timeouts.append(timeout)
         return result
 
     ran: list[str] = []
+    timeouts: list[float] = []
     product = SimpleNamespace(name="shout", cov_dir="/tmp/shout", gcov_prefix_strip=3)
-    return SimpleNamespace(products=[product], exec=exec_, ran=ran)
+    return SimpleNamespace(products=[product], exec=exec_, ran=ran, timeouts=timeouts)
 
 
 @pytest.mark.asyncio
 async def test_the_e2e_helper_refuses_a_tool_that_failed(monkeypatch):
-    tools = _tools_module()
+    tools = _tools_module(monkeypatch)
     failed = CommandResult(
         status=Status.Failed, value="boom", command="/tmp/quickstart/shout x", retcode=2
     )
@@ -133,7 +144,7 @@ async def test_the_e2e_helper_refuses_a_tool_that_failed(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_the_e2e_helper_says_a_tool_timed_out(monkeypatch):
-    tools = _tools_module()
+    tools = _tools_module(monkeypatch)
     timed_out = CommandResult(
         status=Status.Error,
         value="Command timed out after 5s",
@@ -153,7 +164,7 @@ async def test_the_e2e_helper_says_a_tool_timed_out(monkeypatch):
 @pytest.mark.asyncio
 async def test_the_e2e_helper_says_a_killed_tool_did_not_finish(monkeypatch):
     """A signal kill or a lost session also leaves retcode -1, with no timeout."""
-    tools = _tools_module()
+    tools = _tools_module(monkeypatch)
     killed = CommandResult(
         status=Status.Failed, value="", command="/tmp/quickstart/shout x", retcode=-1
     )
@@ -168,7 +179,7 @@ async def test_the_e2e_helper_says_a_killed_tool_did_not_finish(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_the_e2e_helper_names_a_product_dut_does_not_have(monkeypatch):
-    tools = _tools_module()
+    tools = _tools_module(monkeypatch)
     ok = CommandResult(status=Status.Success, value="", command="", retcode=0)
     monkeypatch.setattr(tools, "get_host", lambda _name: _dut_answering(ok))
     with pytest.raises(LookupError, match=r"'nope'.*dut"):
@@ -177,7 +188,7 @@ async def test_the_e2e_helper_names_a_product_dut_does_not_have(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_the_e2e_helper_returns_what_a_tool_printed(monkeypatch):
-    tools = _tools_module()
+    tools = _tools_module(monkeypatch)
     ok = CommandResult(
         status=Status.Success, value="X", command="/tmp/quickstart/shout x", retcode=0
     )
@@ -186,3 +197,4 @@ async def test_the_e2e_helper_returns_what_a_tool_printed(monkeypatch):
     assert await tools.run_tool("shout", "x") == "X"
     # The strip is the product's own (the double's 3), never a count the helper makes.
     assert dut.ran == ["GCOV_PREFIX=/tmp/shout GCOV_PREFIX_STRIP=3 /tmp/quickstart/shout x"]
+    assert dut.timeouts == [TIMEOUT]  # --shell-timeout bounds the tool

@@ -55,7 +55,7 @@ take its fields as flags:
 
 The tracks' projects keep the classes in `pylib/<package>/options.py`. Here is
 the shell track's; its init module registers each class with the entries
-above, and its two instructions and one test read them:
+above:
 
 ```{literalinclude} ../examples/quickstart-shell/pylib/quickstart_shell/options.py
 :language: python
@@ -63,6 +63,13 @@ above, and its two instructions and one test read them:
 :start-after: "# doc: begin option-kinds"
 :end-before: "# doc: end option-kinds"
 ```
+
+In each track, the classes drive that track's own tools on its host: a
+timeout or a module parameter for every command, a JSON result for every
+instruction, a count of rounds for `otto test`, and an input for one instruction.
+Each track page shows them at work: [shell](tracks/shell.md#options),
+[kernel module](tracks/kmod.md#options), [embedded](tracks/embedded.md#options)
+and [docker](tracks/docker.md#options).
 
 {doc}`options-classes` explains how a test, an instruction or a product reads
 the values.

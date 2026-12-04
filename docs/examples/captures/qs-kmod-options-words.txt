@@ -1,0 +1,7 @@
+$ otto --lab example_lab run kmod-words --kmod-json
+INFO     fleet of interest: 1 of 2 lab hosts (1 project(s), 0 excluded)
+INFO     @dut   | cat /sys/module/qs_wordcount/parameters/words
+INFO     @dut > | 3
+INFO     {"words": 3}
+
+Output directory: /tmp/otto-gs/xdir/run/<run>_kmod_words

@@ -9,6 +9,7 @@ project shares an ``OTTOPATH`` with any other quickstart.
 from typing import Annotated
 
 import typer
+from pydantic import Field
 
 import otto
 
@@ -19,28 +20,34 @@ import otto
 class DockerOptions:
     """Flags every otto command takes (``verbs=otto.EVERY_VERB``)."""
 
-    docker_greeting: Annotated[str, typer.Option(help="What the samples greet with.")] = "hello"
+    docker_timeout: Annotated[float, typer.Option(help="Seconds each tool may run.")] = Field(
+        default=30.0, gt=0
+    )
 
 
 @otto.options
 class DockerSuiteOptions:
     """Flags only ``otto test`` takes (``verbs=["test"]``)."""
 
-    docker_rounds: Annotated[int, typer.Option(help="Times the test greets.")] = 1
+    docker_rounds: Annotated[int, typer.Option(help="Times TestOptionKinds runs banner.")] = 1
 
 
 @otto.options
 class DockerRunOptions:
     """Flags every ``otto run`` instruction takes (``verbs=["run"]``)."""
 
-    docker_loud: Annotated[bool, typer.Option(help="Shout the greeting.")] = False
+    docker_json: Annotated[
+        bool, typer.Option(help="Log the instruction's result as one JSON object.")
+    ] = False
 
 
 @otto.options
-class DockerGreetOptions:
-    """Flags only ``otto run docker-greet`` takes (``verbs=["run docker-greet"]``)."""
+class DockerBannerOptions:
+    """Flags only ``otto run docker-banner`` takes (``verbs=["run docker-banner"]``)."""
 
-    docker_name: Annotated[str, typer.Option(help="Who the greeting is for.")] = "world"
+    docker_text: Annotated[str, typer.Option(help="The text docker-banner hands banner.")] = (
+        "hello world"
+    )
 
 
 # doc: end option-kinds

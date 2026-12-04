@@ -453,6 +453,36 @@ redact = [
     ["=+ (\\d+ passed[^=\\n]*?) in [\\d.]+s =+", "=== \\1 in <t>s ==="],
 ]
 
+# The Options section: the two instructions and the options test, run on
+# the tools the install staged. They change nothing cleanup does not remove.
+[[capture]]
+id = "qs-shell-options-count"
+project = "quickstart-shell"
+timeout = 300
+argv = ["{otto}", "--lab", "example_lab", "run", "shell-count", "--shell-text", "one two three"]
+redact = [
+    ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
+]
+
+[[capture]]
+id = "qs-shell-options-check"
+project = "quickstart-shell"
+timeout = 300
+argv = ["{otto}", "--lab", "example_lab", "run", "shell-check", "--shell-json", "--shell-timeout", "60"]
+redact = [
+    ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
+]
+
+[[capture]]
+id = "qs-shell-options-test"
+project = "quickstart-shell"
+timeout = 300
+argv = ["{otto}", "--lab", "example_lab", "test", "--no-cov", "--no-random", "--shell-rounds", "2", "TestOptionKinds"]
+redact = [
+    ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
+    ["=+ (\\d+ passed[^=\\n]*?) in [\\d.]+s =+", "=== \\1 in <t>s ==="],
+]
+
 [[capture]]
 id = "qs-shell-cleanup"
 project = "quickstart-shell"
@@ -791,6 +821,64 @@ redact = [
     ["=+ (\\d+ passed[^=\\n]*?) in [\\d.]+s =+", "=== \\1 in <t>s ==="],
 ]
 
+# The Options section. --kmod-line acts when the module loads, and install
+# skips a loaded module, so the set unloads it before the flagged install.
+# kmod-words then reads the count of the line insmod passed. The coverage
+# steps are done; cleanup and cov-clean-after remove what these leave.
+[[capture]]
+id = "qs-kmod-options-dry"
+project = "quickstart-kmod"
+timeout = 300
+argv = ["{otto}", "--lab", "example_lab", "-n", "run", "install", "--kmod-line", "one two three"]
+redact = [
+    ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
+]
+
+[[capture]]
+id = "qs-kmod-options-uninstall"
+project = "quickstart-kmod"
+record = false
+timeout = 300
+argv = ["{otto}", "--lab", "example_lab", "run", "uninstall"]
+
+[[capture]]
+id = "qs-kmod-options-install"
+project = "quickstart-kmod"
+timeout = 300
+argv = ["{otto}", "--lab", "example_lab", "run", "install", "--kmod-line", "one two three"]
+redact = [
+    ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
+    ["━+ ([\\d.]+/[\\d.]+ [kMG]?B) [\\d.]+ [kMG]?B/s \\d+:\\d{2}:\\d{2}", "━━━━ \\1 <rate>"],
+]
+
+[[capture]]
+id = "qs-kmod-options-words"
+project = "quickstart-kmod"
+timeout = 300
+argv = ["{otto}", "--lab", "example_lab", "run", "kmod-words", "--kmod-json"]
+redact = [
+    ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
+]
+
+[[capture]]
+id = "qs-kmod-options-count"
+project = "quickstart-kmod"
+timeout = 300
+argv = ["{otto}", "--lab", "example_lab", "run", "kmod-count", "--kmod-text", "one two"]
+redact = [
+    ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
+]
+
+[[capture]]
+id = "qs-kmod-options-test"
+project = "quickstart-kmod"
+timeout = 300
+argv = ["{otto}", "--lab", "example_lab", "test", "--no-cov", "--no-random", "--kmod-rounds", "2", "TestOptionKinds"]
+redact = [
+    ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
+    ["=+ (\\d+ passed[^=\\n]*?) in [\\d.]+s =+", "=== \\1 in <t>s ==="],
+]
+
 [[capture]]
 id = "qs-kmod-cleanup"
 project = "quickstart-kmod"
@@ -1108,6 +1196,42 @@ path = "{xdir}/quickstart-embedded/report/store.json"
 tier = "unit"
 product = "mathops"
 files = ["{project}/logic/mathops.c"]
+
+# The Options section: the two instructions and the options test, on the
+# extension the e2e run left loaded. cleanup unloads it after them.
+[[capture]]
+id = "qs-embedded-options-call"
+project = "quickstart-embedded"
+timeout = 600
+argv = ["{otto}", "--lab", "example_lab", "run", "embedded-call", "--embedded-fn", "op_div_zero"]
+redact = [
+    ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
+    ["<Peer 127\\.0\\.0\\.1 \\d+>", "<Peer 127.0.0.1 <port>>"],
+    ["(?m)(?:^INFO +@dut > \\| [0-9a-f]{8}: [0-9a-f ]+\\n)+", "INFO     @dut > | <gcda hexdump>\n"],
+]
+
+[[capture]]
+id = "qs-embedded-options-check"
+project = "quickstart-embedded"
+timeout = 600
+argv = ["{otto}", "--lab", "example_lab", "run", "embedded-check", "--embedded-json", "--embedded-timeout", "60"]
+redact = [
+    ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
+    ["<Peer 127\\.0\\.0\\.1 \\d+>", "<Peer 127.0.0.1 <port>>"],
+    ["(?m)(?:^INFO +@dut > \\| [0-9a-f]{8}: [0-9a-f ]+\\n)+", "INFO     @dut > | <gcda hexdump>\n"],
+]
+
+[[capture]]
+id = "qs-embedded-options-test"
+project = "quickstart-embedded"
+timeout = 600
+argv = ["{otto}", "--lab", "example_lab", "test", "--no-cov", "--no-random", "--embedded-rounds", "2", "TestOptionKinds"]
+redact = [
+    ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
+    ["<Peer 127\\.0\\.0\\.1 \\d+>", "<Peer 127.0.0.1 <port>>"],
+    ["(?m)(?:^INFO +@dut > \\| [0-9a-f]{8}: [0-9a-f ]+\\n)+", "INFO     @dut > | <gcda hexdump>\n"],
+    ["=+ (\\d+ passed[^=\\n]*?) in [\\d.]+s =+", "=== \\1 in <t>s ==="],
+]
 
 [[capture]]
 id = "qs-embedded-cleanup"
@@ -1495,6 +1619,48 @@ path = "{xdir}/quickstart-docker/report/store.json"
 tier = "unit"
 product = "banner"
 files = ["{project}/src/textlib/text.cpp"]
+
+# The Options section: the two instructions and the options test, on the
+# installed tools, before the always tail takes everything down.
+[[capture]]
+id = "qs-docker-options-banner"
+project = "quickstart-docker"
+timeout = 300
+env = { OTTO_COMPOSE_SUFFIX = "docs" }
+argv = ["{otto}", "--lab", "example_lab", "run", "docker-banner", "--docker-text", "hello docker"]
+redact = [
+    ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
+    ["\\b[0-9a-f]{64}\\b", "<id>"],
+    ["\\b[0-9a-f]{32}\\b", "<uuid>"],
+    ["\\b[0-9a-f]{12}\\b", "<id>"],
+]
+
+[[capture]]
+id = "qs-docker-options-check"
+project = "quickstart-docker"
+timeout = 300
+env = { OTTO_COMPOSE_SUFFIX = "docs" }
+argv = ["{otto}", "--lab", "example_lab", "run", "docker-check", "--docker-json", "--docker-timeout", "60"]
+redact = [
+    ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
+    ["\\b[0-9a-f]{64}\\b", "<id>"],
+    ["\\b[0-9a-f]{32}\\b", "<uuid>"],
+    ["\\b[0-9a-f]{12}\\b", "<id>"],
+]
+
+[[capture]]
+id = "qs-docker-options-test"
+project = "quickstart-docker"
+timeout = 600
+env = { OTTO_COMPOSE_SUFFIX = "docs" }
+argv = ["{otto}", "--lab", "example_lab", "test", "--no-cov", "--no-random", "--docker-rounds", "2", "TestOptionKinds"]
+redact = [
+    ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
+    ["\\b[0-9a-f]{64}\\b", "<id>"],
+    ["\\b[0-9a-f]{32}\\b", "<uuid>"],
+    ["\\b[0-9a-f]{12}\\b", "<id>"],
+    ["=+ (\\d+ passed[^=\\n]*?) in [\\d.]+s =+", "=== \\1 in <t>s ==="],
+]
 
 # The always tail. It runs after a failure too, unrecorded.
 [[capture]]
