@@ -871,8 +871,12 @@ async def _post_run_coverage(
             )
             store = None
         if store is not None and inputs is not None:
+            from ..coverage.report_config import printed_pct
+
             logger.info(
-                "Coverage: %.1f%% overall (%d files)", store.overall_pct(), store.file_count()
+                "Coverage: %.1f%% overall (%d files)",
+                printed_pct(store.overall_pct()),
+                store.file_count(),
             )
             logger.info("Report: %s", report_dir / "index.html")
 

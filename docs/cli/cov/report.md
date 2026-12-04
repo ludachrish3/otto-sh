@@ -89,6 +89,9 @@ cleared or created:
   directory, or non-empty without `--overwrite-dir`).
 
 Every other refusal — including the empty-store case above — exits `1`.
+So does a report whose overall coverage is below the project's
+`[coverage.report] fail_under` floor, once the report is written
+({ref}`coverage-fail-under`).
 
 ## Stitching Multiple Runs
 

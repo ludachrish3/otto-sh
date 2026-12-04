@@ -1174,12 +1174,14 @@ class CoverageExclusionsSpec(OttoModel):
 
 
 class CoverageReportSpec(OttoModel):
-    """``[coverage.report]`` — report rendering thresholds (design §4/§11).
+    """``[coverage.report]`` — report rendering thresholds (design §4/§11) and the floor.
 
     gcovr-style percentage cutoffs: ``pct >= high`` renders green,
-    ``pct >= medium`` yellow, below red.  Validation-only, like the other
-    coverage specs — the runtime value is re-read from the raw settings
-    dict by ``otto.coverage.report_config.load_report_thresholds``.
+    ``pct >= medium`` yellow, below red. ``fail_under`` is the floor that
+    fails ``otto cov report``.  Validation-only, like the other
+    coverage specs — the runtime values are re-read from the raw settings
+    dict by ``otto.coverage.report_config.load_report_thresholds`` and
+    ``load_fail_under``.
     """
 
     # int bounds, float defaults: autodoc's annotation stringifier treats a
@@ -1188,6 +1190,9 @@ class CoverageReportSpec(OttoModel):
     # xref (see docs/conf.py _EXTERNAL_DOC_LINKS notes). Same constraint.
     high: float = Field(default=80.0, ge=0, le=100)
     medium: float = Field(default=70.0, ge=0, le=100)
+    fail_under: float | None = Field(default=None, ge=0, le=100)
+    """The floor. ``otto cov report`` exits 1 when the overall line coverage it
+    prints is below this percentage; ``None`` (the default) sets no floor."""
 
     @model_validator(mode="after")
     def _medium_not_above_high(self) -> "CoverageReportSpec":
