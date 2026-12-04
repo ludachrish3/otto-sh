@@ -6,8 +6,8 @@ Set up VS Code, Neovim or snippets so your editor completes and checks otto's
 hand-edited files. To generate the schema files themselves, see {doc}`export`.
 
 otto can generate [JSON Schema](https://json-schema.org/) for the files you edit
-by hand — `lab.json`, `settings.toml`, the reservations JSON, and a `json`
-inventory file — so your editor offers field autocomplete and flags typos.
+by hand — `lab.json`, a project's `settings.toml`, your user settings file,
+the reservations JSON, and a `json` inventory file — so your editor offers field autocomplete and flags typos.
 `otto schema export` produces them from the otto you have installed, so they
 match your version; there is nothing to download.
 
@@ -102,3 +102,34 @@ include = ["settings.toml"]
 [rule.schema]
 path = ".otto/schemas/settings.schema.json"
 ```
+
+(editor-user-settings)=
+## The user settings file
+
+`~/.otto/settings.toml` has a schema of its own, `user-settings.schema.json`.
+The VS Code `settings.toml` association above matches this file too, so give
+it a directive, which takes precedence over any association. Export the schemas
+beside it once:
+
+```bash
+otto schema export --out ~/.otto/schemas
+```
+
+Then put this line at the top of `~/.otto/settings.toml`:
+
+```toml
+#:schema ./schemas/user-settings.schema.json
+```
+
+As in a project, the path is relative to the settings file, so it names
+`~/.otto/schemas/`. Your editor then completes `[inventory]`, `[creds]`,
+`[[inventories]]`, `[cache]` and `[[lab.sources]]`, and flags a lab source
+with no `name`, a `name` that is not lowercase letters, digits, `-` and `_`
+(starting with a letter), or a table that belongs in a project's file. It does
+not check that two sources' names differ; otto does that when a project
+references one. Re-run the export after upgrading otto.
+
+If you set `OTTO_HOME`, the user settings file lives there instead of in
+`~/.otto`, so export beside it with
+`otto schema export --out "$OTTO_HOME/schemas"`. The same directive then
+finds the schemas.

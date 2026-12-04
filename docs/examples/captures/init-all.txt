@@ -5,6 +5,7 @@ created .otto/schemas/embedded-host.schema.json
 created .otto/schemas/lab.schema.json
 created .otto/schemas/link.schema.json
 created .otto/schemas/settings.schema.json
+created .otto/schemas/user-settings.schema.json
 created .otto/schemas/reservations.schema.json
 created .otto/schemas/inventory.schema.json
 created .otto/schemas/creds.schema.json

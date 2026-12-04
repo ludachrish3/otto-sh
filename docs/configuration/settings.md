@@ -365,6 +365,8 @@ when you adopt an inventory.  It lives under otto's home, so `OTTO_HOME` relocat
 with everything else there, and a relative path inside it anchors to that
 directory (`~/.otto`) rather than to any project.  A project-only table pasted into
 it is an error naming the key — this file is not a second `settings.toml`.
+To have your editor complete and check this file, see
+{ref}`editor-user-settings`.
 
 `[[lab.sources]]` here declares **user lab sources**: each entry takes the keys
 a project's entry takes, with `name` required and unique in the file.  A

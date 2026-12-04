@@ -7,8 +7,8 @@ The schemas are generated from the installed otto's pydantic models, so they
 always match the running version. By default, schemas land in ``.otto/schemas/``,
 the same location that ``otto init`` scaffolds and where the doctor checks for
 staleness. Point your editor at the emitted files for autocomplete + typo-catching
-on ``lab.json``, ``settings.toml``, the reservations JSON, and a ``json``
-inventory file. See the "Editor schemas" CLI reference.
+on ``lab.json``, a project's ``settings.toml``, the user settings file, the
+reservations JSON, and a ``json`` inventory file. See the "Editor schemas" CLI reference.
 
 Orphaned schemas are pruned: in ``.otto/schemas`` every ``*.schema.json`` this
 otto no longer emits, elsewhere only otto-stamped ones.

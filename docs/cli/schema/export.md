@@ -2,8 +2,9 @@
 
 *Reference.*
 
-Write otto's JSON Schema for `lab.json`, `settings.toml`, the reservations file
-and a `json` inventory file into a directory. To point your editor at them,
+Write otto's JSON Schema for `lab.json`, a project's `settings.toml`, the user
+settings file, the reservations file and a `json` inventory file into a
+directory. To point your editor at them,
 see {doc}`editors`.
 
 ```text
@@ -27,6 +28,7 @@ This defaults to `.otto/schemas/` (pass `--out` to write elsewhere) and writes:
 | `link.schema.json` | a single entry in the `links` array |
 | `unix-host.schema.json`, `embedded-host.schema.json` | a single host of one type |
 | `settings.schema.json` | `settings.toml` |
+| `user-settings.schema.json` | the user settings file, `~/.otto/settings.toml`, its `[[lab.sources]]` entries included (see {ref}`editor-user-settings`) |
 | `reservations.schema.json` | the reservations JSON file |
 | `inventory.schema.json` | a `json` inventory file — one record per inventory key (see {doc}`../../configuration/inventory`) |
 | `creds.schema.json` | a `json` creds store's file — a list of `CredSpec` entries per inventory key |

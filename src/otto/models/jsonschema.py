@@ -19,7 +19,9 @@ Emitted documents (default):
   comment-key escape on every layer whose model strips one,
 - ``link`` — the schema for one ``lab.json`` ``links`` entry
   (:class:`~otto.models.link.LinkSpec`),
-- ``settings`` — for ``settings.toml``,
+- ``settings`` — for a project's ``settings.toml``,
+- ``user-settings`` — for the user settings file, ``~/.otto/settings.toml``,
+  its ``[lab]`` table documented (see :func:`_user_settings_schema`),
 - ``reservations`` — for the reservations JSON file,
 - ``inventory`` — for the json inventory backend's file
   (:class:`~otto.models.inventory.InventoryRecord` per key),
@@ -81,7 +83,7 @@ from .monitor import (
     MonitorSourceState,
     SourceSavedBody,
 )
-from .settings import ReservationFile, SettingsModel
+from .settings import ReservationFile, SettingsModel, UserLabConfigSpec, UserSettingsModel
 
 _SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 _ID_BASE = "https://otto-sh.readthedocs.io/schemas"
@@ -460,6 +462,30 @@ def _creds_schema() -> dict[str, Any]:
     }
 
 
+def _user_settings_schema() -> dict[str, Any]:
+    """Build the user settings file's schema, its ``[lab]`` table documented.
+
+    :class:`~otto.models.settings.UserSettingsModel` keeps ``lab`` raw, so a
+    mistake in a lab source no project references cannot fail a load; the
+    table is judged by :class:`~otto.models.settings.UserLabConfigSpec` only
+    when a project references one of its sources. The schema documents that
+    shape anyway, so an editor flags the mistake as it is typed. Runtime
+    behaviour does not change. The one rule the schema cannot state is that
+    the sources' names are unique in the file.
+    """
+    doc = UserSettingsModel.model_json_schema(ref_template="#/$defs/{model}")
+    lab = UserLabConfigSpec.model_json_schema(ref_template="#/$defs/{model}")
+    defs = {**doc.pop("$defs", {}), **lab.pop("$defs", {})}
+    defs["UserLabConfigSpec"] = lab
+    doc["properties"]["lab"] = {
+        "$ref": "#/$defs/UserLabConfigSpec",
+        "description": "[[lab.sources]]: the user's named lab sources, which a project "
+        'references with key = "<name>".',
+    }
+    doc["$defs"] = defs
+    return doc
+
+
 def _lab_schema(distinct: list[type[HostSpec]], names: dict[str, type[HostSpec]]) -> dict[str, Any]:
     """Build the v2 ``lab.json`` object schema.
 
@@ -534,6 +560,9 @@ def build_schemas(*, builtins_only: bool = False) -> dict[str, dict[str, Any]]:
     docs["link"] = _decorate(link_doc, "link", "otto link")
     docs["settings"] = _decorate(
         SettingsModel.model_json_schema(), "settings", "otto settings.toml"
+    )
+    docs["user-settings"] = _decorate(
+        _user_settings_schema(), "user-settings", "otto user settings.toml"
     )
     docs["reservations"] = _decorate(
         ReservationFile.model_json_schema(), "reservations", "otto reservations"
