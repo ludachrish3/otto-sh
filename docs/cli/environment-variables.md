@@ -9,6 +9,9 @@ where one does, the flag always wins when both are present.  `OTTOPATH`,
 `OTTO_HOME`, `OTTO_TEARDOWN_DEADLINE`, `OTTO_INIT_TIMEOUT`, `OTTO_SSH_DEBUG`,
 `PYDANTIC_DISABLE_PLUGINS` and `COLUMNS` have no flag.
 
+A project can give its own flags a variable too; those are the project's, not
+otto's, and are not listed here ({ref}`option-value-sources`).
+
 | Variable | Backs | Notes |
 | --- | --- | --- |
 | `OTTO_LAB` | `--lab` / `-l` | Combine several with `+` |

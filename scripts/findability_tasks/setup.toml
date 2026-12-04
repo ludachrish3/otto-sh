@@ -36,3 +36,15 @@ id = "flag-for-my-commands"
 ask = "Add a --fast flag to my project's commands and read its value in my code."
 answers = ["setup/options-classes"]
 source = "a task from the reader checks of #1429's lead lines"
+
+[[task]]
+id = "flag-on-every-command"
+ask = "My --debug-level flag works on otto run install, but otto test rejects it. How do I get it on both?"
+answers = ["setup/options-classes", "setup/options-advanced"]
+source = "a task for #1543: options for every verb, from the 'I want to…' page"
+
+[[task]]
+id = "option-without-the-flag"
+ask = "Our CI job can't easily add a flag to the otto command line. Is there another way to give one of my project's flags a value?"
+answers = ["setup/options-classes"]
+source = "a task for #1543: where an option's value comes from (flag, environment variable, default)"

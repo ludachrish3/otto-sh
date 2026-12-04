@@ -10,13 +10,16 @@ line links to the one place that answers it.
 - pin otto as a dependency of my project — [Recommended: manage otto as a project dependency](installation.md#recommended-manage-otto-as-a-project-dependency)
 - install otto on a machine with no internet access — [Air-gapped installation](installation.md#air-gapped-installation)
 - start a new project from scratch — [Scaffold](setup/shared-setup.md#scaffold)
+- see what goes in a project's settings file — [The settings file](configuration/settings.md#the-settings-file)
+- tell otto where my project is — [Projects, project roots and OTTOPATH](overview.md#projects-project-roots-and-ottopath)
+- say which labs my project is for, and when I have to — {ref}`Project scope <project-scope>`
 - run my first command on a host — {ref}`First success <shared-setup-first-success>`
 - follow a worked example for command-line tools — {doc}`setup/tracks/shell`
 - follow a worked example for a kernel module — {doc}`setup/tracks/kmod`
 - follow a worked example for a Zephyr board — {doc}`setup/tracks/embedded`
 - follow a worked example for tools in containers — {doc}`setup/tracks/docker`
 - start working in a project someone else set up — {doc}`use/joining`
-- use several projects in one workspace — [Multi-project workspaces](installation.md#multi-project-workspaces)
+- give several projects one Python environment — [Multi-project workspaces](installation.md#multi-project-workspaces)
 - build my project's Python environment — {doc}`cli/env/index`
 - find where a run wrote its output — [Output directories](cli/output-directories.md)
 - set otto up for my whole team — {ref}`Setting up otto for a team <team-setup-checklist>`
@@ -111,6 +114,7 @@ line links to the one place that answers it.
 ## Use Docker
 
 - deploy my first container — {ref}`First deploy <docker-first-deploy>`
+- fix a container that stops as soon as it starts, so `up` registers no host — {ref}`First deploy <docker-first-deploy>`
 - build my images — {doc}`cli/docker/build`
 - put a file from elsewhere in the project into an image's build context — {ref}`A built image with lab data <docker-deliverable>`
 - write a compose file whose values come from the lab (a lab host's address, an interface, or your own free-form data in `metadata`) — {ref}`A built image with lab data <docker-deliverable>`, with every reference in {ref}`Fact references <docker-fact-references>`
@@ -125,6 +129,27 @@ line links to the one place that answers it.
 - get past a reservation that refuses me — [When a reservation refuses you](use/joining.md#when-a-reservation-refuses-you)
 - skip the reservation check in an emergency — {doc}`cli/reservation/skipping`
 - leave the lab as I found it — [Leave it as you found it](use/joining.md#leave-it-as-you-found-it)
+
+## Configure my projects and otto itself
+
+- add a flag of mine to otto's commands, not only the ones I wrote — [A project-wide option](setup/options-classes.md#a-project-wide-option)
+- add a flag to every `otto run` command — [Naming commands](setup/options-advanced.md#naming-commands)
+- add a flag to one command I wrote — [Options](setup/writing-instructions.md#options)
+- give one of my flags a value from an environment variable, without typing it — {ref}`Where a value comes from <option-value-sources>`
+- make one of my flags work in every project I load — [Multiple projects](configuration/settings.md#multiple-projects), and when a project's flags drop out: [When a project is out of scope](setup/options-advanced.md#when-a-project-is-out-of-scope)
+- use two projects in one run — [Multiple projects](configuration/settings.md#multiple-projects)
+- choose which projects take part in a run — {doc}`cli/projects`
+- make one project depend on another — [Declaring dependencies between projects](configuration/settings.md#declaring-dependencies-between-projects)
+- set my lab sources and other settings once for all my projects — [User-level settings](configuration/settings.md#user-level-settings)
+- move all of otto's files (home, cache, run output) somewhere else — {doc}`cli/workspace-home`
+- send each run's logs and artifacts somewhere else — {doc}`cli/output-directories`
+- try a different otto release in this environment, once — {ref}`Installing a different otto <installing-a-different-otto>`
+- see every environment variable otto reads — {doc}`cli/environment-variables`
+- clear otto's cache — [clear](cli/cache/index.md#clear)
+- see which labs and hosts otto has loaded — {doc}`cli/global-options`
+- see what is in otto's cache — [info](cli/cache/index.md#info)
+- see what is in the project's Python environment — {doc}`cli/env/show`
+- check my settings and lab files as I type them in my editor — {doc}`cli/schema/editors`, from the files {doc}`cli/schema/export` writes
 
 ## Extend otto
 

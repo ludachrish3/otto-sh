@@ -360,7 +360,7 @@ someone gave it. The name is the Python field name (`debug_level`), however
 its flag is spelled on the command line. Every class that has a field of that
 name reads that value; a name nobody gave leaves each class its own default.
 Only a value someone gave is shared: a flag the user typed (or set through an
-environment variable), and the fields of an instance handed to a library call
+environment variable, {ref}`option-value-sources`), and the fields of an instance handed to a library call
 or to `otto.use_options` ([below](#setting-values-in-a-script-or-a-unit-test)).
 A flag left unset is given to nobody.
 
