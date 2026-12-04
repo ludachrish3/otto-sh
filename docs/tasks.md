@@ -100,6 +100,7 @@ line links to the one place that answers it.
 - collect coverage from a container — [A container image](setup/coverage.md#a-container-image), or a product installed in a compose container: {ref}`coverage-container-host-example`
 - leave third-party code out of the numbers — {doc}`cli/cov/exclusions`
 - color coverage red, yellow or green against my own cutoffs — {ref}`Report thresholds <coverage-report-thresholds>`
+- make `otto cov report` fail a CI job when coverage is below a floor — {ref}`Failing a run below a floor <coverage-fail-under>`
 - fix "coverage data does not match the current product build" — {ref}`Stale builds and moved commits <coverage-report-stale-builds>`
 
 ## Monitor a run
