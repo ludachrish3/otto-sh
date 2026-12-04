@@ -68,6 +68,14 @@ FIRST_ALL = {
         "apply_parse",
         "parse_one",
     ],
+    "otto.host.parsing": [
+        "ParseMismatch",
+        "Parsed",
+        "apply_parse",
+        "parse_all",
+        "parse_one",
+        "parsed_result",
+    ],
     "otto.host.command_frame": [
         "FRAME_CLASSES",
         "BashFrame",
@@ -143,6 +151,7 @@ FIRST_ALL = {
     "otto.result": [
         "CommandNotRunError",
         "CommandResult",
+        "HostCommandError",
         "NotRunResult",
         "Result",
         "Results",

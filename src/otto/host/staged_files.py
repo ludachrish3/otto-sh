@@ -176,7 +176,7 @@ async def staged_paths(host: "Host", items: "Iterable[StagedEntry]") -> list[Pat
     """Where each of *items*' staged file is on *host*, in order (:func:`staged_path`).
 
     Raises:
-        ~otto.host.errors.HostCommandError: the login home an entry falls back
+        ~otto.result.HostCommandError: the login home an entry falls back
             on could not be discovered, or two entries stage one file into the
             same directory once it is known
             (:func:`~otto.host.product.check_stage_collisions`): a failure,
@@ -377,7 +377,7 @@ async def staged_files_left(host: "Host", items: "Iterable[Product | DevTool]") 
 
     Raises:
         ~otto.result.CommandNotRunError: a dry run, which never answers.
-        ~otto.host.errors.HostCommandError: a path could not be looked at (an
+        ~otto.result.HostCommandError: a path could not be looked at (an
             unsearchable parent), the probe did not answer every path, or the
             login home could not be discovered or two entries collide in it.
     """

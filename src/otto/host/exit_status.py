@@ -9,6 +9,8 @@ two ways. :func:`exit_status_of` is that translation, in one place, and
 shape.
 :func:`gave_no_exit_status` is the one reader of a result that carries no
 exit status, on any host.
+:func:`ran_to_its_end` is the one test of whether a command ran to its end,
+from the fact its producer stated, else from that reader.
 """
 
 import signal
@@ -62,3 +64,20 @@ def gave_no_exit_status(result: CommandResult) -> bool:
     so a caller that parses an answer asks this first.
     """
     return result.timed_out or result.retcode == -1
+
+
+def ran_to_its_end(result: CommandResult) -> bool:
+    """Return whether *result* is of a command that ran to its end, so its output is its answer.
+
+    A timeout means it did not. Otherwise the producer's statement decides:
+    a shell session says whether the command's END record arrived after its
+    BEGIN, and otto's own result for a command it never started says no. A
+    result whose producer said nothing (a custom session class, a hand-built
+    result) is judged by :func:`gave_no_exit_status`, unchanged.
+    """
+    if result.timed_out:
+        return False
+    ended = result._ended  # noqa: SLF001 — the one reader of the producer's end fact outside otto.result
+    if ended is not None:
+        return ended
+    return not gave_no_exit_status(result)

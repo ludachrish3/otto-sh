@@ -140,7 +140,7 @@ once — mysql, a vendor CLI, `python3` — wrapping the same loop in an
 {class}`~otto.host.app_shell.AppShell` subclass is more ergonomic: declare
 the launch command and the prompt once, then call
 {meth}`~otto.host.app_shell.AppShell.cmd` for each line and get back a
-{class}`~otto.result.ShellResult` instead of a raw string. Its `value` is
+{class}`~otto.result.ShellResult` instead of a raw string. Its `output` is
 everything the app printed between your line and its next prompt, so a REPL's
 own trailing newline stays in it:
 
@@ -158,7 +158,7 @@ own trailing newline stays in it:
 ...     try:
 ...         async with appshell_host.app_shell(PyRepl) as py:
 ...             result = await py.cmd("print('otto_test')")
-...             return result.value
+...             return result.output
 ...     finally:
 ...         await appshell_host.close()
 >>> run(repl_demo())
@@ -167,9 +167,11 @@ own trailing newline stays in it:
 
 `cmd()` also takes a `parse=` argument — a {class}`~otto.host.app_shell.Parsed`
 subclass, a `list[Parsed]`, or a plain callable — that turns the answer into a
-typed object (`result.value` becomes that object instead of a string), with
+typed object in `result.parsed`, while `result.output` keeps the text, with
 composite REPL output ("a bordered table *and* its trailing stats line", say)
-parsed recursively into nested objects. See `otto.examples.app_shell`
+parsed recursively into nested objects. A named session's `run`, and the
+host's `run` and `exec`, take the same `parse=`: {doc}`parse-command-output`
+shows each form. See `otto.examples.app_shell`
 (`src/otto/examples/app_shell.py`) for a full worked example, including
 nested parsing.
 

@@ -1749,7 +1749,7 @@ member	otto.host:BaseHost.current_user	property:g--
 member	otto.host:BaseHost.debug_log_globs	field
 member	otto.host:BaseHost.dev_tools	field
 member	otto.host:BaseHost.element	field
-member	otto.host:BaseHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:_own:B:false
+member	otto.host:BaseHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:BaseHost.expect	method	coroutine	PK:pattern:- KO:timeout:F:0x1.e000000000000p+4
 member	otto.host:BaseHost.get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrent:B:true
 member	otto.host:BaseHost.get_debug_logs	method	coroutine	KO:dest:N
@@ -1785,7 +1785,7 @@ member	otto.host:BaseHost.remove_coverage_dirs	method	coroutine	KO:owner:N
 member	otto.host:BaseHost.remove_staged_files	method	coroutine	KO:owner:N
 member	otto.host:BaseHost.remove_toolchain_tools	method	coroutine	-
 member	otto.host:BaseHost.resources	field
-member	otto.host:BaseHost.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:_own:B:false
+member	otto.host:BaseHost.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:BaseHost.run_login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:BaseHost.run_logout	method	coroutine	-
 member	otto.host:BaseHost.send	method	coroutine	PK:text:- KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
@@ -1900,17 +1900,20 @@ member	otto.host:CommandPowerConfig.status_on	field
 abstract	otto.host:CommandPowerConfig	@final @manifest:subclass=false
 name	otto.host:CommandResult	class
 mro	otto.host:CommandResult	{otto.result:Result,otto:Result}
-call	otto.host:CommandResult	sync	KO:status:- KO:value:N KO:msg:S:"" KO:command:S:"" KO:retcode:I:-1 KO:timed_out:B:false
+call	otto.host:CommandResult	sync	KO:status:- KO:msg:S:"" KO:output:S:"" KO:parsed:N KO:command:S:"" KO:retcode:I:-1 KO:timed_out:B:false KO:value:O KO:_ended:N
 member	otto.host:CommandResult.__eq__	method	sync	PK:other:-
 member	otto.host:CommandResult.__hash__	method	sync	-
 member	otto.host:CommandResult.command	field
 member	otto.host:CommandResult.exit_code	property:g--
 member	otto.host:CommandResult.is_ok	property:g--
 member	otto.host:CommandResult.msg	field
+member	otto.host:CommandResult.output	field
+member	otto.host:CommandResult.parsed	field
+member	otto.host:CommandResult.raise_for_status	method	sync	KO:error:O KO:host:S:""
 member	otto.host:CommandResult.retcode	field
 member	otto.host:CommandResult.status	field
 member	otto.host:CommandResult.timed_out	field
-member	otto.host:CommandResult.value	field
+member	otto.host:CommandResult.value	property:g--
 abstract	otto.host:CommandResult	@manifest:subclass=false
 name	otto.host:ConnectionManager	class
 mro	otto.host:ConnectionManager	-
@@ -2009,7 +2012,7 @@ member	otto.host:DockerContainerHost.current_user	property:g--
 member	otto.host:DockerContainerHost.debug_log_globs	field
 member	otto.host:DockerContainerHost.dev_tools	field
 member	otto.host:DockerContainerHost.element	field
-member	otto.host:DockerContainerHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N
+member	otto.host:DockerContainerHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N
 member	otto.host:DockerContainerHost.exists	method	coroutine	PK:path:-
 member	otto.host:DockerContainerHost.expect	method	coroutine	PK:pattern:- KO:timeout:F:0x1.e000000000000p+4
 member	otto.host:DockerContainerHost.get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrent:B:true
@@ -2060,7 +2063,7 @@ member	otto.host:DockerContainerHost.remove_staged_files	method	coroutine	KO:own
 member	otto.host:DockerContainerHost.remove_toolchain_tools	method	coroutine	-
 member	otto.host:DockerContainerHost.resources	field
 member	otto.host:DockerContainerHost.rm	method	coroutine	PK:path:- KO:recursive:B:false KO:force:B:false
-member	otto.host:DockerContainerHost.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:_own:B:false
+member	otto.host:DockerContainerHost.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:DockerContainerHost.run_login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:DockerContainerHost.run_logout	method	coroutine	-
 member	otto.host:DockerContainerHost.send	method	coroutine	PK:text:- KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
@@ -2178,7 +2181,7 @@ member	otto.host:EmbeddedHost.debug_log_globs	field
 member	otto.host:EmbeddedHost.default_dest_dir	field
 member	otto.host:EmbeddedHost.dev_tools	field
 member	otto.host:EmbeddedHost.element	field
-member	otto.host:EmbeddedHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:_own:B:false
+member	otto.host:EmbeddedHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:EmbeddedHost.exists	method	coroutine	PK:path:-
 member	otto.host:EmbeddedHost.expect	method	coroutine	PK:pattern:- KO:timeout:F:0x1.e000000000000p+4
 member	otto.host:EmbeddedHost.filesystem	field
@@ -2238,7 +2241,7 @@ member	otto.host:EmbeddedHost.remove_staged_files	method	coroutine	KO:owner:N
 member	otto.host:EmbeddedHost.remove_toolchain_tools	method	coroutine	-
 member	otto.host:EmbeddedHost.resources	field
 member	otto.host:EmbeddedHost.rm	method	coroutine	PK:path:- KO:recursive:B:false KO:force:B:false
-member	otto.host:EmbeddedHost.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:_own:B:false
+member	otto.host:EmbeddedHost.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:EmbeddedHost.run_login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:EmbeddedHost.run_logout	method	coroutine	-
 member	otto.host:EmbeddedHost.send	method	coroutine	PK:text:- KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
@@ -2423,7 +2426,7 @@ member	otto.host:Host.current_user	property:g--
 member	otto.host:Host.debug_log_globs	field
 member	otto.host:Host.dev_tools	field
 member	otto.host:Host.element	property:g--
-member	otto.host:Host.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N
+member	otto.host:Host.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N
 member	otto.host:Host.expect	method	coroutine	PK:pattern:- KO:timeout:F:0x1.e000000000000p+4
 member	otto.host:Host.get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrent:B:true
 member	otto.host:Host.get_debug_logs	method	coroutine	KO:dest:N
@@ -2456,7 +2459,7 @@ member	otto.host:Host.remove_coverage_dirs	method	coroutine	KO:owner:N
 member	otto.host:Host.remove_staged_files	method	coroutine	KO:owner:N
 member	otto.host:Host.remove_toolchain_tools	method	coroutine	-
 member	otto.host:Host.resources	field
-member	otto.host:Host.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N
+member	otto.host:Host.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N
 member	otto.host:Host.run_login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:Host.run_logout	method	coroutine	-
 member	otto.host:Host.send	method	coroutine	PK:text:- KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
@@ -2566,7 +2569,7 @@ member	otto.host:HostSession.exec_baseline_lost	property:g--
 member	otto.host:HostSession.expect	method	coroutine	PK:pattern:- KO:timeout:F:0x1.e000000000000p+4
 member	otto.host:HostSession.name	property:g--
 member	otto.host:HostSession.reads_a_terminal	property:g--
-member	otto.host:HostSession.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
+member	otto.host:HostSession.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:parse:N
 member	otto.host:HostSession.send	method	coroutine	PK:text:- KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
 member	otto.host:HostSession.switch_user	method	coroutine	KO:user:S:"" KO:password:N
 member	otto.host:HostSession.terminal_mapping	property:g--
@@ -2766,7 +2769,7 @@ member	otto.host:LocalHost.current_user	property:g--
 member	otto.host:LocalHost.debug_log_globs	field
 member	otto.host:LocalHost.dev_tools	field
 member	otto.host:LocalHost.element	field
-member	otto.host:LocalHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:_own:B:false
+member	otto.host:LocalHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:LocalHost.exists	method	coroutine	PK:path:-
 member	otto.host:LocalHost.expect	method	coroutine	PK:pattern:- KO:timeout:F:0x1.e000000000000p+4
 member	otto.host:LocalHost.get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrent:B:true
@@ -2810,7 +2813,7 @@ member	otto.host:LocalHost.remove_staged_files	method	coroutine	KO:owner:N
 member	otto.host:LocalHost.remove_toolchain_tools	method	coroutine	-
 member	otto.host:LocalHost.resources	field
 member	otto.host:LocalHost.rm	method	coroutine	PK:path:- KO:recursive:B:false KO:force:B:false
-member	otto.host:LocalHost.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:_own:B:false
+member	otto.host:LocalHost.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:LocalHost.run_login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:LocalHost.run_logout	method	coroutine	-
 member	otto.host:LocalHost.send	method	coroutine	PK:text:- KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
@@ -3086,7 +3089,7 @@ member	otto.host:RemoteHost.debug_log_globs	field
 member	otto.host:RemoteHost.default_dest_dir	field
 member	otto.host:RemoteHost.dev_tools	field
 member	otto.host:RemoteHost.element	field
-member	otto.host:RemoteHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:_own:B:false
+member	otto.host:RemoteHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:RemoteHost.expect	method	coroutine	PK:pattern:- KO:timeout:F:0x1.e000000000000p+4
 member	otto.host:RemoteHost.get	method	coroutine	PK:src_files:- PK:dest_dir:- KO:user:N KO:show_progress:B:true KO:recursive:B:false KO:concurrent:B:true
 member	otto.host:RemoteHost.get_debug_logs	method	coroutine	KO:dest:N
@@ -3136,7 +3139,7 @@ member	otto.host:RemoteHost.remove_coverage_dirs	method	coroutine	KO:owner:N
 member	otto.host:RemoteHost.remove_staged_files	method	coroutine	KO:owner:N
 member	otto.host:RemoteHost.remove_toolchain_tools	method	coroutine	-
 member	otto.host:RemoteHost.resources	field
-member	otto.host:RemoteHost.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:_own:B:false
+member	otto.host:RemoteHost.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:RemoteHost.run_login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:RemoteHost.run_logout	method	coroutine	-
 member	otto.host:RemoteHost.send	method	coroutine	PK:text:- KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
@@ -3186,8 +3189,11 @@ member	otto.host:Results.first_failure	property:g--
 member	otto.host:Results.is_ok	property:g--
 member	otto.host:Results.msg	field
 member	otto.host:Results.only	property:g--
+member	otto.host:Results.output	property:g--
+member	otto.host:Results.parsed	property:g--
+member	otto.host:Results.raise_for_status	method	sync	KO:error:O KO:host:S:""
 member	otto.host:Results.status	field
-member	otto.host:Results.value	field
+member	otto.host:Results.value	property:g--
 abstract	otto.host:Results	@final @manifest:subclass=false
 name	otto.host:RuntimeOnly	class
 mro	otto.host:RuntimeOnly	-
@@ -3242,11 +3248,12 @@ call	otto.host:SessionSetupError	sync	@builtin:builtins.ConnectionError
 abstract	otto.host:SessionSetupError	-
 name	otto.host:ShellCommand	class
 mro	otto.host:ShellCommand	-
-call	otto.host:ShellCommand	sync	KO:cmd:- KO:expects:N KO:timeout:N KO:log:N
+call	otto.host:ShellCommand	sync	KO:cmd:- KO:expects:N KO:timeout:N KO:log:N KO:parse:N
 member	otto.host:ShellCommand.__eq__	method	sync	PK:other:-
 member	otto.host:ShellCommand.cmd	field
 member	otto.host:ShellCommand.expects	field
 member	otto.host:ShellCommand.log	field
+member	otto.host:ShellCommand.parse	field
 member	otto.host:ShellCommand.timeout	field
 abstract	otto.host:ShellCommand	@final @manifest:subclass=false
 name	otto.host:ShellProduct	class
@@ -3479,7 +3486,7 @@ member	otto.host:UnixHost.dev_tools	field
 member	otto.host:UnixHost.docker_capable	field
 member	otto.host:UnixHost.docker_priority	field
 member	otto.host:UnixHost.element	field
-member	otto.host:UnixHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:_own:B:false
+member	otto.host:UnixHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:UnixHost.exists	method	coroutine	PK:path:-
 member	otto.host:UnixHost.expect	method	coroutine	PK:pattern:- KO:timeout:F:0x1.e000000000000p+4
 member	otto.host:UnixHost.forget_key	method	coroutine	-
@@ -3545,7 +3552,7 @@ member	otto.host:UnixHost.remove_staged_files	method	coroutine	KO:owner:N
 member	otto.host:UnixHost.remove_toolchain_tools	method	coroutine	-
 member	otto.host:UnixHost.resources	field
 member	otto.host:UnixHost.rm	method	coroutine	PK:path:- KO:recursive:B:false KO:force:B:false
-member	otto.host:UnixHost.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:_own:B:false
+member	otto.host:UnixHost.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:UnixHost.run_login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:UnixHost.run_logout	method	coroutine	-
 member	otto.host:UnixHost.scp_options	field
@@ -3801,7 +3808,7 @@ member	otto.host:ZephyrHost.debug_log_globs	field
 member	otto.host:ZephyrHost.default_dest_dir	field
 member	otto.host:ZephyrHost.dev_tools	field
 member	otto.host:ZephyrHost.element	field
-member	otto.host:ZephyrHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:_own:B:false
+member	otto.host:ZephyrHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:ZephyrHost.exists	method	coroutine	PK:path:-
 member	otto.host:ZephyrHost.expect	method	coroutine	PK:pattern:- KO:timeout:F:0x1.e000000000000p+4
 member	otto.host:ZephyrHost.filesystem	field
@@ -3861,7 +3868,7 @@ member	otto.host:ZephyrHost.remove_staged_files	method	coroutine	KO:owner:N
 member	otto.host:ZephyrHost.remove_toolchain_tools	method	coroutine	-
 member	otto.host:ZephyrHost.resources	field
 member	otto.host:ZephyrHost.rm	method	coroutine	PK:path:- KO:recursive:B:false KO:force:B:false
-member	otto.host:ZephyrHost.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:_own:B:false
+member	otto.host:ZephyrHost.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:ZephyrHost.run_login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:ZephyrHost.run_logout	method	coroutine	-
 member	otto.host:ZephyrHost.send	method	coroutine	PK:text:- KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
@@ -6216,18 +6223,25 @@ call	otto.result:CommandNotRunError	sync	PK:command:- KO:host:- KO:detail:S:""
 abstract	otto.result:CommandNotRunError	-
 name	otto.result:CommandResult	class
 mro	otto.result:CommandResult	{otto.result:Result,otto:Result}
-call	otto.result:CommandResult	sync	KO:status:- KO:value:N KO:msg:S:"" KO:command:S:"" KO:retcode:I:-1 KO:timed_out:B:false
+call	otto.result:CommandResult	sync	KO:status:- KO:msg:S:"" KO:output:S:"" KO:parsed:N KO:command:S:"" KO:retcode:I:-1 KO:timed_out:B:false KO:value:O KO:_ended:N
 member	otto.result:CommandResult.__eq__	method	sync	PK:other:-
 member	otto.result:CommandResult.__hash__	method	sync	-
 member	otto.result:CommandResult.command	field
 member	otto.result:CommandResult.exit_code	property:g--
 member	otto.result:CommandResult.is_ok	property:g--
 member	otto.result:CommandResult.msg	field
+member	otto.result:CommandResult.output	field
+member	otto.result:CommandResult.parsed	field
+member	otto.result:CommandResult.raise_for_status	method	sync	KO:error:O KO:host:S:""
 member	otto.result:CommandResult.retcode	field
 member	otto.result:CommandResult.status	field
 member	otto.result:CommandResult.timed_out	field
-member	otto.result:CommandResult.value	field
+member	otto.result:CommandResult.value	property:g--
 abstract	otto.result:CommandResult	@manifest:subclass=false
+name	otto.result:HostCommandError	class
+mro	otto.result:HostCommandError	{otto.errors:OttoError} @builtin:builtins.RuntimeError @builtin:builtins.Exception @builtin:builtins.BaseException
+call	otto.result:HostCommandError	sync	@builtin:builtins.RuntimeError
+abstract	otto.result:HostCommandError	-
 name	otto.result:NotRunResult	class
 mro	otto.result:NotRunResult	{otto.host:CommandResult,otto.result:CommandResult,otto:CommandResult} {otto.result:Result,otto:Result}
 call	otto.result:NotRunResult	sync	@manifest:construct=false
@@ -6238,10 +6252,13 @@ member	otto.result:NotRunResult.exit_code	property:g--
 member	otto.result:NotRunResult.host_name	attribute
 member	otto.result:NotRunResult.is_ok	property:g--
 member	otto.result:NotRunResult.msg	field
+member	otto.result:NotRunResult.output	field
+member	otto.result:NotRunResult.parsed	field
+member	otto.result:NotRunResult.raise_for_status	method	sync	KO:error:O KO:host:S:""
 member	otto.result:NotRunResult.retcode	field
 member	otto.result:NotRunResult.status	field
 member	otto.result:NotRunResult.timed_out	field
-member	otto.result:NotRunResult.value	field
+member	otto.result:NotRunResult.value	property:g--
 abstract	otto.result:NotRunResult	@final @manifest:subclass=false
 name	otto.result:Result	class
 mro	otto.result:Result	-
@@ -6268,8 +6285,11 @@ member	otto.result:Results.first_failure	property:g--
 member	otto.result:Results.is_ok	property:g--
 member	otto.result:Results.msg	field
 member	otto.result:Results.only	property:g--
+member	otto.result:Results.output	property:g--
+member	otto.result:Results.parsed	property:g--
+member	otto.result:Results.raise_for_status	method	sync	KO:error:O KO:host:S:""
 member	otto.result:Results.status	field
-member	otto.result:Results.value	field
+member	otto.result:Results.value	property:g--
 abstract	otto.result:Results	@final @manifest:subclass=false
 name	otto.result:ShellResult	class
 mro	otto.result:ShellResult	{otto.result:Result,otto:Result}
@@ -6281,8 +6301,10 @@ member	otto.result:ShellResult.exit_code	property:g--
 member	otto.result:ShellResult.is_ok	property:g--
 member	otto.result:ShellResult.msg	field
 member	otto.result:ShellResult.output	field
+member	otto.result:ShellResult.parsed	field
+member	otto.result:ShellResult.raise_for_status	method	sync	KO:error:O KO:host:S:""
 member	otto.result:ShellResult.status	field
-member	otto.result:ShellResult.value	field
+member	otto.result:ShellResult.value	property:g--
 abstract	otto.result:ShellResult	@final @manifest:subclass=false
 name	otto.session:BuiltLab	class
 mro	otto.session:BuiltLab	-
@@ -6712,17 +6734,20 @@ member	otto:AppShell.user	attribute
 abstract	otto:AppShell	-
 name	otto:CommandResult	class
 mro	otto:CommandResult	{otto.result:Result,otto:Result}
-call	otto:CommandResult	sync	KO:status:- KO:value:N KO:msg:S:"" KO:command:S:"" KO:retcode:I:-1 KO:timed_out:B:false
+call	otto:CommandResult	sync	KO:status:- KO:msg:S:"" KO:output:S:"" KO:parsed:N KO:command:S:"" KO:retcode:I:-1 KO:timed_out:B:false KO:value:O KO:_ended:N
 member	otto:CommandResult.__eq__	method	sync	PK:other:-
 member	otto:CommandResult.__hash__	method	sync	-
 member	otto:CommandResult.command	field
 member	otto:CommandResult.exit_code	property:g--
 member	otto:CommandResult.is_ok	property:g--
 member	otto:CommandResult.msg	field
+member	otto:CommandResult.output	field
+member	otto:CommandResult.parsed	field
+member	otto:CommandResult.raise_for_status	method	sync	KO:error:O KO:host:S:""
 member	otto:CommandResult.retcode	field
 member	otto:CommandResult.status	field
 member	otto:CommandResult.timed_out	field
-member	otto:CommandResult.value	field
+member	otto:CommandResult.value	property:g--
 abstract	otto:CommandResult	@manifest:subclass=false
 name	otto:Cred	class
 mro	otto:Cred	-
@@ -6822,8 +6847,11 @@ member	otto:Results.first_failure	property:g--
 member	otto:Results.is_ok	property:g--
 member	otto:Results.msg	field
 member	otto:Results.only	property:g--
+member	otto:Results.output	property:g--
+member	otto:Results.parsed	property:g--
+member	otto:Results.raise_for_status	method	sync	KO:error:O KO:host:S:""
 member	otto:Results.status	field
-member	otto:Results.value	field
+member	otto:Results.value	property:g--
 abstract	otto:Results	@final @manifest:subclass=false
 name	otto:RunOptions	class
 mro	otto:RunOptions	-
@@ -6872,8 +6900,10 @@ member	otto:ShellResult.exit_code	property:g--
 member	otto:ShellResult.is_ok	property:g--
 member	otto:ShellResult.msg	field
 member	otto:ShellResult.output	field
+member	otto:ShellResult.parsed	field
+member	otto:ShellResult.raise_for_status	method	sync	KO:error:O KO:host:S:""
 member	otto:ShellResult.status	field
-member	otto:ShellResult.value	field
+member	otto:ShellResult.value	property:g--
 abstract	otto:ShellResult	@final @manifest:subclass=false
 name	otto:Status	enum
 mro	otto:Status	-

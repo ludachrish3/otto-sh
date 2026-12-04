@@ -325,7 +325,7 @@ async def resolve_stage_dir(stage_dir: Path, host: "Host", who: str = "product")
         one of those is a statement the LAB or the entry made and the reader
         has to go and edit; the host-side failure of step 3 is a command that
         did not answer, and ``login_home`` raises
-        :class:`~otto.host.errors.HostCommandError` for it — the taxonomy's
+        :class:`~otto.result.HostCommandError` for it — the taxonomy's
         own split between "your config is wrong" and "the device said no".
     """
     known = _declared_or_default(stage_dir, host, who)

@@ -236,6 +236,20 @@ async def test_exec_wraps_in_docker_exec():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("sudo", [False, True])
+async def test_a_containers_exec_parses_and_keeps_the_callers_command(sudo):
+    from tests.unit.host.test_parsing import Row
+
+    parent = _mock_parent()
+    h = _make_container(parent)
+    parent.exec.return_value = _ok(out="1 ann")
+
+    result = await h.exec("printf '1 ann\\n'", parse=Row, sudo=sudo)
+
+    assert (result.parsed, result.command) == (Row(id=1, name="ann"), "printf '1 ann\\n'")
+
+
+@pytest.mark.asyncio
 async def test_exec_quotes_dangerous_chars():
     """Single quotes / spaces / semicolons must be safely escaped via shlex."""
     parent = _mock_parent()

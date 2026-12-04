@@ -9,7 +9,7 @@ its exit code from :attr:`Result.exit_code`.
 >>> r = Result(status=Status.Success, value=["mod_a"], msg="")
 >>> r.is_ok, r.exit_code
 (True, 0)
->>> cr = CommandResult(status=Status.Failed, value="", command="false", retcode=1)
+>>> cr = CommandResult(status=Status.Failed, output="", command="false", retcode=1)
 >>> cr.exit_code
 1
 >>> res = Results.collect(items=[cr])
@@ -17,11 +17,12 @@ its exit code from :attr:`Result.exit_code`.
 ('false', 1, False)
 """
 
+import dataclasses
 from collections.abc import Iterator, Sequence
-from dataclasses import FrozenInstanceError, dataclass
-from typing import Any, Protocol, overload, runtime_checkable
+from dataclasses import FrozenInstanceError, dataclass, field
+from typing import Any, ClassVar, Protocol, overload, runtime_checkable
 
-from typing_extensions import Never, final, override
+from typing_extensions import Never, Self, final, override
 
 from otto.errors import OttoError
 from otto.utils import Status, ellipsize
@@ -30,6 +31,7 @@ __all__ = [
     "CliReport",
     "CommandNotRunError",
     "CommandResult",
+    "HostCommandError",
     "NotRunResult",
     "Result",
     "Results",
@@ -53,12 +55,20 @@ class CliReport(Protocol):
         ...
 
 
-class CommandNotRunError(OttoError, RuntimeError):
-    """A dry-run synthetic result's value was read as if it were data.
+class HostCommandError(OttoError, RuntimeError):
+    """The command ran on the host and reported failure.
 
-    Defined here rather than in ``otto.host.errors``, where its two peers
-    (``HostUnreachableError``/``HostCommandError``) live, because the only
-    thing that raises it is ``NotRunResult.value`` in this module -- and
+    The host was reachable and answered; the answer was a non-ok status (or
+    output the caller cannot use).
+    """
+
+
+class CommandNotRunError(OttoError, RuntimeError):
+    """A dry-run synthetic result's output was read as if it were data.
+
+    Defined here rather than in ``otto.host.errors``, where its peer
+    ``HostUnreachableError`` lives, because the only things that raise it
+    are ``NotRunResult``'s reads in this module -- and
     ``otto.host.errors`` imports ``CommandResult`` from here, so reaching the
     other way is a circular import at runtime AND a layering inversion tach
     rejects (``otto.host`` depends on ``otto.result``, never the reverse).
@@ -82,7 +92,37 @@ class CommandNotRunError(OttoError, RuntimeError):
 
 
 _SUMMARY_VALUE_CAP = 60
-"""How much of a result's value repr its one-line summary keeps."""
+"""How much of a result's output repr its one-line summary keeps."""
+
+
+@final
+class _Unset:
+    """The type of :data:`_UNSET`, the marker for an argument nobody passed.
+
+    Its ``repr`` is a bare name, so a signature that shows it as a default
+    stays text the documentation build can parse.
+    """
+
+    @override
+    def __repr__(self) -> str:
+        return "UNSET"
+
+
+_UNSET: Any = _Unset()
+"""Marks a ``value=`` argument nobody passed, so ``value=None`` stays distinct."""
+
+
+def _command_failed(
+    error: type[OttoError], command: str, msg: str, output: str, host: str
+) -> OttoError:
+    """Build the one error a failed command raises from ``raise_for_status``."""
+    where = f" on {host!r}" if host else ""
+    return error(f"{command!r} failed{where}: {msg or output}")
+
+
+def _remembered(result: object) -> Any:
+    """Return the ``value=`` a result was built with, or :data:`_UNSET` when none was."""
+    return vars(result).get("_value", _UNSET)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -117,14 +157,27 @@ class Result:
         return 0 if self.is_ok else self.status.value
 
 
-@dataclass(frozen=True, kw_only=True)
+@dataclass(frozen=True, kw_only=True, init=False)
 class CommandResult(Result):
-    """Result of one shell command; :attr:`~otto.result.Result.value` holds the command's output.
+    """Result of one shell command: its :attr:`output`, and :attr:`parsed` when parsed.
 
-    What exactly ``value`` holds (one trailing newline removed, nothing else
+    What exactly ``output`` holds (one trailing newline removed, nothing else
     changed, on which terms and frames) is the command-output contract: see
     :ref:`command-output-contract`.
+
+    ``value`` is not a field here: it is a read-only property over the
+    fields, and the initializer still takes ``value=``. A subclass that
+    decorates itself with ``@dataclass`` again gets a generated initializer
+    without ``value=`` unless it passes ``init=False`` or defines its own.
     """
+
+    value: ClassVar[Any]
+
+    output: str = ""
+    """The command's text output."""
+
+    parsed: Any = None
+    """What a parser made of :attr:`output`; ``None`` when nothing parsed it."""
 
     command: str = ""
     """The command that was issued."""
@@ -136,9 +189,68 @@ class CommandResult(Result):
     """True when the command was killed by its timeout rather than exiting.
 
     Distinguishes a timeout from an ordinary failure without string-matching
-    :attr:`~otto.result.Result.value`; ``retcode`` cannot, since ``-1`` also
-    means "never ran" and "skipped: cumulative budget exhausted".
+    :attr:`output`; ``retcode`` cannot, since ``-1`` also means "never ran"
+    and "skipped: cumulative budget exhausted".
     """
+
+    _ended: bool | None = field(default=None, repr=False, compare=False)
+    """Whether the command's END record arrived after its BEGIN.
+
+    ``True`` when it did, ``False`` when the producer knows it did not,
+    ``None`` when the producer did not say.
+    """
+
+    def __init__(
+        self,
+        *,
+        status: Status,
+        msg: str = "",
+        output: str = "",
+        parsed: Any = None,
+        command: str = "",
+        retcode: int = -1,
+        timed_out: bool = False,
+        value: Any = _UNSET,
+        _ended: bool | None = None,
+    ) -> None:
+        """Store each field; a ``value=`` that is text is the output, anything else is parsed."""
+        if value is not _UNSET:
+            if isinstance(value, str):
+                output = value
+            else:
+                parsed = value
+            object.__setattr__(self, "_value", value)
+        object.__setattr__(self, "status", status)
+        object.__setattr__(self, "msg", msg)
+        object.__setattr__(self, "output", output)
+        object.__setattr__(self, "parsed", parsed)
+        object.__setattr__(self, "command", command)
+        object.__setattr__(self, "retcode", retcode)
+        object.__setattr__(self, "timed_out", timed_out)
+        object.__setattr__(self, "_ended", _ended)
+
+    @override
+    @property
+    def value(self) -> Any:
+        """The command's output, or what the result was built with as ``value=``."""
+        remembered = _remembered(self)
+        return self.output if remembered is _UNSET else remembered
+
+    def raise_for_status(
+        self, *, error: type[OttoError] = HostCommandError, host: str = ""
+    ) -> Self:
+        """Return this result when it is ok; raise *error* naming the command otherwise.
+
+        Raises:
+            HostCommandError: the command's status is not ok. (Or *error*, if given.)
+        """
+        if not self.is_ok:
+            raise _command_failed(error, self.command, self.msg, self.output, host)
+        return self
+
+    def __otto_parsed__(self, parsed: Any) -> Self:
+        """Return a copy of this result carrying *parsed*."""
+        return dataclasses.replace(self, parsed=parsed)
 
     @override
     @property
@@ -160,32 +272,33 @@ class CommandResult(Result):
     def __otto_summary__(self) -> str:
         """Return the one line a failing ``expect()`` report shows for this result.
 
-        Status, retcode and the start of :attr:`~otto.result.Result.value`,
-        through the value's own repr so a control character stays visible::
+        Status, retcode and the start of :attr:`output`, through the output's
+        own repr so a control character stays visible::
 
-            <CommandResult status=Failed retcode=1 value='ping: unknown host'>
+            <CommandResult status=Failed retcode=1 output='ping: unknown host'>
         """
-        return self._summary(ellipsize(repr(self.value), _SUMMARY_VALUE_CAP))
+        return self._summary(ellipsize(repr(self.output), _SUMMARY_VALUE_CAP))
 
-    def _summary(self, value: str) -> str:
-        """Build the summary line around an already-rendered *value*."""
+    def _summary(self, output: str) -> str:
+        """Build the summary line around an already-rendered *output*."""
         name = type(self).__name__
-        return f"<{name} status={self.status.name} retcode={self.retcode} value={value}>"
+        return f"<{name} status={self.status.name} retcode={self.retcode} output={output}>"
 
 
 @final
 class NotRunResult(CommandResult):
     """`CommandResult` for a command a dry run declined to issue.
 
-    `value` RAISES on read: the one thing a synthetic result must never be is
+    `output`, `parsed` and `value` RAISE on read, and so does
+    `raise_for_status()`: the one thing a synthetic result must never be is
     parseable. Everything else (`status`, `retcode`, `timed_out`, `command`)
     stays readable so fire-and-forget callers keep working.
 
-    Deliberately NOT re-decorated with ``@dataclass``: the inherited generated
-    ``__init__`` keeps every other field working, while ``value`` becomes a
-    class-level data descriptor that no instance attribute can shadow.
-    Re-decorating would turn ``value`` back into a plain field and silently
-    restore the poison pill.
+    Deliberately NOT re-decorated with ``@dataclass``: the inherited
+    initializer keeps every other field working, while ``output`` and
+    ``parsed`` become class-level data descriptors that no instance attribute
+    can shadow. Re-decorating would turn them back into plain fields and
+    silently restore the poison pill.
 
     ONE LINE DECIDES EVERY DUNDER BELOW: raising is correct where the caller
     is READING THE MEASUREMENT, and wrong where the caller is merely HANDLING
@@ -195,7 +308,7 @@ class NotRunResult(CommandResult):
     at a line that made none. That is the same defect this class exists to
     kill, pointed the other way: a log line that explodes tells the operator a
     different wrong story just as effectively as a fabricated payload does. So
-    the generated dunders that reach through ``self.value`` are all replaced
+    the generated dunders that reach through ``self.output`` are all replaced
     below with ones that do not.
     """
 
@@ -205,10 +318,12 @@ class NotRunResult(CommandResult):
 
     def __init__(self, *args: Any, host_name: str = "", **kwargs: Any) -> None:
         object.__setattr__(self, "host_name", host_name)
+        for dropped in ("value", "output", "parsed"):
+            kwargs.pop(dropped, None)
         super().__init__(*args, **kwargs)
 
     def _identity(self) -> tuple[Any, ...]:
-        """Every field that says WHICH declined command this is, minus ``value``.
+        """Every field that says WHICH declined command this is, minus the output.
 
         ``host_name`` is in here and is not a dataclass field, which is the
         whole reason equality and hashing are hand-written rather than
@@ -218,53 +333,84 @@ class NotRunResult(CommandResult):
         """
         return (self.status, self.msg, self.command, self.retcode, self.timed_out, self.host_name)
 
+    def _not_run(self) -> CommandNotRunError:
+        """Build the error every read of the measurement raises."""
+        return CommandNotRunError(self.command, host=self.host_name)
+
     @property
     @override
-    def value(self) -> Any:
-        """Always raises -- a declined command measured nothing to return.
+    def output(self) -> str:
+        """Always raises -- a declined command printed nothing.
 
         No colon in that summary line, deliberately: napoleon reads a property
         docstring's ``prefix: rest`` as ``type: description`` and ``-W -n``
         then fails on the unresolvable ``prefix`` class.
         """
-        raise CommandNotRunError(self.command, host=self.host_name)
+        raise self._not_run()
 
-    @value.setter
+    @output.setter
     @override
-    def value(self, _payload: Any) -> None:
-        """Absorb and DISCARD writes; there is no payload to keep.
+    def output(self, _payload: str) -> None:
+        """Absorb and DISCARD writes; there is no output to keep.
 
-        Required, not decorative. A frozen dataclass's generated ``__init__``
-        assigns through ``object.__setattr__`` to bypass the frozen
-        ``__setattr__`` -- but ``object.__setattr__`` still honours data
-        descriptors on the type, so a property with no setter makes
-        ``NotRunResult(...)`` itself raise ``AttributeError: can't set
-        attribute 'value'`` before any caller can read anything. Swallowing
-        the write is also the correct semantics: dropping the payload is the
-        whole point, and it is what keeps a smuggled ``value=`` argument out
-        of the instance dict rather than merely outranked.
+        Required, not decorative. The inherited initializer assigns through
+        ``object.__setattr__`` to bypass the frozen ``__setattr__`` -- but
+        ``object.__setattr__`` still honours data descriptors on the type, so
+        a property with no setter makes ``NotRunResult(...)`` itself raise
+        ``AttributeError`` before any caller can read anything. Swallowing the
+        write is also the correct semantics: dropping the payload is the whole
+        point, and it is what keeps a smuggled ``output=`` argument out of the
+        instance dict rather than merely outranked.
 
-        Ordinary attribute assignment is unaffected -- ``r.value = x`` still
+        Ordinary attribute assignment is unaffected -- ``r.output = x`` still
         hits :meth:`__setattr__` below and raises ``FrozenInstanceError``.
         """
+
+    @property
+    @override
+    def parsed(self) -> Any:
+        """Always raises -- a declined command has nothing to parse."""
+        raise self._not_run()
+
+    @parsed.setter
+    @override
+    def parsed(self, _payload: Any) -> None:
+        """Absorb and DISCARD writes, as the ``output`` setter does and for its reason."""
+
+    @property
+    @override
+    def value(self) -> Any:
+        """Always raises -- a declined command measured nothing to return."""
+        raise self._not_run()
+
+    @override
+    def raise_for_status(
+        self, *, error: type[OttoError] = HostCommandError, host: str = ""
+    ) -> Self:
+        """Raise always: a declined command has no status to vouch for.
+
+        Raises:
+            CommandNotRunError: always; the dry run did not issue the command.
+        """
+        raise self._not_run()
 
     # ── Handling the object: none of these may raise ──────────────────────
 
     @override
     def __otto_summary__(self) -> str:
-        """Return the summary with ``value=<not run>``: there is no value to read."""
+        """Return the summary with ``output=<not run>``: there is no output to read."""
         return self._summary("<not run>")
 
     @override
     def __repr__(self) -> str:
-        """Render the absence as ``value=<not run>`` rather than omitting it.
+        """Render the absence as ``output=<not run>`` rather than omitting it.
 
         Naming the field and saying why beats dropping it. A log line missing
-        ``value`` reads as an empty result, which is the fiction; ``<not run>``
+        ``output`` reads as an empty result, which is the fiction; ``<not run>``
         tells the reader no measurement was ever taken.
         """
         return (
-            f"{type(self).__name__}(status={self.status!r}, value=<not run>, "
+            f"{type(self).__name__}(status={self.status!r}, output=<not run>, "
             f"msg={self.msg!r}, command={self.command!r}, retcode={self.retcode!r}, "
             f"timed_out={self.timed_out!r}, host_name={self.host_name!r})"
         )
@@ -316,14 +462,15 @@ class NotRunResult(CommandResult):
 
 
 @final
-@dataclass(frozen=True, kw_only=True)
+@dataclass(frozen=True, kw_only=True, init=False)
 class ShellResult(Result):
     """Result of one :class:`~otto.host.app_shell.AppShell` command.
 
-    :attr:`~otto.result.Result.value` holds the parsed object (or the raw
-    output when no parser was given); :attr:`output` always keeps the raw,
-    prompt-stripped text for debugging.
+    :attr:`output` keeps the raw, prompt-stripped text; :attr:`parsed` holds
+    what the parser made of it (``None`` when no parser was given).
     """
+
+    value: ClassVar[Any]
 
     command: str = ""
     """The line sent to the application shell."""
@@ -331,29 +478,136 @@ class ShellResult(Result):
     output: str = ""
     """Raw output between the echoed command and the next prompt."""
 
+    parsed: Any = None
+    """What the parser made of :attr:`output`; ``None`` when nothing parsed it."""
+
+    def __init__(
+        self,
+        *,
+        status: Status,
+        msg: str = "",
+        command: str = "",
+        output: str = "",
+        parsed: Any = None,
+        value: Any = _UNSET,
+    ) -> None:
+        """Store each field; a ``value=`` that is not this output's text is parsed."""
+        if value is not _UNSET:
+            if isinstance(value, str) and not output:
+                output = value
+            elif not (isinstance(value, str) and value == output):
+                parsed = value
+            object.__setattr__(self, "_value", value)
+        object.__setattr__(self, "status", status)
+        object.__setattr__(self, "msg", msg)
+        object.__setattr__(self, "command", command)
+        object.__setattr__(self, "output", output)
+        object.__setattr__(self, "parsed", parsed)
+
+    @override
+    @property
+    def value(self) -> Any:
+        """The parsed object, else ``None`` on a failure, else the raw output."""
+        remembered = _remembered(self)
+        if remembered is not _UNSET:
+            return remembered
+        if self.parsed is not None:
+            return self.parsed
+        return self.output if self.is_ok else None
+
+    def raise_for_status(
+        self, *, error: type[OttoError] = HostCommandError, host: str = ""
+    ) -> Self:
+        """Return this result when it is ok; raise *error* naming the line otherwise.
+
+        Raises:
+            HostCommandError: the line's status is not ok. (Or *error*, if given.)
+        """
+        if not self.is_ok:
+            raise _command_failed(error, self.command, self.msg, self.output, host)
+        return self
+
+    def __otto_parsed__(self, parsed: Any) -> Self:
+        """Return a copy of this result carrying *parsed*, read back by ``value`` too."""
+        copied = dataclasses.replace(self, parsed=parsed)
+        object.__setattr__(copied, "_value", parsed)
+        return copied
+
 
 @final
-@dataclass(frozen=True, kw_only=True)
+@dataclass(frozen=True, kw_only=True, init=False, repr=False)
 class Results(Result, Sequence[CommandResult]):
     """Aggregate over per-command results; itself a :class:`Result`.
 
-    Returned by ``run()`` only. :attr:`~otto.result.Result.value` is
-    ``list[CommandResult]`` in execution order. Build with :meth:`collect`,
-    which computes the aggregate status: ``Success`` when every entry is ok,
-    otherwise the first non-ok entry's status. Truthiness follows
+    Returned by ``run()`` only. It is a sequence of its
+    :class:`CommandResult` entries in execution order; :attr:`output` and
+    :attr:`parsed` list theirs. Build with :meth:`collect`, which computes
+    the aggregate status: ``Success`` when every entry is ok, otherwise the
+    first non-ok entry's status. Truthiness follows
     :attr:`~otto.result.Result.is_ok`, not emptiness.
     """
+
+    value: ClassVar[Any]
+
+    _entries: list[CommandResult] = field(default_factory=list)
+    """The per-command results, in execution order."""
+
+    def __init__(
+        self,
+        *,
+        status: Status,
+        msg: str = "",
+        value: Any = _UNSET,
+        _entries: Sequence[CommandResult] = (),
+    ) -> None:
+        """Store each field; a ``value=`` is the entries."""
+        object.__setattr__(self, "status", status)
+        object.__setattr__(self, "msg", msg)
+        object.__setattr__(self, "_entries", list(_entries if value is _UNSET else value))
 
     @classmethod
     def collect(cls, *, items: Sequence[CommandResult], msg: str = "") -> "Results":
         """Build a Results from per-command entries, computing the aggregate."""
         entries = list(items)
         status = next((e.status for e in entries if not e.is_ok), Status.Success)
-        return cls(status=status, value=entries, msg=msg)
+        return cls(status=status, msg=msg, _entries=entries)
+
+    @override
+    @property
+    def value(self) -> Any:
+        """The per-command results, as a list."""
+        return self._entries
+
+    @property
+    def output(self) -> list[str]:
+        """Each command's output, in execution order."""
+        return [entry.output for entry in self._entries]
+
+    @property
+    def parsed(self) -> list[Any]:
+        """Each command's parsed object, in execution order."""
+        return [entry.parsed for entry in self._entries]
+
+    def raise_for_status(
+        self, *, error: type[OttoError] = HostCommandError, host: str = ""
+    ) -> Self:
+        """Return this aggregate when every command is ok; else raise for the first failure.
+
+        Raises:
+            HostCommandError: a command's status is not ok. (Or *error*, if given.)
+        """
+        failure = self.first_failure
+        if failure is not None:
+            failure.raise_for_status(error=error, host=host)
+        return self
+
+    @override
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}({self._entries!r}, status={self.status!r}, msg={self.msg!r})"
 
     @override
     def __len__(self) -> int:
-        return len(self.value)
+        return len(self._entries)
 
     @overload
     def __getitem__(self, index: int) -> CommandResult: ...
@@ -361,25 +615,25 @@ class Results(Result, Sequence[CommandResult]):
     def __getitem__(self, index: slice) -> list[CommandResult]: ...
     @override
     def __getitem__(self, index: int | slice) -> "CommandResult | list[CommandResult]":
-        return self.value[index]
+        return self._entries[index]
 
     @override
     def __iter__(self) -> Iterator[CommandResult]:
-        return iter(self.value)
+        return iter(self._entries)
 
     @property
     def only(self) -> CommandResult:
         """The sole entry when exactly one command ran; ValueError otherwise."""
-        if len(self.value) != 1:
+        if len(self._entries) != 1:
             raise ValueError(
-                f"Results.only requires exactly 1 command result, got {len(self.value)}"
+                f"Results.only requires exactly 1 command result, got {len(self._entries)}"
             )
-        return self.value[0]
+        return self._entries[0]
 
     @property
     def first_failure(self) -> CommandResult | None:
         """The first non-ok entry, or None when everything passed."""
-        return next((e for e in self.value if not e.is_ok), None)
+        return next((e for e in self._entries if not e.is_ok), None)
 
     @override
     @property

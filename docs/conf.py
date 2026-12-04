@@ -5,6 +5,7 @@ import sys
 import types
 import typing
 
+from pydantic import BaseModel
 from sphinx.errors import PycodeError
 from sphinx.ext.autodoc import AttributeDocumenter, DataDocumenter, ModuleDocumenter
 from sphinx.pycode import ModuleAnalyzer
@@ -849,11 +850,29 @@ class _DataDocumenter(DataDocumenter):
         )
 
 
+def _pydantic_source_annotations(model: type) -> set[str]:
+    """Return the names the pydantic classes *model* derives from annotate in their source."""
+    names: set[str] = set()
+    for base in model.__mro__:
+        if base.__module__.partition(".")[0] not in {"pydantic", "pydantic_settings"}:
+            continue
+        try:
+            analyzer = ModuleAnalyzer.for_module(base.__module__)
+            analyzer.analyze()
+        except PycodeError:
+            continue
+        names.update(
+            attribute for owner, attribute in analyzer.annotations if owner == base.__qualname__
+        )
+    return names
+
+
 class _AttributeDocumenter(AttributeDocumenter):
     """Render class attributes, with no value for one whose repr is the default one.
 
     It replaces the stock ``AttributeDocumenter`` by the rule
-    :class:`_DataDocumenter` applies to module data.
+    :class:`_DataDocumenter` applies to module data, and it keeps the names
+    pydantic annotates for type checkers out of a model's annotations.
     """
 
     @override
@@ -861,6 +880,20 @@ class _AttributeDocumenter(AttributeDocumenter):
         return not docs_api_reference.shows_value(self.object) or (
             super().should_suppress_value_header()
         )
+
+    @override
+    def update_annotations(self, parent: typing.Any) -> None:
+        # The stock method writes into ``parent.__annotations__`` every annotation
+        # it reads in the source of each base class. For a pydantic model that adds
+        # the names pydantic declares for type checkers only (``Dict[...]`` and the
+        # like), and a model that subclasses it later in the same build, such as a
+        # ``Parsed`` model a page's doctest defines, cannot resolve them and never
+        # builds. So those names come out again, unless the model had them already.
+        had = set(sphinx_inspect.getannotations(parent))
+        super().update_annotations(parent)
+        if isinstance(parent, type) and issubclass(parent, BaseModel):
+            for name in _pydantic_source_annotations(parent) - had:
+                parent.__annotations__.pop(name, None)
 
 
 class _ReexportedDataDocumenter(_DataDocumenter):

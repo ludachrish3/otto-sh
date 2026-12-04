@@ -113,7 +113,6 @@ An instruction's own log messages follow the same rules as
 
 ## Upgrading from 0.15.0 (Python callers)
 
-The Python `exec` takes the command positionally and everything else by
-keyword: `exec(cmd, *, expects, timeout, log, sudo, user)`. A 0.15.0 call
-that passes the timeout as a second positional argument raises `TypeError`;
-pass `timeout=` by keyword.
+The Python `exec` takes the command positionally and every other argument by
+keyword. A 0.15.0 call that passes the timeout as a second positional
+argument raises `TypeError`; pass `timeout=` by keyword.

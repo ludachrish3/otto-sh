@@ -36,3 +36,9 @@ id = "close-extra-session"
 ask = "My test opens a second shell session on a device to watch a log while it works. How do I make sure that session gets closed even when the test fails partway?"
 answers = ["extend/sessions"]
 source = "a task for #1539: async with host.open_session(...)"
+
+[[task]]
+id = "parse-command-output"
+ask = "A command on my device prints a table. I want its rows back as objects with typed fields, not text I split myself."
+answers = ["extend/parse-command-output"]
+source = "a task for #1582: parse= on run() and exec()"

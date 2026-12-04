@@ -1541,7 +1541,7 @@ class TestNotRunIsStillAnObjectYouCanHandle:
             dataclasses.replace(nr, retcode=2)
         # positive control, same seam: both are ordinary on a real result
         cr = CommandResult(status=Status.Success, value="ok", command="true", retcode=0)
-        assert dataclasses.asdict(cr)["value"] == "ok"
+        assert dataclasses.asdict(cr)["output"] == "ok"
         assert dataclasses.replace(cr, command="false").command == "false"
 
 

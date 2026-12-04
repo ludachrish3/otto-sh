@@ -331,6 +331,21 @@ async def test_unix_run_sudo_wraps_and_injects_password_expect():
 
 
 @pytest.mark.asyncio
+async def test_parse_reaches_an_elevated_run():
+    from otto.host.local_host import LocalHost
+    from tests.unit.host.test_parsing import Row
+
+    host = LocalHost()
+
+    async def fake_run_one(cmd, **_kwargs):
+        return CommandResult(status=Status.Success, value="1 ann", command=cmd, retcode=0)
+
+    with patch.object(host, "_run_one", new=fake_run_one):
+        result = (await host.run("id", sudo=True, parse=Row)).only
+    assert result.parsed == Row(id=1, name="ann")
+
+
+@pytest.mark.asyncio
 async def test_localhost_sudo_wraps_without_password_expect():
     from otto.host.local_host import LocalHost
 

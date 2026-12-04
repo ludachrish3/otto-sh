@@ -3468,7 +3468,7 @@ def refuse_if_gapped(
             :data:`MEASURED_BROKEN`. Nothing was attempted -- unless the caller
             passed *observed*, which says what was -- which is precisely why it
             is this exception and not
-            :class:`~otto.host.errors.HostCommandError`.
+            :class:`~otto.result.HostCommandError`.
     """
     gap = gap_for(surface)
     if gap is None or not gap.refuses:

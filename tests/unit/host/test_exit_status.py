@@ -19,9 +19,10 @@ from otto.host.command_frame import BashFrame
 from otto.host.exit_status import (
     exit_status_of,
     gave_no_exit_status,
+    ran_to_its_end,
 )
 from otto.host.local_host import LocalHost
-from otto.result import CommandResult
+from otto.result import CommandResult, NotRunResult
 from otto.utils import Status
 from tests.unit.host.test_frame_shell_portability import M
 
@@ -151,3 +152,46 @@ async def test_an_incomplete_command_gives_the_shells_verdict_at_once(piped_exec
     assert r.retcode != -1, r.value
     assert r.value, "the shell's diagnostic is the value"
     assert (await piped_exec_host.exec("echo ok")).value == "ok"
+
+
+def _result(status, retcode, **more):
+    return CommandResult(command="c", output="1 ann", status=status, retcode=retcode, **more)
+
+
+@pytest.mark.parametrize(
+    ("result", "ended"),
+    [
+        pytest.param(
+            _result(Status.Failed, -1, _ended=True),
+            True,
+            id="the-session-saw-its-end-and-it-returned-minus-one",
+        ),
+        pytest.param(
+            _result(Status.Failed, -1, _ended=False), False, id="the-session-saw-no-begin"
+        ),
+        pytest.param(
+            _result(Status.Failed, 1, _ended=False),
+            False,
+            id="otto-built-it-for-a-command-that-never-ran",
+        ),
+        pytest.param(
+            _result(Status.Error, -1, _ended=True, timed_out=True), False, id="timed-out-wins"
+        ),
+        pytest.param(_result(Status.Failed, 1), True, id="no-fact-and-an-exit-status"),
+        pytest.param(_result(Status.Failed, -1), False, id="no-fact-and-minus-one"),
+        pytest.param(_result(Status.Error, -1, timed_out=True), False, id="no-fact-and-timed-out"),
+        pytest.param(
+            NotRunResult(status=Status.NotRun, command="c", retcode=-1, host_name="h"),
+            False,
+            id="declined",
+        ),
+    ],
+)
+def test_ran_to_its_end(result, ended):
+    assert ran_to_its_end(result) is ended
+
+
+def test_the_end_fact_changes_no_answer_of_the_old_predicate():
+    for fact in (None, True, False):
+        assert gave_no_exit_status(_result(Status.Failed, -1, _ended=fact)) is True
+        assert gave_no_exit_status(_result(Status.Failed, 1, _ended=fact)) is False

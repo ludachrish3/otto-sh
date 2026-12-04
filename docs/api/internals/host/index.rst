@@ -58,6 +58,7 @@ host internals
    recursive_transfer
    binary_loader
    app_shell
+   parsing
    command_frame
    dev_tool
    embedded_filesystem

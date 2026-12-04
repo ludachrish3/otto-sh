@@ -158,6 +158,7 @@ line links to the one place that answers it.
 - add my own `otto` subcommand — [Registering a top-level command](extend/extending-cli.md#registering-a-top-level-command)
 - support a device otto doesn't support yet — {doc}`extend/custom-host-classes`
 - chart metrics from my own command output — {doc}`extend/custom-parsers`
+- get a command's output back as typed objects — {doc}`extend/parse-command-output`
 - connect otto to my team's reservation system — {doc}`extend/reservation-backends`
 - check reservations from my own tool — {doc}`extend/reservation-library`
 - read hosts from my own inventory system — {doc}`extend/inventory-backends`

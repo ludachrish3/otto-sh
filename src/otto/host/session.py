@@ -2655,7 +2655,7 @@ class ShellSession(ABC):
         )
         return CommandResult(
             status=Status.Error,
-            value=f"Session died unexpectedly ({reason})",
+            output=f"Session died unexpectedly ({reason})",
             command=cmd,
             retcode=-1,
         )
@@ -3180,7 +3180,9 @@ class ShellSession(ABC):
                 f"cmd={cmd!r} retcode={retcode} "
                 f"output_len={len(output)} buffer={buffer_preview!r}"
             )
-        return CommandResult(status=status, value=output, command=cmd, retcode=retcode)
+        return CommandResult(
+            status=status, output=output, command=cmd, retcode=retcode, _ended=begun
+        )
 
     def _begun_before_end(self, buffer: str) -> bool:
         """Whether a line of *buffer* before its end record is the BEGIN marker's (marks_begin).
@@ -4694,6 +4696,7 @@ class HostSession:
         expects: Expect | list[Expect] | None = None,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
         log: LogMode = LogMode.NORMAL,
+        parse: Any = None,
     ) -> Results:
         """Execute one or more commands on this named session.
 
@@ -4709,11 +4712,21 @@ class HostSession:
         per-command bound for a single command, a cumulative budget for a
         sequence. Pass ``float("inf")`` for a deliberately unbounded command.
 
+        *parse* is :meth:`~otto.host.host.Host.run`'s: a
+        :class:`~otto.host.parsing.Parsed` subclass, ``list[Sub]`` or any
+        other callable, applied to each command's output and carried in its
+        result's ``parsed``; a :attr:`~otto.host.host.ShellCommand.parse`
+        takes precedence. Output the spec does not match fails the result,
+        keeping its output and return code. A command that timed out or never
+        ran is not parsed. A subclass that replaces this method gets parsing
+        only by accepting ``parse`` and passing it to ``super()``.
+
         Under a dry run every command is announced and declined; see
         ``_declined_results``.
         """
         from .host import (
             _normalize_expects,
+            _parsed,
             _prepared,
             _PreparedCommand,
             _resolve_command,
@@ -4739,20 +4752,21 @@ class HostSession:
         # list a session runs: `_resolve_command` leaves a ShellCommand's own
         # scalar pair as it was given.
         async def _run_pc(pc: _PreparedCommand, t: float) -> CommandResult:
-            return await self._run_one(
+            ran = await self._run_one(
                 pc.cmd,
                 expects=pc.expects,
                 timeout=t,
                 log=pc.log,
             )
+            return _parsed(ran, pc.parse)
 
         if isinstance(cmds, (str, ShellCommand)):
-            pc = _prepared(_resolve_command(cmds, default_expects, timeout, log))
+            pc = _prepared(_resolve_command(cmds, default_expects, timeout, log, parse))
             # _resolve_command collapsed the None sentinel into a concrete float.
             result = await _run_pc(pc, pc.timeout if pc.timeout is not None else timeout)
             return Results.collect(items=[result])
 
-        prepared = [_prepared(_resolve_command(c, default_expects, None, log)) for c in cmds]
+        prepared = [_prepared(_resolve_command(c, default_expects, None, log, parse)) for c in cmds]
         return await _run_cmds_with_budget(_run_pc, prepared, timeout)
 
     async def _run_one(
@@ -5226,8 +5240,9 @@ class DeclinedSession(HostSession):
         expects: "Expect | list[Expect] | None" = None,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
         log: LogMode = LogMode.NORMAL,
+        parse: Any = None,
     ) -> Results:
-        """Announce each command and return one decline per command."""
+        """Announce each command and return one decline per command; *parse* is not applied."""
         return self._declined_results(cmds, expects, timeout, log)
 
     @override
@@ -5866,7 +5881,7 @@ def timed_out_result(*, cmd: str, timeout: float, output: ExecOutput) -> Command
     reason = f"Command timed out after {timeout}s"
     return CommandResult(
         status=Status.Error,
-        value=reason + (f"\n{printed}" if printed else ""),
+        output=reason + (f"\n{printed}" if printed else ""),
         msg=reason,
         command=cmd,
         retcode=-1,

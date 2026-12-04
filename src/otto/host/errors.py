@@ -4,7 +4,9 @@ Every package that drives a host through :meth:`~otto.host.host.Host.exec` had
 one ``RuntimeError`` for both, and the difference is the one a caller acts on:
 a host that cannot be reached (or never answered) is an infrastructure problem
 to report and move past, while a command that RAN and failed is a result about
-the system under test.
+the system under test. ``HostCommandError`` is defined in ``otto.result``
+(a command result's ``raise_for_status`` raises it) and imported here, so
+both paths name the one class.
 
 There is a THIRD outcome that is not defined here: ``CommandNotRunError``, for
 a command a dry run declined to issue, lives in ``otto.result`` next to the
@@ -43,7 +45,7 @@ from typing_extensions import override
 
 from ..errors import OttoError
 from ..logger.mode import LogMode
-from ..result import CommandResult
+from ..result import CommandResult, HostCommandError
 from .identity import is_root
 
 if TYPE_CHECKING:
@@ -57,17 +59,9 @@ if TYPE_CHECKING:
 class HostUnreachableError(OttoError, RuntimeError):
     """Transport to the host failed, or the command never completed.
 
-    A timeout belongs here rather than with :class:`HostCommandError`: the
+    A timeout belongs here rather than with :class:`~otto.result.HostCommandError`: the
     command produced no verdict, so nothing about the system under test was
     learned.
-    """
-
-
-class HostCommandError(OttoError, RuntimeError):
-    """The command ran on the host and reported failure.
-
-    The host was reachable and answered; the answer was a non-ok status (or
-    output the caller cannot use).
     """
 
 
@@ -470,7 +464,7 @@ class UnsupportedOnUserlandError(OttoError, RuntimeError):
     """The host's userland provides no way to do what otto was asked to do.
 
     A THIRD outcome, and the reason it is neither
-    :class:`HostUnreachableError` nor :class:`HostCommandError`: nothing was
+    :class:`HostUnreachableError` nor :class:`~otto.result.HostCommandError`: nothing was
     attempted, so there is neither a transport problem nor a verdict about the
     system under test. otto knows in advance that the command it would emit
     cannot work — a host that resolved ``elevation`` to ``"none"`` has no sudo
@@ -482,7 +476,7 @@ class UnsupportedOnUserlandError(OttoError, RuntimeError):
     wrapped command runs, the shell answers ``sudo: not found``, and the
     failure is attributed to whatever the caller was actually doing.
 
-    ``RuntimeError``, matching :class:`HostCommandError` and
+    ``RuntimeError``, matching :class:`~otto.result.HostCommandError` and
     :class:`HostUnreachableError`, so the ``except (ValueError, RuntimeError)``
     clauses that already bracket host work keep catching it.
 
@@ -658,9 +652,7 @@ async def exec_or_raise(
             *failed*, if given.)
     """
     result = await exec_or_unreachable(host, cmd, timeout=timeout, log=log, unreachable=unreachable)
-    if not result.is_ok:
-        raise failed(f"{cmd!r} failed on {host.id!r}: {result.msg or result.value}")
-    return result
+    return result.raise_for_status(error=failed, host=host.id)
 
 
 async def root_run(

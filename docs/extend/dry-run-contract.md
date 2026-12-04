@@ -233,14 +233,15 @@ declined result they would have received further down. If your own code
 performs an action *after* a device call rather than *because of* it, it needs
 the same treatment.
 
-### Reading `.value` raises
+### Reading `.output` or `.parsed` raises
 
 The always-wrong case — parsing a non-measurement as if it were data — breaks
-loudly, at the line that made the mistake:
+loudly, at the line that made the mistake. Reading `output` or `parsed`, or
+calling `raise_for_status()`, raises:
 
 <!-- doctest-lint: ignore -->
 ```python
->>> result.value
+>>> result.output
 CommandNotRunError: 'uname -a' was not run on host 'localhost': this is a dry
 run, which contacts no device. Build previews from configuration; if you need
 the device's answer, drop --dry-run.
@@ -258,7 +259,7 @@ set does exactly what you expect:
 <!-- doctest-lint: ignore -->
 ```python
 >>> repr(result)
-"NotRunResult(status=<Status.NotRun: 5>, value=<not run>, msg='', command='uname -a',
+"NotRunResult(status=<Status.NotRun: 5>, output=<not run>, msg='', command='uname -a',
  retcode=-1, timed_out=False, host_name='localhost')"
 ```
 
@@ -326,9 +327,9 @@ The pattern needing attention is the one that reads a device fact and decides
 something from it:
 
 ```python
-# Before — correct on a real run, raises under --dry-run at the `.value` line.
+# Before — correct on a real run, raises under --dry-run at the `.output` line.
 result = (await host.run("rpm -q otto-agent")).only
-installed = result.value
+installed = result.output
 if installed.startswith("otto-agent-2."):
     await host.run("systemctl restart otto-agent")
 ```
@@ -341,14 +342,14 @@ from otto import Status
 result = (await host.run("rpm -q otto-agent")).only
 if result.status is Status.NotRun:
     return  # a preview: there is nothing to decide yet
-installed = result.value
+installed = result.output
 if installed.startswith("otto-agent-2."):
     await host.run("systemctl restart otto-agent")
 ```
 
 Branching on `result.is_ok` instead is equally good where a failed command and
 a declined one should be handled the same way. The point is that the branch is
-made *before* `.value` is read, not that it is made on a particular field.
+made *before* `.output` is read, not that it is made on a particular field.
 
 ## Sessions
 

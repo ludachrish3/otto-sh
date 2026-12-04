@@ -90,7 +90,6 @@ from otto.host.errors import (
     ConsoleLoggedInError,
     ContainerNotRunningError,
     CoverageToolMissingError,
-    HostCommandError,
     HostDirectoryError,
     HostKeyChangedError,
     HostKeyNotCertifiedError,
@@ -177,7 +176,7 @@ from otto.reservations.check import (
     ReservationBackendError,
     ReservationConstructionError,
 )
-from otto.result import CommandNotRunError
+from otto.result import CommandNotRunError, HostCommandError
 from otto.session import (
     DependencyRefusedError,
     InstructionInactiveError,

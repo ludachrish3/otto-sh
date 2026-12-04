@@ -18,6 +18,7 @@ python-library
 reservation-library
 connection-options
 sessions
+parse-command-output
 async-patterns
 ```
 

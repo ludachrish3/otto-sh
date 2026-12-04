@@ -82,7 +82,7 @@ INIT = '''
 
 import enum
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
@@ -94,7 +94,7 @@ from otto.instructions import instruction
 from otto.host.os_profile import register_host_class
 from otto.host.unix_host import UnixHost
 from otto.result import CommandResult
-from otto.utils import cli_exposed
+from otto.utils import Exclude, cli_exposed
 
 
 class MyHost(UnixHost):
@@ -114,8 +114,11 @@ class MyHost(UnixHost):
         sudo: bool = False,
         user: str | None = None,
         terminal: bool | None = None,
+        parse: Annotated[Any, Exclude] = None,
     ) -> CommandResult:
-        return await super().exec(cmd, timeout=timeout, sudo=sudo, user=user, terminal=terminal)
+        return await super().exec(
+            cmd, timeout=timeout, sudo=sudo, user=user, terminal=terminal, parse=parse
+        )
 
 
 register_host_class("shimos", MyHost)

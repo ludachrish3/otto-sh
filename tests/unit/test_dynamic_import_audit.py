@@ -774,7 +774,7 @@ STRING_EDGES: list[tuple[str, str, str]] = [
     ("otto/__init__.py", "otto.host.session_setup:SetupContext", FACADE_BINDING),
     ("otto/__init__.py", "otto.host.session_setup:register_session_setup", FACADE_BINDING),
     ("otto/__init__.py", "otto.host.app_shell:AppShell", FACADE_BINDING),
-    ("otto/__init__.py", "otto.host.app_shell:Parsed", FACADE_BINDING),
+    ("otto/__init__.py", "otto.host.parsing:Parsed", FACADE_BINDING),
     ("otto/__init__.py", "otto.project.actions:ProjectActions", FACADE_BINDING),
     ("otto/__init__.py", "otto.project.actions:register_project_actions", FACADE_BINDING),
     ("otto/__init__.py", "otto.project.state:InstallState", FACADE_BINDING),

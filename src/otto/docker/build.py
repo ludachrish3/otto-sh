@@ -284,7 +284,7 @@ async def _read_back(
     if not found:
         missing = CommandResult(
             status=Status.Failed,
-            value=(
+            output=(
                 f"docker build succeeded, but the daemon lists no image for {', '.join(references)}"
             ),
             command=listed.command,

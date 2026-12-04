@@ -34,7 +34,7 @@ def _result(
     status: Status, *, timed_out: bool = False, msg: str = "", value: str = ""
 ) -> CommandResult:
     return CommandResult(
-        status=status, value=value, msg=msg, command="x", retcode=0, timed_out=timed_out
+        status=status, value=value, msg=msg, command="uptime", retcode=0, timed_out=timed_out
     )
 
 

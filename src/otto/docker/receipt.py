@@ -282,7 +282,7 @@ async def write_receipt(parent: Host, compose_project: str, receipt: Receipt) ->
 
     Raises:
         ~otto.result.CommandNotRunError: this is a dry run; nothing is written.
-        ~otto.host.errors.HostCommandError: the copy failed.
+        ~otto.result.HostCommandError: the copy failed.
     """
     if is_dry_run():
         raise CommandNotRunError(

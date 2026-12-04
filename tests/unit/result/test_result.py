@@ -46,8 +46,8 @@ class TestResult:
 
 class TestCommandResult:
     def test_fields(self):
-        cr = CommandResult(status=Status.Success, value="hi", command="echo hi", retcode=0)
-        assert cr.value == "hi"
+        cr = CommandResult(status=Status.Success, output="hi", command="echo hi", retcode=0)
+        assert cr.output == "hi"
         assert cr.command == "echo hi"
         assert cr.retcode == 0
         assert cr.exit_code == 0

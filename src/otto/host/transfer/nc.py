@@ -404,7 +404,7 @@ async def available_rungs(run: Runner) -> frozenset[str]:
 
     Raises:
         ~otto.host.errors.HostUnreachableError: if the probe timed out.
-        ~otto.host.errors.HostCommandError: if it exited non-zero, or named
+        ~otto.result.HostCommandError: if it exited non-zero, or named
             something that is not a rung.
     """
     result = await run(availability_probe())
@@ -454,7 +454,7 @@ async def run_port_rung(rung: PortRung, run: Runner, *, base_port: int, reserved
     Raises:
         ~otto.host.errors.HostUnreachableError: if the last script timed out.
         NcRungToolError: if a scan printed the tool-failed sentinel.
-        ~otto.host.errors.HostCommandError: if the last script exited non-zero.
+        ~otto.result.HostCommandError: if the last script exited non-zero.
         ~otto.host.errors.CommandValueError: if a script exited 0 with output
             that is not a port.
     """

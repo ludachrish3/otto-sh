@@ -1257,7 +1257,7 @@ class _UnixSurvey:
             return CommandResult(
                 status=Status.Error,
                 command=cmd,
-                value=f"timed out after {INVENTORY_TIMEOUT_S:g}s",
+                output=f"timed out after {INVENTORY_TIMEOUT_S:g}s",
                 timed_out=True,
             )
 
