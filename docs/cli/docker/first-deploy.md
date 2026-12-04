@@ -43,13 +43,30 @@ services:
     image: app:latest
 ```
 
+The image's main process must keep running. An image with no `CMD` of its
+own, such as one built `FROM alpine` and nothing else, exits as soon as it
+starts, so `up` registers no host for it and any later use of that container
+host fails ({ref}`docker-start-first`). An image with no service of its own can
+end with `CMD ["sleep", "infinity"]`, as the images in
+{doc}`../../setup/tracks/docker` do.
+
 The image has its own subfolder so the build context holds only what the image
 needs. Each key is documented in {doc}`../../configuration/settings`, and
 what a use-case is in {doc}`use-cases`.
 
+Set `OTTOPATH` to the project first
+([Tell your shell where the project is](../../setup/shared-setup.md#tell-your-shell-where-the-project-is)).
+A project with only `[docker]` tables needs no `[project]` table; it needs one
+once it provides products or dev tools, a `docker_compose` or `docker_image`
+product included ({ref}`project-scope-required`).
+
 A lab must be selected (`--lab` or `OTTO_LAB`, {ref}`combining-labs`) with a
-docker-capable host ({doc}`../../configuration/lab/docker`). Check what is
-declared, then preview the build and the deployment. A dry run (`-n`,
+docker-capable host ({doc}`../../configuration/lab/docker`). That host needs
+`creds`, for the account that runs docker ({ref}`docker-staging`). Pinning
+its userland is optional, and its containers need no pin
+({doc}`../../configuration/lab/probing-hosts`).
+
+Check what is declared, then preview the build and the deployment. A dry run (`-n`,
 {doc}`../dry-run`) contacts no host and prints the exact
 `docker` commands:
 

@@ -13,8 +13,9 @@ otto docker build [--parent HOST] [--project NAME] [IMAGE...]
 
 `build` builds images and nothing else. Like `docker build`, it knows nothing
 about a composition: the context of each `[[docker.images]]` entry is staged
-onto the parent and `docker build` runs on that host's daemon; the parent is
-chosen as {ref}`Which host <docker-which-host>` describes. The staged context
+onto the parent and `docker build` runs on that host's daemon. The parent is
+chosen as {ref}`Which host <docker-which-host>` describes, and it needs
+`creds`, for the account that runs docker ({ref}`docker-staging`). The staged context
 is removed from the parent after the build, whether the build succeeded or
 not.
 
