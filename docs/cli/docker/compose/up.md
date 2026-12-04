@@ -24,6 +24,9 @@ otto docker compose up [USE_CASE [SERVICE]...] [--parent HOST] [--build] [--forc
 | `--env K=V` | Extra env var; wins over every channel. Repeatable |
 | `--env-file PATH` | Local `KEY=VALUE` file, read client-side, merged under `--env`. Repeatable |
 
+The parent needs `creds`, for the account that runs docker
+({ref}`docker-staging`).
+
 There is no `--project`: a merged deployment is not per-project, so narrowing is by
 use-case name (`--project` belongs to the image-level {doc}`../build`).
 

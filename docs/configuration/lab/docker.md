@@ -8,17 +8,25 @@ the docker hosts. To describe the containers themselves, see
 
 `docker_capable` is a *host* field, so
 it goes on the host entry inside its element, and `docker_priority` sits beside
-it:
+it. One element of the lab file's `elements` array:
 
-```text
+```json
 {
   "name": "test3",
   "labs": ["unix"],
   "hosts": [
-    { "ip": "...", "creds": [...], "docker_capable": true, "docker_priority": 10 }
+    {
+      "ip": "10.10.200.13",
+      "creds": [{ "login": "admin", "password": "secret" }],
+      "docker_capable": true,
+      "docker_priority": 10
+    }
   ]
 }
 ```
+
+The host needs `creds`, for the account that runs docker
+({ref}`docker-staging`).
 
 `docker_priority` is lab **intent** — which machine this lab prefers to run
 containers on — not a fact about the machine: it is a lab-file field, and the

@@ -114,3 +114,33 @@ id = "which-markers-are-mine"
 ask = "Which pytest markers has my own project defined, as opposed to the ones that come with pytest?"
 answers = ["cli/test/index"]
 source = "a task for #1541: --list-markers lists each project's own markers apart from pytest's"
+
+[[task]]
+id = "docker-build-wants-a-login"
+ask = "otto refuses to build my image on our docker machine and says no cred names the account. What does that machine's lab entry need?"
+answers = ["cli/docker/first-deploy", "cli/docker/use-cases", "configuration/lab/docker", "cli/docker/build", "cli/docker/compose/up", "cli/docker/deliverable"]
+source = "a task for #1524: a Docker parent needs creds for the account that runs docker"
+
+[[task]]
+id = "docker-ottopath-unset"
+ask = "I'm deploying my first image and otto says OTTOPATH is unset. I'm running it from my project folder; what am I missing?"
+answers = ["cli/docker/first-deploy", "setup/shared-setup", "overview"]
+source = "a task for #1524: the first-deploy page never mentioned OTTOPATH"
+
+[[task]]
+id = "docker-only-project-section"
+ask = "My project only builds and runs containers. Does its settings file still need the [project] section?"
+answers = ["cli/docker/first-deploy", "configuration/lab/project-scope", "configuration/settings"]
+source = "a task for #1524: whether a Docker-only project needs [project]"
+
+[[task]]
+id = "docker-host-pin-required"
+ask = "Is there anything I have to record about the docker machine in the lab file before I can deploy to it, or can I deploy straight away?"
+answers = ["cli/docker/first-deploy"]
+source = "a task for #1524: whether the probe pin is required for a Docker project"
+
+[[task]]
+id = "docker-container-stops-after-up"
+ask = "I brought my stack up but otto says no container was running and it registered no host. What's wrong with my image?"
+answers = ["cli/docker/first-deploy"]
+source = "a task for #1524: a compose service needs a long-running main process"
