@@ -167,13 +167,19 @@ jobs:
   # (`session`, a row of `tests-primary`). No step reads `session`: it is the
   # key tests/unit/test_changed_repeat_lanes.py pairs each row with its lane on.
   # Depth 2: on a pull request the checkout is the merge commit, and the repeat
-  # reads its diff against the first parent. Same timeout as the lanes.
+  # reads its diff against the first parent.
+  #
+  # 120 minutes, the repeat's own limit, not its lane's 60: the repeat runs
+  # each changed test file CHANGED_REPEAT_COUNT times (noxfile.py), so its time
+  # grows with the diff, where a lane's does not. A pull request that changed
+  # about 250 unit test files (#1615) was cancelled at 60 minutes at 83%, with
+  # no test failed, on every Python. The limit still ends a stalled runner.
   repeat-primary:
     needs: [gate-admission]
     if: github.event_name == 'pull_request'
     name: ${{ matrix.repeat }}-3.10
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     # The lane's env, for the same reason: a repeated template test asserts
     # the binding its lane asserts.
     env:
@@ -221,13 +227,14 @@ jobs:
       - name: Run ${{ matrix.session }} under Python 3.14
         run: uv run nox -s ${{ matrix.session }}-3.14
 
-  # The canary legs' changed-test repeat, shaped as `repeat-primary` is.
+  # The canary legs' changed-test repeat, shaped as `repeat-primary` is, with
+  # its limit.
   repeat-canary:
     needs: [gate-admission]
     if: github.event_name == 'pull_request'
     name: ${{ matrix.repeat }}-3.14
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -272,12 +279,13 @@ jobs:
 
   # The interior legs' changed-test repeat, shaped as `repeat-primary` is: the
   # one leg per Python is the unit session, so the row is the Python alone.
+  # Its limit is `repeat-primary`'s.
   repeat-interior:
     needs: [gate-admission]
     if: github.event_name == 'pull_request'
     name: tests_changed_repeat_unit-${{ matrix.python }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:

@@ -444,6 +444,10 @@ def _repeat_runs() -> "list[str]":
     ]
 
 
+_REPEAT_TIMEOUT_MINUTES = 120
+"""Every changed-test repeat job's ``timeout-minutes`` in ci.yml (its comment says why)."""
+
+
 @pytest.mark.parametrize("job_id", list(_REPEAT_JOBS))
 def test_a_hostless_repeat_is_a_job_of_its_own_that_runs_only_on_a_pull_request(
     job_id: str,
@@ -451,13 +455,15 @@ def test_a_hostless_repeat_is_a_job_of_its_own_that_runs_only_on_a_pull_request(
     """On a push to ``main`` the first parent is the previous landing, not a pull request's base.
 
     A job, not a step after the lane, so the lane and the repeat each have a full
-    budget (#1252): as a step, a slow changed file timed out a green lane.
+    budget (#1252): as a step, a slow changed file timed out a green lane. The
+    repeat's budget is its own and not below its lane's: it grows with the diff
+    (#1615's 250 changed unit files hit the lane's 60 minutes at 83%).
     """
     job, lane = _CI["jobs"][job_id], _CI["jobs"][_REPEAT_JOBS[job_id]]
     assert job["if"] == _ON_A_PULL_REQUEST
     assert "if" not in _repeat_step(job)
     assert job["needs"] == ["gate-admission"], "it runs beside its lane, not after it"
-    assert job["timeout-minutes"] == lane["timeout-minutes"]
+    assert job["timeout-minutes"] == _REPEAT_TIMEOUT_MINUTES >= lane["timeout-minutes"]
     assert not [s for s in lane["steps"] if s.get("name", "").startswith(_REPEAT_STEP)]
 
 

@@ -1899,10 +1899,14 @@ written, a pull request's CI repeats every test file the pull request adds or
 modifies.
 
 Each hostless lane's repeat is a job of its own, beside the lane, named after
-its session (`tests_changed_repeat_unit-3.12`) and with the same 60-minute
-budget as the lane. As a step after the lane, it shared the lane's budget, and
-a pull request that touched a slow test file timed out a leg whose every test
-had passed ([#1252](https://github.com/ludachrish3/otto-sh/issues/1252)). The
+its session (`tests_changed_repeat_unit-3.12`). As a step after the lane, it
+shared the lane's budget, and a pull request that touched a slow test file timed
+out a leg whose every test had passed
+([#1252](https://github.com/ludachrish3/otto-sh/issues/1252)). Its budget is its
+own, 120 minutes to the lane's 60, because its time grows with the diff: a pull
+request that changed about 250 unit test files reached the lane's 60 minutes at
+83% with no test failed
+([#1615](https://github.com/ludachrish3/otto-sh/pull/1615)). The
 required `tests_hostless-<python>` context needs both jobs, so the required
 checks are unchanged and each still covers the repeat. The browser repeat stays
 a step after each engine's run in its `dashboard-e2e` job: it needs the
