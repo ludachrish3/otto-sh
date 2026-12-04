@@ -144,3 +144,9 @@ id = "docker-container-stops-after-up"
 ask = "I brought my stack up but otto says no container was running and it registered no host. What's wrong with my image?"
 answers = ["cli/docker/first-deploy"]
 source = "a task for #1524: a compose service needs a long-running main process"
+
+[[task]]
+id = "check-my-user-settings"
+ask = "I keep mistyping the lab sources in my personal ~/.otto/settings.toml. Can my editor check that file as I type?"
+answers = ["cli/schema/editors"]
+source = "#1514"
