@@ -4,7 +4,7 @@ user, and the keep-or-discard rule that protects them; and
 
 import asyncio
 import logging
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import pytest_asyncio
@@ -19,7 +19,7 @@ from otto.host.session import _EXEC_POOL_PREFIX, NEVER_RAN, SessionManager
 from otto.logger.mode import LogMode
 from otto.result import CommandResult
 from otto.utils import Status, wait_for_async
-from tests.unit.host._sessions import session_manager
+from tests.unit.host._sessions import host_session, session_manager
 from tests.unit.host.test_session import _proxy_connections, _StubExecSession, idle_exec_sessions
 from tests.unit.host.test_terminal_switch import _EitherConnection, _unix
 
@@ -746,6 +746,41 @@ class TestIdleSessionsKept:
     def test_telnet_keeps_every_idle_session_and_ssh_one(self):
         assert _mgr(term="telnet")._idle_exec_sessions_kept() is None
         assert _mgr(term="ssh")._idle_exec_sessions_kept() == 1
+
+    def test_a_manager_whose_sessions_read_a_pipe_keeps_none(self):
+        """``types_into_terminal=False`` keeps none, as before the local host had both modes."""
+        mgr = session_manager(
+            connections=None, session_factory=_StubExecSession, types_into_terminal=False
+        )
+        assert mgr._idle_exec_sessions_kept() == 0
+
+
+class TestTheBaseFamilyKeepsItsExecMode:
+    """A family that is neither ``UnixHost`` nor ``LocalHost`` keeps ``_plans_plain_exec`` False."""
+
+    def test_a_custom_family_plans_no_plain_exec(self):
+        from otto.host.host import BaseHost
+
+        host = MagicMock()
+        assert BaseHost._plans_plain_exec(host, user=None, needs_shell=False) is False
+        host._live_session_mgr.assert_not_called()
+
+
+class TestASessionClassWithoutATerminalStillSwitches:
+    """A custom session class that never has a terminal is exempt from the no-terminal refusal."""
+
+    def test_a_custom_pipe_session_class_is_not_refused(self):
+        class _PipeOnly(_StubExecSession):
+            reads_a_terminal = False
+
+        hs = host_session(
+            name="aux",
+            session=_PipeOnly(),
+            log_command=lambda *_: None,
+            log_output=lambda *_: None,
+            deregister=lambda _n: None,
+        )
+        hs._refuse_switch_without_a_terminal()  # no raise
 
 
 def _pool_names(names) -> list[str]:

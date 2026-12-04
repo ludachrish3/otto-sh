@@ -2585,6 +2585,15 @@ the silent cut for the band between the two numbers. Only a new measurement
 moves it, and then to whatever that measurement answered.
 """
 
+MACOS_TYPED_LINE_MAX = 1023
+"""Longest line a macOS terminal holds in canonical mode (``MAX_CANON``, 1024, less the newline).
+
+macOS's counterpart of :data:`PTY_TYPED_LINE_MAX`, read from the platform's
+``MAX_CANON``, NOT measured: otto has no macOS machine in its test bed. It
+bounds a line otto types into a LOCAL terminal session on macOS
+(:func:`otto.host.session.typed_line_ceiling`).
+"""
+
 ASH_ECHOING_LINE_MAX = 1022
 """Longest line BusyBox ash takes from a terminal that still ECHOES. A DISCRIMINATOR.
 
@@ -3152,7 +3161,12 @@ GAPS: list[Gap] = [
             "frame it types; `ShellFileTransfer` sizes its chunk lines to the same "
             "budget. A named session's `HostSession.run()`, which `ShellFileTransfer` "
             "rides, is refused the same way, by the same check, against that "
-            "session's own frame and echo"
+            "session's own frame and echo. A LOCAL host's named session with a terminal is "
+            "refused too, whatever its frame, against the canonical line of the machine "
+            f"otto runs on ({PTY_TYPED_LINE_MAX} on Linux, {MACOS_TYPED_LINE_MAX} on macOS): "
+            "bash's line editor takes the terminal out of canonical mode only while it "
+            "reads a line, so a line typed while the previous command still runs is cut "
+            "there; `terminal=False` is the way to send such a line"
         ),
         measured_on=(
             "Measured in several runs; the 2026-11-13 ones explain the first two. "
@@ -3226,7 +3240,9 @@ GAPS: list[Gap] = [
                     "none); there the call is line-edited like a typed command, and the "
                     "message advises `exec(..., terminal=False)` only where the same call "
                     "would be accepted with it (`BaseHost._exec_plain` for the call's user, "
-                    "sudo and expects). A session WITHOUT a terminal has no typed-line "
+                    "sudo and expects). A local host's named session with a terminal is refused "
+                    "whatever its frame, against the canonical line of the machine otto "
+                    "runs on. A session WITHOUT a terminal has no typed-line "
                     "limit and is not refused"
                 ),
                 pinned_by=(

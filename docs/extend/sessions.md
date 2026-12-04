@@ -32,6 +32,46 @@ Each named session maintains its own working directory, environment
 variables, and shell state — independent of the default session and all
 other named sessions.
 
+(session-terminal)=
+
+### Does the application see a terminal?
+
+Some applications act differently when their input is not a terminal: a
+plain `python3` prints no prompt when it reads a pipe. What a session gives
+the commands it runs:
+
+| Session | Input |
+| --- | --- |
+| ssh | a terminal, unless opened with `terminal=False` |
+| local host, `open_session()` and `app_shell()` | a terminal, unless opened with `terminal=False` |
+| local host, `run()` and `exec()` | a pipe (`terminal=True` is refused) |
+| telnet, console, container | a terminal |
+
+```python
+async with host.open_session("pipe", terminal=False) as pipe:
+    await pipe.run("test -t 0 || echo pipe")  # pipe
+```
+
+On a terminal a program may act as it does for a person: page its output,
+colour it, or print a banner. Ask such a program not to (`git --no-pager`,
+`--color=never`) or open the session with `terminal=False`. In a local
+named session with a terminal, a line longer than the terminal's line limit
+(4095 characters on Linux, 1023 on macOS) is refused before anything is
+typed: by the session's `run()` (an `expects` answer included) and
+`send()`, and by an app shell's `cmd()` and its launch line. Each line of a
+several-line text is judged on its own, and so is each `send()`: a line
+built up by several `send()` calls is not seen as one line. The check
+counts a line even when the program in the foreground reads without the
+terminal's line buffering, so send a long line to such a program through a
+session opened with `terminal=False`. A session opened with
+`terminal=False`, and the host's own `run()` and `exec()`, take a line of
+any length.
+
+A session keeps the mode it was opened with: asking for the same name in
+the other mode is refused. {meth}`~otto.host.host.BaseHost.app_shell` opens
+its session as `open_session(name)` does, so on the local host it has a
+terminal.
+
 ### Closing a session
 
 `async with host.open_session(...)` closes the session when the block ends,
@@ -178,7 +218,9 @@ Entering either entry point launches the app, which can fail in two ways:
   what the app prints, the app hangs, the launch line is incomplete). The
   message shows the last lines read, which is usually enough to fix a wrong
   `prompt`. The session is stopped before the error is raised: it is either
-  back at its shell or marked dead.
+  back at its shell or marked dead. On a session without a terminal, the
+  message also says that an application that prompts only on a terminal
+  needs a session opened with `terminal=True` ({ref}`session-terminal`).
 
 ```python
 from otto.host.app_shell import AppShellLaunchError

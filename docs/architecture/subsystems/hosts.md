@@ -137,14 +137,15 @@ get there.
 
 `run()`, `exec()` and `open_session()` take `terminal=`. Left unset, it means
 the same for all three: a terminal where the host offers one, and nothing is
-refused. The commands otto writes itself (file operations, transfers, probes)
+refused. The local host is the exception: its `run()` and `exec()` read a
+pipe, and only a session from `open_session()` has a terminal by default. The commands otto writes itself (file operations, transfers, probes)
 keep the mode they need instead ({ref}`otto-own-exec`).
 
 | Host | Unset | `terminal=True` | `terminal=False` |
 | --- | --- | --- | --- |
 | ssh | a terminal | the same | a session without one, where it is accepted ({ref}`below <terminal-false-per-host>`) |
 | telnet, console, embedded | a terminal | the same | refused: the transport is a terminal |
-| local host | a pipe | refused: its sessions read a pipe | the same as unset, in every respect |
+| local host | `run` and `exec`: a pipe; `open_session` (and `app_shell`): a terminal | `run` and `exec` are refused (they read a pipe); `open_session`: a terminal | a pipe, for all three |
 | container | `run` and named sessions have a terminal; `exec` has none (`docker exec -i`) | `exec` is refused | `run` and `open_session` are refused |
 
 ```python

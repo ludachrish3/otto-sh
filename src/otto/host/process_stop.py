@@ -12,6 +12,20 @@ signals the group, and never once the leader is known to be reaped (asyncio
 has set its ``returncode``); see :class:`LocalStoppable` for the window
 before that.
 
+A local named session with a terminal (the default of ``open_session``) has one more layer: the
+process otto starts and whose group is stopped is the terminal's relay
+(``_pty_relay.py``), and the shell is the relay's child, leading a session of
+its own on the terminal. Its jobs get process groups of their own (job
+control), but stay in its session. The relay passes the stop on: on ``TERM``
+it sends ``TERM`` to every process of the shell's session, gives them the
+same grace (``_EXEC_REAP_TIMEOUT``, handed to the relay) to go, then hangs
+the terminal up and ``KILL``s what is left (:func:`relay_stop_wait` is how
+long otto waits for it). Where otto has to ``KILL`` the relay itself, it
+sweeps the shell's session with the relay's own
+:func:`~otto.host._pty_relay.kill_session`, so nothing the shell started is
+left either way. A process that left the shell's session (``setsid``) is
+never reached.
+
 Callers reach :func:`stop_process` through this module (``process_stop.
 stop_process``), never a name imported into their own namespace, so one seam
 replaces it.
@@ -51,6 +65,24 @@ everything the session started and is still running, a background job from
 an earlier command included. A command can read the variable; a process
 started without it is not stopped, which is how a daemon otto launches
 (:func:`otto.host.daemon.launch_command`) outlives the stop."""
+
+
+def relay_grace() -> float:
+    """Return the stop grace a terminal relay is handed: the local stop's, ``_EXEC_REAP_TIMEOUT``.
+
+    Read when a relay starts, so the grace has one knob in this module.
+    """
+    return _EXEC_REAP_TIMEOUT
+
+
+def relay_stop_wait() -> float:
+    """Return the seconds otto waits for a terminal relay to end after ``TERM``, then kills it.
+
+    The relay's own grace (:func:`relay_grace`) and a second more for its
+    hang-up and ``KILL`` sweeps, so otto's wait never cuts the relay's stop
+    short.
+    """
+    return relay_grace() + 1.0
 
 
 MARKED_TERM_GRACE = math.ceil(_EXEC_REAP_TIMEOUT)
@@ -157,7 +189,12 @@ def marked_shell_command(variable: str, token: str) -> str:
 
 
 class StoppableProcess(Protocol):
-    """A started command, as :func:`stop_process` stops it."""
+    """A started command, as :func:`stop_process` stops it.
+
+    It may carry ``leader_grace``, the seconds the stop waits for the command
+    to exit after ``TERM`` (:func:`_leader_grace`); one without it is given
+    ``_EXEC_REAP_TIMEOUT``.
+    """
 
     def send(self, sig: "Literal['TERM', 'KILL']") -> None:
         """Deliver *sig*; raise :class:`ProcessLookupError` when the command is gone.
@@ -191,8 +228,13 @@ async def _exited_within(proc: StoppableProcess, bound: float) -> bool:
     return True
 
 
+def _leader_grace(proc: StoppableProcess) -> float:
+    """Seconds *proc* is given to exit after ``TERM``: its ``leader_grace``, else the stop grace."""
+    return getattr(proc, "leader_grace", _EXEC_REAP_TIMEOUT)
+
+
 async def stop_process(proc: StoppableProcess) -> None:
-    """Stop *proc*: ``TERM``, then ``KILL`` what outlives it by ``_EXEC_REAP_TIMEOUT``.
+    """Stop *proc*: ``TERM``, then ``KILL`` what outlives it by its ``leader_grace``.
 
     The command itself is killed if it has not exited by the end of the
     grace. If it has, what is left of its process group is given the rest
@@ -202,12 +244,13 @@ async def stop_process(proc: StoppableProcess) -> None:
     command that never reports its exit cannot hold the stop open.
     """
     loop = asyncio.get_running_loop()
-    grace_ends = loop.time() + _EXEC_REAP_TIMEOUT
+    grace = _leader_grace(proc)
+    grace_ends = loop.time() + grace
     try:
         proc.send("TERM")
     except ProcessLookupError:
         return
-    if await _exited_within(proc, _EXEC_REAP_TIMEOUT):
+    if await _exited_within(proc, grace):
         await _kill_group_left_after(proc, grace_ends - loop.time())
         return
     try:
@@ -318,15 +361,37 @@ class LocalStoppable:
     the leader is left as it is, and so is the output it holds.
     """
 
-    def __init__(self, proc: "asyncio.subprocess.Process", leader_exited: asyncio.Event) -> None:
+    def __init__(
+        self,
+        proc: "asyncio.subprocess.Process",
+        leader_exited: asyncio.Event,
+        *,
+        relayed_session: int | None = None,
+    ) -> None:
+        """*relayed_session*: the session id of a relayed shell, swept on every ``KILL``."""
         self._proc = proc
         self._leader_exited = leader_exited
+        self._relayed_session = relayed_session
+        # A relay is given its own stop's length; a shell, the grace.
+        self.leader_grace = _EXEC_REAP_TIMEOUT if relayed_session is None else relay_stop_wait()
+
+    def _sweep_relayed_session(self) -> None:
+        if self._relayed_session is not None:
+            from . import _pty_relay  # stdlib only; loaded on a KILL leg alone
+
+            _pty_relay.kill_session(self._relayed_session)
 
     def send(self, sig: "Literal['TERM', 'KILL']") -> None:
         """Signal the group; raise ProcessLookupError once the leader is known reaped or none is."""
-        if self._proc.returncode is not None:
-            raise ProcessLookupError(self._proc.pid)
-        os.killpg(self._proc.pid, _LOCAL_SIGNALS[sig])
+        try:
+            if self._proc.returncode is not None:
+                raise ProcessLookupError(self._proc.pid)
+            os.killpg(self._proc.pid, _LOCAL_SIGNALS[sig])
+        finally:
+            # A KILL reaches a relayed shell's session even when the relay
+            # itself is gone (killed with the transport): it stopped nothing.
+            if sig == "KILL":
+                self._sweep_relayed_session()
 
     async def wait(self) -> None:
         """Return once the leader has exited, whoever still holds its output."""
@@ -348,6 +413,7 @@ class LocalStoppable:
         return False
 
     def kill_group(self) -> None:
-        """``KILL`` every member left in the group."""
+        """``KILL`` every member left in the group, and a relayed shell's session."""
         with contextlib.suppress(ProcessLookupError):
             os.killpg(self._proc.pid, signal.SIGKILL)
+        self._sweep_relayed_session()

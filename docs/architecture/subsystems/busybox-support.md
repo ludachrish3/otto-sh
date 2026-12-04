@@ -607,7 +607,9 @@ all three share.
   in, and refuses it before it is typed. A pooled `exec()` reads a terminal
   unless it is an accepted `exec(..., terminal=False)`
   ({ref}`where that is <terminal-false-per-host>`) or a command otto wrote
-  that needs none ({ref}`otto-own-exec`). A session without a terminal has no typed-line limit
+  that needs none ({ref}`otto-own-exec`). A local host's named session with a
+  terminal is refused whatever its frame, against the canonical line of the
+  machine otto runs on. A session without a terminal has no typed-line limit
   and is not refused.
 
 A line typed into a shell through a terminal is **silently truncated** past

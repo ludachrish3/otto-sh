@@ -300,23 +300,36 @@ async def test_run_without_a_terminal_is_refused_inside_as_user():
         await h.run("id", terminal=False)
 
 
-@pytest.mark.parametrize("verb", ["run", "exec", "open_session"])
+@pytest.mark.parametrize("verb", ["run", "exec"])
 @pytest.mark.asyncio
-async def test_the_local_host_refuses_a_terminal_and_takes_none(verb):
+async def test_the_local_host_refuses_a_terminal_for_run_and_exec_and_takes_none(verb):
     host = LocalHost()
     try:
         with pytest.raises(UnsupportedOptionError) as refused:
-            await getattr(host, verb)("true" if verb != "open_session" else "aux", terminal=True)
+            await getattr(host, verb)("true", terminal=True)
         assert str(refused.value) == (
             f"{host.name}: terminal= is not supported on this host: terminal=True is not "
-            f"available on the local host, whose sessions read a pipe"
+            f"available for the local host's run() and exec(), which read a pipe; a session "
+            f"from open_session() has a terminal by default"
         )
-        if verb == "open_session":
-            session = await host.open_session("aux", terminal=False)
-            assert (await session.run("echo hi")).only.value == "hi"
-        else:
-            result = await getattr(host, verb)("echo hi", terminal=False)
-            assert getattr(result, "only", result).value == "hi"
+        result = await getattr(host, verb)("echo hi", terminal=False)
+        assert getattr(result, "only", result).value == "hi"
+    finally:
+        await host.close()
+
+
+@pytest.mark.asyncio
+async def test_a_local_named_session_has_a_terminal_unless_asked_for_none():
+    probe = "test -t 0 && echo yes || echo no"
+    host = LocalHost()
+    try:
+        for name, terminal, expected in (
+            ("unset", None, "yes"),
+            ("tty", True, "yes"),
+            ("pipe", False, "no"),
+        ):
+            session = await host.open_session(name, terminal=terminal)
+            assert (await session.run(probe)).only.value == expected
     finally:
         await host.close()
 
