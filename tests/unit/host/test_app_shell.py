@@ -1097,6 +1097,7 @@ async def test_per_session_override_is_not_clobbered_by_the_default():
     session = MagicMock()
     session.send = AsyncMock()
     session.expect = AsyncMock(return_value=">>> ")
+    session._unmapped = lambda text: text
     sh = _Shell(session=session, timeout=120.0)
     await sh.cmd("1+1")
     # cmd() passed no timeout, so it must use the session's 120.0 — not the class default.
@@ -1582,3 +1583,31 @@ async def test_bracketed_is_decided_at_enter_and_not_re_read():
 
     with pytest.raises(AppShellTimeoutError):
         await attach()
+
+
+class _GdbShell(AppShell):
+    """A prompt whose pattern holds the carriage return the terminal puts before it."""
+
+    launch = "gdb"
+    prompt = re.compile(r"\r\n\(gdb\) \Z")
+    quit_cmd = "quit"
+
+
+@pytest.mark.asyncio
+async def test_a_prompt_holding_a_carriage_return_is_cut_on_a_mapped_terminal():
+    """The prompt and the echo are cut on the text as read, then the mapping is undone.
+
+    The session's terminal mapping is measured (``onlcr``: a newline reads
+    back as CR LF), not stubbed; a prompt written against the text as read
+    must still be cut from the output.
+    """
+    shell = DialectShell(
+        app_launch="gdb\n",
+        app_prompt="\r\n(gdb) ",
+        app_quit="quit\n",
+        app_replies={"info\n": "info\r\none\r\ntwo"},
+    )
+    session, _inner, _commands, _outputs = await app_session(shell)
+    async with _GdbShell.attach(session) as gdb:
+        result = await gdb.cmd("info")
+    assert result.value == "one\ntwo"

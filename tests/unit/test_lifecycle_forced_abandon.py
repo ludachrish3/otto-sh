@@ -20,6 +20,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import re
 import signal
 import subprocess
@@ -635,4 +636,43 @@ async def test_abandoning_a_local_host_kills_its_shells_process_group(
         if proc is not None and proc.returncode is None:
             with contextlib.suppress(OSError):
                 signal_group(proc.pid)
+        clean(w)
+
+
+@pytest.mark.asyncio
+async def test_abandoning_a_local_host_kills_what_its_terminal_named_session_started(
+    tmp_path: Path,
+) -> None:
+    """A terminal named session's relay is killed outright; otto sweeps the shell's session.
+
+    The sleeper ignores the hangup and is no job of the shell's (a subshell's
+    background), so only that sweep ends it.
+    """
+    w = tmp_path / "w"
+    host = LocalHost(log=LogMode.QUIET)
+    try:
+        tty = await host.open_session("tty")
+        await tty.run(f"(trap '' HUP; sh -c '{witness_write_template(str(w))}; exec sleep 300' &)")
+        await wait_for_async(
+            lambda: observe(w) != NO_WITNESS, 5.0, interval=0.01, on_timeout=f"no witness at {w}"
+        )
+        sleeper = observation(w)
+        assert sleeper.answer == RUNNING, sleeper
+        inner = tty._session
+        assert inner._shell_pid is not None
+        assert os.getsid(sleeper.pid) == inner._shell_pid, "the sleeper is in the shell's session"
+        relay = inner._process
+        assert relay is not None
+
+        assert host._abandon_registration(asyncio.get_running_loop(), host._generation)
+
+        await wait_for_async(
+            lambda: observe(w) == STOPPED, 5.0, interval=0.01, on_timeout="the sleeper survived"
+        )
+        # The relay is reaped on this loop, before it closes.
+        await wait_for_async(
+            lambda: relay.returncode is not None, 5.0, interval=0.01, on_timeout="relay unreaped"
+        )
+    finally:
+        await host.close()
         clean(w)

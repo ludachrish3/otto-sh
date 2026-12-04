@@ -127,6 +127,39 @@ async def test_python_repl_roundtrip(local_host: LocalHost) -> None:
     assert (await local_host.run("echo back")).only.value == "back"
 
 
+class PlainPy(AppShell):
+    """``python3`` as a user types it: no flag that forces it interactive."""
+
+    launch = "python3"
+    prompt = re.compile(r">>> \Z")
+    quit_cmd = "exit()"
+
+
+@pytest.mark.hostless
+@pytest.mark.asyncio
+async def test_a_plain_python_prompts_on_a_local_session(local_host: LocalHost) -> None:
+    """An application that prompts only on a terminal starts and answers on the local host."""
+    async with local_host.app_shell(PlainPy, timeout=10.0) as py:
+        result = await py.cmd("print(6 * 7)")
+        assert result.output.strip() == "42"
+    assert (await local_host.run("echo back")).only.value == "back"
+
+
+@pytest.mark.hostless
+@pytest.mark.asyncio
+async def test_a_session_without_a_terminal_says_to_open_one_with_a_terminal(
+    local_host: LocalHost,
+) -> None:
+    """A plain ``python3`` on a pipe prints no prompt: the timeout names ``terminal=True``."""
+    session = await local_host.open_session("appshell_no_terminal", terminal=False)
+    try:
+        with pytest.raises(AppShellTimeoutError, match=r"terminal=True"):
+            async with PlainPy.attach(session, timeout=2.0):
+                pytest.fail("the body must not run without a prompt")
+    finally:
+        await session.close()
+
+
 @pytest.mark.hostless
 @pytest.mark.asyncio
 async def test_run_blocked_while_attached(local_host: LocalHost) -> None:

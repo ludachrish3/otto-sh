@@ -686,7 +686,7 @@ class TestADryRunLogsWithTheCommandsOwnMode:
         chosen = own if own is not None else call
         expected = max(chosen, standing, key=_RESTRICTIVENESS.index)
         host = _local(log=standing)
-        host._session_mgr._session_factory = _RecordingShellSession
+        _record_every_session(host._session_mgr)
         session = await host.open_session("worker")
         cmd = ShellCommand(cmd="otto-one-decline", log=own)
         seen = {}
@@ -722,7 +722,7 @@ class TestADryRunLogsWithTheCommandsOwnMode:
             "otto-seq-call",
         ]
         host = _local()
-        host._session_mgr._session_factory = _RecordingShellSession
+        _record_every_session(host._session_mgr)
         session = await host.open_session("worker")
         announced = {}
         try:
@@ -912,8 +912,7 @@ class TestANamedSessionFoldsTheHostsStandingMode:
         build, folds = _NAMED_SESSION_FAMILIES[family]
         host = build(standing)
         mgr = host._session_mgr
-        mgr._session_factory = _RecordingShellSession
-        mgr._named_session_factory = None
+        _record_every_session(mgr)
         if opened == "during-a-dry-run":
             with active_context(dry_run=True):
                 session = await host.open_session("worker")
@@ -952,7 +951,7 @@ class TestANamedSessionFoldsTheHostsStandingMode:
         """
         host = _local(log=standing)
         mgr = host._session_mgr
-        mgr._session_factory = _RecordingShellSession
+        _record_every_session(mgr)
         session = await mgr.open_session(name="worker")
         try:
             with active_context(dry_run=True), _two_sided_sinks() as (console, verbose):
@@ -2249,6 +2248,19 @@ class _RecordingShellSession(ShellSession):
         # only ever said "real match" would fail them from inside the product.
         # Everything else still gets the canned reply this double promises.
         return self.model.reply() or self._match
+
+
+def _record_every_session(mgr) -> None:
+    """Have *mgr* build every session, a named one included, as the recording double.
+
+    A manager picks a named session's factory before the default one, and the
+    local host supplies one that builds a real shell at a terminal. Swapping
+    only the default factory would leave a named session real: its commands
+    would run, and their output would be logged beside what the test counts.
+    """
+    mgr._session_factory = _RecordingShellSession
+    mgr._named_session_factory = None
+    mgr._named_terminal_factory = None
 
 
 async def _live_session(host) -> "tuple[HostSession, _RecordingShellSession]":

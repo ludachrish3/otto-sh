@@ -213,7 +213,10 @@ class LocalHost(PosixPrivilege, PosixFileOps, BaseHost):
         abandons it: the old shells' pipes belong to their loop and cannot be
         driven from another, so they are abandoned rather than closed. Each
         old shell's process group is killed and its pipes released at once,
-        with no I/O (``SessionManager._abandon``), so none outlives otto.
+        with no I/O (``SessionManager._abandon``); a terminal shell's whole
+        session is swept as well (its relay, killed with it, stops nothing),
+        so nothing either kind started outlives otto unless it left the
+        shell's session (``setsid``).
         ``__post_init__`` builds through here too.
         """
         old = getattr(self, "_session_mgr", None)  # none yet when __post_init__ builds
@@ -225,9 +228,12 @@ class LocalHost(PosixPrivilege, PosixFileOps, BaseHost):
             log_output=self._log_output,
             fold_log=self._session_fold(),
             session_factory=LocalSession,
+            # A named session has a terminal unless opened with terminal=False;
+            # run() and exec() keep the pipe shell above.
+            named_terminal_factory=lambda: LocalSession(terminal=True),
+            types_into_terminal=LocalSession.reads_a_terminal,
             creds=self._switch_creds(),
             host_id=self.id,
-            types_into_terminal=LocalSession.reads_a_terminal,
             # The shells this host spawns run as the user otto runs as,
             # resolved once per manager; "" (unknown) for a user with no name.
             login_user=process_user() or "",
@@ -250,10 +256,13 @@ class LocalHost(PosixPrivilege, PosixFileOps, BaseHost):
         *,
         verb: Literal["run", "exec", "open_session"],
     ) -> str | None:
-        """Refuse a terminal: every session of the local host reads a pipe."""
-        return (
-            "is not available on the local host, whose sessions read a pipe" if terminal else None
-        )
+        """Refuse a terminal for ``run``/``exec``, which read a pipe; a named session has one."""
+        if terminal and verb != "open_session":
+            return (
+                "is not available for the local host's run() and exec(), which read a pipe; "
+                "a session from open_session() has a terminal by default"
+            )
+        return None
 
     ####################
     #  File transfer

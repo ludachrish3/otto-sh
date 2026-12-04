@@ -37,6 +37,10 @@ class FakeStoppable:
         self.group_probes = 0
         self.group_killed = False
 
+    @property
+    def leader_grace(self) -> float:
+        return process_stop._EXEC_REAP_TIMEOUT
+
     def send(self, sig: str) -> None:
         if self._exited.is_set():
             raise ProcessLookupError
@@ -94,6 +98,22 @@ async def test_stop_escalates_to_kill_only_when_the_leader_outlives_the_first_si
     p = FakeStoppable(obeys=set())
     await stop_process(p)
     assert p.sent == ["TERM", "KILL"]
+
+
+class _GracelessStoppable(FakeStoppable):
+    """A stoppable written before ``leader_grace`` existed: it has none."""
+
+    def __getattribute__(self, name: str):
+        if name == "leader_grace":
+            raise AttributeError(name)
+        return super().__getattribute__(name)
+
+
+async def test_a_stoppable_without_a_leader_grace_is_given_the_stop_grace():
+    """``leader_grace`` is optional: a stoppable without one gets ``_EXEC_REAP_TIMEOUT``."""
+    p = _GracelessStoppable(obeys={"TERM"})
+    await stop_process(p)
+    assert p.sent == ["TERM"]
 
 
 async def test_a_leader_that_obeys_ends_the_escalation():

@@ -19,6 +19,7 @@ import math
 import os
 import re
 import secrets
+import sys
 import uuid
 import warnings
 from abc import ABC, abstractmethod
@@ -107,7 +108,13 @@ from .terminal_mapping import (
     reported,
     saved_settings,
 )
-from .userland import ASH_ECHOING_LINE_MAX, PTY_TYPED_LINE_MAX, gap_for, refuse_if_gapped
+from .userland import (
+    ASH_ECHOING_LINE_MAX,
+    MACOS_TYPED_LINE_MAX,
+    PTY_TYPED_LINE_MAX,
+    gap_for,
+    refuse_if_gapped,
+)
 
 if TYPE_CHECKING:
     from asyncssh import SSHClientConnection
@@ -557,7 +564,11 @@ async def _log_and_run(  # noqa: PLR0913 — the one live step: each keyword is 
     first when its terminal would cut its line
     (:func:`refuse_if_typed_line_would_be_cut`, with the session's own frame
     and measured echo fact): the one check for every entry above, so the
-    same line gets the same refusal from each. *exec_escapes* is whether
+    same line gets the same refusal from each. A launch is judged so only
+    on a local terminal (as it is typed: framed or bare); a raw
+    :meth:`HostSession.send`, and each of *expects*' answers here before
+    the command is typed, is judged by
+    :func:`refuse_if_local_terminal_would_cut`. *exec_escapes* is whether
     that refusal may advise ``exec(..., terminal=False)``. *line_host*, where
     given, names the host in that refusal in place of *host*: a named
     session names its host by id elsewhere, but this refusal reads as
@@ -566,7 +577,11 @@ async def _log_and_run(  # noqa: PLR0913 — the one live step: each keyword is 
     # Before the command is logged: a refused command was never sent. *host*
     # names the host in the refusal.
     session._refuse_untypable(cmd=cmd, host=host)  # noqa: SLF001 -- this module's own session
-    if session.reads_a_terminal and started is None:
+    local_terminal = isinstance(session, LocalSession)
+    # A launch is judged too on a local terminal, whose limit otto knows
+    # (elsewhere a launch is typed as the caller wrote it); typed bare when
+    # no frame brackets it.
+    if session.reads_a_terminal and (started is None or local_terminal):
         refuse_if_typed_line_would_be_cut(
             session._frame,  # noqa: SLF001 -- this module's own session
             cmd,
@@ -574,8 +589,15 @@ async def _log_and_run(  # noqa: PLR0913 — the one live step: each keyword is 
             host=line_host or host,
             exec_escapes=exec_escapes,
             exec_input=exec_input,
+            local_terminal=local_terminal,
+            bare=started is not None and not framed,
             **_owned_choice(owned),
         )
+    # Each expects answer is typed as a raw send is, so it is judged as one,
+    # before the command is typed: an answer the terminal would cut is never sent.
+    for expect in expects or ():
+        response = expect.response if isinstance(expect, CredentialExpect) else expect[1]
+        refuse_if_local_terminal_would_cut(session, response, host=line_host or host)
     xl = begin_exec_log(cmd, mode, log_command, log_output, exec_input=exec_input)
     if started is not None:
         return await session._launch_cmd(  # noqa: SLF001 -- this module's own session
@@ -758,7 +780,9 @@ def render_payload(
     return frame.typed(cmd=payload) if terminal else payload
 
 
-def typed_line_ceiling(frame: "CommandFrame | None", *, echoes: bool) -> int:
+def typed_line_ceiling(
+    frame: "CommandFrame | None", *, echoes: bool, local_terminal: bool = False
+) -> int:
     """Longest line, framing included, a terminal delivers intact into *frame*'s shell.
 
     THE ONE PLACE THE TYPED-LINE CEILING IS DECIDED; :func:`typed_line_budget`,
@@ -774,7 +798,17 @@ def typed_line_ceiling(frame: "CommandFrame | None", *, echoes: bool) -> int:
     no calibration line at all), so an unmeasured ash terminal gets the
     conservative 1022. Keyed on ``isinstance(frame, AshFrame)`` for the reasons
     :func:`refuse_if_typed_line_would_be_cut` gives.
+
+    *local_terminal* is a local session's terminal (a pseudo-terminal on the
+    machine otto runs on): the canonical line of THAT platform,
+    :data:`~otto.host.userland.MACOS_TYPED_LINE_MAX` on macOS and
+    :data:`~otto.host.userland.PTY_TYPED_LINE_MAX` elsewhere. bash's line
+    editor takes the terminal out of canonical mode only while it reads a
+    line, so a line typed while a command runs, or before bash reads again,
+    is cut at the canonical line.
     """
+    if local_terminal:
+        return MACOS_TYPED_LINE_MAX if sys.platform == "darwin" else PTY_TYPED_LINE_MAX
     if echoes and isinstance(frame, AshFrame):
         return ASH_ECHOING_LINE_MAX
     return PTY_TYPED_LINE_MAX
@@ -789,6 +823,8 @@ def refuse_if_typed_line_would_be_cut(
     exec_escapes: bool = True,
     exec_input: "ExecInput | None" = None,
     owned: bool = False,
+    local_terminal: bool = False,
+    bare: bool = False,
 ) -> None:
     """Refuse *cmd* when the terminal it is typed through would silently shorten it.
 
@@ -859,6 +895,16 @@ def refuse_if_typed_line_would_be_cut(
     rendered, wrapper and quote escaping included, so no byte cost of either
     is written here.
 
+    *bare* is a line typed as it is, with no frame around it (a raw send, an
+    unframed launch): each of *cmd*'s own lines is judged, with no framing.
+
+    *local_terminal* says the terminal is a local session's, on the machine
+    otto runs on: refused whatever the frame, against that platform's
+    canonical line (:func:`typed_line_ceiling`); such a session is a named
+    session or an app shell's, so the advice names a pipe session
+    (``terminal=False``) and the host's ``run()``/``exec()``, whatever
+    *exec_escapes* says.
+
     The figure the message gives for otto's framing is the rendered line's
     length less the longest line of *cmd* itself, so it is derived from the
     render and never restated. It is advice: on a multi-line command whose
@@ -867,33 +913,50 @@ def refuse_if_typed_line_would_be_cut(
     rendered lines.
 
     Raises:
-        ~otto.host.errors.UnsupportedOnUserlandError: *frame* is ash and the
-            typed line is over :func:`typed_line_ceiling`.
+        ~otto.host.errors.UnsupportedOnUserlandError: *frame* is ash, or the
+            terminal is a local session's, and the typed line is over
+            :func:`typed_line_ceiling`.
             Never raised for another dialect, and never raised while the record
             is anything but ``measured-broken`` -- the firing rule stays in
             :func:`~otto.host.userland.refuse_if_gapped`.
     """
-    if not isinstance(frame, AshFrame):
+    if not (local_terminal or isinstance(frame, AshFrame)):
         return
-    longest = max(
-        len(line) for line in _synthetic_lines(frame, cmd, exec_input=exec_input, owned=owned)
+    frame = frame_or_default(frame)
+    lines = (
+        cmd.split("\n")
+        if bare
+        else _synthetic_lines(frame, cmd, exec_input=exec_input, owned=owned)
     )
-    ceiling = typed_line_ceiling(frame, echoes=echoes)
+    longest = max(len(line) for line in lines)
+    ceiling = typed_line_ceiling(frame, echoes=echoes, local_terminal=local_terminal)
     if longest <= ceiling:
         return
     framing = longest - max(len(line) for line in cmd.split("\n"))
-    terminal = (
-        "BusyBox ash's line editor keeps intact on one line while the terminal still "
-        "echoes (`stty -echo` did not take at the handshake)"
-        if ceiling == ASH_ECHOING_LINE_MAX
-        else "a terminal delivers intact on one line"
-    )
-    way_out = (
-        "`exec(..., terminal=False)` types into a session with no terminal and no "
-        "line limit; otherwise split it"
-        if exec_escapes
-        else "an `exec()` of this call has a terminal too, so split it"
-    )
+    if local_terminal:
+        terminal = "this machine's terminal delivers intact on one line"
+    elif ceiling == ASH_ECHOING_LINE_MAX:
+        terminal = (
+            "BusyBox ash's line editor keeps intact on one line while the terminal still "
+            "echoes (`stty -echo` did not take at the handshake)"
+        )
+    else:
+        terminal = "a terminal delivers intact on one line"
+    if local_terminal:
+        # The same words from every entry (a named session cannot know the
+        # host's exec answer), so the refusal reads alike from each.
+        way_out = (
+            "a session opened with `open_session(..., terminal=False)`, or the host's own "
+            "`run()` or `exec()`, which read a pipe on the local host, take a line of any "
+            "length; otherwise split it"
+        )
+    elif exec_escapes:
+        way_out = (
+            "`exec(..., terminal=False)` types into a session with no terminal and no "
+            "line limit; otherwise split it"
+        )
+    else:
+        way_out = "an `exec()` of this call has a terminal too, so split it"
     refuse_if_gapped(
         "run-command-line-length",
         host=host,
@@ -907,8 +970,39 @@ def refuse_if_typed_line_would_be_cut(
     )
 
 
+def refuse_if_local_terminal_would_cut(
+    session: "ShellSession", text: "str | SecretStr", *, host: str
+) -> None:
+    """Refuse a raw write of *text* that a local session's terminal would cut.
+
+    :meth:`HostSession.send` (which :meth:`~otto.host.app_shell.AppShell.cmd`
+    rides) calls it before anything is logged or written, after a dry run
+    has declined (as ``run`` does), and ``_log_and_run`` calls it for each
+    ``expects`` answer before the command is typed. Only a
+    :class:`LocalSession` that reads a terminal is judged: there otto knows
+    the canonical line (:func:`typed_line_ceiling`). Each physical line is
+    judged as typed, as ``run`` judges a command's; a ``SecretStr`` is
+    measured by its value, and the refusal gives only its length.
+    """
+    if not (isinstance(session, LocalSession) and session.reads_a_terminal):
+        return
+    value = text.get_secret_value() if isinstance(text, SecretStr) else text
+    refuse_if_typed_line_would_be_cut(
+        session._frame,  # noqa: SLF001 -- this module's own session
+        value.removesuffix("\n"),
+        echoes=session.echoes,
+        host=host,
+        local_terminal=True,
+        bare=True,
+    )
+
+
 def typed_line_budget(
-    frame: "CommandFrame | None", *, echoes: bool, exec_input: "ExecInput | None" = None
+    frame: "CommandFrame | None",
+    *,
+    echoes: bool,
+    exec_input: "ExecInput | None" = None,
+    local_terminal: bool = False,
 ) -> int:
     """Characters of ONE line of a caller's command a line-disciplined path carries.
 
@@ -948,7 +1042,9 @@ def typed_line_budget(
     escaping alike. A caller that types an owned line renders its real
     template with :func:`typed_line_room` instead.
     """
-    return typed_line_room(frame, "", echoes=echoes, exec_input=exec_input)
+    return typed_line_room(
+        frame, "", echoes=echoes, exec_input=exec_input, local_terminal=local_terminal
+    )
 
 
 def typed_line_room(
@@ -958,6 +1054,7 @@ def typed_line_room(
     echoes: bool,
     exec_input: "ExecInput | None" = None,
     owned: bool = False,
+    local_terminal: bool = False,
 ) -> int:
     """Characters that text inserted into *cmd*'s first line may add before its line is cut.
 
@@ -978,9 +1075,9 @@ def typed_line_room(
     command.
     """
     frame = frame_or_default(frame)
-    return typed_line_ceiling(frame, echoes=echoes) - _command_line_length(
-        frame, cmd, exec_input=exec_input, owned=owned
-    )
+    return typed_line_ceiling(
+        frame, echoes=echoes, local_terminal=local_terminal
+    ) - _command_line_length(frame, cmd, exec_input=exec_input, owned=owned)
 
 
 _LINE_PROBE = "OTTOFRAMEPROBE"
@@ -1584,7 +1681,7 @@ class ShellSession(ABC):
         ...
 
     def _abandon(self) -> None:  # noqa: B027 — an empty default is the POINT: most sessions ride a connection their manager aborts
-        """Release, synchronously and with no I/O, what this session holds beyond its connection.
+        """Release, synchronously, awaiting nothing, what this session holds beyond its connection.
 
         For a session manager dropped unclosed (:meth:`SessionManager._abandon`).
         A session over a host connection holds nothing of its own: aborting
@@ -3387,7 +3484,9 @@ class SshSession(_PatternReaderTransport, ShellSession):
         # session's own and nothing else reads it, so what the reader holds
         # past a match is never another reader's.
         args = [] if self._open_cmd is None else [self._open_cmd]
-        # A terminal is a "dumb" pty. Without one no pty is requested, said
+        # A terminal is a "dumb" pty, as a local terminal session's is
+        # (`_pty_relay.py` sets TERM=dumb; it imports nothing of otto's, so
+        # the two say it apart). Without one no pty is requested, said
         # outright so a connection option (``RequestTTY force``) cannot ask
         # for one: the login shell then reads a pipe.
         pty: dict[str, Any] = (
@@ -3889,6 +3988,51 @@ class TelnetSession(ShellSession):
                 self._initialized = False
 
 
+def _runs_local_shells() -> bool:
+    """Whether this platform runs local shell sessions (``bash``, a pseudo-terminal): POSIX.
+
+    The one seam a test replaces to drive the refusal off POSIX, so no test
+    has to change ``os.name`` for the whole process.
+    """
+    return os.name == "posix"
+
+
+def refuse_local_sessions_off_posix() -> None:
+    """Refuse a local shell session on a platform otto does not run local shells on.
+
+    A local session runs ``bash`` and, with a terminal, a pseudo-terminal
+    relay; Windows has neither. Called where every local session is built,
+    before anything is spawned.
+
+    Raises:
+        ~otto.host.errors.UnsupportedOnUserlandError: naming the platform.
+    """
+    if not _runs_local_shells():
+        from .errors import UnsupportedOnUserlandError  # a refusal only: off the startup graph
+
+        raise UnsupportedOnUserlandError(
+            f"local shell sessions need Linux or macOS; this platform is {sys.platform}"
+        )
+
+
+async def _relayed_shell_pid(stdout: asyncio.StreamReader) -> int | None:
+    """Return the shell's pid from the relay's marked line (``_pty_relay.PID_MARK``).
+
+    What comes before that line (an interpreter's startup warning; stderr
+    is merged) is logged and skipped, never taken for the pid. ``None`` when
+    the output ends first: a relay that failed to start, which the
+    handshake then reports.
+    """
+    from ._pty_relay import PID_MARK  # stdlib only; read on the terminal path alone
+
+    mark = PID_MARK.encode()
+    while line := await stdout.readline():
+        if line.startswith(mark) and line[len(mark) :].strip().isdigit():
+            return int(line[len(mark) :])
+        logger.debug(f"local terminal relay, before its pid: {line!r}")
+    return None
+
+
 @final
 class LocalSession(_PatternReaderTransport, ShellSession):
     """Local persistent bash shell session via asyncio subprocess.
@@ -3900,11 +4044,31 @@ class LocalSession(_PatternReaderTransport, ShellSession):
 
     reads_a_terminal = False  # a pipe: nothing echoes, whatever `stty -echo` answers
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, *, terminal: bool = False) -> None:
+        """Open a shell on pipes; with *terminal*, a shell that reads a pseudo-terminal.
+
+        With a terminal the process otto talks to over pipes is a small relay
+        (``_pty_relay.py``, run by this interpreter) whose child shell has a
+        pseudo-terminal for its controlling terminal; the shell leads its own
+        session there, apart from the relay's. The handshake, the echo and
+        the terminal-mapping measurement are then the base session's, as on
+        an ssh terminal.
+
+        Raises:
+            ~otto.host.errors.UnsupportedOnUserlandError: on Windows, before
+                anything is spawned: a local shell session needs Linux or macOS.
+        """
+        refuse_local_sessions_off_posix()
+        # A shell that reads a terminal is interactive, and an interactive
+        # bash writes its history file at exit: otto's lines would land in
+        # the user's ~/.bash_history. A pipe shell keeps none to write.
+        super().__init__(terminal=terminal, shell_history=not terminal)
         self._process: asyncio.subprocess.Process | None = None
         self._transport: asyncio.SubprocessTransport | None = None
         self._pid: int | None = None
+        # The relayed shell's process id, which is its session's id: the
+        # relay prints it first. ``None`` on a pipe, and until it is read.
+        self._shell_pid: int | None = None
         self._leader_exited = asyncio.Event()
         # Set once end_input() has ended the shell's input.
         self._input_ended = False
@@ -3926,11 +4090,19 @@ class LocalSession(_PatternReaderTransport, ShellSession):
         def protocol_factory() -> process_stop.LeaderExitProtocol:
             return process_stop.LeaderExitProtocol(limit=2**16, loop=loop)
 
+        shell: tuple[str, ...] = ("bash", "--norc", "--noprofile")
+        if self.reads_a_terminal:
+            from pathlib import Path
+
+            relay = Path(__file__).with_name("_pty_relay.py")
+            # -I: the relay's own directory is not put on sys.path, so no
+            # module beside it can shadow the standard library it imports.
+            # The relay's stop grace is the local stop's own.
+            grace = str(process_stop.relay_grace())
+            shell = (sys.executable, "-I", str(relay), grace, *shell)
         transport, protocol = await loop.subprocess_exec(
             protocol_factory,
-            "bash",
-            "--norc",
-            "--noprofile",
+            *shell,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
@@ -3942,6 +4114,20 @@ class LocalSession(_PatternReaderTransport, ShellSession):
         self._process = asyncio.subprocess.Process(transport, protocol, loop)
         self._pid = self._process.pid
         assert self._process.stdout is not None  # noqa: S101 — internal invariant: stdout=PIPE above
+        self._shell_pid = None
+        if self.reads_a_terminal:
+            # Bounded by the readiness deadline: an interpreter that never
+            # runs the relay must not hold the open.
+            try:
+                self._shell_pid = await result_within(
+                    _relayed_shell_pid(self._process.stdout), timeout=self._init_timeout
+                )
+            except asyncio.TimeoutError:
+                await self.close()
+                raise ConnectionError(
+                    f"{self._log_tag}: the local terminal's relay printed no shell pid within "
+                    f"{self._init_timeout}s"
+                ) from None
         self._bind_stdout(self._process.stdout)
 
     def _bind_stdout(self, stdout: asyncio.StreamReader) -> None:
@@ -3975,7 +4161,9 @@ class LocalSession(_PatternReaderTransport, ShellSession):
         """Interrupt the hung command, then confirm the shell is back (echo-proof).
 
         SIGINT is sent to the child processes instead of a Ctrl+C byte, since a
-        Ctrl+C byte does not cross a subprocess stdin PIPE.
+        Ctrl+C byte does not cross a subprocess stdin PIPE. A shell that reads
+        a terminal gets the base session's Ctrl+C byte, which its terminal
+        turns into SIGINT for the command in its foreground.
 
         Same echo-proof confirmation as the base session: a shell parked inside a
         REPL can only echo the literal ``$?`` and so fails to confirm, is marked
@@ -3983,6 +4171,9 @@ class LocalSession(_PatternReaderTransport, ShellSession):
         mechanism differs from the base. ``deadline`` is forwarded to
         :meth:`_confirm_recovered` (see the base override for its meaning).
         """
+        if self.reads_a_terminal:
+            await super()._recover_session(deadline)
+            return
         import signal
 
         if self._pid is not None:
@@ -3995,7 +4186,10 @@ class LocalSession(_PatternReaderTransport, ShellSession):
         """Write nothing: :meth:`close`, which the pool calls next, stops the shell's process group.
 
         A Ctrl-C byte does not cross a pipe, and the group's ``TERM`` reaches
-        the command and what it started in the group.
+        the command and what it started in the group. A shell that reads a
+        terminal is stopped the same way: on that ``TERM`` the relay sends
+        ``TERM`` to the shell's whole session, gives it the grace, then hangs
+        the terminal up and kills what is left.
         """
 
     @staticmethod
@@ -4061,13 +4255,23 @@ class LocalSession(_PatternReaderTransport, ShellSession):
         and the transport are released whatever the stop does, so their
         ``__del__`` never calls into a closed loop. A second close finds no
         process and does nothing.
+
+        A shell that reads a terminal is the relay's child, in a session of
+        its own: the ``TERM`` reaches the relay, which sends ``TERM`` to the
+        shell's whole session, gives it the grace, then hangs the terminal
+        up and kills what is left: every job the shell started is in it,
+        whatever process group job control gave the job. A relay that has to
+        be killed outright stops nothing itself; the close's ``KILL`` leg
+        then sweeps the shell's session from the pid the relay printed.
         """
         proc = self._process
         exited_on_its_input = self._input_ended and self._leader_exited.is_set()
         try:
             if proc is not None and not exited_on_its_input:
                 await process_stop.stop_local_session_group(
-                    process_stop.LocalStoppable(proc, self._leader_exited),
+                    process_stop.LocalStoppable(
+                        proc, self._leader_exited, relayed_session=self._shell_pid
+                    ),
                     what=f"{self._log_tag}: close",
                 )
         finally:
@@ -4099,6 +4303,20 @@ class LocalSession(_PatternReaderTransport, ShellSession):
         self._initialized = False
         if proc is None:
             return
+        # Decided before the transport closes (which kills a live relay): a
+        # relay that had already exited reaped its shell, whose id may since
+        # lead some other session, so that session is never swept. The loop
+        # sets returncode and _leader_exited, so a relay that exited while no
+        # loop ran reads as running: the shell must also still be its child,
+        # and where that cannot be read nothing is swept.
+        from . import _pty_relay  # stdlib only; loaded on an abandon alone
+
+        relay_ran = (
+            proc.returncode is None
+            and not self._leader_exited.is_set()
+            and self._shell_pid is not None
+            and _pty_relay.parent_of(self._shell_pid) == proc.pid
+        )
         steps: list[tuple[str, Callable[[], object]]] = []
         # The transport closes first, while the shell still lives: its close()
         # closes every pipe, polls the leader and KILLs it if alive. A poll
@@ -4108,7 +4326,13 @@ class LocalSession(_PatternReaderTransport, ShellSession):
         if transport is not None:
             steps.append(("transport close", transport.close))
         if not (self._input_ended and self._leader_exited.is_set()):
-            stoppable = process_stop.LocalStoppable(proc, self._leader_exited)
+            stoppable = process_stop.LocalStoppable(
+                proc,
+                self._leader_exited,
+                relayed_session=self._shell_pid if relay_ran else None,
+            )
+            # A relayed shell's session is swept too while the relay ran: the
+            # relay, killed by the transport's close, stops nothing of its own.
             steps.append(("group kill", lambda: stoppable.send("KILL")))
         for what, step in steps:
             try:
@@ -4642,6 +4866,12 @@ class HostSession:
         write is an action, and returning ``None`` invents no device fact.
         """
         announce, written = self._sent_line(text, log)
+        # A dry run declines first, as `run` does; else before it is logged:
+        # a refused line was never sent.
+        if written:
+            refuse_if_local_terminal_would_cut(
+                self._session, text, host=self._host_name or self._host_id or self._name
+            )
         announce()
         if written:
             await self._session.send(text)
@@ -5197,13 +5427,18 @@ def _line_budget_limitation() -> Limitation:
             "`otto host <id> probe` prints the terminal mapping it measured, with "
             "`, echo on` after it where echo stayed on, so the limit there is "
             f"{ASH_ECHOING_LINE_MAX} on a BusyBox shell.\n\n"
-            "On a host whose `command_frame` is `ash`, `run` counts each line before typing "
-            "it, and refuses a line "
-            "over the limit with an error naming it. Elsewhere the terminal cuts it "
-            "without an error.\n\n"
-            "Not limited this way: a local host's session, which reads the command from a "
-            "pipe, not a terminal. A Zephyr board's own shell buffer is a separate limit, "
-            "never measured."
+            "On a host whose `command_frame` is `ash`, and in a local host's named session "
+            "with a terminal (the default of `open_session()`), `run` counts each line "
+            "before typing it, and refuses a line over the limit with an error naming it; "
+            "in that local session `send`, an app shell's `cmd` and its launch line are "
+            "counted and refused the same way. "
+            "On the local host the limit is the canonical line of the machine otto runs "
+            f"on: {PTY_TYPED_LINE_MAX} on Linux, {MACOS_TYPED_LINE_MAX} on macOS (its "
+            "`MAX_CANON`, not measured); a session opened with `terminal=False`, and the "
+            "local host's own `run()` and `exec()`, which read a pipe, carry a longer "
+            "line. Elsewhere the terminal cuts it without an error.\n\n"
+            "Not limited this way: a session without a terminal. A Zephyr board's own "
+            "shell buffer is a separate limit, never measured."
         ),
         measured_on=_TYPED_LINE_MEASUREMENTS,
     )
@@ -5690,6 +5925,7 @@ class SessionManager:
         fold_log: "Callable[[LogMode], LogMode]",
         session_factory: "Callable[[], ShellSession] | None" = None,
         named_session_factory: "Callable[[], ShellSession] | None" = None,
+        named_terminal_factory: "Callable[[], ShellSession] | None" = None,
         command_frame: CommandFrame | None = None,
         init_timeout: float | None = None,
         default_init_timeout: float | None = None,
@@ -5708,9 +5944,11 @@ class SessionManager:
         # this is read only when there is none (`_login_user`).
         self._loginless_user = login_user
         # Whether this manager's sessions read a command through a terminal's
-        # line discipline: its session class's `reads_a_terminal` (False for
-        # LocalHost, whose shell reads a pipe), which the caller passes because
-        # the manager needs it before any session exists.
+        # line discipline: its session class's `reads_a_terminal`, which the
+        # caller passes because the manager needs it before any session exists.
+        # A manager with a factory for named sessions with a terminal
+        # (`named_terminal_factory`, the local host's) has both kinds; this is
+        # its default session's.
         self._types_into_terminal = types_into_terminal
         self._name = name
         self._log_command = log_command
@@ -5725,6 +5963,13 @@ class SessionManager:
         # tests reassign on a live manager — snapshotting the fallback would
         # silently ignore every such reassignment.
         self._named_session_factory = named_session_factory
+        # How to build a NAMED session with a terminal, where the factories
+        # above build pipe sessions: the local host's, whose run() and exec()
+        # read a pipe while open_session() gives a terminal unless asked for
+        # terminal=False. ``None`` everywhere else. Used in the one place a
+        # named session's mode is decided (`_build_named_session`), never for
+        # an exec-pool session.
+        self._named_terminal_factory = named_terminal_factory
         # Creds forwarded to HostSessions so named sessions can elevate via
         # otto.host.login_proxy.perform_switch. None on non-posix hosts →
         # named-session elevation is unsupported there; [] means supported
@@ -6352,14 +6597,19 @@ class SessionManager:
         return await self._open_transport_session(named=False, terminal=terminal)
 
     async def _build_named_session(
-        self, *, own_login: str | None, terminal: bool | None
+        self, *, own_login: str | None, terminal: bool | None, pooled: bool = False
     ) -> "ShellSession":
         """Construct a fresh ShellSession for ``open_session``.
 
         The named factory (else the default one) unless the session
         authenticates as *own_login*, its own ssh user; else the transport's
-        named session, of mode *terminal* (``None`` is a terminal).
+        named session, of mode *terminal* (``None`` is a terminal). Where the
+        manager has a factory for named sessions with a terminal (the local
+        host's), a named session that is not an exec pool's (*pooled*) and
+        not asked for ``terminal=False`` is built by it.
         """
+        if self._named_terminal_factory is not None and terminal is not False and not pooled:
+            return self._from_factory(self._named_terminal_factory)
         named_factory = self._named_session_factory or self._session_factory
         if named_factory is not None and own_login is None:
             return self._from_factory(named_factory)
@@ -6941,8 +7191,8 @@ class SessionManager:
         """Longest line of a command an ``exec`` can carry here, or ``None`` if unbounded.
 
         ``None`` is not "unknown" and not zero: it is the answer for a session
-        that types into no line discipline at all (``LocalHost``'s, which
-        reads a pipe, or a pooled session opened without a terminal, *plain*),
+        that types into no line discipline at all (a manager whose sessions
+        read a pipe, or a session opened without a terminal, *plain*),
         and a caller reading it should keep doing whatever it did before.
 
         WHO ASKS, AND WHY IT IS ANSWERED HERE. ``ShellFileTransfer`` builds its
@@ -7170,7 +7420,11 @@ class SessionManager:
 
             own_login = self._own_ssh_login(as_user)
             shell_session = await self._open_confirmed(
-                lambda: self._build_named_session(own_login=own_login, terminal=terminal),
+                lambda: self._build_named_session(
+                    own_login=own_login,
+                    terminal=terminal,
+                    pooled=name.startswith(_EXEC_POOL_PREFIX),
+                ),
                 user=own_login,
                 named=True,
             )
@@ -7317,12 +7571,14 @@ class SessionManager:
         return result
 
     def _abandon(self) -> None:
-        """Drop every session synchronously, with no I/O; the counterpart of :meth:`close_all`.
+        """Drop every session synchronously, awaiting nothing; the counterpart of :meth:`close_all`.
 
         For a host dropping this manager unclosed (a rebuild, a forced run's
         abandonment). Each session releases what it holds beyond its
         connection (:meth:`ShellSession._abandon`): a local shell's process
-        group is killed, so it cannot outlive otto. One session's failure is
+        group is killed, so it cannot outlive otto, and a local terminal
+        session's shell session is swept while its relay ran (which lists the
+        machine's processes: ``/proc``, or ``ps`` on macOS). One session's failure is
         logged at debug level and never skips the others.
         """
         named = [handle._session for handle in self._named_sessions.values()]  # noqa: SLF001 — the manager owns its handles

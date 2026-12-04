@@ -479,6 +479,11 @@ class AppShell:
                 message += (
                     "; this session's command frame cannot tell a failed launch from a slow one"
                 )
+            if not self._session.reads_a_terminal:
+                message += (
+                    "; this session does not read a terminal, and an application that "
+                    "prompts only on a terminal needs a session opened with terminal=True"
+                )
             if read:
                 message += f"; last lines read:\n{_last_lines(read)}"
             raise AppShellTimeoutError(message)
@@ -555,7 +560,11 @@ class AppShell:
             if output:
                 message += f": {_last_lines(output)}"
             raise AppShellExitedError(message, command=text, retcode=status, output=output)
-        body = self._strip_output(text, out)
+        # The echo and the prompt are cut on the text as read, which the
+        # prompt's pattern is written against (a `\r\n` before it); the
+        # terminal's mapping (a newline read back as CR LF) is then undone
+        # once on what is left, as for an application that exited above.
+        body = self._session._unmapped(self._strip_output(text, out))  # noqa: SLF001 — intra-package: undo the terminal mapping once
         if parse is None:
             return ShellResult(status=Status.Success, value=body, command=text, output=body)
         try:
