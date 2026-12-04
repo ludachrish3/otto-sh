@@ -1,0 +1,116 @@
+# Findability tasks whose first answer is in the CLI reference and CLI topics (docs/cli/).
+# The rules for a task are in README.md beside this file.
+
+[[task]]
+id = "include-exclude-projects"
+ask = "My workspace has several projects. How do I run a command for only one of them?"
+answers = ["cli/projects"]
+source = "#594"
+
+[[task]]
+id = "first-container-deploy"
+ask = "First time: build an image and bring up a compose service on a lab host. What are the steps?"
+answers = ["cli/docker/first-deploy", "setup/tracks/docker"]
+source = "#594"
+
+[[task]]
+id = "dry-run-connects"
+ask = "Can I see what a command would do without it touching any device?"
+answers = ["cli/dry-run"]
+source = "#594"
+
+[[task]]
+id = "coverage-fail-under"
+ask = "Can otto fail my test run when my product's line coverage is under 80%?"
+answers = ["cli/cov/thresholds"]
+source = "#1453; reworded 2026-12-02 to ask whether otto can, since it has no coverage floor: runs before then are not comparable"
+
+[[task]]
+id = "copy-log-off-host"
+ask = "Copy a log file from a lab host to my laptop."
+answers = ["cli/host/get"]
+source = "a task from the reader checks of #1429's lead lines"
+
+[[task]]
+id = "delay-on-link"
+ask = "Add 100 ms of delay to the traffic between two of my lab hosts."
+answers = ["cli/link/impair"]
+source = "a task from the reader checks of #1429's lead lines"
+
+[[task]]
+id = "editor-completion"
+ask = "I'd like my editor to autocomplete and check the fields in lab.json."
+answers = ["cli/schema/editors"]
+source = "a task from the reader checks of #1429's lead lines"
+
+[[task]]
+id = "book-the-lab"
+ask = "How do I book a lab so that nobody else runs against it while I'm testing?"
+answers = ["cli/reservation/index"]
+source = "a task from the reader checks of #1429's lead lines"
+
+[[task]]
+id = "daemon-coverage-missing"
+ask = "My coverage report has no lines from a daemon that runs for the whole test session."
+answers = ["cli/cov/long-running"]
+source = "a task from the reader checks of #1429's lead lines"
+
+[[task]]
+id = "staging-permission-denied"
+ask = "otto's cleanup fails with \"Permission denied\" while removing its docker staging directory on my host. Why, and what do I do?"
+answers = ["cli/docker/index"]
+source = "#1540"
+
+[[task]]
+id = "global-option-placement"
+ask = "I put --lab at the end of my otto test command and otto rejected it. Where do options like that go?"
+answers = ["cli/global-options"]
+source = "a task for #1483's split of the CLI page: what a reader comes to that page for"
+
+[[task]]
+id = "hosts-in-a-lab"
+ask = "Before I run anything, how do I see which hosts my lab has and how they connect?"
+answers = ["cli/selecting-a-lab"]
+source = "a task for #1483's split of the CLI page: what a reader comes to that page for"
+
+[[task]]
+id = "lab-from-the-shell"
+ask = "I'm tired of typing my lab name on every command. Can my shell remember it?"
+answers = ["cli/environment-variables", "cli/selecting-a-lab", "cli/global-options"]
+source = "a task for #1483's split of the CLI page: what a reader comes to that page for"
+
+[[task]]
+id = "tab-remote-paths"
+ask = "TAB completes remote file paths on one of my hosts but not on another. Why?"
+answers = ["cli/shell-completion"]
+source = "a task for #1483's split of the CLI page: what a reader comes to that page for"
+
+[[task]]
+id = "where-are-my-logs"
+ask = "Where did otto put the logs from the run I just did?"
+answers = ["cli/output-directories", "use/joining"]
+source = "a task for #1483's split of the CLI page: what a reader comes to that page for"
+
+[[task]]
+id = "what-is-dot-otto"
+ask = "My ~/.otto folder is getting big. What is in it, and is it safe to delete?"
+answers = ["cli/workspace-home", "cli/cache/index"]
+source = "a task for #1483's split of the CLI page: what a reader comes to that page for"
+
+[[task]]
+id = "exit-codes-for-ci"
+ask = "Our CI job has to tell a failing test apart from otto itself erroring. How can it tell?"
+answers = ["cli/exit-codes"]
+source = "a task for #1483's split of the CLI page: what a reader comes to that page for"
+
+[[task]]
+id = "how-was-this-run-started"
+ask = "A colleague left me the output folder of a test run. How can I tell exactly which command and settings started it?"
+answers = ["cli/output-directories"]
+source = "a task for #1538: the command file in a run's output directory"
+
+[[task]]
+id = "which-markers-are-mine"
+ask = "Which pytest markers has my own project defined, as opposed to the ones that come with pytest?"
+answers = ["cli/test/index"]
+source = "a task for #1541: --list-markers lists each project's own markers apart from pytest's"

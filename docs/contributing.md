@@ -2280,10 +2280,15 @@ commit's site is not this pull request's to fix: record it on the pull request
 and file an issue. The places readers got stuck become the next structure and
 search fixes.
 
-The task set is `scripts/findability_tasks.toml`: each task is a question in a
-reader's own words, the pages that answer it outright, and where it came from.
-Keep it fixed between the runs you compare; a new task goes at the end, and its
-first run is its own baseline.
+The task set is `scripts/findability_tasks/`, one file per docs area: each task
+is a question in a reader's own words, the pages that answer it outright, and
+where it came from. A task goes in the file of the area its first answer page
+is in: `cli.toml` for a `cli/` page, `start.toml` for a top-level page. The
+directory's `README.md` lists the files. Two pull requests that add tasks in
+different areas then never conflict. Keep the set fixed between the runs you
+compare; a new task's first run is its own baseline. A pull request that adds a
+task tells the other sessions at work, and they agree which lands first; the
+second rebases before its gate.
 
 1. Build the site and its search index from the commit you are measuring:
    `make docs`. A study measures the built site, so a stale build measures the

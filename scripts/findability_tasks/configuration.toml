@@ -1,0 +1,44 @@
+# Findability tasks whose first answer is in Configuration (docs/configuration/).
+# The rules for a task are in README.md beside this file.
+
+[[task]]
+id = "products-without-python"
+ask = "I want to declare the product my project installs in a settings file, without writing any Python."
+answers = ["configuration/declared-products-tools", "setup/defining-products-and-tools"]
+source = "#594"
+
+[[task]]
+id = "lab-in-several-files"
+ask = "Our lab description is getting long. Can I split it across several files or directories?"
+answers = ["configuration/host-sources", "configuration/lab/files-and-membership"]
+source = "#594"
+
+[[task]]
+id = "docker-capable-host"
+ask = "How do I tell otto that one of my remote machines can run containers?"
+answers = ["configuration/lab/docker"]
+source = "#594"
+
+[[task]]
+id = "hosts-from-netbox"
+ask = "Our machines' addresses and passwords are already in NetBox. Can otto read them from there?"
+answers = ["configuration/inventory", "configuration/adopting-an-inventory"]
+source = "a task from the reader checks of #1429's lead lines"
+
+[[task]]
+id = "ci-changed-host-key"
+ask = "Our CI job fails with a changed SSH host key every time the lab is rebuilt."
+answers = ["configuration/host-keys-in-ci"]
+source = "a task from the reader checks of #1429's lead lines"
+
+[[task]]
+id = "jump-host"
+ask = "I can only reach my board through a jump host. How do I tell otto?"
+answers = ["configuration/lab/hops-and-embedded"]
+source = "a task from the reader checks of #1429's lead lines"
+
+[[task]]
+id = "where-is-my-staged-file"
+ask = "My product class overrides install. How does my code get the path on the host where otto put the product's file?"
+answers = ["configuration/declared-products-tools", "setup/options-classes", "setup/defining-products-and-tools"]
+source = "a task for #1516: staged_path names a product's staged file for a class's own install"

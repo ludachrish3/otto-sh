@@ -28,7 +28,7 @@ trail, not the reader's own account, is what a study counts.
 Three commands are for the person running a study:
 
 - ``prepare RUN [--changed BASE | --task ID ...]``: make the run directory,
-  with one wrapper per task of :data:`TASKS_FILE` (``RUN/<task id>.sh``, which
+  with one wrapper per task of :data:`TASKS_DIR` (``RUN/<task id>.sh``, which
   runs this tool with that task's trail) and ``RUN/tasks.md`` listing each
   task's question and wrapper. ``--changed BASE`` takes only the tasks whose
   answer pages the branch added or changed since BASE (a section's index or
@@ -66,7 +66,8 @@ from scripts.docs_search import INDEX_DIR  # noqa: E402
 from scripts.docs_tree import SOURCE_SUFFIXES  # noqa: E402
 
 DEFAULT_SITE = REPO_ROOT / "docs" / "_build" / "html"
-TASKS_FILE = REPO_ROOT / "scripts" / "findability_tasks.toml"
+TASKS_DIR = REPO_ROOT / "scripts" / "findability_tasks"
+"""One ``<area>.toml`` per docs area; its ``README.md`` says which task goes where."""
 # The pages a reader comes to the site for; maintainer pages (architecture/,
 # api/, contributing, release notes) are not studied.
 USER_SECTIONS = ("setup/", "configuration/", "cli/", "extend/", "use/")
@@ -310,11 +311,39 @@ def format_page(
     return "\n".join(lines), [p for _, p in links], nav
 
 
-def load_tasks(path: Path = TASKS_FILE) -> list[dict]:
-    """Return the task set: each task's ``id``, ``ask``, ``answers`` and ``source``."""
+def task_area(task: dict) -> str:
+    """Return the area file a task belongs in: its first answer page's section.
+
+    A top-level page (``installation``, ``tasks``, ...) is in ``start``.
+    """
+    first = task["answers"][0]
+    return first.split("/")[0] if "/" in first else "start"
+
+
+def load_tasks(directory: Path = TASKS_DIR) -> list[dict]:
+    """Return the task set: each task's ``id``, ``ask``, ``answers`` and ``source``.
+
+    Every ``*.toml`` in *directory* is read, in name order. Raises
+    :class:`StudyError` when there is no task file, and when two tasks share
+    an id, in one file or two.
+    """
     import tomli
 
-    return tomli.loads(path.read_text(encoding="utf-8"))["task"]
+    paths = sorted(directory.glob("*.toml"))
+    if not paths:
+        raise StudyError(f"no task file (*.toml) in {directory}")
+    tasks: list[dict] = []
+    seen: dict[str, str] = {}
+    for path in paths:
+        for task in tomli.loads(path.read_text(encoding="utf-8")).get("task", []):
+            where = seen.get(task["id"])
+            if where == path.name:
+                raise StudyError(f"task {task['id']} is twice in {path.name}")
+            if where:
+                raise StudyError(f"task {task['id']} is in {where} and {path.name}")
+            seen[task["id"]] = path.name
+            tasks.append(task)
+    return tasks
 
 
 def score_task(task: dict, trail: list[dict] | None) -> dict:
@@ -481,7 +510,7 @@ def pick_tasks(
         known = {t["id"]: t for t in tasks}
         unknown = [i for i in ids if i not in known]
         if unknown:
-            raise StudyError(f"no task {', '.join(unknown)} in {TASKS_FILE.name}")
+            raise StudyError(f"no task {', '.join(unknown)} in {TASKS_DIR.name}/")
         return [known[i] for i in ids], []
     if whole or (added is None and changed is None):
         return tasks, []
@@ -491,7 +520,7 @@ def pick_tasks(
         raise StudyError(
             "no task answers the new page(s) "
             + ", ".join(orphans)
-            + f": add each one's question to {TASKS_FILE.name}"
+            + f": add each one's question to its area's file in {TASKS_DIR.name}/"
         )
     touched = [*(added or []), *(changed or [])]
     picked = [t for t in tasks if any(_covers(p, t) for p in touched)]
