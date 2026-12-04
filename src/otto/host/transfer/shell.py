@@ -217,20 +217,20 @@ GET IS UNAFFECTED AND IS NOT BUDGETED. It sends a short ``dd | base64``
 command and receives long OUTPUT, which no line discipline bounds: 16 KiB in
 0.4 s and 256 KiB in 2.9 s on the same guest that could not PUT 3000 bytes.
 
-THE ``run()`` GUARD DOES NOT REACH HERE, AND THAT IS THE POINT.
-:func:`otto.host.session.refuse_if_typed_line_would_be_cut` now refuses an
+THE ``run()`` GUARD REACHES HERE TOO, SO THE BUDGET IS WHAT KEEPS IT QUIET.
+:func:`otto.host.session.refuse_if_typed_line_would_be_cut` refuses an
 over-long typed line on an ash host, reading the same
-``run-command-line-length`` record -- but it is called from
-``SessionManager.run_cmd``, which is ``Host.run()``'s per-command path, and
-NOT from ``ShellSession.run_cmd``, which is where the pooled exec session
-above would meet it. Pushed one layer down it would refuse every chunk
-command on a telnet or proxied-login BusyBox host rather than transfer it,
-turning the bounded, loud, verified-against failure described below into a
-hard block on the backend those devices depend on. Pinned by
-``tests/unit/host/test_run_line_length.py``'s ``TestTheRefusalIsScoped``.
+``run-command-line-length`` record, in ``otto.host.session._log_and_run``:
+the one live step of ``Host.run()``, of a pooled ``exec()`` and of a named
+session's ``run()``, so a chunk command over the line would be refused
+rather than transferred. The budget above sizes every chunk line under the
+same ceiling (:func:`otto.host.session.typed_line_ceiling`), so a transfer
+is never refused. Pinned by ``tests/unit/host/test_run_line_length.py``'s
+``TestTheRefusalIsScoped``.
 
-What that would cost was called bounded here before anything had measured it,
-and the bed then measured it: the failure IS loud. A chunk line is sent as
+What a cut chunk line would cost, were the budget wrong, was called bounded
+here before anything had measured it, and the bed then measured it: the
+failure IS loud. A chunk line is sent as
 otto's own command, so the quote that makes a cut loud is the one around the
 whole command (the ``eval '...'`` of ``own_body``): truncation lands inside
 it, and the far side gets an unterminated quote rather than a valid shorter

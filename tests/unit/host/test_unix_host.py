@@ -22,7 +22,7 @@ from pydantic import SecretStr
 
 from otto.host import HostSession, UnixHost
 from otto.host.capability_grid import UserSupport
-from otto.host.command_frame import ExecInput
+from otto.host.command_frame import BashFrame, ExecInput
 from otto.host.connections import _UserConnections
 from otto.host.element import Element
 from otto.host.host import DEFAULT_COMMAND_TIMEOUT, _ProbeAnswer
@@ -567,6 +567,9 @@ class TestCommandExecution:
     def _mock_session(self, result: CommandResult) -> MagicMock:
         """Create a mock ShellSession that returns a fixed CommandResult."""
         session = MagicMock(spec=ShellSession)
+        # Every real ShellSession sets its frame in __init__; the shared
+        # run step reads it to judge the typed line.
+        session._frame = BashFrame()
         session.alive = True
         session.run_cmd = AsyncMock(return_value=result)
         session.close = AsyncMock()
@@ -2264,6 +2267,9 @@ class TestOpenSession:
     def _mock_shell_session(self, alive: bool = True) -> MagicMock:
         ok = CommandResult(command="echo hi", value="hi", status=Status.Success, retcode=0)
         session = MagicMock(spec=ShellSession)
+        # Every real ShellSession sets its frame in __init__; the shared
+        # run step reads it to judge the typed line.
+        session._frame = BashFrame()
         session.alive = alive
         session.run_cmd = AsyncMock(return_value=ok)
         session.send = AsyncMock()
@@ -2586,6 +2592,7 @@ class TestHostSessionProxy:
     ) -> tuple[HostSession, MagicMock]:
         ok = CommandResult(command="echo hi", value="hi", status=Status.Success, retcode=0)
         shell = MagicMock(spec=ShellSession)
+        shell._frame = BashFrame()  # set by every real ShellSession's __init__
         shell.alive = alive
         shell.run_cmd = AsyncMock(return_value=ok)
         shell.send = AsyncMock()

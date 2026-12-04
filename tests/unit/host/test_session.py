@@ -2342,6 +2342,7 @@ async def test_the_pool_is_never_built_on_a_console_term_and_exec_still_succeeds
         alive=True,
         echoes=False,
         reads_a_terminal=True,
+        _frame=None,
         current_user="test",
         run_cmd=run_cmd,
         _refuse_untypable=lambda *, cmd, host: None,
