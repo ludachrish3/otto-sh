@@ -1224,6 +1224,15 @@ class OfflineCell:
     target: str
     platforms: "tuple[str, ...]"
 
+    @property
+    def environment(self) -> str:
+        """The ``[tool.uv] environments`` entry an air-gapped project here locks for.
+
+        docs/installation.md, "Creating the project inside the gap". musl and
+        glibc share it: the markers do not name the C library.
+        """
+        return f"sys_platform == '{self.sys_platform}' and platform_machine == '{self.machine}'"
+
 
 # The platforms the offline install is proved on, each by nightly's
 # `packaging-offline` jobs (one runner per cell) and the docs' Step 1 platform
@@ -1315,6 +1324,10 @@ def _expected_binding(session: nox.Session, cell: OfflineCell) -> str:
     return said.strip()
 
 
+WHEEL_SMOKE = Path(__file__).resolve().parent / "scripts" / "wheel_smoke.py"
+"""The installed-otto smoke; anchored to this file, since sessions change directory."""
+
+
 def _smoke_wheel(session: nox.Session, runtime: Path) -> None:
     """Install the built wheel with ``--no-deps`` over the *runtime* requirements, then smoke it.
 
@@ -1328,9 +1341,8 @@ def _smoke_wheel(session: nox.Session, runtime: Path) -> None:
     binding = _expected_binding(session, _host_cell(session))
     session.install("-r", str(runtime))
     session.install("--no-deps", str(wheel))
-    script = Path("scripts/wheel_smoke.py").resolve()
     session.chdir(_scratch(session, "smoke"))
-    session.run("python", str(script), str(wheel), f"--binding={binding}")
+    session.run("python", str(WHEEL_SMOKE), str(wheel), f"--binding={binding}")
 
 
 @nox.session(python=[PRIMARY_PYTHON])
@@ -1445,7 +1457,10 @@ def packaging_offline(session: nox.Session) -> None:
     ``scripts/wheel_smoke.py --installed-only`` checks that the installed
     otto is the wheel, file for file, and that the installed
     ``otto.libsonnet`` renders under the binding the cell's marker installs.
-    The fresh venv's ``site-packages`` size is printed. On the primary Python the
+    The fresh venv's ``site-packages`` size is printed. Then the page's
+    project flow ("Creating the project inside the gap", :func:`_air_gap_project`)
+    runs over the same directory, with no index and no network, and the
+    project's ``.venv`` gets the same check. On the primary Python the
     cell's target is also resolved, binary-only, for the next Python
     (``EXPECTED_315``), which no interpreter here can install on.
 
@@ -1511,16 +1526,82 @@ def packaging_offline(session: nox.Session) -> None:
         site = Path(purelib.strip())
         size = sum(f.stat().st_size for f in site.rglob("*") if f.is_file())
         session.log(f"fresh venv site-packages: {size} bytes ({size / 2**20:.1f} MiB) in {site}")
-    script = Path("scripts/wheel_smoke.py").resolve()
-    session.chdir(_scratch(session, "installed"))
+    _smoke_installed(session, python, wheel, binding, "installed")
+    project = _air_gap_project(session, cell, wheels, python, root / "project")
+    _smoke_installed(session, venv_python(project / ".venv"), wheel, binding, "project")
+
+
+def _smoke_installed(
+    session: nox.Session, python: Path, wheel: Path, binding: str, scratch: str
+) -> None:
+    """Run ``scripts/wheel_smoke.py --installed-only`` under *python*, from a scratch directory.
+
+    The installed-otto check for every venv :func:`packaging_offline` builds:
+    otto is the wheel, file for file, and ``otto.libsonnet`` renders under
+    *binding*. The scratch directory keeps the checkout off ``sys.path``.
+    """
+    session.chdir(_scratch(session, scratch))
     session.run(
         str(python),
-        str(script),
+        str(WHEEL_SMOKE),
         str(wheel),
         f"--binding={binding}",
         "--installed-only",
         external=True,
     )
+
+
+def _air_gap_project(
+    session: nox.Session, cell: OfflineCell, wheels: Path, python: Path, project: Path
+) -> Path:
+    """Create the air-gapped project docs/installation.md describes and ``uv add otto-sh`` to it.
+
+    The page's file for this cell: ``environments`` is the cell's entry, and
+    ``requires-python`` names exactly the Python Step 1 staged (this
+    session's), as the page requires of a bundle trimmed to fewer Pythons.
+    An open-ended ``requires-python`` makes uv lock for Pythons the bundle
+    has no wheels for, and fail (#1588). The page's index is the wheels
+    directory itself, read through ``--no-index --find-links``, which offers
+    uv the same files a Tier 2 index serving that directory does;
+    ``--offline`` keeps uv off the network. A scratch cache and
+    ``UV_NO_CONFIG`` keep a developer's cache or ``uv.toml`` out of the
+    resolve. Returns *project*.
+    """
+    project.mkdir()
+    (project / "pyproject.toml").write_text(
+        "[project]\n"
+        'name = "my-project-tests"\n'
+        'version = "0.1.0"\n'
+        f'requires-python = "=={session.python}.*"\n'
+        "dependencies = []\n"
+        "\n"
+        "[tool.uv]\n"
+        "package = false\n"
+        f'environments = ["{cell.environment}"]\n',
+        encoding="utf-8",
+    )
+    env = {
+        # nox points uv at the session's venv; the page's project syncs its own.
+        "UV_PROJECT_ENVIRONMENT": str(project / ".venv"),
+        "UV_CACHE_DIR": str(project.parent / "uv-cache"),
+        "UV_NO_CONFIG": "1",
+        "UV_PYTHON_DOWNLOADS": "never",
+    }
+    session.run(
+        "uv",
+        "add",
+        f"--directory={project}",
+        "--offline",
+        "--no-index",
+        "--find-links",
+        str(wheels),
+        "--python",
+        str(python),
+        "otto-sh",
+        env=env,
+        external=True,
+    )
+    return project
 
 
 @nox.session(python=[PRIMARY_PYTHON])

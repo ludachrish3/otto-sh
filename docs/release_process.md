@@ -361,8 +361,13 @@ Pushing a `v*` tag fires [`.github/workflows/release.yml`](https://github.com/lu
   names and on every supported Python (nox session `packaging_offline`):
   Step 1's `pip download` of the built wheel for that platform's tags, a
   fresh venv that installs it with no index, the same identity check and
-  library render. A red cell whose download fails names the dependency that
-  no longer ships a wheel for that platform and Python; a red render names
+  library render. Then the page's
+  {ref}`project inside the gap <air-gap-create-project>`: a project whose
+  `environments` is the cell's platform and whose `requires-python` is that
+  one Python runs `uv add otto-sh` offline from the same directory, and its
+  `.venv` gets the same check. A red cell whose download fails names the
+  dependency that no longer ships a wheel for that platform and Python; a red
+  `uv add` names the package the lock could not find; a red render names
   the binding. The platforms, their tags and bindings are one table,
   `OFFLINE_CELLS` in `noxfile.py`.
 - **publish** uploads to PyPI via OIDC, gated by the `pypi` GitHub
