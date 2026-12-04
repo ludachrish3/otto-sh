@@ -136,11 +136,11 @@ source = "a task for #1524: whether a Docker-only project needs [project]"
 [[task]]
 id = "docker-host-pin-required"
 ask = "Is there anything I have to record about the docker machine in the lab file before I can deploy to it, or can I deploy straight away?"
-answers = ["cli/docker/first-deploy"]
+answers = ["cli/docker/first-deploy", "configuration/lab/docker"]
 source = "a task for #1524: whether the probe pin is required for a Docker project"
 
 [[task]]
 id = "docker-container-stops-after-up"
 ask = "I brought my stack up but otto says no container was running and it registered no host. What's wrong with my image?"
-answers = ["cli/docker/first-deploy"]
+answers = ["cli/docker/first-deploy", "setup/tracks/docker"]
 source = "a task for #1524: a compose service needs a long-running main process"

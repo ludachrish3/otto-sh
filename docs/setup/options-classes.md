@@ -243,6 +243,47 @@ Why a hook should read classes that cover every command
 it runs under is on the advanced page, in
 [Which commands run which hook](options-advanced.md#which-commands-run-which-hook).
 
+(option-value-sources)=
+## Where a value comes from
+
+On a command that offers a class's flags, each field's value comes from the
+first of these that gives one:
+
+1. its flag on the command line;
+2. an environment variable, when the field names one with
+   `typer.Option(envvar=...)`;
+3. the field's default.
+
+A settings file cannot give a value to a flag you registered. To let a shell or
+a CI job set `debug_level` without typing the flag, name a variable:
+
+```python
+from typing import Annotated
+
+import typer
+
+import otto
+
+
+@otto.options(verbs=otto.EVERY_VERB)
+class Acme:
+    debug_level: Annotated[
+        int, typer.Option(envvar="ACME_DEBUG", help="Product debug log level.")
+    ] = 0
+```
+
+`ACME_DEBUG=3 otto run install` then runs as `--debug-level 3` does, and
+`ACME_DEBUG=3 otto run install --debug-level 1` uses `1`.
+
+The variable is read only where the flag is offered: a command the class does
+not cover, or a run in which its project does not take part
+([When a project is out of scope](options-advanced.md#when-a-project-is-out-of-scope)),
+reads the default with the variable set. A class can also read a value given to
+a field of the same name in another class
+([The name is the key](options-advanced.md#the-name-is-the-key)), and a script or
+a unit test gives values without a command line
+([Setting values in a script or a unit test](options-advanced.md#setting-values-in-a-script-or-a-unit-test)).
+
 ## Validating fields
 
 `@otto.options` makes the class a pydantic dataclass, so you can add

@@ -351,6 +351,42 @@ def test_the_validating_fields_block_rejects_a_negative_level_with_the_page_text
     assert usage_error_from(caught.value).format_message() == shown
 
 
+def test_the_value_sources_block_reads_its_variable_and_the_flag_wins(monkeypatch):
+    """The page's ``envvar=`` class: the variable sets the value, the flag beats it."""
+    import inspect
+
+    import typer
+    from typer.testing import CliRunner
+
+    from otto.params import options_params
+
+    page = _PAGE.read_text(encoding="utf-8")
+    fences = re.findall(r"^```python\n(.*?)^```$", page, re.MULTILINE | re.DOTALL)
+    (source,) = [f for f in fences if 'envvar="ACME_DEBUG"' in f]
+    namespace: dict = {}
+    exec(compile(source, str(_PAGE), "exec"), namespace)  # noqa: S102
+    seen: list[int] = []
+
+    def install(**values: int) -> None:
+        seen.append(values["debug_level"])
+
+    install.__signature__ = inspect.Signature(options_params(namespace["Acme"]))  # type: ignore[attr-defined]
+    app = typer.Typer()
+    app.command()(install)
+    monkeypatch.delenv("ACME_DEBUG", raising=False)
+    runner = CliRunner()
+    cases = (
+        ([], {}),
+        ([], {"ACME_DEBUG": "3"}),
+        (["--debug-level", "1"], {"ACME_DEBUG": "3"}),
+    )
+    for args, env in cases:
+        result = runner.invoke(app, args, env=env)
+        assert result.exit_code == 0, result.output
+    assert seen == [0, 3, 1]
+    assert "`ACME_DEBUG=3 otto run install` then runs as `--debug-level 3` does" in page
+
+
 _ADVANCED = CHECKOUT_ROOT / "docs" / "setup" / "options-advanced.md"
 
 

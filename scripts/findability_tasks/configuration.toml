@@ -42,3 +42,15 @@ id = "where-is-my-staged-file"
 ask = "My product class overrides install. How does my code get the path on the host where otto put the product's file?"
 answers = ["configuration/declared-products-tools", "setup/options-classes", "setup/defining-products-and-tools"]
 source = "a task for #1516: staged_path names a product's staged file for a class's own install"
+
+[[task]]
+id = "two-projects-one-run"
+ask = "I have two otto projects. Can one otto command use both of them together, and how do I set that up?"
+answers = ["configuration/settings", "overview", "installation"]
+source = "a task for #1543: several projects in one run"
+
+[[task]]
+id = "flag-in-every-project"
+ask = "We load three otto projects together. I added a flag in one of them; will it be there whichever project's commands I run, and when would it vanish?"
+answers = ["configuration/settings", "setup/options-advanced"]
+source = "a task for #1543: the issue's acceptance task, an option that applies to every project"
