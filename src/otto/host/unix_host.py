@@ -1327,9 +1327,9 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
             return Result(
                 status=Status.Error,
                 value=[],
-                msg=f"reading /proc/modules failed: {result.value.strip()}",
+                msg=f"reading /proc/modules failed: {result.output.strip()}",
             )
-        mods = [line.split()[0] for line in result.value.splitlines() if line.strip()]
+        mods = [line.split()[0] for line in result.output.splitlines() if line.strip()]
         return Result(status=Status.Success, value=mods)
 
     async def login_home(self) -> Path:
@@ -1368,12 +1368,12 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
             )
 
         if not probe.status.is_ok:
-            raise refused(probe.value)  # whatever it printed, an absolute path included
+            raise refused(probe.output)  # whatever it printed, an absolute path included
         try:
             # One absolute path on one line: a banner printed after the value
             # leaves an INTERIOR newline, and `Path("/home/v\nmotd")` is a
             # legal Path that would simply be cached and staged into forever.
-            home = read_value(probe.value, AbsolutePath(), what="the login home")
+            home = read_value(probe.output, AbsolutePath(), what="the login home")
         except CommandValueError as err:
             raise refused(err.text) from err
         self.cached_login_home = Path(home)
@@ -1436,7 +1436,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         if result.status.is_ok:
             return Result(status=Status.Success)
         return Result(
-            status=Status.Error, msg=f"insmod {resolved} failed: {result.only.value.strip()}"
+            status=Status.Error, msg=f"insmod {resolved} failed: {result.only.output.strip()}"
         )
 
     @cli_exposed(
@@ -1469,7 +1469,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         if result.status.is_ok:
             return Result(status=Status.Success)
         return Result(
-            status=Status.Error, msg=f"rmmod {resolved} failed: {result.only.value.strip()}"
+            status=Status.Error, msg=f"rmmod {resolved} failed: {result.only.output.strip()}"
         )
 
     ####################
@@ -1643,7 +1643,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                 status=Status.Failed,
                 msg=(
                     f"{self.name}: {command!r} exited non-zero and the host is "
-                    f"still running: {result.only.value.strip()}"
+                    f"still running: {result.only.output.strip()}"
                 ),
             )
         return Result(status=Status.Success)

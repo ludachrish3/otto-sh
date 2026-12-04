@@ -28,7 +28,7 @@ import logging
 
 
 def log_lines(value: str) -> list[str]:
-    r"""Return the lines the host log shows for a command whose ``value`` is *value*.
+    r"""Return the lines the host log shows for a command whose ``output`` is *value*.
 
     *value* split on ``\n`` and on nothing else: a blank line, leading and
     trailing spaces and a program's own ``\r`` are kept, and an empty *value*

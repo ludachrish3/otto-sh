@@ -249,5 +249,5 @@ async def dial_via_hop(
     except Exception as exc:  # noqa: BLE001
         detail = f"hop {hop_id}: {type(exc).__name__}: {exc}"
         return DialOutcome(state="not-checkable", detail=detail)
-    text = str(result.value)
+    text = result.output
     return _outcome_from_hop_output(text, hop_id, timeout)

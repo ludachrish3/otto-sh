@@ -135,7 +135,7 @@ def _dut_answering(result: CommandResult) -> SimpleNamespace:
 async def test_the_e2e_helper_refuses_a_tool_that_failed(monkeypatch):
     tools = _tools_module(monkeypatch)
     failed = CommandResult(
-        status=Status.Failed, value="boom", command="/tmp/quickstart/shout x", retcode=2
+        status=Status.Failed, output="boom", command="/tmp/quickstart/shout x", retcode=2
     )
     monkeypatch.setattr(tools, "get_host", lambda _name: _dut_answering(failed))
     with pytest.raises(tools.ToolFailedError, match=r"/tmp/quickstart/shout x.*exit code 2"):
@@ -147,7 +147,7 @@ async def test_the_e2e_helper_says_a_tool_timed_out(monkeypatch):
     tools = _tools_module(monkeypatch)
     timed_out = CommandResult(
         status=Status.Error,
-        value="Command timed out after 5s",
+        output="Command timed out after 5s",
         command="/tmp/quickstart/shout x",
         retcode=-1,
         timed_out=True,
@@ -166,7 +166,7 @@ async def test_the_e2e_helper_says_a_killed_tool_did_not_finish(monkeypatch):
     """A signal kill or a lost session also leaves retcode -1, with no timeout."""
     tools = _tools_module(monkeypatch)
     killed = CommandResult(
-        status=Status.Failed, value="", command="/tmp/quickstart/shout x", retcode=-1
+        status=Status.Failed, output="", command="/tmp/quickstart/shout x", retcode=-1
     )
     monkeypatch.setattr(tools, "get_host", lambda _name: _dut_answering(killed))
     with pytest.raises(tools.ToolFailedError) as raised:
@@ -180,7 +180,7 @@ async def test_the_e2e_helper_says_a_killed_tool_did_not_finish(monkeypatch):
 @pytest.mark.asyncio
 async def test_the_e2e_helper_names_a_product_dut_does_not_have(monkeypatch):
     tools = _tools_module(monkeypatch)
-    ok = CommandResult(status=Status.Success, value="", command="", retcode=0)
+    ok = CommandResult(status=Status.Success, output="", command="", retcode=0)
     monkeypatch.setattr(tools, "get_host", lambda _name: _dut_answering(ok))
     with pytest.raises(LookupError, match=r"'nope'.*dut"):
         await tools.run_tool("nope", "x")
@@ -190,7 +190,7 @@ async def test_the_e2e_helper_names_a_product_dut_does_not_have(monkeypatch):
 async def test_the_e2e_helper_returns_what_a_tool_printed(monkeypatch):
     tools = _tools_module(monkeypatch)
     ok = CommandResult(
-        status=Status.Success, value="X", command="/tmp/quickstart/shout x", retcode=0
+        status=Status.Success, output="X", command="/tmp/quickstart/shout x", retcode=0
     )
     dut = _dut_answering(ok)
     monkeypatch.setattr(tools, "get_host", lambda _name: dut)

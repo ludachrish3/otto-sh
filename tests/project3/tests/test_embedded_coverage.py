@@ -142,10 +142,10 @@ async def _call(host: EmbeddedHost, fn: str, timeout: float = 60) -> None:
     ext = _extension(host)
     loader = _loader_of(host)
     result = await host.exec(loader.call_command(ext, fn), timeout=timeout)
-    if loader.reports_not_loaded(result.value, ext):
+    if loader.reports_not_loaded(result.output, ext):
         raise RuntimeError(f"call_fn {fn}: extension {ext} is not resident on {host.id}")
     if result.status != Status.Success:
-        raise RuntimeError(f"call_fn {fn} failed on {host.id}: {result.value}")
+        raise RuntimeError(f"call_fn {fn} failed on {host.id}: {result.output}")
 
 
 async def _install_everywhere() -> list[EmbeddedHost]:
@@ -293,9 +293,9 @@ async def _dump_counters(host: EmbeddedHost) -> dict[tuple[str, int], list[int]]
     command = _loader_of(host).call_command(product.name, product.dump_fn)
     result = await host.exec(command, timeout=120)
     if result.status != Status.Success:
-        raise RuntimeError(f"{command} failed on {host.id}: {result.value}")
-    blocks = decode_cov_dump(result.value)
-    assert blocks, f"{command} on {host.id} decoded no .gcda:\n{result.value[-2000:]}"
+        raise RuntimeError(f"{command} failed on {host.id}: {result.output}")
+    blocks = decode_cov_dump(result.output)
+    assert blocks, f"{command} on {host.id} decoded no .gcda:\n{result.output[-2000:]}"
     return {
         (name, ident): values
         for name, gcda in sorted(blocks.items())
@@ -429,7 +429,7 @@ class TestEmbeddedCounterReset:
             call = _loader_of(host).call_command(product.name, "no_such_fn")
             raw = await host.exec(call, timeout=60)
             assert raw.status is Status.Success, f"{host.id}: {call} -> {raw.status}"
-            assert raw.value == "", f"{host.id}: {call} printed {raw.value!r}"
+            assert raw.output == "", f"{host.id}: {call} printed {raw.output!r}"
 
             result = await missing.reset_coverage(host=host)
 
@@ -453,8 +453,8 @@ class TestEmbeddedCounterReset:
             )
             call = _loader_of(host).call_command(absent.name, absent.reset_fn)
             raw = await host.exec(call, timeout=60)
-            assert f"No such extension {absent.name}" in raw.value, (
-                f"{host.id}: {call} -> {raw.status} {raw.value!r}"
+            assert f"No such extension {absent.name}" in raw.output, (
+                f"{host.id}: {call} -> {raw.status} {raw.output!r}"
             )
 
             result = await absent.reset_coverage(host=host)

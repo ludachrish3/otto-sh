@@ -435,11 +435,11 @@ async def probe_ownership(
         raise HostUnreachableError(
             f"{parent.id}: reading the type, owner and mode of {where} never completed"
         )
-    probe = _read_ownership(str(result.value), paths)
+    probe = _read_ownership(result.output, paths)
     if probe is None:
         raise StagingRefusedError(
             f"{parent.id}: could not read the type, owner and mode of {where}; "
-            f"the parent answered {str(result.value).strip()!r}"
+            f"the parent answered {result.output.strip()!r}"
         )
     return probe
 
@@ -851,8 +851,8 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
             ~otto.result.CommandNotRunError: this is a dry run (from the probe).
         """
         result = await self._probe_container(log)
-        if result.status.is_ok and result.value.strip():
-            return result.value.strip().splitlines()[0]
+        if result.status.is_ok and result.output.strip():
+            return result.output.strip().splitlines()[0]
         return ""
 
     async def _resolve_for_use(self) -> str:
@@ -896,21 +896,21 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
             raise HostUnreachableError(
                 f"Container {self.id!r}: its parent {parent!r} could not complete the "
                 f"probe for its running container (`{probe}`): "
-                f"{result.value.strip() or result.status.name}"
+                f"{result.output.strip() or result.status.name}"
             )
         if not result.status.is_ok:
             raise ContainerNotRunningError(
                 f"Container {self.id!r} could not be checked: the probe for its running "
                 f"container failed on parent {parent!r}. `{probe}` exited "
                 f"{result.retcode} ({result.status.name}): "
-                f"{result.value.strip() or '(no output)'}. otto does not start "
+                f"{result.output.strip() or '(no output)'}. otto does not start "
                 f"containers on use. Check docker on {parent!r}, then bring the "
                 f"stack up: from the shell, `otto docker compose up {self.project}`; "
                 f"from Python, `otto.docker.deploy({self.project!r})` or "
                 f"`otto.docker.compose_up(...)`."
             )
-        if result.value.strip():
-            return result.value.strip().splitlines()[0]
+        if result.output.strip():
+            return result.output.strip().splitlines()[0]
         return ""
 
     def _effective_user(self, user: "str | None") -> "str | None":
@@ -1228,7 +1228,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
 
         Declines a dry run HERE rather than relabelling the parent's decline
         below, for three reasons that all point the same way. The parent
-        returns a :class:`~otto.result.NotRunResult` whose ``value`` raises by
+        returns a :class:`~otto.result.NotRunResult` whose ``output`` raises by
         contract, and ``dataclasses.replace`` reads every init field — so the
         relabel line, whose only job is cosmetic, would be where the contract
         fired. The parent's decline also names the ``docker exec`` WRAPPER, and
@@ -1504,7 +1504,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         try:
             mkdir = await exec_own(self.parent, f"mkdir -p {path_operand(stage)}")
             if not mkdir.status.is_ok:
-                msg = f"failed to create staging dir on parent: {mkdir.value}"
+                msg = f"failed to create staging dir on parent: {mkdir.output}"
                 return aggregate_transfer(
                     per_file={f: Result(status=Status.Error, msg=msg) for f in files}
                 )
@@ -1540,7 +1540,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
                     timeout=float("inf"),
                 )
                 if not cp.status.is_ok:
-                    per_file[f] = Result(status=Status.Error, msg=f"docker cp failed: {cp.value}")
+                    per_file[f] = Result(status=Status.Error, msg=f"docker cp failed: {cp.output}")
                 else:
                     per_file[f] = Result(status=Status.Success, value=dest_dir / f.name)
             # chown BEFORE chmod: chown-ing an already-chmod'd file clears
@@ -1579,7 +1579,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
                                     msg=(
                                         f"{f}: transferred, but setting mode "
                                         f"0o{resolved_mode:o} failed: "
-                                        f"{chmod.value or f'chmod exited {chmod.retcode}'}"
+                                        f"{chmod.output or f'chmod exited {chmod.retcode}'}"
                                     ),
                                 )
             return aggregate_transfer(per_file=per_file)
@@ -1612,7 +1612,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
                     value=r.value,
                     msg=(
                         f"{f}: transferred, but chown to {effective!r} failed: "
-                        f"{chown.value or f'chown exited {chown.retcode}'}"
+                        f"{chown.output or f'chown exited {chown.retcode}'}"
                     ),
                 )
 
@@ -1680,7 +1680,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         try:
             mkdir = await exec_own(self.parent, f"mkdir -p {path_operand(stage)}")
             if not mkdir.status.is_ok:
-                msg = f"failed to create staging dir on parent: {mkdir.value}"
+                msg = f"failed to create staging dir on parent: {mkdir.output}"
                 return aggregate_transfer(
                     per_file={f: Result(status=Status.Error, msg=msg) for f in files}
                 )
@@ -1700,7 +1700,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
                 if not cp.status.is_ok:
                     # One file's docker cp failure is that file's own entry;
                     # the files that DID stage are still fetched below.
-                    per_file[f] = Result(status=Status.Error, msg=f"docker cp failed: {cp.value}")
+                    per_file[f] = Result(status=Status.Error, msg=f"docker cp failed: {cp.output}")
                 else:
                     staged_paths.append(staged)
 

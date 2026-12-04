@@ -408,7 +408,7 @@ async def test_a_timed_out_install_command_says_it_timed_out(caplog_host):
 
     timed_out = CommandResult(
         status=Status.Error,
-        value="Command timed out after 30.0s",
+        output="Command timed out after 30.0s",
         command="/opt/stack/apigw 8080 &",
         retcode=-1,
         timed_out=True,
@@ -426,7 +426,7 @@ async def test_a_failed_install_command_names_its_exit_and_first_line(caplog_hos
 
     failed = CommandResult(
         status=Status.Failed,
-        value="cp: cannot stat '/opt/stack/apigw': No such file or directory\nmore",
+        output="cp: cannot stat '/opt/stack/apigw': No such file or directory\nmore",
         command="cp /opt/stack/apigw /usr/bin",
         retcode=1,
     )

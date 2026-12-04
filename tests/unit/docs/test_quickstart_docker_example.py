@@ -281,7 +281,7 @@ def _hosts(result: CommandResult, seen: "list[tuple[str, str]]"):
 async def test_the_helper_runs_a_container_product_in_its_container(monkeypatch, name):
     tools = _tools(monkeypatch)
     seen: "list[tuple[str, str]]" = []
-    ok = CommandResult(status=Status.Success, value="out", command="", retcode=0)
+    ok = CommandResult(status=Status.Success, output="out", command="", retcode=0)
     monkeypatch.setattr(tools, "get_host", _hosts(ok, seen))
     assert await tools.run_tool(name, "a b") == "out"
     assert seen == [
@@ -296,7 +296,7 @@ async def test_the_helper_runs_a_container_product_in_its_container(monkeypatch,
 async def test_the_helper_runs_the_image_product_through_docker_exec_on_the_parent(monkeypatch):
     tools = _tools(monkeypatch)
     seen: "list[tuple[str, str]]" = []
-    ok = CommandResult(status=Status.Success, value="[2] a b", command="", retcode=0)
+    ok = CommandResult(status=Status.Success, output="[2] a b", command="", retcode=0)
     monkeypatch.setattr(tools, "get_host", _hosts(ok, seen))
     assert await tools.run_tool("banner", "a b") == "[2] a b"
     assert seen == [
@@ -311,7 +311,7 @@ async def test_the_helper_runs_the_image_product_through_docker_exec_on_the_pare
 async def test_the_helper_refuses_a_tool_that_failed(monkeypatch):
     tools = _tools(monkeypatch)
     failed = CommandResult(
-        status=Status.Failed, value="boom", command="/opt/quickstart/shout x", retcode=2
+        status=Status.Failed, output="boom", command="/opt/quickstart/shout x", retcode=2
     )
     monkeypatch.setattr(tools, "get_host", _hosts(failed, []))
     with pytest.raises(
@@ -324,7 +324,7 @@ async def test_the_helper_refuses_a_tool_that_failed(monkeypatch):
 async def test_the_helper_names_a_product_neither_host_has(monkeypatch):
     tools = _tools(monkeypatch)
     seen: "list[tuple[str, str]]" = []
-    ok = CommandResult(status=Status.Success, value="", command="", retcode=0)
+    ok = CommandResult(status=Status.Success, output="", command="", retcode=0)
     monkeypatch.setattr(tools, "get_host", _hosts(ok, seen))
     with pytest.raises(LookupError, match=rf"'nope'.*{CONTAINER}.*docker-host"):
         await tools.run_tool("nope", "x")

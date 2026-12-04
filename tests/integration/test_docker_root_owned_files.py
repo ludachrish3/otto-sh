@@ -202,16 +202,16 @@ async def _container(parent, key: str) -> str:
         f"--filter label=com.docker.compose.service={SERVICE} "
         "--filter label=com.docker.compose.oneoff=False",
     )
-    assert result.is_ok, f"no running {SERVICE}: {result.value!r}"
-    assert result.value, f"no running {SERVICE}: {result.value!r}"
-    return result.value
+    assert result.is_ok, f"no running {SERVICE}: {result.output!r}"
+    assert result.output, f"no running {SERVICE}: {result.output!r}"
+    return result.output
 
 
 async def _as_root(parent, key: str, script: str) -> None:
     """Run *script* inside *key*'s root service container."""
     cid = await _container(parent, key)
     made = await exec_own(parent, f"docker exec {shlex.quote(cid)} sh -c {shlex.quote(script)}")
-    assert made.is_ok, made.value
+    assert made.is_ok, made.output
 
 
 async def _write_as_root(parent, key: str, mount: str, name: str) -> None:
@@ -220,20 +220,20 @@ async def _write_as_root(parent, key: str, mount: str, name: str) -> None:
 
 
 async def _ls(parent, path: Path | str) -> str:
-    return (await parent.exec(f"ls -laR {shlex.quote(str(path))} 2>&1")).value
+    return (await parent.exec(f"ls -laR {shlex.quote(str(path))} 2>&1")).output
 
 
 async def _gone(parent, path: Path | str) -> bool:
     q = shlex.quote(str(path))
     result = await parent.exec(f"[ -e {q} ] || [ -L {q} ] && echo present || echo gone")
-    return result.value == "gone"
+    return result.output == "gone"
 
 
 async def _containers_of(parent, key: str) -> str:
     """Every container under *key*'s label, one-offs included, in any state."""
     result = await exec_own(parent, stack_containers_command(key, all=True))
-    assert result.is_ok, result.value
-    return result.value
+    assert result.is_ok, result.output
+    return result.output
 
 
 async def _helpers_left(parent, key: str) -> str:
@@ -241,8 +241,8 @@ async def _helpers_left(parent, key: str) -> str:
     result = await exec_own(
         parent, f"docker ps -a -q --filter name={shlex.quote(f'otto-unstage-{key}-')}"
     )
-    assert result.is_ok, result.value
-    return result.value
+    assert result.is_ok, result.output
+    return result.output
 
 
 async def _root_rm(parent, path: Path | str) -> None:
@@ -263,7 +263,7 @@ def _take_down_of(message: str) -> str:
 
 async def _run_take_down(parent, message: str) -> None:
     taken = await exec_own(parent, _take_down_of(message))
-    assert taken.is_ok, taken.value
+    assert taken.is_ok, taken.output
 
 
 def _assert_names_the_take_down(message: str, key: str) -> None:
@@ -276,8 +276,8 @@ async def _sees_and_writes(parent, key: str) -> None:
     """The running service still reads its root-owned file, then writes beside it."""
     cid = await _container(parent, key)
     seen = await exec_own(parent, f"docker exec {shlex.quote(cid)} cat /data/rootdir/out.txt")
-    assert seen.is_ok, seen.value
-    assert seen.value == "x"
+    assert seen.is_ok, seen.output
+    assert seen.output == "x"
     await _write_as_root(parent, key, "/data", "after.txt")
 
 
@@ -294,7 +294,7 @@ async def bed(parent, kind, project_obj, compose_project, project_key, suffix) -
         if kind == DECLARED:
             built = await build_images(project=project_obj, parent=parent)
             for name, result in built.items():
-                assert result.is_ok, f"{name}: {result.result.value}"
+                assert result.is_ok, f"{name}: {result.result.output}"
         yield
     finally:
         # A leaked removal helper fails the test, and is removed all the same.
@@ -313,7 +313,7 @@ async def bed(parent, kind, project_obj, compose_project, project_key, suffix) -
         leftovers = [*trees, _outside_dir(suffix), _sentinel_dir(suffix)]
         quoted = " ".join(shlex.quote(str(p)) for p in leftovers)
         left = await parent.exec(f"for p in {quoted}; do [ -e $p ] && echo $p; done; true")
-        assert left.value == "", f"left on the bed: {left.value}"
+        assert left.output == "", f"left on the bed: {left.output}"
         assert all(ids == "" for ids in helpers.values()), f"removal helpers left: {helpers}"
 
 
@@ -336,7 +336,7 @@ async def torn_down_with_link(bed, parent, compose_project, suffix) -> str:
     made = await exec_own(
         parent, f"mkdir -p {shlex.quote(_sentinel_dir(suffix))} && echo keep > {sentinel}"
     )
-    assert made.is_ok, made.value
+    assert made.is_ok, made.output
     await deploy(USE_CASE, parent=parent.id)
     await _as_root(
         parent,
@@ -359,7 +359,7 @@ async def deployed_running(bed, parent, compose_project) -> None:
     started = await exec_own(
         parent, compose_command(compose_project, "run", "-d", SERVICE, files=staged)
     )
-    assert started.is_ok, started.value
+    assert started.is_ok, started.output
 
 
 @pytest_asyncio.fixture
@@ -374,7 +374,7 @@ async def project_stopped(project_running, parent, project_key) -> None:
     """As :func:`project_running`, then stopped: its containers exist, none runs."""
     label = shlex.quote(f"label=com.docker.compose.project={project_key}")
     stopped = await exec_own(parent, f"docker stop -t 1 $(docker ps -q --filter {label})")
-    assert stopped.is_ok, stopped.value
+    assert stopped.is_ok, stopped.output
 
 
 # -- After a teardown -----------------------------------------------------------------------
@@ -418,7 +418,7 @@ async def test_declared_image_compose_down_of_a_stopped_stack_succeeds(
     """A stopped container is not a running one: ``down`` re-stages through the declared image."""
     assert await _containers_of(parent, project_key) != ""
     result = await compose_down(project=project_obj, lab=lab, parent=parent.id)
-    assert result.is_ok, result.value
+    assert result.is_ok, result.output
     assert await _containers_of(parent, project_key) == ""
     assert await _helpers_left(parent, project_key) == ""
 
@@ -449,8 +449,8 @@ async def test_a_root_made_symlink_out_of_the_tree_is_not_followed(
     assert result.status == Status.Success, result.msg
     assert await _gone(parent, tree), await _ls(parent, tree)
     kept = await exec_own(parent, f"cat {shlex.quote(torn_down_with_link)}")
-    assert kept.is_ok, kept.value
-    assert kept.value == "keep"
+    assert kept.is_ok, kept.output
+    assert kept.output == "keep"
 
 
 # -- While the stack runs ---------------------------------------------------------------------
@@ -501,22 +501,22 @@ async def test_a_compose_down_while_up_names_the_take_down(
     declared images: on the pulled stack it ends with the no-trusted-image note.
     """
     result = await compose_down(project=project_obj, lab=lab, parent=parent.id)
-    assert not result.is_ok, result.value
-    _assert_names_the_take_down(result.value, project_key)
+    assert not result.is_ok, result.output
+    _assert_names_the_take_down(result.output, project_key)
     await _sees_and_writes(parent, project_key)
 
-    await _run_take_down(parent, result.value)
+    await _run_take_down(parent, result.output)
     again = await compose_down(project=project_obj, lab=lab, parent=parent.id)
     if kind == DECLARED:
-        assert again.is_ok, again.value
+        assert again.is_ok, again.output
         assert await _helpers_left(parent, project_key) == ""
         return
     base = compose_dir(parent_staging_root(parent), project_key)
-    assert not again.is_ok, again.value
-    assert _NO_TRUSTED_IMAGE in again.value, again.value
-    assert again.value.endswith(
+    assert not again.is_ok, again.output
+    assert _NO_TRUSTED_IMAGE in again.output, again.output
+    assert again.output.endswith(
         f"`sudo rm -rf {path_operand(base)}`; then repeat the operation."
-    ), again.value
+    ), again.output
 
 
 # -- The bed's docker, measured once ---------------------------------------------------------
@@ -534,9 +534,9 @@ async def no_rm_image(parent, suffix) -> AsyncIterator[str]:
             f"mkdir -p {q} && echo x > {q}/f "
             f"&& printf 'FROM scratch\\nCOPY f /f\\n' > {q}/Dockerfile",
         )
-        assert made.is_ok, made.value
+        assert made.is_ok, made.output
         built = await exec_own(parent, f"docker build -q -t {image} {q}")
-        assert built.is_ok, built.value
+        assert built.is_ok, built.output
         yield image
     finally:
         await parent.exec(f"docker image rm -f {image}")
@@ -547,7 +547,7 @@ async def no_rm_image(parent, suffix) -> AsyncIterator[str]:
 async def test_rm_as_entrypoint_of_an_image_without_rm_exits_127(parent, no_rm_image):
     """The unit tests read 127 as "this image has no ``rm``": the daemon says so here."""
     ran = await exec_own(parent, f"docker run --rm --entrypoint rm {no_rm_image} -rf /x")
-    assert ran.retcode == 127, ran.value
+    assert ran.retcode == 127, ran.output
 
 
 @pytest_asyncio.fixture
@@ -555,7 +555,7 @@ async def bind_dir(parent, suffix) -> AsyncIterator[str]:
     path = f"/tmp/otto-e2e-bindrec-{suffix}"
     try:
         made = await exec_own(parent, f"mkdir -p {shlex.quote(path)}")
-        assert made.is_ok, made.value
+        assert made.is_ok, made.output
         yield path
     finally:
         await exec_own(parent, f"rm -rf {shlex.quote(path)}")
@@ -566,7 +566,7 @@ async def test_the_parent_docker_accepts_a_non_recursive_bind(parent, bind_dir):
     """The removal helper mounts with ``bind-recursive=disabled`` (docker 25 or later)."""
     mount = f"type=bind,src={bind_dir},dst=/t,bind-recursive=disabled"
     ran = await exec_own(parent, f"docker run --rm --mount {shlex.quote(mount)} {IMAGE} true")
-    assert ran.is_ok, ran.value
+    assert ran.is_ok, ran.output
 
 
 # -- An absolute bind is outside the tree ----------------------------------------------------

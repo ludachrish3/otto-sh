@@ -266,7 +266,7 @@ async def test_run_without_sudo_is_unchanged():
         owned=False,
     ):
         captured["cmd"] = cmd
-        return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
     with patch.object(host, "_run_one", new=fake_run_one):
         await host.run("id")
@@ -287,7 +287,7 @@ def _capture_run_one(host):
     ):
         captured["cmd"] = cmd
         captured["expects"] = expects
-        return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
     return captured, fake_run_one
 
@@ -307,7 +307,7 @@ async def _every_probe_succeeds(cmd: str, **_kwargs: object) -> CommandResult:
     on ``sudo`` because that is the first mechanism tried, which is the same
     property those tests pin directly.
     """
-    return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+    return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
 
 @pytest.mark.asyncio
@@ -338,7 +338,7 @@ async def test_parse_reaches_an_elevated_run():
     host = LocalHost()
 
     async def fake_run_one(cmd, **_kwargs):
-        return CommandResult(status=Status.Success, value="1 ann", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="1 ann", command=cmd, retcode=0)
 
     with patch.object(host, "_run_one", new=fake_run_one):
         result = (await host.run("id", sudo=True, parse=Row)).only
@@ -891,7 +891,7 @@ async def _answers_no(cmd: str, **_kwargs: object) -> CommandResult:
     so the sudo and su tests would fail rather than agree with the declaration
     by accident.
     """
-    return CommandResult(status=Status.Error, value="", command=cmd, retcode=127)
+    return CommandResult(status=Status.Error, output="", command=cmd, retcode=127)
 
 
 def _declared_userland(elevation: str, sudo_form: str | None = None) -> Userland:
@@ -1272,7 +1272,7 @@ async def test_exec_as_another_user_answers_sudo_with_that_users_password():
 
     async def _record(cmd, timeout, log=LogMode.NORMAL, user=None, **kw):
         seen.append({"cmd": cmd, "user": user, "expects": kw.get("expects")})
-        return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
     host._exec_one = _record
 
@@ -1357,7 +1357,7 @@ def _capture_every_run_one():
         owned=False,
     ):
         seen.append(cmd)
-        return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
     return seen, fake_run_one
 
@@ -1554,7 +1554,7 @@ async def test_a_refusal_is_not_swallowed_into_a_successful_reboot():
         owned=False,
     ):
         issued.append(cmd)
-        return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
     with (
         patch.object(host, "_run_one", new=fake_run_one),

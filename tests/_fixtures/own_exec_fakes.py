@@ -42,7 +42,7 @@ class StockOwnHost(UnixHost):
     async def _exec_own(self, cmd: str, **kw: Any) -> CommandResult:  # ty: ignore[invalid-method-override]
         self.own_calls.append((cmd, kw))
         return CommandResult(
-            status=Status.Success, value=self.plain.get(cmd, ""), command=cmd, retcode=0
+            status=Status.Success, output=self.plain.get(cmd, ""), command=cmd, retcode=0
         )
 
 
@@ -51,7 +51,7 @@ def patch_public_exec(monkeypatch: pytest.MonkeyPatch) -> None:
 
     async def _public(self: StockOwnHost, cmd: str, **kw: Any) -> CommandResult:
         self.public_calls.append((cmd, kw))
-        value = self.coloured.get(cmd, self.plain.get(cmd, ""))
-        return CommandResult(status=Status.Success, value=value, command=cmd, retcode=0)
+        output = self.coloured.get(cmd, self.plain.get(cmd, ""))
+        return CommandResult(status=Status.Success, output=output, command=cmd, retcode=0)
 
     monkeypatch.setattr(BaseHost, "exec", _public)

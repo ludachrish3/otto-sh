@@ -167,7 +167,7 @@ async def test_build_renders_built_and_failed_and_exits_1_on_a_failure():
                     "api",
                     ["api:latest"],
                     "cbd8571d4b6e",
-                    CommandResult(status=Status.Success, value="Successfully built", retcode=0),
+                    CommandResult(status=Status.Success, output="Successfully built", retcode=0),
                 ),
             },
         ),
@@ -183,7 +183,7 @@ async def test_build_renders_built_and_failed_and_exits_1_on_a_failure():
                     None,
                     CommandResult(
                         status=Status.Failed,
-                        value="syntax error",
+                        output="syntax error",
                         command="docker build",
                         retcode=1,
                     ),
@@ -231,7 +231,7 @@ def test_render_build_report_prints_literal_brackets_with_the_real_rprint(capsys
                     "api",
                     ["api:latest"],
                     "cbd8571d4b6e",
-                    CommandResult(status=Status.Success, value="Successfully built", retcode=0),
+                    CommandResult(status=Status.Success, output="Successfully built", retcode=0),
                 )
             },
         ),
@@ -340,7 +340,7 @@ async def test_compose_build_prints_displacements_then_images():
                     "db",
                     ["real-db:1"],
                     "cbd8571d4b6e",
-                    CommandResult(status=Status.Success, value="Successfully built", retcode=0),
+                    CommandResult(status=Status.Success, output="Successfully built", retcode=0),
                 )
             },
         ),
@@ -834,11 +834,11 @@ def test_a_stack_that_registered_nothing_says_so_rather_than_printing_nothing():
 @pytest.mark.asyncio
 async def test_down_renders_each_host_and_exits_1_when_one_failed():
     up_ok = CommandResult(
-        status=Status.Success, value="", command="docker compose -p p down", retcode=0
+        status=Status.Success, output="", command="docker compose -p p down", retcode=0
     )
     down_failed = CommandResult(
         status=Status.Failed,
-        value="error during connect",
+        output="error during connect",
         command="docker compose -p q down",
         retcode=1,
     )
@@ -863,7 +863,7 @@ async def test_down_renders_each_host_and_exits_1_when_one_failed():
 async def test_down_partial_names_the_services():
     report = TeardownReport(
         hosts={
-            "test3": [CommandResult(status=Status.Success, value="", command="x", retcode=0)] * 2
+            "test3": [CommandResult(status=Status.Success, output="", command="x", retcode=0)] * 2
         },
         use_case="integration",
     )

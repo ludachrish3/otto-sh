@@ -38,7 +38,7 @@ from tests._fixtures.progress import ProgressEvent, assert_progress_invariants
 
 
 def _ok(output: str = "") -> CommandResult:
-    return CommandResult(command="", value=output, status=Status.Success, retcode=0)
+    return CommandResult(command="", output=output, status=Status.Success, retcode=0)
 
 
 def _only(per_file: dict, src: Path) -> tuple[Status, str]:

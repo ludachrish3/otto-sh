@@ -203,7 +203,7 @@ class _ExecOverridden(UnixHost):
 
     async def exec(self, cmd: Any, **kw: Any) -> CommandResult:  # type: ignore[override]
         self.seen_logs.append(kw.get("log", LogMode.NORMAL))
-        return CommandResult(command=str(cmd), value="", status=Status.Success, retcode=0)
+        return CommandResult(command=str(cmd), output="", status=Status.Success, retcode=0)
 
 
 @pytest.mark.asyncio
@@ -218,7 +218,7 @@ async def test_a_listener_spawned_unlogged_reaches_the_hosts_exec_unlogged(route
         async def in_turn(cmd: Any, **kw: Any) -> CommandResult:
             seen.append(kw["log"])
             kw["on_typed"]()
-            return CommandResult(command=str(cmd), value="", status=Status.Success, retcode=0)
+            return CommandResult(command=str(cmd), output="", status=Status.Success, retcode=0)
 
         patcher: Any = patch.object(host, "_exec_in_turn", new=in_turn)
     else:

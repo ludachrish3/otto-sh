@@ -174,7 +174,7 @@ class BedHost(ScriptedHost):
         return [p for p in self.procs.values() if p.token.startswith(prefix + ":")]
 
     def _ok(self, cmd: str, value: str = "") -> CommandResult:
-        return CommandResult(status=Status.Success, value=value, command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output=value, command=cmd, retcode=0)
 
     async def exec(self, cmd: str, timeout: float | None = None, **kw: object) -> CommandResult:
         """Answer from the explicit rules first, then from the simulated bed.
@@ -202,12 +202,12 @@ class BedHost(ScriptedHost):
         if self.has_bash is False:
             # An embedded target: no shell, so no command of otto's can run here.
             return CommandResult(
-                status=Status.Failed, value="sh: not found", command=cmd, retcode=127
+                status=Status.Failed, output="sh: not found", command=cmd, retcode=127
             )
         for needle, ok, output in self.rules:
             if needle in cmd:
                 status = Status.Success if ok else Status.Failed
-                return CommandResult(status=status, value=output, command=cmd, retcode=int(not ok))
+                return CommandResult(status=status, output=output, command=cmd, retcode=int(not ok))
         return self._simulate(cmd)
 
     def _simulate(self, cmd: str) -> CommandResult:

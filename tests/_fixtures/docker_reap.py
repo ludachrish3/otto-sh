@@ -85,7 +85,7 @@ async def _lines(host: object, command: str, timeout: float) -> list[str]:
 
     result = await exec_own(host, command, timeout=timeout, log=LogMode.QUIET)
     check_probe_result(getattr(host, "id", "<unknown host>"), result)
-    return [line for line in probe_lines(result.value) if line]
+    return [line for line in probe_lines(result.output) if line]
 
 
 async def reap_docker(host: object) -> list[str]:

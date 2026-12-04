@@ -69,7 +69,7 @@ def project1():
 @pytest.mark.asyncio(loop_scope="module")
 async def test_build_succeeds(parent, project1):
     built = await build_images(project=project1, parent=parent)
-    assert built["project1-api"].is_ok, f"build failed: {built['project1-api'].result.value}"
+    assert built["project1-api"].is_ok, f"build failed: {built['project1-api'].result.output}"
     assert built["project1-api"].references == ["project1-api:latest"]
 
 
@@ -78,7 +78,7 @@ async def test_build_tags_locally(parent, project1):
     await build_images(project=project1, parent=parent)
     # The daemon holds the image under exactly the declared name.
     result = await parent.exec("docker image inspect project1-api:latest")
-    assert result.status.is_ok, f"image missing: {result.value}"
+    assert result.status.is_ok, f"image missing: {result.output}"
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -107,9 +107,9 @@ async def test_context_files_reach_the_build(parent, tmp_path):
     )
     try:
         built = await build_images(project=project, parent=parent)
-        assert built[image.name].is_ok, f"build failed: {built[image.name].result.value}"
+        assert built[image.name].is_ok, f"build failed: {built[image.name].result.output}"
         shown = await parent.exec(f"docker run --rm {image.name}:latest cat /payload.txt")
-        assert shown.status.is_ok, shown.value
-        assert shown.value == "context-files-payload"
+        assert shown.status.is_ok, shown.output
+        assert shown.output == "context-files-payload"
     finally:
         await parent.exec(f"docker image rm -f {image.name}:latest")

@@ -103,7 +103,7 @@ async def test_bash_streams_each_line_live(bash_session: FrameMockSession):
     result = await s.run_cmd(cmd="seq 1 2")
     await feed_task
 
-    assert result.value == "line1\nline2"
+    assert result.output == "line1\nline2"
     assert s.emitted == ["line1", "line2"]  # live frames emit each line as it arrives
 
 
@@ -126,7 +126,7 @@ async def test_a_zephyr_parse_logs_its_parsed_output_once(frame: type[ZephyrFram
     result = await s.run_cmd(cmd="llext unload cov_ext")
     await feed_task
 
-    assert result.value == "Unloaded extension cov_ext"
+    assert result.output == "Unloaded extension cov_ext"
     # Exactly one emit, equal to parsed output — no prompts, no `0`, no blanks.
     assert s.emitted == ["Unloaded extension cov_ext"]
 
@@ -147,7 +147,7 @@ async def test_zephyr_no_output_emits_nothing(frame: type[ZephyrFrame]):
     result = await s.run_cmd(cmd="fs mount fat /RAM:")
     await feed_task
 
-    assert result.value == ""
+    assert result.output == ""
     assert s.emitted == []
 
 
@@ -275,7 +275,7 @@ async def test_a_timed_out_buffered_frame_logs_the_complete_lines_of_its_value(
     s.answer_on_write = f"\r\n{s._begin_marker}: command not found\r\n~$ \r\n{printed}"
     result = await s.run_cmd(cmd="long", timeout=0.3)
     assert result.timed_out
-    shown = result.value.partition("\n")[2]
+    shown = result.output.partition("\n")[2]
     assert shown.startswith("one\ntwo")
     assert s.emitted == logged
 
@@ -296,7 +296,7 @@ async def test_a_command_that_never_ran_logs_no_output_on_any_frame(frame: str):
     feed_task = asyncio.create_task(s.feed_after_write(end))
     result = await s.run_cmd(cmd="never")
     await feed_task
-    assert result.value == NEVER_RAN
+    assert result.output == NEVER_RAN
     assert s.emitted == []
 
 
@@ -366,7 +366,7 @@ async def test_a_timed_out_live_frame_logs_the_complete_lines_it_had_not_read(
     monkeypatch.setattr(s, "_stop_under_bound", no_stop)
     result = await s.run_cmd(cmd="long", timeout=0.3)
     assert result.timed_out
-    assert result.value.partition("\n")[2] == "one\ntwo\nunfini"
+    assert result.output.partition("\n")[2] == "one\ntwo\nunfini"
     assert s.emitted == ["one", "two"]
 
 
@@ -514,10 +514,10 @@ async def test_a_zephyr_command_logs_each_line_before_its_end_arrives(
     s.feed(last)
     result = await run
 
-    assert result.value == today
+    assert result.output == today
     assert result.retcode == 0
     assert result.status == Status.Success
-    assert logged == log_lines(result.value)
+    assert logged == log_lines(result.output)
     # Every line released before END is the value's, in order, and the
     # newest held back are not yet: they may have been the shell's tail.
     assert logged_before_end == logged[: len(logged_before_end)]
@@ -535,9 +535,9 @@ async def test_a_synthetic_zephyr_line_with_no_final_newline_is_logged_without_t
     )
     result = await s.run_cmd(cmd="help", on_output=logged.append)
     await feed_task
-    assert result.value.endswith("  version      : Show kernel version")
+    assert result.output.endswith("  version      : Show kernel version")
     assert logged[-1] == "  version      : Show kernel version"
-    assert logged == log_lines(result.value)
+    assert logged == log_lines(result.output)
 
 
 _PROMPT = "\x1b[1;32m~$ \x1b[m"
@@ -577,7 +577,7 @@ async def test_a_timed_out_zephyr_command_logs_the_complete_lines_of_its_value(
     s.answer_on_write = f"\r\n{s._begin_marker}: command not found\r\n{_PROMPT}\r\n{printed}"
     result = await s.run_cmd(cmd="long", timeout=0.3)
     assert result.timed_out
-    shown = result.value.partition("\n")[2]
+    shown = result.output.partition("\n")[2]
     complete = log_lines(shown)[: -1 if printed.endswith("unfini") else None]
     assert s.emitted == complete == logged
 
@@ -614,7 +614,7 @@ async def test_a_line_cut_to_nothing_by_a_credential_keeps_its_place_in_a_held_l
 ):
     """A and B are released live; the cut line is never logged and B is not logged twice."""
     result, logged = await _run_with_credential("A\nPassword: \nB\nC\nD\nE\n", caplog)
-    assert log_lines(result.value) == ["A", "Password: ", "B", "C", "D", "E"]
+    assert log_lines(result.output) == ["A", "Password: ", "B", "C", "D", "E"]
     assert logged == ["A", "B", "C", "D", "E"]
 
 
@@ -624,7 +624,7 @@ async def test_a_held_line_a_credential_was_cut_from_is_logged_as_cut(
 ):
     """The cut line is still held at END: it is logged as cut, never from the value's copy."""
     result, logged = await _run_with_credential("A\nB\nPassword: yes\n", caplog)
-    assert log_lines(result.value) == ["A", "B", "Password: yes"]
+    assert log_lines(result.output) == ["A", "B", "Password: yes"]
     assert logged == ["A", "B", "yes"]
 
 
@@ -659,7 +659,7 @@ async def test_a_credential_line_consumed_with_its_newline_keeps_its_place_in_a_
     result, logged, secret = await _run_held(
         "A\nPassword: \nB\nC\nD\nE\nF\n", _WHOLE_LINE_CREDENTIAL
     )
-    assert log_lines(result.value) == ["A", "Password: ", "B", "C", "D", "E", "F"]
+    assert log_lines(result.output) == ["A", "Password: ", "B", "C", "D", "E", "F"]
     assert logged == ["A", "B", "C", "D", "E", "F"]
     assert secret == []
 
@@ -668,7 +668,7 @@ async def test_a_credential_line_consumed_with_its_newline_keeps_its_place_in_a_
 async def test_a_credential_cut_from_the_unfinished_last_line_of_a_held_log_stays_cut():
     """``A``, ``B``, the prompt, then ``yes`` and END, no newline: the prompt is never logged."""
     result, logged, secret = await _run_held("A\nB\nPassword: yes", _CREDENTIAL)
-    assert result.value.endswith("Password: yes")
+    assert result.output.endswith("Password: yes")
     assert logged == ["A", "B", "yes"]
     assert secret == []
 
@@ -733,9 +733,9 @@ async def test_every_zephyr_frame_logs_the_lines_of_its_value(frame: str, case: 
     feed_task = asyncio.create_task(s.feed_after_write(*transcript.splitlines(keepends=True)))
     result = await s.run_cmd(cmd=case.command, on_output=logged.append)
     await feed_task
-    assert result.value == s._frame.parse_output(transcript, cmd=case.command, m=s._markers)
+    assert result.output == s._frame.parse_output(transcript, cmd=case.command, m=s._markers)
     assert result.retcode == case.retcode
-    assert logged == log_lines(result.value), f"value={result.value!r}"
+    assert logged == log_lines(result.output), f"value={result.output!r}"
 
 
 class _UnheldZephyrFrame(ZephyrFrame):
@@ -782,5 +782,5 @@ async def test_a_zephyr_frame_with_streaming_off_logs_its_value_s_lines_at_end(c
     feed_task = asyncio.create_task(s.feed_after_write(*transcript.splitlines(keepends=True)))
     result = await s.run_cmd(cmd=case.command, on_output=logged.append)
     await feed_task
-    assert result.value == ZephyrFrame().parse_output(transcript, cmd=case.command, m=s._markers)
-    assert logged == log_lines(result.value)
+    assert result.output == ZephyrFrame().parse_output(transcript, cmd=case.command, m=s._markers)
+    assert logged == log_lines(result.output)

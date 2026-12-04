@@ -397,7 +397,7 @@ def _live_listing(host: "Any", directory: str) -> "list[ListingEntry] | None":
         return None
     if not getattr(result, "is_ok", False):
         return None
-    return parse_listing(str(getattr(result, "value", "") or ""))
+    return parse_listing(result.output)
 
 
 ####################

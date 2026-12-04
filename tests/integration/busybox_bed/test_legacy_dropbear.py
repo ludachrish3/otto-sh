@@ -156,7 +156,7 @@ async def test_stock_options_negotiate_the_sha1_era_tuple(ssh_guest, asyncssh_de
     host = ssh_guest()
     out = (await host.run("echo legacy-ok")).only
     assert out.retcode == 0, out
-    assert "legacy-ok" in out.value
+    assert "legacy-ok" in out.output
     conn = await host._connections.ssh()
     assert conn.get_extra_info("server_version") == SERVER_BANNER
     assert conn.get_extra_info("send_cipher") == STOCK_CIPHER
@@ -174,7 +174,7 @@ async def test_a_per_host_kex_list_reaches_the_wire(ssh_guest, asyncssh_debug2, 
     caplog.set_level(logging.DEBUG, logger="asyncssh")
     host = ssh_guest(kex_algs=["diffie-hellman-group1-sha1"])
     out = (await host.run("echo group1-ok")).only
-    assert "group1-ok" in out.value, out
+    assert "group1-ok" in out.output, out
     by_conn = _kex_by_conn(caplog)
     assert len(by_conn) == 2, by_conn  # the hop's handshake and the target's
     assert by_conn[max(by_conn)] == "diffie-hellman-group1-sha1", by_conn
@@ -184,7 +184,7 @@ async def test_a_per_host_kex_list_reaches_the_wire(ssh_guest, asyncssh_debug2, 
 async def test_a_per_host_legacy_cipher_list_still_connects(ssh_guest):
     host = ssh_guest(encryption_algs=["3des-cbc"])
     out = (await host.run("echo cbc-ok")).only
-    assert "cbc-ok" in out.value, out
+    assert "cbc-ok" in out.output, out
     conn = await host._connections.ssh()
     assert conn.get_extra_info("send_cipher") == "3des-cbc"
 

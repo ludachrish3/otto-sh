@@ -81,7 +81,7 @@ async def nc_smoke(opts: _Options) -> CommandResult:
     def _result(ok: bool, detail: str) -> CommandResult:
         return CommandResult(
             status=Status.Success if ok else Status.Error,
-            value=detail,
+            output=detail,
             command="nc-smoke",
             retcode=0 if ok else 1,
         )
@@ -99,7 +99,7 @@ async def nc_smoke(opts: _Options) -> CommandResult:
         f = src_dir / f"nc_smoke_{i}.bin"
         gen = await local.run(f"dd if=/dev/urandom of={f} bs=1M count={opts.file_mb} status=none")
         if not gen:
-            return _result(False, f"failed to generate {f}: {gen.first_failure.value}")
+            return _result(False, f"failed to generate {f}: {gen.first_failure.output}")
         src_files.append(f)
     logger.info(f"Generated {len(src_files)} x {opts.file_mb} MiB source file(s)")
 

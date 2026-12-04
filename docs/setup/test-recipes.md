@@ -25,7 +25,7 @@ class TestInterfaces:
     async def test_interface_up(self, interface: str) -> None:
         """Runs 3 times, once per interface."""
         result = (await get_host("dut1").run(f"ip link show {interface}")).only
-        assert "UP" in result.value
+        assert "UP" in result.output
 ```
 
 ## Check every host in a group
@@ -40,7 +40,7 @@ from otto.lab import all_hosts
 async def test_servers_keep_time(expect) -> None:
     servers = list(all_hosts(filter=lambda h: h.id.startswith("server")))
     for host in servers:
-        clock = (await host.run("date +%s")).only.value
+        clock = (await host.run("date +%s")).only.output
         expect(clock.strip().isdigit(), msg=f"{host.id} has no clock")
     # Every server is checked; the test fails at the end with each failure listed
 ```
@@ -63,9 +63,9 @@ first failure. Request the `expect` fixture:
 async def test_device_config(dut, expect) -> None:
     result = (await dut.run("show running-config")).only
 
-    expect("hostname" in result.value, msg="Config should contain hostname")
-    expect("ntp server" in result.value, msg="Config should have NTP configured")
-    expect("logging" in result.value, msg="Config should have logging enabled")
+    expect("hostname" in result.output, msg="Config should contain hostname")
+    expect("ntp server" in result.output, msg="Config should have NTP configured")
+    expect("logging" in result.output, msg="Config should have logging enabled")
     # All three are checked; the test fails at the end with every failure listed
 ```
 
@@ -105,7 +105,7 @@ from acme_instructions import DeviceTestOptions
 async def test_firmware_version(dut, ctx: OttoContext) -> None:
     """Fail if the test takes longer than 30 seconds."""
     result = (await dut.run("show version")).only
-    assert ctx.options(DeviceTestOptions).firmware in result.value
+    assert ctx.options(DeviceTestOptions).firmware in result.output
 
 
 @pytest.mark.retry(3)
@@ -177,7 +177,7 @@ shares:
 async def test_capture_logs(dut, test_dir) -> None:
     # test_dir is <run dir>/test_device/test_capture_logs/
     result = (await dut.run("show log")).only
-    (test_dir / "device.log").write_text(result.value)
+    (test_dir / "device.log").write_text(result.output)
 ```
 
 Both are created when first requested, like `tmp_path`; a test that never

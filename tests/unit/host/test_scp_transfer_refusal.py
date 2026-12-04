@@ -69,7 +69,7 @@ _HOST = "bb-1"
 
 
 def _ok(cmd: str, out: str = "") -> CommandResult:
-    return CommandResult(status=Status.Success, value=out, command=cmd, retcode=0)
+    return CommandResult(status=Status.Success, output=out, command=cmd, retcode=0)
 
 
 async def _unreachable_runner(cmd: str, **_kwargs: object) -> CommandResult:

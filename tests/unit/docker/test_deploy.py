@@ -67,7 +67,7 @@ def _declared_paths_exist(monkeypatch):
 
 
 def _fail(out: str = "boom", command: str = "") -> CommandResult:
-    return CommandResult(status=Status.Failed, value=out, command=command, retcode=1)
+    return CommandResult(status=Status.Failed, output=out, command=command, retcode=1)
 
 
 ROOT = staging_root("vagrant")
@@ -2001,7 +2001,7 @@ async def test_full_teardown_reports_a_failed_down_and_still_unregisters(single)
         report = await teardown("integration")
     assert not report.ok
     (result,) = report.failed[single.host.id]
-    assert "error during connect" in result.value
+    assert "error during connect" in result.output
     # the hosts were unregistered regardless: a stale registration is the worse outcome
     assert "test3.integration.api" not in single.lab.hosts
 
@@ -2052,7 +2052,7 @@ async def test_partial_teardown_reports_a_failed_stop_in_the_report(tmp_path):
     with _install(lab, [project]):
         report = await teardown("integration", services=["api"], parent="test3")
     assert not report.ok
-    assert [r.value for r in report.failed["test3"]] == ["no such container"]
+    assert [r.output for r in report.failed["test3"]] == ["no such container"]
     assert len(report.hosts["test3"]) == 2, "rm still ran after the failed stop"
 
 

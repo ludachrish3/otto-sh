@@ -58,12 +58,12 @@ async def test_single_dialect_hook_on_test1(test1_lease):
         await host.close()  # a fresh open, so the default session's hook provisions
         r = (await host.run("echo $APP_ENV")).only
         assert r.status == Status.Success
-        assert r.value == "lab"
-        assert (await host.run(f"cat {_MARKER}")).only.value == "ok"
+        assert r.output == "lab"
+        assert (await host.run(f"cat {_MARKER}")).only.output == "ok"
         async with await host.open_session("aux") as aux:
-            assert (await aux.run("echo $APP_ENV")).only.value == "lab"
+            assert (await aux.run("echo $APP_ENV")).only.output == "lab"
         ex = await host.exec("echo $APP_ENV")
-        assert ex.value == "lab"
+        assert ex.output == "lab"
     finally:
         # The hook provisions on every default-session open, so the bed keeps
         # the marker unless this test takes it away again. Suppressed, close
@@ -82,15 +82,15 @@ async def test_two_dialect_hook_on_test1_py(test1_lease):
     try:
         r = (await host.run("1 + 1")).only
         assert r.status == Status.Success
-        assert r.value == "2"
+        assert r.output == "2"
         assert r.retcode == 0
         bad = (await host.run("1 / 0")).only
         assert bad.status == Status.Failed
         assert bad.retcode == 1
         async with await host.open_session("aux") as aux:
-            assert (await aux.run("2 * 3")).only.value == "6"
+            assert (await aux.run("2 * 3")).only.output == "6"
         ex = await host.exec("sum(range(4))")
-        assert ex.value == "6"
+        assert ex.output == "6"
     finally:
         # Suppressed, like the sibling above: a close on an already-broken
         # host must not displace the assertion that failed.

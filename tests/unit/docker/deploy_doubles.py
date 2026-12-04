@@ -26,7 +26,7 @@ _COMPOSE_YAML = "services:\n  api:\n    image: alpine\n"
 
 
 def _ok(out: str = "", command: str = "") -> CommandResult:
-    return CommandResult(status=Status.Success, value=out, command=command, retcode=0)
+    return CommandResult(status=Status.Success, output=out, command=command, retcode=0)
 
 
 def _compose_file(

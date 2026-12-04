@@ -260,7 +260,7 @@ def test_harness_docker_ready(docker_parent):
     reachable AND passwordless sudo (the daemon-restart scenario's needs)."""
     ver = _run(docker_parent.exec("docker version --format '{{.Server.Version}}'", timeout=30))
     assert ver.status == Status.Success, (
-        f"{docker_parent.element.name}: docker unusable: {ver.value}"
+        f"{docker_parent.element.name}: docker unusable: {ver.output}"
     )
     sudo = _run(docker_parent.exec("sudo -n true", timeout=15))
     assert sudo.status == Status.Success, (
@@ -284,14 +284,14 @@ def test_docker_kill_mid_run(api_host, docker_parent, chaos_rng):
         run_task = asyncio.create_task(api_host.run("sleep 300", timeout=30))
         await asyncio.sleep(offset_in(chaos_rng, 0.3, 2.0))
         kill = await docker_parent.exec(f"docker kill {cid}", timeout=30)
-        assert kill.status == Status.Success, kill.value
+        assert kill.status == Status.Success, kill.output
         result = await run_task
         assert result.status == Status.Error, "a killed container must yield an error result"
         restart = await docker_parent.exec(f"docker start {cid}", timeout=30)
-        assert restart.status == Status.Success, restart.value
+        assert restart.status == Status.Success, restart.output
         after = await api_host.run("echo alive", timeout=30)
-        assert after.status == Status.Success, after.only.value
-        assert "alive" in after.only.value
+        assert after.status == Status.Success, after.only.output
+        assert "alive" in after.only.output
 
     _run(scenario())
 
@@ -306,15 +306,15 @@ def test_docker_pause_wedges_run_into_timeout(api_host, docker_parent, chaos_rng
             run_task = asyncio.create_task(api_host.run("sleep 300", timeout=6))
             await asyncio.sleep(offset_in(chaos_rng, 0.3, 2.0))
             pause = await docker_parent.exec(f"docker pause {cid}", timeout=30)
-            assert pause.status == Status.Success, pause.value
+            assert pause.status == Status.Success, pause.output
             result = await run_task
             assert result.status == Status.Error
             assert result.only.timed_out is True
         finally:
             await docker_parent.exec(f"docker unpause {cid}", timeout=30)
         after = await api_host.run("echo thawed", timeout=30)
-        assert after.status == Status.Success, after.only.value
-        assert "thawed" in after.only.value
+        assert after.status == Status.Success, after.only.output
+        assert "thawed" in after.only.output
 
     _run(scenario())
 
@@ -327,17 +327,17 @@ def test_docker_restart_mid_session_is_the_reboot_analog(api_host, docker_parent
     async def scenario() -> None:
         cid = api_host.container_id
         marker = await api_host.run("cd /etc && pwd", timeout=30)
-        assert "/etc" in marker.only.value  # session state exists pre-restart
+        assert "/etc" in marker.only.output  # session state exists pre-restart
         run_task = asyncio.create_task(api_host.run("sleep 300", timeout=30))
         await asyncio.sleep(offset_in(chaos_rng, 0.3, 2.0))
         restart = await docker_parent.exec(f"docker restart {cid}", timeout=60)
-        assert restart.status == Status.Success, restart.value
+        assert restart.status == Status.Success, restart.output
         result = await run_task
         assert result.status == Status.Error
         assert api_host.container_id == cid, "docker restart must preserve the container id"
         after = await api_host.run("pwd", timeout=30)
         assert after.status == Status.Success
-        assert "/etc" not in after.only.value, "rebuilt session must have fresh shell state"
+        assert "/etc" not in after.only.output, "rebuilt session must have fresh shell state"
 
     _run(scenario())
 
@@ -351,7 +351,7 @@ def test_docker_restart_mid_exec(api_host, docker_parent, chaos_rng):
         exec_task = asyncio.create_task(api_host.exec("sleep 300", timeout=30))
         await asyncio.sleep(offset_in(chaos_rng, 0.3, 2.0))
         restart = await docker_parent.exec(f"docker restart {cid}", timeout=60)
-        assert restart.status == Status.Success, restart.value
+        assert restart.status == Status.Success, restart.output
         result = await exec_task
         # Observed on test3: Status.Failed, retcode=137 (SIGKILL) — the
         # wrapped `docker exec` process itself is killed when the container
@@ -371,8 +371,8 @@ def test_docker_restart_mid_exec(api_host, docker_parent, chaos_rng):
         # channel down, not its unrelated timeout expiring on its own clock.
         assert not result.timed_out, "must be killed by the restart, not by the exec's own timeout"
         after = await api_host.exec("echo back", timeout=30)
-        assert after.status == Status.Success, after.value
-        assert "back" in after.value
+        assert after.status == Status.Success, after.output
+        assert "back" in after.output
 
     _run(scenario())
 
@@ -392,17 +392,17 @@ def test_exec_never_returns_then_interrupt(api_host, chaos_rng):
         # if `ps` itself failed or came back empty in this busybox image).
         ps_probe = "ps -o args= 2>/dev/null || ps"
         before = await exec_own(api_host, ps_probe, timeout=30)
-        assert before.status == Status.Success, before.value
-        assert "sleep 400" in before.value, "positive control: sleep 400 not observed running"
+        assert before.status == Status.Success, before.output
+        assert "sleep 400" in before.output, "positive control: sleep 400 not observed running"
         run_task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await run_task
         after = await api_host.run("echo recovered", timeout=30)
-        assert after.status == Status.Success, after.only.value
-        assert "recovered" in after.only.value
+        assert after.status == Status.Success, after.only.output
+        assert "recovered" in after.only.output
         table = await exec_own(api_host, ps_probe, timeout=30)
-        assert table.status == Status.Success, table.value
-        assert "sleep 400" not in table.value, (
+        assert table.status == Status.Success, table.output
+        assert "sleep 400" not in table.output, (
             "interrupted in-container command must not survive as a zombie"
         )
 
@@ -419,15 +419,15 @@ def test_daemon_restart_under_open_session(api_host, docker_parent):
     async def scenario() -> None:
         cid = api_host.container_id
         opened = await api_host.run("echo open", timeout=30)
-        assert opened.status == Status.Success, opened.only.value
+        assert opened.status == Status.Success, opened.only.output
         bounce = await docker_parent.exec("sudo -n systemctl restart docker", timeout=90)
-        assert bounce.status == Status.Success, bounce.value
+        assert bounce.status == Status.Success, bounce.output
 
         async def _daemon_ready() -> bool:
             info = await exec_own(
                 docker_parent, "docker info >/dev/null 2>&1 && echo ready || true", timeout=15
             )
-            return "ready" in info.value
+            return "ready" in info.output
 
         await wait_for_async(
             _daemon_ready,
@@ -438,10 +438,10 @@ def test_daemon_restart_under_open_session(api_host, docker_parent):
         mid = await api_host.run("echo during", timeout=15)
         assert mid.status == Status.Error, "a stopped container must not answer"
         start = await docker_parent.exec(f"docker start {cid}", timeout=60)
-        assert start.status == Status.Success, start.value
+        assert start.status == Status.Success, start.output
         after = await api_host.run("echo revived", timeout=30)
-        assert after.status == Status.Success, after.only.value
-        assert "revived" in after.only.value
+        assert after.status == Status.Success, after.only.output
+        assert "revived" in after.only.output
 
     _run(scenario())
 
@@ -484,8 +484,8 @@ def test_composed_pileup_leaves_zero_accumulation(
         # explicitly so a probe failure surfaces as a named assertion instead
         # of silently deflating the baseline to empty and making every later
         # `⊆ baseline` check pass vacuously.
-        assert baseline_ps.is_ok, f"baseline docker ps probe failed: {baseline_ps.value!r}"
-        assert baseline_net.is_ok, f"baseline docker network probe failed: {baseline_net.value!r}"
+        assert baseline_ps.is_ok, f"baseline docker ps probe failed: {baseline_ps.output!r}"
+        assert baseline_net.is_ok, f"baseline docker network probe failed: {baseline_net.output!r}"
         landings = []
         for round_no in range(rounds):
             entered = {"body": False}
@@ -512,16 +512,16 @@ def test_composed_pileup_leaves_zero_accumulation(
         await cleanup_project(docker_parent, proj, stack=True)
         end_ps = await exec_own(docker_parent, _DOCKER_PS_PROBE, timeout=30)
         end_net = await exec_own(docker_parent, _DOCKER_NET_PROBE, timeout=30)
-        assert end_ps.is_ok, f"end docker ps probe failed: {end_ps.value!r}"
-        assert end_net.is_ok, f"end docker network probe failed: {end_net.value!r}"
-        assert set(probe_lines(end_ps.value)) <= set(probe_lines(baseline_ps.value)), (
-            f"container accumulation after {rounds} interrupted flows: {end_ps.value!r}"
+        assert end_ps.is_ok, f"end docker ps probe failed: {end_ps.output!r}"
+        assert end_net.is_ok, f"end docker network probe failed: {end_net.output!r}"
+        assert set(probe_lines(end_ps.output)) <= set(probe_lines(baseline_ps.output)), (
+            f"container accumulation after {rounds} interrupted flows: {end_ps.output!r}"
         )
-        assert set(probe_lines(end_net.value)) <= set(probe_lines(baseline_net.value)), (
-            f"network accumulation after {rounds} interrupted flows: {end_net.value!r}"
+        assert set(probe_lines(end_net.output)) <= set(probe_lines(baseline_net.output)), (
+            f"network accumulation after {rounds} interrupted flows: {end_net.output!r}"
         )
         tree = compose_staging_root(parent_staging_root(docker_parent), proj)
         staging = await exec_own(docker_parent, f"ls -d {tree} 2>/dev/null || true", timeout=30)
-        assert staging.value == "", f"staging survived cleanup: {staging.value!r}"
+        assert staging.output == "", f"staging survived cleanup: {staging.output!r}"
 
     _run(scenario())

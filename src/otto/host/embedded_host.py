@@ -654,7 +654,7 @@ class EmbeddedHost(UserlandHost, RemoteHost):
         refuse_declined_fact(result, asked=f"ls({str(path)!r})")
         if not result.status.is_ok:
             return []
-        return [line for line in result.value.splitlines() if line]
+        return [line for line in result.output.splitlines() if line]
 
     @cli_exposed(
         help_="Remove path on the device (`fs rm`); `--recursive` and `--force` have no effect."
@@ -673,7 +673,7 @@ class EmbeddedHost(UserlandHost, RemoteHost):
             timeout=DEFAULT_COMMAND_TIMEOUT,
             owned=True,
         )
-        return Result(status=result.status, msg=result.value)
+        return Result(status=result.status, msg=result.output)
 
     def _no_fileop(self, name: str) -> NoReturn:
         raise NotImplementedError(
@@ -771,7 +771,7 @@ class EmbeddedHost(UserlandHost, RemoteHost):
             result = await self._session_cmd_in_turn(
                 "load", cmd=cmd, timeout=timeout, log=LogMode.NEVER, owned=True
             )
-        ok, reason = loader.check_loaded(result.value)
+        ok, reason = loader.check_loaded(result.output)
         if ok:
             return Result(status=Status.Success)
         return Result(status=Status.Error, msg=f"load {name} from {file} failed: {reason}")
@@ -804,8 +804,8 @@ class EmbeddedHost(UserlandHost, RemoteHost):
         last = ""
         for _ in range(loader.max_unload_rounds):
             result = await self._session_cmd_in_turn("unload", cmd=cmd, timeout=timeout, owned=True)
-            last = result.value
-            if loader.is_fully_unloaded(result.value):
+            last = result.output
+            if loader.is_fully_unloaded(result.output):
                 return Result(status=Status.Success)
         return Result(
             status=Status.Error,

@@ -43,8 +43,8 @@ async def run_on_container(opts: _Options) -> CommandResult:
     """Cat the project1 fixture marker from a docker container host."""
     host = get_host(opts.on)
     result = await host.exec("cat /etc/project1-marker.txt")
-    logger.info(f"run-on-container [{opts.on}]: {result.value!r}")
+    logger.info(f"run-on-container [{opts.on}]: {result.output!r}")
     if result.is_ok:
         # Print the raw output so the caller (subprocess test) can assert it.
-        print(result.value)  # noqa: T201 — intentional: surface to subprocess stdout
+        print(result.output)  # noqa: T201 — intentional: surface to subprocess stdout
     return result

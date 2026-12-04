@@ -346,7 +346,7 @@ class _AliveStubSession(ShellSession):
     ):
         sink = on_output if on_output is not None else self._on_output
         sink("OUT")
-        return CommandResult(status=Status.Success, value="OUT", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="OUT", command=cmd, retcode=0)
 
 
 def _logging_mgr():
@@ -366,7 +366,7 @@ class TestPerCommandLogSuppression:
     async def test_log_true_records_command_and_output(self):
         mgr, cmds, outs = _logging_mgr()
         result = await mgr.run_cmd(cmd="echo hi", log=LogMode.NORMAL)
-        assert result.value == "OUT"
+        assert result.output == "OUT"
         assert cmds == ["echo hi"]
         assert outs == ["OUT"]
 
@@ -375,7 +375,7 @@ class TestPerCommandLogSuppression:
         mgr, cmds, outs = _logging_mgr()
         result = await mgr.run_cmd(cmd="llext load_hex foo DEADBEEF", log=LogMode.NEVER)
         # Output still returned to the caller — only logging is suppressed.
-        assert result.value == "OUT"
+        assert result.output == "OUT"
         assert cmds == []
         assert outs == []
 
@@ -528,7 +528,7 @@ async def test_a_shell_command_logs_the_lines_of_its_value(
     result = await s.run_cmd(cmd=case.command, on_output=logged.append)
     await feed_task
     assert result.retcode == case.retcode
-    assert logged == log_lines(result.value), f"value={result.value!r}"
+    assert logged == log_lines(result.output), f"output={result.output!r}"
 
 
 async def _logged_after(s: _ScriptedSession, text: str, event: asyncio.Event) -> None:
@@ -560,7 +560,7 @@ async def test_under_onlcr_a_line_is_logged_before_the_next_one_arrives(
     assert logged == ["one"]
     s.feed(f"two\r\n{s._end_marker_prefix}0__\r\n")
     result = await run
-    assert logged == log_lines(result.value) == ["one", "two"]
+    assert logged == log_lines(result.output) == ["one", "two"]
 
 
 @pytest.mark.asyncio
@@ -588,7 +588,7 @@ async def test_under_an_unknown_mapping_a_line_is_logged_once_the_next_one_arriv
     assert logged == ["one\r"]
     s.feed(f"{s._end_marker_prefix}0__\r\n")
     result = await run
-    assert logged == log_lines(result.value) == ["one\r", "two"]
+    assert logged == log_lines(result.output) == ["one\r", "two"]
 
 
 @pytest.mark.asyncio
@@ -605,7 +605,7 @@ async def test_a_prompt_answered_by_an_expect_is_logged_inside_its_line(
     )
     result = await s.run_cmd(cmd="ask", expects=[(r"Continue\? ", "y\n")], on_output=logged.append)
     await feed_task
-    assert result.value == "Continue? y\nok"
+    assert result.output == "Continue? y\nok"
     assert logged == ["Continue? y", "ok"]
 
 
@@ -646,7 +646,7 @@ async def test_nothing_at_or_after_the_end_marker_is_logged(
     feed_task = asyncio.create_task(s.feed_after_write(transcript))
     result = await s.run_cmd(cmd="printf", expects=[(pattern, "")], on_output=logged.append)
     await feed_task
-    assert result.value == "out\ndone"
+    assert result.output == "out\ndone"
     assert logged == ["out", "done"]
 
 
@@ -787,7 +787,7 @@ async def test_a_shell_command_on_a_terminal_that_adds_no_cr_logs_the_lines_of_i
     feed_task = asyncio.create_task(s.feed_after_write(*_pieces(transcript, "line")))
     result = await s.run_cmd(cmd=case.command, on_output=logged.append)
     await feed_task
-    assert logged == log_lines(result.value) == log_lines(case.value)
+    assert logged == log_lines(result.output) == log_lines(case.value)
 
 
 @pytest.mark.asyncio
@@ -811,7 +811,7 @@ async def test_under_identity_a_line_is_logged_before_the_next_one_arrives(
     assert logged == ["one\r"]
     s.feed(f"two\n{s._end_marker_prefix}0__\n")
     result = await run
-    assert logged == log_lines(result.value) == ["one\r", "two"]
+    assert logged == log_lines(result.output) == ["one\r", "two"]
 
 
 @pytest.mark.asyncio
@@ -831,7 +831,7 @@ async def test_unmeasured_on_a_crlf_terminal_holds_the_newest_line(
     assert logged == []
     s.feed(f"two\r\n{s._end_marker_prefix}0__\r\n")
     result = await run
-    assert logged == log_lines(result.value) == ["one\r", "two"]
+    assert logged == log_lines(result.output) == ["one\r", "two"]
 
 
 @pytest.mark.asyncio
@@ -1152,5 +1152,5 @@ async def test_a_session_exec_builds_its_value_once(
     mgr = _mgr()
     mgr._session_factory = lambda **kw: scripted_shell_unopened(replies={"p": (printed, 0)})
     result = await _exec(mgr, cmd="p", timeout=10.0, log=mode)
-    assert (result.retcode, result.value) == (0, printed.rstrip("\n"))
+    assert (result.retcode, result.output) == (0, printed.rstrip("\n"))
     assert built == ["parse_output"]

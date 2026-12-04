@@ -47,7 +47,7 @@ def _small_waits() -> Iterator[None]:
 
 
 def _answer(value: str) -> CommandResult:
-    return CommandResult(command="", value=value, status=Status.Success, retcode=0)
+    return CommandResult(command="", output=value, status=Status.Success, retcode=0)
 
 
 class _Runner:

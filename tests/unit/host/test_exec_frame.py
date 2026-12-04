@@ -87,10 +87,10 @@ async def test_state_set_in_one_exec_does_not_reach_the_next(name, setup):
     assert POSIX.exit_session_command is not None
     assert READ is not None
     async with pty_session(name, setup=setup) as s:
-        before = (await s.exec_(READ)).value
+        before = (await s.exec_(READ)).output
         await s.exec_(POSIX.exec_state_set_command)
         await s.exec_(POSIX.exit_session_command)
-        after = (await s.exec_(READ)).value
+        after = (await s.exec_(READ)).output
     assert after == before
 
 
@@ -117,8 +117,8 @@ async def test_the_end_marker_always_arrives_with_the_command_s_own_semantics(
         assert (r.timed_out, r.retcode) == (False, code)
         assert s.alive
         if value is not ANY_VALUE:
-            assert r.value == value
-        assert (await s.exec_("printf '%s\\n' ok")).value == "ok"
+            assert r.output == value
+        assert (await s.exec_("printf '%s\\n' ok")).output == "ok"
 
 
 @pytest.mark.parametrize("name", PTY_SHELLS)
@@ -129,11 +129,11 @@ async def test_a_timed_out_exec_gives_the_parent_back_its_errexit(name, setup):
         assert (await s.exec_("exec sleep 30", timeout=0.3)).timed_out
         assert not s._needs_recovery
         assert s.alive
-        opts = (await s.run_cmd(cmd="echo $-")).value
+        opts = (await s.run_cmd(cmd="echo $-")).output
         nxt = await s.exec_("false; printf continued", timeout=5)
     assert "e" in opts
     assert ("u" in opts) == ("u" in setup)
-    assert (nxt.value, nxt.retcode) == ("", 1)
+    assert (nxt.output, nxt.retcode) == ("", 1)
 
 
 @pytest.mark.asyncio
@@ -145,7 +145,7 @@ async def test_control_without_the_post_recovery_line_the_parent_keeps_set_plus_
     async with pty_session("dash" if "dash" in PTY_SHELLS else "sh", setup="set -e") as s:
         await s.exec_("exec sleep 30", timeout=0.3)
         assert s.alive
-        assert "e" not in (await s.run_cmd(cmd="echo $-")).value
+        assert "e" not in (await s.run_cmd(cmd="echo $-")).output
 
 
 _CANCEL_SHELLS = [n for n in ("bash", "dash", "busybox-sh") if n in PTY_SHELLS]
@@ -200,13 +200,13 @@ async def test_a_cancelled_exec_gives_the_parent_back_its_errexit_and_terminal(n
         await _cancel_once_armed(
             lambda cmd, sink: s.exec_(cmd, timeout=40, on_output=sink), _DAMAGE
         )
-        opts = (await s.run_cmd(cmd="echo $-", timeout=10)).value
-        terminal = (await s.run_cmd(cmd=POSIX.terminal_read_command, timeout=10)).value
+        opts = (await s.run_cmd(cmd="echo $-", timeout=10)).output
+        terminal = (await s.run_cmd(cmd=POSIX.terminal_read_command, timeout=10)).output
         nxt = await s.exec_("false; echo reached", timeout=10)
         assert s.alive
     assert "e" in opts
     assert terminal == POSIX.terminal_baseline_answer
-    assert (nxt.value, nxt.retcode) == ("", 1)
+    assert (nxt.output, nxt.retcode) == ("", 1)
 
 
 @pytest.mark.parametrize("name", _CANCEL_SHELLS)
@@ -243,8 +243,8 @@ async def test_a_pooled_session_cancelled_mid_exec_is_closed_not_handed_out(name
     finally:
         for s in made:
             await s.close()
-    assert terminal.value == POSIX.terminal_baseline_answer
-    assert (nxt.value, nxt.retcode) == ("reached", 0), "a fresh session has no set -e"
+    assert terminal.output == POSIX.terminal_baseline_answer
+    assert (nxt.output, nxt.retcode) == ("reached", 0), "a fresh session has no set -e"
 
 
 class _RecordingPty(_WatchedPty):
@@ -324,7 +324,7 @@ async def test_a_stopped_pooled_exec_closes_its_terminal_session_probed_not_rest
             cmd="echo again",
             exec_input=ExecInput(stdin_eof=True),
         )
-        assert nxt.value == "again"
+        assert nxt.output == "again"
         (fresh,) = _idle_names(mgr)
         assert fresh != kept
         assert len(made) == 2
@@ -333,7 +333,7 @@ async def test_a_stopped_pooled_exec_closes_its_terminal_session_probed_not_rest
             await s.close()
     if result is not None:
         assert result.timed_out
-        assert "otto-partial" in result.value
+        assert "otto-partial" in result.output
 
 
 def _running(pid: int) -> bool:
@@ -443,7 +443,7 @@ async def _stop_on_the_shared_terminal(name, start, *, trap: bool, owned: bool) 
         assert session.armed.is_set(), "the command never started within its budget"
         assert not _running(int(start.read_text())), "the command outlived its stop"
         nxt = await mgr.run_cmd(cmd="echo again", timeout=5)
-        assert (nxt.timed_out, nxt.value, nxt.retcode) == (False, "again", 0)
+        assert (nxt.timed_out, nxt.output, nxt.retcode) == (False, "again", 0)
         assert made == [session], "the shared terminal was recovered, not replaced"
     finally:
         for s in made:
@@ -511,7 +511,7 @@ async def test_a_stopped_exec_on_a_session_of_its_own_is_still_recovered(how):
             )
         assert len(s.writes[written:]) > 2, "recovered: a probe and a restore after the ^C"
         assert s.alive
-        assert (await s.exec_("echo again", timeout=10)).value == "again"
+        assert (await s.exec_("echo again", timeout=10)).output == "again"
     finally:
         await s.close()
 
@@ -566,11 +566,11 @@ async def test_an_exec_that_never_starts_restores_no_earlier_exec_s_errexit(name
         assert (await s.exec_("true")).retcode == 0
         await s.run_cmd(cmd="set +e")
         assert (await s.exec_("true", timeout=0)).timed_out
-        opts = (await s.run_cmd(cmd="echo $-")).value
+        opts = (await s.run_cmd(cmd="echo $-")).output
         nxt = await s.exec_("false; printf continued", timeout=5)
         assert s.alive
     assert "e" not in opts
-    assert (nxt.value, nxt.retcode) == ("continued", 0)
+    assert (nxt.output, nxt.retcode) == ("continued", 0)
 
 
 @pytest.mark.parametrize(
@@ -603,7 +603,7 @@ def test_a_ksh_signal_death_in_the_exec_frame_parses_as_143():
 async def test_frame_exec_keeps_every_frame_edge_case(case, name):
     async with pty_session(name) as s:
         r = await s.exec_(case.text, timeout=5)
-    assert (r.timed_out, r.value, r.retcode) == (False, case.expected, case.code)
+    assert (r.timed_out, r.output, r.retcode) == (False, case.expected, case.code)
 
 
 @pytest.mark.parametrize("name", PTY_SHELLS)
@@ -612,9 +612,9 @@ async def test_an_exec_reads_end_of_file_and_a_run_keeps_the_terminal(name):
     assert POSIX.stdin_eof_command is not None
     async with pty_session(name) as s:
         r = await s.exec_(POSIX.stdin_eof_command, timeout=5)
-        assert (r.timed_out, r.value) == (False, "otto-cf-eof")
+        assert (r.timed_out, r.output) == (False, "otto-cf-eof")
         t = await s.run_cmd(cmd="[ -t 0 ] && echo tty", timeout=5)
-        assert t.value == "tty"
+        assert t.output == "tty"
 
 
 def test_frame_and_frame_exec_share_one_body_rule():
@@ -707,7 +707,7 @@ async def test_an_embedded_exec_renders_run_s_frame_and_parses_its_status():
     host = embedded_host_over(s)
     r = await host.exec("kernel version")
     assert s.written_frames[-1] == ZephyrFrame().frame("kernel version", m=s.markers)
-    assert (r.value, r.retcode) == ("Zephyr 3.7", 0)
+    assert (r.output, r.retcode) == ("Zephyr 3.7", 0)
 
 
 @pytest.mark.asyncio

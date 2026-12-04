@@ -45,7 +45,7 @@ class TestRunTimeout:
         """Without an explicit timeout, the list form budgets DEFAULT_COMMAND_TIMEOUT."""
         from otto.host.host import DEFAULT_COMMAND_TIMEOUT
 
-        ok = CommandResult(status=Status.Success, value="hi", command="echo hi", retcode=0)
+        ok = CommandResult(status=Status.Success, output="hi", command="echo hi", retcode=0)
         loop = asyncio.get_running_loop()
         started = loop.time()
         with patch.object(host, "_run_one", new_callable=AsyncMock, return_value=ok) as mock:
@@ -65,7 +65,7 @@ class TestRunTimeout:
     @pytest.mark.asyncio
     async def test_timeout_passes_remaining_to_run_one(self, host: UnixHost):
         """With a timeout, each _run_one receives the remaining budget."""
-        ok = CommandResult(status=Status.Success, value="ok", command="cmd", retcode=0)
+        ok = CommandResult(status=Status.Success, output="ok", command="cmd", retcode=0)
         budget = 10.0
         loop = asyncio.get_running_loop()
         started = loop.time()
@@ -91,7 +91,7 @@ class TestRunTimeout:
         async def slow_cmd(cmd, **kwargs):
             # Simulate a command that takes nearly all the budget
             await asyncio.sleep(0.08)
-            return CommandResult(status=Status.Success, value="ok", command=cmd, retcode=0)
+            return CommandResult(status=Status.Success, output="ok", command=cmd, retcode=0)
 
         with patch.object(host, "_run_one", new_callable=AsyncMock, side_effect=slow_cmd):
             result = await host.run(
@@ -101,7 +101,7 @@ class TestRunTimeout:
 
         # First two might run; third should be skipped with Status.Error
         assert result.status == Status.Error
-        skipped = [r for r in result if "budget exhausted" in r.value]
+        skipped = [r for r in result if "budget exhausted" in r.output]
         assert len(skipped) >= 1
 
     @pytest.mark.asyncio
@@ -111,7 +111,7 @@ class TestRunTimeout:
 
         async def track_timeout(cmd, **kwargs):
             call_timeouts.append(kwargs.get("timeout"))
-            return CommandResult(status=Status.Success, value="ok", command=cmd, retcode=0)
+            return CommandResult(status=Status.Success, output="ok", command=cmd, retcode=0)
 
         budget = 5.0
         loop = asyncio.get_running_loop()
@@ -149,9 +149,9 @@ class TestRunTimeoutIntegration:
             assert result.status == Status.Success
             assert len(result) == 3
             assert all(r.status == Status.Success for r in result)
-            assert "one" in result[0].value
-            assert "two" in result[1].value
-            assert "three" in result[2].value
+            assert "one" in result[0].output
+            assert "two" in result[1].output
+            assert "three" in result[2].output
         finally:
             await host.close()
 
@@ -167,7 +167,7 @@ class TestRunTimeoutIntegration:
                 timeout=0.1,
             )
             assert result[0].status == Status.Error
-            assert "timed out" in result[0].value.lower()
+            assert "timed out" in result[0].output.lower()
 
             # 'echo after' should be skipped (budget exhausted) or timed out
             if len(result) > 1:
@@ -176,7 +176,7 @@ class TestRunTimeoutIntegration:
             # Session should still be healthy — verify by running another command
             result2 = (await host.run("echo recovered")).only
             assert result2.status == Status.Success
-            assert "recovered" in result2.value
+            assert "recovered" in result2.output
         finally:
             await host.close()
 
@@ -270,7 +270,7 @@ class TestRunTimeoutIntegration:
             assert result.status == Status.Success
             assert len(result) == 3
             assert all(r.status == Status.Success for r in result)
-            assert "done" in result[2].value
+            assert "done" in result[2].output
         finally:
             await host.close()
 
@@ -359,7 +359,7 @@ class TestTimedOutFlag:
     """Every timeout path marks the result, so callers need no string matching."""
 
     def test_defaults_to_false(self):
-        r = CommandResult(status=Status.Success, value="", command="x", retcode=0)
+        r = CommandResult(status=Status.Success, output="", command="x", retcode=0)
         assert r.timed_out is False
 
     @pytest.mark.asyncio
@@ -378,18 +378,18 @@ class TestTimedOutFlag:
             await host.close()
         assert result.status == Status.Error
         assert result.timed_out is True
-        assert "timed out" in result.value
+        assert "timed out" in result.output
 
     @pytest.mark.asyncio
     async def test_budget_exhausted_skip_sets_flag(self, host: UnixHost):
         async def slow_cmd(cmd, **kwargs):
             await asyncio.sleep(0.08)
-            return CommandResult(status=Status.Success, value="ok", command=cmd, retcode=0)
+            return CommandResult(status=Status.Success, output="ok", command=cmd, retcode=0)
 
         with patch.object(host, "_run_one", new_callable=AsyncMock, side_effect=slow_cmd):
             results = await host.run(["slow1", "slow2", "skipped"], timeout=0.1)
 
-        skipped = [r for r in results if "budget exhausted" in r.value]
+        skipped = [r for r in results if "budget exhausted" in r.output]
         assert skipped, "expected at least one skipped command"
         assert all(r.timed_out for r in skipped)
 
@@ -467,7 +467,7 @@ class TestExecTemplate:
     async def test_exec_forwards_the_default(self, host: UnixHost):
         from otto.host.host import DEFAULT_COMMAND_TIMEOUT
 
-        ok = CommandResult(status=Status.Success, value="", command="x", retcode=0)
+        ok = CommandResult(status=Status.Success, output="", command="x", retcode=0)
         with patch.object(host, "_exec_one", new_callable=AsyncMock, return_value=ok) as mock:
             await host.exec("x")
         assert mock.await_args.kwargs["timeout"] == DEFAULT_COMMAND_TIMEOUT
@@ -547,7 +547,7 @@ class TestContainerExecOverride:
         container = _make_container()
         with patch.object(BaseHost, "exec", new_callable=AsyncMock) as mock_exec:
             mock_exec.return_value = CommandResult(
-                status=Status.Success, value="root", command="id", retcode=0
+                status=Status.Success, output="root", command="id", retcode=0
             )
             await container.exec("id", sudo=True)
         mock_exec.assert_awaited_once()
@@ -603,7 +603,7 @@ class TestNoUnboundedBranch:
         finally:
             await host.close()
         assert result.status == Status.Success
-        assert "hi" in result.value
+        assert "hi" in result.output
         assert result.timed_out is False
 
 
@@ -790,7 +790,7 @@ class TestExecBoundsTheWholeCommand:
             assert spawned, "capture seam is dead — the finally below would reap nothing"
             assert result.status == Status.Error
             assert result.timed_out is True
-            assert "timed out" in result.value.lower()
+            assert "timed out" in result.output.lower()
             # Prompt: well under the outer 5.0s bound, not just barely inside
             # it. This IS a real-work-completes-in-time bound (the reap costs
             # ~0.3s here), so it is deliberately loose: it only has to separate

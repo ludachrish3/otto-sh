@@ -36,7 +36,7 @@ _TIMEOUT = 5.0
 
 async def _answers_no(cmd: str, **_kwargs: object) -> CommandResult:
     """A userland runner on which every probe fails, so only the declaration decides."""
-    return CommandResult(status=Status.Error, value="", command=cmd, retcode=127)
+    return CommandResult(status=Status.Error, output="", command=cmd, retcode=127)
 
 
 def _host(creds: list[Cred], userland: Userland | None = None) -> UnixHost:
@@ -130,7 +130,7 @@ async def test_prompt_lookalikes_after_begin_send_nothing(host):
     session = ElevationSession(shell)
     result = await _run_elevated(host, session, "cat notes")
     assert result.status == Status.Success, result
-    assert "otto-sudo:" in result.value
+    assert "otto-sudo:" in result.output
     assert shell.writes_of(PLANTED) == 0
 
 
@@ -186,7 +186,7 @@ async def test_sudo_answers_its_prompt_once(host):
     session = ElevationSession(shell)
     result = await _run_elevated(host, session, "id -u")
     assert result.status == Status.Success, result
-    assert result.value.endswith("0")
+    assert result.output.endswith("0")
     assert shell.writes_of(PLANTED) == 1
 
 
@@ -201,7 +201,7 @@ async def test_wrong_password_fails_fast(host):
     assert shell.writes_of(PLANTED) == 1
     assert "\x03" in shell.writes, "the refused command was not interrupted"
     assert session.alive
-    assert (await session.run_cmd(cmd="echo ok", timeout=_TIMEOUT)).value == "ok"
+    assert (await session.run_cmd(cmd="echo ok", timeout=_TIMEOUT)).output == "ok"
 
 
 @pytest.mark.asyncio
@@ -258,7 +258,7 @@ async def test_su_with_a_wrong_password_fails_once_and_keeps_the_session(su_host
     result = await _run_elevated(su_host, session, "id -u")
     assert result.status == Status.Failed
     assert shell.writes_of(PLANTED) == 1
-    assert (await session.run_cmd(cmd="echo ok", timeout=_TIMEOUT)).value == "ok"
+    assert (await session.run_cmd(cmd="echo ok", timeout=_TIMEOUT)).output == "ok"
 
 
 @pytest.mark.asyncio
@@ -274,7 +274,7 @@ async def test_su_output_saying_password_after_the_answer_is_output(su_host):
     session = ElevationSession(shell)
     result = await _run_elevated(su_host, session, "cat app.yaml")
     assert result.status == Status.Success, result
-    assert "Password: x" in result.value
+    assert "Password: x" in result.output
     assert shell.writes_of(PLANTED) == 1
     assert "\x03" not in shell.writes
 
@@ -318,7 +318,7 @@ async def test_root_session_running_su_never_answers():
     session = ElevationSession(shell)
     result = await session.run_cmd(cmd=elevated.command, expects=elevated.expects, timeout=_TIMEOUT)
     assert result.status == Status.Success, result
-    assert result.value == "Password:"
+    assert result.output == "Password:"
     assert shell.writes_of(PLANTED) == 0
 
 

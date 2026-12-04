@@ -36,12 +36,12 @@ def _unix_host() -> UnixHost:
 
 
 def _ok(cmd: str = "true") -> CommandResult:
-    return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+    return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
 
 def _timed_out(cmd: str = "true") -> CommandResult:
     return CommandResult(
-        status=Status.Error, value="timed out", command=cmd, retcode=-1, timed_out=True
+        status=Status.Error, output="timed out", command=cmd, retcode=-1, timed_out=True
     )
 
 

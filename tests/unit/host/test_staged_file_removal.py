@@ -446,7 +446,7 @@ async def test_a_container_host_runs_the_removal_and_the_probe_as_root(tmp_path)
                 if word == "removal"
                 else "otto-staged-probe\notto-staged 0 absent"
             )
-            return CommandResult(status=Status.Success, value=body, command=cmd, retcode=0)
+            return CommandResult(status=Status.Success, output=body, command=cmd, retcode=0)
 
     parent = MagicMock()
     parent.id = "parent"

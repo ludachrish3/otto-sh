@@ -281,7 +281,7 @@ def test_every_unix_backend_supports_mode():
 @pytest.mark.asyncio
 async def test_unix_apply_mode_issues_exactly_one_batched_chmod():
     exec_cmd = AsyncMock(
-        return_value=CommandResult(status=Status.Success, value="", command="", retcode=0)
+        return_value=CommandResult(status=Status.Success, output="", command="", retcode=0)
     )
     backend = _unix_backend(exec_cmd)
     result = await backend.apply_mode([Path("/opt/a"), Path("/opt/b"), Path("/opt/c")], mode=0o755)
@@ -296,7 +296,7 @@ async def test_unix_apply_mode_reports_chmod_failure():
     exec_cmd = AsyncMock(
         return_value=CommandResult(
             status=Status.Failed,
-            value="chmod: Operation not permitted",
+            output="chmod: Operation not permitted",
             command="chmod",
             retcode=1,
         )
@@ -409,7 +409,7 @@ async def test_docker_put_chmods_inside_the_container(monkeypatch):
 
     async def fake_parent_exec(cmd, *a, **kw):
         parent_execs.append(cmd)
-        return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
     async def fake_parent_put(files, stage, *a, **kw):
         staged_put_kwargs["args"] = a
@@ -422,7 +422,7 @@ async def test_docker_put_chmods_inside_the_container(monkeypatch):
 
     async def fake_exec(cmd, *a, **kw):
         container_execs.append(cmd)
-        return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
     parent = type(
         "P",

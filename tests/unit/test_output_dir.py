@@ -31,7 +31,7 @@ _PROBE = "_output_dir_probe"
 
 
 async def _probe() -> CommandResult:
-    return CommandResult(status=Status.Success, value="", command="probe", retcode=0)
+    return CommandResult(status=Status.Success, output="", command="probe", retcode=0)
 
 
 register_cli_command(_PROBE, _probe, help="internal test probe", gate=False)

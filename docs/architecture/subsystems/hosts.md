@@ -177,9 +177,9 @@ shell, which is interactive, as a person's command is:
 - Programs that check for a terminal print for a person. `ls` prints its
   names in columns, `ps aux` and `systemctl status` cut each line at the
   terminal's width, and a progress bar redraws its line with carriage
-  returns, which stay in `value`. Ask the tool for plain output (`ls -1`,
+  returns, which stay in `output`. Ask the tool for plain output (`ls -1`,
   `ps auxww`, `systemctl status -l`), or pass `terminal=False`.
-- Colour codes land in `value`. `ip` and `tc` colour their output on a
+- Colour codes land in `output`. `ip` and `tc` colour their output on a
   terminal, and `ls` and `grep` do through the `--color=auto` aliases the
   interactive shell loads. Typed back into a later command, the codes are
   refused with `UntypableCommandError`. A call that parses the output asks

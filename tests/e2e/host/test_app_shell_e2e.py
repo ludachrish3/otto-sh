@@ -118,13 +118,13 @@ async def test_python_repl_roundtrip(local_host: LocalHost) -> None:
             parse=Version,
         )
         assert result, f"parse failed: {result.msg} (output={result.output!r})"
-        assert result.value.major == 3
+        assert result.parsed.major == 3
 
     # host.run uses the host's default session — a DIFFERENT shell process from
     # the dedicated session app_shell opened (and closed) for the REPL. Its
     # success proves the app-shell lifecycle left the host uncorrupted, NOT that
     # the REPL's own session recovered (see test_run_blocked_while_attached).
-    assert (await local_host.run("echo back")).only.value == "back"
+    assert (await local_host.run("echo back")).only.output == "back"
 
 
 class PlainPy(AppShell):
@@ -141,8 +141,8 @@ async def test_a_plain_python_prompts_on_a_local_session(local_host: LocalHost) 
     """An application that prompts only on a terminal starts and answers on the local host."""
     async with local_host.app_shell(PlainPy, timeout=10.0) as py:
         result = await py.cmd("print(6 * 7)")
-        assert result.output.strip() == "42"
-    assert (await local_host.run("echo back")).only.value == "back"
+        assert result.output == "42\n"
+    assert (await local_host.run("echo back")).only.output == "back"
 
 
 @pytest.mark.hostless
@@ -198,7 +198,7 @@ async def test_run_blocked_while_attached(local_host: LocalHost) -> None:
                 await session.run("echo nope")
         # (2) Recovery proof: the SAME session's run works after detach. A broken
         # _recover_session would leave the shell wedged, timing this run out.
-        assert (await session.run("echo ok")).only.value == "ok"
+        assert (await session.run("echo ok")).only.output == "ok"
     finally:
         await session.close()
 
@@ -222,8 +222,8 @@ async def test_a_launch_that_fails_raises_at_once_and_leaves_the_session_usable(
         assert (error.launch, error.retcode) == (NoSuchApp.launch, 127)
         assert "not found" in error.output
         # A stale end record would show on the second run.
-        assert (await session.run("echo one")).only.value == "one"
-        assert (await session.run("echo two")).only.value == "two"
+        assert (await session.run("echo one")).only.output == "one"
+        assert (await session.run("echo two")).only.output == "two"
     finally:
         await session.close()
 
@@ -234,9 +234,9 @@ async def test_a_caller_owned_attach_leaves_no_stray_output_for_later_runs(local
     session = await local_host.open_session("appshell_caller_owned")
     try:
         async with PyRepl.attach(session) as py:
-            assert (await py.cmd("print(6 * 7)")).value == "42\n"
-        assert (await session.run("echo one")).only.value == "one"
-        assert (await session.run("echo two")).only.value == "two"
+            assert (await py.cmd("print(6 * 7)")).output == "42\n"
+        assert (await session.run("echo one")).only.output == "one"
+        assert (await session.run("echo two")).only.output == "two"
     finally:
         await session.close()
 
@@ -251,8 +251,8 @@ async def test_a_cmd_that_ends_the_app_raises_at_once_and_leaves_the_session_usa
                 await py.cmd("import os; os._exit(3)")
             assert (caught.value.command, caught.value.retcode) == ("import os; os._exit(3)", 3)
         # A stale end record would show on the second run.
-        assert (await session.run("echo one")).only.value == "one"
-        assert (await session.run("echo two")).only.value == "two"
+        assert (await session.run("echo one")).only.output == "one"
+        assert (await session.run("echo two")).only.output == "two"
     finally:
         await session.close()
 
@@ -275,8 +275,8 @@ async def test_a_launch_timeout_recovers_the_shell_and_leaves_exact_runs(local_h
                 pytest.fail("the body must not run when the launch never prompts")
         # The stop interrupted ``sleep`` and recovered the shell: a stale end
         # record would show on the second run.
-        assert (await session.run("echo one")).only.value == "one"
-        assert (await session.run("echo two")).only.value == "two"
+        assert (await session.run("echo one")).only.output == "one"
+        assert (await session.run("echo two")).only.output == "two"
     finally:
         await session.close()
 
@@ -444,7 +444,7 @@ async def test_mysql_appshell_full_story(leased_host: tuple[str, str]) -> None:
                 parse=Select,
             )
             assert selected, f"SELECT parse failed: {selected.msg} (output={selected.output!r})"
-            result: Select = selected.value
+            result: Select = selected.parsed
             assert result.stats.count == 3
             assert [(r.id, r.first_name, r.last_name) for r in result.rows] == [
                 (1, "Alice", "Smith"),

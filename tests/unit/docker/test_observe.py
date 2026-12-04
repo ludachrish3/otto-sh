@@ -104,11 +104,11 @@ def test_docker_parents_refuses_a_lab_with_no_docker_capable_host_rather_than_an
 
 
 def _ok(value: str, command: str = "") -> CommandResult:
-    return CommandResult(status=Status.Success, value=value, command=command, retcode=0)
+    return CommandResult(status=Status.Success, output=value, command=command, retcode=0)
 
 
 def _fail(value: str, command: str = "") -> CommandResult:
-    return CommandResult(status=Status.Failed, value=value, command=command, retcode=1)
+    return CommandResult(status=Status.Failed, output=value, command=command, retcode=1)
 
 
 def _record(host, *, fail: bool = False):
@@ -135,7 +135,7 @@ async def test_run_on_keeps_dockers_text_whole_per_host_in_order(two_hosts):
     report = await run_on(list(two_hosts), "docker images", asked="list_images")
     assert [h.host_id for h in report.hosts] == ["test3", "alt2"]
     assert [h.command for h in report.hosts] == ["docker images", "docker images"]
-    assert report.hosts[0].result.value == "out of test3\n"
+    assert report.hosts[0].result.output == "out of test3\n"
     assert report.ok
 
 
@@ -152,7 +152,7 @@ async def test_run_on_goes_on_past_a_failing_host_and_reports_not_ok(two_hosts):
     _record(t3, fail=True)
     report = await run_on([t3, alt2], "docker ps", asked="list_containers")
     assert [h.result.is_ok for h in report.hosts] == [False, True]
-    assert report.hosts[0].result.value == "err from test3"
+    assert report.hosts[0].result.output == "err from test3"
     assert not report.ok
     assert alt2.commands == ["docker ps"]
 
@@ -165,9 +165,9 @@ async def test_run_on_reports_an_unreachable_host_in_ottos_words_and_goes_on(two
     report = await run_on([t3, alt2], "docker ps", asked="list_containers")
     assert [h.host_id for h in report.hosts] == ["test3", "alt2"]
     assert not report.hosts[0].result.is_ok
-    assert report.hosts[0].result.value == "otto: host 'test3' unreachable: ConnectionError()"
+    assert report.hosts[0].result.output == "otto: host 'test3' unreachable: ConnectionError()"
     assert report.hosts[0].command == "docker ps"
-    assert report.hosts[1].result.value == "out of alt2\n"
+    assert report.hosts[1].result.output == "out of alt2\n"
     assert not report.ok
     assert alt2.commands == ["docker ps"]
     unreachable = report.hosts[0].result
@@ -178,10 +178,10 @@ async def test_run_on_reports_an_unreachable_host_in_ottos_words_and_goes_on(two
 @pytest.mark.asyncio
 async def test_run_on_refuses_a_dry_runs_declined_answer(lab):
     host = lab.hosts["test3"]
-    # The decline's real shape: a NotRunResult whose `value` raises on read.
+    # The decline's real shape: a NotRunResult whose `output` raises on read.
     declined = NotRunResult(status=Status.NotRun, command="docker ps")
     with pytest.raises(CommandNotRunError):
-        _ = declined.value
+        _ = declined.output
     host.exec = AsyncMock(return_value=declined)
     with pytest.raises(CommandNotRunError, match="list_containers"):
         await run_on([host], "docker ps", asked="list_containers")
@@ -424,7 +424,7 @@ async def test_compose_logs_execs_its_target_and_keeps_dockers_text(lab, tmp_pat
     assert [(h.host_id, h.command) for h in report.hosts] == [
         ("alt2", "docker compose -p p logs --since 1h"),
     ]
-    assert report.hosts[0].result.value == "out of alt2\n"
+    assert report.hosts[0].result.output == "out of alt2\n"
 
 
 @pytest.mark.asyncio
@@ -499,7 +499,7 @@ async def test_with_a_parent_the_name_goes_to_docker_verbatim(lab, two_hosts):
 async def test_container_logs_runs_the_resolved_command_and_keeps_dockers_text(lab, two_hosts):
     report = await container_logs(container="web-1", parent="alt2")
     assert [(h.host_id, h.command) for h in report.hosts] == [("alt2", "docker logs web-1")]
-    assert report.hosts[0].result.value == "out of alt2\n"
+    assert report.hosts[0].result.output == "out of alt2\n"
 
 
 @pytest.fixture

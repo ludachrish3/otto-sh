@@ -70,7 +70,7 @@ async def test_a_refused_address_is_not_checkable_and_runs_nothing():
 
     async def run(cmd: str) -> CommandResult:
         ran.append(cmd)
-        return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
     out = await dial_via_hop(run, "hop1", "-e/bin/sh", 23, timeout=2.0, userland=_Userland("ash"))
     assert out.state == "not-checkable"

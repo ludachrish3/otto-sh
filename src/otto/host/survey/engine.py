@@ -297,7 +297,7 @@ class _Inconclusive(Exception):  # noqa: N818 — a private signal, not an error
 
 
 def _output(result: "CommandResult") -> str:
-    return result.value if isinstance(result.value, str) else ""
+    return result.output
 
 
 async def _own_check_step(

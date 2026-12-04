@@ -47,4 +47,4 @@ async def test_the_embedded_host_answers_the_next_command_after_a_cancel():
     with pytest.raises(asyncio.CancelledError):
         await task
     r = await host.exec("kernel version")
-    assert (r.value, r.retcode) == ("Zephyr 3.7", 0)
+    assert (r.output, r.retcode) == ("Zephyr 3.7", 0)

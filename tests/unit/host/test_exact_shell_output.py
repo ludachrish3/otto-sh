@@ -87,7 +87,7 @@ class TestThroughTheSession:
         m = s.markers
         raw = f"{m.begin}\n{case.text}{m.end_prefix}{case.retcode}__\n"
         result = await _run(s, case.command, raw)
-        assert result.value == case.value
+        assert result.output == case.value
         assert result.retcode == case.retcode
 
     @pytest.mark.parametrize("case", EXACT_OUTPUT_CASES, ids=lambda c: c.id)
@@ -98,7 +98,7 @@ class TestThroughTheSession:
         m = s.markers
         raw = _onlcr(f"{m.begin}\n{case.text}{m.end_prefix}{case.retcode}__\n")
         result = await _run(s, case.command, raw)
-        assert result.value == case.value
+        assert result.output == case.value
         assert result.retcode == case.retcode
 
     @pytest.mark.asyncio
@@ -109,4 +109,4 @@ class TestThroughTheSession:
         # Nothing folded: the program's own line ending between a and b stays
         # as it arrived. BEGIN's CRLF and the one trailing CRLF are the frame's
         # to drop, symmetrically, so no stray CR is left at the end.
-        assert result.value == "a\r\nb"
+        assert result.output == "a\r\nb"

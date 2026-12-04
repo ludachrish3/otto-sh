@@ -12,10 +12,10 @@ async def main() -> None:
     # registered the proxy before the lab loads and the cred is validated.
     async with otto.open_context(lab="unix"):
         host = otto.get_host("test1")
-        before = (await host.run("id -un")).only.value
+        before = (await host.run("id -un")).only.output
         async with host.as_user(user="root"):
-            during = (await host.run("id -un")).only.value
-        after = (await host.run("id -un")).only.value
+            during = (await host.run("id -un")).only.output
+        after = (await host.run("id -un")).only.output
     print(f"{before} -> {during} -> {after}")
 
 

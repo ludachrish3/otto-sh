@@ -224,7 +224,7 @@ async def test_a_root_that_could_not_be_created_is_refused():
         shell.commands.append(command)
         return CommandResult(
             status=Status.Success,
-            value=f"{SESSION_UID}\ndirectory 0 1777\nmissing\n",
+            output=f"{SESSION_UID}\ndirectory 0 1777\nmissing\n",
             command=command,
         )
 
@@ -242,7 +242,7 @@ async def test_a_root_that_could_not_be_created_is_refused():
 async def test_an_answer_otto_cannot_read_is_refused_never_trusted(answer):
     parent = _parent()
     parent.exec = AsyncMock(  # type: ignore[method-assign]
-        return_value=CommandResult(status=Status.Success, value=answer, command="")
+        return_value=CommandResult(status=Status.Success, output=answer, command="")
     )
     with pytest.raises(StagingRefusedError, match="could not read the type, owner and mode"):
         await ensure_private_root(parent)
@@ -253,7 +253,7 @@ async def test_a_probe_that_never_completed_is_an_unreachable_parent():
     parent = _parent()
     parent.exec = AsyncMock(  # type: ignore[method-assign]
         return_value=CommandResult(
-            status=Status.Failed, value="", command="", retcode=-1, timed_out=True
+            status=Status.Failed, output="", command="", retcode=-1, timed_out=True
         )
     )
     with pytest.raises(HostUnreachableError):
@@ -310,7 +310,7 @@ async def test_a_container_put_stages_under_the_private_root(tmp_path):
     async def _exec(command, *a, **kw):
         if command.startswith(("mkdir -m 0700", "id -u")):
             return await shell.exec(command)
-        return CommandResult(status=Status.Success, value="", command=command)
+        return CommandResult(status=Status.Success, output="", command=command)
 
     async def _put(files, dest, *a, **kw):
         staged_to.append(dest)

@@ -359,7 +359,7 @@ async def test_cleanup_forwards_the_log_flags_to_uninstall(recording_host, tmp_p
 async def test_cleanup_declines_under_a_dry_run_instead_of_raising(recording_host, tmp_path):
     """The toolchain removal's result is reported WHOLE, never repacked.
 
-    ``Result(removal.status, msg=removal.value)`` reads ``value`` on a
+    ``Result(removal.status, msg=removal.output)`` reads ``output`` on a
     ``NotRunResult``, which RAISES ``CommandNotRunError`` — a dry run would
     traceback out of cleanup instead of declining. Kills that repack.
     """

@@ -101,8 +101,8 @@ async def test_exec_user_lands_on_a_proxy_login(term: str) -> None:
     host = _host(term)
     try:
         result = await host.exec("whoami", user="root")
-        assert result.status == Status.Success, f"exec failed: {result.value!r}"
-        assert result.value == "root", f"{result.value!r}"
+        assert result.status == Status.Success, f"exec failed: {result.output!r}"
+        assert result.output == "root", f"{result.output!r}"
     finally:
         await host.close()
 
@@ -121,8 +121,8 @@ async def test_exec_sudo_user_answers_with_that_users_own_password() -> None:
     host = _host("ssh")
     try:
         result = await host.exec("id", sudo=True, user="test")
-        assert "Sorry, try again" not in result.value, (
-            f"sudo was handed the wrong user's password: {result.value!r}"
+        assert "Sorry, try again" not in result.output, (
+            f"sudo was handed the wrong user's password: {result.output!r}"
         )
     finally:
         await host.close()
@@ -156,13 +156,13 @@ async def test_an_own_sudo_exec_answers_on_fd3_under_aliases(aliasing_hook: str)
     host = _host("ssh", session_setup=aliasing_hook)
     try:
         control = await host.exec("sudo -n true", user="test")
-        assert control.value == "aliased -n true", (
+        assert control.output == "aliased -n true", (
             f"the user's exec as `test` did not meet the hook's `sudo` alias, so nothing "
             f"below would be measured: {control!r}"
         )
         result = await exec_own(host, "id -u", sudo=True, user="test")
-        assert result.status == Status.Success, f"{result.value!r}"
-        assert result.value.splitlines()[-1] == "0", f"{result.value!r}"
+        assert result.status == Status.Success, f"{result.output!r}"
+        assert result.output.splitlines()[-1] == "0", f"{result.output!r}"
     finally:
         await host.close()
 
@@ -183,15 +183,15 @@ async def test_an_unconfigured_host_probes_to_the_shell_form_and_elevates_the_wh
     try:
         both = await host.exec("id -un; id -un", sudo=True, user="test")
         bash = await host.exec("[[ a == a ]] && echo {x,y}", sudo=True, user="test")
-        assert bash.value.splitlines()[-1].endswith("x y"), f"{bash.value!r}"
+        assert bash.output.splitlines()[-1].endswith("x y"), f"{bash.output!r}"
         # Settled as a measurement, not the unread default.
         assert host._userland().as_lab_json(sudo_login="test").get("sudo_form") == "shell"
-        assert both.status == Status.Success, f"{both.value!r}"
-        assert both.value.splitlines()[-2:] == ["root", "root"], f"{both.value!r}"
+        assert both.status == Status.Success, f"{both.output!r}"
+        assert both.output.splitlines()[-2:] == ["root", "root"], f"{both.output!r}"
         reader = await host.exec("cat; echo otto-sudo-eof", sudo=True, user="test")
-        assert reader.status == Status.Success, f"{reader.value!r}"
+        assert reader.status == Status.Success, f"{reader.output!r}"
         # The reader read end of file: it returned at once, its marker last.
-        assert reader.value.splitlines()[-1] == "otto-sudo-eof", f"{reader.value!r}"
+        assert reader.output.splitlines()[-1] == "otto-sudo-eof", f"{reader.output!r}"
     finally:
         await host.close()
 
@@ -204,13 +204,13 @@ async def test_the_validate_form_needs_a_sudo_that_keeps_its_timestamp(ne: str, 
     try:
         result = await host.exec("id -un", sudo=True, user="test")
         if ok:
-            assert result.status == Status.Success, f"{result.value!r}"
-            assert result.value.splitlines()[-1] == "root", f"{result.value!r}"
+            assert result.status == Status.Success, f"{result.output!r}"
+            assert result.output.splitlines()[-1] == "root", f"{result.output!r}"
         else:
             assert result.retcode == 1, f"{result!r}"
-            assert result.value.endswith("sudo: a password is required"), f"{result.value!r}"
+            assert result.output.endswith("sudo: a password is required"), f"{result.output!r}"
         after = await host.exec("echo alive", user="test")
-        assert after.value == "alive", f"{after.value!r}"
+        assert after.output == "alive", f"{after.output!r}"
     finally:
         await host.close()
 
@@ -229,7 +229,7 @@ async def test_a_login_that_is_not_a_sudoer_is_refused_once_with_nothing_pending
         assert "Sorry, try again" not in str(refused.value)
         assert "sudo_form" not in host._userland().as_lab_json(sudo_login="test")
         after = await host.exec("echo alive", user="test")
-        assert after.value == "alive", f"{after.value!r}"
+        assert after.output == "alive", f"{after.output!r}"
     finally:
         await host.close()
 
@@ -249,6 +249,6 @@ async def test_one_login_s_sudo_answer_is_not_another_s() -> None:
         userland = host._userland()
         assert userland.as_lab_json(sudo_login="vagrant").get("sudo_form") == "shell"
         assert "sudo_form" not in userland.as_lab_json(sudo_login="test")
-        assert both.value.splitlines()[-2:] == ["root", "root"], f"{both.value!r}"
+        assert both.output.splitlines()[-2:] == ["root", "root"], f"{both.output!r}"
     finally:
         await host.close()

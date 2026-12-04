@@ -68,19 +68,19 @@ class FakeHost:
     def _result(self, cmd: str) -> CommandResult:
         if self.fail_on is not None and self.fail_on in cmd:
             return CommandResult(
-                status=Status.Failed, value="", command=cmd, msg="scripted failure"
+                status=Status.Failed, output="", command=cmd, msg="scripted failure"
             )
         if cmd == "ip -o addr show":
-            return CommandResult(status=Status.Success, value=self.addr_text, command=cmd)
+            return CommandResult(status=Status.Success, output=self.addr_text, command=cmd)
         if cmd == IMPAIR_PS_COMMAND:
-            return CommandResult(status=Status.Success, value=self.ps_text, command=cmd)
+            return CommandResult(status=Status.Success, output=self.ps_text, command=cmd)
         if cmd.startswith("tc filter show"):
             text = self.filter_texts.pop(0) if len(self.filter_texts) > 1 else self.filter_texts[0]
-            return CommandResult(status=Status.Success, value=text, command=cmd)
+            return CommandResult(status=Status.Success, output=text, command=cmd)
         if cmd.startswith("tc qdisc show"):
             text = self.qdisc_texts.pop(0) if len(self.qdisc_texts) > 1 else self.qdisc_texts[0]
-            return CommandResult(status=Status.Success, value=text, command=cmd)
-        return CommandResult(status=Status.Success, value="", command=cmd)
+            return CommandResult(status=Status.Success, output=text, command=cmd)
+        return CommandResult(status=Status.Success, output="", command=cmd)
 
     async def exec(self, cmd: str, timeout: float | None = None, **_: object) -> CommandResult:
         self.commands.append(cmd)
@@ -503,7 +503,7 @@ class TestRegistryRoundtrip:
             if cmd.startswith("FAKE-READ"):
                 texts = test1.qdisc_texts
                 text = texts.pop(0) if len(texts) > 1 else texts[0]
-                return CommandResult(status=Status.Success, value=text, command=cmd)
+                return CommandResult(status=Status.Success, output=text, command=cmd)
             return FakeHost._result(test1, cmd)
 
         test1._result = _fake_result  # type: ignore[method-assign]
@@ -908,7 +908,7 @@ class TestTimeoutStillNamesTheHost:
             async def exec(self, cmd: str, timeout: float | None = None, log=None) -> CommandResult:
                 return CommandResult(
                     status=Status.Error,
-                    value=f"Command timed out after {timeout}s",
+                    output=f"Command timed out after {timeout}s",
                     command=cmd,
                     retcode=-1,
                     timed_out=True,
@@ -936,7 +936,7 @@ class TestTimeoutStillNamesTheHost:
                     items=[
                         CommandResult(
                             status=Status.Error,
-                            value=f"Command timed out after {timeout}s",
+                            output=f"Command timed out after {timeout}s",
                             command=cmd,
                             retcode=-1,
                             timed_out=True,
@@ -1323,7 +1323,7 @@ class TestDryRunImpairPlansWithoutContact:
     async def test_the_backstop_is_inert_outside_a_dry_run(self) -> None:
         _lab, test1, _, _ = _bed()
         result = await _exec(test1, "ip -o addr show")
-        assert result.value == TEST1_ADDR
+        assert result.output == TEST1_ADDR
 
 
 class TestDryRunSurfacesTheExpireRefusalUpFront:

@@ -47,11 +47,11 @@ pytestmark = pytest.mark.usefixtures("trusted_container_staging")
 
 
 def _ok(cmd: str = "", out: str = "") -> CommandResult:
-    return CommandResult(status=Status.Success, value=out, command=cmd, retcode=0)
+    return CommandResult(status=Status.Success, output=out, command=cmd, retcode=0)
 
 
 def _fail(cmd: str = "", out: str = "boom") -> CommandResult:
-    return CommandResult(status=Status.Failed, value=out, command=cmd, retcode=1)
+    return CommandResult(status=Status.Failed, output=out, command=cmd, retcode=1)
 
 
 def _sm(result) -> tuple[Status, str]:
@@ -278,7 +278,7 @@ async def test_exec_preserves_every_field_through_the_command_rebuild():
     wrapped_cmd = f"docker exec -i {h.container_id} sh -c 'sleep 10'"
     parent.exec.return_value = CommandResult(
         status=Status.Error,
-        value="Command timed out after 0.1s",
+        output="Command timed out after 0.1s",
         msg="diagnostic detail",
         command=wrapped_cmd,
         retcode=-1,
@@ -362,7 +362,7 @@ async def test_exec_sudo_runs_as_root_in_the_container():
     parent = _mock_parent()
     container = _make_container(parent)
     container.parent.exec = AsyncMock(
-        return_value=CommandResult(status=Status.Success, value="uid=0", command="x", retcode=0)
+        return_value=CommandResult(status=Status.Success, output="uid=0", command="x", retcode=0)
     )
     container._ensure_running = AsyncMock()
     await container.exec("id", sudo=True)
@@ -1123,7 +1123,7 @@ _NOT_COMPLETED = [
     pytest.param(
         CommandResult(
             status=Status.Error,
-            value="Command timed out after 30.0s",
+            output="Command timed out after 30.0s",
             command="",
             retcode=-1,
             timed_out=True,
@@ -1133,7 +1133,7 @@ _NOT_COMPLETED = [
     pytest.param(
         CommandResult(
             status=Status.Error,
-            value="Session died unexpectedly (connection lost)",
+            output="Session died unexpectedly (connection lost)",
             command="",
             retcode=-1,
         ),
@@ -1795,7 +1795,7 @@ async def test_exec_dry_run_declines_without_reaching_the_parent():
     assert result.status == Status.NotRun
     assert result.command == "echo hi"  # the caller's, not the docker-exec wrapper
     with pytest.raises(CommandNotRunError):
-        _ = result.value
+        _ = result.output
 
 
 @pytest.mark.asyncio
@@ -2653,7 +2653,7 @@ async def test_a_container_exec_logs_on_the_container_under_the_stricter_mode(
             result = await container.exec(cmd, log=call_log)
     finally:
         await parent.close()
-    assert (result.retcode, result.value, result.command) == (0, _OUT_TOK, cmd)
+    assert (result.retcode, result.output, result.command) == (0, _OUT_TOK, cmd)
     assert [ctx.mode for ctx in delegated] == [mode], "the context carries the stricter mode"
     if mode is LogMode.NEVER:
         assert (cmd_seen, out_seen) == ([], [])
@@ -2689,7 +2689,7 @@ async def test_a_shell_command_s_own_mode_decides_a_container_exec_s_log(monkeyp
             )
     finally:
         await parent.close()
-    assert (hidden.value, shown.value) == (_OUT_TOK, _OUT_TOK)
+    assert (hidden.output, shown.output) == (_OUT_TOK, _OUT_TOK)
     assert (cmd_seen, out_seen) == ([], [])
     assert _container_trace(records, container) == [
         (logging.INFO, "cmd", cmd, LogMode.NORMAL),
@@ -2732,7 +2732,7 @@ async def test_a_parent_overriding_run_exec_with_its_signature_forwards_the_cont
             result = await container.exec("echo old")
     finally:
         await close_ssh_parent(parent, dial)
-    assert (result.retcode, result.value, calls) == (0, _OUT_TOK, 1)
+    assert (result.retcode, result.output, calls) == (0, _OUT_TOK, 1)
     assert _container_trace(records, container) == [
         (logging.INFO, "cmd", "echo old", LogMode.NORMAL),
         (logging.INFO, "out", _OUT_TOK, LogMode.NORMAL),
@@ -2758,7 +2758,7 @@ async def test_a_structural_parent_keeps_today_s_public_exec():
     wired = patch.object(DockerContainerHost, "_docker_exec", AsyncMock(return_value="wire-s"))
     with wired, records_containing("echo hi") as cmd_seen, records_containing("hi") as out_seen:
         result = await container.exec("echo hi", expects=[("p", "r")], timeout=7.0)
-    assert result.value == "hi"
+    assert result.output == "hi"
     assert (cmd_seen, out_seen) == ([], []), (
         "the container logs nothing: the lines are the parent's"
     )
@@ -2811,7 +2811,7 @@ async def test_a_parent_s_exec_override_that_audits_sees_the_wrapper_and_logs_it
             result = await container.exec("echo audited")
     finally:
         await close_ssh_parent(parent, dial)
-    assert (result.value, result.command, seen) == (_OUT_TOK, "echo audited", ["wire-au"])
+    assert (result.output, result.command, seen) == (_OUT_TOK, "echo audited", ["wire-au"])
     assert _container_trace(records, container) == []
     assert _container_trace(records, parent) == [
         (logging.INFO, "cmd", "wire-au", LogMode.NORMAL),
@@ -2902,7 +2902,7 @@ async def test_a_parent_that_runs_and_logs_a_command_by_its_own_means_keeps_the_
             self._log_output(_OUT_TOK, log)
             return CommandResult(
                 status=Status.Success,
-                value=_OUT_TOK,
+                output=_OUT_TOK,
                 command=cmd,
                 retcode=0,
             )
@@ -2913,7 +2913,7 @@ async def test_a_parent_that_runs_and_logs_a_command_by_its_own_means_keeps_the_
     wired = patch.object(DockerContainerHost, "_docker_exec", AsyncMock(return_value="wire-own"))
     with wired, all_records() as records:
         result = await container.exec("echo own")
-    assert (result.value, result.command) == (_OUT_TOK, "echo own")
+    assert (result.output, result.command) == (_OUT_TOK, "echo own")
     dial.assert_not_awaited()
     assert _container_trace(records, container) == []
     assert _container_trace(records, parent) == [
@@ -2987,7 +2987,7 @@ async def test_two_containers_on_one_parent_keep_their_own_lines_and_modes(monke
         await asyncio.gather(*calls, return_exceptions=True)
         await parent.close()
     # Each ran on a pooled session of the parent's own, one each.
-    assert [r.value for r in results] == ["outtok-n", "outtok-q"]
+    assert [r.output for r in results] == ["outtok-n", "outtok-q"]
     assert len(sessions) == 2, "the later ordinary command reused a pooled session"
     leaked = [
         r.getMessage()
@@ -3005,7 +3005,7 @@ async def test_two_containers_on_one_parent_keep_their_own_lines_and_modes(monke
     assert _wire_on(records, parent, "cmdtok-n", "outtok-n") == [
         (logging.DEBUG, wire_n, LogMode.NORMAL)
     ]
-    assert plain.value == "plain-out"
+    assert plain.output == "plain-out"
     assert _container_trace(records, parent)[-2:] == [
         (logging.INFO, "cmd", "echo plain", LogMode.NORMAL),
         (logging.INFO, "out", "plain-out", LogMode.NORMAL),

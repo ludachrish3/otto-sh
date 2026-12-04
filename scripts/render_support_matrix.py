@@ -478,7 +478,7 @@ VOICE: "dict[str, Voice]" = {
     "exec-log": Voice(
         short="host log",
         capability=(
-            "read the host log and find the lines of each command's `value`, one record "
+            "read the host log and find the lines of each command's `output`, one record "
             "per line, blank lines and a program's own `\\r` kept, under `log=NORMAL` and "
             "`log=QUIET`, and nothing under `log=NEVER`"
         ),
@@ -489,7 +489,7 @@ VOICE: "dict[str, Voice]" = {
         capability=(
             "run a command under a dry run and have it reach no device, getting back a "
             "`NotRun` result with `retcode == -1`, `command` the line a live call "
-            "would type, and a `value` that raises `CommandNotRunError`"
+            "would type, and an `output` that raises `CommandNotRunError`"
         ),
         narrowed=(
             "this suite's vocabulary for such a target declares no `leave_mark_template`, so "
@@ -3467,7 +3467,7 @@ def render_contracts_overview(
         "({doc}`/cli/host/exec`, {ref}`the host exit codes <host-exit-codes>`). From",
         "Python, `run` and `exec` hand back a {class}`~otto.result.CommandResult` whose",
         "fields hold the same answers: `retcode` is the command's own return code,",
-        "`exit_code` is what the CLI exits with, and `value` is the output. For",
+        "`exit_code` is what the CLI exits with, and `output` is the text. For",
         "example (the result built here stands for what `await host.exec(...)`",
         "returns):",
         "",
@@ -3475,9 +3475,9 @@ def render_contracts_overview(
         ">>> from otto.result import CommandResult",
         ">>> from otto.utils import Status",
         ">>> result = CommandResult(",
-        '...     status=Status.Success, retcode=0, value="hello"',
+        '...     status=Status.Success, retcode=0, output="hello"',
         "... )",
-        ">>> result.retcode, result.timed_out, result.value",
+        ">>> result.retcode, result.timed_out, result.output",
         "(0, False, 'hello')",
         "```",
         "",
@@ -3549,7 +3549,7 @@ def render_contracts_overview(
         "## What the output and timeout promises mean",
         "",
         "What a command's output holds, line by line, is defined in",
-        "{ref}`What a command's value holds <command-output-contract>`.",
+        "{ref}`What a command's output holds <command-output-contract>`.",
         "",
         f"The time budget is the call's `timeout`: {DEFAULT_COMMAND_TIMEOUT:g} seconds by",
         "default ({data}`~otto.host.host.DEFAULT_COMMAND_TIMEOUT`), for `run` and",
@@ -3558,8 +3558,8 @@ def render_contracts_overview(
         f"`Status.{timed_out.status.name}`, `retcode` `{timed_out.retcode}` (the command",
         "never finished, so it has no exit code of its own) and `exit_code`",
         f"`{timed_out.exit_code}`; `otto host <id> exec` exits {timed_out.exit_code}.",
-        "Its `value` begins with the timeout line (for a 5-second budget,",
-        f"`{timed_out.value.splitlines()[0]}`); the rest of its shape is in",
+        "Its `output` begins with the timeout line (for a 5-second budget,",
+        f"`{timed_out.output.splitlines()[0]}`); the rest of its shape is in",
         "{ref}`Timed out <timed-out-command-result>`. `retcode` `-1` also means",
         "other things, so `timed_out` is the field that tells a timeout apart",
         "([The Result family](../architecture/utilities/results.md#the-result-family)).",
@@ -3603,7 +3603,7 @@ def render_contracts_overview(
         ]
     lines += [
         "A docker container's `exec` is designed to follow its parent host's session",
-        "({ref}`What a command's value holds <command-output-contract>`), but no",
+        "({ref}`What a command's output holds <command-output-contract>`), but no",
         "host the conformance suite reaches is a container, so nothing on these",
         "pages is promised for one.",
         "",
@@ -3682,7 +3682,7 @@ def render_contracts_overview(
         "  a program that leaves the terminal in raw mode, passing every byte through",
         "  unchanged. The session measured its terminal when it opened and does not",
         "  measure again until a new session opens",
-        "  ({ref}`What a command's value holds <command-output-contract>`).",
+        "  ({ref}`What a command's output holds <command-output-contract>`).",
         _zephyr_unrecorded(),
         "- An `exec(sudo=True)` whose sudo or su asks for a password that otto answers,",
         "  where no device measures it. Password sudo over `ssh` is measured on the",

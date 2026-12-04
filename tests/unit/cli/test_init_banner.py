@@ -41,6 +41,7 @@ def _long_root(tmp_path: Path) -> Path:
 
 def test_the_block_is_the_last_output(tmp_path: Path) -> None:
     _scaffold_all(tmp_path)
+    # ast-grep-ignore: no-stripped-command-value -- CliRunner output, not a command's result
     out = _invoke(["--all", "--path", str(tmp_path)]).output.rstrip()
     # Boxed or not (a long basetemp unboxes it), the last command closes the run.
     content = [line.strip(" │╰╯─") for line in out.splitlines()]

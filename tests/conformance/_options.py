@@ -44,7 +44,7 @@ def fresh_token() -> str:
 
 @dataclasses.dataclass(frozen=True)
 class Answer:
-    """What an honoured arm owes: its ``value`` ends with :attr:`word`."""
+    """What an honoured arm owes: its ``output`` ends with :attr:`word`."""
 
     word: str
     """The last word of the value: the answer typed, or the user the command ran as.
@@ -96,7 +96,7 @@ class Outcome:
     """What one arm's call gave back."""
 
     value: "str | None"
-    """The result's value; ``None`` when the call raised."""
+    """The result's output; ``None`` when the call raised."""
 
     raised: "BaseException | None"
     """What the call raised, or ``None``."""
@@ -253,7 +253,7 @@ def unrun_notes(resolved: ResolvedCell, host: BaseHost, *, login: "str | None") 
 
 async def _plain_answer(host: BaseHost, resolved: ResolvedCell, token: str) -> str:
     command = resolved.vocabulary.distinct_answer_template.format(token=token)
-    return (await issue(host, resolved, command)).value
+    return (await issue(host, resolved, command)).output
 
 
 async def _issue_arm(host: BaseHost, resolved: ResolvedCell, arm: OptionArm) -> Any:
@@ -289,7 +289,7 @@ async def run_arm(host: BaseHost, resolved: ResolvedCell, arm: OptionArm) -> Out
         except UnsupportedOptionError as refused:
             raised = refused
         else:
-            value = result.value
+            value = result.output
             succeeded = (result.status, result.retcode) == (Status.Success, 0)
     after = await _plain_answer(host, resolved, token)
     return Outcome(
@@ -344,7 +344,9 @@ async def measured_login(host: BaseHost, resolved: ResolvedCell) -> "str | None"
     if whoami is None:
         return None
     result = await issue(host, resolved, whoami)
-    why = f"{cell_label(resolved)}: `{whoami}` answered {result.value!r} (retcode {result.retcode})"
+    why = (
+        f"{cell_label(resolved)}: `{whoami}` answered {result.output!r} (retcode {result.retcode})"
+    )
     assert result.retcode == 0, why
-    assert result.value, why
-    return result.value.splitlines()[-1]
+    assert result.output, why
+    return result.output.splitlines()[-1]

@@ -43,8 +43,8 @@ async def exec_in(host: UnixHost, container: str, *args: str) -> str:
     cmd = f"docker exec {shlex.quote(container)} /opt/product {argv}"
     result = await host.exec(cmd, timeout=30)
     if not result.status.is_ok:
-        raise RuntimeError(f"{host.id}: {cmd} failed: {result.value}")
-    return result.value
+        raise RuntimeError(f"{host.id}: {cmd} failed: {result.output}")
+    return result.output
 
 
 async def install_products(host: UnixHost, owner: str | None) -> None:
@@ -59,7 +59,7 @@ async def install_products(host: UnixHost, owner: str | None) -> None:
         prepare = f"sudo mkdir -p {cov_dir} && sudo chmod 777 {cov_dir}"
         prepared = await host.exec(prepare, timeout=30)
         if not prepared.status.is_ok:
-            raise RuntimeError(f"{host.id}: preparing {product.cov_dir} failed: {prepared.value}")
+            raise RuntimeError(f"{host.id}: preparing {product.cov_dir} failed: {prepared.output}")
     result = await host.install(owner=owner)
     if not result.is_ok:
         raise RuntimeError(
@@ -87,4 +87,4 @@ async def uninstall_products(host: UnixHost, names: Sequence[str]) -> None:
             raise RuntimeError(f"{host.id}: uninstalling {name} failed: {result.msg}")
     removed = await host.exec(image_rm_command([LOADED_IMAGE]), timeout=120)
     if not removed.status.is_ok and not missing(removed, "image"):
-        raise RuntimeError(f"{host.id}: removing {LOADED_IMAGE} failed: {removed.value}")
+        raise RuntimeError(f"{host.id}: removing {LOADED_IMAGE} failed: {removed.output}")

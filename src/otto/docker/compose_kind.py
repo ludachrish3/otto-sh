@@ -196,7 +196,7 @@ class DockerComposeProduct(Product):
         if report.ok:
             return Result(status=Status.Success)
         failed = "; ".join(
-            f"`{r.command}` on {host_id}: {r.value.strip()}"
+            f"`{r.command}` on {host_id}: {r.output.strip()}"
             for host_id, results in report.failed.items()
             for r in results
         )
@@ -314,9 +314,9 @@ class DockerComposeProduct(Product):
             report = await compose_logs(use_case=self.use_case, services=[service], parent=host.id)
             for output in report.hosts:
                 if output.result.is_ok:
-                    (dest / f"{service}.log").write_text(output.result.value)
+                    (dest / f"{service}.log").write_text(output.result.output)
                 else:
-                    failed.append(f"`{output.command}`: {output.result.value.strip()}")
+                    failed.append(f"`{output.command}`: {output.result.output.strip()}")
         if failed and hauled.is_ok:
             return Result(
                 status=Status.Error, msg=f"{self.name}: compose logs failed: {'; '.join(failed)}"

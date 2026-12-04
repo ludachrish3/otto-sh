@@ -41,7 +41,7 @@ ROOT = staging_root("vagrant")
 def _fail(out: str = "boom") -> CommandResult:
     from otto.utils import Status
 
-    return CommandResult(status=Status.Failed, value=out, command="", retcode=1)
+    return CommandResult(status=Status.Failed, output=out, command="", retcode=1)
 
 
 @pytest.fixture(autouse=True)

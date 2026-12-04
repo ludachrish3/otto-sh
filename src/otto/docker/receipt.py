@@ -312,7 +312,7 @@ async def read_receipt(parent: Host, compose_project: str) -> "Receipt | None":
     if not result.status.is_ok:
         return None
     try:
-        data = json.loads(result.value)
+        data = json.loads(result.output)
     except ValueError:
         return None
     if not isinstance(data, dict) or data.get("version") != RECEIPT_VERSION:

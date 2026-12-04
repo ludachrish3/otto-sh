@@ -822,7 +822,7 @@ async def wave(ctx: OttoContext) -> None:
 #     from otto.lab import all_hosts
 #
 #     for host in [h for h in all_hosts() if h.id.startswith("router")]:
-#         result = (await host.run("uptime")).only.value
+#         result = (await host.run("uptime")).only.output
 #         logger.info("%s: %s", host.id, result)
 '''
 

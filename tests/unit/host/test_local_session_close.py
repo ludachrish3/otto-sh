@@ -185,7 +185,7 @@ async def test_a_dead_session_is_stopped_by_the_next_default_session_operation(
             await _await_witness(w)
             assert observe(w) == RUNNING  # the given-up session's group is not yet stopped
             ok = await mgr.run_cmd(cmd="echo ok")
-            assert ok.value == "ok"
+            assert ok.output == "ok"
             await _gone(w)
         finally:
             await mgr.close_all()

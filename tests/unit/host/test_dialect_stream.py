@@ -24,8 +24,8 @@ async def test_two_runs_are_exact_and_leave_only_the_record_s_newline():
     s = await opened_stream_session()
     first = await s.run_cmd(cmd="echo one")
     second = await s.run_cmd(cmd="echo two")
-    assert (first.value, first.retcode) == ("bash:echo one", 0)
-    assert (second.value, second.retcode) == ("bash:echo two", 0)
+    assert (first.output, first.retcode) == ("bash:echo one", 0)
+    assert (second.output, second.retcode) == ("bash:echo two", 0)
     assert s._reader.unmatched == "\n"
 
 
@@ -34,7 +34,7 @@ async def test_a_scripted_command_answers_with_its_output_and_status():
     shell = DialectShell(replies={"mysql": ("bash: mysql: command not found", 127)})
     s = await opened_stream_session(shell)
     result = await s.run_cmd(cmd="mysql")
-    assert (result.value, result.retcode) == ("bash: mysql: command not found", 127)
+    assert (result.output, result.retcode) == ("bash: mysql: command not found", 127)
 
 
 @pytest.mark.asyncio
@@ -104,8 +104,8 @@ async def test_the_quit_line_prints_the_owed_end_record_then_the_shell_answers(
     assert s._reader.unmatched == "\n"
     first = await s.run_cmd(cmd="echo one")
     second = await s.run_cmd(cmd="echo two")
-    assert (first.value, first.retcode) == ("bash:echo one", 0)
-    assert (second.value, second.retcode) == ("bash:echo two", 0)
+    assert (first.output, first.retcode) == ("bash:echo one", 0)
+    assert (second.output, second.retcode) == ("bash:echo two", 0)
 
 
 @pytest.mark.asyncio

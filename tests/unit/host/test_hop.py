@@ -57,7 +57,7 @@ def _cs(
     ``command=/output=/status=/retcode=`` keyword call shape, mapping ``output``
     onto ``value``.
     """
-    return CommandResult(command=command, value=output, status=status, retcode=retcode)
+    return CommandResult(command=command, output=output, status=status, retcode=retcode)
 
 
 # ---------------------------------------------------------------------------

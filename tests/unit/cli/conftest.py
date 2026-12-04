@@ -289,7 +289,7 @@ def real_main_mocks(tmp_path):
                 items=[
                     CommandResult(
                         status=Status.Success,
-                        value="abc123",
+                        output="abc123",
                         command="git log",
                         retcode=0,
                     )

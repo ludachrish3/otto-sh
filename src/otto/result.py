@@ -6,7 +6,7 @@ or :class:`CommandResult`; ``run()`` returns :class:`Results`. The CLI derives
 its exit code from :attr:`Result.exit_code`.
 
 >>> from otto.utils import Status
->>> r = Result(status=Status.Success, value=["mod_a"], msg="")
+>>> r = Result(status=Status.Success, msg="")
 >>> r.is_ok, r.exit_code
 (True, 0)
 >>> cr = CommandResult(status=Status.Failed, output="", command="false", retcode=1)
@@ -18,11 +18,12 @@ its exit code from :attr:`Result.exit_code`.
 """
 
 import dataclasses
+import warnings
 from collections.abc import Iterator, Sequence
 from dataclasses import FrozenInstanceError, dataclass, field
 from typing import Any, ClassVar, Protocol, overload, runtime_checkable
 
-from typing_extensions import Never, Self, final, override
+from typing_extensions import Never, Self, deprecated, final, override
 
 from otto.errors import OttoError
 from otto.utils import Status, ellipsize
@@ -120,6 +121,37 @@ def _command_failed(
     return error(f"{command!r} failed{where}: {msg or output}")
 
 
+_SOON = "is deprecated and will be removed in otto 0.23.0"
+"""The words every ``value`` warning shares, naming the release that removes it."""
+
+_VALUE_MARK = f"value {_SOON}; read output or parsed"
+"""What a type checker shows at a ``value`` read; the read's own warning says which."""
+
+
+def _warn_value(message: str, *, stacklevel: int) -> None:
+    """Warn that ``value`` goes, at the frame *stacklevel* above the caller.
+
+    The message carries no per-call data, so Python's default filters show it
+    once per reading line.
+    """
+    warnings.warn(message, FutureWarning, stacklevel=stacklevel + 1)
+
+
+def _warn_read(result: object, field_name: str) -> None:
+    """Warn that the ``value`` read of *result* calling this should read *field_name*."""
+    _warn_value(f"{type(result).__name__}.value {_SOON}; read .{field_name} instead", stacklevel=3)
+
+
+def _warn_built(result: object) -> None:
+    """Warn that the ``value=`` the initializer calling this was given goes."""
+    name = type(result).__name__
+    if isinstance(result, Results):
+        advice = "build it with Results.collect(items=...)"
+    else:
+        advice = "pass output= for the text or parsed= for an object"
+    _warn_value(f"{name}(value=...) {_SOON}; {advice}", stacklevel=3)
+
+
 def _remembered(result: object) -> Any:
     """Return the ``value=`` a result was built with, or :data:`_UNSET` when none was."""
     return vars(result).get("_value", _UNSET)
@@ -165,8 +197,9 @@ class CommandResult(Result):
     changed, on which terms and frames) is the command-output contract: see
     :ref:`command-output-contract`.
 
-    ``value`` is not a field here: it is a read-only property over the
-    fields, and the initializer still takes ``value=``. A subclass that
+    ``value`` is not a field here: it is a deprecated read-only property
+    over the fields, and the initializer still takes a deprecated ``value=``;
+    both warn. A subclass that
     decorates itself with ``@dataclass`` again gets a generated initializer
     without ``value=`` unless it passes ``init=False`` or defines its own.
     """
@@ -215,6 +248,7 @@ class CommandResult(Result):
     ) -> None:
         """Store each field; a ``value=`` that is text is the output, anything else is parsed."""
         if value is not _UNSET:
+            _warn_built(self)
             if isinstance(value, str):
                 output = value
             else:
@@ -231,10 +265,15 @@ class CommandResult(Result):
 
     @override
     @property
+    @deprecated(_VALUE_MARK, category=None)
     def value(self) -> Any:
-        """The command's output, or what the result was built with as ``value=``."""
+        """The command's output, or what the result was built with; read output or parsed."""
         remembered = _remembered(self)
-        return self.output if remembered is _UNSET else remembered
+        if remembered is _UNSET or isinstance(remembered, str):
+            _warn_read(self, "output")
+            return self.output if remembered is _UNSET else remembered
+        _warn_read(self, "parsed")
+        return remembered
 
     def raise_for_status(
         self, *, error: type[OttoError] = HostCommandError, host: str = ""
@@ -493,6 +532,7 @@ class ShellResult(Result):
     ) -> None:
         """Store each field; a ``value=`` that is not this output's text is parsed."""
         if value is not _UNSET:
+            _warn_built(self)
             if isinstance(value, str) and not output:
                 output = value
             elif not (isinstance(value, str) and value == output):
@@ -506,14 +546,18 @@ class ShellResult(Result):
 
     @override
     @property
+    @deprecated(_VALUE_MARK, category=None)
     def value(self) -> Any:
         """The parsed object, else ``None`` on a failure, else the raw output."""
         remembered = _remembered(self)
         if remembered is not _UNSET:
-            return remembered
-        if self.parsed is not None:
-            return self.parsed
-        return self.output if self.is_ok else None
+            # A remembered value is the parsed object unless it went in as the output.
+            from_parsed = remembered is self.parsed
+        else:
+            remembered = self.parsed if self.parsed is not None or not self.is_ok else self.output
+            from_parsed = self.parsed is not None or not self.is_ok
+        _warn_read(self, "parsed" if from_parsed else "output")
+        return remembered
 
     def raise_for_status(
         self, *, error: type[OttoError] = HostCommandError, host: str = ""
@@ -528,7 +572,7 @@ class ShellResult(Result):
         return self
 
     def __otto_parsed__(self, parsed: Any) -> Self:
-        """Return a copy of this result carrying *parsed*, read back by ``value`` too."""
+        """Return a copy of this result carrying *parsed*."""
         copied = dataclasses.replace(self, parsed=parsed)
         object.__setattr__(copied, "_value", parsed)
         return copied
@@ -561,6 +605,8 @@ class Results(Result, Sequence[CommandResult]):
         _entries: Sequence[CommandResult] = (),
     ) -> None:
         """Store each field; a ``value=`` is the entries."""
+        if value is not _UNSET:
+            _warn_built(self)
         object.__setattr__(self, "status", status)
         object.__setattr__(self, "msg", msg)
         object.__setattr__(self, "_entries", list(_entries if value is _UNSET else value))
@@ -574,8 +620,14 @@ class Results(Result, Sequence[CommandResult]):
 
     @override
     @property
+    @deprecated(_VALUE_MARK, category=None)
     def value(self) -> Any:
-        """The per-command results, as a list."""
+        """The per-command results, as a list; the Results itself is that sequence."""
+        _warn_value(
+            f"Results.value {_SOON}; use the Results itself (a sequence of its "
+            "commands' results), or its .output and .parsed lists",
+            stacklevel=2,
+        )
         return self._entries
 
     @property

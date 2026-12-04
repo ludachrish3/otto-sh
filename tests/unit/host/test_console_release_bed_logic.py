@@ -50,7 +50,7 @@ _FAULT_LINES = {
 
 
 def _ok(value: str = "") -> Any:
-    return SimpleNamespace(only=SimpleNamespace(status=Status.Success, retcode=0, value=value))
+    return SimpleNamespace(only=SimpleNamespace(status=Status.Success, retcode=0, output=value))
 
 
 @dataclass
@@ -120,7 +120,9 @@ class FakeHost:
         if g.short_run == "error":
             raise ConnectionError("lost connection")
         if g.short_run == "failed":
-            return SimpleNamespace(only=SimpleNamespace(status=Status.Failed, retcode=-8, value=""))
+            return SimpleNamespace(
+                only=SimpleNamespace(status=Status.Failed, retcode=-8, output="")
+            )
         if g.short_run == "slow":
             await asyncio.sleep(30)
         return _ok("Available commands:")

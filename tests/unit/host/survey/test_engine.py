@@ -72,7 +72,7 @@ def _row(survey, protocol, port):
 
 
 async def _no_rung_exec(self, cmd, **kw):
-    return CommandResult(status=Status.Success, value="", retcode=0)
+    return CommandResult(status=Status.Success, output="", retcode=0)
 
 
 def _own_commands_seam(calls: list):
@@ -1379,11 +1379,11 @@ def _listener_script(name: str, port: int = _FREE) -> str:
 
 
 def _ok(value: str) -> CommandResult:
-    return CommandResult(status=Status.Success, value=value, retcode=0)
+    return CommandResult(status=Status.Success, output=value, retcode=0)
 
 
 def _sentinel() -> CommandResult:
-    return CommandResult(status=Status.Failed, value=nc_scripts.TOOL_FAILED, retcode=1)
+    return CommandResult(status=Status.Failed, output=nc_scripts.TOOL_FAILED, retcode=1)
 
 
 class _FakeNc:
@@ -2203,7 +2203,7 @@ async def test_no_inventory_listener_is_the_port_asked_about(scripted, monkeypat
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "answer",
-    [_ok("ss bogus"), CommandResult(status=Status.Failed, value="", retcode=-1, timed_out=True)],
+    [_ok("ss bogus"), CommandResult(status=Status.Failed, output="", retcode=-1, timed_out=True)],
     ids=["not-a-rung", "timed-out"],
 )
 async def test_an_availability_probe_that_cannot_answer_leaves_both_unmeasured(scripted, answer):
@@ -2350,7 +2350,7 @@ async def test_a_runner_error_in_a_port_script_is_one_failed_strategy(scripted, 
 async def test_a_failed_availability_probe_keeps_a_declared_pin(scripted):
     answers, ran = scripted
     answers[_AVAILABILITY] = CommandResult(
-        status=Status.Failed, value="", retcode=-1, timed_out=True
+        status=Status.Failed, output="", retcode=-1, timed_out=True
     )
     s = await engine.run_survey(_unix(nc_options=NcOptions(port_strategy="netstat")))
     assert s.nc_rungs is not None

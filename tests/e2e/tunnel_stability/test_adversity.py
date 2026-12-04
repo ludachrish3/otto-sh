@@ -70,7 +70,7 @@ async def _assert_dataplane_provisioned(host, ip: str) -> None:
         timeout=_HOST_CMD_TIMEOUT,
         log=LogMode.QUIET,
     )
-    assert ip in result.value, (
+    assert ip in result.output, (
         f"{host.id}: {_DP_DEV} does not carry {ip} — the bed predates the dedicated "
         f"data-plane NIC; run 'vagrant reload test1 test2 test3' (halt+up, not a bare "
         f"provision) with the current Vagrantfile"
@@ -118,8 +118,8 @@ async def dataplane_lab():
                     timeout=_HOST_CMD_TIMEOUT,
                     log=LogMode.QUIET,
                 )
-                if "netem" in qdisc.value:
-                    leftovers.append(f"{host.id}: {qdisc.value!r}")
+                if "netem" in qdisc.output:
+                    leftovers.append(f"{host.id}: {qdisc.output!r}")
         finally:
             await asyncio.gather(*(h.close() for h in (test1, test2)), return_exceptions=True)
         assert not leftovers, f"lingering netem on {_DP_DEV} after repair: {leftovers}"
@@ -228,7 +228,7 @@ async def test_repeated_degrade_recover(tunnel_lab, reap_tunnels, tmp_path: Path
         ]
         assert pids, f"cycle {cycle}: no tagged pids on {INGRESS!r} before kill"
         result = await test1.exec(kill_command(pids), timeout=15, log=LogMode.QUIET)
-        assert result.is_ok, f"cycle {cycle}: out-of-band kill failed: {result.value!r}"
+        assert result.is_ok, f"cycle {cycle}: out-of-band kill failed: {result.output!r}"
 
         degraded = await discover_tunnels(tunnel_lab)
         found = next((d for d in degraded.tunnels if d.tunnel.id == added.tunnel.id), None)

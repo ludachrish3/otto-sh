@@ -29,7 +29,7 @@ are *derived* from results.
   per-file results the same way.
 - {class}`~otto.result.NotRunResult` — a `CommandResult` for a command a dry
   run declined to issue. The one member of the family that is deliberately
-  *not* data: reading `value` raises
+  *not* data: reading `output` or `parsed` raises
   {class}`~otto.result.CommandNotRunError` naming the command and the host,
   so the always-wrong class of caller — the one that parses a device's answer
   — breaks at the line that mistook a non-measurement for a measurement,
@@ -61,12 +61,12 @@ branch must take its failure arm rather than proceed on a fiction.
 
 (command-output-contract)=
 
-## What a command's `value` holds
+## What a command's `output` holds
 
 Which hosts and sessions keep this rule, and the declared exceptions to it, are
 on {ref}`Command contracts <command-contracts>`.
 
-A {class}`~otto.result.CommandResult`'s `value` is the command's output with
+A {class}`~otto.result.CommandResult`'s `output` is what the command printed with
 **exactly one trailing newline removed**: nothing stripped, nothing added.
 That holds on a shell session without a terminal (an ssh session that has
 none, and the local host's `run`, `exec` and pipe named sessions, bash on
@@ -74,10 +74,10 @@ pipes) and on a shell
 session whose frame calibrates its terminal (the `bash` and `ash` frames) on
 every term (`ssh`, `telnet`, `console`), for both `run` and `exec`. A
 docker container's `exec` runs `docker exec` through its parent host, so its
-`value` is designed to follow whichever of these sessions the parent's `exec`
+`output` is designed to follow whichever of these sessions the parent's `exec`
 takes; the command contract does not check a container's `exec` yet:
 
-| The command prints | `value` |
+| The command prints | `output` |
 | --- | --- |
 | nothing (`true`) | `""` |
 | `3` and a newline | `"3"` |
@@ -103,10 +103,10 @@ around each error and warning line (the three sequences are listed on the
 command contracts overview, [Where a device gets a narrower promise](../../command-contracts/index.md#where-a-device-gets-a-narrower-promise)), and the `\r`
 of each `\r\n` line ending — and keep every byte the command wrote, other
 escape sequences (such as the cursor moves in `help`) and blank lines
-included: a Zephyr command's `value` is its exact output, with the one final
+included: a Zephyr command's `output` is its exact output, with the one final
 newline removed as on every host. Because those three colour sequences are
 removed wherever they appear, a Zephyr command that writes one of them itself
-loses it from its `value`. This changed in the release after 0.20.0; before it, the Zephyr frames
+loses it from its `output`. This changed in the release after 0.20.0; before it, the Zephyr frames
 deleted every escape sequence and every `\r` and trimmed both ends, and the
 2.7 example frame also dropped blank lines. The model each frame follows is
 recorded from the bed in `tests/unit/host/shell_transcripts/README.md`.
@@ -189,10 +189,10 @@ it doesn't measure again until a new session opens. What otto leaves
 undefined is listed once, on {ref}`Command contracts <command-contracts>`.
 
 The log is a separate view of the same output: what it shows is in
-{ref}`command-output-log`. `value` is the record.
+{ref}`command-output-log`. `output` is the record.
 
 `send()` writes to the raw stream and `expect()` reads it raw, with `\r\n`
-kept: the fold applies only to a command's `value`.
+kept: the fold applies only to a command's `output`.
 
 (typed-command-text)=
 A command string is text, not keystrokes. Where otto types it into a shell
@@ -212,7 +212,7 @@ from both ends of the output, deleted every `\r`, and left telnet's NUL bytes
 in. That is `run()`, and `exec()` wherever it runs on a shell session: on
 telnet and console, and on ssh when a session-setup hook, a proxied login or a
 call that needs a terminal (*expects*, `sudo`, a switched user) gives it a
-pooled session with a terminal. If you compare `value` exactly for a command that prints
+pooled session with a terminal. If you compare `output` exactly for a command that prints
 blank lines or carriage returns, expect those now. `.strip()` callers are
 unaffected by the blank-line change; output that contains its own carriage
 returns (CRLF files, progress lines) now keeps them.
@@ -225,11 +225,11 @@ a pattern that matched telnet's padding NULs (`\r\x00`) must drop them.
 
 ## What the host log shows of a command's output
 
-The host log receives the lines of the command's `value`
-({ref}`command-output-contract`): `value` split on its newlines and nothing
+The host log receives the lines of the command's `output`
+({ref}`command-output-contract`): `output` split on its newlines and nothing
 else, one `@<host> > |` record per line. A blank line is a record of its own,
 leading and trailing spaces are kept, and a program's own carriage return
-stays inside its line (it never splits a record). A command whose `value` is
+stays inside its line (it never splits a record). A command whose `output` is
 empty logs no output line. The rule is
 {func}`otto.logger.relay.log_lines`, and it is the same for the same command
 and `log=` mode on every shell session. What {meth}`~otto.host.session.ShellSession.expect` read is logged
@@ -263,13 +263,13 @@ When a line is logged depends on the frame. A shell frame that streams (bash,
 ash) logs each line as it completes. On a shell whose
 terminal mapping is unknown, the newest line waits for the next line or the
 end of the command, since only then is it known whether its final `\r` is the
-terminal's (cut from `value`) or the program's (kept). A frame that does not
+terminal's (cut from `output`) or the program's (kept). A frame that does not
 declare its output clean line by line buffers: it logs the lines once, when
 the command ends. otto's raw frame buffers. otto's Zephyr frames stream with
 their tail held back: the prompt and exit-code lines the shell sends after the
 output look like output until the END record arrives, so the newest lines
 (three on 3.7 and later, two on 2.7) wait for it, and at END the rest of
-`value`'s lines are logged. An output that ends without a newline arrives
+`output`'s lines are logged. An output that ends without a newline arrives
 with the prompt glued to its last line, which is one of those held, so that
 line is logged without the prompt: a synthetic transcript shows this, not one
 recorded on a device. Prompts a plain
@@ -280,12 +280,12 @@ Three things are delimited on purpose:
 - **A timed-out command** logs the complete lines it printed before the
   deadline, and nothing from its END record on. There is one gap: a timeout
   that lands before otto has read the command's first output logs nothing,
-  though `value` may hold lines. The `Command timed out after <N>s` line and the unfinished last
-  line are in its `value` ({ref}`timed out <timed-out-command-result>`), not in the log. A line that was waiting
+  though `output` may hold lines. The `Command timed out after <N>s` line and the unfinished last
+  line are in its `output` ({ref}`timed out <timed-out-command-result>`), not in the log. A line that was waiting
   for the next one is logged when the command stops, and the log is then the
-  complete lines of what its timed-out `value` shows, each once, on every
+  complete lines of what its timed-out `output` shows, each once, on every
   frame (a buffered one, or one that held its tail back). On Zephyr a
-  timed-out `value` can show the shell's prompt and exit-code lines, when they
+  timed-out `output` can show the shell's prompt and exit-code lines, when they
   arrived before the deadline but END did not; the log shows them too. On a shell whose
   terminal mapping is unknown, that line keeps its final `\r`: with no end
   marker, otto cannot tell the terminal's CR from the program's.
@@ -298,14 +298,14 @@ Three things are delimited on purpose:
   `CredentialExpect` is cut: a plain `(pattern, response)` expect is output
   like any other, even when its response is a password.
 - **A command that never ran** (its end record came with no BEGIN marker)
-  logs no output line on any frame: its `value` is otto's sentence, not
+  logs no output line on any frame: its `output` is otto's sentence, not
   output.
 
 ```{admonition} Upgrading
 The log of a command typed into a shell used to drop blank lines, strip
 leading and trailing spaces, delete carriage returns and leave out what an
 expect had matched; and a carriage return split a record on every session. The log is now
-the lines of `value`, as above, and a sink shows each carriage-return part of
+the lines of `output`, as above, and a sink shows each carriage-return part of
 a line as a line of its own.
 ```
 
@@ -417,7 +417,7 @@ outlives the command.
 On the local host, a command that kills the session's shell itself
 (`kill $$`: in an `exec`'s subshell `$$` is still the session's shell) ends
 the session rather than the command: the call gives an error result,
-`retcode` `-1` and the `value` `Session died unexpectedly`, and the next call
+`retcode` `-1` and the `output` `Session died unexpectedly`, and the next call
 runs on a fresh session. A child the command started that is killed by a
 signal still reports `128 + N`.
 
@@ -429,7 +429,7 @@ hands the command to that shell as one quoted word for `eval`, which parses it
 whole before it runs any of it. An invalid one (`echo a; echo )`) runs nothing:
 the call gives a failed result whose `retcode` is the shell's status for a
 syntax error (2 on bash, dash and BusyBox ash, 1 on mksh and zsh, 3 on ksh93)
-and whose `value` is the shell's diagnostic. An unclosed quote or `if` is
+and whose `output` is the shell's diagnostic. An unclosed quote or `if` is
 closed by the word's own end, so it cannot take in otto's frame: the shell
 reports it the same way. An unclosed here-document is closed there too and
 runs: bash warns, dash, BusyBox ash, ksh93 and zsh run it silently with status
@@ -451,11 +451,11 @@ whole timeout and gives the timed-out result (below). A caller that builds a
 command and wants the shell's verdict there checks it first with `sh -n`.
 
 `otto.host.exit_status.gave_no_exit_status` is what otto's own code asks
-before it parses a `value`: it holds for a timed-out result and for one with
+before it parses an `output`: it holds for a timed-out result and for one with
 `retcode` `-1`. A `retcode` of `-1` from a shell session is otto's
 own (the session or its transport died before the command gave a status),
-and its `value` is otto's text. Two such results carry the command's own
-output all the same: a timed-out result's `value` holds what the command had
+and its `output` is otto's text. Two such results carry the command's own
+output all the same: a timed-out result's `output` holds what the command had
 written (below), and on a Zephyr board a firmware command that returns
 `-EPERM` has `retcode` `-1` from the firmware ({ref}`Exit codes
 <exit-codes>` above).
@@ -474,13 +474,13 @@ the timed-out result on every session: `timed_out` `True`, `status` `Error`,
 `retcode` `-1` and `exit_code` `255`. Where that is checked is on
 {ref}`Command contracts <command-contracts>`. The budget bounds the command,
 not only its output: a command that closes its output and keeps running times
-out too. The `value`'s first line is `Command timed out after <N>s`, and so
+out too. The `output`'s first line is `Command timed out after <N>s`, and so
 is the `msg`, which the command line prints. When the command had printed
 anything, the next line starts what it had written when
-the budget expired, by the same rule as a finished command's value
+the budget expired, by the same rule as a finished command's output
 ({ref}`command-output-contract`): one final newline removed and nothing else,
 an unfinished last line included. When it had printed nothing, that first line
-is the whole `value`. A `timeout` of zero, or an `exec` whose time ran out
+is the whole `output`. A `timeout` of zero, or an `exec` whose time ran out
 before its command was typed, types nothing and gives this result; its
 session is still stopped as below, so on an ssh session without a terminal
 whatever earlier commands on that session left running is stopped too.
@@ -584,6 +584,49 @@ Both halves are gated rather than documented-and-hoped:
 
   Note the scope: the gate is about the exceptions otto *defines*. It says
   nothing about raise sites, and deliberately so — see above.
+
+(command-result-value-deprecated)=
+
+## `value` on a command's result is deprecated
+
+A command's result used to hold its text, or what `parse=` made of it, in
+`value`. On a {class}`~otto.result.CommandResult`, a
+{class}`~otto.result.ShellResult` and a {class}`~otto.result.Results`,
+`value` now reads the same thing as before and warns with a `FutureWarning`,
+and so does building one with `value=`. The field is removed in otto 0.23.0.
+What to use instead ({ref}`command-result-fields`):
+
+| You wrote | Write instead |
+| --- | --- |
+| `result.value` for a command's text | `result.output` |
+| `result.value` on an app shell's `cmd(..., parse=...)` result | `result.parsed` |
+| `results.value` on what `run()` returns | the `Results` itself, a sequence of its commands' results, or its `output` and `parsed` lists |
+| `CommandResult(value="text")` | `CommandResult(output="text")`, or `parsed=` for an object |
+| `Results(value=[...])` | `Results.collect(items=[...])` |
+
+The warning names the field to read, for example:
+
+```text
+CommandResult.value is deprecated and will be removed in otto 0.23.0; read .output instead
+ShellResult.value is deprecated and will be removed in otto 0.23.0; read .parsed instead
+Results.value is deprecated and will be removed in otto 0.23.0; use the Results itself (a sequence of its commands' results), or its .output and .parsed lists
+CommandResult(value=...) is deprecated and will be removed in otto 0.23.0; pass output= for the text or parsed= for an object
+Results(value=...) is deprecated and will be removed in otto 0.23.0; build it with Results.collect(items=...)
+```
+
+Only command results change. The `value` of a transfer's result, a
+product's result and a `write_file` result is not deprecated.
+
+Under Python's default warning filters, each line that reads `value` shows
+the warning once. pytest lists it in each test's warnings summary. With
+`-W error` on the command line, or `filterwarnings = error` in the pytest
+configuration, every read raises. Walking a result's members, for example
+with `inspect.getmembers(result)`, reads `value` too.
+
+To find the reads in your own code, run it with
+`python -W error::FutureWarning`, which raises at the first read a run
+reaches, or read your type checker's deprecation report, which lists every
+read but not the `value=` constructions.
 
 ## Where the code lives
 

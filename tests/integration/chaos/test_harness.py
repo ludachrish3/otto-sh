@@ -81,4 +81,4 @@ async def test_two_loopback_daemons_on_one_port_each_keep_their_own_host_key(
         for marker in ("first-daemon", "second-daemon"):
             async with _loopback_opener("ssh", "sftp")() as host:
                 result = await host.run(f"echo {marker}")
-                assert marker in result.only.value
+                assert marker in result.only.output

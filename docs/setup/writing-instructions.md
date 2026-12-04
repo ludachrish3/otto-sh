@@ -83,7 +83,7 @@ async def survey() -> None:
 
     # One specific host, by ID
     router = get_host("router1")
-    version = (await router.run("show version")).only.value
+    version = (await router.run("show version")).only.output
 ```
 
 {doc}`selecting-hosts` is the home for the rest: narrowing with a `filter=`

@@ -55,7 +55,7 @@ class _Host:
         if self.raises is not None:
             raise self.raises
         status = Status.Error if self.timed_out else Status.Failed
-        result = CommandResult(command=cmd, value="", status=status, timed_out=self.timed_out)
+        result = CommandResult(command=cmd, output="", status=status, timed_out=self.timed_out)
         return Results.collect(items=[result])
 
 

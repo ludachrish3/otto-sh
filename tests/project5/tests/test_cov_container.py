@@ -95,5 +95,5 @@ class TestCovContainer:
         for name in PRODUCTS:
             product = next(p for p in self._host.products if p.name == name)
             listing = await self._host.exec(f"ls {shlex.quote(product.cov_dir)}", timeout=30)
-            assert "product-main.gcda" in listing.value, f"{name}: {listing.value}"
-            assert "product-math_ops.gcda" in listing.value, f"{name}: {listing.value}"
+            assert "product-main.gcda" in listing.output, f"{name}: {listing.output}"
+            assert "product-math_ops.gcda" in listing.output, f"{name}: {listing.output}"

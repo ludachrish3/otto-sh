@@ -185,7 +185,7 @@ async def stage_image_archive(parent: Host, project: str, image: DockerImage) ->
     prepared = await exec_own(parent, f"mkdir -p {path_operand(remote.parent)}")
     if not prepared.status.is_ok:
         raise _staging_failure(
-            prepared, f"failed to prepare {remote.parent} on the parent: {prepared.value}"
+            prepared, f"failed to prepare {remote.parent} on the parent: {prepared.output}"
         )
     put_result = await parent.put([image.context], remote.parent)
     if not put_result.is_ok:
@@ -193,7 +193,7 @@ async def stage_image_archive(parent: Host, project: str, image: DockerImage) ->
     uploaded = remote.parent / image.context.name
     moved = await exec_own(parent, f"mv -f {path_operand(uploaded)} {path_operand(remote)}")
     if not moved.status.is_ok:
-        raise _staging_failure(moved, f"failed to place the build archive: {moved.value}")
+        raise _staging_failure(moved, f"failed to place the build archive: {moved.output}")
     return remote
 
 
@@ -296,7 +296,8 @@ async def stage_image_context(
     if not prepared.status.is_ok:
         raise _staging_failure(
             prepared,
-            f"failed to prepare the build-context dir {remote_dir} on the parent: {prepared.value}",
+            f"failed to prepare the build-context dir {remote_dir} on the parent: "
+            f"{prepared.output}",
         )
 
     with tempfile.NamedTemporaryFile(
@@ -332,7 +333,7 @@ async def stage_image_context(
         if not result.status.is_ok:
             # No timed-out arm: the timeout above is `inf` by design, so this
             # can only be the untar itself reporting failure.
-            raise HostCommandError(f"failed to extract build context on parent: {result.value}")
+            raise HostCommandError(f"failed to extract build context on parent: {result.output}")
     finally:
         tmp_path.unlink(missing_ok=True)
 
@@ -387,7 +388,7 @@ async def stage_compose_files(
         sub = base / str(idx)
         made = await exec_own(parent, f"mkdir -p {path_operand(sub)}")
         if not made.status.is_ok:
-            raise _staging_failure(made, f"failed to create {sub} on the parent: {made.value}")
+            raise _staging_failure(made, f"failed to create {sub} on the parent: {made.output}")
         try:
             authored = compose.path.read_text()
         except (OSError, ValueError):
@@ -568,7 +569,7 @@ def stack_cleanup_command(root: Path, project: str) -> str:
 
 def cleanup_outcome(result: CommandResult) -> "str | None":
     """Return :data:`STAGING_KEPT` or :data:`STAGING_UNREADABLE` when *result* ends with one."""
-    lines = result.value.strip().splitlines()
+    lines = result.output.strip().splitlines()
     last = lines[-1].strip() if lines else ""
     return last if last in (STAGING_KEPT, STAGING_UNREADABLE) else None
 
@@ -636,7 +637,7 @@ def _unfinished(result: CommandResult) -> str:
 
 def _first_line(result: CommandResult) -> str:
     """Return the first non-empty line a command that ran printed, else its exit status."""
-    for line in str(result.value).splitlines():
+    for line in str(result.output).splitlines():
         if line.strip():
             return line.strip()
     return f"exit status {result.retcode}"
@@ -894,7 +895,7 @@ async def _names_left(parent: Host, path: Path) -> "list[str] | _Fallback":
     if not listed.status.is_ok:
         return _Fallback(reason=f"{_NOT_THROUGH_DOCKER}otto could not list what is left in {path}")
     # Only a newline separates names: any other line break is part of a name.
-    names = [name for name in str(listed.value).split("\n") if name]
+    names = [name for name in str(listed.output).split("\n") if name]
     refusal = mount_refusal(path, names)
     if refusal is not None:
         return _Fallback(reason=f"{_NOT_THROUGH_DOCKER}{refusal}")
@@ -928,7 +929,7 @@ async def _trusted_images(
             result=listed,
             root_can_delete=True,
         )
-    containers = str(listed.value).split() if listed.status.is_ok else []
+    containers = str(listed.output).split() if listed.status.is_ok else []
     for container in containers:
         inspection = await inspect_container(parent, container)
         if not _ran(inspection.result):
@@ -1869,7 +1870,7 @@ async def _prepare_compose_dir(
     if removal.result.status.is_ok:
         return
     prefix = f"failed to prepare the compose staging dir {base} on the parent"
-    detail = f"; {removal.note}" if removal.note else f": {removal.result.value}"
+    detail = f"; {removal.note}" if removal.note else f": {removal.result.output}"
     raise _staging_failure(removal.result, prefix + detail)
 
 
@@ -1878,7 +1879,7 @@ async def _mkdir_and_put(
 ) -> None:
     made = await exec_own(parent, make_dir_command(dest))
     if not made.status.is_ok:
-        raise _staging_failure(made, f"failed to create {dest} on the parent: {made.value}")
+        raise _staging_failure(made, f"failed to create {dest} on the parent: {made.output}")
     put_result = await parent.put(paths, dest, mode=mode)
     if not put_result.is_ok:
         raise HostCommandError(

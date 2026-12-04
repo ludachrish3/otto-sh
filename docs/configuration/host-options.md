@@ -971,7 +971,7 @@ it is empty where `stty -g` cannot read them, and then nothing is put back.
 variables stay ({ref}`the full list <exec-frame-shell-state>`). The `printf` is the
 handshake's calibration line: how its known bytes come back shows how the
 session's terminal translates line endings, which is what lets otto return a
-command's output exactly ({ref}`what a command's value holds <command-output-contract>`), and an `E` before its
+command's output exactly ({ref}`what a command's output holds <command-output-contract>`), and an `E` before its
 `X` shows that `stty -echo` did not take. It costs no extra
 round trip, and a target without `printf` or `stty` still completes the
 handshake, `set -e` included. The line holds the end of its marker in a

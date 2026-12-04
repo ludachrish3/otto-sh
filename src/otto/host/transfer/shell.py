@@ -713,7 +713,7 @@ class Base64Codec(ShellCodec):
                     return ChunkLoopOutcome(
                         sent,
                         f"writing a chunk to {loop.temp} failed "
-                        f"(exit {result.retcode}): {result.value or result.msg}",
+                        f"(exit {result.retcode}): {result.output or result.msg}",
                     )
                 sent += 1
                 loop.on_sent(chunk)
@@ -749,10 +749,10 @@ class Base64Codec(ShellCodec):
                 return ChunkLoopOutcome(
                     k,
                     f"reading chunk {k} failed (exit {result.retcode}): "
-                    f"{result.value or result.msg}",
+                    f"{result.output or result.msg}",
                 )
             try:
-                decoded = base64.b64decode("".join((result.value or "").split()), validate=True)
+                decoded = base64.b64decode("".join(result.output.split()), validate=True)
             except ValueError as e:
                 return ChunkLoopOutcome(k, f"chunk {k} was not valid base64: {e}")
             loop.on_received(decoded)
@@ -1080,7 +1080,7 @@ class UuencodeCodec(ShellCodec):
                     return ChunkLoopOutcome(
                         sent,
                         f"writing a chunk to {loop.temp} failed "
-                        f"(exit {result.retcode}): {result.value or result.msg}",
+                        f"(exit {result.retcode}): {result.output or result.msg}",
                     )
                 sent += 1
                 loop.on_sent(chunk)
@@ -1099,7 +1099,7 @@ class UuencodeCodec(ShellCodec):
         if not result.is_ok:
             _logger.debug(
                 f"sweep of uu scratch {quoted_scratch} failed (ignored): "
-                f"{result.value or result.msg}"
+                f"{result.output or result.msg}"
             )
 
     @override
@@ -1123,10 +1123,10 @@ class UuencodeCodec(ShellCodec):
                 return ChunkLoopOutcome(
                     k,
                     f"reading chunk {k} failed (exit {result.retcode}): "
-                    f"{result.value or result.msg}",
+                    f"{result.output or result.msg}",
                 )
             try:
-                decoded = _uu_unframe(result.value or "")
+                decoded = _uu_unframe(result.output)
             except ValueError as e:
                 return ChunkLoopOutcome(k, f"chunk {k} was not a valid uuencode frame: {e}")
             loop.on_received(decoded)
@@ -1639,7 +1639,7 @@ class ShellFileTransfer(UnixFileTransfer):
                         msg=(
                             f"{src}: creating empty temp {temp} failed "
                             f"(exit {create_result.retcode}): "
-                            f"{create_result.value or create_result.msg}"
+                            f"{create_result.output or create_result.msg}"
                         ),
                     )
                 if handler is not None:
@@ -1667,7 +1667,7 @@ class ShellFileTransfer(UnixFileTransfer):
                     status=Status.Error,
                     msg=(
                         f"{src}: moving {temp} to {dst} failed "
-                        f"(exit {mv_result.retcode}): {mv_result.value or mv_result.msg}"
+                        f"(exit {mv_result.retcode}): {mv_result.output or mv_result.msg}"
                     ),
                 )
         except asyncio.CancelledError:
@@ -1700,7 +1700,7 @@ class ShellFileTransfer(UnixFileTransfer):
         if not result.is_ok:
             _logger.debug(
                 f"{self._name}: cleanup of {quoted_temp} failed (ignored): "
-                f"{result.value or result.msg}"
+                f"{result.output or result.msg}"
             )
 
     async def _cleanup_temp_interrupted(self, quoted_temp: str) -> None:
@@ -2046,9 +2046,9 @@ class ShellFileTransfer(UnixFileTransfer):
             if not result.is_ok:
                 return (
                     f"md5sum verification command failed (exit {result.retcode}): "
-                    f"{result.value or result.msg}"
+                    f"{result.output or result.msg}"
                 )
-            fields = (result.value or "").split()
+            fields = result.output.split()
             remote_digest = fields[0] if fields else ""
             local_hex = local_digest.hexdigest()
             if remote_digest.lower() != local_hex.lower():
@@ -2117,7 +2117,7 @@ class ShellFileTransfer(UnixFileTransfer):
         result = await self._remote_exec(cmd, step=f"the size probe of {src}")
         if not result.is_ok:
             return None
-        return read_value_or_none(result.value, Integer(0))
+        return read_value_or_none(result.output, Integer(0))
 
     def _cleanup_local_temp(self, temp: Path) -> None:
         """Best-effort removal of a staged LOCAL temp after a failed size/read/decode/write step.

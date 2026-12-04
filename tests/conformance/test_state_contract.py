@@ -154,28 +154,28 @@ async def test_an_exec_starts_from_its_own_state_and_leaves_none(
     read, run_set, exec_set, leave = _words(resolved_cell)
     terminal = _terminal_words(resolved_cell) if _terminal_arm(resolved_cell) else None
     async with opened(resolved_cell) as host:
-        baseline = _fields((await issue(host, resolved_cell, read)).value)
+        baseline = _fields((await issue(host, resolved_cell, read)).output)
         await host.run(run_set)
-        run_read = _fields((await host.run(read)).only.value)
-        after_run = _fields((await issue(host, resolved_cell, read)).value)  # run -> exec
+        run_read = _fields((await host.run(read)).only.output)
+        after_run = _fields((await issue(host, resolved_cell, read)).output)  # run -> exec
         await issue(host, resolved_cell, exec_set)
         # Read before the `exit` too: a shell the `exit` ended is replaced by a
         # fresh one, which would hide what the state words left behind.
-        after_set = _fields((await issue(host, resolved_cell, read)).value)  # exec -> exec
+        after_set = _fields((await issue(host, resolved_cell, read)).output)  # exec -> exec
         await issue(host, resolved_cell, leave)
-        after_exec = _fields((await issue(host, resolved_cell, read)).value)  # exec -> exec
-        run_after = _fields((await host.run(read)).only.value)  # exec -> run
+        after_exec = _fields((await issue(host, resolved_cell, read)).output)  # exec -> exec
+        run_after = _fields((await host.run(read)).only.output)  # exec -> run
         terminal_reads: "list[str]" = []
         if terminal is not None:
-            terminal_reads.append((await issue(host, resolved_cell, terminal.read)).value)
+            terminal_reads.append((await issue(host, resolved_cell, terminal.read)).output)
             await issue(host, resolved_cell, terminal.change)
-            terminal_reads.append((await issue(host, resolved_cell, _LONG_EXEC)).value)
-            terminal_reads.append((await issue(host, resolved_cell, terminal.read)).value)
+            terminal_reads.append((await issue(host, resolved_cell, _LONG_EXEC)).output)
+            terminal_reads.append((await issue(host, resolved_cell, terminal.read)).output)
         # A stand-in second user is an identity `id` reports, with no login, rc
         # or profile of theirs: "set up as them" would prove nothing about them.
         other = None if resolved_cell.switch_user_stand_in else resolved_cell.switch_user
         as_other = (
-            _fields((await issue(host, resolved_cell, read, user=other)).value)
+            _fields((await issue(host, resolved_cell, read, user=other)).output)
             if other is not None
             else None
         )
@@ -237,10 +237,10 @@ async def test_control_state_set_inside_one_exec_is_seen_by_that_exec(
     read, _run_set, exec_set, _leave = _words(resolved_cell)
     terminal = _terminal_words(resolved_cell) if _terminal_arm(resolved_cell) else None
     async with opened(resolved_cell) as host:
-        inside = _fields((await issue(host, resolved_cell, f"{exec_set}; {read}")).value)
-        plain = _fields((await issue(host, resolved_cell, read)).value)
+        inside = _fields((await issue(host, resolved_cell, f"{exec_set}; {read}")).output)
+        plain = _fields((await issue(host, resolved_cell, read)).output)
         changed = (
-            (await issue(host, resolved_cell, f"{terminal.change}; {terminal.read}")).value
+            (await issue(host, resolved_cell, f"{terminal.change}; {terminal.read}")).output
             if terminal is not None
             else None
         )
@@ -263,9 +263,9 @@ async def test_what_one_run_does_to_its_session_the_next_run_sees(
     """A ``run``'s ``cd``, ``export`` and ``set`` are what the next ``run`` starts from."""
     read, run_set, _exec_set, _leave = _words(resolved_cell)
     async with opened(resolved_cell) as host:
-        before = _fields((await issue(host, resolved_cell, read)).value)
+        before = _fields((await issue(host, resolved_cell, read)).output)
         await issue(host, resolved_cell, run_set)
-        after = _fields((await issue(host, resolved_cell, read)).value)
+        after = _fields((await issue(host, resolved_cell, read)).output)
     assert (before.cwd, before.run) != ("/dev", "run")
     assert (after.cwd, after.run, "f" in after.opts) == ("/dev", "run", True)
 
@@ -278,8 +278,8 @@ async def test_control_a_run_that_sets_nothing_reads_the_same_and_one_that_sets_
     """Two reads with nothing between them agree; a read after the state is set differs."""
     read, run_set, _exec_set, _leave = _words(resolved_cell)
     async with opened(resolved_cell) as host:
-        a = (await issue(host, resolved_cell, read)).value
-        b = (await issue(host, resolved_cell, read)).value
-        c = (await issue(host, resolved_cell, f"{run_set}; {read}")).value
+        a = (await issue(host, resolved_cell, read)).output
+        b = (await issue(host, resolved_cell, read)).output
+        c = (await issue(host, resolved_cell, f"{run_set}; {read}")).output
     assert a == b
     assert c != a

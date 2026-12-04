@@ -809,7 +809,7 @@ class TestHostExec:
     def test_exec_user_and_sudo_reach_the_method(self):
         mock_host = _make_host()
         mock_host.exec = AsyncMock(
-            return_value=CommandResult(status=Status.Success, value="", command="id", retcode=0)
+            return_value=CommandResult(status=Status.Success, output="", command="id", retcode=0)
         )
         mock_host.close = AsyncMock()
         with patch("otto.fleet.get_host", return_value=mock_host):

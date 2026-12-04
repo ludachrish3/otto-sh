@@ -349,7 +349,7 @@ async def remove_staged(host: "Host", items: "Iterable[Product | DevTool]") -> R
     cmd = await _exec(host, removal_script(paths, dirs))
     if cmd.status is Status.NotRun:
         return Result(status=Status.NotRun)
-    output, retcode = cmd.value or "", cmd.retcode
+    output, retcode = cmd.output, cmd.retcode
     parsed = None if gave_no_exit_status(cmd) else _parse_removal(output, len(paths), len(dirs))
     if parsed is None:
         detail = "timed out" if cmd.timed_out else failure_detail(output, retcode)
@@ -392,11 +392,11 @@ async def staged_files_left(host: "Host", items: "Iterable[Product | DevTool]") 
         raise CommandNotRunError(f"{host.id}.staged_files_absent()", host=str(host.id))
     paths = await staged_paths(host, covered)
     cmd = await _exec(host, probe_script(paths))
-    words = None if cmd.timed_out else _parse_probe(cmd.value or "", len(paths))
+    words = None if cmd.timed_out else _parse_probe(cmd.output, len(paths))
     if words is None:
         raise HostCommandError(
             f"{host.id}: cannot tell whether the staged files are gone: "
-            f"{'timed out' if cmd.timed_out else failure_detail(cmd.value or '', cmd.retcode)}"
+            f"{'timed out' if cmd.timed_out else failure_detail(cmd.output, cmd.retcode)}"
         )
     unknown = [p for p, word in zip(paths, words, strict=True) if word == "unknown"]
     if unknown:

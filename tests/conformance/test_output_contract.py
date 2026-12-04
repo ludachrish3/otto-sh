@@ -1,11 +1,11 @@
 """What every host owes a caller reading a command's output: the exact bytes.
 
 otto's rule (``docs/architecture/utilities/results.md``, "What a command's
-``value`` holds"): a command's ``value`` is its output with exactly one
+``output`` holds"): a command's ``output`` is its output with exactly one
 trailing newline removed, and nothing else changed. This contract issues
 every output case the cell's userland can produce
 (:attr:`~tests.conformance._vocabulary.Vocabulary.output_cases`) through the
-cell's entry and compares ``value`` and ``retcode`` for equality.
+cell's entry and compares ``output`` and ``retcode`` for equality.
 
 TWO ARMS, ONE RULE. On a POSIX shell the cases are
 :data:`otto.testing.EXACT_OUTPUT_CASES`, programs whose bytes the tester
@@ -36,14 +36,14 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
 
 def mismatches(got: "list[CommandResult]", cases: "list[OutputCase]") -> "list[str]":
-    """One line per case whose result's ``(value, retcode)`` is not the case's."""
+    """One line per case whose result's ``(output, retcode)`` is not the case's."""
     if len(got) != len(cases):
         return [f"{len(got)} results for {len(cases)} cases"]
     return [
-        f"{case.id}: got ({result.value!r}, {result.retcode}), "
+        f"{case.id}: got ({result.output!r}, {result.retcode}), "
         f"expected ({case.value!r}, {case.retcode})"
         for result, case in zip(got, cases, strict=True)
-        if (result.value, result.retcode) != (case.value, case.retcode)
+        if (result.output, result.retcode) != (case.value, case.retcode)
     ]
 
 
@@ -179,7 +179,7 @@ def _arm(arm: OutputArm, cases: "list[OutputCase]") -> str:
 async def test_a_commands_value_is_its_exact_output(
     resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
 ) -> None:
-    """Every case's ``value`` and ``retcode`` are exactly the case's own.
+    """Every case's ``output`` and ``retcode`` are exactly the case's own.
 
     On a console declaring :data:`~otto.host.options.UNESCAPED_IAC`, a row
     holding 0xFF is expected as the declaration says it arrives, so the day
@@ -209,7 +209,7 @@ async def test_the_output_comparison_sees_one_added_space(resolved_cell: Resolve
 
     The honest baseline first, so a comparison that refused everything
     could not pass here. Then each half of the compared pair is doctored
-    alone, so a comparison that ignored either ``value`` or ``retcode`` would
+    alone, so a comparison that ignored either ``output`` or ``retcode`` would
     go green here. Nothing is written on the far side.
     """
     async with opened(resolved_cell) as host:

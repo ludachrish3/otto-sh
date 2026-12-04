@@ -196,7 +196,7 @@ def _fake_bed_host(built: list[str], status: Status, output: str):
             built.append(ne)
 
         async def exec(self, cmd: str, **_k) -> CommandResult:
-            return CommandResult(status=status, value=output, command=cmd)
+            return CommandResult(status=status, output=output, command=cmd)
 
         async def close(self) -> None:
             return None
@@ -264,7 +264,7 @@ async def test_a_probe_on_a_terminal_only_host_leaves_the_terminal_unset() -> No
 
         async def exec(self, cmd: str, **kw: object) -> CommandResult:
             seen.append(kw)
-            return CommandResult(status=Status.Success, value="10.0.0.1:5", command=cmd, retcode=0)
+            return CommandResult(status=Status.Success, output="10.0.0.1:5", command=cmd, retcode=0)
 
     await tunnel_bed.wait_for_tcp_bound(_TerminalOnly(), "10.0.0.1", 5, 2.0)  # ty: ignore[invalid-argument-type]
     assert seen

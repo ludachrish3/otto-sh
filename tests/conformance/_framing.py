@@ -106,7 +106,7 @@ def assert_single_line_answer(output: str, words: Vocabulary, cell: Cell, what: 
     "the command after the timeout") so one failure line says which contract
     was asking.
 
-    *output* is compared as it is, with no strip: a command's ``value`` is exact
+    *output* is compared as it is, with no strip: a command's ``output`` is exact
     (``docs/architecture/utilities/results.md``) and a Zephyr frame already
     trims its output, so a padded answer is a contract failure to report.
     """

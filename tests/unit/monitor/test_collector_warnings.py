@@ -41,11 +41,11 @@ class _ParsesFine(MetricParser):
 
 
 def _failed(cmd: str, retcode: int, output: str) -> CommandResult:
-    return CommandResult(status=Status.Error, value=output, command=cmd, retcode=retcode)
+    return CommandResult(status=Status.Error, output=output, command=cmd, retcode=retcode)
 
 
 def _ok(cmd: str, output: str = "42\n") -> CommandResult:
-    return CommandResult(status=Status.Success, value=output, command=cmd, retcode=0)
+    return CommandResult(status=Status.Success, output=output, command=cmd, retcode=0)
 
 
 @pytest.fixture
@@ -210,16 +210,15 @@ class TestSilentParserWarning:
         assert len(silent_warnings) == 0  # no silent-parser warning
 
     @pytest.mark.asyncio
-    async def test_failure_message_omits_none_output(self, collector, caplog):
-        """When CommandResult.value is None (command never ran), the failure
-        warning should not contain the literal string 'None'."""
+    async def test_a_command_that_never_ran_warns_with_an_empty_first_line(self, collector, caplog):
+        """A command that never ran has no output: the warning's first-line slot is empty."""
         parsers = {"ss -s": _NeverParses()}
-        never_ran = CommandResult(status=Status.Error, value=None, command="ss -s", retcode=-1)
+        never_ran = CommandResult(status=Status.Error, output="", command="ss -s", retcode=-1)
         with caplog.at_level("WARNING", logger="otto"):
             await _tick(collector, parsers, [never_ran])
         failure_warnings = [r for r in caplog.records if "failed on test1" in r.message]
         assert len(failure_warnings) == 1
-        assert "None" not in failure_warnings[0].message
+        assert "(exit -1):  \u2014 " in failure_warnings[0].message
 
     @pytest.mark.asyncio
     async def test_failed_command_with_parseable_output_still_records_points(

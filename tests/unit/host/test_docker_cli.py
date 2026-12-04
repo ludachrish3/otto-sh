@@ -59,7 +59,7 @@ def test_missing_is_false_for_a_declined_command():
     declined = NotRunResult(
         status=Status.NotRun, command="docker rm -v app", retcode=-1, host_name="h"
     )
-    # NotRunResult.value raises on read: answering False proves it was never read.
+    # NotRunResult.output raises on read: answering False proves it was never read.
     assert missing(declined, "container") is False
 
 
@@ -94,7 +94,7 @@ async def test_one_no_such_container_answer_drives_every_former_call_site(tmp_pa
 
 
 def test_a_result_with_a_command_result_value_is_read_as_text():
-    result = CommandResult(status=Status.Error, value="Error: No such container: x", command="c")
+    result = CommandResult(status=Status.Error, output="Error: No such container: x", command="c")
     assert missing(result, "container") is True
 
 
@@ -127,10 +127,10 @@ async def test_image_id_of_reads_the_id_and_carries_the_failing_result():
     got = await image_id_of(host, "app:1")
     assert got.id is None
     assert got.result.status is Status.Error
-    assert got.result.value == "No such image: app:1"
+    assert got.result.output == "No such image: app:1"
 
     host = _KindHost(answers={"docker image inspect": (Status.NotRun, "")})
-    got = await image_id_of(host, "app:1")  # NotRunResult.value raises: never read
+    got = await image_id_of(host, "app:1")  # NotRunResult.output raises: never read
     assert got.id is None
     assert got.result.status is Status.NotRun
 
@@ -537,11 +537,11 @@ class _ClockHost:
 @pytest.mark.parametrize(
     ("result", "now"),
     [
-        (Result(status=Status.Success, value="1700000000\n"), 1700000000),
-        (Result(status=Status.Success, value="Thu Nov 24"), None),
-        (Result(status=Status.Error, value="1700000000"), None),
+        (CommandResult(status=Status.Success, output="1700000000\n"), 1700000000),
+        (CommandResult(status=Status.Success, output="Thu Nov 24"), None),
+        (CommandResult(status=Status.Error, output="1700000000"), None),
         # full-width digits: str.isdigit() and int() accept them, a clock never prints them
-        (Result(status=Status.Success, value="\uff11\uff12"), None),
+        (CommandResult(status=Status.Success, output="\uff11\uff12"), None),
     ],
 )
 async def test_the_parent_clock_reads_only_ascii_digits_from_an_ok_answer(result, now):

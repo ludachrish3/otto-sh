@@ -53,8 +53,8 @@ class ShellHost:
         )
         out, _ = await proc.communicate()
         status = Status.Success if proc.returncode == 0 else Status.Error
-        value = self._noise + out.decode()
-        return CommandResult(status=status, value=value, command=line, retcode=proc.returncode)
+        output = self._noise + out.decode()
+        return CommandResult(status=status, output=output, command=line, retcode=proc.returncode)
 
     async def exec(self, cmd, **kwargs):
         self.calls.append(("exec", cmd))

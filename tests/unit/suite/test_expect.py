@@ -95,7 +95,7 @@ def _result(**overrides):
     from otto.result import CommandResult
     from otto.utils import Status
 
-    fields = {"status": Status.Failed, "value": "x", "command": "ping", "retcode": 1}
+    fields = {"status": Status.Failed, "output": "x", "command": "ping", "retcode": 1}
     return CommandResult(**{**fields, **overrides})
 
 
@@ -140,7 +140,7 @@ def _values(report: str) -> str:
 class TestValuesShowOnlyWhatTheCallReads:
     def test_values_shows_only_names_the_call_reads(self):
         c = ExpectCollector()
-        res = _result(retcode=1, value="x")
+        res = _result(retcode=1, output="x")
         other = 5
         c.expect(res.retcode == 0, msg="ping failed")
         r = c.failures[0]
@@ -392,7 +392,7 @@ class TestOttoSummaries:
     """The one-line identity each domain object gives a failing expect report."""
 
     def test_command_result_shows_status_retcode_and_a_visible_value_prefix(self):
-        res = _result(value="line1\r\n\x1b[0m" + "z" * 200, retcode=2)
+        res = _result(output="line1\r\n\x1b[0m" + "z" * 200, retcode=2)
         summary = res.__otto_summary__()
         assert summary.startswith(
             "<CommandResult status=Failed retcode=2 output='line1\\r\\n\\x1b[0m"
@@ -401,7 +401,7 @@ class TestOttoSummaries:
         assert len(summary) < 110, summary
 
     def test_a_short_value_is_not_cut(self):
-        assert _result(value="ok").__otto_summary__() == (
+        assert _result(output="ok").__otto_summary__() == (
             "<CommandResult status=Failed retcode=1 output='ok'>"
         )
 

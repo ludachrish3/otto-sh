@@ -95,8 +95,8 @@ async def assert_mode_landed(host: BaseHost, put: Result, landed: Path, *, label
     observed = (await host.run(f"stat -c %a {landed}")).only
     assert observed.is_ok, (
         f"{label}: could not read the landed file's mode back -- "
-        f"`stat -c %a` gave {observed.status!r} {observed.value!r}"
+        f"`stat -c %a` gave {observed.status!r} {observed.output!r}"
     )
-    assert observed.value == f"{MODE:o}", (
-        f"{label}: put(mode=0o{MODE:o}) left the file at mode {observed.value!r}"
+    assert observed.output == f"{MODE:o}", (
+        f"{label}: put(mode=0o{MODE:o}) left the file at mode {observed.output!r}"
     )

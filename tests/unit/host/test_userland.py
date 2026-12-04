@@ -192,7 +192,7 @@ def _answers(userland) -> dict[str, str]:
 
 
 def _ok(value: str = "") -> CommandResult:
-    return CommandResult(status=Status.Success, value=value, retcode=0)
+    return CommandResult(status=Status.Success, output=value, retcode=0)
 
 
 # `command_frame` is the one resolved capability UserlandOptionsSpec does not
@@ -444,12 +444,12 @@ class _Runner:
             )
             return CommandResult(
                 status=Status.Success if self._applet_retcode == 0 else Status.Error,
-                value=out,
+                output=out,
                 retcode=self._applet_retcode,
             )
         if cmd in self._works:
             return _ok()
-        return CommandResult(status=Status.Error, value="", retcode=self._fail_retcode)
+        return CommandResult(status=Status.Error, output="", retcode=self._fail_retcode)
 
 
 @pytest.mark.asyncio

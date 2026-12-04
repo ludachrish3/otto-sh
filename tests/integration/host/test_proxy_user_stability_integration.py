@@ -198,13 +198,13 @@ async def test_proxied_command_roundtrip(leased_host: tuple[str, str]) -> None:
     )
     try:
         whoami = (await host.run("whoami")).only
-        assert whoami.status == Status.Success, f"whoami failed: {whoami.value!r}"
-        assert whoami.value == "mysql"
+        assert whoami.status == Status.Success, f"whoami failed: {whoami.output!r}"
+        assert whoami.output == "mysql"
 
         marker = f"proxied_{uuid.uuid4().hex}"
         echo = (await host.run(f"echo {marker}")).only
-        assert echo.status == Status.Success, f"echo failed: {echo.value!r}"
-        assert echo.value == marker
+        assert echo.status == Status.Success, f"echo failed: {echo.output!r}"
+        assert echo.output == marker
     finally:
         await host.close()
 
@@ -227,14 +227,14 @@ async def test_proxied_as_user_roundtrip(leased_host: tuple[str, str]) -> None:
         _mysql_host_dict(ip, element), element=Element(name=element)
     )  # default user: vagrant
     try:
-        before = (await host.run("whoami")).only.value
+        before = (await host.run("whoami")).only.output
         assert before == "vagrant"
 
         async with host.as_user(user="mysql"):
-            during = (await host.run("whoami")).only.value
+            during = (await host.run("whoami")).only.output
             assert during == "mysql"
 
-        after = (await host.run("whoami")).only.value
+        after = (await host.run("whoami")).only.output
         assert after == "vagrant"
     finally:
         await host.close()
@@ -289,14 +289,16 @@ async def test_proxied_transfer_content_and_ownership(
     expected_owner = "mysql" if proxied_host.transfer == "nc" else _DIRECT_LOGIN
     try:
         mkdir = (await proxied_host.run(f"mkdir -p {remote_dir} && chmod 0777 {remote_dir}")).only
-        assert mkdir.status == Status.Success, f"remote mkdir failed: {mkdir.value!r}"
+        assert mkdir.status == Status.Success, f"remote mkdir failed: {mkdir.output!r}"
 
         put_result = await transfer_with_retry(lambda: proxied_host.put([src], Path(remote_dir)))
         assert put_result.is_ok, f"put failed: {put_result.msg}"
 
         stat = (await proxied_host.run(f"stat -c %U {remote_file}")).only
-        assert stat.status == Status.Success, f"stat failed: {stat.value!r}"
-        assert stat.value == expected_owner, f"file not owned by {expected_owner!r}: {stat.value!r}"
+        assert stat.status == Status.Success, f"stat failed: {stat.output!r}"
+        assert stat.output == expected_owner, (
+            f"file not owned by {expected_owner!r}: {stat.output!r}"
+        )
 
         dest_dir = tmp_path / "dest"
         dest_dir.mkdir()
@@ -345,7 +347,7 @@ async def test_proxied_exec_fanout(leased_host: tuple[str, str]) -> None:
         assert not failed, f"{len(failed)} non-ok statuses; first: {failed[0]}"
 
         for i, r in enumerate(statuses):
-            assert f"mysql_{i}" in r.value, f"exec {i} got mangled output: {r.value!r}"
+            assert f"mysql_{i}" in r.output, f"exec {i} got mangled output: {r.output!r}"
     finally:
         await host.close()
 
@@ -401,9 +403,9 @@ async def test_su_prompt_is_answered_when_it_appears(leased_host: tuple[str, str
         async with host.as_user(user="test"):
             elapsed = time.monotonic() - started
             assert elapsed < _SWITCH_BUDGET_S, f"prompted switch took {elapsed:.1f}s"
-            assert (await host.run("whoami")).only.value == "test"
-            assert (await host.run("echo alive")).only.value == "alive"
-        assert (await host.run("whoami")).only.value == "vagrant"
+            assert (await host.run("whoami")).only.output == "test"
+            assert (await host.run("echo alive")).only.output == "alive"
+        assert (await host.run("whoami")).only.output == "vagrant"
     finally:
         await host.close()
 
@@ -434,8 +436,8 @@ async def test_su_password_does_not_stall_when_no_prompt_appears(
                 f"unprompted switch took {elapsed:.1f}s — a configured password stalled "
                 f"waiting for a challenge that root never receives"
             )
-            assert (await host.run("whoami")).only.value == "test"
-            assert (await host.run("echo alive")).only.value == "alive"
-        assert (await host.run("whoami")).only.value == "vagrant"
+            assert (await host.run("whoami")).only.output == "test"
+            assert (await host.run("echo alive")).only.output == "alive"
+        assert (await host.run("whoami")).only.output == "vagrant"
     finally:
         await host.close()

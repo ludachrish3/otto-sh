@@ -30,8 +30,8 @@ _BINARY = "/opt/cov-ctr/bin/counter"
 async def _sh(host: DockerContainerHost, cmd: str) -> str:
     result = await host.exec(cmd, timeout=30)
     if not result.status.is_ok:
-        raise RuntimeError(f"{host.id}: {cmd} failed: {result.value}")
-    return result.value
+        raise RuntimeError(f"{host.id}: {cmd} failed: {result.output}")
+    return result.output
 
 
 async def _install(host: DockerContainerHost) -> None:

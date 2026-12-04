@@ -186,7 +186,7 @@ class TestRunCmd:
         result = await session.run_cmd(cmd="kernel version")
         await feed_task
 
-        assert result.value == "Zephyr version 3.7.2"
+        assert result.output == "Zephyr version 3.7.2"
         assert result.retcode == 0
         assert result.status == Status.Success
 
@@ -215,7 +215,7 @@ class TestRunCmd:
 
         assert result.retcode == -8
         assert result.status == Status.Failed
-        assert result.value == "bogus: command not found"
+        assert result.output == "bogus: command not found"
 
     @pytest.mark.asyncio
     async def test_empty_output(self, session: MockZephyrSession):
@@ -223,7 +223,7 @@ class TestRunCmd:
         result = await session.run_cmd(cmd="kernel reboot cold")
         await feed_task
 
-        assert result.value == ""
+        assert result.output == ""
         assert result.retcode == 0
 
     @pytest.mark.asyncio
@@ -236,7 +236,7 @@ class TestRunCmd:
         result = await session.run_cmd(cmd="device list")
         await feed_task
 
-        assert result.value == "devices:\n- uart@3f8 (READY)\n- eth0 (READY)"
+        assert result.output == "devices:\n- uart@3f8 (READY)\n- eth0 (READY)"
         assert result.retcode == 0
 
     @pytest.mark.asyncio
@@ -252,7 +252,7 @@ class TestRunCmd:
         result = await session.run_cmd(cmd="kernel uptime")
         await feed_task
 
-        assert result.value == "123456"
+        assert result.output == "123456"
         assert result.retcode == 0
 
     @pytest.mark.asyncio
@@ -269,7 +269,7 @@ class TestRunCmd:
         result = await session.run_cmd(cmd="kernel version")
         await feed_task
 
-        assert result.value == "Zephyr version 3.7.2"
+        assert result.output == "Zephyr version 3.7.2"
         assert result.retcode == 0
 
     @pytest.mark.asyncio
@@ -286,7 +286,7 @@ class TestRunCmd:
         result = await session.run_cmd(cmd="kernel version")
         await feed_task
 
-        assert result.value == "Zephyr version 3.7.2"
+        assert result.output == "Zephyr version 3.7.2"
         assert result.retcode == 0
 
 

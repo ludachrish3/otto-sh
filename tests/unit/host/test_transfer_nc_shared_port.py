@@ -40,17 +40,17 @@ from tests._fixtures.nc_listings import tool_failed as _tool_failed
 
 
 def _ok(output: str = "") -> CommandResult:
-    return CommandResult(command="", value=output, status=Status.Success, retcode=0)
+    return CommandResult(command="", output=output, status=Status.Success, retcode=0)
 
 
 def _fail(output: str = "") -> CommandResult:
-    return CommandResult(command="", value=output, status=Status.Failed, retcode=1)
+    return CommandResult(command="", output=output, status=Status.Failed, retcode=1)
 
 
 def _never_ran(cmd: str) -> CommandResult:
     """A command that gave no exit status: the result of a session that died under it."""
     return CommandResult(
-        command=cmd, value="Session died unexpectedly (EOF)", status=Status.Error, retcode=-1
+        command=cmd, output="Session died unexpectedly (EOF)", status=Status.Error, retcode=-1
     )
 
 
@@ -561,7 +561,7 @@ class TestBothDirectionsShareTheWaitAndTheRetry:
         """The wording a listener ending during the last check, or before a connect, reaches."""
 
         async def ended() -> CommandResult:
-            return CommandResult(command="", value="", status=Status.Failed, retcode=1)
+            return CommandResult(command="", output="", status=Status.Failed, retcode=1)
 
         listener = asyncio.ensure_future(ended())
         await listener
@@ -590,7 +590,7 @@ class TestBothDirectionsShareTheWaitAndTheRetry:
         message, bed, _ = await _transfer(direction, tmp_path, [never_ran, _ok("1\n")], connect)
         assert bed.spawns == 2
         assert connect.await_count == 2, "the first attempt spent itself on a poll that never ran"
-        assert never_ran.value not in message
+        assert never_ran.output not in message
 
 
 class TestAPinnedPortRungIsNotRetried:

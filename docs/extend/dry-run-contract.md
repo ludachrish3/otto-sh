@@ -3,7 +3,7 @@
 *Reference.*
 
 What `--dry-run` means to code you write: how a command or product kind opts in
-to a preview, how a declined operation is reported, and why reading its value
+to a preview, how a declined operation is reported, and why reading its output
 raises. For the CLI behaviour, see {doc}`../cli/dry-run`.
 
 ## Opting in: `dry_run_preview=True`

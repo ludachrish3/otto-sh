@@ -79,9 +79,9 @@ async def test_pyrepl_cycle(local_host: LocalHost) -> None:
             parse=Version,
         )
         assert result, f"parse failed: {result.msg} (output={result.output!r})"
-        assert result.value.major == 3
+        assert result.parsed.major == 3
 
-    assert (await local_host.run("echo back")).only.value == "back"
+    assert (await local_host.run("echo back")).only.output == "back"
 
 
 @pytest.mark.asyncio
@@ -103,7 +103,7 @@ async def test_run_blocked_while_attached(local_host: LocalHost) -> None:
         async with PyRepl.attach(session):
             with pytest.raises(AppShellActiveError):
                 await session.run("echo nope")
-        assert (await session.run("echo ok")).only.value == "ok"
+        assert (await session.run("echo ok")).only.output == "ok"
     finally:
         await session.close()
 
@@ -126,7 +126,7 @@ async def test_concurrent_independent_pyrepls() -> None:
             async with host.app_shell(PyRepl) as py:
                 result = await py.cmd(f"print({i} * {i})", parse=Square)
                 assert result, f"parse failed: {result.msg} (output={result.output!r})"
-                return result.value.value
+                return result.parsed.value
         finally:
             await host.close()
 

@@ -317,7 +317,7 @@ class _ShellHost:
         self.lines.append(cmd)
         proc = await asyncio.create_subprocess_exec("sh", "-c", cmd, stdout=asyncio.subprocess.PIPE)
         out, _ = await proc.communicate()
-        return SimpleNamespace(only=SimpleNamespace(value=out.decode().rstrip("\n")))
+        return SimpleNamespace(only=SimpleNamespace(output=out.decode().rstrip("\n")))
 
 
 def _bed_cell(term: str, opener: Any) -> ResolvedCell:
@@ -386,8 +386,8 @@ async def test_the_observer_through_a_local_session_answers_and_keeps_the_shell(
     path = str(tmp_path / "witness")
 
     async def ask(host: LocalHost) -> "list[str]":
-        answer = (await host.run(wit.process_state_template(path))).only.value
-        after = (await host.run("echo next")).only.value
+        answer = (await host.run(wit.process_state_template(path))).only.output
+        after = (await host.run("echo next")).only.output
         return [answer, after]
 
     async with LocalHost() as host:

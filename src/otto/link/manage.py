@@ -558,7 +558,7 @@ async def _resolve_placements(
     placements = lab_placements(link, directions, clearing=clearing)
     if placements is None:
         middlebox = lab_host(lab, link.impair or "")
-        table = parse_ip_addr((await _exec(middlebox, _ADDR_SHOW_COMMAND)).value)
+        table = parse_ip_addr((await _exec(middlebox, _ADDR_SHOW_COMMAND)).output)
         tables[link.impair or ""] = table
         placements = inpath_placements(link, link.impair or "", table, directions)
     if clearing:
@@ -567,7 +567,7 @@ async def _resolve_placements(
     for placement in placements:
         host = lab_host(lab, placement.host_id)
         if placement.host_id not in tables:
-            addr_output = (await _exec(host, _ADDR_SHOW_COMMAND)).value
+            addr_output = (await _exec(host, _ADDR_SHOW_COMMAND)).output
             tables[placement.host_id] = parse_ip_addr(addr_output)
         if placement.host_id not in dependents:
             dependents[placement.host_id] = _hop_dependents(lab, placement.host_id)

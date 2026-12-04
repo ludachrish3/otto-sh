@@ -340,7 +340,7 @@ def assert_bed_left_clean(removed: "CommandResult", path: Path, cell: Cell) -> N
     """
     assert removed.is_ok, (
         f"{cell}: the control could not remove {path} it had put there -- "
-        f"`{removed.command}` answered {removed.retcode} {removed.value!r}. "
+        f"`{removed.command}` answered {removed.retcode} {removed.output!r}. "
         f"A control that leaves the bed dirtier than it found it is a control "
         f"that breaks the next run"
     )

@@ -265,7 +265,7 @@ class TestElevationThatNeverAnswers:
                     items=[
                         CommandResult(
                             status=Status.Error,
-                            value=f"Command timed out after {timeout}s\n[sudo] password for v:",
+                            output=f"Command timed out after {timeout}s\n[sudo] password for v:",
                             command=cmd,
                             retcode=-1,
                             timed_out=True,

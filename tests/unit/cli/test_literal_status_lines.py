@@ -97,7 +97,7 @@ def _built_entry():
     from otto.result import CommandResult
     from otto.utils import Status
 
-    ok = CommandResult(status=Status.Success, value="built", retcode=0)
+    ok = CommandResult(status=Status.Success, output="built", retcode=0)
     return ProjectBuild(
         HOSTILE_ID, HOSTILE_ID, "built", {"api": ImageBuild("api", ["api:1"], "sha1", ok)}
     )

@@ -32,7 +32,7 @@ def host() -> UnixHost:
 
 @pytest.fixture
 def ok() -> CommandResult:
-    return CommandResult(command="cmd", value="ok", status=Status.Success, retcode=0)
+    return CommandResult(command="cmd", output="ok", status=Status.Success, retcode=0)
 
 
 class TestShellCommandConstruction:
@@ -57,7 +57,7 @@ class TestShellCommandConstruction:
 
 class TestResultsOnly:
     def test_only_returns_single_status(self):
-        cs = CommandResult(status=Status.Success, value="", command="x", retcode=0)
+        cs = CommandResult(status=Status.Success, output="", command="x", retcode=0)
         result = Results.collect(items=[cs])
         assert result.only is cs
 
@@ -67,8 +67,8 @@ class TestResultsOnly:
             _ = result.only
 
     def test_only_raises_when_multiple(self):
-        cs1 = CommandResult(status=Status.Success, value="", command="a", retcode=0)
-        cs2 = CommandResult(status=Status.Success, value="", command="b", retcode=0)
+        cs1 = CommandResult(status=Status.Success, output="", command="a", retcode=0)
+        cs2 = CommandResult(status=Status.Success, output="", command="b", retcode=0)
         result = Results.collect(items=[cs1, cs2])
         with pytest.raises(ValueError, match="exactly 1 command result"):
             _ = result.only

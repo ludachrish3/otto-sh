@@ -211,7 +211,7 @@ def _socket_shape_witness() -> tuple[Witness, dict[str, list[str]]]:
     async def witness(run, port_number: int) -> None:
         for family in _FAMILIES:
             answer = await run(f"ss -tln {family} sport = :{port_number}")
-            seen[family].append(f"{port_number}\n{getattr(answer, 'value', '')}")
+            seen[family].append(f"{port_number}\n{getattr(answer, 'output', '')}")
 
     return witness, seen
 
@@ -262,12 +262,12 @@ def assert_ran_only(record: dict[str, list[str]], label: str, ladder: str, rung:
 
 async def _read_remote(host: BaseHost, path: Path) -> str:
     answered = await exec_own(host, f"cat {path}")
-    return answered.value if answered.retcode == 0 else f"<cat exited {answered.retcode}>"
+    return answered.output if answered.retcode == 0 else f"<cat exited {answered.retcode}>"
 
 
 async def _resolved_path(host: BaseHost, exec_name: str) -> str:
     answered = await exec_own(host, f'readlink -f "$(command -v {exec_name})"')
-    return answered.value if answered.retcode == 0 else f"<exit {answered.retcode}>"
+    return answered.output if answered.retcode == 0 else f"<exit {answered.retcode}>"
 
 
 async def _available_rungs(host: BaseHost, bed_cell: BedCell) -> frozenset[str]:
@@ -377,7 +377,7 @@ async def test_each_netcat_name_resolves_to_the_recorded_implementation(
     version = BUSYBOX_GUEST_VERSIONS.get(element)
     async with bed_cell.open_host_with(_options(element, exec_name)) as host:
         resolved = await _resolved_path(host, exec_name)
-        banner = (await exec_own(host, BUSYBOX_BANNER_COMMAND)).value if version else ""
+        banner = (await exec_own(host, BUSYBOX_BANNER_COMMAND)).output if version else ""
     assert_identity(implementation(element, exec_name), element, resolved)
     if version is not None:
         assert reports_busybox_version(banner, version), (
@@ -538,7 +538,7 @@ async def test_the_orphan_probe_sees_a_listener_of_each_implementation(
                 host,
                 f"sh -c '{cap}{exec_name} -l -p {port} < /dev/null > /dev/null 2>&1 & echo $!'",
             )
-            lines = [line for line in planted.value.splitlines() if line]
+            lines = [line for line in planted.output.splitlines() if line]
             pid = lines[-1] if lines else ""
             assert planted.retcode == 0, f"{label}: planting the listener failed: {planted}"
             assert pid.isdigit(), f"{label}: planting the listener gave no pid: {planted}"
@@ -617,9 +617,9 @@ async def _kill_port_listeners(host: BaseHost, port: int, planted: str) -> list[
     async def look() -> list[str]:
         answered = await exec_own(host, _NC_LISTENER_PROBE)
         if answered.retcode != 0:
-            # A failed probe is never "nothing left": its value is the tool's text.
-            return [f"<probe exited {answered.retcode}: {answered.value!r}>"]
-        found = _lines_for_port(probe_lines(answered.value), port)
+            # A failed probe is never "nothing left": its output is the tool's text.
+            return [f"<probe exited {answered.retcode}: {answered.output!r}>"]
+        found = _lines_for_port(probe_lines(answered.output), port)
         if planted and (await host.exec(f"kill -0 {planted} 2>/dev/null")).retcode == 0:
             found = [*found, f"<pid {planted} is still alive>"]
         return found

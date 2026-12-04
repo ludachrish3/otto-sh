@@ -92,7 +92,7 @@ def one_port(out: str) -> int:
 
 def tool_failed() -> CommandResult:
     """The result of a built-in rung whose tool is missing or failed."""
-    return CommandResult(command="", value=f"{TOOL_FAILED}\n", status=Status.Failed, retcode=3)
+    return CommandResult(command="", output=f"{TOOL_FAILED}\n", status=Status.Failed, retcode=3)
 
 
 class NoIpv6Error(Exception):

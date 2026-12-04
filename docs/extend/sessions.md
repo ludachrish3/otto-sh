@@ -23,7 +23,7 @@ preserving shell state in each stream, use
 ...         await s2.run("cd /var")
 ...         r1 = (await s1.run("pwd")).only
 ...         r2 = (await s2.run("pwd")).only
-...     return r1.value, r2.value
+...     return r1.output, r2.output
 >>> run(parallel_sessions())
 ('/tmp', '/var')
 ```
@@ -301,7 +301,7 @@ async def poll_status(host):
         return_exceptions=True,
     )
     run_result = results[0]
-    return run_result.only.value
+    return run_result.only.output
 ```
 
 The key insight is that `asyncio.gather` runs the command and the sleep

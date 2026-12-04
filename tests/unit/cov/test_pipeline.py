@@ -1316,14 +1316,16 @@ class TestUnitHarvest:
         self, tmp_path, monkeypatch, hits
     ):
         from otto.coverage.errors import CaptureFailedError
-        from otto.result import Result
+        from otto.result import CommandResult
         from otto.utils import Status
 
         project = _init_git_repo(tmp_path)
         host = ContainerHost("h1", [reference_image()])
         host.files = dict.fromkeys(hits, b"\x7fELF\x00/build/app/main.c.gcda\x00")
         listed = "".join(f"{p}\n" for p in hits)
-        host.scan = Result(status=Status.Success, value=listed + "otto-scan-rc:1\notto-scan-rc:2\n")
+        host.scan = CommandResult(
+            status=Status.Success, output=listed + "otto-scan-rc:1\notto-scan-rc:2\n"
+        )
         install_lab(monkeypatch, [host])
         unit_build(project / "build/tests", project, ["src/core/add.c"])
         calls = install_capture(monkeypatch)

@@ -173,15 +173,15 @@ async def root(ctx: ProbeCtx, cmd: str) -> CommandResult:
     """Run *cmd* privileged on the probe host, recording it and what it printed."""
     ctx.ran.append(cmd)
     result = await check_root_run(ctx.host, cmd)
-    if result.value:
-        ctx.said.append(result.value)
+    if result.output:
+        ctx.said.append(result.output)
     return result
 
 
 async def ping(ctx: ProbeCtx, plan: PingPlan) -> PingStats | None:
     """Ping the target per *plan*; ``None`` when ping printed no summary."""
     result = await root(ctx, ping_command(ctx.target, count=plan.count, interval=plan.interval))
-    return parse_ping(result.value or "")
+    return parse_ping(result.output)
 
 
 async def timed(ctx: ProbeCtx, cmd: str) -> float:
@@ -192,7 +192,7 @@ async def timed(ctx: ProbeCtx, cmd: str) -> float:
     its bound: the path stalled it.
     """
     result = await root(ctx, cmd)
-    ms = parse_elapsed_ms(result.value or "")
+    ms = parse_elapsed_ms(result.output)
     if not result.is_ok:
         if ms is not None and ms >= (PROBE_TIMEOUT_S - _CLOCK_SLACK_S) * 1000:
             raise _ProbeTimedOutError(cmd, result)
@@ -244,9 +244,9 @@ async def read(ctx: ProbeCtx, cmds: list[str]) -> list[str]:
         result = await check_read(ctx.host, cmd)
         if not result.is_ok:
             raise _ReadFailedError(cmd, result)
-        outputs.append(result.value or "")
-        if result.value:
-            ctx.said.append(result.value)
+        outputs.append(result.output)
+        if result.output:
+            ctx.said.append(result.output)
     return outputs
 
 
@@ -339,7 +339,7 @@ async def guarded(
             feature,
             Verdict.UNSUPPORTED,
             commands=[e.cmd],
-            output=e.result.value,
+            output=e.result.output,
             hint=_netem_hint(ctx.fp),
         )
     except _MissingToolError as e:
@@ -352,7 +352,7 @@ async def guarded(
             Verdict.FAIL,
             detail="reading the tree back failed",
             commands=[e.cmd],
-            output=e.result.value,
+            output=e.result.output,
         )
     except _ProbeTimedOutError as e:
         return FeatureResult(
@@ -360,7 +360,7 @@ async def guarded(
             Verdict.FAIL,
             detail=f"probe did not finish within {PROBE_TIMEOUT_S} s",
             commands=[e.cmd],
-            output=e.result.value,
+            output=e.result.output,
         )
     except _ProbeFailedError as e:
         return FeatureResult(
@@ -368,7 +368,7 @@ async def guarded(
             Verdict.FAIL,
             detail="the timed probe did not complete",
             commands=[e.cmd],
-            output=e.result.value,
+            output=e.result.output,
         )
 
 
@@ -427,8 +427,8 @@ async def start_listeners(
         cmd = listener_command(listen_backend, port, tag=tag, netns=netns, bind=bind)
         ran.append(cmd)
         started = await check_root_run(listen_host, cmd)
-        if started.value:
-            said.append(started.value)
+        if started.output:
+            said.append(started.output)
     probe = timed_connect_command(ctx.backend, ctx.target, RATE_PORT, within=_READY_PROBE_S)
     ran.append(probe)
     result: CommandResult | None = None
@@ -449,8 +449,8 @@ async def start_listeners(
         pass
     else:
         return None
-    if result is not None and result.value:
-        said.append(result.value)
+    if result is not None and result.output:
+        said.append(result.output)
     return FeatureResult(
         "rate",
         Verdict.SKIPPED,
@@ -475,11 +475,11 @@ async def control(ctx: ProbeCtx) -> FeatureResult | None:
         )
     cmd = ping_command(ctx.target, count=CONTROL_PING.count, interval=CONTROL_PING.interval)
     run = await check_root_run(ctx.host, cmd)
-    ctx.control = parse_ping(run.value or "")
+    ctx.control = parse_ping(run.output)
     noisy = judge_control(ctx.control)
     if noisy is None:
         return None
-    return dataclasses.replace(noisy, commands=[cmd], output=run.value)
+    return dataclasses.replace(noisy, commands=[cmd], output=run.output)
 
 
 # --------------------------------------------------------------------------

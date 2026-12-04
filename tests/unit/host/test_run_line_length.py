@@ -143,7 +143,7 @@ class _StubSession(ShellSession):
         exec_input=None,
     ) -> CommandResult:
         self.ran.append(cmd)
-        return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
 
 def _manager(
@@ -490,7 +490,7 @@ class TestTheRefusalIsScoped:
             await host.close()
             await conn.reap()
         assert result.is_ok
-        assert result.value == "5500"
+        assert result.output == "5500"
         assert [asked.get("request_pty") for asked in conn.asked] == [False]
 
     @pytest.mark.asyncio
@@ -863,7 +863,7 @@ class TestThroughAHostBuiltFromLabData:
 
         async def _answers_no(cmd: str, **_kw: object) -> CommandResult:
             asked.append(cmd)
-            return CommandResult(status=Status.Error, value="", retcode=1)
+            return CommandResult(status=Status.Error, output="", retcode=1)
 
         monkeypatch.setattr(host, "exec", _answers_no)
         resolver = host._userland()
@@ -1330,7 +1330,7 @@ async def test_the_refusal_advises_exec_without_a_terminal_only_where_the_host_h
         assert "split it" in message
         if escapes:
             result = await host.exec(line, terminal=False)
-            assert (result.is_ok, result.value) == (True, "5500")
+            assert (result.is_ok, result.output) == (True, "5500")
         else:
             with pytest.raises(UnsupportedOptionError) as no_session:
                 await host.exec(line, terminal=False)

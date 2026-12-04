@@ -164,7 +164,7 @@ async def test_two_dialects_bash_landing_zephyr_target():
         assert shell.commands[0] == ("bash", "which python3")
         assert isinstance(h.sessions[0]._frame, ZephyrFrame)
         r = await h.mgr.run_cmd(cmd="kernel version")
-        assert r.value == "zephyr:kernel version"
+        assert r.output == "zephyr:kernel version"
         assert r.retcode == 0
         assert shell.commands[-1] == ("zephyr", "kernel version")
     finally:
@@ -186,7 +186,7 @@ async def test_an_exec_as_a_switched_user_on_a_two_dialect_host_runs_and_is_not_
                 user="root",
                 exec_input=ExecInput(stdin_eof=True),
             )
-            assert (r.retcode, r.value) == (0, "zephyr:kernel version")
+            assert (r.retcode, r.output) == (0, "zephyr:kernel version")
         assert h.mgr._exec_pools.get(("root", False), []) == []
         assert len(h.sessions) == 2, "each exec opened its own session"
         assert all(s.closed for s in h.sessions)
@@ -227,7 +227,7 @@ async def test_hook_may_enter_the_frame_itself_and_run_in_the_target_dialect():
         await session.send("python3\n")
         await session.enter_frame()
         r = (await session.run("kernel version")).only
-        assert r.value == "zephyr:kernel version"
+        assert r.output == "zephyr:kernel version"
 
     h = _Harness(hook, landing=BashFrame(), target=ZephyrFrame())
     try:

@@ -109,7 +109,7 @@ async def test_a_non_bash_login_shell_profile_alias_does_not_reach_host_rm(name,
             assert (await host.rm(mine)).status is Status.Success
             user_rm = await host.exec(f"rm {users}", terminal=False)
             # The profile was read, so the alias was live in that shell.
-            assert (await exec_own(host, "echo $FROM_PROFILE")).value == "yes"
+            assert (await exec_own(host, "echo $FROM_PROFILE")).output == "yes"
             assert [a.get("request_pty") for a in conn.asked] == [False]
     assert not mine.exists(), "otto's rm met the user's alias"
     assert users.exists(), f"the user's rm lost the alias: {user_rm!r}"
@@ -175,7 +175,7 @@ async def test_exists_ls_and_glob_answer_only_the_tree_cold_and_warm(profiled, t
     _no_banner(*(r.getMessage() for r in records))
     assert host._session_mgr._exec_pool_count == 1, "the warm calls reused the cold session"
     # otto's own command, on the session those calls used: its login shell read the profile.
-    assert (await exec_own(host, "echo $FROM_PROFILE")).value == "yes", "the profile was read"
+    assert (await exec_own(host, "echo $FROM_PROFILE")).output == "yes", "the profile was read"
 
 
 # ---------------------------------------------------------------------------
@@ -419,12 +419,12 @@ async def test_a_container_over_a_session_backed_parent_runs_users_prompts_and_l
     # the user's default, a terminal.
     assert None in modes
     assert (False in modes) is (parent_cls is UnixHost)
-    assert (plain.status, plain.value) == (Status.Success, "as:default\nyes inside")
-    assert as_user.value == "as:app\nhi"
-    assert answered.status is Status.Success, answered.value
-    assert answered.value.splitlines()[-1].endswith("hello bob")
+    assert (plain.status, plain.output) == (Status.Success, "as:default\nyes inside")
+    assert as_user.output == "as:app\nhi"
+    assert answered.status is Status.Success, answered.output
+    assert answered.output.splitlines()[-1].endswith("hello bob")
     for result in (plain, as_user, answered):
-        _no_banner(result.value)
+        _no_banner(result.output)
     _no_banner(*(r.getMessage() for r in records))
     mine = [r.getMessage() for r in records if getattr(r, "host", None) is container]
     parents = [r.getMessage() for r in records if getattr(r, "host", None) is parent]
@@ -499,7 +499,7 @@ async def test_a_daemon_outlives_its_launching_session_being_closed(tmp_path, cl
                 ]
                 go.touch()
                 result = await held
-                assert result.status is Status.Success, result.value
+                assert result.status is Status.Success, result.output
                 assert not launcher.alive, "the idle limit kept the launching session"
                 await _gone(undetached)
             else:
@@ -577,7 +577,7 @@ async def test_exec_or_unreachable_keeps_its_mode(profiled):
     host, _conn = profiled
     with _modes() as seen:
         result = await exec_or_unreachable(host, "echo reached", timeout=30)
-        assert (result.status, result.value) == (Status.Success, "reached")
+        assert (result.status, result.output) == (Status.Success, "reached")
         await _assert_own_kept_its_mode(host, seen)
 
 
@@ -669,7 +669,7 @@ async def test_the_survey_runner_keeps_its_mode(profiled):
     host, _conn = profiled
     with _modes() as seen:
         result = await _exec_only(host, "echo surveyed", user=None)
-        assert (result.status, result.value) == (Status.Success, "surveyed")
+        assert (result.status, result.output) == (Status.Success, "surveyed")
         await _assert_own_kept_its_mode(host, seen)
 
 
@@ -689,7 +689,7 @@ async def test_a_containers_hop_keeps_its_mode_on_the_parent(tmp_path):
             _modes() as seen,
         ):
             result = await container.exec("echo inside")
-            assert result.value == "as:default\ninside"
+            assert result.output == "as:default\ninside"
             assert [cmd for cmd, _ in seen if "docker exec" in cmd], seen
             await _assert_own_kept_its_mode(parent, seen)
     finally:
@@ -780,7 +780,7 @@ def test_a_remote_completion_listing_keeps_its_mode():
 
     async def answer(self: Any, **kwargs: Any) -> CommandResult:
         seen.append((str(kwargs["cmd"]), kwargs["plain"]))
-        return CommandResult(status=Status.Success, value="logs/\n", command=kwargs["cmd"])
+        return CommandResult(status=Status.Success, output="logs/\n", command=kwargs["cmd"])
 
     with patch.object(UnixHost, "_run_exec", answer):
         assert rc._live_listing(host, "/var") == [ListingEntry(name="logs", is_dir=True)]
@@ -808,7 +808,7 @@ async def test_an_interactive_alias_changes_a_users_exec_and_not_otto_s_rm(tmp_p
     kept.write_text("x")
     removed.write_text("x")
     try:
-        assert (await host.exec("alias rm")).value == "alias rm='rm -i'"
+        assert (await host.exec("alias rm")).output == "alias rm='rm -i'"
         await host.exec(f"rm {kept}")
         assert kept.exists(), "the alias did not reach the user's command"
         assert (await host.rm(removed)).status is Status.Success

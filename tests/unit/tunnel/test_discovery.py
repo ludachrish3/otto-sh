@@ -59,14 +59,14 @@ class FakeHost:
         if self.timeout:
             return CommandResult(
                 status=Status.Error,
-                value=f"Command timed out after {timeout}s",
+                output=f"Command timed out after {timeout}s",
                 command=cmd,
                 retcode=-1,
                 timed_out=True,
             )
         if self.fail:
             raise ConnectionError("boom")
-        return CommandResult(status=Status.Success, value=self.ps_text, command=cmd)
+        return CommandResult(status=Status.Success, output=self.ps_text, command=cmd)
 
 
 FakeLab = DoubleLab
@@ -224,10 +224,10 @@ def _container_placeholder(ps_out: str, exec_ps_text: str = ""):
     async def _exec(cmd: str, timeout: float | None = None, **kw: object) -> CommandResult:
         calls.append((cmd, kw.get("log")))
         if cmd.startswith("docker ps -q"):
-            return CommandResult(status=Status.Success, value=ps_out, command=cmd)
+            return CommandResult(status=Status.Success, output=ps_out, command=cmd)
         if cmd.startswith("docker exec"):
-            return CommandResult(status=Status.Success, value=exec_ps_text, command=cmd)
-        return CommandResult(status=Status.Success, value="", command=cmd)
+            return CommandResult(status=Status.Success, output=exec_ps_text, command=cmd)
+        return CommandResult(status=Status.Success, output="", command=cmd)
 
     parent.exec = AsyncMock(side_effect=_exec)
     ctr = DockerContainerHost(

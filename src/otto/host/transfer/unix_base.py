@@ -69,7 +69,7 @@ class UnixFileTransfer(BaseFileTransfer):
             return Result(status=Status.Success)
         return Result(
             status=Status.Error,
-            msg=result.value or f"chmod exited {result.retcode}",
+            msg=result.output or f"chmod exited {result.retcode}",
         )
 
     async def _warmup_for_transfer(self, file_count: int) -> None:

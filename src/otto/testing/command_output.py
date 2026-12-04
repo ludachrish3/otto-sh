@@ -1,6 +1,6 @@
-r"""The cases that pin down what a command's ``value`` is.
+r"""The cases that pin down what a command's ``output`` is.
 
-otto's rule: the ``value`` of a command is the command's output with exactly
+otto's rule: the ``output`` of a command is what the program wrote with exactly
 one trailing newline removed, and nothing else changed. No other newline is
 stripped, no ``\r`` is dropped, no whitespace is trimmed.
 
@@ -8,7 +8,7 @@ stripped, no ``\r`` is dropped, no whitespace is trimmed.
 write. Unit tests, otto's own conformance suite and extension authors writing
 a host class or an execution route all import it, so every route is judged on
 the same inputs. Run :attr:`OutputCase.command` on a route, then compare the
-result's ``value`` with :attr:`OutputCase.value` and its return code with
+result's ``output`` with :attr:`OutputCase.value` and its return code with
 :attr:`OutputCase.retcode`.
 """
 
@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, kw_only=True)
 class OutputCase:
-    """One program, the bytes it writes and the ``value`` otto must report."""
+    """One program, the bytes it writes and the ``output`` otto must report."""
 
     id: str
     """A stable, unique name for the case (a test id)."""

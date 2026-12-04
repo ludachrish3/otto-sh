@@ -241,7 +241,7 @@ async def _run_read_back(ctx: _SandboxCtx) -> FeatureResult:
             whole,
             detail="; ".join([*found, _SCOPED_NOT_APPLIED]),
             commands=list(ctx.ran),
-            output="\n".join(ctx.said) or refused.value,
+            output="\n".join(ctx.said) or refused.output,
         )
     expected = ScopedState.from_selectors(
         selectors={rows.RANGE_SELECTOR: (FIRST_SELECTOR_BAND, params)}
@@ -313,8 +313,8 @@ async def _run_expire(ctx: _SandboxCtx) -> FeatureResult:
     except UnsupportedOnUserlandError as e:
         return FeatureResult("expire", Verdict.SKIPPED, hint=str(e))
     ctx.ran.append(launch.command)
-    if launch.result.value:
-        ctx.said.append(launch.result.value)
+    if launch.result.output:
+        ctx.said.append(launch.result.output)
     await rows.sleep(_EXPIRE_WAIT_S)
     return judge_expire(await _read(ctx), waited_s=_EXPIRE_WAIT_S, expire_s=_EXPIRE_S)
 
@@ -422,14 +422,14 @@ async def _check_host(
                         detail=problem.clash,
                         hint=_CLASH_HINT,
                         commands=[route_command(sb)],
-                        output=problem.result.value,
+                        output=problem.result.output,
                     )
                     for feature in features
                 ]
             elif problem is not None:
                 sandbox = _all_rows(
                     features,
-                    output=problem.result.value,
+                    output=problem.result.output,
                     hint=f"could not build the sandbox netns on {host.id}",
                 )
             else:
@@ -445,7 +445,7 @@ def _unresolved_host(
     evidence: dict[str, Any] = {
         "hint": f"could not resolve {middlebox}'s interfaces from its address table",
         "commands": [_ADDR_SHOW_COMMAND],
-        "output": failed.value or failed.msg or None,
+        "output": failed.output or failed.msg or None,
     }
     live_rows = _all_rows([f for f in features if f in LIVE_FEATURES], **evidence) if live else []
     return LinkCheckHost(middlebox, [], None, {}, _all_rows(features, **evidence), live_rows, [])
@@ -495,7 +495,7 @@ async def _placements(lab: Any, link: Link, directions: frozenset[FlowDirection]
     addr = await check_read(middlebox, _ADDR_SHOW_COMMAND)
     if not addr.is_ok:
         return _Resolved([], {}, unresolved=addr)
-    table = parse_ip_addr(addr.value or "")
+    table = parse_ip_addr(addr.output)
     placements = inpath_placements(link, middlebox_id, table, directions)
     addresses = {}
     for p in placements:

@@ -108,7 +108,7 @@ async def inspect_mounts(parent: Host, container_ids: "list[str]") -> "dict[str,
     # NOT gated on result.status: a batch naming one container that has since
     # been reaped exits non-zero while still printing every other row, and
     # discarding those would lose the whole stack's mapping over one absence.
-    by_full_id = parse_inspect_output(result.value or "")
+    by_full_id = parse_inspect_output(result.output)
 
     table: "dict[str, list[Mount]]" = {}
     unanswered: "list[str]" = []

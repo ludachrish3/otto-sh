@@ -172,7 +172,7 @@ class SandboxHost(ScriptedHost):
             if self.elevation_hangs:
                 return CommandResult(
                     status=Status.Error,
-                    value="Command timed out after 8s\n[sudo] password for vagrant:",
+                    output="Command timed out after 8s\n[sudo] password for vagrant:",
                     command=cmd,
                     retcode=-1,
                     timed_out=True,
@@ -318,7 +318,7 @@ class SandboxHost(ScriptedHost):
 def _reply(cmd: str, output: str, *, ok: bool = True) -> CommandResult:
     return CommandResult(
         status=Status.Success if ok else Status.Failed,
-        value=output,
+        output=output,
         command=cmd,
         retcode=0 if ok else 1,
     )

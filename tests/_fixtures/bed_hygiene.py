@@ -23,7 +23,7 @@ from otto.host.host import exec_own
 from otto.link.netem import NetEmImpairer, parse_scoped_outputs
 from otto.link.sentinel import IMPAIR_PS_COMMAND, parse_impair_ps
 from otto.logger.mode import LogMode
-from otto.result import Result
+from otto.result import CommandResult, Result, Results, ShellResult
 from otto.tunnel.check_probes import CHECK_PREFIX, PS_FAILED, SWEEP_COMMAND
 from otto.tunnel.discovery import DISCOVERY_PS_COMMAND, parse_process_discovery
 from tests._fixtures.docker_reap import E2E_IMAGE_LABEL, ORPHAN_FRAGMENTS, image_ids_command
@@ -158,7 +158,7 @@ _PROBE_TIMEOUT = 30
 
 
 def probe_lines(text: str) -> list[str]:
-    """The lines of a line-per-item probe's exact ``value``; ``[]`` when it printed nothing.
+    """The lines of a line-per-item probe's exact ``output``; ``[]`` when it printed nothing.
 
     ``split("\\n")``, not ``splitlines()``: ``splitlines()`` drops one trailing
     newline, so a stray empty line (#711) would vanish instead of surfacing as
@@ -175,7 +175,7 @@ async def netcat_listeners(host: "BaseHost", label: str) -> list[str]:
     """
     answered = await exec_own(host, _NC_LISTENER_PROBE)
     assert answered.retcode == 0, f"{label}: the orphan-listener probe failed: {answered}"
-    return probe_lines(answered.value)
+    return probe_lines(answered.output)
 
 
 def local_nc_listeners() -> list[str]:
@@ -215,7 +215,7 @@ class ProbeFailedError(RuntimeError):
     """A bed probe itself failed — its answer is MISSING, not clean.
 
     Raised instead of letting a non-ok ``host.exec`` result flow into an
-    oracle: a timed-out probe's ``value`` is the error text ("Command timed
+    oracle: a timed-out probe's ``output`` is the error text ("Command timed
     out after 30s"), which the snapshot parsers happily turn into empty sets
     and phantom entries — i.e. a clean-looking bed manufactured by the exact
     failure (SSH blackhole, reboot) the chaos lane exists to create.
@@ -227,7 +227,7 @@ def check_probe_result(host_name: str, result: Result) -> None:
 
     The single spelling of the status check (G5): both ``snapshot_host`` and
     the tier-3 ``run_probe``/``probe_text`` route through here. The check
-    binds the HELPERS — a factory that unwraps ``.value`` before returning
+    binds the HELPERS — a factory that unwraps ``.output`` before returning
     forfeits it, which is why the honesty pins also carry an AST scan over
     the chaos lanes banning exactly that shape (and unbracketed pattern
     kills). Consumer spellings outside those two scans remain review
@@ -236,9 +236,18 @@ def check_probe_result(host_name: str, result: Result) -> None:
     if result.is_ok:
         return
     command = getattr(result, "command", "") or "<no command recorded>"
+    # A chaos factory may hand back any Result: a command's carries its text in
+    # ``output``, a run of several is its commands' results, and a transfer's or
+    # a product's carries its payload in ``value``.
+    shown: object
+    if isinstance(result, Results):
+        shown = list(result)
+    elif isinstance(result, (CommandResult, ShellResult)):
+        shown = result.output
+    else:
+        shown = result.value
     raise ProbeFailedError(
-        f"probe on {host_name} failed (status={result.status.name}): "
-        f"{command!r} -> {result.value!r}"
+        f"probe on {host_name} failed (status={result.status.name}): {command!r} -> {shown!r}"
     )
 
 
@@ -288,7 +297,7 @@ async def snapshot_host(host) -> HygieneSnapshot:
     async def _out(cmd: str) -> str:
         result = await exec_own(host, cmd, timeout=_PROBE_TIMEOUT, log=LogMode.QUIET)
         check_probe_result(getattr(host, "id", "<unknown host>"), result)
-        return result.value
+        return result.output
 
     echoes = check_echo_procs(await _out(SWEEP_COMMAND), getattr(host, "id", "<unknown host>"))
     tunnel_raw = await _out(DISCOVERY_PS_COMMAND)

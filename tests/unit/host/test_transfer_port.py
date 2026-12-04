@@ -61,11 +61,11 @@ def make_ft(
 
 
 def _ok(output: str = "") -> CommandResult:
-    return CommandResult(command="", value=output, status=Status.Success, retcode=0)
+    return CommandResult(command="", output=output, status=Status.Success, retcode=0)
 
 
 def _fail(output: str = "") -> CommandResult:
-    return CommandResult(command="", value=output, status=Status.Failed, retcode=1)
+    return CommandResult(command="", output=output, status=Status.Failed, retcode=1)
 
 
 def _timed_out(output: str = "") -> CommandResult:
@@ -73,7 +73,9 @@ def _timed_out(output: str = "") -> CommandResult:
 
     ``retcode`` cannot express this: -1 also means "never ran" and "skipped".
     """
-    return CommandResult(command="", value=output, status=Status.Failed, retcode=-1, timed_out=True)
+    return CommandResult(
+        command="", output=output, status=Status.Failed, retcode=-1, timed_out=True
+    )
 
 
 # ============================================================================
@@ -1041,7 +1043,7 @@ class TestListenerCheckIsLoud:
     async def test_a_check_that_never_ran_is_no_answer_and_is_polled_again(self):
         never_ran = CommandResult(
             status=Status.Error,
-            value="Session died unexpectedly (EOF)",
+            output="Session died unexpectedly (EOF)",
             command="check",
             retcode=-1,
         )

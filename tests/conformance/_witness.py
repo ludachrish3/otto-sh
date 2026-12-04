@@ -94,7 +94,7 @@ def _answer(value: str) -> str:
 
 async def _run_template(runner: BaseHost, template: str, path: str) -> str:
     """Run a ``{path}`` witness *template* through *runner*'s ``run``; its answer."""
-    return _answer((await runner.run(template.format(path=path))).only.value)
+    return _answer((await runner.run(template.format(path=path))).only.output)
 
 
 @contextlib.asynccontextmanager

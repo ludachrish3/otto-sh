@@ -130,7 +130,7 @@ async def test_a_real_local_session_runs_and_is_closed_by_the_block():
         async with host.open_session("ctx") as session:
             result = (await session.run("echo ctx_test")).only
             assert result.status == Status.Success
-            assert "ctx_test" in result.value
+            assert "ctx_test" in result.output
         assert not session.alive
     finally:
         await host.close()

@@ -18,7 +18,7 @@ violation)::
 
 ``EXACT_OUTPUT_CASES`` (a list of ``OutputCase``) is the one table of commands
 and the bytes they write, for checking that a route reports a command's
-``value`` as its output with exactly one trailing newline removed.
+``output`` as what it wrote with exactly one trailing newline removed.
 ``assert_command_frame_conforms`` runs that table against a command frame;
 a frame that cannot meet it declares an ``otto.host.limitation.Limitation``
 on its ``exact_output``.

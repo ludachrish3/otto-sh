@@ -49,7 +49,7 @@ async def test_raw_landing_reaches_the_zephyr_shell(backend):
     try:
         r = (await host.run("kernel version")).only
         assert r.status == Status.Success, r
-        assert "Zephyr version" in r.value
+        assert "Zephyr version" in r.output
         # The command landed in the Zephyr dialect, entered after the hook.
         session = host._session_mgr._session
         assert session is not None
@@ -58,7 +58,7 @@ async def test_raw_landing_reaches_the_zephyr_shell(backend):
         # so the session object must be the very one the run above used.
         ex = await host.exec("kernel uptime")
         assert ex.status == Status.Success
-        assert "Uptime" in ex.value, ex  # the board answers `Uptime: <n> ms`
+        assert "Uptime" in ex.output, ex  # the board answers `Uptime: <n> ms`
         assert host._session_mgr._session is session
     finally:
         await host.close()

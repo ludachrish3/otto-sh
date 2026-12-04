@@ -17,7 +17,7 @@ def _out(host: str, text: str, *, ok: bool = True, command: str = "docker ps") -
     return HostOutput(
         host,
         command,
-        CommandResult(status=status, value=text, command=command, retcode=0 if ok else 1),
+        CommandResult(status=status, output=text, command=command, retcode=0 if ok else 1),
     )
 
 
@@ -55,7 +55,7 @@ def test_a_failed_logs_exits_with_dockers_own_code_and_a_fan_out_still_exits_1(c
         "test3",
         "docker logs x",
         CommandResult(
-            status=Status.Failed, value="Error: No such container: x\n", command="x", retcode=125
+            status=Status.Failed, output="Error: No such container: x\n", command="x", retcode=125
         ),
     )
     with pytest.raises(typer.Exit) as exc:

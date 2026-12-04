@@ -16,8 +16,8 @@ venue and false the moment the bed venue reached a Zephyr shell (measured:
 ``printf: command not found``, retcode ``-8``), which is what a contract's
 portability being tested only by the venue it runs in looks like.
 
-Assertions are equality or ``startswith``, never ``in``. ``Results.value`` is
-the LIST of per-command results and stringifies to ``[CommandResult(...)]``,
+Assertions are equality or ``startswith``, never ``in``. ``Results.output`` is
+the LIST of per-command outputs and stringifies to ``['...']``,
 which CONTAINS the output a reader meant to check; an ``in`` assertion against
 the wrong attribute therefore passes silently. The right read is ``.only`` for
 a single command, and this rule is written down because it has already cost
@@ -115,9 +115,9 @@ async def test_exec_frames_output_without_prompt_noise(resolved_cell: ResolvedCe
     which compares every output case a userland can produce, so this
     contract no longer needs a per-cell observable.
 
-    No ``.strip()``: ``value`` is the command's output with exactly one
+    No ``.strip()``: ``output`` is the command's output with exactly one
     trailing newline removed (``docs/architecture/utilities/results.md``,
-    "What a command's ``value`` holds"), so the leak scan reads the raw value.
+    "What a command's ``output`` holds"), so the leak scan reads the raw output.
     """
     words = resolved_cell.vocabulary
     async with opened(resolved_cell) as host:
@@ -125,15 +125,16 @@ async def test_exec_frames_output_without_prompt_noise(resolved_cell: ResolvedCe
 
     cell = resolved_cell.cell
     assert framed.is_ok, (
-        f"{cell}: `{words.multiline_command}` failed outright -- {framed.status!r} {framed.value!r}"
+        f"{cell}: `{words.multiline_command}` failed outright -- "
+        f"{framed.status!r} {framed.output!r}"
     )
-    body = framed.value
+    body = framed.output
     assert len(body.splitlines()) > 1, (
         f"{cell}: `{words.multiline_command}` is a multi-line command, so a single "
-        f"line back means the framing collapsed or truncated it -- {framed.value!r}"
+        f"line back means the framing collapsed or truncated it -- {framed.output!r}"
     )
     leak = framing_leak(body, words.multiline_command)
-    assert leak is None, f"{cell}: {leak} -- {framed.value!r}"
+    assert leak is None, f"{cell}: {leak} -- {framed.output!r}"
 
 
 @pytest.mark.entries("run")
@@ -203,7 +204,7 @@ async def test_a_failing_command_is_not_reported_as_success(resolved_cell: Resol
         f"{cell}: per-command retcodes were {[e.retcode for e in results]}; the "
         f"command after the failure is documented to still run"
     )
-    assert_single_line_answer(results[2].value, words, cell, "the command after the failure")
+    assert_single_line_answer(results[2].output, words, cell, "the command after the failure")
 
 
 # ==========================================================================
@@ -318,10 +319,10 @@ async def test_control_the_framing_check_sees_planted_pollution(
         single = await issue(host, resolved_cell, words.single_line_command)
 
     cell = resolved_cell.cell
-    body = planted.value
+    body = planted.output
     assert OTTO_SENTINEL_PREFIX in body, (
         f"{cell}: `{words.sentinel_plant_command}` was supposed to put "
-        f"{OTTO_SENTINEL_PREFIX!r} into its own output and the reply was {planted.value!r} "
+        f"{OTTO_SENTINEL_PREFIX!r} into its own output and the reply was {planted.output!r} "
         f"-- the plant did not land, so nothing about the leak detector is proved here"
     )
     leak = framing_leak(body, words.sentinel_plant_command)
@@ -338,11 +339,11 @@ async def test_control_the_framing_check_sees_planted_pollution(
 
     assert single.is_ok, (
         f"{cell}: `{words.single_line_command}` failed outright -- "
-        f"{single.status!r} {single.value!r}"
+        f"{single.status!r} {single.output!r}"
     )
-    assert len(single.value.splitlines()) == 1, (
+    assert len(single.output.splitlines()) == 1, (
         f"{cell}: `{words.single_line_command}` came back as "
-        f"{len(single.value.splitlines())} lines, so the contract's "
+        f"{len(single.output.splitlines())} lines, so the contract's "
         f"`more than one line` assertion has nothing on this cell that it refuses"
     )
 
@@ -396,5 +397,5 @@ async def test_control_a_succeeding_sequence_is_not_reported_as_failed(
         f"{cell}: per-command retcodes were {[e.retcode for e in results]}"
     )
     assert_single_line_answer(
-        results[1].value, words, cell, "the middle command of a clean sequence"
+        results[1].output, words, cell, "the middle command of a clean sequence"
     )

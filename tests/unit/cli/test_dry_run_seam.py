@@ -302,6 +302,7 @@ class TestSeamDefaultStopsTheBody:
         assert "would run: seamdemo go edge --delay 50" in out
         assert "lab: " in out
         # SUPPRESS THE PAYLOAD, NEVER THE ANNOUNCEMENT: an empty dry run is a bug.
+        # ast-grep-ignore: no-stripped-command-value -- CliRunner output, not a command's result
         assert dry.output.strip(), "the dry run printed nothing at all"
 
     def test_the_announcement_survives_a_silenced_logger(self) -> None:
@@ -593,7 +594,7 @@ class TestRendererHandlesADecline:
         # own code, so the branch above cannot have swallowed failures wholesale.
         with pytest.raises(typer.Exit) as exc:
             render_leaf_value(
-                CommandResult(status=Status.Failed, value="", command="false", retcode=3)
+                CommandResult(status=Status.Failed, output="", command="false", retcode=3)
             )
         assert exc.value.exit_code == 3
 
@@ -806,12 +807,12 @@ def _spy_transport_and_commands(
     @functools.wraps(UnixHost.exec)
     async def _rec_exec(self: Any, cmd: Any = "", *a: Any, **kw: Any) -> Any:
         ran.append(f"exec:{cmd}")
-        return CommandResult(status=Status.Success, value="", command=str(cmd), retcode=0)
+        return CommandResult(status=Status.Success, output="", command=str(cmd), retcode=0)
 
     @functools.wraps(UnixHost.run)
     async def _rec_run(self: Any, cmd: Any = "", *a: Any, **kw: Any) -> Any:
         ran.append(f"run:{cmd}")
-        return CommandResult(status=Status.Success, value="", command=str(cmd), retcode=0)
+        return CommandResult(status=Status.Success, output="", command=str(cmd), retcode=0)
 
     monkeypatch.setattr(UnixHost, "exec", _rec_exec, raising=True)
     monkeypatch.setattr(UnixHost, "run", _rec_run, raising=True)

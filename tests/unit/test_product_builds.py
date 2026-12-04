@@ -122,7 +122,7 @@ async def test_build_extension_runs_the_script_locally_and_raises_on_a_red_build
     class _Local:
         async def exec(self, cmd, timeout):
             seen.append((cmd, timeout))
-            return CommandResult(status=Status.Failed, value="west: boom", command=cmd)
+            return CommandResult(status=Status.Failed, output="west: boom", command=cmd)
 
         async def close(self):
             seen.append("closed")

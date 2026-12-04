@@ -410,7 +410,7 @@ class TestRunOnAllHosts:
     async def test_serial(self, three_hosts):
         """run_on_all_hosts delegates to run and returns a Results per host."""
         expected = Results.collect(
-            items=[CommandResult(status=Status.Success, value="out", command="ls", retcode=0)]
+            items=[CommandResult(status=Status.Success, output="out", command="ls", retcode=0)]
         )
         with patch(
             "otto.host.unix_host.UnixHost.run",
@@ -427,7 +427,7 @@ class TestRunOnAllHosts:
     async def test_concurrent(self, three_hosts):
         """run_on_all_hosts works in concurrent mode."""
         expected = Results.collect(
-            items=[CommandResult(status=Status.Success, value="out", command="ls", retcode=0)]
+            items=[CommandResult(status=Status.Success, output="out", command="ls", retcode=0)]
         )
         with patch(
             "otto.host.unix_host.UnixHost.run",
@@ -444,7 +444,7 @@ class TestRunOnAllHosts:
     async def test_pattern_filters(self, three_hosts):
         """run_on_all_hosts respects the pattern filter."""
         expected = Results.collect(
-            items=[CommandResult(status=Status.Success, value="out", command="ls", retcode=0)]
+            items=[CommandResult(status=Status.Success, output="out", command="ls", retcode=0)]
         )
         with patch(
             "otto.host.unix_host.UnixHost.run",

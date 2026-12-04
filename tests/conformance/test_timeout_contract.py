@@ -6,7 +6,7 @@ Ctrl+C, and RETURNS a ``CommandResult`` whose ``timed_out`` is True. That
 distinction is the point of the contract: a caller that wrapped ``run()`` in
 ``try/except`` and got a result object back would read a timeout as an ordinary
 failure, and ``timed_out`` exists precisely so it does not have to string-match
-``value`` to tell the two apart.
+``output`` to tell the two apart.
 
 The second assertion is the one that earns the file. A timeout that leaves the
 session dead is a DIFFERENT bug wearing the same failure -- every later command
@@ -163,9 +163,9 @@ async def test_a_command_exceeding_its_budget_fails_the_documented_way(
             )
             assert detached.timed_out is True, (
                 f"{resolved_cell.cell}: the call waited past its budget for a command that "
-                f"closed its output (#1063) -- {detached.status!r} {detached.value!r}"
+                f"closed its output (#1063) -- {detached.status!r} {detached.output!r}"
             )
-            assert detached.value == f"Command timed out after {_BUDGET_S}s", detached.value
+            assert detached.output == f"Command timed out after {_BUDGET_S}s", detached.output
         # Off `run` the exec spelling makes the witnessed process the exec's own
         # (the vocabulary says why); under `run` an `exec` would replace the session.
         stimulus = (
@@ -180,7 +180,7 @@ async def test_a_command_exceeding_its_budget_fails_the_documented_way(
             )
             assert witnessed.timed_out is True, (
                 f"{resolved_cell.cell}: the witnessed command did not time out -- "
-                f"{witnessed.status!r} {witnessed.value!r}"
+                f"{witnessed.status!r} {witnessed.output!r}"
             )
             assert await w.state() == "stopped", (
                 f"{resolved_cell.cell}: the timed-out command is still running"
@@ -190,7 +190,7 @@ async def test_a_command_exceeding_its_budget_fails_the_documented_way(
     cell = resolved_cell.cell
     assert timed_out.timed_out is True, (
         f"{cell}: `{words.long_running_command}` under a {_BUDGET_S}s budget came "
-        f"back with timed_out=False -- {timed_out.status!r} {timed_out.value!r}"
+        f"back with timed_out=False -- {timed_out.status!r} {timed_out.output!r}"
     )
     assert timed_out.is_ok is False, f"{cell}: a timed-out command is not ok"
     assert timed_out.status is Status.Error, (
@@ -204,17 +204,17 @@ async def test_a_command_exceeding_its_budget_fails_the_documented_way(
     assert timed_out.exit_code == 255, (
         f"{cell}: retcode -1 maps to ssh's 255, got {timed_out.exit_code}"
     )
-    assert timed_out.value == f"Command timed out after {_BUDGET_S}s", (
+    assert timed_out.output == f"Command timed out after {_BUDGET_S}s", (
         f"{cell}: the diagnostic names the budget it blew and nothing else for a "
-        f"command that printed nothing, got {timed_out.value!r}"
+        f"command that printed nothing, got {timed_out.output!r}"
     )
 
     assert afterwards.is_ok, (
         f"{cell}: the session did not survive the timeout -- the next command "
-        f"reported {afterwards.status!r} {afterwards.value!r}. A timeout that "
+        f"reported {afterwards.status!r} {afterwards.output!r}. A timeout that "
         f"wedges the session is a different bug wearing the same failure"
     )
-    assert_single_line_answer(afterwards.value, words, cell, "the command after the timeout")
+    assert_single_line_answer(afterwards.output, words, cell, "the command after the timeout")
 
 
 # ==========================================================================
@@ -272,7 +272,7 @@ async def test_control_a_command_inside_its_budget_is_not_reported_as_timed_out(
             started = await issue(
                 host, resolved_cell, words.witness_running_template.format(path=live.path)
             )
-            assert started.is_ok, f"{resolved_cell.cell}: {started.status!r} {started.value!r}"
+            assert started.is_ok, f"{resolved_cell.cell}: {started.status!r} {started.output!r}"
             assert await live.state() == "running", (
                 f"{resolved_cell.cell}: a process left running reads as stopped, so the "
                 f"contract's `stopped` is true of every process"
@@ -281,7 +281,7 @@ async def test_control_a_command_inside_its_budget_is_not_reported_as_timed_out(
             finished = await issue(
                 host, resolved_cell, words.witness_finished_template.format(path=done.path)
             )
-            assert finished.is_ok, f"{resolved_cell.cell}: {finished.status!r} {finished.value!r}"
+            assert finished.is_ok, f"{resolved_cell.cell}: {finished.status!r} {finished.output!r}"
             assert await done.state() == "stopped", (
                 f"{resolved_cell.cell}: a process that exited reads as running"
             )
@@ -293,7 +293,7 @@ async def test_control_a_command_inside_its_budget_is_not_reported_as_timed_out(
         f"command this cell can run and its green says nothing"
     )
     assert inside.is_ok, (
-        f"{cell}: a command inside its budget is ok, got {inside.status!r} {inside.value!r}"
+        f"{cell}: a command inside its budget is ok, got {inside.status!r} {inside.output!r}"
     )
     assert inside.status is Status.Success, (
         f"{cell}: a command inside its budget is Status.Success, not {inside.status!r} -- "
@@ -307,8 +307,8 @@ async def test_control_a_command_inside_its_budget_is_not_reported_as_timed_out(
         f"{cell}: exit_code was {inside.exit_code}, not 0 -- the contract's "
         f"`exit_code == 255` would hold for a command that never timed out"
     )
-    assert not inside.value.startswith("Command timed out"), (
+    assert not inside.output.startswith("Command timed out"), (
         f"{cell}: a command inside its budget came back with the timeout diagnostic -- "
-        f"{inside.value!r}"
+        f"{inside.output!r}"
     )
-    assert_single_line_answer(inside.value, words, cell, "a command inside its budget")
+    assert_single_line_answer(inside.output, words, cell, "a command inside its budget")

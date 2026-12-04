@@ -4,7 +4,7 @@
 id: no-number-from-command-value
 valid:
 - |
-  n = read_value(result.value, Integer(), what="x")
+  n = read_value(result.output, Integer(), what="x")
 - |
   n = int(text)
 - |
@@ -13,12 +13,12 @@ valid:
   n = float(seconds)
 invalid:
 - |
-  n = int(result.value.strip())
+  n = int(result.output.strip())
 - |
-  n = int((result.value or "").strip())
+  n = int((result.output or "").strip())
 - |
-  n = float(r.value.strip())
+  n = float(r.output.strip())
 - |
-  n = int(str(r.value).strip())
+  n = int(str(r.output).strip())
 - |
-  n = int(r.only.value.rstrip())
+  n = int(r.only.output.rstrip())

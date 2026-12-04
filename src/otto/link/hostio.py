@@ -63,7 +63,7 @@ class LinkNotMeasuredError(OttoError, RuntimeError):
     be mistaken for a measurement; a clean read can.
 
     The primitive has since been hardened to return a ``Status.NotRun``
-    decline whose ``value`` raises
+    decline whose ``output`` raises
     (:exc:`~otto.result.CommandNotRunError`), so those parses would now break
     instead of lying. This backstop STAYS: it names the link and the read, it
     is raised before any device call is even attempted, and belt-and-braces is
@@ -92,7 +92,7 @@ async def exec_read(host: Any, cmd: str) -> Any:
     by it. A dry run reaching this line
     means some path above forgot to short-circuit, and the ONLY safe answer is
     to fail loudly: ``BaseHost.exec`` would otherwise hand back an ``is_ok``
-    ``CommandResult`` whose value is a banner, and every caller here PARSES
+    ``CommandResult`` whose output is a banner, and every caller here PARSES
     what it gets. That is the guarantee that no read path added later can
     quietly start fabricating — see :class:`LinkNotMeasuredError`.
 

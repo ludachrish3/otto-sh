@@ -607,7 +607,7 @@ def _render_build_report(report: "BuildReport") -> None:
                 failed = f"{entry.project}/{name}: FAILED on {entry.host}"
                 if built.result.command:
                     failed += f"\n{built.result.command}"
-                print_error(f"{failed}\n{built.result.value}")
+                print_error(f"{failed}\n{built.result.output}")
     if not report.ok:
         raise typer.Exit(1)
 
@@ -617,7 +617,7 @@ def _render_host_report(report: "HostReport", *, done: str) -> None:
     for host, results in report.hosts.items():
         bad = [r for r in results if not r.is_ok]
         if bad:
-            print_error(f"{host}: FAILED — {bad[0].command}: {bad[0].value}")
+            print_error(f"{host}: FAILED — {bad[0].command}: {bad[0].output}")
         else:
             rprint(Text.assemble((f"{host}: {done}", "green")))
     if not report.ok:
@@ -1133,7 +1133,7 @@ def _render_observe(report: "ObserveReport", *, header: bool) -> None:
             if index:
                 print()  # noqa: T201 -- docker's text, not markup; see the docstring
             print(f"== {host.host_id} ==")  # noqa: T201
-        text = host.result.value
+        text = host.result.output
         if text:
             print(text, end="" if text.endswith("\n") else "\n")  # noqa: T201
     if not report.ok:

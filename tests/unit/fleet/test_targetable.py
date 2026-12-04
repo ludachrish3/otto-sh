@@ -300,7 +300,7 @@ async def test_power_controller_resolves_out_of_scope(tmp_path, monkeypatch, bac
 
     async def _exec(self, command, *_args, **_kwargs):
         ran.append((self.id, command))
-        return CommandResult(status=Status.Success, value="", command=command, retcode=0)
+        return CommandResult(status=Status.Success, output="", command=command, retcode=0)
 
     # Host classes are slotted, so the class is patched; only the controller runs.
     monkeypatch.setattr(type(ws.lab.hosts["a-jump"]), "exec", _exec)

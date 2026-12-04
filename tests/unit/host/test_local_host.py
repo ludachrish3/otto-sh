@@ -54,7 +54,7 @@ async def test_run_string_command():
         result = (await host.run("echo hello")).only
         assert result.status == Status.Success
         assert result.command == "echo hello"
-        assert "hello" in result.value
+        assert "hello" in result.output
         assert result.retcode == 0
     finally:
         await host.close()
@@ -90,7 +90,7 @@ async def test_run_one_cmd_with_output():
     try:
         result = await host.run(["echo hello world"])
         assert result.status == Status.Success
-        assert result[0].value == "hello world"
+        assert result[0].output == "hello world"
         assert result[0].retcode == 0
     finally:
         await host.close()
@@ -102,7 +102,7 @@ async def test_run_multiline_output():
     try:
         result = (await host.run("echo line1; echo line2; echo line3")).only
         assert result.status == Status.Success
-        assert result.value == "line1\nline2\nline3"
+        assert result.output == "line1\nline2\nline3"
     finally:
         await host.close()
 
@@ -119,7 +119,7 @@ async def test_run_keeps_a_multi_byte_character_whole():
     try:
         result = (await host.run(r"printf '\303\251\342\202\254\n'")).only
         e_acute_euro = "\N{LATIN SMALL LETTER E WITH ACUTE}\N{EURO SIGN}"
-        assert result.value == e_acute_euro, repr(result.value)
+        assert result.output == e_acute_euro, repr(result.output)
     finally:
         await host.close()
 
@@ -136,7 +136,7 @@ async def test_cd_persists_between_commands():
         await host.run("cd /tmp")
         result = (await host.run("pwd")).only
         assert result.status == Status.Success
-        assert result.value == "/tmp"
+        assert result.output == "/tmp"
     finally:
         await host.close()
 
@@ -148,7 +148,7 @@ async def test_env_var_persists():
         await host.run("export OTTO_LOCAL_TEST=xyz789")
         result = (await host.run("echo $OTTO_LOCAL_TEST")).only
         assert result.status == Status.Success
-        assert "xyz789" in result.value
+        assert "xyz789" in result.output
     finally:
         await host.close()
 
@@ -163,7 +163,7 @@ async def test_exec_basic():
     host = LocalHost()
     result = await host.exec("echo exec_test")
     assert result.status == Status.Success
-    assert "exec_test" in result.value
+    assert "exec_test" in result.output
 
 
 @pytest.mark.asyncio
@@ -180,7 +180,7 @@ async def test_exec_is_stateless():
     host = LocalHost()
     await host.exec("export OTTO_EXEC_VAR=nope")
     result = await host.exec("echo ${OTTO_EXEC_VAR:-empty}")
-    assert "empty" in result.value
+    assert "empty" in result.output
 
 
 @pytest.mark.asyncio
@@ -192,7 +192,7 @@ async def test_exec_follows_the_python_process_s_directory_and_environment(tmp_p
         monkeypatch.chdir(tmp_path)
         monkeypatch.setenv("OTTO_LOCAL_EXEC_VAR", "now")
         result = await host.exec('echo "$PWD $OTTO_LOCAL_EXEC_VAR"')
-        assert result.value == f"{tmp_path} now"
+        assert result.output == f"{tmp_path} now"
     finally:
         await host.close()
 
@@ -262,7 +262,7 @@ async def test_a_background_process_that_keeps_the_exec_s_output_cannot_write_af
             lambda: wrote.exists() or failed.exists(), 10, on_timeout="the child never wrote"
         )
         assert failed.exists()
-        assert "late" not in result.value
+        assert "late" not in result.output
     finally:
         go.touch()  # releases a child still waiting, whatever failed above
         await host.close()
@@ -288,7 +288,7 @@ async def test_a_command_killed_by_a_signal_reports_128_plus_it_and_exec_goes_on
     finally:
         await host.close()
     assert (killed.timed_out, killed.retcode) == (False, 128 + number)
-    assert (nxt.value, nxt.retcode) == ("ok", 0)
+    assert (nxt.output, nxt.retcode) == ("ok", 0)
 
 
 # ---------------------------------------------------------------------------
@@ -326,7 +326,7 @@ async def test_exec_answers_a_prompt_with_expects_on_the_pooled_shell():
         )
     finally:
         await host.close()
-    assert (r.status, r.value.endswith("got-otto")) == (Status.Success, True)
+    assert (r.status, r.output.endswith("got-otto")) == (Status.Success, True)
 
 
 @pytest.mark.asyncio
@@ -338,11 +338,11 @@ async def test_exec_sudo_is_answered_once_from_the_invoking_user_s_credential(st
         await host.close()
     # The prompt otto answered is the shell's output, ahead of the command's.
     # The prompt is fresh per call (otto-sudo- and 16 letters and digits).
-    assert (r.status, bool(re.fullmatch(r"otto-sudo-[A-Za-z0-9]{16}:root", r.value))) == (
+    assert (r.status, bool(re.fullmatch(r"otto-sudo-[A-Za-z0-9]{16}:root", r.output))) == (
         Status.Success,
         True,
-    ), r.value
-    assert FAKE_ELEVATION_PASSWORD not in r.value
+    ), r.output
+    assert FAKE_ELEVATION_PASSWORD not in r.output
     assert _password_reads(stand_in_elevation) == 1
 
 
@@ -357,7 +357,7 @@ async def test_exec_sudo_without_a_credential_fails_as_sudo_fails_within_the_tim
     finally:
         await host.close()
     assert (r.status, r.timed_out, r.retcode != 0) == (Status.Failed, False, True)
-    assert not r.value.endswith("root")
+    assert not r.output.endswith("root")
 
 
 @pytest.mark.asyncio
@@ -369,8 +369,8 @@ async def test_run_and_exec_with_user_run_as_that_user(stand_in_elevation):
         after = (await host.run("id -un", timeout=10)).only
     finally:
         await host.close()
-    assert (ran.value, execd.value) == (_OTHER, _OTHER)
-    assert after.value == _INVOKING  # run(user=) restores the session's user after
+    assert (ran.output, execd.output) == (_OTHER, _OTHER)
+    assert after.output == _INVOKING  # run(user=) restores the session's user after
 
 
 @pytest.mark.asyncio
@@ -382,7 +382,7 @@ async def test_exec_inside_as_user_runs_as_the_switched_user(stand_in_elevation)
         outside = await host.exec("id -un", timeout=10)
     finally:
         await host.close()
-    assert (inside.value, outside.value) == (_OTHER, _INVOKING)
+    assert (inside.output, outside.output) == (_OTHER, _INVOKING)
 
 
 @pytest.mark.asyncio
@@ -444,7 +444,7 @@ async def test_two_optioned_execs_each_open_a_session_of_their_own():
         ):
             for _ in range(2):
                 r = await host.exec("echo hi", timeout=5, expects=[("never-printed", "x\n")])
-                assert (r.status, r.value) == (Status.Success, "hi")
+                assert (r.status, r.output) == (Status.Success, "hi")
                 assert [s for s in host._session_mgr._named_sessions.values() if s.alive] == []
     finally:
         await host.close()
@@ -479,7 +479,7 @@ async def test_open_session():
         session = await host.open_session("test_sess")
         result = (await session.run("echo from_named_session")).only
         assert result.status == Status.Success
-        assert "from_named_session" in result.value
+        assert "from_named_session" in result.output
         await session.close()
     finally:
         await host.close()
@@ -492,7 +492,7 @@ async def test_open_session_context_manager():
         async with await host.open_session("ctx") as sess:
             result = (await sess.run("echo ctx_test")).only
             assert result.status == Status.Success
-            assert "ctx_test" in result.value
+            assert "ctx_test" in result.output
     finally:
         await host.close()
 
@@ -813,7 +813,7 @@ async def test_close():
     # After close, a new run should still work (session is recreated)
     result = (await host.run("echo after_close")).only
     assert result.status == Status.Success
-    assert "after_close" in result.value
+    assert "after_close" in result.output
     await host.close()
 
 
@@ -966,8 +966,8 @@ async def test_a_backgrounded_command_returns_at_once():
     host = LocalHost()
     try:
         result = (await host.run("sleep 30 >/dev/null 2>&1 &", timeout=5)).only
-        assert not result.timed_out, result.value
-        assert result.status == Status.Success, result.value
+        assert not result.timed_out, result.output
+        assert result.status == Status.Success, result.output
     finally:
         await host.close()
 
@@ -978,7 +978,7 @@ async def test_a_trailing_comment_does_not_swallow_the_end_marker():
     try:
         result = (await host.run("echo hi # a note", timeout=5)).only
         assert not result.timed_out
-        assert result.value == "hi"
+        assert result.output == "hi"
     finally:
         await host.close()
 
@@ -988,7 +988,7 @@ async def test_a_multi_line_command_prints_no_prompt_into_its_output():
     host = LocalHost()
     try:
         result = (await host.run("echo one\necho two", timeout=5)).only
-        assert result.value == "one\ntwo", result.value
+        assert result.output == "one\ntwo", result.output
     finally:
         await host.close()
 
@@ -1090,7 +1090,7 @@ async def test_a_login_name_in_the_environment_never_stands_for_the_shells_user(
             inside = await host.exec("id -un", timeout=10)
     finally:
         await host.close()
-    assert (named.value, inside.value) == (_OTHER, _OTHER)
+    assert (named.output, inside.output) == (_OTHER, _OTHER)
 
 
 @pytest.mark.asyncio
@@ -1107,5 +1107,5 @@ async def test_a_stale_root_user_in_the_environment_still_elevates_through_sudo(
         r = (await host.run("id -un", timeout=10, sudo=True)).only
     finally:
         await host.close()
-    assert re.fullmatch(r"otto-sudo-[A-Za-z0-9]{16}:root", r.value), r.value
+    assert re.fullmatch(r"otto-sudo-[A-Za-z0-9]{16}:root", r.output), r.output
     assert _password_reads(stand_in_elevation) == 1

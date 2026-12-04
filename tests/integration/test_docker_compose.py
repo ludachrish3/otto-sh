@@ -141,7 +141,7 @@ async def test_container_exec_returns_output_and_errors_in_the_written_order(
         for _ in range(30):
             result = await api.exec(_ALTERNATING)
             assert result.status == Status.Success, result
-            assert result.value.split() == written, result.value
+            assert result.output.split() == written, result.output
     finally:
         await compose_down(project=project1, lab=lab_with_parent, parent=parent.id)
 
@@ -201,7 +201,7 @@ async def test_bind_mount_reachable_through_parent(
         mkdir = await parent.exec(
             f"rm -rf {shlex.quote(str(host_dir))} && mkdir -p {shlex.quote(str(host_dir))}"
         )
-        assert mkdir.status.is_ok, mkdir.value
+        assert mkdir.status.is_ok, mkdir.output
 
         hosts = await compose_up(
             project=project1,
@@ -219,7 +219,7 @@ async def test_bind_mount_reachable_through_parent(
         assert found.kind == "bind"
 
         written = await ctr.exec("echo hi > /var/lib/app/probe.txt")
-        assert written.status.is_ok, written.value
+        assert written.status.is_ok, written.output
 
         parent_probe = ctr.parent_path("/var/lib/app/probe.txt")
         assert parent_probe == host_dir / "probe.txt"

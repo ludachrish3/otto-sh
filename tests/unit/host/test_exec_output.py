@@ -42,7 +42,7 @@ def test_timed_out_result_has_one_shape(chunks: list[str], value: str):
     for c in chunks:
         out.feed(c)
     r = timed_out_result(cmd="c", timeout=0.75, output=out)
-    assert r.value == "Command timed out after 0.75s" + (f"\n{value}" if value else "")
+    assert r.output == "Command timed out after 0.75s" + (f"\n{value}" if value else "")
     assert (r.timed_out, r.retcode, r.status) == (True, -1, Status.Error)
 
 
@@ -73,7 +73,7 @@ async def test_a_shell_partial_is_folded_like_a_finished_command():
     feeder = asyncio.create_task(s.feed_after_write(f"{s.markers.begin}\r\n", "a\r\nhalf"))
     r = await s.run_cmd(cmd="c", timeout=0.05)  # never sends END
     await feeder
-    assert r.value == "Command timed out after 0.05s\na\nhalf"  # not "a\r" (M11)
+    assert r.output == "Command timed out after 0.05s\na\nhalf"  # not "a\r" (M11)
 
 
 @pytest.mark.asyncio
@@ -82,12 +82,12 @@ async def test_what_the_shell_prints_after_the_interrupt_is_not_the_commands():
     feeder = asyncio.create_task(s.feed_after_write(f"{s.markers.begin}\r\n", "a\r\nhalf"))
     r = await s.run_cmd(cmd="c", timeout=0.05)
     await feeder
-    assert r.value == "Command timed out after 0.05s\na\nhalf"
+    assert r.output == "Command timed out after 0.05s\na\nhalf"
     m = s.markers
     feeder = asyncio.create_task(s.feed_after_write(f"{m.begin}\r\nok\r\n{m.end_prefix}0__\r\n"))
     nxt = await s.run_cmd(cmd="echo ok")
     await feeder
-    assert nxt.value == "ok"
+    assert nxt.output == "ok"
 
 
 @pytest.mark.parametrize(

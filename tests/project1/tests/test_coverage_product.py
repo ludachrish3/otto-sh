@@ -61,7 +61,7 @@ async def _compile_product() -> None:
     try:
         result = await localhost.exec(f"make -C {PRODUCT_DIR} all", timeout=30)
         if result.status != Status.Success:
-            raise RuntimeError(f"Product compilation failed:\n{result.value}")
+            raise RuntimeError(f"Product compilation failed:\n{result.output}")
         logger.info("Product build up to date")
     finally:
         await localhost.close()
@@ -127,8 +127,8 @@ async def _run_product(host: UnixHost, op: str, *args: int) -> str:
     cmd = f"{_gcov_env(host)} {REMOTE_INSTALL_DIR}/product {op} {str_args}"
     result = await host.exec(cmd, timeout=10)
     if result.status != Status.Success:
-        raise RuntimeError(f"Product run failed on {host.id}: {result.value}")
-    return result.value
+        raise RuntimeError(f"Product run failed on {host.id}: {result.output}")
+    return result.output
 
 
 class TestCoverageProduct:
@@ -221,7 +221,7 @@ class TestCoverageProduct:
             timeout=10,
         )
         # The program should exit with code 1 and print an error
-        assert "Division by zero" in result.value
+        assert "Division by zero" in result.output
 
     @pytest.mark.integration
     async def test_clamp(self) -> None:

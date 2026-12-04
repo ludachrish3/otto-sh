@@ -471,7 +471,7 @@ async def test_a_session_that_dies_during_the_probe_keeps_the_failed_fetch(
     recording_host.debug_log_globs = ["/var/log/myprod.log"]
     _get_fails_while(recording_host, {"/var/log/myprod.log"})
     recording_host._scripted_exec.append(
-        CommandResult(status=Status.Error, value="Session died unexpectedly (EOF)", retcode=-1)
+        CommandResult(status=Status.Error, output="Session died unexpectedly (EOF)", retcode=-1)
     )
     result = await recording_host.get_debug_logs(dest=tmp_path)
     assert not result.is_ok

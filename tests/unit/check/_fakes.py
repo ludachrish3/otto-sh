@@ -41,9 +41,9 @@ class ScriptedHost:
             if needle in cmd:
                 status = Status.Success if ok else Status.Failed
                 return CommandResult(
-                    status=status, value=output, command=cmd, retcode=0 if ok else 1
+                    status=status, output=output, command=cmd, retcode=0 if ok else 1
                 )
-        return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
     async def exec(self, cmd: str, timeout: float | None = None, **kw: object) -> CommandResult:
         self.commands.append(cmd)

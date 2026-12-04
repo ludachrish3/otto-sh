@@ -31,9 +31,18 @@ DockerResource = Literal["container", "image"]
 """A docker object :func:`missing` can be asked about."""
 
 
+def _text_of(result: "Result") -> object:
+    """Return a command result's ``output``, or any other result's ``value``."""
+    from ..result import CommandResult, ShellResult  # function-local: keeps this module light
+
+    if isinstance(result, (CommandResult, ShellResult)):
+        return result.output
+    return result.value
+
+
 def said(result: "Result") -> str:
     """Return what a failed host command reported, its message first."""
-    value = result.value
+    value = _text_of(result)
     text = result.msg or (value.strip() if isinstance(value, str) else "")
     return text or f"status {result.status.name}"
 
@@ -44,13 +53,13 @@ def missing(result: "Result", resource: DockerResource) -> bool:
     Docker spells it ``No such <resource>`` in the daemon's answer and ``no such
     <resource>`` in some clients', in the message or the output, so the match is
     case-insensitive over both. A declined command (dry run) said nothing: it is
-    never missing, and its ``.value`` (which raises) is never read.
+    never missing, and its ``.output`` (which raises) is never read.
     """
     from ..utils import Status  # function-local: keeps this module's import light
 
     if result.status is Status.NotRun:
         return False
-    value = result.value
+    value = _text_of(result)
     text = f"{result.msg} {value if isinstance(value, str) else ''}"
     return f"no such {resource}" in text.lower()
 
@@ -108,7 +117,7 @@ async def image_id_of(host: "Host", reference: str, *, timeout: float = 60) -> I
     )
     if result.status is Status.NotRun or not result.status.is_ok:
         return ImageId(None, result)
-    return ImageId(str(result.value).strip() or None, result)
+    return ImageId(result.output.strip() or None, result)
 
 
 _INSPECT_TEMPLATE = (
@@ -204,7 +213,7 @@ async def inspect_container(host: "Host", name: str, *, timeout: float = 60) -> 
     )
     if result.status is Status.NotRun or not result.status.is_ok:
         return ContainerInspection(result, None)
-    return ContainerInspection(result, _parse_state(str(result.value)))
+    return ContainerInspection(result, _parse_state(result.output))
 
 
 # ── the coverage scan's leftovers ─────────────────────────────────────────────
@@ -246,7 +255,7 @@ async def parent_clock(host: "Host") -> ParentClock:
     result = await exec_own(host, _CLOCK_COMMAND, timeout=60)
     if result.status is Status.NotRun or not result.status.is_ok:
         return ParentClock(None, result)
-    return ParentClock(read_value_or_none(str(result.value), Integer()), result)
+    return ParentClock(read_value_or_none(result.output, Integer()), result)
 
 
 @dataclass(frozen=True)
@@ -357,16 +366,16 @@ async def _sweep(host: "Host", now: int | None, removed: list[str], errors: list
         errors,
     )
     if listed.result is not None:
-        containers = _expired(str(listed.result.value), "container", now)
+        containers = _expired(listed.result.output, "container", now)
     images: list[str] = []
     listed = await _ask(host, f"docker image ls -q --no-trunc --filter {label}", errors)
-    ids = str(listed.result.value).split() if listed.result is not None else []
+    ids = listed.result.output.split() if listed.result is not None else []
     if ids:
         fmt = shlex.quote(f'{{{{.Id}}}} {{{{index .Config.Labels "{SCAN_EXPIRES_LABEL}"}}}}')
         quoted = " ".join(shlex.quote(i) for i in ids)
         inspected = await _ask(host, f"docker image inspect --format {fmt} {quoted}", errors)
         if inspected.result is not None:
-            images = _expired(str(inspected.result.value), "image", now)
+            images = _expired(inspected.result.output, "image", now)
     for cid in containers:
         cmd = rm_container_command(cid, force=True)
         if (await _ask(host, cmd, errors, tolerate="container")).outcome is _Outcome.OK:

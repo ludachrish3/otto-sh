@@ -95,10 +95,10 @@ async def read_site(host: Any, impairer: LinkImpairer, site: Site) -> ScopedStat
     netdev = site.netdev
     if impairer.supports_selectors:
         qdisc_cmd, filter_cmd = impairer.scoped_read_commands(netdev=netdev)
-        qdisc_out = (await _exec(host, qdisc_cmd)).value
-        filter_out = (await _exec(host, filter_cmd)).value
+        qdisc_out = (await _exec(host, qdisc_cmd)).output
+        filter_out = (await _exec(host, filter_cmd)).output
         return impairer.parse_scoped(qdisc_output=qdisc_out, filter_output=filter_out)
-    params = impairer.parse_read((await _exec(host, impairer.read_command(netdev))).value)
+    params = impairer.parse_read((await _exec(host, impairer.read_command(netdev))).output)
     return ScopedState.whole_link(params=params) if params is not None else ScopedState.clean()
 
 
@@ -185,7 +185,7 @@ async def _cancel_timers_matching(host: Any, keep: "Callable[[ImpairTimer], bool
         result = await _exec(host, IMPAIR_PS_COMMAND)
     except LinkHostUnreachableError:
         return 0
-    pids = [t.pid for t in parse_impair_ps(result.value) if keep(t)]
+    pids = [t.pid for t in parse_impair_ps(result.output) if keep(t)]
     if not pids:
         return 0
     await _root_run(host, kill_command(pids))

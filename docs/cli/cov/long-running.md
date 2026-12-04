@@ -70,7 +70,7 @@ nothing either. One coverage run of such a product goes in this order:
            yield
            result = await get_host("<parent>").exec("docker stop <container_name>")
            if not result.is_ok:
-               raise RuntimeError(f"docker stop failed: {result.value}")
+               raise RuntimeError(f"docker stop failed: {result.output}")
    ```
 
 3. Let the run end. Its tail fetches the counters from the parent, then

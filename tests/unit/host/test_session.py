@@ -202,7 +202,7 @@ class TestRunCmd:
         await feed_task
 
         assert result.command == "echo hello world"
-        assert result.value == "hello world"
+        assert result.output == "hello world"
         assert result.status == Status.Success
         assert result.retcode == 0
 
@@ -218,7 +218,7 @@ class TestRunCmd:
 
         assert result.status == Status.Failed
         assert result.retcode == 127
-        assert "command not found" in result.value
+        assert "command not found" in result.output
 
     @pytest.mark.asyncio
     async def test_empty_output_command(self, session: MockSession):
@@ -228,7 +228,7 @@ class TestRunCmd:
         result = await session.run_cmd(cmd="cd /tmp")
         await feed_task
 
-        assert result.value == ""
+        assert result.output == ""
         assert result.retcode == 0
 
     @pytest.mark.asyncio
@@ -241,7 +241,7 @@ class TestRunCmd:
         result = await session.run_cmd(cmd="seq 1 3")
         await feed_task
 
-        assert result.value == "line1\nline2\nline3"
+        assert result.output == "line1\nline2\nline3"
         assert result.retcode == 0
 
     @pytest.mark.asyncio
@@ -254,7 +254,7 @@ class TestRunCmd:
         result = await session.run_cmd(cmd="echo hello")
         await feed_task
 
-        assert result.value == "hello"
+        assert result.output == "hello"
 
     @pytest.mark.asyncio
     async def test_sentinel_wrapping_sent_to_stdin(self, session: MockSession):
@@ -337,7 +337,7 @@ class TestExpects:
         await feed_task
 
         assert result.status == Status.Success
-        assert result.value == "ok"
+        assert result.output == "ok"
         # The password response should NOT have been sent
         assert "secret\n" not in session.written
 
@@ -386,7 +386,7 @@ class TestTimeout:
 
         assert result.status == Status.Error
         assert result.retcode == -1
-        assert "timed out" in result.value
+        assert "timed out" in result.output
 
     @pytest.mark.asyncio
     async def test_session_stays_alive_after_recovered_timeout(self, session: MockSession):
@@ -443,7 +443,7 @@ class TestTimeout:
         assert calls >= 2, "recovery never probed -- test no longer exercises the recovery path"
         assert result.status == Status.Error
         assert result.timed_out is True
-        assert "timed out" in result.value.lower()
+        assert "timed out" in result.output.lower()
         # The dead transport is still recorded, so the session isn't reused.
         assert not session.alive
 
@@ -483,7 +483,7 @@ class TestTimeout:
         assert result.status == Status.Error
         assert result.retcode == -1
         assert result.timed_out is True
-        assert "timed out" in result.value
+        assert "timed out" in result.output
         assert not session.alive
 
     @pytest.mark.asyncio
@@ -876,7 +876,7 @@ class TestSessionDeath:
 
         assert result.status == Status.Error
         assert result.retcode == -1
-        assert "connection lost" in result.value.lower()
+        assert "connection lost" in result.output.lower()
         assert not session.alive
 
     @pytest.mark.asyncio
@@ -901,7 +901,7 @@ class TestSessionDeath:
 
         assert result.status == Status.Error
         assert result.retcode == -1
-        assert "broken pipe" in result.value.lower()
+        assert "broken pipe" in result.output.lower()
         assert not session.alive
 
     @pytest.mark.asyncio
@@ -933,7 +933,7 @@ class TestLocalSession:
     async def test_run_echo_command(self, local_session: LocalSession):
         result = await local_session.run_cmd(cmd="echo hello_otto")
         assert result.status == Status.Success
-        assert "hello_otto" in result.value
+        assert "hello_otto" in result.output
         assert result.retcode == 0
 
     @pytest.mark.asyncio
@@ -947,30 +947,30 @@ class TestLocalSession:
         await local_session.run_cmd(cmd="cd /tmp")
         result = await local_session.run_cmd(cmd="pwd")
         assert result.status == Status.Success
-        assert result.value == "/tmp"
+        assert result.output == "/tmp"
 
     @pytest.mark.asyncio
     async def test_env_var_persists(self, local_session: LocalSession):
         await local_session.run_cmd(cmd="export OTTO_SESSION_TEST=abc123")
         result = await local_session.run_cmd(cmd="echo $OTTO_SESSION_TEST")
-        assert "abc123" in result.value
+        assert "abc123" in result.output
 
     @pytest.mark.asyncio
     async def test_multiline_output(self, local_session: LocalSession):
         result = await local_session.run_cmd(cmd="echo line1; echo line2; echo line3")
         assert result.status == Status.Success
-        assert result.value == "line1\nline2\nline3"
+        assert result.output == "line1\nline2\nline3"
 
     @pytest.mark.asyncio
     async def test_timeout_recovery(self, local_session: LocalSession):
         result = await local_session.run_cmd(cmd="sleep 999", timeout=0.1)
         assert result.status == Status.Error
-        assert "timed out" in result.value
+        assert "timed out" in result.output
 
         # Session should recover
         result = await local_session.run_cmd(cmd="echo recovered")
         assert result.status == Status.Success
-        assert "recovered" in result.value
+        assert "recovered" in result.output
 
     @pytest.mark.asyncio
     async def test_recovery_fails_when_parked_in_python_repl(self, monkeypatch: pytest.MonkeyPatch):
@@ -1152,7 +1152,7 @@ class TestCommandLogging:
 
     @pytest.mark.asyncio
     async def test_final_output_unchanged(self, session: MockSession):
-        """CommandResult.value still contains the complete output."""
+        """CommandResult.output still contains the complete output."""
         logged: list[str] = []
         session._on_output = logged.append
 
@@ -1164,7 +1164,7 @@ class TestCommandLogging:
         result = await session.run_cmd(cmd="test")
         await feed_task
 
-        assert result.value == "one\ntwo"
+        assert result.output == "one\ntwo"
         assert logged == ["one", "two"]
 
     @pytest.mark.asyncio
@@ -1179,7 +1179,7 @@ class TestCommandLogging:
         await feed_task
 
         assert result.status == Status.Success
-        assert result.value == "hello"
+        assert result.output == "hello"
 
     @pytest.mark.asyncio
     async def test_echoed_command_filtered(self, session: MockSession):
@@ -1199,7 +1199,7 @@ class TestCommandLogging:
         result = await session.run_cmd(cmd="ls")
         await feed_task
 
-        assert result.value == "file.txt"
+        assert result.output == "file.txt"
         assert logged == ["file.txt"]
 
 
@@ -2091,7 +2091,7 @@ class _StubExecSession(ShellSession):
         exec_input=None,
     ) -> CommandResult:
         self.run_cmd_calls.append(cmd)
-        return CommandResult(status=Status.Success, value="OUT", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="OUT", command=cmd, retcode=0)
 
 
 class TestExecProxyRouting:
@@ -2118,7 +2118,7 @@ class TestExecProxyRouting:
         result = await mgr.exec_pooled(cmd="id", timeout=10.0, log=LogMode.NORMAL)
 
         conn.ssh.assert_not_awaited()  # no direct login as the via-user
-        assert result.value == "OUT"
+        assert result.output == "OUT"
         # the pooled session actually ran the command and ended up stamped
         # as the proxied target, not the direct-auth via-user
         assert len(idle_exec_sessions(mgr)) == 1
@@ -2147,7 +2147,7 @@ class TestExecProxyRouting:
         result = await mgr.exec_pooled(cmd="id", timeout=10.0, log=LogMode.NORMAL)
 
         conn.ssh.assert_not_awaited()  # no direct login as the via-user
-        assert result.value == "OUT"
+        assert result.output == "OUT"
         assert idle_exec_sessions(mgr)[0].current_user == "mysql"
 
 
@@ -2217,7 +2217,7 @@ class TestLocalExecKeepsTheCommandOutputContract:
         finally:
             await host.close()
 
-        assert result.value == case.value
+        assert result.output == case.value
         assert result.retcode == case.retcode
 
     @pytest.mark.asyncio
@@ -2336,7 +2336,7 @@ async def test_the_pool_is_never_built_on_a_console_term_and_exec_still_succeeds
 
     async def run_cmd(cmd, **_kw):
         ran.append(cmd)
-        return CommandResult(status=Status.Success, value="test", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="test", command=cmd, retcode=0)
 
     mgr._session = SimpleNamespace(
         alive=True,
@@ -2349,7 +2349,7 @@ async def test_the_pool_is_never_built_on_a_console_term_and_exec_still_succeeds
     )
     result = await mgr.exec_on_default_session(cmd="id -un", timeout=10.0, log=LogMode.NORMAL)
 
-    assert (result.value, result.retcode, ran) == ("test", 0, ["id -un"])
+    assert (result.output, result.retcode, ran) == ("test", 0, ["id -un"])
     assert idle_exec_sessions(mgr) == []
     assert mgr._exec_pool_count == 0
     assert mgr._named_sessions == {}

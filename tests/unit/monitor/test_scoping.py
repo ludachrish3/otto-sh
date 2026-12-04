@@ -39,7 +39,7 @@ def _make_host(name: str, host_id: str) -> MagicMock:
         return Results.collect(
             items=[
                 CommandResult(
-                    status=Status.Success, value=_CANNED.get(cmd, ""), command=cmd, retcode=0
+                    status=Status.Success, output=_CANNED.get(cmd, ""), command=cmd, retcode=0
                 )
                 for cmd in cmds
             ]

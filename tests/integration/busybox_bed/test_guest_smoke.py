@@ -49,9 +49,9 @@ async def test_telnet_login_reaches_this_versions_own_ash(guest):
     """The shell behind the login prompt is the BusyBox milestone this row names."""
     host, version = guest
     result = (await host.run(BUSYBOX_BANNER_COMMAND)).only
-    assert result.retcode == 0, f"`busybox` failed on {host.element.name}: {result.value!r}"
-    assert reports_busybox_version(result.value, version), (
-        f"{host.element.name} answered {result.value!r}, which is not the "
+    assert result.retcode == 0, f"`busybox` failed on {host.element.name}: {result.output!r}"
+    assert reports_busybox_version(result.output, version), (
+        f"{host.element.name} answered {result.output!r}, which is not the "
         f"BusyBox v{version} this lab entry claims"
     )
 
@@ -61,14 +61,14 @@ async def test_no_gnu_userland_hides_behind_the_guest(guest):
     host, _version = guest
     result = (await host.run("[ -e /usr/bin/sed ] || [ -e /bin/bash ] || echo clean")).only
     assert result.retcode == 0
-    assert "clean" in result.value, (
+    assert "clean" in result.output, (
         f"{host.element.name} carries a GNU userland alongside BusyBox "
-        f"(probe said {result.value!r}) — the tier's premise is gone"
+        f"(probe said {result.output!r}) — the tier's premise is gone"
     )
     link = (await host.run("readlink /bin/sh")).only
     assert link.retcode == 0, f"/bin/sh is not a symlink on {host.element.name}"
-    assert link.value.endswith("busybox"), (
-        f"/bin/sh on {host.element.name} points at {link.value!r}, not busybox"
+    assert link.output.endswith("busybox"), (
+        f"/bin/sh on {host.element.name} points at {link.output!r}, not busybox"
     )
 
 
@@ -79,12 +79,12 @@ async def test_ssh_is_dead_by_construction_except_where_the_image_carries_a_drop
     result = (await host.run("command -v dropbear || command -v sshd || echo no-sshd")).only
     assert result.retcode == 0
     if host.element.name in SSHD_GUESTS:
-        assert result.value == "/bin/dropbear", (
+        assert result.output == "/bin/dropbear", (
             f"{host.element.name} declares an sshd but the guest has none at /bin/dropbear "
-            f"(probe said {result.value!r}); the image was built without its dropbear inputs"
+            f"(probe said {result.output!r}); the image was built without its dropbear inputs"
         )
     else:
-        assert "no-sshd" in result.value, (
-            f"{host.element.name} has an sshd at {result.value!r}; the bed's "
+        assert "no-sshd" in result.output, (
+            f"{host.element.name} has an sshd at {result.output!r}; the bed's "
             "ssh-absent guests just stopped being ssh-absent"
         )

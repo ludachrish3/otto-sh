@@ -162,7 +162,7 @@ def _make_mock_host(name: str, delay: float = 0.0, fail: bool = False) -> MagicM
                 results = [
                     CommandResult(
                         status=Status.Error,
-                        value=f"Command timed out after {timeout}s",
+                        output=f"Command timed out after {timeout}s",
                         command=cmd,
                         retcode=-1,
                     )
@@ -171,7 +171,7 @@ def _make_mock_host(name: str, delay: float = 0.0, fail: bool = False) -> MagicM
                 return Results.collect(items=results)
             await asyncio.sleep(delay)
         results = [
-            CommandResult(status=Status.Success, value="42\n", command=cmd, retcode=0)
+            CommandResult(status=Status.Success, output="42\n", command=cmd, retcode=0)
             for cmd in cmds
         ]
         return Results.collect(items=results)
@@ -540,19 +540,19 @@ def _make_monitor_host(name: str = "router1") -> MagicMock:
     responses: dict[str, CommandResult] = {
         "grep -c ^processor /proc/cpuinfo": CommandResult(
             status=Status.Success,
-            value=_CPUINFO_OUTPUT,
+            output=_CPUINFO_OUTPUT,
             command="grep -c ^processor /proc/cpuinfo",
             retcode=0,
         ),
         "free -b": CommandResult(
             status=Status.Success,
-            value=_FREE_OUTPUT,
+            output=_FREE_OUTPUT,
             command="free -b",
             retcode=0,
         ),
         "cat /proc/loadavg": CommandResult(
             status=Status.Success,
-            value=_LOADAVG_OUTPUT,
+            output=_LOADAVG_OUTPUT,
             command="cat /proc/loadavg",
             retcode=0,
         ),
@@ -569,7 +569,7 @@ def _make_monitor_host(name: str = "router1") -> MagicMock:
                 results.append(responses[cmd])
             else:
                 results.append(
-                    CommandResult(status=Status.Failed, value="", command=cmd, retcode=1)
+                    CommandResult(status=Status.Failed, output="", command=cmd, retcode=1)
                 )
         return Results.collect(items=results)
 
@@ -670,9 +670,9 @@ class TestCollectorLiveRun:
         host.run = AsyncMock(
             return_value=Results.collect(
                 items=[
-                    CommandResult(status=Status.Failed, value="", command="free -b", retcode=1),
+                    CommandResult(status=Status.Failed, output="", command="free -b", retcode=1),
                     CommandResult(
-                        status=Status.Failed, value="", command="cat /proc/loadavg", retcode=1
+                        status=Status.Failed, output="", command="cat /proc/loadavg", retcode=1
                     ),
                 ]
             )

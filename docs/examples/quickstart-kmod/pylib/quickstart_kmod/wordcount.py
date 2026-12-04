@@ -22,7 +22,7 @@ async def count_words(line: str) -> int:
     written = await host.exec(f"sh -c {shlex.quote(write)}", sudo=True)
     if not written.is_ok:
         raise ModuleCallError(
-            f"writing {line!r} to {PARAMETERS}/line failed on dut: {written.value}"
+            f"writing {line!r} to {PARAMETERS}/line failed on dut: {written.output}"
         )
     return await last_count()
 
@@ -31,8 +31,8 @@ async def last_count() -> int:
     """Return the module's ``words`` count on dut: how many words the last line held."""
     read = await get_host("dut").exec(f"cat {PARAMETERS}/words")
     if not read.is_ok:
-        raise ModuleCallError(f"reading {PARAMETERS}/words failed on dut: {read.value}")
+        raise ModuleCallError(f"reading {PARAMETERS}/words failed on dut: {read.output}")
     try:
-        return int(read.value)
+        return int(read.output)
     except ValueError:
-        raise ModuleCallError(f"{PARAMETERS}/words held {read.value!r}, not a count") from None
+        raise ModuleCallError(f"{PARAMETERS}/words held {read.output!r}, not a count") from None

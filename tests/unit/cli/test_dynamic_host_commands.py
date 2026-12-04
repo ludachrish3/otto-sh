@@ -497,7 +497,7 @@ def test_exec_terminal_flag_reaches_the_method_and_is_unset_by_default(
 
     async def exec_(self, cmd, **kwargs):
         captured.update(kwargs)
-        return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
     monkeypatch.setattr(UnixHost, "_exec_in_turn", exec_)
     monkeypatch.setattr("otto.cli.expose.host_class_for_id", lambda hid: UnixHost)

@@ -69,7 +69,7 @@ async def test_glob_sends_the_pattern_unquoted():
     """
     host = LocalHost()
     host.exec = AsyncMock(  # type: ignore[method-assign]
-        return_value=CommandResult(status=Status.Success, value="", command="", retcode=0)
+        return_value=CommandResult(status=Status.Success, output="", command="", retcode=0)
     )
     await host.glob("/var/log/messages*")
     sent = host.exec.await_args.args[0]
@@ -311,7 +311,7 @@ async def test_read_file_raises_on_a_stray_non_alphabet_byte_mid_stream(tmp_path
     )
     host.exec = AsyncMock(  # type: ignore[method-assign]
         return_value=CommandResult(
-            status=Status.Success, value=corrupted, command="base64 ...", retcode=0
+            status=Status.Success, output=corrupted, command="base64 ...", retcode=0
         )
     )
     with pytest.raises(ValueError, match="not valid base64") as exc_info:
@@ -344,7 +344,7 @@ async def test_embedded_rm_uses_filesystem_rm_command():
     host = _zephyr_with_fs()
     host._run_one = AsyncMock(  # type: ignore[method-assign]
         return_value=CommandResult(
-            status=Status.Success, value="", command="fs rm /RAM:/f", retcode=0
+            status=Status.Success, output="", command="fs rm /RAM:/f", retcode=0
         )
     )
     result = await host.rm("/RAM:/f")
@@ -358,7 +358,7 @@ async def test_embedded_ls_uses_filesystem_ls_command():
     host = _zephyr_with_fs()
     host._run_one = AsyncMock(  # type: ignore[method-assign]
         return_value=CommandResult(
-            status=Status.Success, value="a.bin\nb.bin", command="fs ls /RAM:", retcode=0
+            status=Status.Success, output="a.bin\nb.bin", command="fs ls /RAM:", retcode=0
         )
     )
     names = await host.ls("/RAM:")
@@ -371,7 +371,7 @@ async def test_embedded_exists_true_via_ls():
     host = _zephyr_with_fs()
     host._run_one = AsyncMock(  # type: ignore[method-assign]
         return_value=CommandResult(
-            status=Status.Success, value="a.bin", command="fs ls /RAM:/a.bin", retcode=0
+            status=Status.Success, output="a.bin", command="fs ls /RAM:/a.bin", retcode=0
         )
     )
     assert await host.exists("/RAM:/a.bin") is True
@@ -382,7 +382,7 @@ async def test_embedded_exists_false_when_fs_ls_fails():
     host = _zephyr_with_fs()
     host._run_one = AsyncMock(  # type: ignore[method-assign]
         return_value=CommandResult(
-            status=Status.Error, value="", command="fs ls /RAM:/nope", retcode=1
+            status=Status.Error, output="", command="fs ls /RAM:/nope", retcode=1
         )
     )
     assert await host.exists("/RAM:/nope") is False

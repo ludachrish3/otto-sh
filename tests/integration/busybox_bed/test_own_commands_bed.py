@@ -67,7 +67,7 @@ async def aliased(request, alias_hook):
         alias = (await host.run("alias rm")).only
         assert alias.retcode == 0, (
             f"{host.element.name} (BusyBox {version}): the session-setup hook defined no "
-            f"`rm` alias ({alias.value!r}), so nothing below would be measured"
+            f"`rm` alias ({alias.output!r}), so nothing below would be measured"
         )
         yield host, version
     finally:
@@ -77,7 +77,7 @@ async def aliased(request, alias_hook):
 
 async def _fresh_dir(host) -> PurePosixPath:
     res = await exec_own(host, f"rm -rf {_DIR} && mkdir -p {_DIR}")
-    assert res.retcode == 0, f"could not stage {_DIR} on {host.element.name}: {res.value!r}"
+    assert res.retcode == 0, f"could not stage {_DIR} on {host.element.name}: {res.output!r}"
     return _DIR
 
 
@@ -86,7 +86,7 @@ async def test_host_rm_removes_the_file_and_the_users_exec_keeps_it(aliased):
     d = await _fresh_dir(host)
     f, g = d / "f", d / "g"
     made = await exec_own(host, f": > {f} && : > {g}")
-    assert made.retcode == 0, f"{made.value!r}"
+    assert made.retcode == 0, f"{made.output!r}"
 
     removed = await host.rm(f)
     assert removed.status.is_ok, f"{host.element.name}: host.rm failed: {removed.msg!r}"
@@ -100,7 +100,7 @@ async def test_host_rm_removes_the_file_and_the_users_exec_keeps_it(aliased):
     assert (await exec_own(host, f"test -e {g}")).retcode == 0, (
         f"{host.element.name} (BusyBox {version}): the user's `rm {g}` removed the file, "
         f"so the session's `rm -i` alias did not reach a command the user wrote "
-        f"({kept.value!r})"
+        f"({kept.output!r})"
     )
 
 
@@ -140,24 +140,24 @@ async def test_ctrl_c_reaches_an_evald_command(aliased):
     host, version = aliased
     timed = (await run_own(host, f'echo arm""ed; {_SLEEP}', timeout=2.0)).only
     assert timed.timed_out, f"{host.element.name}: expected a timeout, got {timed!r}"
-    assert "armed" in timed.value, (
+    assert "armed" in timed.output, (
         f"{host.element.name} (BusyBox {version}): the own run timed out before it "
-        f"started ({timed.value!r})"
+        f"started ({timed.output!r})"
     )
 
     own = (await run_own(host, "echo ok")).only
-    assert own.value == "ok", f"{host.element.name}: own run after the interrupt: {own!r}"
+    assert own.output == "ok", f"{host.element.name}: own run after the interrupt: {own!r}"
     user = (await host.run("echo ok")).only
-    assert user.value == "ok", f"{host.element.name}: run after the interrupt: {user!r}"
+    assert user.output == "ok", f"{host.element.name}: run after the interrupt: {user!r}"
     left = (await host.run(f"ps | grep -c '{_SLEEP_PATTERN}'")).only
-    assert left.value == "0", (
+    assert left.output == "0", (
         f"{host.element.name} (BusyBox {version}): the interrupt did not reach the "
-        f"eval'd `{_SLEEP}`; `ps | grep -c` counted {left.value!r}"
+        f"eval'd `{_SLEEP}`; `ps | grep -c` counted {left.output!r}"
     )
     alias = (await host.run("alias rm")).only
     assert alias.retcode == 0, (
         f"{host.element.name} (BusyBox {version}): the session lost its `rm` alias "
-        f"after the interrupt ({alias.value!r})"
+        f"after the interrupt ({alias.output!r})"
     )
 
 
@@ -166,4 +166,4 @@ async def test_the_nested_exec_subshell_runs(aliased):
     host, version = aliased
     res = await exec_own(host, "echo $((1+2))")
     assert res.retcode == 0, f"{host.element.name} (BusyBox {version}): {res!r}"
-    assert res.value == "3", f"{host.element.name} (BusyBox {version}): {res.value!r}"
+    assert res.output == "3", f"{host.element.name} (BusyBox {version}): {res.output!r}"

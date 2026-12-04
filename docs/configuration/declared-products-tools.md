@@ -674,7 +674,7 @@ refuses the install and the uninstall alike. The step comes first, so `plan`
 inserts it at the front of the kind's uninstall lines. The Zephyr shell
 answers a call of a function the extension does not export with silent
 success, so a call that must have run prints something your step checks
-for in the result's `value`, which holds what the device printed ({doc}`../cli/cov/instrumenting/embedded-reference`). The ground rules for any subclass are in {ref}`class-entries`.
+for in the result's `output`, which holds what the device printed ({doc}`../cli/cov/instrumenting/embedded-reference`). The ground rules for any subclass are in {ref}`class-entries`.
 
 ```{literalinclude} ../examples/quickstart-embedded/pylib/quickstart_embedded/custom_embedded.toml
 :language: toml

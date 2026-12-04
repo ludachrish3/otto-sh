@@ -30,7 +30,7 @@ def _parent() -> MagicMock:
     parent = MagicMock()
     parent.id = "test3"
     parent.exec = AsyncMock(
-        return_value=CommandResult(status=Status.Success, value="", command="x", retcode=0)
+        return_value=CommandResult(status=Status.Success, output="", command="x", retcode=0)
     )
     parent.put = AsyncMock()
     return parent

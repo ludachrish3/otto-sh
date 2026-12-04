@@ -64,18 +64,18 @@ async def test_an_exec_without_expects_reads_end_of_file(
     cmd = _stdin_words(resolved_cell)
     async with opened(resolved_cell) as host:
         plain = await issue(host, resolved_cell, cmd, timeout=_STDIN_BUDGET_S)
-        assert (plain.timed_out, plain.value, plain.retcode) == (False, "otto-cf-eof", 0)
+        assert (plain.timed_out, plain.output, plain.retcode) == (False, "otto-cf-eof", 0)
         if resolved_cell.password_sudo and resolved_cell.entry == EXEC:
             # Arm: after otto's own password prompt. The prompt otto answered is
             # the terminal's output, ahead of the command's.
             elevated = await host.exec(cmd, timeout=_STDIN_BUDGET_S, sudo=True)
-            assert (elevated.timed_out, elevated.value.endswith("otto-cf-eof")) == (False, True)
+            assert (elevated.timed_out, elevated.output.endswith("otto-cf-eof")) == (False, True)
             # A sudo exec needs a terminal for the prompt: read the session's own.
             read = resolved_cell.vocabulary.terminal_read_command
             if read is not None:
                 tty = await host.exec(read, timeout=_STDIN_BUDGET_S, sudo=True)
-                assert not tty.value.endswith("unread"), (
-                    f"{resolved_cell.cell}: a sudo exec read no terminal -- {tty.value!r}"
+                assert not tty.output.endswith("unread"), (
+                    f"{resolved_cell.cell}: a sudo exec read no terminal -- {tty.output!r}"
                 )
             note_observable(
                 f"value and timed_out of `{cmd}` under a 5s budget, plain and under "
@@ -90,9 +90,9 @@ async def test_control_input_given_to_the_command_is_read(resolved_cell: Resolve
     piped_cmd = piped(_stdin_words(resolved_cell))
     async with opened(resolved_cell) as host:
         given = await issue(host, resolved_cell, piped_cmd)
-        assert given.value == "x\notto-cf-eof"  # fails a cat that never reads
+        assert given.output == "x\notto-cf-eof"  # fails a cat that never reads
         if resolved_cell.password_sudo and resolved_cell.entry == EXEC:
             # The elevated arm, on the same cells as the contract's.
             elevated = await host.exec(piped_cmd, timeout=_STDIN_BUDGET_S, sudo=True)
             # Fails an elevation that swallows the command's input.
-            assert elevated.value.endswith("x\notto-cf-eof")
+            assert elevated.output.endswith("x\notto-cf-eof")

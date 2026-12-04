@@ -1,6 +1,6 @@
 """A command's output comes back exactly from an ssh ``exec``, every time (#711).
 
-``CommandResult.value`` is the command's output with exactly one trailing
+``CommandResult.output`` is the command's output with exactly one trailing
 newline removed. asyncssh's exec channel handed back an empty partial line
 when end-of-file landed after the last line (#711): a timing defect, so a
 single run proves nothing. An ``exec(..., terminal=False)`` runs on a pooled
@@ -13,7 +13,7 @@ suite's: the value in ``tests/conformance/test_output_contract.py``, what the
 host log receives in ``tests/conformance/test_log_contract.py`` (the
 ``exec-log`` surface, which owns the log). The per-repeat check that no empty
 log line was added is gone from here: the defect that added one also
-corrupted ``value``, which every repeat still asserts.
+corrupted ``output``, which every repeat still asserts.
 """
 
 import pytest
@@ -47,10 +47,10 @@ async def test_an_ssh_exec_answers_the_exact_output_every_time(host1: Host) -> N
     for case in EXACT_OUTPUT_CASES:
         for iteration in range(1, _REPEATS + 1):
             result = await host1.exec(case.command, terminal=False)
-            if (result.value, result.retcode) != (case.value, case.retcode):
+            if (result.output, result.retcode) != (case.value, case.retcode):
                 failures.append(
                     f"cmd={case.command!r} iteration={iteration}/{_REPEATS}: got "
-                    f"({result.value!r}, {result.retcode}), expected ({case.value!r}, "
+                    f"({result.output!r}, {result.retcode}), expected ({case.value!r}, "
                     f"{case.retcode})"
                 )
     assert not failures, _report(failures)

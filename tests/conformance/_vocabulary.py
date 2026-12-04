@@ -166,7 +166,7 @@ class Vocabulary:
     """A command whose output is more than one line, and which exits 0."""
 
     output_cases: "list[OutputCase]"
-    """The commands whose exact ``value`` and return code the output contract checks.
+    """The commands whose exact ``output`` and return code the output contract checks.
 
     Never empty; ``tests/unit/test_conformance_bed.py`` refuses an empty list.
     On a POSIX shell it is :data:`otto.testing.EXACT_OUTPUT_CASES` itself, the

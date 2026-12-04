@@ -480,7 +480,7 @@ class KmodProduct(ArtifactProduct):
             return Result(status=Status.NotRun)
         if result.is_ok:
             return Result(status=Status.Success)
-        output = result.only.value.strip() if hasattr(result, "only") else ""
+        output = result.only.output.strip() if hasattr(result, "only") else ""
         return Result(status=Status.Error, msg=f"`{script}` failed: {output}")
 
     async def _prepare_module(self, host: Any) -> Result:

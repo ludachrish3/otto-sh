@@ -51,7 +51,7 @@ logger = logging.getLogger(__name__)
 
 def _failed_message(command: str, result: CommandResult) -> str:
     """Format a failed device command as ``<cmd> failed (retcode=<label>): <output>``."""
-    return f"{command} failed (retcode={_label_errno(result.retcode)}): {result.value.strip()}"
+    return f"{command} failed (retcode={_label_errno(result.retcode)}): {result.output.strip()}"
 
 
 @dataclass(frozen=True)
@@ -241,7 +241,7 @@ class ConsoleFileTransfer(EmbeddedFileTransfer):
             )
 
         try:
-            data = self._decode_hexdump(result.value)
+            data = self._decode_hexdump(result.output)
         except ValueError as e:
             return Result(status=Status.Error, msg=f"{read_cmd}: {e}")
 
@@ -428,7 +428,7 @@ class ConsoleFileTransfer(EmbeddedFileTransfer):
         """
         if result.retcode == -errno.ENOSPC:
             return True
-        for line in result.value.splitlines():
+        for line in result.output.splitlines():
             tail = _ERRNO_TAIL_RE.search(line)
             if tail is not None and dest_path in line and int(tail.group(1)) == -errno.ENOSPC:
                 return True

@@ -2716,14 +2716,14 @@ class ShellSession(ABC):
         """Return the lines the host log shows for *text* this session read outside a command.
 
         The rule of a command's output (:func:`~otto.logger.relay.log_lines`
-        of its ``value``): the terminal mapping undone, one trailing newline
+        of its ``output``): the terminal mapping undone, one trailing newline
         removed, split on newlines only. What :meth:`expect` returned is
         logged through this.
         """
         return log_lines(command_value(self._undo_terminal_mapping(text)))
 
     def _partial_value(self) -> Callable[[str], str]:
-        """Return how a command's unfinished buffer becomes its timed-out ``value``.
+        """Return how a command's unfinished buffer becomes its timed-out ``output``.
 
         The frame's :meth:`~otto.host.command_frame.CommandFrame.parse_partial_output`
         over the buffer with the terminal mapping undone, as a finished
@@ -4822,7 +4822,7 @@ class HostSession:
         Through :func:`~otto.host.host.decline_command`, the one decline a
         host's ``run`` and ``exec`` return too: ``Status.NotRun`` (``is_ok``
         False), ``retcode`` -1, and a :class:`~otto.result.NotRunResult` whose
-        ``value`` RAISES rather than handing a parser something that was never
+        ``output`` RAISES rather than handing a parser something that was never
         measured. The announcement is logged under the mode this session's live
         path logs the command under: the command's own, with the host's
         standing mode folded in. Only the name differs: ``host_id``, the
@@ -5506,7 +5506,7 @@ def output_line(raw: str) -> str | None:
     :class:`OutputLog`, the line logger of a streaming shell session, logs
     what this returns. The per-line form of
     :func:`~otto.host.command_frame.command_value`, so a logged line is cut by
-    the same rule as ``value``: the contract in :ref:`command-output-contract`.
+    the same rule as ``output``: the contract in :ref:`command-output-contract`.
 
     *raw* is one line as read, ending in its ``\n`` unless it is the last
     line of output that had no final newline. The result is *raw* with at most
@@ -5531,7 +5531,7 @@ class ExecOutput:
     :meth:`ShellSession.run_cmd` feeds it the decoded text it reads, at
     whatever boundary the text arrived, so a timed-out command keeps what it
     printed up to the deadline, its last unfinished line too. *valuer* turns
-    everything fed into the command's ``value``: by default
+    everything fed into the command's ``output``: by default
     :func:`~otto.host.command_frame.command_value`, on a shell session its
     frame's parse of the folded buffer.
 
@@ -5572,7 +5572,7 @@ class ExecOutput:
         return "".join(self._fed)
 
     def value(self) -> str:
-        """Return the command's ``value`` for everything fed so far."""
+        """Return the command's ``output`` for everything fed so far."""
         return self._valuer(self.raw())
 
 
@@ -5582,13 +5582,13 @@ class OutputLog:
     Each line handed to :meth:`line` is one complete raw line, ending in its
     ``\n``; :meth:`finish` takes the unfinished last line once the command
     has ended. The lines reaching *on_output* are then exactly
-    :func:`~otto.logger.relay.log_lines` of the command's ``value``, whatever
-    boundary the output arrived at, for a session whose ``value`` is its lines
+    :func:`~otto.logger.relay.log_lines` of the command's ``output``, whatever
+    boundary the output arrived at, for a session whose ``output`` is its lines
     with one final line ending cut (a frame that streams: see
     ``streams_output_live``): a line is logged when it completes
     (*fold* undoes the terminal's mapping, :func:`output_line` cuts its
     ``\n``), and the unfinished line at :meth:`finish`. Nothing here reads
-    the ``value``, so the output is never split a second time.
+    the ``output``, so the output is never split a second time.
 
     Two lines wait for the next one instead. A first line that is blank may be
     the whole of an empty value, which logs nothing. With *hold_newest* (a
@@ -5771,8 +5771,8 @@ class OutputLog:
     def settle(self, lines: Iterable[str]) -> None:
         """Log the command's *lines* not yet logged, once it ended: a frame that held lines back.
 
-        *lines* are the lines of its ``value`` (:func:`~otto.logger.relay.log_lines`),
-        or the complete ones of a timed-out ``value``. It is exact because it
+        *lines* are the lines of its ``output`` (:func:`~otto.logger.relay.log_lines`),
+        or the complete ones of a timed-out ``output``. It is exact because it
         is positional: every line of the stream after the shell's skipped
         ones, cut or not, takes one place in order, either already logged
         (counted, a line cut to nothing among them) or held. So the first of
@@ -5872,7 +5872,7 @@ class _HeldLine:
 def timed_out_result(*, cmd: str, timeout: float, output: ExecOutput) -> CommandResult:
     """Build the one result of a command that ran past its *timeout*, on every session.
 
-    Its ``value`` is ``Command timed out after <timeout>s``, then a newline and
+    Its ``output`` is ``Command timed out after <timeout>s``, then a newline and
     *output*'s value when the command printed anything before the deadline.
     Its ``msg`` is that first line alone, so the command line, which prints a
     failed result's ``msg``, says why the command failed (#1098).

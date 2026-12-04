@@ -776,7 +776,7 @@ import otto.docker
 
 report = await otto.docker.compose_build("integration", provide={"db": "real"})
 for failed in report.failed:
-    print(failed.project, failed.image, failed.result.value)
+    print(failed.project, failed.image, failed.result.output)
 
 stack = await otto.docker.deploy("integration", build=False)
 await stack.hosts["api"].run("./run-tests")

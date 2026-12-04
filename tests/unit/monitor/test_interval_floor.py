@@ -72,7 +72,7 @@ def _make_instant_host(name: str) -> MagicMock:
         cmds: list[str], timeout: float | None = None, log: object = None
     ) -> Results:
         results = [
-            CommandResult(status=Status.Success, value="42\n", command=cmd, retcode=0)
+            CommandResult(status=Status.Success, output="42\n", command=cmd, retcode=0)
             for cmd in cmds
         ]
         return Results.collect(items=results)

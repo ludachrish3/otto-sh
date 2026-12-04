@@ -474,7 +474,7 @@ class ObjectListCache:
                 f"could not scan {where}: {said(scan)}",
                 kind="unreadable",
             )
-        parsed = _parse_scan(str(scan.value))
+        parsed = _parse_scan(scan.output)
         if parsed.errors:
             # A partial scan may have missed an instrumented file: it is no object list.
             under = f" under {', '.join(parsed.failed_dirs)}" if parsed.failed_dirs else ""
@@ -880,7 +880,7 @@ class ObjectListCache:
         if made.status is Status.NotRun:
             res.staging = False
             return self._unavailable(product, _DRY_RUN, kind="dry-run")
-        hostdir = str(made.value).strip() if made.status.is_ok else ""
+        hostdir = made.output.strip() if made.status.is_ok else ""
         if not hostdir:
             return self._unavailable(
                 product,

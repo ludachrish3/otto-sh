@@ -107,7 +107,7 @@ class TestMultilineOutputClean:
         # The shared framing predicate: no sentinel, no `retval` line, no
         # prompt or echo, and no escape but the help formatter's cursor-forward
         # moves, which are the command's own output.
-        assert framing_leak(result.value, "help") is None, result.value
+        assert framing_leak(result.output, "help") is None, result.output
 
 
 # ---------------------------------------------------------------------------
@@ -128,7 +128,7 @@ class TestStockBuiltins:
         assert result.status == Status.Success
         # The output may include a unit-suffix label depending on the build;
         # we just need an integer somewhere in the first line.
-        first_line = result.value.splitlines()[0] if result.value else ""
+        first_line = result.output.splitlines()[0] if result.output else ""
         assert re.search(r"\d+", first_line), (
             f"kernel uptime first line had no integer: {first_line!r}"
         )
@@ -221,7 +221,7 @@ class TestSingleConsole:
         # Default session must still work.
         after = (await host1.run("kernel uptime")).only
         assert after.status == Status.Success, (
-            f"default session broke after second-open attempt: {after.value!r}"
+            f"default session broke after second-open attempt: {after.output!r}"
         )
 
 
@@ -295,7 +295,7 @@ async def test_concurrent_clients_to_one_console_contend_and_recover():
     finally:
         await host_c.close()
     assert recovered.status == Status.Success, (
-        f"console left wedged after contention: {recovered.value!r}"
+        f"console left wedged after contention: {recovered.output!r}"
     )
 
 

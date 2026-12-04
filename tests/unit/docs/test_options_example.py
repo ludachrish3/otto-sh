@@ -212,7 +212,7 @@ class _FleetHost:
     async def run(self, cmd: str) -> Results:
         self.ran.append(cmd)
         value = self.level if cmd == "agent-ctl log-level" else ""
-        item = CommandResult(status=Status.Success, value=value, command=cmd, retcode=0)
+        item = CommandResult(status=Status.Success, output=value, command=cmd, retcode=0)
         return Results.collect(items=[item])
 
 

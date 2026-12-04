@@ -248,7 +248,7 @@ async def _run_once(
         if result.timed_out:
             return "timed out"
         if result.retcode != 0:
-            return f"exit {result.retcode}: {str(result.value).strip()}"
+            return f"exit {result.retcode}: {result.output.strip()}"
     except UnsupportedOnUserlandError:
         # Elevation is asked for only when the userland resolved `sudo`/`su` AND
         # the session's cred has a password to answer it, so a refusal here is
@@ -270,8 +270,8 @@ async def run_inventory(
     if elevate:
         got = await _run_once(run, sudo=True)
         if isinstance(got, CommandResult):
-            return parse_inventory(str(got.value), elevated=True)
+            return parse_inventory(got.output, elevated=True)
     got = await _run_once(run, sudo=False)
     if isinstance(got, CommandResult):
-        return parse_inventory(str(got.value), elevated=False)
+        return parse_inventory(got.output, elevated=False)
     return Inventory(tool="", elevated=False, error=f"inventory failed: {got}")

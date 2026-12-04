@@ -814,7 +814,7 @@ def decline_command(
     (``HostSession``). *mode* is the command's (:func:`command_log_mode`);
     *fold* folds in the host's standing mode, so the announcement is logged
     exactly as a live call would log the command. The result is
-    ``Status.NotRun``, ``retcode`` -1, and a ``value`` that raises
+    ``Status.NotRun``, ``retcode`` -1, and an ``output`` that raises
     :exc:`~otto.result.CommandNotRunError`.
     """
     log_command(f"[DRY RUN] {cmd}", fold(mode))
@@ -1287,7 +1287,7 @@ class Host(Protocol):
                 ``super()``.
 
         Returns:
-            A :class:`~otto.result.CommandResult`; ``value`` holds the output.
+            A :class:`~otto.result.CommandResult`; ``output`` holds the output.
 
         Raises:
             ~otto.host.errors.PasswordRefusedError: ``sudo=True`` and the
@@ -1697,16 +1697,16 @@ def _first_failure_reason(result: Result) -> str:
 
     A declared product's install, uninstall or check is a ``run``, and its
     :class:`~otto.result.Results` carry no message of their own: the reason
-    is in the failed command's value. Without this the outcome line read
+    is in the failed command's output. Without this the outcome line read
     ``apigw: error`` and nothing else (#678).
     """
     failure = result.first_failure if isinstance(result, Results) else None
     if failure is None:
         return ""
-    first_line = next(iter(str(failure.value or "").strip().splitlines()), "")
+    first_line = next(iter(failure.output.strip().splitlines()), "")
     if failure.timed_out:
         # The builder owns the reason (`timed_out_result` sets `msg`); a result
-        # built without it still carries the reason on its value's first line.
+        # built without it still carries the reason on its output's first line.
         return failure.msg or first_line
     return f"exit {failure.retcode}: {first_line}" if first_line else f"exit {failure.retcode}"
 
@@ -2070,7 +2070,7 @@ class BaseHost(ABC):
 
         The returned :class:`~otto.result.NotRunResult` is ``Status.NotRun``
         (``is_ok`` False) and RAISES
-        :exc:`~otto.result.CommandNotRunError` on ``value``. It replaced a
+        :exc:`~otto.result.CommandNotRunError` on ``output``. It replaced a
         synthetic SUCCESS — ``Status.Skipped`` / ``retcode 0`` / ``is_ok``
         True, carrying the literal string ``"[DRY RUN] Command not executed"``
         — which was a poison pill shaped exactly like data: every status
@@ -2081,7 +2081,7 @@ class BaseHost(ABC):
 
         ``retcode=-1`` is this family's documented "the command never ran"
         sentinel (see :attr:`~otto.result.CommandResult.retcode`), not a
-        second invention. ``value`` is left at its default and never reaches
+        second invention. ``output`` is left at its default and never reaches
         the instance: the property absorbs the write and poisons the read.
 
         SUPPRESS THE PAYLOAD, NEVER THE ANNOUNCEMENT: hardening the returned
@@ -2575,7 +2575,7 @@ class BaseHost(ABC):
         variables, and other shell state persist between calls, just as they would in
         an interactive terminal.
 
-        Each result's ``value`` is the command's output as
+        Each result's ``output`` is the command's output as
         :ref:`command-output-contract` defines it.
 
         Args:
@@ -2868,7 +2868,7 @@ class BaseHost(ABC):
                 its frame's own-command wrapper. Passed on only when set.
 
         Returns:
-            A :class:`~otto.result.CommandResult`; ``value`` holds the output.
+            A :class:`~otto.result.CommandResult`; ``output`` holds the output.
             Exit code 0 → ``Status.Success``; non-zero → ``Status.Failed``.
         """
         if is_dry_run():
@@ -2935,7 +2935,7 @@ class BaseHost(ABC):
         offers one, as for ``run``, unless *terminal* says otherwise) — that is what makes ``exec``
         concurrency-safe where ``run`` is not; a container hands it to its
         parent as ``docker exec``, and a family with a single console runs it
-        on the default session. The result's ``value`` is the command's
+        on the default session. The result's ``output`` is the command's
         output as :ref:`command-output-contract` defines it.
 
         Validation and refusals sit ABOVE the dry-run arm, so a dry run of a
@@ -4271,7 +4271,7 @@ class BaseHost(ABC):
         the neighbours' tooling with it on the third.
 
         Each removal result is reported WHOLE. Repacking one as
-        ``Result(status, msg=result.value)`` would read ``value`` on the
+        ``Result(status, msg=result.output)`` would read ``output`` on the
         :class:`~otto.result.NotRunResult` a dry run returns, which raises
         :exc:`~otto.result.CommandNotRunError` — a traceback where the contract
         says decline.
@@ -4743,7 +4743,7 @@ class BaseHost(ABC):
         Every tool is attempted even after one fails -- one immovable artifact
         must not strand the rest -- and the first failure is returned WHOLE,
         for the same reason :meth:`cleanup` reports removals whole: repacking
-        one as ``Result(status, msg=result.value)`` reads ``value`` on the
+        one as ``Result(status, msg=result.output)`` reads ``output`` on the
         :class:`~otto.result.NotRunResult` a dry run returns, which raises
         :exc:`~otto.result.CommandNotRunError`.
         """

@@ -1346,9 +1346,9 @@ def classify_gcda_check(
     A :class:`~otto.result.NotRunResult` has no output to read: the caller
     handles a decline before asking.
     """
-    body = after_marker(cmd.value, _GCDA_CHECK_MARK)
+    body = after_marker(cmd.output, _GCDA_CHECK_MARK)
     if body is None:
-        return GcdaFindError(failure_detail(cmd.value, cmd.retcode))
+        return GcdaFindError(failure_detail(cmd.output, cmd.retcode))
     if cmd.retcode == 0 and not cmd.is_ok:
         return GcdaFindError(failure_detail(body, cmd.retcode))
     lines = [line for line in body.splitlines() if line]
@@ -1399,7 +1399,7 @@ async def _clear_gcda(product: Product, host: "Host") -> Result:
         return Result(status=Status.NotRun)
     # No product name in the messages: every consumer prefixes `<host>/<product>: `.
     if not removal.is_ok:
-        detail = failure_detail(removal.value, removal.retcode)
+        detail = failure_detail(removal.output, removal.retcode)
         return Result(status=Status.Error, msg=f"deleting .gcda under {cov_dir} failed: {detail}")
     check = await _run(gcda_check_cmd(cov_dir))
     if check is None:

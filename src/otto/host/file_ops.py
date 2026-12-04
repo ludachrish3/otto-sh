@@ -201,7 +201,7 @@ class PosixFileOps(UserlandHost):
         refuse_declined_fact(result, asked=f"ls({str(path)!r})")
         if not result.status.is_ok:
             return []
-        return [line for line in result.value.splitlines() if line]
+        return [line for line in result.output.splitlines() if line]
 
     @cli_exposed(
         output_dir=False,
@@ -235,7 +235,7 @@ class PosixFileOps(UserlandHost):
         refuse_declined_fact(result, asked=f"glob({pattern!r})")
         if not result.status.is_ok:
             return []
-        return [line for line in result.value.splitlines() if line]
+        return [line for line in result.output.splitlines() if line]
 
     @cli_exposed(
         help_=(
@@ -247,7 +247,7 @@ class PosixFileOps(UserlandHost):
         """Create directory *path* (``mkdir``; *parents* adds ``-p``)."""
         flag = "-p " if parents else ""
         result = await exec_own(self, f"mkdir {flag}{self._q(path)}")
-        return Result(status=result.status, msg=result.value)
+        return Result(status=result.status, msg=result.output)
 
     async def _walk_remote(self, path: "str | Path") -> "RemoteListing":
         """Enumerate the tree at *path* on the host in one exec of the host's own ``sh``.
@@ -267,8 +267,8 @@ class PosixFileOps(UserlandHost):
         result = await exec_own(self, walk_script(self._q(path)))
         refuse_declined_fact(result, asked=f"walk({str(path)!r})")
         if not result.status.is_ok:
-            raise ListingError(f"{path}: tree listing failed: {result.value}")
-        return parse_listing(result.value, Path(path))
+            raise ListingError(f"{path}: tree listing failed: {result.output}")
+        return parse_listing(result.output, Path(path))
 
     async def _mkdir_all(self, paths: "list[Path]", *, user: str | None = None) -> Result:
         """Create every directory in *paths* (``mkdir -p``) in ONE command; ``Success`` for none.
@@ -288,7 +288,7 @@ class PosixFileOps(UserlandHost):
             return Result(status=Status.Success)
         cmd = "mkdir -p " + " ".join(self._q(p) for p in paths)
         result = await exec_own(self, cmd, user=user)
-        return Result(status=result.status, msg=result.value)
+        return Result(status=result.status, msg=result.output)
 
     @cli_exposed(help_="Remove path (`rm`); `--recursive` adds `-r`, `--force` adds `-f`.")
     async def rm(
@@ -298,20 +298,20 @@ class PosixFileOps(UserlandHost):
         flags = "".join(f for f, on in (("r", recursive), ("f", force)) if on)
         opt = f"-{flags} " if flags else ""
         result = await exec_own(self, f"rm {opt}{self._q(path)}")
-        return Result(status=result.status, msg=result.value)
+        return Result(status=result.status, msg=result.output)
 
     @cli_exposed(help_="Copy src to dst on the host (`cp`); `--recursive` adds `-r`.")
     async def cp(self, src: "str | Path", dst: "str | Path", *, recursive: bool = False) -> Result:
         """Copy *src* to *dst* on the host (``cp``; *recursive* → ``-r``)."""
         opt = "-r " if recursive else ""
         result = await exec_own(self, f"cp {opt}{self._q(src)} {self._q(dst)}")
-        return Result(status=result.status, msg=result.value)
+        return Result(status=result.status, msg=result.output)
 
     @cli_exposed(help_="Move or rename src to dst on the host (`mv`).")
     async def mv(self, src: "str | Path", dst: "str | Path") -> Result:
         """Move/rename *src* to *dst* on the host (``mv``)."""
         result = await exec_own(self, f"mv {self._q(src)} {self._q(dst)}")
-        return Result(status=result.status, msg=result.value)
+        return Result(status=result.status, msg=result.output)
 
     @cli_exposed(output_dir=False, help_="Print the text contents of path.")
     async def read_file(self, path: "str | Path") -> str:
@@ -381,8 +381,8 @@ class PosixFileOps(UserlandHost):
         )
         result = await exec_own(self, f"base64 {self._q(path)}")
         if not result.status.is_ok:
-            raise FileNotFoundError(f"read_file({path!r}) failed: {result.value}")
-        flattened = "".join((result.value or "").split())
+            raise FileNotFoundError(f"read_file({path!r}) failed: {result.output}")
+        flattened = "".join(result.output.split())
         try:
             decoded = base64.b64decode(flattened, validate=True)
         except binascii.Error as exc:
@@ -468,4 +468,4 @@ class PosixFileOps(UserlandHost):
         redirect = ">>" if append else ">"
         cmd = f"echo {encoded} | base64 -d {redirect} {self._q(path)}"
         result = await exec_own(self, cmd, log=LogMode.QUIET)
-        return Result(status=result.status, msg=result.value)
+        return Result(status=result.status, msg=result.output)

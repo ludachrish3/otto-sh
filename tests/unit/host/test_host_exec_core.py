@@ -71,7 +71,7 @@ class _Recording(BaseHost):
                 "owned": owned,
             }
         )
-        return CommandResult(status=Status.Success, value="out", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="out", command=cmd, retcode=0)
 
     async def _run_one(
         self,
@@ -93,7 +93,7 @@ class _Recording(BaseHost):
                 "owned": owned,
             }
         )
-        return CommandResult(status=Status.Success, value="out", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="out", command=cmd, retcode=0)
 
 
 class TestAmbientIdentity:
@@ -343,10 +343,10 @@ class TestOneCommandDifferential:
         e, r = host.exec_calls[0], host.run_calls[0]
         assert (e["cmd"], e["timeout"], e["expects"]) == (r["cmd"], r["timeout"], r["expects"])
         assert e["log"] == r["log"]
-        assert (exec_result.status, exec_result.retcode, exec_result.value) == (
+        assert (exec_result.status, exec_result.retcode, exec_result.output) == (
             run_result.status,
             run_result.retcode,
-            run_result.value,
+            run_result.output,
         )
 
     @pytest.mark.asyncio

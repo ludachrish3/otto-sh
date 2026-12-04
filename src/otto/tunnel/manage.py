@@ -126,7 +126,7 @@ async def _container_ip(container: Any) -> str:
         raise HostUnreachableError(
             f"host {container.parent.id!r} timed out inspecting container {container.id!r}"
         )
-    ip = result.value.strip() if result.is_ok else ""
+    ip = result.output.strip() if result.is_ok else ""
     if not ip:
         raise ValueError(f"container {container.id!r} has no resolvable network address")
     return ip
@@ -504,7 +504,7 @@ async def _require_tools(host: Any, carrier: TunnelCarrier) -> None:
         raise HostUnreachableError(
             f"host {host.id!r} timed out checking for {carrier.tools_description}"
         )
-    if not any(line.strip() == "ok" for line in result.value.splitlines()):
+    if not any(line.strip() == "ok" for line in result.output.splitlines()):
         raise HostCommandError(
             f"host {host.id!r} is missing {carrier.tools_description} (required for tunnels)"
         )
@@ -557,8 +557,8 @@ async def probe_port_budget(resolved: list[ResolvedHop]) -> PortBudget:
         if not result.is_ok:
             return _HostPorts(used=set(), ceiling=None)
         return _HostPorts(
-            used=parse_listening_ports(result.value),
-            ceiling=parse_ephemeral_ceiling(result.value),
+            used=parse_listening_ports(result.output),
+            ceiling=parse_ephemeral_ceiling(result.output),
         )
 
     replies = await asyncio.gather(*(probe(r) for r in resolved))
@@ -603,7 +603,7 @@ def _raise_launch_failure(resolved: list[ResolvedHop], proc: "_ProcSpec", result
     """Raise for a launch that ran but reported failure (TRY301: kept out of the try body)."""
     raise HostCommandError(
         f"host {_proc_host_name(resolved, proc)!r} failed to launch "
-        f"{proc.direction.value}/{proc.role.value}: {result.value!r}"
+        f"{proc.direction.value}/{proc.role.value}: {result.output!r}"
     )
 
 
@@ -673,7 +673,7 @@ async def _diagnose_missing(
         except Exception as e:  # noqa: BLE001 — diagnosis is best-effort by design
             logger.debug(f"otto tunnel: port diagnosis failed on {host_id!r}: {e}")
             return ""
-        return result.value if result.is_ok else ""
+        return result.output if result.is_ok else ""
 
     ordered = sorted(by_host)
     dumps = dict(zip(ordered, await asyncio.gather(*(dump(h) for h in ordered)), strict=True))
@@ -1199,7 +1199,7 @@ async def _reap(lab: "LabView", predicate: Any) -> RemovedReport:
             unreachable.add(host_id)
             continue
         if not result.is_ok:
-            logger.warning(f"otto tunnel: kill failed on host {host_id!r}: {result.value!r}")
+            logger.warning(f"otto tunnel: kill failed on host {host_id!r}: {result.output!r}")
             unreachable.add(host_id)
             continue
         killed[host_id] = sorted(pids)

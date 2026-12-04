@@ -345,7 +345,7 @@ def _probed_host(host_id, *products, cls=None, present=()):
             for i, p in enumerate(products)
         ]
         value = "\notto-cov-presence\n" + "\n".join(lines) + "\n"
-        return CommandResult(status=Status.Success, value=value, command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output=value, command=cmd, retcode=0)
 
     host.exec = AsyncMock(side_effect=_exec)
     for p in products:

@@ -58,7 +58,7 @@ class TestGlobalDryRun:
             # The banner used to sit in `.value`, where it read as the
             # command's output; reading a decline's answer now raises.
             with pytest.raises(CommandNotRunError):
-                _ = result.value
+                _ = result.output
 
     @pytest.mark.asyncio
     async def test_localhost_run_does_not_spawn_subprocess(self):
@@ -186,7 +186,7 @@ class TestGlobalDryRun:
             assert result.retcode == -1
             assert result.command == "ls -la"
             with pytest.raises(CommandNotRunError):
-                _ = result.value
+                _ = result.output
             assert host._connections._ssh_conn is None
 
     @pytest.mark.asyncio
@@ -704,7 +704,7 @@ class TestADryRunLogsWithTheCommandsOwnMode:
                     if "[DRY RUN] otto-one-decline" in r.getMessage()
                 ]
                 with pytest.raises(CommandNotRunError):
-                    _ = result.value
+                    _ = result.output
                 seen[name] = (records, result.status, result.retcode, result.command)
         finally:
             await session.close()
@@ -801,7 +801,7 @@ class TestALiveCommandLogsUnderOneModeOnEveryEntry:
                     for r in verbose.records
                     if "otto-live-out" in r.getMessage()
                 ]
-                seen[name] = (records, result.status, result.value)
+                seen[name] = (records, result.status, result.output)
         finally:
             await session.close()
             await host.close()
@@ -860,7 +860,7 @@ class TestALiveCommandLogsUnderOneModeOnEveryEntry:
                 ]:
                     asked.clear()
                     result = await issue()
-                    seen[(name, mode)] = (asked[-1:], result.value)
+                    seen[(name, mode)] = (asked[-1:], result.output)
         finally:
             await session.close()
             await host.close()
@@ -1287,7 +1287,7 @@ class TestADryRunInventsNoListingAndNoFileFact:
     behaviours — fabricate it, decline loudly, or never run the logic — only
     the middle one is available: the caller's `if` is the logic, and otto does
     not own it. The raise is `CommandNotRunError`, the same error the
-    primitive's own `.value` raises, so there is one vocabulary for "this was
+    primitive's own `.output` raises, so there is one vocabulary for "this was
     not measured" rather than two.
 
     Every test pairs the decline with a POSITIVE CONTROL against the same verb
@@ -1354,7 +1354,7 @@ class TestADryRunInventsNoListingAndNoFileFact:
         # answering, both still parse the former's output.
         host._run_one = AsyncMock(  # type: ignore[method-assign]
             return_value=CommandResult(
-                status=Status.Success, value="a.bin\nb.bin", command="fs ls /RAM:", retcode=0
+                status=Status.Success, output="a.bin\nb.bin", command="fs ls /RAM:", retcode=0
             )
         )
         assert await host.ls("/RAM:") == ["a.bin", "b.bin"]
@@ -1375,7 +1375,7 @@ class TestADryRunInventsNoListingAndNoFileFact:
         host = _zephyr_with_fs()
         host._run_one = AsyncMock(  # type: ignore[method-assign]
             return_value=CommandResult(
-                status=Status.Error, value="", command="fs ls /RAM:/nope", retcode=1
+                status=Status.Error, output="", command="fs ls /RAM:/nope", retcode=1
             )
         )
         assert await host.ls("/RAM:/nope") == []
@@ -1386,7 +1386,7 @@ class TestNotRunIsNotData:
     """The synthetic result must be unusable as a measurement.
 
     Status.NotRun is NOT ok (unlike Skipped, whose is_ok=True is load-bearing
-    for genuine skips), and reading .value raises at the exact line that
+    for genuine skips), and reading .output raises at the exact line that
     mistook a non-measurement for data. Positive controls pin the halves that
     must NOT change: Skipped stays ok, and a real CommandResult's value stays
     a plain read.
@@ -1403,12 +1403,12 @@ class TestNotRunIsNotData:
     def test_reading_value_raises_naming_command_and_host(self):
         nr = NotRunResult(status=Status.NotRun, command="uptime", retcode=-1, host_name="box")
         with pytest.raises(CommandNotRunError) as exc:
-            _ = nr.value
+            _ = nr.output
         assert "uptime" in str(exc.value)
         assert "box" in str(exc.value)
         # positive control: an ordinary CommandResult's value is a plain read
         assert (
-            CommandResult(status=Status.Success, value="ok", command="true", retcode=0).value
+            CommandResult(status=Status.Success, output="ok", command="true", retcode=0).output
             == "ok"
         )
 
@@ -1421,24 +1421,24 @@ class TestNotRunIsNotData:
         # tripwire if someone re-decorates NotRunResult with @dataclass (which
         # would make `value` a plain field again) or adds slots=True.
         nr = NotRunResult(
-            status=Status.NotRun, value="smuggled", command="c", retcode=-1, host_name="h"
+            status=Status.NotRun, output="smuggled", command="c", retcode=-1, host_name="h"
         )
         with pytest.raises(CommandNotRunError):
-            _ = nr.value
+            _ = nr.output
         assert "smuggled" not in repr(nr), "the payload survived in the instance"
 
 
 class TestNotRunIsStillAnObjectYouCanHandle:
     """Handling the object must never raise; reading the measurement must.
 
-    The generated dataclass dunders all reach through ``self.value``, so
+    The generated dataclass dunders all reach through ``self.output``, so
     before this class existed ``repr(nr)``, ``nr == nr``, ``hash(nr)`` and
     ``result in seen`` every one of them detonated -- reporting the mistake at
     a log line, an assertion or a set insertion that had parsed nothing. That
     is the same defect as the fabricated payload, pointed the other way.
 
     EVERY test here asserts BOTH halves against the same instance: the dunder
-    is safe AND ``.value`` still raises. A test that only proved ``repr``
+    is safe AND ``.output`` still raises. A test that only proved ``repr``
     works would pass just as happily against a NotRunResult that poisons
     nothing at all.
     """
@@ -1461,10 +1461,10 @@ class TestNotRunIsStillAnObjectYouCanHandle:
             assert "uptime" in rendering
             assert "box" in rendering
         with pytest.raises(CommandNotRunError):
-            _ = nr.value
+            _ = nr.output
         # positive control, same seam: a real result still renders its payload
         assert "'ok'" in repr(
-            CommandResult(status=Status.Success, value="ok", command="true", retcode=0)
+            CommandResult(status=Status.Success, output="ok", command="true", retcode=0)
         )
 
     def test_equality_is_safe_and_never_equates_a_decline_with_an_answer(self):
@@ -1475,12 +1475,12 @@ class TestNotRunIsStillAnObjectYouCanHandle:
         # THE ONE THAT MATTERS: `assert result == expected` must not accept a
         # decline in place of an answer, however well the other fields match.
         answered = CommandResult(
-            status=Status.NotRun, value="14:02:11 up 3 days", command="uptime", retcode=-1
+            status=Status.NotRun, output="14:02:11 up 3 days", command="uptime", retcode=-1
         )
         assert nr != answered
         assert answered != nr  # and the reflected comparison agrees
         with pytest.raises(CommandNotRunError):
-            _ = nr.value
+            _ = nr.output
 
     def test_hash_is_safe_agrees_with_equality_and_survives_a_set(self):
         nr, same, other = self._nr(), self._nr(), self._nr(host_name="other")
@@ -1489,7 +1489,7 @@ class TestNotRunIsStillAnObjectYouCanHandle:
         assert len({nr, other}) == 2  # different hosts do not
         assert nr in {same, other}  # `result in seen` must not detonate
         with pytest.raises(CommandNotRunError):
-            _ = nr.value
+            _ = nr.output
 
     def test_copying_survives_the_blanket_frozen_override(self):
         # copy and deepcopy rebuild through __reduce_ex__ and write the
@@ -1501,7 +1501,7 @@ class TestNotRunIsStillAnObjectYouCanHandle:
             assert clone == nr
             assert clone.host_name == "box"
             with pytest.raises(CommandNotRunError):
-                _ = clone.value
+                _ = clone.output
 
     def test_the_instance_rejects_every_assignment_declared_or_stray(self):
         nr = self._nr()
@@ -1520,7 +1520,7 @@ class TestNotRunIsStillAnObjectYouCanHandle:
         # positive control, same seam: the rest of the family already did this
         with pytest.raises(FrozenInstanceError):
             CommandResult(
-                status=Status.Success, value="ok", command="true", retcode=0
+                status=Status.Success, output="ok", command="true", retcode=0
             ).command = "x"
 
     def test_serialising_or_copying_the_measurement_still_raises(self):
@@ -1540,7 +1540,7 @@ class TestNotRunIsStillAnObjectYouCanHandle:
         with pytest.raises(CommandNotRunError):
             dataclasses.replace(nr, retcode=2)
         # positive control, same seam: both are ordinary on a real result
-        cr = CommandResult(status=Status.Success, value="ok", command="true", retcode=0)
+        cr = CommandResult(status=Status.Success, output="ok", command="true", retcode=0)
         assert dataclasses.asdict(cr)["output"] == "ok"
         assert dataclasses.replace(cr, command="false").command == "false"
 
@@ -1565,7 +1565,7 @@ class TestThePrimitiveDeclinesInsteadOfAnswering:
     the object under assertion is the product's own and not a double's.
 
     Each test carries a POSITIVE CONTROL against the same seam, because
-    "``.value`` raised" and "``is_ok`` was False" are both satisfied by a
+    "``.output`` raised" and "``is_ok`` was False" are both satisfied by a
     product that has stopped working entirely.
     """
 
@@ -1586,7 +1586,7 @@ class TestThePrimitiveDeclinesInsteadOfAnswering:
             assert result.command == "uptime"
             assert result.retcode == -1  # the codebase's "never ran" sentinel
             with pytest.raises(CommandNotRunError) as exc:
-                _ = result.value
+                _ = result.output
             # The error names BOTH halves of "which non-measurement is this",
             # so the traceback line is actionable without the surrounding code.
             assert "uptime" in str(exc.value)
@@ -1598,7 +1598,7 @@ class TestThePrimitiveDeclinesInsteadOfAnswering:
         # raised unconditionally would pass every assertion above.
         real = await LocalHost().exec("echo otto-lives")
         assert real.is_ok is True
-        assert "otto-lives" in real.value
+        assert "otto-lives" in real.output
 
     @pytest.mark.asyncio
     async def test_the_decline_still_announces_at_the_callers_folded_mode(self):
@@ -1645,7 +1645,7 @@ class TestThePrimitiveDeclinesInsteadOfAnswering:
         # This is the half that must not move -- Skipped.is_ok is load-bearing
         # for test steps and trailing transfer entries everywhere.
         genuine = Results.collect(
-            items=[CommandResult(status=Status.Skipped, value="", command="c", retcode=-1)]
+            items=[CommandResult(status=Status.Skipped, output="", command="c", retcode=-1)]
         )
         assert genuine.status is Status.Success  # no non-ok entry to inherit from
         assert genuine.is_ok is True
@@ -1695,7 +1695,7 @@ class TestThePrimitiveDeclinesInsteadOfAnswering:
             assert direct.status is Status.NotRun
             assert direct.command == "uptime", "the decline named the docker-exec wrapper"
             with pytest.raises(CommandNotRunError) as exc:
-                _ = direct.value
+                _ = direct.output
             assert "docker exec" not in str(exc.value)
 
             # POSITIVE CONTROL, same host: the public path is unchanged and
@@ -1718,7 +1718,7 @@ class TestThePrimitiveDeclinesInsteadOfAnswering:
             assert result.status is Status.NotRun
             assert result.is_ok is False
             with pytest.raises(CommandNotRunError) as exc:
-                _ = result.value
+                _ = result.output
             assert "/proc/modules" in str(exc.value)
             assert host.name in str(exc.value)
             assert host._connections._ssh_conn is None
@@ -1728,7 +1728,7 @@ class TestThePrimitiveDeclinesInsteadOfAnswering:
         # "asked and could not tell", which is a different answer from "never
         # asked" and must stay distinguishable from it.
         failed = CommandResult(
-            status=Status.Failed, value="cat: no such file", command="c", retcode=1
+            status=Status.Failed, output="cat: no such file", command="c", retcode=1
         )
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(UnixHost, "exec", lambda self, *a, **kw: _async(failed))
@@ -2235,7 +2235,7 @@ class _RecordingShellSession(ShellSession):
         exec_input=None,
     ) -> CommandResult:
         self.ran.append(cmd)
-        return CommandResult(status=Status.Success, value=self._output, command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output=self._output, command=cmd, retcode=0)
 
     async def send(self, text: str) -> None:
         self.sent.append(text)
@@ -2380,7 +2380,7 @@ class TestADryRunOpensNoSessionOnAnyHost:
             probes.append(cmd)
             # The stack is up: the probe answers with a container id.
             return CommandResult(
-                status=Status.Success, value="abc123def456\n", command=cmd, retcode=0
+                status=Status.Success, output="abc123def456\n", command=cmd, retcode=0
             )
 
         parent.exec = recording_exec
@@ -2543,7 +2543,7 @@ class TestTheDeclinedHandleIsUsableAndNeverMistakenForALiveOne:
         assert results.status is Status.NotRun, "the aggregate read as ok"
         for r in results:
             with pytest.raises(CommandNotRunError):
-                _ = r.value
+                _ = r.output
         assert any("[DRY RUN] ip addr" in ln for ln in console.lines()), (
             f"the declined session produced no preview: {console.lines()}"
         )
@@ -2741,7 +2741,7 @@ class TestADryRunDrivesNoSessionItAlreadyHolds:
         assert declined.retcode == -1
         assert declined.command == "rm -rf /var/tmp/x"
         with pytest.raises(CommandNotRunError):
-            _ = declined.value
+            _ = declined.output
         assert any("[DRY RUN] rm -rf /var/tmp/x" in ln for ln in console.lines()), (
             f"the session's dry run said nothing: {console.lines()}"
         )
@@ -2749,7 +2749,7 @@ class TestADryRunDrivesNoSessionItAlreadyHolds:
         # POSITIVE CONTROL, same session, same transport, no dry run.
         real = (await session.run("uname -a")).only
         assert transport.ran == ["uname -a"], "the session ran nothing even WITHOUT --dry-run"
-        assert real.value == "real output"
+        assert real.output == "real output"
 
     @pytest.mark.asyncio
     async def test_a_sequence_declines_every_command_and_folds_not_ok(self):

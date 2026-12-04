@@ -54,7 +54,7 @@ class _Host:
     async def exec(self, cmd: str, timeout: float, log: object) -> CommandResult:
         self.commands.append(cmd)
         status = Status.Failed if self.failing and self.failing in cmd else Status.Success
-        return CommandResult(status=status, value=self.answers.get(cmd, ""), command=cmd)
+        return CommandResult(status=status, output=self.answers.get(cmd, ""), command=cmd)
 
 
 @pytest.mark.asyncio
