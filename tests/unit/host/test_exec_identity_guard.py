@@ -21,11 +21,15 @@ from pathlib import Path
 import pytest
 
 from otto.host.command_frame import IDENTITY_MARK_PREFIX, BashFrame, ExecInput
+from otto.host.exit_status import ran_to_its_end
 from otto.host.login_proxy import LoginProxyError, prove_identity
+from otto.host.parsing import parsed_result
 from otto.host.session import NEVER_RAN
+from otto.utils import Status
 from tests._fixtures.interactive_shell import SHELLS
 from tests.unit.host._pty_session import PTY_SHELLS, PtySession, pty_session
 from tests.unit.host._sessions import proxy_io, session_manager
+from tests.unit.host.test_parsing import Row
 
 GUARD_SHELLS = [name for name in PTY_SHELLS if name in {"bash", "dash", "busybox-sh", "mksh"}]
 """The shells the guard is checked on: bash, dash, BusyBox ash and mksh, as the pty matrix has
@@ -77,6 +81,9 @@ async def test_a_guarded_exec_runs_only_in_the_shell_that_carries_the_mark(
             cmd=f"echo ran > {tmp_path}/second", exec_input=guarded, timeout=10
         )
         assert skipped.value == NEVER_RAN
+        assert skipped.status is Status.Failed
+        assert not ran_to_its_end(skipped)
+        assert parsed_result(skipped, list[Row]) is skipped
         assert not (tmp_path / "second").exists()
         assert session.identity_lost
         assert session.alive, "the shell underneath still answers: only the mark tells them apart"
@@ -125,6 +132,9 @@ async def test_only_the_alias_answers_the_guard(name: str, tmp_path: Path):
             cmd=f"echo ran > {tmp_path}/below", exec_input=guarded, timeout=10
         )
         assert skipped.value == NEVER_RAN
+        assert skipped.status is Status.Failed
+        assert not ran_to_its_end(skipped)
+        assert parsed_result(skipped, list[Row]) is skipped
         assert not (tmp_path / "below").exists()
 
 

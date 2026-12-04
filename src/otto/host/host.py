@@ -167,14 +167,41 @@ class _TerminalChoice(TypedDict, total=False):
     terminal: bool
 
 
-def _terminal_choice(terminal: bool | None) -> _TerminalChoice:
-    """Return the ``terminal=`` keyword to pass on for a caller's choice; nothing when unset.
+def _set_choices(**keywords: Any) -> dict[str, Any]:
+    """Return the *keywords* a caller set: every one that is not ``None``.
 
-    An unset choice is passed to nobody, so every receiver that predates the
-    switch (a session manager's stand-in, an override of the per-command
-    hook) sees the call it always saw.
+    The one rule for a choice passed on: an unset choice is passed to nobody,
+    so every receiver that predates the keyword (a session manager's
+    stand-in, an override of a public method or of the per-command hook)
+    sees the call it always saw.
     """
-    return {} if terminal is None else {"terminal": terminal}
+    return {name: value for name, value in keywords.items() if value is not None}
+
+
+def _terminal_choice(terminal: bool | None) -> _TerminalChoice:
+    """Return the ``terminal=`` keyword to pass on for a caller's choice; nothing when unset."""
+    return cast("_TerminalChoice", _set_choices(terminal=terminal))
+
+
+class _ParseChoice(TypedDict, total=False):
+    """The ``parse=`` keyword a call passes on, absent when the caller asked for no parsing."""
+
+    parse: Any
+
+
+def _parse_choice(parse: Any) -> _ParseChoice:
+    """Return the ``parse=`` keyword to pass on for a caller's spec; nothing when unset."""
+    return cast("_ParseChoice", _set_choices(parse=parse))
+
+
+def _parsed(result: CommandResult, spec: Any) -> CommandResult:
+    """Return *result* with *spec* applied to its output; *result* itself for no *spec*."""
+    if spec is None:
+        return result
+    # Imported here: only a call that parses loads the parsing engine.
+    from .parsing import parsed_result
+
+    return parsed_result(result, spec)
 
 
 class _OwnedChoice(TypedDict, total=False):
@@ -685,6 +712,9 @@ class ShellCommand:
     log: "LogMode | None" = None
     """Per-command logging disposition. ``None`` inherits the run-level ``log`` value."""
 
+    parse: Any = None
+    """Per-command parse spec. ``None`` takes the call's ``parse``."""
+
 
 _EXPECT_PAIR_LEN = 2
 """An ``Expect`` is exactly ``(pattern, response)`` — see :data:`Expect`."""
@@ -796,6 +826,7 @@ def _resolve_command(
     default_expects: "Expect | list[Expect] | None",
     default_timeout: float | None,
     default_log: LogMode = LogMode.NORMAL,
+    default_parse: Any = None,
 ) -> ShellCommand:
     """Coerce ``item`` to a ``ShellCommand`` whose ``None`` fields inherit from defaults.
 
@@ -810,13 +841,18 @@ def _resolve_command(
     """
     if isinstance(item, str):
         return ShellCommand(
-            cmd=item, expects=default_expects, timeout=default_timeout, log=default_log
+            cmd=item,
+            expects=default_expects,
+            timeout=default_timeout,
+            log=default_log,
+            parse=default_parse,
         )
     return ShellCommand(
         cmd=item.cmd,
         expects=item.expects if item.expects is not None else default_expects,
         timeout=(_validate_timeout(item.timeout) if item.timeout is not None else default_timeout),
         log=command_log_mode(item.log, default_log),
+        parse=item.parse if item.parse is not None else default_parse,
     )
 
 
@@ -837,6 +873,8 @@ class _PreparedCommand:
     """:func:`command_log_mode` of the command's own mode and the call's, decided once."""
     reads_credential_fd: bool = False
     """The elevation's :attr:`ElevatedCommand.reads_credential_fd`; ``False`` unelevated."""
+    parse: Any = None
+    """The command's parse spec, applied to its finished result; ``None`` parses nothing."""
 
 
 def _prepared(sc: ShellCommand, elevated: ElevatedCommand | None = None) -> _PreparedCommand:
@@ -844,13 +882,14 @@ def _prepared(sc: ShellCommand, elevated: ElevatedCommand | None = None) -> _Pre
     caller = _normalize_expects(sc.expects)
     if elevated is None:
         plain: list[Expect | CredentialExpect] | None = None if caller is None else [*caller]
-        return _PreparedCommand(sc.cmd, plain, sc.timeout, command_log_mode(sc.log))
+        return _PreparedCommand(sc.cmd, plain, sc.timeout, command_log_mode(sc.log), parse=sc.parse)
     return _PreparedCommand(
         elevated.command,
         [*elevated.expects, *(caller or [])],
         sc.timeout,
         command_log_mode(sc.log),
         reads_credential_fd=elevated.reads_credential_fd,
+        parse=sc.parse,
     )
 
 
@@ -898,7 +937,7 @@ async def _run_cmds_with_budget(
             entries.append(
                 CommandResult(
                     status=Status.Error,
-                    value="Skipped: cumulative timeout budget exhausted",
+                    output="Skipped: cumulative timeout budget exhausted",
                     command=sc.cmd,
                     retcode=-1,
                     timed_out=True,
@@ -1120,6 +1159,7 @@ class Host(Protocol):
         sudo: bool = False,
         user: str | None = None,
         terminal: bool | None = None,
+        parse: Any = None,
     ) -> Results:
         """Run one or more commands on the host and collect their results.
 
@@ -1164,6 +1204,17 @@ class Host(Protocol):
                 with its own shell state; on the local host it is the one
                 session there is. A value the host cannot give is refused by
                 name before anything is sent — see :ref:`terminal-switch`.
+            parse: What to make of each command's output, carried in the result's
+                ``parsed``: a :class:`~otto.host.parsing.Parsed` subclass (its
+                pattern's first match), ``list[Sub]`` (every match; ``[]`` for
+                none) or any other callable (its return value). A
+                :attr:`ShellCommand.parse` takes precedence. Output the spec
+                does not match fails the result (``Failed``, its output and
+                return code kept, ``msg`` naming the mismatch). A command that
+                timed out or never ran is not parsed. ``None`` (the default)
+                parses nothing. A subclass that replaces this method gets
+                parsing only by accepting ``parse`` and passing it to
+                ``super()``.
 
         Returns:
             A :class:`~otto.result.Results` aggregating one :class:`~otto.result.CommandResult`
@@ -1186,6 +1237,7 @@ class Host(Protocol):
         sudo: bool = False,
         user: str | None = None,
         terminal: bool | None = None,
+        parse: Any = None,
     ) -> CommandResult:
         """Run ONE command: on a session of its own where the host can open more than one.
 
@@ -1222,6 +1274,17 @@ class Host(Protocol):
                 refused where the host has no session without one or the call
                 needs a terminal (a prompt to answer, an elevation, a switched
                 user) — see :ref:`terminal-switch`.
+            parse: What to make of the command's output, carried in the result's
+                ``parsed``: a :class:`~otto.host.parsing.Parsed` subclass (its
+                pattern's first match), ``list[Sub]`` (every match; ``[]`` for
+                none) or any other callable (its return value). A
+                :attr:`ShellCommand.parse` takes precedence. Output the spec
+                does not match fails the result (``Failed``, its output and
+                return code kept, ``msg`` naming the mismatch). A command that
+                timed out or never ran is not parsed. ``None`` (the default)
+                parses nothing. A subclass that replaces this method gets
+                parsing only by accepting ``parse`` and passing it to
+                ``super()``.
 
         Returns:
             A :class:`~otto.result.CommandResult`; ``value`` holds the output.
@@ -2503,6 +2566,7 @@ class BaseHost(ABC):
         sudo: bool = False,
         user: str | None = None,
         terminal: bool | None = None,
+        parse: Any = None,
         _own: bool = False,
     ) -> Results:
         """Execute one or more commands on the host via the persistent shell session.
@@ -2559,6 +2623,17 @@ class BaseHost(ABC):
                 with its own shell state; on the local host it is the one
                 session there is. A value the host cannot give is refused by
                 name before anything is sent — see :ref:`terminal-switch`.
+            parse: What to make of each command's output, carried in the result's
+                ``parsed``: a :class:`~otto.host.parsing.Parsed` subclass (its
+                pattern's first match), ``list[Sub]`` (every match; ``[]`` for
+                none) or any other callable (its return value). A
+                :attr:`ShellCommand.parse` takes precedence. Output the spec
+                does not match fails the result (``Failed``, its output and
+                return code kept, ``msg`` naming the mismatch). A command that
+                timed out or never ran is not parsed. ``None`` (the default)
+                parses nothing. A subclass that replaces this method gets
+                parsing only by accepting ``parse`` and passing it to
+                ``super()``.
             _own: otto's own call (:func:`~otto.host.host.exec_own`,
                 :func:`~otto.host.host.run_own`); an override that takes it
                 passes it to ``super()``.
@@ -2609,6 +2684,7 @@ class BaseHost(ABC):
                 sudo=sudo,
                 user=user,
                 **_terminal_choice(terminal),
+                **_parse_choice(parse),
                 owned=_own,
             )
 
@@ -2622,6 +2698,7 @@ class BaseHost(ABC):
         sudo: bool,
         user: str | None,
         terminal: bool | None = None,
+        parse: Any = None,
         owned: bool = False,
     ) -> Results:
         """Run :meth:`run`'s body, inside the turn :meth:`run` took.
@@ -2635,7 +2712,7 @@ class BaseHost(ABC):
         capabilities = type(self).capabilities
         single = isinstance(cmds, (str, ShellCommand))
         resolved = [
-            _resolve_command(c, default_expects, timeout if single else None, log)
+            _resolve_command(c, default_expects, timeout if single else None, log, parse)
             for c in ([cmds] if isinstance(cmds, (str, ShellCommand)) else cmds)
         ]
         self._refuse_options(
@@ -2667,6 +2744,7 @@ class BaseHost(ABC):
                     "log": log,
                     "sudo": sudo,
                     **_terminal_choice(terminal),
+                    **_parse_choice(parse),
                 }
                 async with self.as_user(user=user):
                     if owned:
@@ -2688,7 +2766,7 @@ class BaseHost(ABC):
             await self._prepare_elevation()
 
         async def _run_pc(pc: _PreparedCommand, t: float) -> CommandResult:
-            return await self._run_one(
+            ran = await self._run_one(
                 pc.cmd,
                 expects=pc.expects,
                 timeout=t,
@@ -2703,6 +2781,7 @@ class BaseHost(ABC):
                 **_terminal_choice(terminal),
                 **_owned_choice(owned),
             )
+            return _parsed(ran, pc.parse)
 
         if single:
             one = self._apply_sudo(resolved[0]) if sudo else _prepared(resolved[0])
@@ -2844,6 +2923,7 @@ class BaseHost(ABC):
             ),
         ] = None,
         terminal: Annotated[bool | None, Opt(help=_TERMINAL_HELP)] = None,
+        parse: Annotated[Any, Exclude] = None,
         _own: Annotated[bool, Exclude] = False,
     ) -> CommandResult:
         """Run ONE command: on a session of its own where the host can open more than one.
@@ -2887,6 +2967,17 @@ class BaseHost(ABC):
                 refused where the host has no session without one or the call
                 needs a terminal (a prompt to answer, an elevation, a switched
                 user) — see :ref:`terminal-switch`.
+            parse: What to make of the command's output, carried in the result's
+                ``parsed``: a :class:`~otto.host.parsing.Parsed` subclass (its
+                pattern's first match), ``list[Sub]`` (every match; ``[]`` for
+                none) or any other callable (its return value). A
+                :attr:`ShellCommand.parse` takes precedence. Output the spec
+                does not match fails the result (``Failed``, its output and
+                return code kept, ``msg`` naming the mismatch). A command that
+                timed out or never ran is not parsed. ``None`` (the default)
+                parses nothing. A subclass that replaces this method gets
+                parsing only by accepting ``parse`` and passing it to
+                ``super()``.
             _own: otto's own call (:func:`~otto.host.host.exec_own`,
                 :func:`~otto.host.host.run_own`); an override that takes it
                 passes it to ``super()``.
@@ -2916,6 +3007,7 @@ class BaseHost(ABC):
                 sudo=sudo,
                 user=user,
                 **_terminal_choice(terminal),
+                **_parse_choice(parse),
                 owned=_own,
             )
 
@@ -2928,6 +3020,7 @@ class BaseHost(ABC):
         log: LogMode = LogMode.NORMAL,
         sudo: bool = False,
         user: str | None = None,
+        parse: Any = None,
         exec_log: "ExecLogContext | None" = None,
         on_typed: "Callable[[], None] | None" = None,
     ) -> CommandResult:
@@ -2948,6 +3041,7 @@ class BaseHost(ABC):
                 sudo=sudo,
                 user=user,
                 terminal_by_need=True,
+                **_parse_choice(parse),
                 owned=True,
                 exec_log=exec_log,
                 on_typed=on_typed,
@@ -3034,6 +3128,7 @@ class BaseHost(ABC):
         sudo: bool,
         user: str | None,
         terminal: bool | None = None,
+        parse: Any = None,
         terminal_by_need: bool = False,
         owned: bool = False,
         exec_log: "ExecLogContext | None" = None,
@@ -3052,7 +3147,7 @@ class BaseHost(ABC):
         """
         user = self._effective_exec_user(user)
         timeout = _validate_timeout(timeout)
-        sc = _resolve_command(cmd, _normalize_expects(expects), timeout, log)
+        sc = _resolve_command(cmd, _normalize_expects(expects), timeout, log, parse)
         self._refuse_options(
             [sc], call_expects=_normalize_expects(expects), sudo=sudo, user=user, verb="exec"
         )
@@ -3086,7 +3181,7 @@ class BaseHost(ABC):
         exec_input = replace(exec_input, credential=pc.reads_credential_fd)
         if is_dry_run():
             return self._dry_run_result(pc.cmd, pc.log)
-        return await self._exec_one(
+        ran = await self._exec_one(
             pc.cmd,
             timeout=pc.timeout if pc.timeout is not None else timeout,
             log=pc.log,
@@ -3097,6 +3192,7 @@ class BaseHost(ABC):
             exec_input=exec_input,
             **_owned_choice(owned),
         )
+        return _parsed(ran, pc.parse)
 
     def _terminal_limitation(
         self,
@@ -5324,6 +5420,7 @@ class ExecOwnOptions(TypedDict, total=False):
     expects: "Expect | list[Expect] | None"
     sudo: bool
     user: str | None
+    parse: Any
 
 
 class RunOwnOptions(TypedDict, total=False):
@@ -5335,6 +5432,7 @@ class RunOwnOptions(TypedDict, total=False):
     sudo: bool
     user: str | None
     terminal: bool | None
+    parse: Any
 
 
 async def _own_call(

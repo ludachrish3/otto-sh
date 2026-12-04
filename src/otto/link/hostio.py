@@ -39,7 +39,7 @@ class LinkCommandFailedError(OttoError, RuntimeError):
     reachable host, never a scan the caller may quietly skip.
 
     Domain-named rather than reusing
-    :class:`~otto.host.errors.HostCommandError`: an ``except`` around
+    :class:`~otto.result.HostCommandError`: an ``except`` around
     ``impair_link`` should be able to mean "link work failed" without also
     catching every unrelated host command a future implementation runs.
     """

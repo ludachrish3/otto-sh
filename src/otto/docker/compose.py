@@ -887,7 +887,7 @@ async def compose_down(
     """
     settings = project.docker_settings
     if not settings.composes:
-        return CommandResult(status=Status.Skipped, value="", command="", retcode=-1)
+        return CommandResult(status=Status.Skipped, output="", command="", retcode=-1)
 
     parent_host = _project_parent_host(lab, parent)
     proj = project_name or get_user_compose_project(project_name=project.name)
@@ -929,7 +929,9 @@ async def compose_down(
         logger.error(  # noqa: TRY400 — see above
             f"[docker] cannot stage compose files to tear {proj} down: {e}"
         )
-        return CommandResult(status=Status.Failed, value=str(e), command="", retcode=1)
+        return CommandResult(
+            status=Status.Failed, output=str(e), command="", retcode=1, _ended=False
+        )
     # Through the files just staged, so only what they declare goes; then the
     # hosts that came from this stack are unregistered (the use-case teardown
     # sweeps `<parent>.<usecase>.` instead).
@@ -1660,7 +1662,7 @@ async def staging_to_remove(host: Host, project: Project) -> StagingSurvey:
 
     Raises:
         ~otto.result.CommandNotRunError: this is a dry run (nothing was read).
-        ~otto.host.errors.HostCommandError: the listing of staging roots failed.
+        ~otto.result.HostCommandError: the listing of staging roots failed.
     """
     from .staging import compose_staging_root, present_roots_command
 

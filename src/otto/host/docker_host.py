@@ -35,7 +35,7 @@ from dataclasses import (
     replace,
 )
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from typing_extensions import final, override
 
@@ -1096,6 +1096,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
             ),
         ] = None,
         terminal: Annotated["bool | None", Opt(help=_TERMINAL_HELP)] = None,
+        parse: Annotated[Any, Exclude] = None,
     ) -> CommandResult:
         """See :meth:`~otto.host.host.BaseHost.exec`.
 
@@ -1132,10 +1133,22 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
                     f"choose the user; pass one"
                 ) from None
             return await super(DockerContainerHost, self).exec(
-                cmd, expects=expects, timeout=timeout, log=log, user=ROOT_LOGIN, terminal=terminal
+                cmd,
+                expects=expects,
+                timeout=timeout,
+                log=log,
+                user=ROOT_LOGIN,
+                terminal=terminal,
+                parse=parse,
             )
         return await super(DockerContainerHost, self).exec(
-            cmd, expects=expects, timeout=timeout, log=log, user=user, terminal=terminal
+            cmd,
+            expects=expects,
+            timeout=timeout,
+            log=log,
+            user=user,
+            terminal=terminal,
+            parse=parse,
         )
 
     @override

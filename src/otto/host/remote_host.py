@@ -506,9 +506,9 @@ class RemoteHost(BaseHost):
         failure = await self._verify_outcome()
         if failure is None:
             return CommandResult(
-                status=Status.Success, value="Connection successful", command="connect", retcode=0
+                status=Status.Success, output="Connection successful", command="connect", retcode=0
             )
-        return CommandResult(status=Status.Error, value=str(failure), command="connect", retcode=1)
+        return CommandResult(status=Status.Error, output=str(failure), command="connect", retcode=1)
 
     async def _verify_outcome(self) -> Exception | None:
         """:meth:`verify_connection`'s probe and log lines: ``None``, or the failure."""

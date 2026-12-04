@@ -1,46 +1,42 @@
-"""AppShell parsing engine — ``Parsed`` models and the ``parse=`` dispatch.
+"""AppShell: an application's own prompt (mysql, ``python3``) driven inside a shell session.
 
-This module holds both halves of otto's AppShell feature: the *parsing half* —
-regex-backed pydantic models (:class:`Parsed`) and the functions that turn REPL
-output into typed objects — and the interactive :class:`AppShell` REPL that
-wraps an application (mysql, ``python3``) living inside an already-open shell
+:class:`AppShell` wraps an application living inside an already-open shell
 session, driving it with :meth:`AppShell.cmd` and locking out the session's
-sentinel-framed ``run`` while attached.
+sentinel-framed ``run`` while attached. :meth:`AppShell.cmd` parses a line's
+output through :func:`otto.host.parsing.parsed_result`, the one parse-and-fail
+for every command result.
 
-A :class:`Parsed` subclass pairs a pydantic model with the compiled regex that
-produces it. Named groups feed same-named fields; pydantic converts the
-captured strings to the field types. A field typed as another ``Parsed``
-subclass — or ``list[Sub]`` / ``Sub | None`` — is parsed *recursively* from the
-region its group captured, so composite REPL output (mysql's bordered table
-*and* its trailing stats line, say) maps to a nested object graph.
-
-The public entry point is :func:`apply_parse`, which dispatches on the shape of
-the ``parse=`` spec:
-
-* a ``Parsed`` subclass  -> single :func:`parse_one` (``pattern.search``);
-* ``list[Sub]``          -> :func:`parse_all` (``pattern.finditer``), where the
-  empty list is a valid "zero rows" answer;
-* any other callable     -> called as an escape hatch, its return value used
-  verbatim and any exception surfaced as :class:`ParseMismatch`.
+The parsing engine (:class:`Parsed`, :func:`apply_parse`, :func:`parse_one`,
+``parse_all`` and ``ParseMismatch``) lives in ``otto.host.parsing``; this
+module re-exports those names, the same objects, so their old import path
+keeps working.
 """
 
 import asyncio
 import re
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Any, ClassVar, get_args, get_origin
+from typing import TYPE_CHECKING, Any, ClassVar
 
-from pydantic import ValidationError
-from typing_extensions import Self, override
+from typing_extensions import Self
 
-from otto.models.base import OttoModel
 from otto.result import ShellResult
-from otto.utils import Status, annotation_is_subclass, unwrap_optional
+from otto.utils import Status
 
 from ..errors import OttoError
 from .command_frame import _ANSI_RE
 from .connections import teardown_step
 from .host import DEFAULT_COMMAND_TIMEOUT
+from .parsing import (  # noqa: F401 — the parsing engine's old import path: the same objects
+    Parsed,
+    ParseMismatch,
+    _parse_region,
+    _parsed_reader,
+    apply_parse,
+    parse_all,
+    parse_one,
+    parsed_result,
+)
 
 if TYPE_CHECKING:
     from .session import HostSession
@@ -55,155 +51,6 @@ __all__ = [
     "apply_parse",
     "parse_one",
 ]
-
-
-class ParseMismatch(OttoError, ValueError):  # noqa: N818 — spec-mandated public name; an `Error` suffix would break the documented AppShell API
-    """Output did not match the model's pattern (or the callable raised)."""
-
-
-class Parsed(OttoModel):
-    """A pydantic model plus the regex that produces it.
-
-    Named groups feed same-named fields; a field typed as another ``Parsed``
-    subclass (or ``list[Sub]`` / ``Sub | None``) is recursively parsed from the
-    region its group captured. Subclasses must define ``pattern`` as a compiled
-    :class:`re.Pattern`; a class-definition-time check enforces that the
-    pattern's named groups are a subset of the field names (typo guard) and a
-    superset of the required fields (so pattern/model drift is impossible).
-    Because every subclass self-checks at its own definition, nested models are
-    validated automatically at each level.
-    """
-
-    pattern: ClassVar[re.Pattern[str]]
-
-    @classmethod
-    @override
-    def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
-        super().__pydantic_init_subclass__(**kwargs)
-        pattern = getattr(cls, "pattern", None)
-        if not isinstance(pattern, re.Pattern):
-            raise TypeError(f"{cls.__name__} must define a compiled ClassVar 'pattern'")
-        groups = set(pattern.groupindex)
-        fields = set(cls.model_fields)
-        required = {name for name, field in cls.model_fields.items() if field.is_required()}
-        if groups - fields:
-            raise TypeError(
-                f"{cls.__name__}: pattern named groups {sorted(groups - fields)} "
-                f"have no matching field"
-            )
-        if required - groups:
-            raise TypeError(
-                f"{cls.__name__}: required fields {sorted(required - groups)} "
-                f"have no pattern named group"
-            )
-        # A ``list[X]`` field means "finditer the sub-model's pattern over the
-        # region", so ``X`` must itself be a ``Parsed`` subclass; a scalar
-        # element (``list[int]``) has no sub-pattern and is meaningless in the
-        # region engine. Reject it LOUDLY here — otherwise it would fall through
-        # ``_parse_region`` to a raw region string and, post the ValidationError
-        # -> ParseMismatch wrap, silently downgrade an authoring error into a
-        # quiet failed result.
-        for field, info in cls.model_fields.items():
-            inner = unwrap_optional(info.annotation)
-            if get_origin(inner) is not list or _parsed_reader(inner) is not None:
-                continue
-            (element,) = get_args(inner)
-            raise TypeError(
-                f"{cls.__name__}.{field}: list fields must contain a Parsed subclass, got {element}"
-            )
-
-
-def _parsed_reader(spec: Any) -> "Callable[[str], Any] | None":
-    """Return what reads text into *spec* when it is ``Sub`` or ``list[Sub]`` of a Parsed ``Sub``.
-
-    The one decision between the two shapes, for a ``parse=`` spec
-    (:func:`apply_parse`) and a field annotation (:func:`_parse_region`)
-    alike; ``None`` for anything else, a generic alias such as
-    ``dict[str, int]`` included (:func:`~otto.utils.annotation_is_subclass`).
-    """
-    if get_origin(spec) is list:
-        (element,) = get_args(spec)
-        if annotation_is_subclass(element, Parsed):
-            return lambda text: parse_all(element, text)
-        return None
-    if annotation_is_subclass(spec, Parsed):
-        return lambda text: parse_one(spec, text=text)
-    return None
-
-
-def _parse_region(annotation: Any, region: str | None) -> Any:
-    """Interpret one group's captured ``region`` per its field ``annotation``.
-
-    A ``None`` region (an optional group that did not participate) is passed
-    through as ``None``. A ``Parsed``-typed field recurses via
-    :func:`parse_one`; a ``list[Sub]`` field via :func:`parse_all`; any scalar
-    field keeps the raw string for pydantic to convert.
-    """
-    if region is None:
-        return None
-    reader = _parsed_reader(unwrap_optional(annotation))
-    return region if reader is None else reader(region)
-
-
-def _from_match(model: type[Parsed], match: re.Match[str]) -> Parsed:
-    """Build ``model`` from a match, recursing into nested ``Parsed`` fields.
-
-    Only named groups (guaranteed a subset of the field names by the
-    class-definition check) contribute to the data dict; fields without a
-    matching group keep their defaults.
-    """
-    data = {
-        name: _parse_region(model.model_fields[name].annotation, region)
-        for name, region in match.groupdict().items()
-    }
-    try:
-        return model(**data)
-    except ValidationError as exc:
-        # The regex matched but a captured string failed type conversion — a
-        # DATA problem per spec §10, not a state problem. Surface it as the
-        # uniform in-band failure signal so ``cmd`` returns a failed
-        # ShellResult instead of leaking a raw pydantic ValidationError. This
-        # routes parse_one, parse_all, and nested sub-model construction alike.
-        raise ParseMismatch(f"{model.__name__}: matched but validation failed: {exc}") from exc
-
-
-def parse_one(model: type[Parsed], *, text: str) -> Parsed:
-    """Search ``text`` with ``model.pattern`` and build a single instance.
-
-    Raises :class:`ParseMismatch` (naming the pattern) if nothing matches.
-    """
-    match = model.pattern.search(text)
-    if match is None:
-        raise ParseMismatch(f"{model.__name__}: no match for pattern {model.pattern.pattern!r}")
-    return _from_match(model, match)
-
-
-def parse_all(model: type[Parsed], text: str) -> list[Parsed]:
-    """Return one ``model`` per ``finditer`` match; the empty list is valid."""
-    return [_from_match(model, match) for match in model.pattern.finditer(text)]
-
-
-def apply_parse(spec: Any, *, text: str) -> Any:
-    """Apply a ``parse=`` spec to ``text`` and return the parsed value.
-
-    ``spec`` is a :class:`Parsed` subclass (single :func:`parse_one`), a
-    ``list[Sub]`` of one (:func:`parse_all`), or any other callable used as an
-    escape hatch — its exceptions are wrapped in :class:`ParseMismatch`.
-    """
-    reader = _parsed_reader(spec)
-    if reader is not None:
-        return reader(text)
-    if get_origin(spec) is list:
-        (element,) = get_args(spec)
-        raise TypeError(f"list parse spec element must be a Parsed subclass, got {element!r}")
-    if callable(spec):
-        try:
-            return spec(text)
-        except Exception as exc:
-            # Name the exception type so a bare ``KeyError('x')`` reports
-            # "KeyError: 'x'" rather than the opaque "'x'" (M12-2).
-            raise ParseMismatch(f"{type(exc).__name__}: {exc}") from exc
-    raise TypeError(f"unsupported parse spec: {spec!r}")
 
 
 class AppShellActiveError(OttoError, RuntimeError):
@@ -565,15 +412,7 @@ class AppShell:
         # terminal's mapping (a newline read back as CR LF) is then undone
         # once on what is left, as for an application that exited above.
         body = self._session._unmapped(self._strip_output(text, out))  # noqa: SLF001 — intra-package: undo the terminal mapping once
-        if parse is None:
-            return ShellResult(status=Status.Success, value=body, command=text, output=body)
-        try:
-            value = apply_parse(parse, text=body)
-        except ParseMismatch as exc:
-            return ShellResult(
-                status=Status.Failed, value=None, msg=str(exc), command=text, output=body
-            )
-        return ShellResult(status=Status.Success, value=value, command=text, output=body)
+        return parsed_result(ShellResult(status=Status.Success, command=text, output=body), parse)
 
     def _record_exit(self, status: int) -> None:
         """Record that the application ended with *status*, before its text is logged."""

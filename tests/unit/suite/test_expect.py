@@ -395,14 +395,14 @@ class TestOttoSummaries:
         res = _result(value="line1\r\n\x1b[0m" + "z" * 200, retcode=2)
         summary = res.__otto_summary__()
         assert summary.startswith(
-            "<CommandResult status=Failed retcode=2 value='line1\\r\\n\\x1b[0m"
+            "<CommandResult status=Failed retcode=2 output='line1\\r\\n\\x1b[0m"
         ), summary
         assert summary.endswith("…>"), summary
         assert len(summary) < 110, summary
 
     def test_a_short_value_is_not_cut(self):
         assert _result(value="ok").__otto_summary__() == (
-            "<CommandResult status=Failed retcode=1 value='ok'>"
+            "<CommandResult status=Failed retcode=1 output='ok'>"
         )
 
     def test_not_run_result_summary_does_not_read_value(self):
@@ -410,7 +410,7 @@ class TestOttoSummaries:
         from otto.utils import Status
 
         res = NotRunResult(status=Status.NotRun, command="ls", host_name="h")
-        assert res.__otto_summary__() == "<NotRunResult status=NotRun retcode=-1 value=<not run>>"
+        assert res.__otto_summary__() == "<NotRunResult status=NotRun retcode=-1 output=<not run>>"
 
     def test_host_summary_is_its_class_and_display_name(self, ctx_with_planted_password):
         (host,) = ctx_with_planted_password.lab.hosts.values()

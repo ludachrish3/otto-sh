@@ -20,10 +20,13 @@ import pytest
 import pytest_asyncio
 
 from otto.host.command_frame import SessionMarkers, ZephyrFrame
+from otto.host.exit_status import gave_no_exit_status, ran_to_its_end
+from otto.host.parsing import parsed_result
 from otto.host.session import TelnetSession
 from otto.utils import Status
 from tests.unit.host._session_feed import FeedAfterWriteMixin
 from tests.unit.host._telnet_fakes import stream_client
+from tests.unit.host.test_parsing import Row
 
 # Readiness ceiling EmbeddedHost passes for its slow QEMU telnet console; the
 # mock mirrors it so the session's behaviour matches production.
@@ -312,3 +315,20 @@ class TestExpect:
 
         assert "y\r" in session.written
         assert result.retcode == 0
+
+
+@pytest.mark.asyncio
+async def test_a_command_that_returned_minus_one_is_parsed_and_an_interrupted_one_is_not(session):
+    feed = asyncio.create_task(session.feed_after_write(session.shell_response("1 ann", -1)))
+    ended = await session.run_cmd(cmd="demo eperm")
+    await feed
+    assert (ended.status, ended.retcode, ended.timed_out) == (Status.Failed, -1, False)  # as today
+    assert ran_to_its_end(ended)
+    assert gave_no_exit_status(ended)
+    assert parsed_result(ended, Row).parsed == Row(id=1, name="ann")
+    # the result this same session builds when its transport is lost mid-command
+    # (last: it ends the session)
+    cut = session._lost_result("demo hang", asyncio.IncompleteReadError(b"1 ann", None))
+    assert (cut.status, cut.retcode) == (Status.Error, -1)
+    assert not ran_to_its_end(cut)
+    assert parsed_result(cut, Row) is cut

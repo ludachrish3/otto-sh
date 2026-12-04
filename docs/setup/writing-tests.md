@@ -269,8 +269,8 @@ def fleet():
 ```
 
 `host.run(...)` returns a {class}`~otto.result.Results`, one entry per
-command; `.only` asserts exactly one command ran and returns it, and `.value`
-is its output ({doc}`../architecture/utilities/results`).
+command; `.only` asserts exactly one command ran and returns it, and `.output`
+is its text ({doc}`../architecture/utilities/results`).
 
 - **Async fixtures use `@pytest_asyncio.fixture`.** A plain `@pytest.fixture`
   on an `async def` also works, but it takes no `loop_scope`, so it can't

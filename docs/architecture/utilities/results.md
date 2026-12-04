@@ -43,6 +43,22 @@ a transfer fold) that callers should sail past, so it cannot be made non-ok;
 `NotRun` means a dry run declined to contact a device, and every `is_ok`
 branch must take its failure arm rather than proceed on a fiction.
 
+(command-result-fields)=
+
+### A command's text and parsed answer
+
+- {class}`~otto.result.CommandResult` and {class}`~otto.result.ShellResult`
+  (an app shell's `cmd`) have `output`, the command's text, always, and
+  `parsed`, what the call's `parse=` made of that text, else `None`
+  ({doc}`../../extend/parse-command-output`).
+- A {class}`~otto.result.Results` is the sequence of its commands' results,
+  and its `output` and `parsed` are lists of theirs, in order.
+- `raise_for_status()` returns the result when it is ok and raises
+  {class}`~otto.result.HostCommandError` when it is not. On a `Results` it
+  raises for the first failure.
+- A {class}`~otto.result.NotRunResult` refuses `output`, `parsed` and
+  `raise_for_status()` with {class}`~otto.result.CommandNotRunError`.
+
 (command-output-contract)=
 
 ## What a command's `value` holds
@@ -443,6 +459,14 @@ output all the same: a timed-out result's `value` holds what the command had
 written (below), and on a Zephyr board a firmware command that returns
 `-EPERM` has `retcode` `-1` from the firmware ({ref}`Exit codes
 <exit-codes>` above).
+
+(command-ran-to-its-end)=
+
+Parsing asks `otto.host.exit_status.ran_to_its_end` instead: a shell
+session's result knows whether the end of its command was read, so that
+firmware command's output is parsed and a command that never ran is not. A
+result that does not say, such as one a custom session class builds, is
+judged by `gave_no_exit_status`.
 
 (timed-out-command-result)=
 **Timed out.** A command that is still running when its budget expires gives

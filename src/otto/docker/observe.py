@@ -190,9 +190,10 @@ async def _exec_targets(targets: "list[LogsTarget]", *, asked: str) -> ObserveRe
         except (OSError, ConnectionError, HostUnreachableError) as e:
             result = CommandResult(
                 status=Status.Failed,
-                value=f"otto: host {target.parent.id!r} unreachable: {e!r}",
+                output=f"otto: host {target.parent.id!r} unreachable: {e!r}",
                 command=target.command,
                 retcode=-1,
+                _ended=False,
             )
             outputs.append(
                 HostOutput(

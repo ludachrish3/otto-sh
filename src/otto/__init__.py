@@ -27,8 +27,9 @@ if not any(isinstance(h, _logging.NullHandler) for h in _otto_logger.handlers):
 if TYPE_CHECKING:
     from otto.cli import app
     from otto.cli.registry import cli_command, register_cli_command
-    from otto.host.app_shell import AppShell, Parsed
+    from otto.host.app_shell import AppShell
     from otto.host.login_proxy import Cred, register_login_proxy
+    from otto.host.parsing import Parsed
     from otto.host.session_setup import SetupContext, register_session_setup
     from otto.params import EVERY_VERB, get_options, options, register_options, use_options
     from otto.project.actions import ProjectActions, register_project_actions
@@ -104,7 +105,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "SetupContext": ("otto.host.session_setup", "SetupContext"),
     "register_session_setup": ("otto.host.session_setup", "register_session_setup"),
     "AppShell": ("otto.host.app_shell", "AppShell"),
-    "Parsed": ("otto.host.app_shell", "Parsed"),
+    "Parsed": ("otto.host.parsing", "Parsed"),
     "ProjectActions": ("otto.project.actions", "ProjectActions"),
     "register_project_actions": ("otto.project.actions", "register_project_actions"),
     "InstallState": ("otto.project.state", "InstallState"),

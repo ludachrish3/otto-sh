@@ -45,9 +45,11 @@ from otto.host import product as product_mod
 from otto.host.docker_host import DockerContainerHost
 from otto.host.element import Element
 from otto.host.errors import HostCommandError
+from otto.host.exit_status import ran_to_its_end
 from otto.host.lab_info import LabInfo
 from otto.host.login_proxy import Cred
 from otto.host.mount import Mount
+from otto.host.parsing import parsed_result
 from otto.host.product import ShellProduct
 from otto.host.unix_host import UnixHost
 from otto.labs.errors import LabRepositoryError
@@ -60,6 +62,7 @@ from tests._fixtures.docker_outputs import NETWORK_RACE
 from tests._fixtures.fake_project import fake_project
 from tests._fixtures.project_scaffold import make_project
 from tests.conftest import active_context
+from tests.unit.host.test_parsing import Row
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -1992,6 +1995,18 @@ def test_project_parent_host_non_unixhost_raises():
 # ---------------------------------------------------------------------------
 # compose_down — error branches
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_tear_down_that_could_not_stage_ran_no_command_to_an_end(tmp_path, monkeypatch):
+    async def cannot_stage(*_args, **_kwargs):
+        raise RuntimeError("1 ann")
+
+    monkeypatch.setattr("otto.docker.staging.stage_compose_files", cannot_stage)
+    result = await compose_down(project=_make_project(tmp_path), lab=_make_lab())
+    assert (result.status, result.retcode, result.output) == (Status.Failed, 1, "1 ann")  # as today
+    assert not ran_to_its_end(result)
+    assert parsed_result(result, Row) is result
 
 
 @pytest.mark.asyncio

@@ -34,10 +34,12 @@ from otto.docker.observe import (
 from otto.docker.resolve import SelectedFragment, Selection, UseCaseResolutionError
 from otto.errors import FieldError
 from otto.host.docker_host import DockerContainerHost
+from otto.host.parsing import parsed_result
 from otto.logger.mode import LogMode
 from otto.result import CommandNotRunError, CommandResult, NotRunResult
 from otto.utils import Status
 from tests.conftest import active_context
+from tests.unit.host.test_parsing import Row
 
 from .test_deploy import _compose_file, _host, _lab, _project
 
@@ -168,6 +170,9 @@ async def test_run_on_reports_an_unreachable_host_in_ottos_words_and_goes_on(two
     assert report.hosts[1].result.value == "out of alt2\n"
     assert not report.ok
     assert alt2.commands == ["docker ps"]
+    unreachable = report.hosts[0].result
+    assert (unreachable.status, unreachable.retcode) == (Status.Failed, -1)
+    assert parsed_result(unreachable, list[Row]) is unreachable
 
 
 @pytest.mark.asyncio

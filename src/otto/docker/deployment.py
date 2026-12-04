@@ -964,7 +964,7 @@ async def deploy(
         ~otto.docker.observe.DockerVerbError: *parent* is not a docker-capable
             host of the lab, or the rule cannot pick a default parent.
             Nothing was touched.
-        ~otto.host.errors.HostCommandError: a build, an ``up`` or the
+        ~otto.result.HostCommandError: a build, an ``up`` or the
             container-id resolution failed. Whatever THIS call brought up has
             been torn down again first.
         OSError: an input file cannot be read when the receipt of the
@@ -1240,7 +1240,7 @@ async def teardown(
             identical to :func:`deploy`'s.
         ~otto.docker.observe.DockerVerbError: the parent refusal, identical
             to :func:`deploy`'s.
-        ~otto.host.errors.HostCommandError: the staged files could not be read
+        ~otto.result.HostCommandError: the staged files could not be read
             back (see :func:`~otto.docker.staging.staged_use_case`); nothing
             was stopped, so the container hosts stay registered: the
             containers they name are still up. A
@@ -1326,14 +1326,14 @@ async def deployed(
     ``stop_timeout``) are routed to the verb that takes them.
 
     Raises:
-        ~otto.host.errors.HostCommandError: the already-up probe could not
+        ~otto.result.HostCommandError: the already-up probe could not
             answer on some host. Read as "not up" it would tear down a peer's
             stack — exactly what this contract promises not to do — so it
             refuses and names ``own=True``.
         ~otto.result.CommandNotRunError: this is a dry run. Its own arm, for
             ``composed()``'s reason: the decline would otherwise come from
             one of two different callees depending on ``own``.
-        ~otto.host.errors.HostCommandError: this call's own teardown (the one
+        ~otto.result.HostCommandError: this call's own teardown (the one
             it owes on exit) failed or refused, and the body did not already
             raise — a compensating action never masks the real failure, so a
             body exception always wins and the teardown failure is logged

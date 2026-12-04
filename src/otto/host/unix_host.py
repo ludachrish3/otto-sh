@@ -1350,7 +1350,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         run's log should carry.
 
         Raises:
-            ~otto.host.errors.HostCommandError: if the probe fails or answers
+            ~otto.result.HostCommandError: if the probe fails or answers
                 with anything but an absolute path (an empty ``$HOME``, a
                 login shell that prints a banner). The message names the host
                 and points at ``default_dest_dir`` as the way to stop asking.
