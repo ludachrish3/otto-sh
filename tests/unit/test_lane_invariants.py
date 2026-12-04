@@ -2623,6 +2623,8 @@ HOSTLESS_TARGETS = [
     "docs",
     "docs-html",
     "docs-lint",
+    # Vale over the changed docs lines; reads git and the tree, opens no host
+    "docs-prose",
     "docs-inventories",
     "docs-media",
     # renders the committed netcat compatibility page from the bed table; opens no host

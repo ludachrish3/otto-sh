@@ -225,6 +225,9 @@ dev = [
     # The docs site search (scripts/docs_search.py); the extra ships the
     # indexer binary with word-stem support.
     "pagefind[extended]>=1.6.0,<2",
+    # The docs prose lint (`make docs-prose`, .vale.ini). The wheel fetches the
+    # Vale binary on first run; the rules in .vale/ are tuned against Vale 3.
+    "vale>=3.29,<4",
 ]
 # Architecture-gate tools, kept OUT of the dev group on purpose: tach ships a
 # `pytest11` entry-point plugin whose Rust extension installs a C-level Ctrl-C

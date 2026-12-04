@@ -1,0 +1,7 @@
+extends: spelling
+message: "'%s' is not in the dictionary or otto's vocabulary (.vale/styles/config/vocabularies/otto/accept.txt)."
+level: error
+# A possessive ("otto's", "uv's") is skipped: checking it would need every
+# term's possessive in the vocabulary.
+filters:
+  - "[\\w-]+'s"
