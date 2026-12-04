@@ -492,6 +492,8 @@ async def _log_and_run(
     host: str,
     write_progress: "Callable[[int, int], None] | None" = None,
     owned: bool = False,
+    exec_escapes: bool = False,
+    line_host: str = "",
     started: None = None,
     framed: bool = False,
 ) -> CommandResult: ...
@@ -511,6 +513,8 @@ async def _log_and_run(
     host: str,
     write_progress: "Callable[[int, int], None] | None" = None,
     owned: bool = False,
+    exec_escapes: bool = False,
+    line_host: str = "",
     started: re.Pattern[str],
     framed: bool,
 ) -> CommandResult | None: ...
@@ -529,6 +533,8 @@ async def _log_and_run(  # noqa: PLR0913 — the one live step: each keyword is 
     host: str,
     write_progress: "Callable[[int, int], None] | None" = None,
     owned: bool = False,
+    exec_escapes: bool = False,
+    line_host: str = "",
     started: re.Pattern[str] | None = None,
     framed: bool = False,
 ) -> CommandResult | None:
@@ -546,10 +552,30 @@ async def _log_and_run(  # noqa: PLR0913 — the one live step: each keyword is 
     (``ShellSession._launch_cmd``), logged and refused as a command is;
     ``None`` then means the application prompted; *framed* is whether the
     launch is typed inside the frame (``HostSession._brackets_launch``).
+
+    A command (not a launch) on a session that reads a terminal is refused
+    first when its terminal would cut its line
+    (:func:`refuse_if_typed_line_would_be_cut`, with the session's own frame
+    and measured echo fact): the one check for every entry above, so the
+    same line gets the same refusal from each. *exec_escapes* is whether
+    that refusal may advise ``exec(..., terminal=False)``. *line_host*, where
+    given, names the host in that refusal in place of *host*: a named
+    session names its host by id elsewhere, but this refusal reads as
+    ``Host.run()``'s, which names it by name.
     """
     # Before the command is logged: a refused command was never sent. *host*
     # names the host in the refusal.
     session._refuse_untypable(cmd=cmd, host=host)  # noqa: SLF001 -- this module's own session
+    if session.reads_a_terminal and started is None:
+        refuse_if_typed_line_would_be_cut(
+            session._frame,  # noqa: SLF001 -- this module's own session
+            cmd,
+            echoes=session.echoes,
+            host=line_host or host,
+            exec_escapes=exec_escapes,
+            exec_input=exec_input,
+            **_owned_choice(owned),
+        )
     xl = begin_exec_log(cmd, mode, log_command, log_output, exec_input=exec_input)
     if started is not None:
         return await session._launch_cmd(  # noqa: SLF001 -- this module's own session
@@ -4219,8 +4245,13 @@ class HostSession:
         *,
         term: "str | None" = None,
         fold_log: "Callable[[LogMode], LogMode]",
+        host_name: str = "",
     ) -> None:
         self._name = name
+        # The host's name, as its manager's own refusals name it, so the
+        # over-long-line refusal from this session reads as the same refusal
+        # from `Host.run()`. Every other refusal here names the host by id.
+        self._host_name = host_name
         self._session = session
         self._log_command = log_command
         self._log_output = log_output
@@ -4530,6 +4561,7 @@ class HostSession:
             timeout=timeout,
             exec_input=exec_input,
             host=self._host_id or self._name,
+            line_host=self._host_name,
         )
 
     def _declined_under_dry_run(
@@ -5146,7 +5178,7 @@ def _line_budget_limitation() -> Limitation:
         kind="device",
         affects="how long one line of a command can be",
         summary=(
-            "in a shell session (pooled or the host's default one), "
+            "in a shell session (the host's default one, a pooled or a named one), "
             f"{PTY_TYPED_LINE_MAX} characters per line; {ASH_ECHOING_LINE_MAX} on a "
             "BusyBox shell whose terminal still echoes"
         ),
@@ -6501,11 +6533,11 @@ class SessionManager:
         ``exec()`` on a
         ``console`` term, which runs on this same session. Everywhere else
         ``exec()`` and named sessions reach a :class:`ShellSession` without
-        passing through here. A pooled ``exec()`` makes the same refusal in
-        ``_run_framed``, the step it shares with this method; a named
-        session's ``HostSession.run`` is the one path left unguarded,
-        deliberately, because ``ShellFileTransfer`` rides it
-        (see the ``run-command-line-length`` gap record). The refusal
+        passing through here. A pooled ``exec()`` and a named session's
+        ``HostSession.run`` make the same refusal in ``_log_and_run``, the
+        step they share with this method; ``ShellFileTransfer``, which rides
+        a pooled session, sizes its lines to the same budget so it is never
+        refused (see the ``run-command-line-length`` gap record). The refusal
         advises ``exec(..., terminal=False)`` only where the host says that
         call would be carried (*exec_escapes*, from ``BaseHost._exec_plain``).
 
@@ -6583,25 +6615,12 @@ class SessionManager:
         THE ONE STEP of :meth:`run_cmd` (``run()`` and a default-session
         ``exec``) and of a pooled ``exec`` (:meth:`_exec_on_pooled`); each
         caller chooses and releases its session and hands it here with what
-        differs. Before anything is logged or typed, a session that reads a
-        terminal refuses a line its terminal would cut
-        (:func:`refuse_if_typed_line_would_be_cut`, measured against the
-        session's echo fact and in the frame *exec_input* selects); then
-        :func:`_log_and_run` logs it under the folded *mode* through
+        differs. :func:`_log_and_run` refuses a line the session's terminal
+        would cut, then logs it under the folded *mode* through
         *log_command* and *log_output* and runs it. *exec_input* is passed on
         exactly as the caller holds it, and so is *owned* (a command otto
         wrote), to the refusal and the run alike.
         """
-        if session.reads_a_terminal:
-            refuse_if_typed_line_would_be_cut(
-                self._command_frame,
-                cmd,
-                echoes=session.echoes,
-                host=self._name,
-                exec_escapes=exec_escapes,
-                exec_input=exec_input,
-                **_owned_choice(owned),
-            )
         return await _log_and_run(
             session,
             log_command,
@@ -6613,6 +6632,7 @@ class SessionManager:
             exec_input=exec_input,
             host=self._name,
             write_progress=write_progress,
+            exec_escapes=exec_escapes,
             **_owned_choice(owned),
         )
 
@@ -7211,6 +7231,7 @@ class SessionManager:
                 deregister=self._forget_session,
                 creds=self._creds,
                 host_id=self._host_id,
+                host_name=self._name,
                 # getattr: a test double standing in for the connection
                 # manager need not carry a term.
                 term=getattr(self._connections, "term", None),

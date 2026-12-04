@@ -1901,8 +1901,9 @@ class UserlandHost:
 # these from more than one. Wiring one path leaves the others exactly as broken
 # while a count of wired surfaces reports the surface done -- and three such
 # holes were live in this codebase, unmentioned by any count, when the paths were
-# written: ``run-command-line-length`` is guarded on ``SessionManager.run_cmd``
-# and open on a named session and on a pooled ``exec()``, and
+# written: ``run-command-line-length`` was guarded on ``SessionManager.run_cmd``
+# and open on a named session and on a pooled ``exec()`` (one shared step
+# guards all three now), and
 # ``file-ops-base64`` can never fire on ``LocalHost`` or a docker container
 # host. Read :data:`PATH_OPEN` for what that state is for.
 #
@@ -3149,8 +3150,9 @@ GAPS: list[Gap] = [
             "telnet, proxied-login or hooked host) types into a pooled shell session "
             "with a terminal, so it is refused like `run()`, measured in the exec "
             "frame it types; `ShellFileTransfer` sizes its chunk lines to the same "
-            "budget. One path stays unguarded deliberately -- a named session's "
-            "`HostSession.run()`, which `ShellFileTransfer` rides"
+            "budget. A named session's `HostSession.run()`, which `ShellFileTransfer` "
+            "rides, is refused the same way, by the same check, against that "
+            "session's own frame and echo"
         ),
         measured_on=(
             "Measured in several runs; the 2026-11-13 ones explain the first two. "
@@ -3186,8 +3188,7 @@ GAPS: list[Gap] = [
             "deliberately: it is a pty-free `run()` path, not a larger buffer, "
             "because the buffer belongs to the device. The record stays `measured-broken` "
             "because the surface still is -- otto now declines the command instead of "
-            "running a shorter one. The unguarded path named in the reason is the "
-            "next candidate and is likewise unqueued"
+            "running a shorter one"
         ),
         paths=[
             GapPath(
@@ -3201,7 +3202,7 @@ GAPS: list[Gap] = [
                     "synchronous -- sizes the line otto would TYPE including its own framing, "
                     "and refuses a line over 4095 before `_ensure_session`, so it costs no "
                     "connection; once the session is open, before anything is typed, "
-                    "`_run_framed` (the path below) checks again against that session's "
+                    "`_log_and_run` (the path below) checks again against that session's "
                     "bound (1022 where its terminal still echoes)"
                 ),
                 pinned_by=(
@@ -3210,30 +3211,14 @@ GAPS: list[Gap] = [
                 ),
             ),
             GapPath(
-                site="otto.host.session.HostSession.run",
-                state=PATH_OPEN,
-                detail=(
-                    "a NAMED session's `run()` calls `ShellSession.run_cmd` directly -- one "
-                    "layer below the guard, which lives on `SessionManager.run_cmd` -- so a "
-                    "typed line over the bound is still silently truncated here. Open "
-                    "DELIBERATELY, and this is the one path that must not simply be closed: "
-                    "`ShellFileTransfer` rides it with 5534-character chunk lines and would "
-                    "be refused, which would stop every shell transfer to exactly the devices "
-                    "the backend exists for. Moving the guard down a layer is the wrong fix; "
-                    "a pty-free `run()` is the right one"
-                ),
-                pinned_by=(
-                    "tests/unit/host/test_run_line_length.py::TestTheRefusalIsScoped"
-                    "::test_a_named_session_is_not_refused_either"
-                ),
-            ),
-            GapPath(
-                site="otto.host.session.SessionManager._run_framed",
+                site="otto.host.session._log_and_run",
                 state=PATH_WIRED,
                 checked_by="otto.host.session.refuse_if_typed_line_would_be_cut",
                 detail=(
-                    "the one framed step of `SessionManager.run_cmd` and of a pooled "
-                    "`exec()` (`_exec_on_pooled`): on an open session that reads a "
+                    "the one live step of `SessionManager.run_cmd`, of a pooled "
+                    "`exec()` (`_exec_on_pooled`) and of a NAMED session's `run()` "
+                    "(`HostSession.run`), so the same line gets the same refusal from "
+                    "`Host.run()` and from a named session: on an open session that reads a "
                     "terminal it refuses a line over that session's bound before typing "
                     "it, measured in the frame the call types (the exec frame for an "
                     "`exec()`). A pooled `exec()` reads a terminal unless it is "

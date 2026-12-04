@@ -213,7 +213,7 @@ that apply to it.
 
 | Exception | In short |
 | --- | --- |
-| {ref}`How long one line of a command can be, on a session with a terminal <exception-how-long-one-line-of-a-command-can-be-on-a-session-with-a-terminal>` | in a shell session (pooled or the host's default one), 4095 characters per line; 1022 on a BusyBox shell whose terminal still echoes |
+| {ref}`How long one line of a command can be, on a session with a terminal <exception-how-long-one-line-of-a-command-can-be-on-a-session-with-a-terminal>` | in a shell session (the host's default one, a pooled or a named one), 4095 characters per line; 1022 on a BusyBox shell whose terminal still echoes |
 | {ref}`A 0xFF byte in a command's output, on a console whose host record sets console_options.escapes_iac: false <exception-a-0xff-byte-in-a-command-s-output-on-a-console-whose-host-record-sets-console-options-escapes-iac-false>` | a 0xFF byte the command writes is lost, and sometimes the bytes after it |
 | {ref}`Elevating a command with sudo= on run and exec, on the embedded and zephyr host families <exception-elevating-a-command-with-sudo-on-run-and-exec-on-the-embedded-and-zephyr-host-families>` | no `sudo` or `su` on the device shell |
 | {ref}`Running a command as another user= on run and exec, on the embedded and zephyr host families <exception-running-a-command-as-another-user-on-run-and-exec-on-the-embedded-and-zephyr-host-families>` | no user accounts on the device shell |

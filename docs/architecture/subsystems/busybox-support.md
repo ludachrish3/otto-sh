@@ -86,7 +86,7 @@ that reach these surfaces consult it — so for some surfaces below the refusal 
 what otto does, and for the rest it is still what a wired call site would do.
 Each section's **Status:** line says which, and its **Paths** list says it per
 call site, which is the finer-grained answer: a surface can be guarded where
-`Host.run()` reaches it and unguarded where a named session does.
+`Host.run()` reaches it and unguarded where another entry does.
 
 `measured-broken`
 : otto has run it, watched it fail, and written down what it said. A call site
@@ -186,12 +186,12 @@ Counts, derived from the records themselves rather than maintained by hand
 | `PROBE_REFUSED` | 2 |
 | `PROTECTED` | 1 |
 | `ATTRIBUTED` | 2 |
-| `OPEN` | 3 |
+| `OPEN` | 2 |
 
 The `WIRED`, `ADAPTED` and `ATTRIBUTED` paths — the ones whose message is this
 table's — reach {func}`~otto.host.userland.refuse_if_gapped`
 through **6** guard functions ({func}`~otto.host.userland.table_guards`), which
-is fewer than the nine such paths above — `read_file`/`write_file` share one
+is fewer than the ten such paths above — `read_file`/`write_file` share one
 guard, and the scp and sftp backends each share one across both directions — so
 the two numbers are different on purpose and both are derived.
 
@@ -209,7 +209,7 @@ error prints it verbatim; the sections below are its readable form.
 | [`scp-transfer`](#scp-transfer) | `measured-broken` | No `scp` binary on a stock BusyBox device, so otto refuses the transfer up front rather than failing one file at a time. A device with a real `scp` installed is unaffected. Use the `shell` backend. |
 | [`daemon-launch`](#daemon-launch) | `measured-broken` | Launching a tagged daemon needs bash, which a stock BusyBox userland does not have, so `link impair --expire` is refused rather than left with a timer that never runs. Impair without `--expire` and it works. |
 | [`shutdown-command`](#shutdown-command) | `measured-broken` | Nothing, on any measured device: `Host.shutdown()` asks which spelling your device has and emits `poweroff` where there is no `shutdown`. Only a device with neither is refused. `Host.reboot()` is unaffected. |
-| [`run-command-line-length`](#run-command-line-length) | `measured-broken` | `Host.run()` refuses a command whose typed line would exceed 4095 characters, or 1022 where the terminal still echoes, rather than let the terminal truncate it. `Host.exec()` is refused the same way, except an `exec(..., terminal=False)` the host accepts, which is safe and is not refused. |
+| [`run-command-line-length`](#run-command-line-length) | `measured-broken` | `Host.run()` refuses a command whose typed line would exceed 4095 characters, or 1022 where the terminal still echoes, rather than let the terminal truncate it. `Host.exec()` and a named session's `run()` are refused the same way, except an `exec(..., terminal=False)` the host accepts, which is safe and is not refused. |
 | [`product-lifecycle`](#product-lifecycle) | `untested` | otto's `stage`/`install`/`uninstall` verbs emit no command of their own. Whether they work on your device is decided by your own product code. |
 | [`busybox-over-a-real-network`](#busybox-over-a-real-network) | `untested` | Every target is local or on host-local virtual wire, so nothing has met a physical path's latency or loss. |
 | [`console-work-shell-without-alias`](#console-work-shell-without-alias) | `untested` | A console whose shell outlives otto's session and has no `alias` command (BusyBox `hush`) is not supported: the open is refused. Use a shell with `alias`, or let otto log in and out. |
@@ -588,9 +588,8 @@ answers a measurement by adapting rather than declining. The record stays
 this table*, on the path `Host.run()` takes. `Host.run()` reads the record through
 {func}`~otto.host.userland.refuse_if_gapped` and raises before it types anything,
 so nothing is attempted (and a line over 4095 opens no connection). A pooled
-`exec()` is refused the same way. **One other path reaches the same line editor
-and is still open**, deliberately; the paths list says which, and "What is not
-refused" below says why it must stay that way for now.
+`exec()` and a named session's `run()` are refused the same way, by the one step
+all three share.
 
 **Paths otto touches this from:**
 
@@ -600,16 +599,16 @@ refused" below says why it must stay that way for now.
   the line otto would *type* including its own framing. It refuses a line over
   4095 before connecting, and a line over a session's own bound (1022 where it
   echoes) once the session is open, before anything is typed.
-- `otto.host.session.HostSession.run` — **OPEN**: a named session's `run()` calls
-  `ShellSession.run_cmd` directly, one layer below the guard, so an over-long
-  typed line is still silently truncated there.
-- `otto.host.session.SessionManager._run_framed` — **WIRED** by the same
-  function: the one framed step of `run_cmd` and of a pooled `exec()`. On an open
-  session that reads a terminal it measures the line against that session's
-  bound, in the frame it is typed in, and refuses it before it is typed. A pooled
-  `exec()` reads a terminal unless it is an accepted `exec(..., terminal=False)`
+- `otto.host.session._log_and_run` — **WIRED** by the same
+  function: the one live step of `run_cmd`, of a pooled `exec()` and of a named
+  session's `run()`, so the same line gets the same refusal from `Host.run()`
+  and from a named session. On an open session that reads a terminal it
+  measures the line against that session's own bound, in the frame it is typed
+  in, and refuses it before it is typed. A pooled `exec()` reads a terminal
+  unless it is an accepted `exec(..., terminal=False)`
   ({ref}`where that is <terminal-false-per-host>`) or a command otto wrote
-  that needs none ({ref}`otto-own-exec`).
+  that needs none ({ref}`otto-own-exec`). A session without a terminal has no typed-line limit
+  and is not refused.
 
 A line typed into a shell through a terminal is **silently truncated** past
 4095 characters: the kernel holds one typed line in a 4096-byte buffer, its
@@ -658,12 +657,8 @@ a long here-doc is fine as long as no individual line is over.
 a pty, is unaffected, and is the way to send an over-long command there. The
 refusal of `run()` or `exec()` names it only where the same call would be
 accepted with `terminal=False`; anywhere else the message says to split the
-command. One
-further path stays unguarded deliberately: a named session's
-`HostSession.run()`. Guarding it would make
-{class}`~otto.host.transfer.shell.ShellFileTransfer` refuse its own chunk
-lines, which is the whole reason the `shell` backend exists. It remains
-measured-but-unfixed; on it, truncation is still possible.
+command. A named session opened with `terminal=False` has no terminal and is
+not refused either.
 
 Where `terminal=False` is refused there is no such escape: `exec()` types
 into a shell session with a terminal (the default one on a console, a pooled
