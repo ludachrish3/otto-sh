@@ -254,7 +254,7 @@ async def test_install_toolchain_tools_stops_when_the_rename_fails(recording_hos
     host.script_exec("mv: cannot stat", ok=False)
     result = await host.install_toolchain_tools()
     assert not result.is_ok
-    assert result.value == "mv: cannot stat"
+    assert result.output == "mv: cannot stat"
     assert host.exec_calls == ["mv /usr/local/bin/arm-gdb /usr/local/bin/gdb"]
 
 
@@ -323,7 +323,7 @@ async def test_install_toolchain_tools_stops_at_the_first_failed_chown(recording
     host.script_exec("chown: operation not permitted", ok=False)
     result = await host.install_toolchain_tools()
     assert not result.is_ok
-    assert result.value == "chown: operation not permitted"
+    assert result.output == "chown: operation not permitted"
     assert len(host.put_calls) == 1
     assert host.exec_calls == ["chown root /usr/local/bin/gdb"]
 

@@ -46,7 +46,7 @@ class _StubHost:
     """Scripted stand-in for ``build_bed_host``'s UnixHost.
 
     ``fail`` scripts every exec to come back non-ok with the timeout error
-    text in ``value`` — the exact shape a blackholed/rebooting bed produces,
+    text in ``output`` — the exact shape a blackholed/rebooting bed produces,
     and the shape the pre-contract oracles happily parsed as "clean".
     """
 
@@ -59,9 +59,9 @@ class _StubHost:
         self.commands.append(cmd)
         if self.fail:
             return CommandResult(
-                status=Status.Error, value=_TIMEOUT_TEXT, command=cmd, timed_out=True
+                status=Status.Error, output=_TIMEOUT_TEXT, command=cmd, timed_out=True
             )
-        return CommandResult(status=Status.Success, value=self.canned.get(cmd, ""), command=cmd)
+        return CommandResult(status=Status.Success, output=self.canned.get(cmd, ""), command=cmd)
 
     async def close(self) -> None:
         pass
@@ -96,7 +96,7 @@ def test_run_probe_returns_ok_result_with_payload(stub_bed_host):
     out = run_probe("stub-elem", lambda h: h.exec("echo CHAOS-PROBE"))
     assert isinstance(out, Result)
     assert out.is_ok
-    assert out.value == "CHAOS-PROBE\n"
+    assert out.output == "CHAOS-PROBE\n"
 
 
 def test_run_probe_passes_through_non_result_returns(stub_bed_host):
@@ -168,7 +168,7 @@ def test_busybox_probe_returns_ok_result_with_payload(stub_guest_host):
     out = busybox_probe(lambda h: h.exec("echo GUEST-USABLE"))
     assert isinstance(out, Result)
     assert out.is_ok
-    assert out.value == "GUEST-USABLE\n"
+    assert out.output == "GUEST-USABLE\n"
 
 
 def test_busybox_probe_text_raises_on_failed_probe(stub_guest_host):
@@ -298,7 +298,7 @@ def test_argv_pattern_is_total_by_contract():
 # ---------------------------------------------------------------------------
 # Consumer-drift scans (the helpers bind only what they can see): AST scans
 # ban the two consumer shapes found live — a run_probe factory unwrapping
-# `.value` before the check can vet it (chaos lanes, where run_probe lives),
+# `.output` before the check can vet it (chaos lanes, where run_probe lives),
 # and a pattern kill/grep not built by argv_pattern (the WHOLE tests tree
 # since Wave 14 — the class regrew outside the chaos lanes exactly as the
 # lane scoping allowed: tunnel_stability's cancel_auto_cont self-killed its
@@ -310,7 +310,7 @@ def test_argv_pattern_is_total_by_contract():
 # was a named local `_find`, the first cut of this scan missed it, and the
 # mutation run caught the miss; the delegating-lambda shape was the final
 # reviewer's catch. Blind spots, stated: a factory imported from another
-# module is not walked (`run_probe(elem, snapshot_host)` — those `.value`
+# module is not walked (`run_probe(elem, snapshot_host)` — those `.output`
 # reads live behind `check_probe_result` already); only string literals /
 # f-strings are scanned for patterns, not strings assembled via ''.join or
 # %; _KILL_RE reads the common `-af`/`-f` spellings, not multi-flag forms
@@ -378,7 +378,7 @@ def _parsed_or_fail(path: Path) -> ast.AST:
 # the unix host it dials; ``busybox_probe(factory)`` does not, because the
 # chaos lane's guest is a fixed anchor (``_bed.BUSYBOX_CHAOS_ELEMENT``) rather
 # than a leased choice. Both forfeit the status check the same way if a
-# factory unwraps ``.value`` first, so both are scanned -- a second seam added
+# factory unwraps ``.output`` first, so both are scanned -- a second seam added
 # without a line here would be a silent hole, which is what
 # ``test_every_probe_helper_is_actually_exercised_in_the_lanes`` below refuses
 # to allow.
@@ -418,7 +418,7 @@ def _factory_value_offenders(tree) -> list:
             sub.lineno
             for root in roots
             for sub in ast.walk(root)
-            if isinstance(sub, ast.Attribute) and sub.attr == "value"
+            if isinstance(sub, ast.Attribute) and sub.attr in {"output", "value"}
         )
     return offenders
 
@@ -486,12 +486,12 @@ def _pattern_kill_offenders(tree) -> list:
 
 
 def test_factory_value_scan_positive_control():
-    bad = ast.parse("run_probe(e, lambda h: h.exec(c).value)")
+    bad = ast.parse("run_probe(e, lambda h: h.exec(c).output)")
     assert _factory_value_offenders(bad), "the scan must flag a value-unwrapping factory"
     named_bad = ast.parse(
         "def outer(e):\n"
         "    async def _find(h):\n"
-        "        return (await h.exec(c)).value or ''\n"
+        "        return (await h.exec(c)).output or ''\n"
         "    return run_probe(e, _find)\n"
     )
     assert _factory_value_offenders(named_bad), (
@@ -500,13 +500,13 @@ def test_factory_value_scan_positive_control():
     delegating_bad = ast.parse(
         "def outer(e, extra):\n"
         "    async def _find(h, x):\n"
-        "        return (await h.exec(x)).value or ''\n"
+        "        return (await h.exec(x)).output or ''\n"
         "    return run_probe(e, lambda h: _find(h, extra))\n"
     )
     assert _factory_value_offenders(delegating_bad), (
         "the scan must flag a DELEGATING lambda — the parametrized-factory shape"
     )
-    kwarg_bad = ast.parse("run_probe(element=e, coro_factory=lambda h: h.exec(c).value)")
+    kwarg_bad = ast.parse("run_probe(element=e, coro_factory=lambda h: h.exec(c).output)")
     assert _factory_value_offenders(kwarg_bad), "the keyword-arg call form must be flagged too"
     good = ast.parse("run_probe(e, lambda h: h.exec(c))")
     assert not _factory_value_offenders(good)
@@ -515,11 +515,11 @@ def test_factory_value_scan_positive_control():
     # The guest helper's factory is args[0], not args[1]: a scan that only
     # knew run_probe's shape would read the LAMBDA as an element argument and
     # find nothing to walk.
-    guest_bad = ast.parse("busybox_probe(lambda h: h.exec(c).value)")
+    guest_bad = ast.parse("busybox_probe(lambda h: h.exec(c).output)")
     assert _factory_value_offenders(guest_bad), (
         "the scan must flag a value-unwrapping factory on the guest helper too"
     )
-    guest_kwarg_bad = ast.parse("busybox_probe(coro_factory=lambda h: h.exec(c).value)")
+    guest_kwarg_bad = ast.parse("busybox_probe(coro_factory=lambda h: h.exec(c).output)")
     assert _factory_value_offenders(guest_kwarg_bad)
     guest_ok = ast.parse("busybox_probe(lambda h: h.exec(c))")
     assert not _factory_value_offenders(guest_ok)
@@ -545,7 +545,7 @@ def test_no_value_reads_inside_run_probe_factories_across_lanes():
         for line in _factory_value_offenders(tree)
     ]
     assert not offenders, (
-        "run_probe factory unwraps .value before the status check can vet it "
+        "run_probe factory unwraps .output before the status check can vet it "
         f"(use probe_text, or return the Result): {offenders}"
     )
 

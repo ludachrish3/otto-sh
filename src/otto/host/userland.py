@@ -741,7 +741,7 @@ class Userland:
         mistake for a measurement.
 
         ``_dry_run_result`` has since been hardened too — it returns a
-        ``Status.NotRun`` decline whose ``value`` raises — so a probe that
+        ``Status.NotRun`` decline whose ``output`` raises — so a probe that
         reached it would now break loudly rather than settle a fiction. This
         arm still comes first and still earns its place: belt and braces, and
         "never asked" beats "asked and refused to read the answer".
@@ -1069,7 +1069,7 @@ class Userland:
         result = await self._send(cmd)
         if result is None:
             return None
-        seen = _parse_applet_answers(result.value)
+        seen = _parse_applet_answers(result.output)
         expected = {_APPLET_CONTROL, *applets}
         if result.retcode != 0:
             reason = f"the batch exited {result.retcode}"

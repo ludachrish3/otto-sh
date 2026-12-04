@@ -1,6 +1,6 @@
 """The record of where otto's behaviour on one host, frame or session falls short.
 
-otto's behaviour promises (a command's ``value`` is its exact output, a
+otto's behaviour promises (a command's ``output`` is exactly what it printed, a
 command line of any length runs whole, and so on) hold on every host, frame
 and session unless the device makes them impossible. A difference is never
 left implicit: it is declared, in data, as a :class:`Limitation` next to the

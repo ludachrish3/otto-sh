@@ -124,7 +124,7 @@ def _real_zephyr_host() -> ZephyrHost:
 
 
 def _answer(output: str) -> CommandResult:
-    return CommandResult(status=Status.Success, value=output, command="c", retcode=0)
+    return CommandResult(status=Status.Success, output=output, command="c", retcode=0)
 
 
 @pytest.mark.asyncio

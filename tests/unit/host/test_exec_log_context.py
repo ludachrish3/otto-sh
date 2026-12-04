@@ -269,7 +269,7 @@ async def test_an_ssh_exec_logs_as_the_context_says_live(
     finally:
         await close_ssh_parent(parent, dial)
         await own.reap()
-    assert (result.retcode, result.value) == (0, "outtok-a\nouttok-b")
+    assert (result.retcode, result.output) == (0, "outtok-a\nouttok-b")
     assert ssh_as.await_count == (1 if as_user else 0)
     _assert_logged_as_context(
         records,
@@ -311,7 +311,7 @@ async def test_a_shell_session_logs_as_the_context_says(
             )
     finally:
         await parent.close()
-    assert (result.retcode, result.value) == (0, out)
+    assert (result.retcode, result.output) == (0, out)
     _assert_logged_as_context(
         records, parent=parent, container=container, ctx_mode=ctx_mode, wire=wire, out_token=out
     )
@@ -344,7 +344,7 @@ async def test_a_never_context_leaves_no_record_of_command_or_output_on_a_real_f
             )
     finally:
         await parent.close()
-    assert (result.retcode, result.value) == (0, "outtok-n")
+    assert (result.retcode, result.output) == (0, "outtok-n")
     assert (cmd_seen, out_seen) == ([], [])
 
 
@@ -360,7 +360,7 @@ async def test_a_local_exec_logs_as_the_context_says(log: LogMode, ctx_mode: Log
         result = await parent._exec_one(
             wire, 10.0, log=log, exec_input=ExecInput(stdin_eof=True, exec_log=ctx)
         )
-    assert (result.retcode, result.value) == (0, "outtok-local")
+    assert (result.retcode, result.output) == (0, "outtok-local")
     _assert_logged_as_context(
         records,
         parent=parent,
@@ -421,7 +421,7 @@ async def test_a_pooled_retry_logs_on_the_container_what_an_ordinary_call_logs()
         )
     for shells, result in ((ordinary_built, plain), (built, delegated)):
         gone, fresh = shells
-        assert (gone.identity_lost, fresh.run_cmd_calls[-1], result.value) == (
+        assert (gone.identity_lost, fresh.run_cmd_calls[-1], result.output) == (
             True,
             "wire-c",
             "OUT",
@@ -472,7 +472,7 @@ async def test_a_timed_out_call_logs_its_lines_once_on_the_container_as_an_ordin
         await close_ssh_parent(ordinary, ordinary_dial)
         await close_ssh_parent(parent, dial)
     assert (plain.timed_out, result.timed_out) == (True, True)
-    assert result.value.startswith("Command timed out after"), result.value
+    assert result.output.startswith("Command timed out after"), result.output
     assert [
         o.text for r in records_of(records, container) if (o := output_record(r, container))
     ] == [

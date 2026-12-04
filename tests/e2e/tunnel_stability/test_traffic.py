@@ -154,7 +154,7 @@ async def test_survivor_traffic_during_neighbor_churn(tunnel_lab, reap_tunnels) 
                 timeout=15,
                 log=LogMode.QUIET,
             )
-            received_text = result.value
+            received_text = result.output
             if final_probe in received_text:
                 return True
             send_udp(resolved_ip("test1"), PORT_SURVIVOR, final_probe.encode())

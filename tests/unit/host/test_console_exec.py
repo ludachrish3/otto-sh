@@ -50,7 +50,7 @@ def test_shells_are_installed():
 async def test_a_console_exec_keeps_every_frame_edge_case(case, name):
     async with console_session(name) as s:
         r = await s.exec_(case.text, timeout=5)
-    assert (r.timed_out, r.value, r.retcode) == (False, case.expected, case.code)
+    assert (r.timed_out, r.output, r.retcode) == (False, case.expected, case.code)
 
 
 @pytest.mark.parametrize(("cmd", "value", "code"), _WORDS)
@@ -61,8 +61,8 @@ async def test_a_console_exec_runs_the_command_with_its_own_status(name, cmd, va
         r = await s.exec_(cmd, timeout=5)
         assert (r.timed_out, r.retcode) == (False, code)
         if value is not None:
-            assert r.value == value
-        assert (await s.exec_("echo ok", timeout=5)).value == "ok"
+            assert r.output == value
+        assert (await s.exec_("echo ok", timeout=5)).output == "ok"
 
 
 _STATE = 'pwd; echo "${OTTO_T2-unset}"; case $- in *C*) echo C;; esac'
@@ -79,7 +79,7 @@ async def test_a_console_exec_starts_from_run_s_directory_variables_and_options(
     async with console_session(name) as s:
         await s.run_cmd(cmd="cd /tmp; export OTTO_T2=1; set -C", timeout=5)
         r = await s.exec_(_STATE, timeout=5)
-    assert (r.retcode, r.value) == (0, "/tmp\n1\nC")
+    assert (r.retcode, r.output) == (0, "/tmp\n1\nC")
 
 
 @pytest.mark.parametrize("name", PTY_SHELLS)
@@ -88,10 +88,10 @@ async def test_what_a_console_exec_changes_does_not_reach_run(name):
     async with console_session(name, setup="cd /tmp") as s:
         await s.exec_("cd /; export OTTO_T2=2; set -C", timeout=5)
         r = await s.run_cmd(cmd=_STATE, timeout=5)
-    assert r.value.splitlines()[0] != "/"
-    assert "unset" in r.value
-    assert "C" not in r.value.splitlines()
-    assert r.value == "/tmp\nunset"
+    assert r.output.splitlines()[0] != "/"
+    assert "unset" in r.output
+    assert "C" not in r.output.splitlines()
+    assert r.output == "/tmp\nunset"
 
 
 @pytest.mark.parametrize("name", PTY_SHELLS)
@@ -101,10 +101,10 @@ async def test_a_console_exec_inherits_run_s_errexit(name):
         await s.run_cmd(cmd="set -e", timeout=5)
         r = await s.exec_("false; echo continued", timeout=5)
         off = await s.exec_("set +e; false; echo continued", timeout=5)
-        opts = (await s.run_cmd(cmd="echo $-", timeout=5)).value
-    assert "continued" not in r.value
+        opts = (await s.run_cmd(cmd="echo $-", timeout=5)).output
+    assert "continued" not in r.output
     assert r.retcode != 0
-    assert (off.retcode, off.value) == (0, "continued")  # the exec's own `set +e` ...
+    assert (off.retcode, off.output) == (0, "continued")  # the exec's own `set +e` ...
     assert "e" in opts  # ... leaves run's `set -e` on
 
 
@@ -115,8 +115,8 @@ async def test_a_console_exec_runs_when_run_left_a_directory_that_is_gone(name):
         await s.run_cmd(cmd='cd "$(mktemp -d)"; rmdir "$PWD"', timeout=5)
         r = await s.exec_("echo ok", timeout=5)
         still = await s.run_cmd(cmd="echo still", timeout=5)
-    assert (r.value, r.retcode) == ("ok", 0)
-    assert still.value == "still"
+    assert (r.output, r.retcode) == ("ok", 0)
+    assert still.output == "still"
 
 
 @pytest.mark.parametrize("name", PTY_SHELLS)
@@ -127,7 +127,7 @@ async def test_a_console_exec_under_run_s_nounset_fails_the_command_not_the_cons
         r = await s.exec_('echo "$OTTO_T2_NEVER_SET"; echo after', timeout=5)
         opts = await s.run_cmd(cmd="case $- in *u*) echo u;; esac", timeout=5)
     assert r.retcode != 0
-    assert opts.value == "u"
+    assert opts.output == "u"
 
 
 @pytest.mark.parametrize("name", PTY_SHELLS)
@@ -177,9 +177,9 @@ async def test_a_console_manager_s_exec_sees_run_and_keeps_its_own_changes(name)
             cmd='pwd; echo "${X-unset}"; case $- in *C*) echo C;; esac; echo "${Y-unset}"',
             timeout=5,
         )
-    assert (seen.retcode, seen.value) == (0, "/tmp\n1\nC")
+    assert (seen.retcode, seen.output) == (0, "/tmp\n1\nC")
     assert own.retcode == 4
-    assert kept.value == "/tmp\n1\nC\nunset"
+    assert kept.output == "/tmp\n1\nC\nunset"
 
 
 _KILLED = (Status.Error, -1, "Session died unexpectedly")
@@ -201,7 +201,7 @@ async def test_a_console_command_that_kills_its_session_s_shell_ends_alike_from_
             r = await mgr.run_cmd(cmd="kill -KILL $$", timeout=5)
         else:
             r = await _mgr_exec(mgr, "kill -KILL $$")
-    assert (r.status, r.retcode, r.value[: len(_KILLED[2])]) == _KILLED, r
+    assert (r.status, r.retcode, r.output[: len(_KILLED[2])]) == _KILLED, r
 
 
 # zsh is not claimed, as on the other routes: its line editor hands the
@@ -214,8 +214,8 @@ async def test_a_console_exec_reads_end_of_file_or_the_caller_s_terminal(name):
         typed = await s.exec_(
             "printf 'name?'; read n; echo got-$n", timeout=5, expects=[("name\\?", "otto\n")]
         )
-    assert (eof.timed_out, eof.value) == (False, "otto-cf-eof")
-    assert (typed.timed_out, typed.value.endswith("got-otto")) == (False, True), typed
+    assert (eof.timed_out, eof.output) == (False, "otto-cf-eof")
+    assert (typed.timed_out, typed.output.endswith("got-otto")) == (False, True), typed
 
 
 _FD3_SHELLS = [n for n in PTY_SHELLS if n in ("bash", "dash", "busybox-sh")]
@@ -234,7 +234,7 @@ async def test_a_console_exec_s_password_is_read_on_fd_3(name, form, fake_sudo_o
     assert e.reads_credential_fd
     async with console_session(name, env=fake_sudo_on_path) as s:
         r = await s.exec_(e.command, timeout=5, expects=e.expects, credential=True)
-    assert (r.timed_out, r.value.endswith("otto-cf-eof")) == (False, True), r
+    assert (r.timed_out, r.output.endswith("otto-cf-eof")) == (False, True), r
 
 
 @pytest.mark.parametrize("form", ["shell", "validate"])
@@ -249,8 +249,8 @@ async def test_a_refused_password_on_a_console_keeps_the_console(name, form, fak
         with pytest.raises(PasswordRefusedError):
             await s.exec_(e.command, timeout=5, expects=e.expects, credential=True)
         after = await s.exec_("echo alive", timeout=5)
-        opts = (await s.run_cmd(cmd="echo $-", timeout=5)).value
-    assert (after.timed_out, after.value) == (False, "alive")
+        opts = (await s.run_cmd(cmd="echo $-", timeout=5)).output
+    assert (after.timed_out, after.output) == (False, "alive")
     assert "e" in opts
 
 
@@ -258,21 +258,21 @@ async def test_a_refused_password_on_a_console_keeps_the_console(name, form, fak
 @pytest.mark.asyncio
 async def test_a_timed_out_console_exec_recovers_and_restores(name):
     async with console_session(name, setup="cd /tmp; set -e") as s:
-        before = (await s.run_cmd(cmd="stty -g", timeout=5)).value
+        before = (await s.run_cmd(cmd="stty -g", timeout=5)).output
         assert (await s.exec_("exec sleep 30", timeout=0.3)).timed_out
         assert s.alive
-        after = (await s.run_cmd(cmd="stty -g; pwd; echo $-", timeout=5)).value.split("\n")
+        after = (await s.run_cmd(cmd="stty -g; pwd; echo $-", timeout=5)).output.split("\n")
         nxt = await s.exec_("echo next", timeout=5)
     assert after[:2] == [before, "/tmp"]
     assert "e" in after[2]
-    assert (nxt.retcode, nxt.value) == (0, "next")
+    assert (nxt.retcode, nxt.output) == (0, "next")
 
 
 @pytest.mark.asyncio
 async def test_control_a_pooled_exec_still_inherits_what_its_own_shell_has():
     async with pty_session("bash", setup="cd /tmp") as s:
         r = await s.exec_("pwd", timeout=5)
-    assert r.value == "/tmp"
+    assert r.output == "/tmp"
 
 
 @pytest.mark.parametrize("exec_input", [None, ExecInput(stdin_eof=True)])
@@ -293,7 +293,7 @@ async def test_an_end_record_with_no_begin_before_it_is_a_failure_on_every_frame
     )
     r = await s.run_cmd(cmd="x", timeout=5, exec_input=exec_input)
     await feed
-    assert (r.status, r.retcode, r.value) == (Status.Failed, -1, NEVER_RAN)
+    assert (r.status, r.retcode, r.output) == (Status.Failed, -1, NEVER_RAN)
 
 
 _OWN_SYNTAX = {
@@ -323,13 +323,13 @@ async def test_a_console_exec_under_sudo_starts_the_console_s_own_shell(name, tm
     elevated = host._elevate(cmd, exec_input=x)
     probe = host._sudo_command(_SUDO_SHELL_PROBE, None, exec_input=x)
     async with console_session(name, env=env) as s:
-        shell = (await s.run_cmd(cmd='echo "$SHELL"', timeout=5)).value
+        shell = (await s.run_cmd(cmd='echo "$SHELL"', timeout=5)).output
         seen = await s.exec_('echo "$SHELL"', timeout=5)
         r = await s.exec_(elevated.command, timeout=5)
         asked = await s.exec_(probe.command, timeout=5)
-    assert (seen.retcode, seen.value) == (0, shell), seen
-    assert (r.retcode, r.value) == (0, expected), r
-    assert (asked.retcode, asked.value) == (0, shell), asked
+    assert (seen.retcode, seen.output) == (0, shell), seen
+    assert (r.retcode, r.output) == (0, expected), r
+    assert (asked.retcode, asked.output) == (0, shell), asked
 
 
 @pytest.mark.parametrize("name", PTY_SHELLS)
@@ -348,6 +348,6 @@ async def test_a_console_exec_under_sudo_with_shell_unset_runs_in_the_default_sh
         seen = await s.exec_('echo "${SHELL-unset}"', timeout=5)
         r = await s.exec_(elevated.command, timeout=5)
         asked = await s.exec_(probe.command, timeout=5)
-    assert (seen.retcode, seen.value) == (0, "unset"), seen
-    assert (r.retcode, r.value) == (0, "otto-posix"), r
-    assert (asked.retcode, asked.value) == (0, "/bin/sh"), asked
+    assert (seen.retcode, seen.output) == (0, "unset"), seen
+    assert (r.retcode, r.output) == (0, "otto-posix"), r
+    assert (asked.retcode, asked.output) == (0, "/bin/sh"), asked

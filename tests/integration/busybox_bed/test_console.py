@@ -60,7 +60,7 @@ async def test_bb1350_console_login_and_run():
     try:
         res = (await host.run("id -un")).only
         assert res.retcode == 0, res
-        assert res.value == host_data(_NE)["creds"][0]["login"]
+        assert res.output == host_data(_NE)["creds"][0]["login"]
     finally:
         await host.close()
 
@@ -90,7 +90,7 @@ async def test_bb1350_console_rm_removes_with_an_alias():
         assert kept.retcode == 0, f"the user's rm exited {kept.retcode}: {kept!r}"
         assert (await exec_own(host, f"test -e {g}")).retcode == 0, (
             f"the user's `rm {g}` removed the file, so the console session's `rm -i` alias "
-            f"did not reach a command the user wrote ({kept.value!r})"
+            f"did not reach a command the user wrote ({kept.output!r})"
         )
     finally:
         await exec_own(host, f"rm -f {f} {g}")
@@ -109,14 +109,14 @@ async def test_bb1350_console_set_e_stops_an_own_exec_not_the_shell():
         assert (await host.run("set -e")).only.retcode == 0
         stopped = await exec_own(host, "false; echo after")
         assert stopped.retcode != 0, f"set -e did not stop the own exec: {stopped!r}"
-        assert "after" not in stopped.value, f"set -e did not stop the own exec: {stopped!r}"
-        assert (await host.run("echo alive")).only.value == "alive"
+        assert "after" not in stopped.output, f"set -e did not stop the own exec: {stopped!r}"
+        assert (await host.run("echo alive")).only.output == "alive"
 
         assert (await host.run("set -u")).only.retcode == 0
         unset = await exec_own(host, 'echo "$OTTO_UNSET_1405_VAR"; echo after')
         assert unset.retcode != 0, f"set -u did not stop the own exec: {unset!r}"
-        assert "after" not in unset.value, f"set -u did not stop the own exec: {unset!r}"
-        assert (await host.run("echo alive")).only.value == "alive"
+        assert "after" not in unset.output, f"set -u did not stop the own exec: {unset!r}"
+        assert (await host.run("echo alive")).only.output == "alive"
     finally:
         await host.run("set +eu")
         await host.close()

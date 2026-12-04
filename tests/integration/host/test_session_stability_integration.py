@@ -106,7 +106,7 @@ async def test_real_exec_pool_high_fanout(host1: UnixHost) -> None:
     assert not failed, f"{len(failed)} non-ok statuses; first: {failed[0]}"
 
     for i, r in enumerate(statuses):
-        assert f"concurrent_{i}" in r.value, f"exec {i} got mangled output: {r.value!r}"
+        assert f"concurrent_{i}" in r.output, f"exec {i} got mangled output: {r.output!r}"
 
 
 # ── 2. Named session resurrection ─────────────────────────────────────────────
@@ -132,7 +132,7 @@ async def test_real_named_session_resurrect(host1: UnixHost) -> None:
         assert id(s2._session) != initial_id, "open_session returned the dead session"
         result = (await s2.run("echo recovered")).only
         assert result.status.is_ok
-        assert "recovered" in result.value
+        assert "recovered" in result.output
     finally:
         await s2.close()
 
@@ -181,8 +181,8 @@ async def test_real_default_session_recreate_under_load(host1: UnixHost) -> None
     for i in range(3):
         result = (await host1.run(f"echo serial_{i}")).only
         assert result.status.is_ok, f"serial command {i} failed: {result}"
-        assert f"serial_{i}" in result.value, (
-            f"serial command {i} got mangled output: {result.value!r}"
+        assert f"serial_{i}" in result.output, (
+            f"serial command {i} got mangled output: {result.output!r}"
         )
 
 
@@ -216,7 +216,7 @@ async def test_real_long_telnet_exec_vs_concurrent(host1: UnixHost) -> None:
         statuses = cast("list[CommandResult]", results)
         for i, r in enumerate(statuses):
             assert r.status.is_ok, f"short exec {i} failed: {r}"
-            assert f"short_{i}" in r.value
+            assert f"short_{i}" in r.output
     finally:
         # Wait for the long exec to finish so the pool isn't left mid-flight.
         await asyncio.wait_for(long_task, timeout=15.0)
@@ -267,7 +267,7 @@ async def test_real_concurrent_transfers(
     for i, src in enumerate(files):
         remote_path = f"/tmp/{src.name}"
         result = (await transfer_host.run(f"cat {remote_path}")).only
-        assert f"content_{i}" in result.value, f"file {i} corrupt: {result.value!r}"
+        assert f"content_{i}" in result.output, f"file {i} corrupt: {result.output!r}"
         await transfer_host.run(f"rm -f {remote_path}")
 
     # nc-only leak check: any leftover listener processes are a bug. The probe
@@ -276,7 +276,7 @@ async def test_real_concurrent_transfers(
     # a substring (Wave 14; see _NC_LISTENER_PROBE's comment).
     if transfer_host.transfer == "nc":
         result = (await transfer_host.run(_NC_LISTENER_PROBE)).only
-        assert result.value == "", f"leftover nc listeners after concurrent put: {result.value!r}"
+        assert result.output == "", f"leftover nc listeners after concurrent put: {result.output!r}"
 
 
 # ── 6. Cancellation recovery ──────────────────────────────────────────────────
@@ -305,8 +305,8 @@ async def test_real_cancel_mid_run_recovers(host1: UnixHost) -> None:
     for i in range(5):
         result = (await host1.run(f"echo recovered_{i}", timeout=10.0)).only
         assert result.status.is_ok, f"recovery iter {i} failed: {result}"
-        assert f"recovered_{i}" in result.value, (
-            f"recovery iter {i} got mangled output: {result.value!r}"
+        assert f"recovered_{i}" in result.output, (
+            f"recovery iter {i} got mangled output: {result.output!r}"
         )
 
 
@@ -428,12 +428,12 @@ async def test_real_nc_high_fanout_put(
     for i, src in enumerate(files):
         remote_path = f"/tmp/{src.name}"
         result = (await transfer_host.run(f"cat {remote_path}")).only
-        assert f"fanout_content_{i}" in result.value, f"file {i} corrupt: {result.value!r}"
+        assert f"fanout_content_{i}" in result.output, f"file {i} corrupt: {result.output!r}"
         await transfer_host.run(f"rm -f {remote_path}")
 
     result = (await transfer_host.run(_NC_LISTENER_PROBE)).only
-    assert result.value == "", (
-        f"leftover nc listeners after N={N} concurrent puts: {result.value!r}"
+    assert result.output == "", (
+        f"leftover nc listeners after N={N} concurrent puts: {result.output!r}"
     )
 
 
@@ -462,7 +462,7 @@ async def test_real_nc_cancel_cleans_up_listener(
 
     # Snapshot listener count before — if the remote already has stray
     # listeners from a prior test, attribute that separately.
-    before = probe_lines((await transfer_host.run(_NC_LISTENER_PROBE)).only.value)
+    before = probe_lines((await transfer_host.run(_NC_LISTENER_PROBE)).only.output)
 
     with contextlib.suppress(
         asyncio.TimeoutError, asyncio.CancelledError
@@ -475,7 +475,7 @@ async def test_real_nc_cancel_cleans_up_listener(
     # Allow a brief grace period for cleanup to settle before checking.
     await asyncio.sleep(2.0)
 
-    after = probe_lines((await transfer_host.run(_NC_LISTENER_PROBE)).only.value)
+    after = probe_lines((await transfer_host.run(_NC_LISTENER_PROBE)).only.output)
     new_listeners = [line for line in after if line not in before]
     assert not new_listeners, f"cancellation orphaned remote nc listener(s): {new_listeners}"
 

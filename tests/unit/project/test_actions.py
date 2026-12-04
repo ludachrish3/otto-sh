@@ -40,7 +40,7 @@ from otto.project import (
     register_project_actions,
 )
 from otto.registry import registering_project
-from otto.result import Result
+from otto.result import CommandResult, Result
 from otto.run_context import WALK_SELECTION
 from otto.utils import Status
 from tests._fixtures.fake_project import fake_project
@@ -298,7 +298,7 @@ async def test_a_failed_command_result_with_no_msg_still_names_why():
     ctx, hosts = _fake_ctx(n=2)
     failed = CommandResult(
         status=Status.Failed,
-        value="chmod: cannot access '/opt/stage/app.bin': Not a directory\n",
+        output="chmod: cannot access '/opt/stage/app.bin': Not a directory\n",
         command="chmod +x /opt/stage/app.bin",
         retcode=1,
     )
@@ -517,7 +517,7 @@ def staging_survey(monkeypatch):
     from otto.docker.compose import StagingKey, StagingSurvey
 
     # A removed tree: the command succeeded and printed nothing.
-    removed = Result(status=Status.Success, value="")
+    removed = CommandResult(status=Status.Success, output="", retcode=0)
     state = {"survey": StagingSurvey([], [], []), "removed": [], "rm": removed}
 
     async def _survey(host, project):
@@ -594,7 +594,7 @@ async def test_a_failed_staging_removal_outranks_a_declined_dev_tool_removal(sta
 
     staging_survey(remove=["stack-a"])
     staging_survey.state["rm"] = CommandResult(
-        status=Status.Failed, value="rm: Permission denied", command="rm", retcode=1
+        status=Status.Failed, output="rm: Permission denied", command="rm", retcode=1
     )
     ctx, hosts = _fake_ctx(n=1, dev_tools=[_FakeItem("probe", "acme")])
     hosts[0].script(
@@ -869,8 +869,8 @@ async def test_cleanup_twice_over_a_gone_docker_container_succeeds(tmp_path, mon
     async def _exec(cmd, **_kw):
         calls.append(cmd)
         if "docker logs" in cmd or "docker rm -f" in cmd:
-            return CommandResult(status=Status.Error, value=gone, command=cmd, retcode=1)
-        return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+            return CommandResult(status=Status.Error, output=gone, command=cmd, retcode=1)
+        return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
     host = LocalHost()
     host.exec = _exec

@@ -432,7 +432,7 @@ async def test_install_propagates_the_products_result_whole():
     code, instead of being flattened to the Status's own value.
     """
     failing = CommandResult(
-        status=Status.Error, value="tar: bad header", command="tar xzf app.tgz", retcode=7
+        status=Status.Error, output="tar: bad header", command="tar xzf app.tgz", retcode=7
     )
     p = _FakeProduct("a", fail_on="install", result=failing)
 
@@ -611,7 +611,7 @@ class _ExecHost:
 
     async def exec(self, cmd, **kwargs):
         self.exec_calls.append((cmd, kwargs))
-        return CommandResult(status=self._status, value=framed(cmd, ""), command=cmd, retcode=0)
+        return CommandResult(status=self._status, output=framed(cmd, ""), command=cmd, retcode=0)
 
 
 @pytest.mark.asyncio
@@ -683,7 +683,7 @@ class _RunHost:
         else:
             retcode = 0 if self._status.is_ok else 1
             value = framed(cmd, self._output)
-            entry = CommandResult(status=self._status, value=value, command=cmd, retcode=retcode)
+            entry = CommandResult(status=self._status, output=value, command=cmd, retcode=retcode)
         return Results.collect(items=[entry])
 
 
@@ -844,7 +844,7 @@ class _CheckHost:
         self.calls.append(cmd)
         rc, out = self._check if CHECK_MARK in cmd else (0, "")
         status = Status.Success if rc == 0 else Status.Failed
-        return CommandResult(status=status, value=framed(cmd, out), command=cmd, retcode=rc)
+        return CommandResult(status=status, output=framed(cmd, out), command=cmd, retcode=rc)
 
     async def exec(self, cmd, **kwargs):
         return self._answer(cmd)
@@ -1357,7 +1357,7 @@ async def test_gcda_delete_cmd_in_a_real_shell(tmp_path):
         absent = str(tmp_path / "absent" / name)
         rc, out = await sh(gcda_check_cmd(absent))
         status = Status.Success if rc == 0 else Status.Failed
-        cmd = CommandResult(status=status, value=out, command="sh", retcode=rc)
+        cmd = CommandResult(status=status, output=out, command="sh", retcode=rc)
         assert classify_gcda_check(absent, cmd) == "absent", (name, rc, out)
         assert "find" not in out, out  # the guard answered
         rc, out = await sh(f"LC_ALL=C {gcda_list_cmd(absent)} 2>&1")

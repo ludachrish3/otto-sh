@@ -78,7 +78,7 @@ async def test_a_live_run_prepares_then_runs_inside_the_binding(kind, monkeypatc
             order.append("unbind")
 
     # `run` passes the manager's primitive's result (`SessionManager.run_cmd`) through unchanged.
-    ran = CommandResult(status=Status.Success, value="ran", command="x", retcode=0)
+    ran = CommandResult(status=Status.Success, output="ran", command="x", retcode=0)
     manager = MagicMock()
     manager.run_cmd = AsyncMock(side_effect=lambda *a, **k: order.append("run") or ran)
     monkeypatch.setattr(host, "_prepare_live_session", prepare)
@@ -152,7 +152,7 @@ async def test_run_and_exec_refuse_from_the_resolved_command_s_options(
     from otto.host.host import ShellCommand
 
     host = _refusing_every_option()(ip="192.0.2.1", element=Element(name="z"), log=LogMode.QUIET)
-    ran = CommandResult(status=Status.Success, value="", command="true", retcode=0)
+    ran = CommandResult(status=Status.Success, output="", command="true", retcode=0)
     monkeypatch.setattr(host, "_run_one", AsyncMock(return_value=ran))
     monkeypatch.setattr(host, "_exec_one", AsyncMock(return_value=ran))
     cmd = command if isinstance(command, str) else ShellCommand(cmd=command[0], expects=command[1])

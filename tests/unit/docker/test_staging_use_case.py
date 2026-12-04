@@ -28,11 +28,11 @@ from otto.utils import Status
 
 
 def _ok(out: str = "") -> CommandResult:
-    return CommandResult(status=Status.Success, value=out, command="", retcode=0)
+    return CommandResult(status=Status.Success, output=out, command="", retcode=0)
 
 
 def _fail(out: str = "denied") -> CommandResult:
-    return CommandResult(status=Status.Failed, value=out, command="", retcode=1)
+    return CommandResult(status=Status.Failed, output=out, command="", retcode=1)
 
 
 ROOT = staging_root("vagrant")
@@ -467,7 +467,7 @@ async def test_a_timed_out_prepare_is_an_unreachable_host(tmp_path):
     parent = _parent(tmp_path)
     parent.exec = AsyncMock(
         return_value=CommandResult(
-            status=Status.Failed, value="", command="", retcode=-1, timed_out=True
+            status=Status.Failed, output="", command="", retcode=-1, timed_out=True
         )
     )
     with pytest.raises(HostUnreachableError, match="failed to prepare the compose staging dir"):

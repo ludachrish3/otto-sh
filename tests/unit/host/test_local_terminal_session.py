@@ -92,11 +92,11 @@ async def test_named_sessions_read_a_terminal_unless_asked_not_to_and_run_and_ex
     pipe = await host.open_session("pipe", terminal=False)
     assert tty.reads_a_terminal
     assert not pipe.reads_a_terminal
-    assert (await tty.run(PROBE)).only.value == "yes"
-    assert (await pipe.run(PROBE)).only.value == "no"
-    assert (await host.run(PROBE)).only.value == "no"
-    assert (await host.run(PROBE, terminal=False)).only.value == "no"
-    assert (await host.exec(PROBE)).value == "no"
+    assert (await tty.run(PROBE)).only.output == "yes"
+    assert (await pipe.run(PROBE)).only.output == "no"
+    assert (await host.run(PROBE)).only.output == "no"
+    assert (await host.run(PROBE, terminal=False)).only.output == "no"
+    assert (await host.exec(PROBE)).output == "no"
 
 
 @pytest.mark.asyncio
@@ -131,8 +131,8 @@ async def test_output_and_status_match_a_pipe_session(host: LocalHost, cmd: str)
     tty = await host.open_session("tty")
     pipe = await host.open_session("pipe", terminal=False)
     on_tty, on_pipe = (await tty.run(cmd)).only, (await pipe.run(cmd)).only
-    assert (on_tty.value, on_tty.retcode, on_tty.status) == (
-        on_pipe.value,
+    assert (on_tty.output, on_tty.retcode, on_tty.status) == (
+        on_pipe.output,
         on_pipe.retcode,
         on_pipe.status,
     )
@@ -157,7 +157,7 @@ async def test_a_timed_out_command_is_interrupted_and_the_session_runs_on(
         assert timed_out.timed_out
         await _gone(pid, "the timed-out command")
         assert tty.alive
-        assert (await tty.run("echo after")).only.value == "after"
+        assert (await tty.run("echo after")).only.output == "after"
     finally:
         _kill([pid])
 
@@ -198,7 +198,7 @@ async def test_closing_the_session_stops_a_background_job_that_ignores_hup_and_t
     """A job in a process group of its own is still in the shell's session, which the stop ends."""
     tty = await host.open_session("tty")
     started = await tty.run("trap '' HUP TERM; sleep 300 & echo $!")
-    pid = int(started.only.value.split()[-1])
+    pid = int(started.only.output.split()[-1])
     try:
         await tty.close()
         await _gone(pid, "a background job")
@@ -296,7 +296,7 @@ async def test_a_line_one_under_the_terminal_s_ceiling_arrives_intact(host: Loca
     named = await host.open_session("tty")
     tail = "; echo ${#x}"
     pad = _local_budget() - 1 - len("x=") - len(tail)
-    assert (await named.run("x=" + "y" * pad + tail)).only.value == str(pad)
+    assert (await named.run("x=" + "y" * pad + tail)).only.output == str(pad)
 
 
 @pytest.mark.asyncio
@@ -321,9 +321,9 @@ async def test_a_line_over_the_terminal_s_ceiling_is_refused_and_nothing_is_type
 async def test_the_pipe_sessions_take_a_100000_character_line(host: LocalHost) -> None:
     cmd = "x=" + "y" * 100_000 + "; echo ${#x}"
     pipe = await host.open_session("pipe", terminal=False)
-    assert (await pipe.run(cmd)).only.value == "100000"
-    assert (await host.run(cmd)).only.value == "100000"
-    assert (await host.exec(cmd)).value == "100000"
+    assert (await pipe.run(cmd)).only.output == "100000"
+    assert (await host.run(cmd)).only.output == "100000"
+    assert (await host.exec(cmd)).output == "100000"
 
 
 @pytest.fixture
@@ -385,7 +385,7 @@ async def test_a_local_session_is_refused_off_posix(
 async def test_a_background_job_outlives_an_exec_that_ends_on_its_input(host: LocalHost) -> None:
     """As on a pipe: an ``exec``'s session ends on the end of its input, sending no stop."""
     started = await host.exec("sleep 300 >/dev/null 2>&1 & echo $!")
-    pid = int(started.value.split()[-1])
+    pid = int(started.output.split()[-1])
     try:
         assert _running(pid)
     finally:
@@ -556,7 +556,7 @@ class _Py(AppShell):
 @pytest.mark.asyncio
 async def test_an_app_shell_s_session_reads_a_terminal(host: LocalHost) -> None:
     async with host.app_shell(_Py, timeout=10.0) as py:
-        assert (await py.cmd("import os; print(os.isatty(0))")).value == "True\n"
+        assert (await py.cmd("import os; print(os.isatty(0))")).output == "True\n"
 
 
 @pytest.mark.parametrize("secret", [False, True])
@@ -648,7 +648,7 @@ async def test_an_app_shell_cmd_one_over_the_ceiling_is_refused_and_nothing_is_t
         assert typed == []
         # One under: the line arrives whole (the newline makes it one over the text).
         n = _ceiling() - 1 - len("len('')")
-        assert (await py.cmd(f"len('{'z' * n}')")).value == f"{n}\n"
+        assert (await py.cmd(f"len('{'z' * n}')")).output == f"{n}\n"
 
 
 @pytest.mark.asyncio
@@ -886,7 +886,7 @@ async def test_text_before_the_relay_s_pid_line_is_not_taken_for_it(
     session = LocalSession(terminal=True)
     try:
         await session._ensure_initialized()
-        shell = (await session.run_cmd(cmd="echo $$")).value
+        shell = (await session.run_cmd(cmd="echo $$")).output
         assert session._shell_pid == int(shell)
     finally:
         await session.close()

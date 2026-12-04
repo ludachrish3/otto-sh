@@ -205,11 +205,11 @@ class _Run:
 
 
 def _ok(text):
-    return CommandResult(status=Status.Success, value=text, command="x", retcode=0)
+    return CommandResult(status=Status.Success, output=text, command="x", retcode=0)
 
 
 def _fail(text, retcode=1):
-    return CommandResult(status=Status.Failed, value=text, command="x", retcode=retcode)
+    return CommandResult(status=Status.Failed, output=text, command="x", retcode=retcode)
 
 
 @pytest.mark.asyncio

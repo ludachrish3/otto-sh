@@ -70,9 +70,9 @@ async def _ctl(host: UnixHost, command: str) -> str:
     write = f"sh -c {shlex.quote(f'echo {shlex.quote(command)} > {CTL}')}"
     result = await host.run(write, sudo=True)
     if not result.is_ok:
-        raise RuntimeError(f"{host.id}: `{command}` failed: {result.only.value}")
+        raise RuntimeError(f"{host.id}: `{command}` failed: {result.only.output}")
     read = await host.run(f"cat {CTL}", sudo=True)
-    return read.only.value
+    return read.only.output
 
 
 async def _install(host: UnixHost) -> None:
@@ -211,7 +211,7 @@ class TestKmodDemo:
         assert "err=-34" in await _ctl(host, TEST1_ERRORS[1])  # limit 999 -> -ERANGE
         await _ctl(host, TEST1_EXIT_ENQUEUE)
         dumped = await host.run(f"sh -c {shlex.quote(f'echo 1 > {DUMP}')}", sudo=True)
-        assert dumped.is_ok, dumped.only.value
+        assert dumped.is_ok, dumped.only.output
 
     @pytest.mark.integration
     async def test_test2_stop_marker_and_limit(self) -> None:

@@ -41,7 +41,7 @@ from tests.unit.host.test_terminal_switch import _EitherConnection, _unix
 
 
 def _ok(cmd: str = "") -> CommandResult:
-    return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+    return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
 
 def _of(cls: "type[UnixHost]") -> UnixHost:

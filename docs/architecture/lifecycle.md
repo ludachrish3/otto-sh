@@ -197,7 +197,7 @@ different facts, and only one of them is about the host.
 **A declined result cannot pass for a measurement.** A declined command
 carries `Status.NotRun` rather than reusing `Status.Skipped`, because
 `Skipped.is_ok` is `True` and must stay that way for genuine skips — a skipped
-test step, a folded transfer. Reading a declined result's `.value` raises, so
+test step, a folded transfer. Reading a declined result's `.output` or `.parsed` raises, so
 the always-wrong case, parsing a non-measurement as data, breaks at the line
 that made the mistake. A verb whose return type has nowhere to put "I did not
 look" raises rather than fabricate: a `bool` has only `True` and `False`, and

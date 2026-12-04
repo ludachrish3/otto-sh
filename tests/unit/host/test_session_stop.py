@@ -60,7 +60,7 @@ async def test_a_zero_budget_still_runs_the_one_stop():
 async def test_the_value_is_frozen_before_the_stop_and_recovery_adds_nothing():
     s = await scripted_shell(after_interrupt="^C\r\n$ ")
     r = await s.run_cmd(cmd="c", timeout=0.2)
-    assert r.value == "Command timed out after 0.2s"
+    assert r.output == "Command timed out after 0.2s"
 
 
 @pytest.mark.timeout(10)

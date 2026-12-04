@@ -275,7 +275,7 @@ async def _read_back(
         )
         if not listed.status.is_ok:
             return [], None, listed
-        for line in str(listed.value).splitlines():
+        for line in str(listed.output).splitlines():
             row_reference, _, row_id = line.strip().rpartition(" ")
             if row_reference and row_id and full_id.startswith(row_id):
                 image_id = row_id
@@ -328,7 +328,7 @@ async def _remove_build_input(parent: Host, root: Path, key: str, path: Path) ->
         if not removed.is_ok:
             logger.warning(
                 f"{parent.id}: could not remove the staged build input {path}: "
-                f"{removed.value.strip()}"
+                f"{removed.output.strip()}"
             )
 
 
@@ -341,7 +341,7 @@ async def _build_one(
 
     Nothing is asked of the daemon first and nothing is skipped: docker's layer
     cache decides what a rebuild reuses. A failed build returns its own result
-    whole, so ``value`` holds the captured output and ``command`` / ``retcode`` /
+    whole, so ``output`` holds the captured output and ``command`` / ``retcode`` /
     ``timed_out`` survive; the daemon is asked only after a build that succeeded,
     and a build it does not list is a failure.
     """
@@ -430,7 +430,7 @@ async def build_images(
     Returns:
         Mapping of image name to its :class:`~otto.docker.reports.ImageBuild`:
         the references and id the daemon lists for the built image, or a
-        failing ``result`` returned whole, so ``value`` holds the captured
+        failing ``result`` returned whole, so ``output`` holds the captured
         output and ``command`` / ``retcode`` are preserved.
 
     Raises:

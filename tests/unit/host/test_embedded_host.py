@@ -494,12 +494,12 @@ class TestDelegation:
         host._session_mgr = AsyncMock()
         host._session_mgr.run_cmd.return_value = CommandResult(
             status=Status.Success,
-            value="3.7.0",
+            output="3.7.0",
             command="kernel version",
             retcode=0,
         )
         result = await host.run("kernel version")
-        assert result.only.value == "3.7.0"
+        assert result.only.output == "3.7.0"
         host._session_mgr.run_cmd.assert_awaited_once()
 
     @pytest.mark.asyncio
@@ -509,12 +509,12 @@ class TestDelegation:
         host._session_mgr.ambient_user = None
         host._session_mgr.exec_on_default_session.return_value = CommandResult(
             status=Status.Success,
-            value="42",
+            output="42",
             command="kernel uptime",
             retcode=0,
         )
         result = await host.exec("kernel uptime")
-        assert result.value == "42"
+        assert result.output == "42"
         host._session_mgr.exec_on_default_session.assert_awaited_once()
         host._session_mgr.exec_pooled.assert_not_awaited()
 
@@ -526,7 +526,7 @@ class TestDelegation:
         host._session_mgr.ambient_user = None
         host._session_mgr.exec_on_default_session.return_value = CommandResult(
             status=Status.Success,
-            value="ok",
+            output="ok",
             command="kernel uptime",
             retcode=0,
         )
@@ -574,7 +574,7 @@ class TestDelegation:
         host._session_mgr.ambient_user = None
         host._session_mgr.exec_on_default_session.return_value = CommandResult(
             status=Status.Success,
-            value="",
+            output="",
             command="c",
             retcode=0,
         )
@@ -595,7 +595,7 @@ class TestDelegation:
         host._session_mgr = AsyncMock()
         host._session_mgr.run_cmd.return_value = CommandResult(
             status=Status.Success,
-            value="",
+            output="",
             command="c",
             retcode=0,
         )
@@ -645,7 +645,7 @@ class TestVerifyConnection:
         host._connections.telnet.side_effect = ConnectionError("no route to host")
         result = await host.verify_connection()
         assert result.status == Status.Error
-        assert "no route to host" in result.value
+        assert "no route to host" in result.output
 
 
 # ---------------------------------------------------------------------------
@@ -679,7 +679,7 @@ class TestLoaderField:
 
 
 def _ok(output: str) -> CommandResult:
-    return CommandResult(status=Status.Success, value=output, command="c", retcode=0)
+    return CommandResult(status=Status.Success, output=output, command="c", retcode=0)
 
 
 class TestLoad:
@@ -858,7 +858,7 @@ async def test_an_embedded_exec_gets_the_console_default_session_s_restore(frame
 
         async def run_cmd(self, cmd, *args, exec_input=None, **kwargs) -> CommandResult:
             seen.append(exec_input)
-            return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+            return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
     def manager(frame) -> SessionManager:
         return session_manager(

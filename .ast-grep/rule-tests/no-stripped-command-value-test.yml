@@ -4,40 +4,40 @@
 id: no-stripped-command-value
 valid:
 - |
-  assert r.value == "x"
+  assert r.output == "x"
 # Subprocess output is a different contract: out of scope.
 - |
   assert r.stdout.strip() == "x"
 - |
-  assert r.value.splitlines() == ["a", "b"]
+  assert r.output.splitlines() == ["a", "b"]
 - |
-  assert "x" in r.value
+  assert "x" in r.output
 invalid:
 - |
-  assert r.value.strip() == "x"
+  assert r.output.strip() == "x"
 - |
-  assert r.value.rstrip("\r\n") == "x"
+  assert r.output.rstrip("\r\n") == "x"
 - |
-  assert r.value.lstrip() == "x"
+  assert r.output.lstrip() == "x"
 - |
-  assert str(r.value).strip() == "x"
+  assert str(r.output).strip() == "x"
 - |
-  assert r.only.value.strip() == "x"
+  assert r.only.output.strip() == "x"
 - |
-  assert (r.value or "").strip() == "x"
+  assert (r.output or "").strip() == "x"
 - |
-  assert (r.value or "").rstrip("\r\n") == "x"
+  assert (r.output or "").rstrip("\r\n") == "x"
 - |
-  assert r.value == "x", f"got {r.value.strip()!r}"
+  assert r.output == "x", f"got {r.output.strip()!r}"
 - |
-  assert str(r.value).rstrip() == "x"
+  assert str(r.output).rstrip() == "x"
 - |
-  assert str(r.value).lstrip() == "x"
+  assert str(r.output).lstrip() == "x"
 - |
-  assert (r.value or "").lstrip() == "x"
+  assert (r.output or "").lstrip() == "x"
 - |
-  assert str(r.value or "").strip() == "x"
+  assert str(r.output or "").strip() == "x"
 - |
-  assert str(r.value or "").rstrip() == "x"
+  assert str(r.output or "").rstrip() == "x"
 - |
-  assert str(r.value or "").lstrip() == "x"
+  assert str(r.output or "").lstrip() == "x"

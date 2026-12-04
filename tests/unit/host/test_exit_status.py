@@ -57,8 +57,8 @@ async def test_a_local_exec_that_kills_its_own_shell_ends_the_session(sig: str):
     try:
         r = await host.exec(f"kill -{sig} $$")
         assert (r.status, r.retcode) == (Status.Error, -1)
-        assert r.value.startswith("Session died unexpectedly"), r.value
-        assert (await host.exec("echo ok")).value == "ok", "the next exec has a shell of its own"
+        assert r.output.startswith("Session died unexpectedly"), r.output
+        assert (await host.exec("echo ok")).output == "ok", "the next exec has a shell of its own"
     finally:
         await host.close()
 
@@ -74,27 +74,27 @@ def test_run_s_brace_frame_status_is_what_the_shell_reports():
     ("result", "expected"),
     [
         pytest.param(
-            CommandResult(command="c", value="", status=Status.Success, retcode=0),
+            CommandResult(command="c", output="", status=Status.Success, retcode=0),
             False,
             id="exit-0",
         ),
         pytest.param(
-            CommandResult(command="c", value="no", status=Status.Failed, retcode=1),
+            CommandResult(command="c", output="no", status=Status.Failed, retcode=1),
             False,
             id="exit-1",
         ),
         pytest.param(
-            CommandResult(command="c", value="", status=Status.Failed, retcode=137),
+            CommandResult(command="c", output="", status=Status.Failed, retcode=137),
             False,
             id="killed-by-a-signal",
         ),
         pytest.param(
-            CommandResult(command="c", value="", status=Status.Error, retcode=-1),
+            CommandResult(command="c", output="", status=Status.Error, retcode=-1),
             True,
             id="never-ran",
         ),
         pytest.param(
-            CommandResult(command="c", value="", status=Status.Error, retcode=124, timed_out=True),
+            CommandResult(command="c", output="", status=Status.Error, retcode=124, timed_out=True),
             True,
             id="timed-out",
         ),
@@ -119,8 +119,8 @@ async def piped_exec_host(request, piped):
 async def test_an_exec_that_kills_its_own_shell_ends_the_session_on_either_host(piped_exec_host):
     r = await piped_exec_host.exec("kill $$")
     assert (r.status, r.retcode) == (Status.Error, -1)
-    assert r.value.startswith("Session died unexpectedly"), r.value
-    assert (await piped_exec_host.exec("echo ok")).value == "ok", "the next exec gets a new shell"
+    assert r.output.startswith("Session died unexpectedly"), r.output
+    assert (await piped_exec_host.exec("echo ok")).output == "ok", "the next exec gets a new shell"
 
 
 @pytest.mark.asyncio
@@ -132,9 +132,9 @@ async def test_an_invalid_command_gives_the_shells_verdict_and_runs_nothing(pipe
     assert r.status is Status.Failed
     assert r.retcode not in (0, -1)
     assert not r.timed_out
-    assert "a" not in [line.strip() for line in r.value.splitlines()], "nothing ran"
-    assert ")" in r.value, f"the shell's diagnostic is the value: {r.value!r}"
-    assert (await piped_exec_host.exec("echo ok")).value == "ok"
+    assert "a" not in [line.strip() for line in r.output.splitlines()], "nothing ran"
+    assert ")" in r.output, f"the shell's diagnostic is the value: {r.output!r}"
+    assert (await piped_exec_host.exec("echo ok")).output == "ok"
 
 
 @pytest.mark.parametrize(
@@ -149,9 +149,9 @@ async def test_an_incomplete_command_gives_the_shells_verdict_at_once(piped_exec
     # (bash runs a here-document its end of input closes, and says so).
     r = await piped_exec_host.exec(cmd, terminal=False, timeout=10)
     assert not r.timed_out
-    assert r.retcode != -1, r.value
-    assert r.value, "the shell's diagnostic is the value"
-    assert (await piped_exec_host.exec("echo ok")).value == "ok"
+    assert r.retcode != -1, r.output
+    assert r.output, "the shell's diagnostic is the value"
+    assert (await piped_exec_host.exec("echo ok")).output == "ok"
 
 
 def _result(status, retcode, **more):

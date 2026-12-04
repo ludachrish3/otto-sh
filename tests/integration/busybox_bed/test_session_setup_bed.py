@@ -45,11 +45,11 @@ async def test_exec_ash_from_the_landing_shell(hook):
     try:
         r = (await host.run("echo ${FROM_HOOK:-unset} ${MARK:-unset} $0")).only
         assert r.status == Status.Success
-        fields = r.value.split(" ")
-        assert len(fields) == 3, f"expected three fields, got {r.value!r}"
+        fields = r.output.split(" ")
+        assert len(fields) == 3, f"expected three fields, got {r.output!r}"
         from_hook, mark, shell = fields
-        assert from_hook == "1", f"the hook's exported variable did not survive: {r.value!r}"
-        assert mark == "unset", f"this is the landing shell, not an exec'd one: {r.value!r}"
-        assert shell.endswith("ash"), f"the frame is answering some other shell: {r.value!r}"
+        assert from_hook == "1", f"the hook's exported variable did not survive: {r.output!r}"
+        assert mark == "unset", f"this is the landing shell, not an exec'd one: {r.output!r}"
+        assert shell.endswith("ash"), f"the frame is answering some other shell: {r.output!r}"
     finally:
         await host.close()

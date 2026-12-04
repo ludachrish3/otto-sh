@@ -23,7 +23,7 @@ from otto.utils import Status
 
 
 def _fake_command_result(command: str, output: str, status: Status, retcode: int) -> CommandResult:
-    return CommandResult(status=status, value=output, command=command, retcode=retcode)
+    return CommandResult(status=status, output=output, command=command, retcode=retcode)
 
 
 def _target_with_controller(runner):
@@ -462,7 +462,7 @@ async def test_probe_less_remote_subclass_fails_with_a_named_error():
     DIAGNOSABLE Error result, not an empty one.
 
     The template's ``except`` turns the abstract ``_probe_with`` raise
-    into ``CommandResult(Error, value=str(e))`` — a bare ``NotImplementedError``
+    into ``CommandResult(Error, output=str(e))`` — a bare ``NotImplementedError``
     would surface as an empty message, which is exactly wrong for the one
     audience that hits this path (subclass authors who forgot the override).
     """
@@ -486,8 +486,8 @@ async def test_probe_less_remote_subclass_fails_with_a_named_error():
     host = ProbeLess(ip="10.0.0.1", element=Element(name="lab"))
     result = await host.verify_connection()
     assert result.status is Status.Error
-    assert "ProbeLess" in result.value
-    assert "_probe_with" in result.value
+    assert "ProbeLess" in result.output
+    assert "_probe_with" in result.output
     assert await host.is_reachable() is False
 
 

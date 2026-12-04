@@ -199,11 +199,11 @@ def _pooled_exec_input() -> ExecInput:
 
 
 def _ok(output: str = "") -> CommandResult:
-    return CommandResult(command="", value=output, status=Status.Success, retcode=0)
+    return CommandResult(command="", output=output, status=Status.Success, retcode=0)
 
 
 def _err(output: str = "boom") -> CommandResult:
-    return CommandResult(command="", value=output, status=Status.Error, retcode=1)
+    return CommandResult(command="", output=output, status=Status.Error, retcode=1)
 
 
 async def _never_probes(cmd: str, **_kwargs: object) -> CommandResult:
@@ -388,7 +388,7 @@ class _ShellExecutingExec:
         output = proc.stdout + proc.stderr
         self.outputs.append(output)
         status = Status.Success if proc.returncode == 0 else Status.Error
-        return CommandResult(command=cmd, value=output, status=status, retcode=proc.returncode)
+        return CommandResult(command=cmd, output=output, status=status, retcode=proc.returncode)
 
 
 def _make_ft(
@@ -4602,7 +4602,7 @@ async def test_a_failed_cleanups_device_output_is_relayed_verbatim(caplog):
     output = "rm: can't remove '[x:y]': [red]Read-only[/red] [/x]"
 
     async def exec_cmd(cmd: str, *_: object, **__: object) -> CommandResult:
-        return CommandResult(command=cmd, value=output, status=Status.Error, retcode=1)
+        return CommandResult(command=cmd, output=output, status=Status.Error, retcode=1)
 
     ft = _make_ft(exec_cmd)
     with caplog.at_level(logging.DEBUG, logger="otto.host.transfer.shell"):

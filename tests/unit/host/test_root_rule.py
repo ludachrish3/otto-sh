@@ -59,7 +59,7 @@ def _unix_host(user: str) -> UnixHost:
     host._session_mgr = MagicMock()
     host._session_mgr.current_user = user
     ok = Results.collect(
-        items=[CommandResult(command="", value="", status=Status.Success, retcode=0)]
+        items=[CommandResult(command="", output="", status=Status.Success, retcode=0)]
     )
     host.run = AsyncMock(return_value=ok)
     host.put = AsyncMock(return_value=Result(status=Status.Success, value={}))

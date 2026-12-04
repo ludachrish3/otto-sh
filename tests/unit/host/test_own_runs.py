@@ -54,7 +54,7 @@ from tests.unit.host.test_terminal_switch import _unix
 
 
 def _ok(cmd: str = "", value: str = "") -> CommandResult:
-    return CommandResult(status=Status.Success, value=value, command=cmd, retcode=0)
+    return CommandResult(status=Status.Success, output=value, command=cmd, retcode=0)
 
 
 class _Uptime(MetricParser):

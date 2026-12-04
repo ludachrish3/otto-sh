@@ -26,8 +26,8 @@ from tests.e2e.host import test_shell_history_e2e as hist
 
 
 class _Result:
-    def __init__(self, value: str, status: Status = Status.Success) -> None:
-        self.value = value
+    def __init__(self, output: str, status: Status = Status.Success) -> None:
+        self.output = output
         self.status = status
 
 

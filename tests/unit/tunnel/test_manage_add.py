@@ -119,7 +119,7 @@ class FakeHost:
         def _timed_out() -> CommandResult:
             return CommandResult(
                 status=Status.Error,
-                value=f"Command timed out after {timeout}s",
+                output=f"Command timed out after {timeout}s",
                 command=cmd,
                 retcode=-1,
                 timed_out=True,
@@ -129,29 +129,29 @@ class FakeHost:
             if self.tools_timeout:
                 result = _timed_out()
             elif self.tools_output is not None:
-                result = CommandResult(status=Status.Success, value=self.tools_output, command=cmd)
+                result = CommandResult(status=Status.Success, output=self.tools_output, command=cmd)
             else:
                 result = CommandResult(
-                    status=Status.Success, value="ok" if self.tools_ok else "no", command=cmd
+                    status=Status.Success, output="ok" if self.tools_ok else "no", command=cmd
                 )
         elif cmd == FREE_PORT_PROBE_COMMAND:
             if self.probe_timeout:
                 result = _timed_out()
             elif not self.probe_ok:
-                result = CommandResult(status=Status.Failed, value="boom", command=cmd, retcode=1)
+                result = CommandResult(status=Status.Failed, output="boom", command=cmd, retcode=1)
             else:
-                result = CommandResult(status=Status.Success, value=self.probe_ports, command=cmd)
+                result = CommandResult(status=Status.Success, output=self.probe_ports, command=cmd)
         elif cmd in (socket_dump_command("tcp"), socket_dump_command("udp")):
-            result = CommandResult(status=Status.Success, value=self.socket_dump, command=cmd)
+            result = CommandResult(status=Status.Success, output=self.socket_dump, command=cmd)
         elif cmd == DISCOVERY_PS_COMMAND:
             if self.scan_fail:
                 raise ConnectionError("host is unreachable")
             text = self.ps_texts.pop(0) if len(self.ps_texts) > 1 else self.ps_texts[0]
-            result = CommandResult(status=Status.Success, value=text, command=cmd)
+            result = CommandResult(status=Status.Success, output=text, command=cmd)
         elif cmd.startswith("kill "):
             if self.kill_fail:
                 raise ConnectionError("kill failed")
-            result = CommandResult(status=Status.Success, value="", command=cmd)
+            result = CommandResult(status=Status.Success, output="", command=cmd)
         else:
             # Anything else is a launch command.
             idx = self._launch_calls
@@ -159,9 +159,9 @@ class FakeHost:
             if self.launch_hang_at == idx:
                 result = _timed_out()
             elif self.launch_fail_at == idx:
-                result = CommandResult(status=Status.Failed, value="boom", command=cmd, retcode=1)
+                result = CommandResult(status=Status.Failed, output="boom", command=cmd, retcode=1)
             else:
-                result = CommandResult(status=Status.Success, value="", command=cmd)
+                result = CommandResult(status=Status.Success, output="", command=cmd)
         return result
 
 
@@ -923,21 +923,21 @@ class _RaceHost:
     async def exec(self, cmd: str, timeout: float | None = None, **_: object) -> CommandResult:
         self.commands.append(cmd)
         if "command -v socat" in cmd:
-            return CommandResult(status=Status.Success, value="ok", command=cmd)
+            return CommandResult(status=Status.Success, output="ok", command=cmd)
         if cmd == FREE_PORT_PROBE_COMMAND:
-            return CommandResult(status=Status.Success, value="", command=cmd)
+            return CommandResult(status=Status.Success, output="", command=cmd)
         if cmd == DISCOVERY_PS_COMMAND:
             lines = [self._ps_line_for(k, p) for k, p in self.registry.items() if k[0] == self.id]
-            return CommandResult(status=Status.Success, value="\n".join(lines), command=cmd)
+            return CommandResult(status=Status.Success, output="\n".join(lines), command=cmd)
         if cmd.startswith("kill "):
             dead = {int(p) for p in cmd.split()[1:]}
             for key in [k for k, p in self.registry.items() if p in dead]:
                 del self.registry[key]
-            return CommandResult(status=Status.Success, value="", command=cmd)
+            return CommandResult(status=Status.Success, output="", command=cmd)
         # Anything else is a launch command.
         parsed = _extract_sentinel(cmd)
         self.registry[(self.id, parsed.direction, parsed.role)] = next(self.pids)
-        return CommandResult(status=Status.Success, value="", command=cmd)
+        return CommandResult(status=Status.Success, output="", command=cmd)
 
 
 class TestRacingAdds:

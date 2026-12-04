@@ -459,7 +459,7 @@ class _FakeProbeHost:
 
 
 def _answer(status: Status, value: str) -> CommandResult:
-    return CommandResult(status=status, value=value, command="connect", retcode=0)
+    return CommandResult(status=status, output=value, command="connect", retcode=0)
 
 
 # Two real cells of the space, named so the assertions below can say WHICH
@@ -2470,7 +2470,7 @@ class _ScriptedHost:
         result = self._answer(command, timeout, terminal=terminal, default=True)
         if self._lie == "exec_strips":
             # ast-grep-ignore: no-stripped-command-value -- the lie this host tells
-            return dataclasses.replace(result, value=result.value.strip())
+            return dataclasses.replace(result, output=result.output.strip())
         return result
 
     def _check_terminal(self, terminal: "bool | None") -> None:
@@ -2507,7 +2507,7 @@ class _ScriptedHost:
             tty = default if terminal is None else terminal
             value = words.terminal_baseline_answer if tty else _terminal_contract.UNREAD
             return CommandResult(
-                status=Status.Success, value=value or "", command=command, retcode=0
+                status=Status.Success, output=value or "", command=command, retcode=0
             )
         witnessed = self._witnesses.long_running_path(command)
         long_running = {words.long_running_command, words.detached_long_running_command}
@@ -2516,23 +2516,23 @@ class _ScriptedHost:
                 left = self._lie == "leaves_the_command_running"
                 self._witnesses.record(witnessed, RUNNING if left else STOPPED)
             if self._lie == "never_times_out":
-                return CommandResult(status=Status.Success, value="", command=command, retcode=0)
+                return CommandResult(status=Status.Success, output="", command=command, retcode=0)
             self._timed_out = True
             # The one timed-out shape (otto.host.session.timed_out_result) for
             # a command that printed nothing.
             return CommandResult(
                 status=Status.Error,
-                value=f"Command timed out after {timeout}s",
+                output=f"Command timed out after {timeout}s",
                 command=command,
                 retcode=-1,
                 timed_out=True,
             )
         if self._lie == "wedges_the_session" and self._timed_out:
             return CommandResult(
-                status=Status.Failed, value="", command=command, retcode=1, msg="session is gone"
+                status=Status.Failed, output="", command=command, retcode=1, msg="session is gone"
             )
         if (printed := self._witnesses.answer(command)) is not None:
-            return CommandResult(status=Status.Success, value=printed, command=command, retcode=0)
+            return CommandResult(status=Status.Success, output=printed, command=command, retcode=0)
         return self._ordinary(command)
 
     def _ordinary(self, command: str) -> CommandResult:
@@ -2541,7 +2541,7 @@ class _ScriptedHost:
         if case is not None and command != words.multiline_command:
             value = case.value + "x" if self._lie == "garbles_the_output" else case.value
             status = Status.Success if case.retcode == 0 else Status.Failed
-            return CommandResult(status=status, value=value, command=command, retcode=case.retcode)
+            return CommandResult(status=status, output=value, command=command, retcode=case.retcode)
         retcode = {
             words.succeeding_command: 0,
             words.failing_command: words.failing_code,
@@ -2557,10 +2557,10 @@ class _ScriptedHost:
         value = self._output_for(command)
         status = Status.Success if retcode == 0 else Status.Failed
         if self._lie == "always_reports_success":
-            return CommandResult(status=Status.Success, value=value, command=command, retcode=0)
+            return CommandResult(status=Status.Success, output=value, command=command, retcode=0)
         if self._lie == "collapses_failure_codes" and retcode != 0:
             retcode = 1
-        return CommandResult(status=status, value=value, command=command, retcode=retcode)
+        return CommandResult(status=status, output=value, command=command, retcode=retcode)
 
     def _case_for(self, command: str) -> "OutputCase | None":
         return next((one for one in self._words.output_cases if one.command == command), None)
@@ -2878,7 +2878,7 @@ def test_the_posix_output_cases_are_the_shipped_table() -> None:
 
 def _result(value: str, retcode: int) -> CommandResult:
     status = Status.Success if retcode == 0 else Status.Failed
-    return CommandResult(status=status, value=value, command="c", retcode=retcode)
+    return CommandResult(status=status, output=value, command="c", retcode=retcode)
 
 
 def test_the_output_comparison_refuses_a_wrong_value_and_a_wrong_code_each_alone() -> None:
@@ -3821,7 +3821,7 @@ class _ScriptedConsoleShell:
             raise AssertionError(f"the state contract issued {command!r}, which this shell lacks")
         return CommandResult(
             status=Status.Success,
-            value=value,
+            output=value,
             command=command,
             retcode=0,
         )

@@ -79,8 +79,8 @@ def md5_of(argument: str) -> str:
 
 
 def checksum_answer(result: CommandResult) -> str:
-    """The first field of *result*'s value: the checksum, without ``md5sum``'s file name."""
-    fields = result.value.split()
+    """The first field of *result*'s output: the checksum, without ``md5sum``'s file name."""
+    fields = result.output.split()
     return fields[0] if fields else ""
 
 
@@ -157,7 +157,7 @@ async def test_a_typed_command_reaches_the_shell_byte_for_byte(
             f"arrive intact: MD5 {bel!r}, sent {md5_of(BEL_ARGUMENT)!r}"
         )
     assert_single_line_answer(
-        afterwards.value, words, resolved_cell.cell, "the command after the typed input"
+        afterwards.output, words, resolved_cell.cell, "the command after the typed input"
     )
     mode = (
         "a terminal: a BEL refused, and the mark the refused command would leave absent"

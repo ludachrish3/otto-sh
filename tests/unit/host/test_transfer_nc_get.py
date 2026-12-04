@@ -41,7 +41,7 @@ from tests._fixtures.progress import ProgressEvent, assert_progress_invariants
 
 
 def _ok(output: str = "") -> CommandResult:
-    return CommandResult(command="", value=output, status=Status.Success, retcode=0)
+    return CommandResult(command="", output=output, status=Status.Success, retcode=0)
 
 
 def _only(per_file: dict, src: Path) -> tuple[Status, str]:
@@ -531,7 +531,7 @@ class TestThePlainGetIsSizeTerminated:
 
         async def exec_side(cmd: str, timeout=None, **kw):
             if "stat" in cmd:
-                return CommandResult(command=cmd, value="", status=Status.Error, retcode=1)
+                return CommandResult(command=cmd, output="", status=Status.Error, retcode=1)
             return _ok()
 
         exec_cmd = AsyncMock(side_effect=exec_side)
@@ -1317,7 +1317,7 @@ class TestTheTunneledGetIsSizeTerminated:
 
         async def exec_side(cmd: str, timeout=None, **kw):
             if cmd.startswith("stat"):
-                return CommandResult(command=cmd, value="", status=Status.Error, retcode=1)
+                return CommandResult(command=cmd, output="", status=Status.Error, retcode=1)
             return _ok("9000\n")
 
         exec_cmd = AsyncMock(side_effect=exec_side)

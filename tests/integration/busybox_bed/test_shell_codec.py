@@ -85,7 +85,7 @@ _XFER_DIR = "/tmp/otto-xfer"
 async def _staged(host) -> Path:
     """Return an empty transfer directory on *host*, creating it if needed."""
     res = await host.exec(f"rm -rf {_XFER_DIR} && mkdir -p {_XFER_DIR}")
-    assert res.retcode == 0, f"could not stage {_XFER_DIR} on {host.element.name}: {res.value!r}"
+    assert res.retcode == 0, f"could not stage {_XFER_DIR} on {host.element.name}: {res.output!r}"
     return Path(_XFER_DIR)
 
 
@@ -257,28 +257,28 @@ async def test_appending_uu_frames_and_decoding_once_truncates_at_rc_zero(guest,
         f'echo "LEN=$(wc -c < {_XFER_DIR}/decoded.bin)"; '
         f"echo \"FRAMES=$(grep -c '^begin ' {_XFER_DIR}/all.uu)\""
     )
-    fields = dict(line.partition("=")[::2] for line in res.value.splitlines() if "=" in line)
+    fields = dict(line.partition("=")[::2] for line in res.output.splitlines() if "=" in line)
     missing = [key for key in ("RC", "LEN", "FRAMES") if key not in fields]
     assert not missing, (
         f"the probe on {host.element.name} did not print {missing} -- a missing field "
         f"must fail here rather than be read as a negative result by whichever "
-        f"assertion reads it next: {res.value!r}"
+        f"assertion reads it next: {res.output!r}"
     )
     assert fields["FRAMES"].strip() == str(len(chunks)), (
         f"{host.element.name} (BusyBox {version}) received {fields['FRAMES'].strip()} uu frames, "
         f"not the {len(chunks)} this row appended -- the truncation below would then be "
-        f"the file being short, not the decode stopping early ({res.value!r})"
+        f"the file being short, not the decode stopping early ({res.output!r})"
     )
     assert fields["RC"].strip() == "0", (
         f"{host.element.name} (BusyBox {version}): appending {len(chunks)} uu frames and "
-        f"decoding once exited {fields['RC']!r} rather than 0 ({res.value!r}). A LOUD "
+        f"decoding once exited {fields['RC']!r} rather than 0 ({res.output!r}). A LOUD "
         f"failure here would be good news and would change this codec's rationale -- the "
         f"reason PUT decodes per chunk is that this shape is SILENT"
     )
     assert fields["LEN"].strip() == str(len(chunks[0])), (
         f"{host.element.name} (BusyBox {version}): appending {len(chunks)} uu frames and "
         f"decoding once yielded {fields['LEN']!r} bytes, not the first chunk's "
-        f"{len(chunks[0])} ({res.value!r}). The `shell` backend's uu path is shaped "
+        f"{len(chunks[0])} ({res.output!r}). The `shell` backend's uu path is shaped "
         f"around this returning exactly one chunk at rc=0; if that changed, re-read "
         f"`_uu_frame`'s docstring before relying on it"
     )
@@ -304,9 +304,9 @@ async def test_the_decode_spelling_matches_what_the_matrix_records(guest):
 
     if flag is None:
         res = await host.exec("command -v base64 >/dev/null 2>&1 && echo PRESENT || echo ABSENT")
-        assert res.value == "ABSENT", (
+        assert res.output == "ABSENT", (
             f"{host.element.name} (BusyBox {version}) was recorded as having no base64 "
-            f"applet at all, but command -v found one ({res.value!r}) -- the "
+            f"applet at all, but command -v found one ({res.output!r}) -- the "
             f"backend's declared codec gap for this row is stale"
         )
         return
@@ -316,12 +316,12 @@ async def test_the_decode_spelling_matches_what_the_matrix_records(guest):
         'echo "SHORT_OUT=$SHORT_OUT"; '
         'echo aGk= | base64 --decode >/dev/null 2>&1; echo "LONG_RC=$?"'
     )
-    fields = dict(line.partition("=")[::2] for line in res.value.splitlines() if "=" in line)
+    fields = dict(line.partition("=")[::2] for line in res.output.splitlines() if "=" in line)
     missing = [key for key in ("SHORT_RC", "SHORT_OUT", "LONG_RC") if key not in fields]
     assert not missing, (
         f"the probe on {host.element.name} did not print {missing} -- a missing field "
         f"must fail here rather than be read as a negative result by whichever "
-        f"assertion reads it next: {res.value!r}"
+        f"assertion reads it next: {res.output!r}"
     )
     assert fields["SHORT_RC"] == "0", (
         f"{host.element.name} (BusyBox {version}): the recorded decode spelling "
@@ -330,12 +330,12 @@ async def test_the_decode_spelling_matches_what_the_matrix_records(guest):
     )
     assert fields["SHORT_OUT"] == "hi", (
         f"{host.element.name} (BusyBox {version}): `base64 {flag}` did not decode "
-        f"`aGk=` to `hi` ({res.value!r}) -- the backend would corrupt every file "
+        f"`aGk=` to `hi` ({res.output!r}) -- the backend would corrupt every file "
         f"it decodes on this row"
     )
     assert fields["LONG_RC"] != "0", (
         f"{host.element.name} (BusyBox {version}) accepted GNU's `base64 --decode` "
-        f"({res.value!r}) -- this is the row where generalising the backend to "
+        f"({res.output!r}) -- this is the row where generalising the backend to "
         f"the long spelling would silently keep working while every other row "
         f"broke loud"
     )

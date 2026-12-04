@@ -102,7 +102,7 @@ async def _compile_product() -> None:
     localhost = LocalHost()
     try:
         result = await localhost.exec(f"make -C {PRODUCT_DIR} clean all", timeout=30)
-        assert result.status == Status.Success, f"Compilation failed:\n{result.value}"
+        assert result.status == Status.Success, f"Compilation failed:\n{result.output}"
     finally:
         await localhost.close()
 
@@ -137,7 +137,7 @@ async def _run_product(host: UnixHost, op: str, *args: int) -> str:
         f"{REMOTE_INSTALL_DIR}/product {op} {str_args}"
     )
     result = await host.exec(cmd, timeout=10)
-    return result.value
+    return result.output
 
 
 @pytest_asyncio.fixture

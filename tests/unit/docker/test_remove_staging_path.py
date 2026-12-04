@@ -109,15 +109,15 @@ _HELPER_RM = rm_container_command(_HELPER, force=True)
 
 
 def _exit(code: int, out: str = "") -> CommandResult:
-    return CommandResult(status=Status.Failed, value=out, command="", retcode=code)
+    return CommandResult(status=Status.Failed, output=out, command="", retcode=code)
 
 
 def _timed_out() -> CommandResult:
-    return CommandResult(status=Status.Failed, value="", command="", retcode=-1, timed_out=True)
+    return CommandResult(status=Status.Failed, output="", command="", retcode=-1, timed_out=True)
 
 
 def _never() -> CommandResult:
-    return CommandResult(status=Status.Failed, value="", command="", retcode=-1)
+    return CommandResult(status=Status.Failed, output="", command="", retcode=-1)
 
 
 def _tables(key: str = _KEY) -> "dict[Path, str]":

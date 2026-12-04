@@ -241,8 +241,8 @@ async def test_proxied_default_session(leased_host: tuple[str, str]) -> None:
     )
     try:
         result = (await host.run("whoami")).only
-        assert result.status == Status.Success, f"whoami failed: {result.value!r}"
-        assert result.value == "mysql"
+        assert result.status == Status.Success, f"whoami failed: {result.output!r}"
+        assert result.output == "mysql"
     finally:
         await host.close()
 
@@ -260,14 +260,14 @@ async def test_switch_user_roundtrip(leased_host: tuple[str, str]) -> None:
         _mysql_host_dict(ip, element), element=Element(name=element)
     )  # default user: vagrant
     try:
-        before = (await host.run("whoami")).only.value
+        before = (await host.run("whoami")).only.output
         assert before == "vagrant"
 
         async with host.as_user(user="mysql"):
-            during = (await host.run("whoami")).only.value
+            during = (await host.run("whoami")).only.output
             assert during == "mysql"
 
-        after = (await host.run("whoami")).only.value
+        after = (await host.run("whoami")).only.output
         assert after == "vagrant"
     finally:
         await host.close()
@@ -287,8 +287,8 @@ async def test_exec_runs_as_proxied_user(leased_host: tuple[str, str]) -> None:
     )
     try:
         result = await host.exec("whoami")
-        assert result.status == Status.Success, f"exec whoami failed: {result.value!r}"
-        assert result.value == "mysql"
+        assert result.status == Status.Success, f"exec whoami failed: {result.output!r}"
+        assert result.output == "mysql"
     finally:
         await host.close()
 
@@ -313,14 +313,14 @@ async def test_nc_put_owned_by_proxied_user(leased_host: tuple[str, str], tmp_pa
 
     try:
         mkdir = (await host.run(f"mkdir -p {remote_dir}")).only
-        assert mkdir.status == Status.Success, f"remote mkdir failed: {mkdir.value!r}"
+        assert mkdir.status == Status.Success, f"remote mkdir failed: {mkdir.output!r}"
 
         put_result = await host.put([src], Path(remote_dir))
         assert put_result.status == Status.Success, f"nc put failed: {put_result.msg}"
 
         stat = (await host.run(f"stat -c %U {remote_dir}/{filename}")).only
-        assert stat.status == Status.Success, f"stat failed: {stat.value!r}"
-        assert stat.value == "mysql"
+        assert stat.status == Status.Success, f"stat failed: {stat.output!r}"
+        assert stat.output == "mysql"
     finally:
         await host.run(f"rm -rf {remote_dir}")
         await host.close()
@@ -466,18 +466,18 @@ async def test_builtin_su_proxy_switch_user_does_not_hang(leased_host: tuple[str
         _builtin_su_host_dict(ip, element), element=Element(name=element)
     )  # default user: vagrant
     try:
-        before = (await host.run("whoami")).only.value
+        before = (await host.run("whoami")).only.output
         assert before == "vagrant"
 
         async with host.as_user(user="test"):
-            during = (await host.run("whoami")).only.value
+            during = (await host.run("whoami")).only.output
             assert during == "test"
             # Nothing was dropped by the switch: a second command right after it.
-            still_alive = (await host.run("echo still-alive")).only.value
+            still_alive = (await host.run("echo still-alive")).only.output
             assert still_alive == "still-alive"
 
         # The default "exit" undo's own resync must not drop the next command.
-        after = (await host.run("whoami")).only.value
+        after = (await host.run("whoami")).only.output
         assert after == "vagrant"
     finally:
         await host.close()
@@ -523,7 +523,7 @@ async def test_builtin_su_proxy_does_not_stall_when_root_is_not_challenged(
         element=Element(name=element),
     )
     try:
-        assert (await host.run("whoami")).only.value == "vagrant"
+        assert (await host.run("whoami")).only.output == "vagrant"
 
         started = time.monotonic()
         async with host.as_user(user="test"):
@@ -533,10 +533,10 @@ async def test_builtin_su_proxy_does_not_stall_when_root_is_not_challenged(
                 f"`su` that never challenged (the pre-fix behavior waited the full "
                 f"30s command timeout before failing)"
             )
-            assert (await host.run("whoami")).only.value == "test"
+            assert (await host.run("whoami")).only.output == "test"
             # Nothing was dropped by a hop that sent no password.
-            assert (await host.run("echo alive")).only.value == "alive"
+            assert (await host.run("echo alive")).only.output == "alive"
 
-        assert (await host.run("whoami")).only.value == "vagrant"
+        assert (await host.run("whoami")).only.output == "vagrant"
     finally:
         await host.close()

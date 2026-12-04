@@ -157,7 +157,7 @@ class AppShell:
 
 
         async with MySql.attach(session) as sql:
-            rows = (await sql.cmd("SELECT id FROM users;", parse=list[Row])).value
+            rows = (await sql.cmd("SELECT id FROM users;", parse=list[Row])).parsed
 
     While attached, the session's sentinel-framed
     :meth:`~otto.host.session.HostSession.run` is locked out (raises
@@ -317,7 +317,7 @@ class AppShell:
         inner._app_shell = None  # noqa: SLF001 — release the lock: the app never reached its prompt
         name = type(self).__name__
         if result.timed_out:
-            read = result.value.removeprefix(result.msg).removeprefix("\n")
+            read = result.output.removeprefix(result.msg).removeprefix("\n")
             message = (
                 f"{name}: prompt {self.prompt.pattern!r} not seen "
                 f"within {self._timeout}s of launch {self.launch!r}"
@@ -334,7 +334,7 @@ class AppShell:
             if read:
                 message += f"; last lines read:\n{_last_lines(read)}"
             raise AppShellTimeoutError(message)
-        output = result.value or ""
+        output = result.output
         message = (
             f"{name}: launch {self.launch!r} ended with status {result.retcode} before its prompt"
         )
@@ -355,9 +355,9 @@ class AppShell:
 
         Sends ``text``, waits for the next :attr:`prompt`, and strips the echoed
         command line (if the app echoed it), ANSI sequences, and the matched
-        prompt — what remains is :attr:`~otto.result.ShellResult.output`. With no
-        ``parse`` the output is also the ``value``; with a ``parse`` spec the
-        output is fed to :func:`apply_parse`. A parse mismatch is a *data*
+        prompt — what remains is :attr:`~otto.result.ShellResult.output`. With a
+        ``parse`` spec the output is fed to :func:`apply_parse`, and what it
+        made is :attr:`~otto.result.ShellResult.parsed`. A parse mismatch is a *data*
         problem — it returns a failed :class:`~otto.result.ShellResult` with the
         output preserved, not an exception. Two errors say the application is
         not answering, and each means one thing:

@@ -169,7 +169,8 @@ def test_host_command_error_is_one_class_under_both_paths():
 @pytest.mark.asyncio
 async def test_exec_or_raise_raises_the_callers_type_with_the_message_it_always_had(monkeypatch):
     async def exec_own(_host, cmd, **_):  # a custom host that still builds with value=
-        return CommandResult(status=Status.Failed, value="boom", command=cmd, retcode=1)
+        with pytest.warns(FutureWarning, match=r"^CommandResult\(value=\.\.\.\) is deprecated"):
+            return CommandResult(status=Status.Failed, value="boom", command=cmd, retcode=1)
 
     monkeypatch.setattr("otto.host.host.exec_own", exec_own)
 

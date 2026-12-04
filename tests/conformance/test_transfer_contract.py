@@ -945,12 +945,12 @@ async def test_control_the_landed_mode_follows_the_mode_that_was_asked_for(
 
     assert observed.is_ok, (
         f"{cell}: could not read the landed file's mode back -- "
-        f"`stat -c %a` gave {observed.status!r} {observed.value!r}"
+        f"`stat -c %a` gave {observed.status!r} {observed.output!r}"
     )
-    assert observed.value == f"{_CONTROL_MODE:o}", (
-        f"{cell}: put(mode=0o{_CONTROL_MODE:o}) left the file at mode {observed.value!r}"
+    assert observed.output == f"{_CONTROL_MODE:o}", (
+        f"{cell}: put(mode=0o{_CONTROL_MODE:o}) left the file at mode {observed.output!r}"
     )
-    assert observed.value != f"{_MODE:o}", (
+    assert observed.output != f"{_MODE:o}", (
         f"{cell}: the read-back answered 0o{_MODE:o} for a put that asked for "
         f"0o{_CONTROL_MODE:o}, so the contract's mode assertion is true of this cell "
         f"whatever mode was requested"

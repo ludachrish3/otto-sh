@@ -27,19 +27,19 @@ from tests.unit.host.nc_spawn_support import spawn_once_typed
 
 
 def _ok(output: str = "") -> CommandResult:
-    return CommandResult(command="", value=output, status=Status.Success, retcode=0)
+    return CommandResult(command="", output=output, status=Status.Success, retcode=0)
 
 
 def _status(code: int) -> CommandResult:
     return CommandResult(
-        command="", value="", status=Status.Success if code == 0 else Status.Failed, retcode=code
+        command="", output="", status=Status.Success if code == 0 else Status.Failed, retcode=code
     )
 
 
 def _no_status() -> CommandResult:
     """A listener that gave no exit status: the result of a session that died under it."""
     return CommandResult(
-        command="nc", value="Session died unexpectedly (EOF)", status=Status.Error, retcode=-1
+        command="nc", output="Session died unexpectedly (EOF)", status=Status.Error, retcode=-1
     )
 
 
@@ -138,7 +138,7 @@ class _Host:
             if self.ending == _CANCELLED or self.during_check:
                 assert self.listener is not None
                 await asyncio.wait({self.listener})
-            return CommandResult(command="", value="0\n", status=Status.Failed, retcode=1)
+            return CommandResult(command="", output="0\n", status=Status.Failed, retcode=1)
         if cmd.startswith("stat"):
             return _ok("5 regular file\n")
         if 'reserved="' in cmd:

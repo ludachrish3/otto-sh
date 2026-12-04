@@ -21,14 +21,14 @@ from otto.utils import Status
 
 
 def _ok(out: str = "", command: str = "") -> CommandResult:
-    return CommandResult(status=Status.Success, value=out, command=command, retcode=0)
+    return CommandResult(status=Status.Success, output=out, command=command, retcode=0)
 
 
 def _fail(out: str = "boom", command: str = "") -> CommandResult:
     # `command` is carried so the fake matches what a real exec produces —
     # otherwise a test cannot tell "returned the result whole" from "rebuilt
     # a summary", which is exactly the property _build_one now promises.
-    return CommandResult(status=Status.Failed, value=out, command=command, retcode=1)
+    return CommandResult(status=Status.Failed, output=out, command=command, retcode=1)
 
 
 ROOT = staging_root("vagrant")
@@ -218,8 +218,8 @@ async def test_build_failure_propagates(tmp_path):
     ]
     assert res.status is not Status.Success
     # The failing build's own result comes back whole: its captured output is
-    # in value, and the command/retcode the old tuple discarded survive.
-    assert "syntax error" in res.value
+    # in output, and the command/retcode the old tuple discarded survive.
+    assert "syntax error" in res.output
     # The failing result comes back WHOLE. `!= 0` would be vacuous: retcode
     # defaults to -1, so a rebuilt-and-summarized result would pass it.
     assert res.retcode == 1
@@ -265,7 +265,7 @@ async def test_a_build_the_daemon_does_not_list_is_a_failure(tmp_path):
     assert not built.is_ok
     assert built.references == []
     assert built.image_id is None
-    assert "api:latest" in built.result.value
+    assert "api:latest" in built.result.output
 
 
 # ---------------------------------------------------------------------------

@@ -72,7 +72,7 @@ async def test_after_a_modeled_password_prompt_every_statement_reads_end_of_file
         r = await s.exec_(e.command, timeout=5, expects=e.expects, credential=e.reads_credential_fd)
     # The prompt otto answered is the terminal's output, ahead of the command's.
     prompt = _exec_prompt(e.command)
-    assert (r.timed_out, r.value.replace("first", "")) == (False, f"{prompt}otto-cf-eof")
+    assert (r.timed_out, r.output.replace("first", "")) == (False, f"{prompt}otto-cf-eof")
 
 
 @pytest.mark.asyncio
@@ -88,7 +88,7 @@ async def test_a_failed_authentication_ends_the_command_before_it_runs(
             await s.exec_(e.command, timeout=5, expects=e.expects, credential=e.reads_credential_fd)
         after = await s.exec_("echo alive", timeout=5)
     assert not ran.exists()
-    assert (after.timed_out, after.value) == (False, "alive")
+    assert (after.timed_out, after.output) == (False, "alive")
 
 
 @pytest.mark.asyncio
@@ -110,7 +110,7 @@ async def test_the_validate_form_needs_a_sudo_that_keeps_its_timestamp(
     prompt = _exec_prompt(e.command)
     assert not ran.exists()
     assert (r.timed_out, r.retcode) == (False, 1)
-    assert r.value == f"{prompt}sudo: a password is required"
+    assert r.output == f"{prompt}sudo: a password is required"
 
 
 @pytest.mark.asyncio
@@ -140,8 +140,8 @@ async def test_the_shell_form_on_a_sudo_that_refuses_sh_is_an_ordinary_refusal(t
         after = await s.exec_("echo alive", timeout=5)
     assert not ran.exists()
     assert (r.timed_out, r.retcode) == (False, 1), r
-    assert "is not allowed to execute" in r.value
-    assert (after.timed_out, after.value) == (False, "alive")
+    assert "is not allowed to execute" in r.output
+    assert (after.timed_out, after.output) == (False, "alive")
 
 
 @pytest.mark.asyncio
@@ -166,7 +166,7 @@ async def test_what_each_form_elevates_of_a_compound_command(
             assert warm.retcode == 0
         r = await s.exec_(e.command, timeout=5, expects=e.expects, credential=e.reads_credential_fd)
     answered = _exec_prompt(e.command) if password else ""
-    lines = r.value.removeprefix(answered).splitlines()
+    lines = r.output.removeprefix(answered).splitlines()
     assert (r.timed_out, r.retcode, lines) == (False, 0, ["root", second]), r
 
 
@@ -206,7 +206,7 @@ async def test_a_refused_password_under_inherited_errexit_and_nounset_keeps_the_
         with pytest.raises(PasswordRefusedError):
             await s.exec_(e.command, timeout=5, expects=e.expects, credential=e.reads_credential_fd)
         after = await s.exec_("echo alive", timeout=5)
-    assert (after.timed_out, after.value) == (False, "alive")
+    assert (after.timed_out, after.output) == (False, "alive")
 
 
 @pytest.mark.asyncio
@@ -219,8 +219,8 @@ async def test_each_form_runs_under_inherited_errexit_and_nounset(form, fake_sud
         assert (armed.timed_out, armed.retcode) == (False, 0)
         r = await s.exec_(e.command, timeout=5, expects=e.expects, credential=e.reads_credential_fd)
         after = await s.exec_("echo alive", timeout=5)
-    assert (r.timed_out, r.retcode, r.value.endswith("root")) == (False, 0, True), r
-    assert (after.timed_out, after.value) == (False, "alive")
+    assert (r.timed_out, r.retcode, r.output.endswith("root")) == (False, 0, True), r
+    assert (after.timed_out, after.output) == (False, "alive")
 
 
 @pytest.mark.asyncio
@@ -238,7 +238,7 @@ async def test_a_caller_prompt_after_the_password_keeps_the_terminal(
     x = dataclasses.replace(x, credential=e.reads_credential_fd)
     async with pty_session("bash", env=fake_sudo_on_path | fake_su_on_path) as s:
         r = await s.run_cmd(cmd=e.command, timeout=5, expects=[*e.expects, caller], exec_input=x)
-    assert (r.timed_out, r.value.endswith("got-otto")) == (False, True), r
+    assert (r.timed_out, r.output.endswith("got-otto")) == (False, True), r
 
 
 @pytest.mark.asyncio
@@ -247,7 +247,7 @@ async def test_after_a_modeled_su_password_the_command_reads_end_of_file(fake_su
     e = host._elevate("cat; echo otto-cf-eof", exec_input=ExecInput(stdin_eof=True))
     async with pty_session("bash", env=fake_su_on_path) as s:
         r = await s.exec_(e.command, timeout=5, expects=e.expects, credential=e.reads_credential_fd)
-    assert (r.timed_out, r.value.endswith("otto-cf-eof")) == (False, True), r
+    assert (r.timed_out, r.output.endswith("otto-cf-eof")) == (False, True), r
 
 
 @pytest.mark.asyncio
@@ -297,7 +297,7 @@ async def test_a_plain_exec_runs_on_a_shell_that_refuses_to_duplicate_fd_0():
         assert (r.timed_out, r.retcode) == (False, 0), r
         # The declared device limit: a password otto answers still needs fd 3.
         elevated = await host.exec("true", sudo=True)
-        assert (elevated.retcode, elevated.value) == (FD0_DUP_REFUSAL[1], FD0_DUP_REFUSAL[0])
+        assert (elevated.retcode, elevated.output) == (FD0_DUP_REFUSAL[1], FD0_DUP_REFUSAL[0])
     finally:
         await host.close()
 
@@ -314,7 +314,7 @@ def test_the_credential_descriptor_shells_are_installed():
 async def test_an_exec_that_arms_no_password_runs_with_fd_3_closed(name):
     async with pty_session(name) as s:
         r = await s.exec_("if ( : <&3 ) 2>/dev/null; then echo fd3-open; else echo fd3-closed; fi")
-    assert (r.timed_out, r.value) == (False, "fd3-closed"), r
+    assert (r.timed_out, r.output) == (False, "fd3-closed"), r
 
 
 @pytest.mark.asyncio
@@ -326,7 +326,7 @@ async def test_an_exec_that_arms_a_password_still_reads_it_on_fd_3(name, form, f
     assert e.reads_credential_fd
     async with pty_session(name, env=fake_sudo_on_path) as s:
         r = await s.exec_(e.command, timeout=5, expects=e.expects, credential=True)
-    assert (r.timed_out, r.value.endswith("otto-cf-eof")) == (False, True), r
+    assert (r.timed_out, r.output.endswith("otto-cf-eof")) == (False, True), r
 
 
 @pytest.mark.asyncio
@@ -369,7 +369,7 @@ async def test_the_shell_form_runs_the_command_in_the_session_s_own_shell_langua
     env = fake_sudo_on_path | {"SHELL": "/bin/bash"}
     async with pty_session("bash", env=env) as s:
         r = await s.exec_(e.command, timeout=5, expects=e.expects, credential=e.reads_credential_fd)
-    assert (r.timed_out, r.retcode, r.value.removeprefix(_exec_prompt(e.command))) == (
+    assert (r.timed_out, r.retcode, r.output.removeprefix(_exec_prompt(e.command))) == (
         False,
         0,
         "x y",
@@ -388,7 +388,7 @@ async def test_the_shell_form_runs_under_a_posix_session_shell(name, fake_sudo_o
     shell = program if name == "dash" else "/bin/sh"
     async with pty_session(name, env=fake_sudo_on_path | {"SHELL": shell}) as s:
         r = await s.exec_(e.command, timeout=5, expects=e.expects, credential=e.reads_credential_fd)
-    lines = r.value.removeprefix(_exec_prompt(e.command)).splitlines()
+    lines = r.output.removeprefix(_exec_prompt(e.command)).splitlines()
     assert (r.timed_out, r.retcode, lines) == (False, 0, ["root", "root"]), r
 
 
@@ -408,7 +408,7 @@ async def test_a_nopasswd_sudo_gets_no_password_and_leaves_nothing_pending(calle
     async with pty_session("bash", env=env) as s:
         r = await s.run_cmd(cmd=e.command, timeout=5, expects=[*e.expects, *pairs], exec_input=x)
         after = await s.exec_("echo alive", timeout=5)
-    assert r.value == ("name?got-otto" if caller else "otto-cf-eof"), r
-    assert "secret" not in r.value
+    assert r.output == ("name?got-otto" if caller else "otto-cf-eof"), r
+    assert "secret" not in r.output
     assert not (tmp_path / "e" / "sudo" / "reads").exists()
-    assert (after.timed_out, after.value) == (False, "alive")
+    assert (after.timed_out, after.output) == (False, "alive")

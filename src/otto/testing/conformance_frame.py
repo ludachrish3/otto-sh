@@ -4,7 +4,7 @@ A command frame is the dialect half of a shell session: it wraps a command in
 markers and parses the command's output and exit status back out of what the
 device sent. :func:`assert_command_frame_conforms` feeds a frame one
 transcript per case of :data:`~otto.testing.EXACT_OUTPUT_CASES` and checks
-that it reports each case's exit status and its exact ``value`` -- or, for a
+that it reports each case's exit status and its exact ``output`` -- or, for a
 frame that declares a :class:`~otto.host.limitation.Limitation` on
 :attr:`~otto.host.command_frame.CommandFrame.exact_output`, what the frame
 holds instead.

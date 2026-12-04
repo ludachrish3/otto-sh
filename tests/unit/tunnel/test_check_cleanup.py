@@ -969,8 +969,10 @@ class _UnkillableHost:
 
         self.commands.append(cmd)
         if cmd.startswith("kill "):
-            return CommandResult(status=Status.Failed, value="Operation not permitted", command=cmd)
-        return CommandResult(status=Status.Success, value="\n".join(self.lines), command=cmd)
+            return CommandResult(
+                status=Status.Failed, output="Operation not permitted", command=cmd
+            )
+        return CommandResult(status=Status.Success, output="\n".join(self.lines), command=cmd)
 
 
 @pytest.mark.asyncio

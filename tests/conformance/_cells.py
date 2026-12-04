@@ -526,14 +526,14 @@ def _busybox_opener(
                 # runner's GNU coreutils while the run's log said BusyBox --
                 # a green result for a userland nobody exercised.
                 #
-                # `.only`, not `.value`: `run()` returns `Results`, whose
-                # `value` is the LIST of per-command results. Reading it as
-                # the output string is not a type error -- it stringifies to
-                # `[CommandResult(...)]`, which contains the path and so
+                # `.only`, not the aggregate's `output`: `run()` returns
+                # `Results`, whose `output` is the LIST of per-command outputs.
+                # Reading it as the output string is not a type error -- it
+                # stringifies to `['...']`, which contains the path and so
                 # passes a naive `in` check while failing `startswith`. This
                 # guard caught exactly that bug in its own first run.
                 probe = (await host.run("command -v md5sum")).only
-                where = probe.value
+                where = probe.output
                 if not probe.is_ok or not where.startswith(f"{applets}/"):
                     raise RuntimeError(
                         f"BusyBox {release.version}: PATH prepend did not take -- "

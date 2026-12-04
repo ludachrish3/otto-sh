@@ -166,14 +166,14 @@ async def _daemon_view(parent, compose_project: str) -> str:
     """Every container of *compose_project* as the daemon lists it, for a failure message."""
     fmt = '{{.Names}} {{.State}} {{.Status}} oneoff={{.Label "com.docker.compose.oneoff"}}'
     result = await exec_own(parent, _listing(compose_project, fmt))
-    return result.value
+    return result.output
 
 
 async def _container_of(parent, compose_project: str, service: str) -> str:
     """The running service container's id (never a one-off), or ``""``."""
     result = await exec_own(parent, compose_container_probe(compose_project, service))
-    assert result.is_ok, result.value
-    return result.value
+    assert result.is_ok, result.output
+    return result.output
 
 
 async def _wait_exited(parent, compose_project: str, *filters: str) -> None:
@@ -183,7 +183,7 @@ async def _wait_exited(parent, compose_project: str, *filters: str) -> None:
 
     async def exited() -> bool:
         result = await exec_own(parent, listing)
-        seen[:] = result.value.splitlines()
+        seen[:] = result.output.splitlines()
         return result.is_ok and bool(seen) and all(state == "exited" for state in seen)
 
     await wait_for_async(
@@ -217,8 +217,8 @@ async def test_compose_product_install_brings_the_stack_up_and_uninstall_takes_i
         assert uninstalled.is_ok, uninstalled.msg
 
         remaining = await exec_own(parent, stack_containers_command(compose_project, all=True))
-        assert remaining.is_ok, remaining.value
-        assert remaining.value == "", f"containers survived the uninstall: {remaining.value!r}"
+        assert remaining.is_ok, remaining.output
+        assert remaining.output == "", f"containers survived the uninstall: {remaining.output!r}"
         debug = layout.product_debug_dir(parent._log_base(None), parent.id, product.name)
         assert (debug / f"{SERVICE}.log").is_file(), (
             f"no {SERVICE}.log hauled into {debug}: {sorted(p.name for p in debug.glob('*'))}"
@@ -239,7 +239,7 @@ async def test_a_changed_input_makes_the_stack_out_of_date_and_install_updates_i
         assert (await parent.install()).is_ok
         before = await _container_of(parent, compose_project, SERVICE)
         shown = await exec_own(parent, f"docker exec {shlex.quote(before)} cat /payload.txt")
-        assert shown.value == "payload-v1", shown.value
+        assert shown.output == "payload-v1", shown.output
 
         payload_source.write_text("payload-v2")
 
@@ -254,8 +254,8 @@ async def test_a_changed_input_makes_the_stack_out_of_date_and_install_updates_i
         after = await _container_of(parent, compose_project, SERVICE)
         assert after, await _daemon_view(parent, compose_project)
         shown = await exec_own(parent, f"docker exec {shlex.quote(after)} cat /payload.txt")
-        assert shown.is_ok, shown.value
-        assert shown.value == "payload-v2", "install did not deploy the changed input"
+        assert shown.is_ok, shown.output
+        assert shown.output == "payload-v2", "install did not deploy the changed input"
         assert await product.is_current(parent) is True
     finally:
         await _clean_up(parent, compose_project, suffix)
@@ -309,11 +309,11 @@ async def test_the_health_probe_reads_real_daemon_output(parent, suffix):
             f"mkdir -p {shlex.quote(work)} && "
             f"printf %s {shlex.quote(compose)} > {shlex.quote(path)}"
         )
-        assert wrote.is_ok, wrote.value
+        assert wrote.is_ok, wrote.output
         started = await parent.exec(
             f"docker compose -p {shlex.quote(names[shape])} -f {shlex.quote(path)} up -d"
         )
-        assert started.is_ok, started.value
+        assert started.is_ok, started.output
         return names[shape]
 
     try:
@@ -321,7 +321,7 @@ async def test_the_health_probe_reads_real_daemon_output(parent, suffix):
         assert await stack_healthy(parent, running) is True, await _daemon_view(parent, running)
 
         stopped = await parent.exec(f"docker stop -t 1 $({stack_containers_command(running)})")
-        assert stopped.is_ok, stopped.value
+        assert stopped.is_ok, stopped.output
         assert await stack_healthy(parent, running) is False, (
             f"a fully stopped stack read as healthy: {await _daemon_view(parent, running)}"
         )
@@ -367,12 +367,12 @@ async def test_a_leftover_one_off_container_is_not_the_stack(
             f"mkdir -p {shlex.quote(work)} && "
             f"printf %s {shlex.quote(compose)} > {shlex.quote(path)}"
         )
-        assert wrote.is_ok, wrote.value
+        assert wrote.is_ok, wrote.output
         ran = await parent.exec(
             f"docker compose -p {shlex.quote(compose_project)} -f {shlex.quote(path)} "
             f"run -d --no-deps {SERVICE} sh -c 'exit 1'"
         )
-        assert ran.is_ok, ran.value
+        assert ran.is_ok, ran.output
         await _wait_exited(parent, compose_project, "label=com.docker.compose.oneoff=True")
 
         assert await stack_healthy(parent, compose_project) is True, (
@@ -386,8 +386,8 @@ async def test_a_leftover_one_off_container_is_not_the_stack(
         left = await exec_own(
             parent, _listing(compose_project, "{{.ID}}", "label=com.docker.compose.oneoff=True")
         )
-        assert left.is_ok, left.value
-        assert left.value != "", "the one-off is gone, so the checks below prove nothing"
+        assert left.is_ok, left.output
+        assert left.output != "", "the one-off is gone, so the checks below prove nothing"
         assert await stack_present(parent, compose_project) is False, (
             f"teardown left the stack: {await _daemon_view(parent, compose_project)}"
         )

@@ -245,7 +245,7 @@ async def _open(host: Any, cfg: ArmConfig) -> str | None:
     except Exception as exc:  # noqa: BLE001 — every failure is the cycle's verdict
         return _err(exc)
     if not res.status.is_ok:
-        value = str(res.value)[:200]
+        value = str(res.output)[:200]
         return f"{HEALTH_CMD!r} returned {res.status} (retcode {res.retcode}): {value!r}"
     return None
 

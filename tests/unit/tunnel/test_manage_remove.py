@@ -76,23 +76,23 @@ class FakeHost:
             text = self.ps_texts.pop(0) if len(self.ps_texts) > 1 else self.ps_texts[0]
             if isinstance(text, Exception):
                 raise text
-            return CommandResult(status=Status.Success, value=text, command=cmd)
+            return CommandResult(status=Status.Success, output=text, command=cmd)
         if cmd.startswith("kill "):
             if self.kill_raises:
                 raise ConnectionError("kill failed")
             if self.kill_timeout:
                 return CommandResult(
                     status=Status.Error,
-                    value=f"Command timed out after {timeout}s",
+                    output=f"Command timed out after {timeout}s",
                     command=cmd,
                     retcode=-1,
                     timed_out=True,
                 )
             if not self.kill_ok:
                 return CommandResult(
-                    status=Status.Failed, value=self.kill_output, command=cmd, retcode=1
+                    status=Status.Failed, output=self.kill_output, command=cmd, retcode=1
                 )
-            return CommandResult(status=Status.Success, value="", command=cmd)
+            return CommandResult(status=Status.Success, output="", command=cmd)
         raise AssertionError(f"unexpected command: {cmd!r}")
 
 

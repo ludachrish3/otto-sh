@@ -49,14 +49,14 @@ class _Board:
         self.calls.append(("exec", cmd))
         if self.fn_fails and cmd.endswith(f" {self.fn_fails}"):
             return CommandResult(
-                status=Status.Error, value="undefined symbol", command=cmd, retcode=1
+                status=Status.Error, output="undefined symbol", command=cmd, retcode=1
             )
         if cmd == "llext list":
             status = Status.Error if self.list_fails else Status.Success
-            return CommandResult(status=status, value=self.list_output, command=cmd, retcode=0)
+            return CommandResult(status=status, output=self.list_output, command=cmd, retcode=0)
         if self.exec_result is not None:
             return self.exec_result
-        return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
 
 def _entry(*, kind="embedded", **params):
@@ -244,7 +244,7 @@ _BOARD_NOT_LOADED = "No such extension cov_ext"
 
 def _answer(status: Status, value: str) -> CommandResult:
     return CommandResult(
-        status=status, value=value, command="", retcode=0 if status is Status.Success else 1
+        status=status, output=value, command="", retcode=0 if status is Status.Success else 1
     )
 
 
@@ -327,7 +327,7 @@ async def test_another_extensions_absence_is_still_a_failure():
 async def test_a_failed_reset_names_the_fix():
     board = _Board(
         exec_result=CommandResult(
-            status=Status.Error, value="symbol not found", command="", retcode=1
+            status=Status.Error, output="symbol not found", command="", retcode=1
         )
     )
     result = await _build(board).reset_coverage(host=board)
@@ -349,7 +349,9 @@ async def test_a_failed_reset_with_no_output_says_the_board_printed_nothing(stat
 
 @pytest.mark.asyncio
 async def test_a_declined_reset_is_returned_as_declined():
-    board = _Board(exec_result=CommandResult(status=Status.NotRun, value="", command="", retcode=0))
+    board = _Board(
+        exec_result=CommandResult(status=Status.NotRun, output="", command="", retcode=0)
+    )
     result = await _build(board).reset_coverage(host=board)
     assert result.status is Status.NotRun
 
@@ -357,12 +359,12 @@ async def test_a_declined_reset_is_returned_as_declined():
 @pytest.mark.asyncio
 async def test_call_sends_the_loaders_call_command_and_returns_the_boards_answer():
     board = _Board(
-        exec_result=CommandResult(status=Status.Success, value="ok", command="", retcode=0)
+        exec_result=CommandResult(status=Status.Success, output="ok", command="", retcode=0)
     )
     product = _build(board)
     result = await product.call(board, "my_fn")
     assert board.calls == [("exec", "llext call_fn cov_ext my_fn")]
-    assert (result.status, result.value) == (Status.Success, "ok")
+    assert (result.status, result.output) == (Status.Success, "ok")
 
 
 @pytest.mark.asyncio

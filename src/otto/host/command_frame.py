@@ -82,12 +82,12 @@ __all__ = [
 
 
 def command_value(output: str, *, line_ending: str = "\n") -> str:
-    r"""Return a command's ``value``: *output* with exactly one trailing *line_ending* removed.
+    r"""Return a command's ``output``: *output* with exactly one trailing *line_ending* removed.
 
     The one statement of the rule in :ref:`command-output-contract`. Nothing
     else is stripped or added: earlier newlines, trailing spaces and tabs and
-    the program's own ``\r`` are all kept. Every session that builds a
-    ``value`` from output it read calls this, so no two sessions can disagree.
+    the program's own ``\r`` are all kept. Every session that builds an
+    ``output`` from what it read calls this, so no two sessions can disagree.
 
     >>> from otto.host.command_frame import command_value
     >>> command_value("a\n\n"), command_value("a \r\n"), command_value("abc")
@@ -543,7 +543,7 @@ class CommandFrame(ABC):
 
     exact_output: ClassVar["Limitation | None"] = None
     """``None``: :meth:`parse_output` follows the exact-output rule -- a
-    command's ``value`` is its output with exactly one trailing newline
+    command's ``output`` is what it printed with exactly one trailing newline
     removed (:data:`otto.testing.EXACT_OUTPUT_CASES`). A
     :class:`~otto.host.limitation.Limitation`: this dialect's device cannot
     report the exact output, and the record says why and what it was
@@ -1882,7 +1882,7 @@ class ZephyrFrame(CommandFrame):
         return self.output_value(region, m=m, lines_after_begin=self.shell_lines_after_begin)
 
     def output_value(self, region: str, *, m: SessionMarkers, lines_after_begin: int) -> str:
-        r"""Return the ``value`` of the output that ends *region*.
+        r"""Return the command ``output`` that ends *region*.
 
         *region* runs from the start of the buffer to where the command's
         output stops. The output starts after the last BEGIN marker and the

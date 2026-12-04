@@ -442,6 +442,7 @@ def test_disable_reports_an_unwritable_home_cleanly(tmp_path, monkeypatch):
         home.chmod(0o700)
     assert result.exit_code == 1
     assert "Traceback" not in result.output
+    # ast-grep-ignore: no-stripped-command-value -- CliRunner output, not a command's result
     assert len(result.output.strip().splitlines()) == 1
     assert str(user_settings_path()) in result.output
 
@@ -539,6 +540,7 @@ def test_both_verbs_refuse_a_settings_path_that_is_a_directory(tmp_path, monkeyp
     for verb in ("enable", "disable"):
         result = runner.invoke(cache_app, [verb])
         assert result.exit_code == 1, result.output
+        # ast-grep-ignore: no-stripped-command-value -- CliRunner output, not a command's result
         assert result.output.strip() == f"{user_settings_path()}: not a regular file"
         assert user_settings_path().is_dir()
     info = runner.invoke(cache_app, ["info"])

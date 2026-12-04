@@ -86,7 +86,7 @@ async def build_extension(build_dir: str, zver: "str | None", otto: Path = OTTO_
     try:
         result = await localhost.exec(build_command(build_dir, zver, otto), timeout=BUILD_TIMEOUT_S)
         if result.status != Status.Success:
-            raise RuntimeError(f"extension build failed (see {BUILD_SCRIPT}):\n{result.value}")
+            raise RuntimeError(f"extension build failed (see {BUILD_SCRIPT}):\n{result.output}")
     finally:
         await localhost.close()
 

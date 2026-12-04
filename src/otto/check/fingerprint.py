@@ -288,7 +288,7 @@ async def probe_elevation(host: Any) -> Elevation:
         result = await _elevated(host, ELEVATION_PROBE, ELEVATION_TIMEOUT_S)
     except (UnsupportedOnUserlandError, NotImplementedError) as e:
         return Elevation(False, ELEVATION_PROBE, str(e))
-    output = (result.value or "").strip()
+    output = result.output.strip()
     if result.timed_out:
         # The host answered the session but not the command: sudo or su is
         # sitting at a password prompt otto had no password to answer. The
@@ -312,4 +312,4 @@ async def probe_fingerprint(
 ) -> HostFingerprint:
     """Fingerprint *host* with one batched read-only command."""
     result = await check_exec(host, fingerprint_command(tools, versions))
-    return parse_fingerprint(host.id, getattr(host, "ip", ""), result.value or "")
+    return parse_fingerprint(host.id, getattr(host, "ip", ""), result.output)

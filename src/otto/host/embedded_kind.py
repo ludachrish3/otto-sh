@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 from typing_extensions import Self, override
 
 from ..declared import DeclaredEntry
-from ..result import Result
+from ..result import CommandResult, Result
 from ..utils import Status, anchor_path
 from .product import ArtifactProduct, ProductPlan
 from .shell_kind import (
@@ -170,7 +170,7 @@ class EmbeddedProduct(ArtifactProduct):
         Sends the host loader's call command with the kind's call timeout;
         ``call_after_load`` and the counter reset go through here. A host
         with no binary loader is an error result naming it, never a send.
-        The result is the device's: its ``value`` holds what the board
+        The result is the device's: its ``output`` holds what the board
         printed.
         """
         from .host import exec_own  # function-local: off the host import path
@@ -221,8 +221,9 @@ class EmbeddedProduct(ArtifactProduct):
         for fn in self.call_after_load:
             call = await self.call(host, fn)
             if call.status is not Status.Success:
+                said = call.output if isinstance(call, CommandResult) else call.value
                 return Result(
-                    status=Status.Error, msg=f"{self.name}: {fn} failed after load: {call.value}"
+                    status=Status.Error, msg=f"{self.name}: {fn} failed after load: {said}"
                 )
         return Result(status=Status.Success)
 
@@ -282,7 +283,7 @@ class EmbeddedProduct(ArtifactProduct):
         listing = await exec_own(host, loader.list_command(), timeout=_LIST_TIMEOUT)
         if listing.status is not Status.Success:
             return False
-        return loader.is_loaded(self.name, listing.value)
+        return loader.is_loaded(self.name, listing.output)
 
     @override
     async def reset_coverage(self, host: "Host") -> Result:
@@ -309,7 +310,7 @@ class EmbeddedProduct(ArtifactProduct):
         call = await self.call(host, self.reset_fn)
         if call.status is Status.NotRun:
             return Result(status=Status.NotRun)
-        output = call.value or ""
+        output = call.output if isinstance(call, CommandResult) else ""
         if loader.reports_not_loaded(output, self.name):
             return Result(
                 status=Status.Success, msg="not loaded, so there are no counters to clear"

@@ -46,15 +46,15 @@ _PORT_RUNGS = {r.name: r for r in PORT_LADDER}
 
 
 def _ok(value: str = "") -> CommandResult:
-    return CommandResult(command="", value=value, status=Status.Success, retcode=0)
+    return CommandResult(command="", output=value, status=Status.Success, retcode=0)
 
 
 def _exit(retcode: int, value: str = "") -> CommandResult:
-    return CommandResult(command="", value=value, status=Status.Failed, retcode=retcode)
+    return CommandResult(command="", output=value, status=Status.Failed, retcode=retcode)
 
 
 def _timed_out() -> CommandResult:
-    return CommandResult(command="", value="", status=Status.Failed, retcode=-1, timed_out=True)
+    return CommandResult(command="", output="", status=Status.Failed, retcode=-1, timed_out=True)
 
 
 def _stub_path(tmp_path: Path, present: frozenset[str]) -> Path:

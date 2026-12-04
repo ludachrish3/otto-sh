@@ -179,8 +179,8 @@ async def _container_of(
         f"--filter label=com.docker.compose.project={shlex.quote(project_name)} "
         f"--filter label=com.docker.compose.service={shlex.quote(service)}",
     )
-    assert result.is_ok, f"docker ps failed on {parent.id}: {result.value}"
-    return result.value
+    assert result.is_ok, f"docker ps failed on {parent.id}: {result.output}"
+    return result.output
 
 
 async def _image_of(parent, container_id: str) -> str:
@@ -188,15 +188,15 @@ async def _image_of(parent, container_id: str) -> str:
     result = await exec_own(
         parent, f"docker inspect -f '{{{{.Config.Image}}}}' {shlex.quote(container_id)}"
     )
-    assert result.is_ok, f"docker inspect failed on {parent.id}: {result.value}"
-    return result.value
+    assert result.is_ok, f"docker inspect failed on {parent.id}: {result.output}"
+    return result.output
 
 
 async def _env_of(parent, container_id: str) -> dict[str, str]:
     """The process environment INSIDE a running container."""
     result = await exec_own(parent, f"docker exec {shlex.quote(container_id)} env")
-    assert result.is_ok, f"docker exec env failed on {parent.id}: {result.value}"
-    pairs = (line.partition("=") for line in result.value.splitlines() if "=" in line)
+    assert result.is_ok, f"docker exec env failed on {parent.id}: {result.output}"
+    pairs = (line.partition("=") for line in result.output.splitlines() if "=" in line)
     return {key: value for key, _sep, value in pairs}
 
 
@@ -236,8 +236,8 @@ async def test_merged_stack_displaces_mock(parent, project):
         marker = await exec_own(
             parent, f"docker exec {shlex.quote(edge)} cat /etc/project1-marker.txt"
         )
-        assert marker.is_ok, marker.value
-        assert "project1-fixture" in marker.value, marker.value
+        assert marker.is_ok, marker.output
+        assert "project1-fixture" in marker.output, marker.output
 
         env = await _env_of(parent, edge)
         assert env.get("EDGE_ADDR") == parent.ip, (
@@ -331,9 +331,9 @@ async def test_teardown_removes_stack_and_hosts(parent, lab, project):
             parent,
             f"docker ps -aq --filter label=com.docker.compose.project={shlex.quote(project)}",
         )
-        assert remaining.is_ok, remaining.value
-        assert remaining.value == "", (
-            f"containers survived the teardown of {project}: {remaining.value!r}"
+        assert remaining.is_ok, remaining.output
+        assert remaining.output == "", (
+            f"containers survived the teardown of {project}: {remaining.output!r}"
         )
         stranded = [h for h in lab.hosts if h.startswith(f"{parent.id}.{USE_CASE}.")]
         assert not stranded, f"teardown left container hosts registered in the lab: {stranded}"
@@ -401,11 +401,11 @@ async def test_teardown_leaves_a_service_another_file_set_started_under_the_proj
             f"mkdir -p {shlex.quote(extra_dir)} && "
             f"printf %s {shlex.quote(extra_yaml)} > {shlex.quote(extra_file)}"
         )
-        assert wrote.is_ok, wrote.value
+        assert wrote.is_ok, wrote.output
         started = await parent.exec(
             f"docker compose -p {shlex.quote(project)} -f {shlex.quote(extra_file)} up -d"
         )
-        assert started.is_ok, started.value
+        assert started.is_ok, started.output
         extra = await _container_of(parent, project, all_states=True, service="extra")
         assert extra, "the extra service did not start under the project"
 
@@ -436,7 +436,7 @@ async def test_teardown_with_the_staged_files_gone_goes_by_the_label_and_says_so
         await deploy(USE_CASE, parent=parent.id, build=True)
         # The stack is up: remove its files regardless of its containers.
         cleaned = await cleanup_project(parent, project, stack=False)
-        assert cleaned.is_ok, cleaned.value
+        assert cleaned.is_ok, cleaned.output
 
         with caplog.at_level(logging.INFO, logger="otto.docker.deployment"):
             await teardown(USE_CASE, parent=parent.id)
@@ -445,8 +445,8 @@ async def test_teardown_with_the_staged_files_gone_goes_by_the_label_and_says_so
             parent,
             f"docker ps -aq --filter label=com.docker.compose.project={shlex.quote(project)}",
         )
-        assert remaining.is_ok, remaining.value
-        assert remaining.value == "", f"containers survived: {remaining.value!r}"
+        assert remaining.is_ok, remaining.output
+        assert remaining.output == "", f"containers survived: {remaining.output!r}"
         assert "by its project label" in caplog.text
     finally:
         await _reap(parent, project)
@@ -466,7 +466,7 @@ async def test_a_down_on_a_project_with_nothing_running_is_a_clean_no_op(parent,
             f"printf %s {shlex.quote(deploy_mod._launcher_text({}))} > {shlex.quote(launcher)} && "
             f"printf %s {shlex.quote(idle_yaml)} > {shlex.quote(compose_file)}"
         )
-        assert wrote.is_ok, wrote.value
+        assert wrote.is_ok, wrote.output
 
         with_files = await compose_down_project(
             parent,
@@ -478,8 +478,8 @@ async def test_a_down_on_a_project_with_nothing_running_is_a_clean_no_op(parent,
         )
         label_only = await compose_down_project(parent, project, lab=lab, remove_ids_under=None)
 
-        assert with_files.is_ok, with_files.value
-        assert label_only.is_ok, label_only.value
+        assert with_files.is_ok, with_files.output
+        assert label_only.is_ok, label_only.output
     finally:
         await parent.exec(f"rm -rf {shlex.quote(work)}")
 
@@ -521,7 +521,7 @@ async def test_the_launcher_hands_compose_every_value_as_written_over_the_parent
             f"printf %s {shlex.quote(launcher_text)} > {shlex.quote(launcher)} && "
             f"printf %s {shlex.quote(compose_yaml)} > {shlex.quote(compose_file)}"
         )
-        assert wrote.is_ok, wrote.value
+        assert wrote.is_ok, wrote.output
 
         # The parent's own exports, set in front of the command the deployment runs.
         config = await exec_own(
@@ -532,8 +532,8 @@ async def test_the_launcher_hands_compose_every_value_as_written_over_the_parent
             ),
         )
 
-        assert config.is_ok, config.value
-        service = json.loads(config.value)["services"]["probe"]
+        assert config.is_ok, config.output
+        service = json.loads(config.output)["services"]["probe"]
         # `config` prints a model compose can load again, so it writes each
         # literal `$` of a resolved value as `$$`; undo only that escape.
         environment = {k: v.replace("$$", "$") for k, v in service["environment"].items()}
@@ -546,8 +546,8 @@ async def test_the_launcher_hands_compose_every_value_as_written_over_the_parent
 async def _mode_and_owner(parent, path) -> str:
     """``<octal mode> <owner name>`` of *path* on the parent, as ``stat`` prints them."""
     result = await exec_own(parent, f"stat -c '%a %U' {shell_operand(str(path))}")
-    assert result.is_ok, f"stat {path} failed on {parent.id}: {result.value}"
-    return result.value
+    assert result.is_ok, f"stat {path} failed on {parent.id}: {result.output}"
+    return result.output
 
 
 @pytest.mark.asyncio
@@ -570,14 +570,14 @@ async def test_a_deployments_staging_is_private_to_the_login(parent, project):
         assert await _mode_and_owner(parent, launcher) == f"600 {login}"
 
         control = await parent.exec("sudo -n -u nobody true")
-        assert control.is_ok, f"`nobody` cannot run a command on {parent.id}: {control.value}"
+        assert control.is_ok, f"`nobody` cannot run a command on {parent.id}: {control.output}"
         for attempt in (
             f"ls {shell_operand(str(root))}",
             f"touch {shell_operand(str(root / 'intruder'))}",
             f"cat {shell_operand(str(launcher))}",
         ):
             other = await parent.exec(f"sudo -n -u nobody sh -c {shlex.quote(attempt)}")
-            assert not other.is_ok, f"another account could `{attempt}`: {other.value!r}"
+            assert not other.is_ok, f"another account could `{attempt}`: {other.output!r}"
     finally:
         await _reap(parent, project)
 

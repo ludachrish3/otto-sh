@@ -224,7 +224,7 @@ class Select(Parsed):
 # contiguous run of pipe-lines, so a column header separated from the data by
 # a `+--+` border rule would be captured instead of the rows. Keeping the five
 # data rows as the sole pipe-run matches the spec's own annotation that
-# ``result.value.table.rows[0]`` is a *data* row (Alice), not a header.
+# ``result.parsed.table.rows[0]`` is a *data* row (Alice), not a header.
 SELECT_OUTPUT = (
     "+----+---------+-------------+\n"
     "|  1 | Alice   | Engineering |\n"
@@ -490,7 +490,7 @@ async def test_run_blocked_while_attached_names_shell_class():
 async def test_run_cmd_guard_is_passthrough_when_unlocked():
     _session, inner = await _demo()  # _app_shell defaults to None
     # With no shell attached the guard must not fire — the command runs.
-    assert (await inner.run_cmd(cmd="ls")).value == "bash:ls"
+    assert (await inner.run_cmd(cmd="ls")).output == "bash:ls"
 
 
 @pytest.mark.asyncio
@@ -521,7 +521,7 @@ async def test_cmd_strips_echo_and_prompt():
     assert result.command == "SELECT 1"
     # Echoed "SELECT 1" line and trailing "mysql> " prompt removed.
     assert result.output == "1\n"
-    assert result.value == "1\n"
+    assert result.output == "1\n"
 
 
 @pytest.mark.asyncio
@@ -547,8 +547,8 @@ async def test_cmd_with_parse_returns_typed_value():
     async with DemoShell.attach(session) as shell:
         result = await shell.cmd("SELECT 1", parse=Kv)
     assert result.status is Status.Success
-    assert isinstance(result.value, Kv)
-    assert (result.value.key, result.value.n) == ("a", 5)
+    assert isinstance(result.parsed, Kv)
+    assert (result.parsed.key, result.parsed.n) == ("a", 5)
     assert result.output == "a=5\n"
 
 
@@ -559,7 +559,7 @@ async def test_cmd_parse_mismatch_is_failed_result_not_exception():
         result = await shell.cmd("SELECT 1", parse=Kv)
     # A parse mismatch is a DATA problem: failed ShellResult, not a raise.
     assert result.status is Status.Failed
-    assert result.value is None
+    assert result.parsed is None
     assert result.msg  # names what didn't match
     # Output is preserved for debugging.
     assert result.output == "nope\n"
@@ -575,7 +575,7 @@ async def test_cmd_type_conversion_failure_is_failed_result_not_exception():
     async with DemoShell.attach(session) as shell:
         result = await shell.cmd("SELECT 1", parse=IntN)
     assert result.status is Status.Failed
-    assert result.value is None
+    assert result.parsed is None
     assert result.msg  # names the model that matched but failed validation
     assert "IntN" in result.msg
     # Output is preserved for debugging even though validation failed.
@@ -600,8 +600,8 @@ async def test_launch_timeout_stops_the_session_at_once_and_unlocks():
     assert not inner._needs_recovery
     assert inner._app_shell is None
     # No stale end record of the interrupted launch frame reaches a later run.
-    assert (await session.run("echo one")).only.value == "bash:echo one"
-    assert (await session.run("echo two")).only.value == "bash:echo two"
+    assert (await session.run("echo one")).only.output == "bash:echo one"
+    assert (await session.run("echo two")).only.output == "bash:echo two"
 
 
 @pytest.mark.asyncio
@@ -690,8 +690,8 @@ async def test_cmd_timeout_marks_broken_then_exit_recovers_without_quit():
 
 
 async def _two_exact_runs(session) -> None:
-    assert (await session.run("echo one")).only.value == "bash:echo one"
-    assert (await session.run("echo two")).only.value == "bash:echo two"
+    assert (await session.run("echo one")).only.output == "bash:echo one"
+    assert (await session.run("echo two")).only.output == "bash:echo two"
 
 
 async def _refused(session) -> None:
@@ -1182,8 +1182,8 @@ async def test_a_launch_that_ends_before_its_prompt_raises_what_it_printed_and_i
     assert inner._app_shell is None
     assert inner.alive
     assert not inner._needs_recovery
-    assert (await session.run("echo one")).only.value == "bash:echo one"
-    assert (await session.run("echo two")).only.value == "bash:echo two"
+    assert (await session.run("echo one")).only.output == "bash:echo one"
+    assert (await session.run("echo two")).only.output == "bash:echo two"
 
 
 @pytest.mark.asyncio
@@ -1273,8 +1273,8 @@ async def test_a_log_callback_that_raises_on_the_started_launch_leaves_the_sessi
             pytest.fail("the body must not run")
     assert inner._app_shell is None
     assert inner._needs_recovery
-    assert (await session.run("echo one")).only.value == "bash:echo one"
-    assert (await session.run("echo two")).only.value == "bash:echo two"
+    assert (await session.run("echo one")).only.output == "bash:echo one"
+    assert (await session.run("echo two")).only.output == "bash:echo two"
 
 
 @pytest.mark.asyncio
@@ -1610,4 +1610,4 @@ async def test_a_prompt_holding_a_carriage_return_is_cut_on_a_mapped_terminal():
     session, _inner, _commands, _outputs = await app_session(shell)
     async with _GdbShell.attach(session) as gdb:
         result = await gdb.cmd("info")
-    assert result.value == "one\ntwo"
+    assert result.output == "one\ntwo"

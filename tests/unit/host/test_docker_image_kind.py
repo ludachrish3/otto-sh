@@ -74,7 +74,9 @@ class _DockerHost(SimpleNamespace):
         if status is Status.NotRun:
             return NotRunResult(status=Status.NotRun, command=cmd, retcode=-1, host_name=self.id)
         retcode = 0 if status is Status.Success else 1
-        return CommandResult(status=status, value=framed(cmd, output), command=cmd, retcode=retcode)
+        return CommandResult(
+            status=status, output=framed(cmd, output), command=cmd, retcode=retcode
+        )
 
     async def run(self, cmd, **kw):
         self.run_calls.append((cmd, kw))
@@ -84,7 +86,7 @@ class _DockerHost(SimpleNamespace):
         else:
             retcode = 0 if status is Status.Success else 1
             value = framed(cmd, output)
-            entry = CommandResult(command=cmd, value=value, status=status, retcode=retcode)
+            entry = CommandResult(command=cmd, output=value, status=status, retcode=retcode)
         return Results.collect(items=[entry])
 
 

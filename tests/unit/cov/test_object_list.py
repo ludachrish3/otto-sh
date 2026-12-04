@@ -445,18 +445,18 @@ def _state(status="running", image="sha256:feed", user="", groups=None, ref="red
     )
 
 
-def _ok(value=""):
-    from otto.result import Result
+def _ok(output=""):
+    from otto.result import CommandResult
     from otto.utils import Status
 
-    return Result(status=Status.Success, value=value)
+    return CommandResult(status=Status.Success, output=output)
 
 
-def _failed(value="", msg="failed"):
-    from otto.result import Result
+def _failed(output="", msg="failed"):
+    from otto.result import CommandResult
     from otto.utils import Status
 
-    return Result(status=Status.Error, value=value, msg=msg)
+    return CommandResult(status=Status.Error, output=output, msg=msg)
 
 
 def _scan(paths, rcs=(0,), extra=()):

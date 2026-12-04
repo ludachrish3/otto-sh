@@ -690,7 +690,7 @@ class MetricCollector:
                 # sustained outage logs once (plus its recovery below).
                 failed_ticks = self._failing.get(key, 0)
                 if failed_ticks == 0:
-                    first_line = str(cmd_result.value or "").strip().splitlines()[:1]
+                    first_line = cmd_result.output.strip().splitlines()[:1]
                     logger.warning(
                         "Monitor: '%s' failed on %s (exit %d): %s — %s metrics will be missing",
                         cmd_result.command,
@@ -711,9 +711,7 @@ class MetricCollector:
                     )
             # Parsing is NOT success-gated: grep-style commands legitimately
             # exit nonzero while their (partial) output still carries series.
-            # `or ""` defends against value=None the same way the log line
-            # above does — parsers expect str, not str | None.
-            tick = self._parse_contained(parser, key, cmd_result.value or "", ctx=ctx)
+            tick = self._parse_contained(parser, key, cmd_result.output, ctx=ctx)
             if tick is None:
                 continue
             # The never-produced backstop only counts SUCCEEDING ticks — a

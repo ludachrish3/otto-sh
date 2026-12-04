@@ -132,9 +132,9 @@ class TestRunIterationStability:
             result = (await host1.run(host1_kit.successful_cmd)).only
             assert result.status == Status.Success, f"iteration {i}/{n} failed: {result}"
             assert result.retcode == 0, f"iteration {i}/{n} non-zero retcode: {result.retcode}"
-            assert result.value, f"iteration {i}/{n} produced empty output"
-            assert host1_kit.expect_in_output in result.value, (
-                f"iteration {i}/{n} mangled output: {result.value!r}"
+            assert result.output, f"iteration {i}/{n} produced empty output"
+            assert host1_kit.expect_in_output in result.output, (
+                f"iteration {i}/{n} mangled output: {result.output!r}"
             )
 
 

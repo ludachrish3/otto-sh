@@ -96,7 +96,7 @@ async def test_ssh_connection_lost_is_still_reported():
     result = await s.run_cmd(cmd="echo hi")
 
     assert result.status == Status.Error
-    assert result.value == "Session died unexpectedly (connection lost)"
+    assert result.output == "Session died unexpectedly (connection lost)"
     assert result.retcode == -1
 
 
@@ -181,7 +181,7 @@ async def test_run_cmd_read_after_close_marks_session_dead(caplog):
         await closing[0]  # run_cmd bounds itself; the close is bounded by its budget
 
     assert result.status == Status.Error
-    assert result.value == "Session died unexpectedly (connection lost)"
+    assert result.output == "Session died unexpectedly (connection lost)"
     assert result.retcode == -1
     assert not session.alive
     assert reader.matches == 1
@@ -314,7 +314,7 @@ async def test_a_drop_during_a_command_is_the_lost_connection_outcome(make, drop
     result = await session.run_cmd(cmd="echo hi", timeout=5)
 
     assert result.status == Status.Error
-    assert result.value == f"Session died unexpectedly ({reason})"
+    assert result.output == f"Session died unexpectedly ({reason})"
     assert result.retcode == -1
     assert not session.alive
 
@@ -333,7 +333,7 @@ async def test_a_drop_while_recovering_from_a_timeout_ends_the_session(make, dro
     result = await session.run_cmd(cmd="sleep 99", timeout=0.05)
 
     assert result.status == Status.Error
-    assert "timed out" in result.value
+    assert "timed out" in result.output
     assert not session.alive
 
 

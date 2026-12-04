@@ -195,7 +195,7 @@ from otto.lab import all_hosts
 
 async def test_routers_answer() -> None:
     for host in all_hosts(filter=lambda h: h.id.startswith("router")):
-        assert (await host.run("echo ok")).only.value.strip() == "ok"
+        assert (await host.run("echo ok")).only.output == "ok"
 ```
 
 A bare `assert` stops at the first failing host; to check every host and list
@@ -231,7 +231,7 @@ class TestRouter:
     @classmethod
     async def dut(cls, module_dir):
         host = get_host("dut1")  # once per class
-        (module_dir / "boot.log").write_text((await host.run("dmesg")).only.value)
+        (module_dir / "boot.log").write_text((await host.run("dmesg")).only.output)
         yield host  # tests take it by name
         await host.close()  # optional: without it, otto closes it when the run ends
 
@@ -243,8 +243,8 @@ class TestRouter:
 
     async def test_uplink(self, dut, expect, test_dir) -> None:
         result = (await dut.run("show uplink")).only
-        expect("up" in result.value, msg="uplink down")
-        (test_dir / "uplink.txt").write_text(result.value)
+        expect("up" in result.output, msg="uplink down")
+        (test_dir / "uplink.txt").write_text(result.output)
 
     @pytest.mark.ensure("clean", "installed")
     async def test_first_boot(self, dut) -> None: ...

@@ -95,16 +95,16 @@ async def stack(test3_lease, ottopath_env_module):
 async def test_exec_returns_output_from_container(stack):
     result = await stack.exec("echo hello-from-container")
     assert result.status is Status.Success
-    assert "hello-from-container" in result.value
+    assert "hello-from-container" in result.output
 
 
 @pytest.mark.asyncio(loop_scope="module")
 async def test_a_container_has_a_terminal_for_run_and_none_for_exec(stack):
     """Each entry's own mode is the only one it has; the other is refused by name."""
     probe = "[ -t 1 ] && echo tty || echo pipe"
-    assert (await stack.exec(probe)).value == "pipe"
-    assert (await stack.exec(probe, terminal=False)).value == "pipe"
-    assert (await stack.run(probe, terminal=True)).only.value == "tty"
+    assert (await stack.exec(probe)).output == "pipe"
+    assert (await stack.exec(probe, terminal=False)).output == "pipe"
+    assert (await stack.run(probe, terminal=True)).only.output == "tty"
     with pytest.raises(UnsupportedOptionError, match="terminal=True is not available"):
         await stack.exec(probe, terminal=True)
     with pytest.raises(UnsupportedOptionError, match="terminal=False is not available"):
@@ -123,7 +123,7 @@ async def test_marker_file_present(stack):
     """The Dockerfile bakes in /etc/project1-marker.txt — it should be readable."""
     result = await stack.exec("cat /etc/project1-marker.txt")
     assert result.status is Status.Success
-    assert "project1-fixture" in result.value
+    assert "project1-fixture" in result.output
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -137,7 +137,7 @@ async def test_put_then_get_roundtrip(stack, tmp_path):
     # Verify the bytes inside the container.
     cat = await stack.exec("wc -c /tmp/payload.bin")
     assert cat.status is Status.Success
-    assert "/tmp/payload.bin" in cat.value
+    assert "/tmp/payload.bin" in cat.output
 
     out_dir = tmp_path / "back"
     out_dir.mkdir()
@@ -151,7 +151,7 @@ async def test_run_chained_commands_in_one_string(stack):
     """Multiple commands in a single string share state via shell `&&`."""
     result = await stack.exec("cd /tmp && echo $PWD")
     assert result.status is Status.Success
-    assert "/tmp" in result.value
+    assert "/tmp" in result.output
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -160,7 +160,7 @@ async def test_run_preserves_cwd_across_calls(stack):
     into the next, no `&&` required."""
     result = await stack.run(["cd /tmp", "pwd"])
     assert result.status is Status.Success
-    assert result[-1].value == "/tmp"
+    assert result[-1].output == "/tmp"
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -168,7 +168,7 @@ async def test_run_preserves_env_across_calls(stack):
     """Env vars exported in one run() call must persist into the next."""
     result = await stack.run(["export OTTO_TEST_VAR=docker_persist_ok", "echo $OTTO_TEST_VAR"])
     assert result.status is Status.Success
-    assert "docker_persist_ok" in result[-1].value
+    assert "docker_persist_ok" in result[-1].output
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -178,7 +178,7 @@ async def test_run_state_persists_across_separate_run_invocations(stack):
     assert r1.status is Status.Success
     r2 = await stack.run("pwd")
     assert r2.status is Status.Success
-    assert r2.only.value == "/var"
+    assert r2.only.output == "/var"
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -191,7 +191,7 @@ async def test_run_timeout_recovers_session(stack):
     # Session should recover; next command should succeed.
     recovered = await stack.run("echo recovered")
     assert recovered.status is Status.Success
-    assert "recovered" in recovered.only.value
+    assert "recovered" in recovered.only.output
 
 
 @pytest.mark.serial_timing
@@ -347,7 +347,7 @@ async def test_exec_logs_its_lines_on_the_container_while_it_runs(stack, expects
     assert container_cmds == [(cmd, expected_mode)]
     assert container_output_modes, "no output record reached the container"
     assert set(container_output_modes) == {expected_mode}, container_output_modes
-    assert lines == log_lines(result.value)
+    assert lines == log_lines(result.output)
     markers = [line.rstrip("\r") for line in lines]  # the terminal mapping may keep a CR
     assert markers == [f"first-{token}", f"second-{token}", f"last-{token}"], lines
     assert [(r.levelno, getattr(r, "log_mode", None)) for r in parent_cmds] == [

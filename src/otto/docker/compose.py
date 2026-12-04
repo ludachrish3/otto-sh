@@ -108,7 +108,7 @@ async def up_stack(parent: Host, command: str, *, project: str) -> CommandResult
             the message carries docker's own output.
     """
     result = await _run_compose(parent, command)
-    if not result.is_ok and _is_transient_network_race(result.value):
+    if not result.is_ok and _is_transient_network_race(result.output):
         logger.debug(
             f"[docker] {project} hit a transient network race on up; "
             f"retrying once after {_NETWORK_RACE_RETRY_BACKOFF_S}s"
@@ -117,7 +117,7 @@ async def up_stack(parent: Host, command: str, *, project: str) -> CommandResult
         result = await _run_compose(parent, command)
     if not result.is_ok:
         raise HostCommandError(
-            f"docker compose up failed for {project} on {parent.id}: {result.value}"
+            f"docker compose up failed for {project} on {parent.id}: {result.output}"
         )
     return result
 
@@ -258,10 +258,10 @@ async def _stack_already_up(
     if not result.status.is_ok:
         logger.warning(
             f"[docker] could not tell whether {project_name} was already running on "
-            f"{parent.id}: {result.value}"
+            f"{parent.id}: {result.output}"
         )
         return None
-    return bool(result.value.strip())
+    return bool(result.output.strip())
 
 
 async def stack_present(parent: Host, compose_project: str) -> bool | None:
@@ -327,10 +327,10 @@ async def stack_healthy(parent: Host, compose_project: str) -> bool | None:
     if not result.status.is_ok:
         logger.warning(
             f"[docker] could not read the containers of {compose_project} on {parent.id}: "
-            f"{result.value}"
+            f"{result.output}"
         )
         return None
-    lines = [line.strip() for line in result.value.splitlines() if line.strip()]
+    lines = [line.strip() for line in result.output.splitlines() if line.strip()]
     running = False
     for line in lines:
         state, _, status = line.partition(" ")
@@ -370,7 +370,7 @@ async def _resolve_container_id(
         result = await exec_own(parent, compose_container_probe(project_name, service))
         refuse_declined_fact(result, asked=f"resolve_container_id({project_name}/{service})")
         if result.status.is_ok:
-            found[:] = result.value.strip().splitlines()[:1]
+            found[:] = result.output.strip().splitlines()[:1]
             return bool(found)
         # Not folded silently into "not visible yet": a permission-denied or
         # timed-out `docker ps` is a different problem from a slow daemon, and
@@ -378,10 +378,10 @@ async def _resolve_container_id(
         # warnings. Once per lookup: the same failure on every probe of the
         # budget says nothing the first one did not.
         if not warned:
-            warned.append(result.value)
+            warned.append(result.output)
             logger.warning(
                 f"[docker] looking up {project_name}/{service} on {parent.id} failed: "
-                f"{result.value}"
+                f"{result.output}"
             )
         return False
 
@@ -501,9 +501,9 @@ async def compose_up(
         results = await build_images(project=project, parent=parent_host)
         for name, built in results.items():
             if not built.is_ok:
-                # value, not msg: the captured build output is the diagnosis.
+                # output, not msg: the captured build output is the diagnosis.
                 raise HostCommandError(
-                    f"build for image {name!r} failed before compose up: {built.result.value}"
+                    f"build for image {name!r} failed before compose up: {built.result.output}"
                 )
 
     from .staging import TrustedRefs, stage_compose_files, trusted_refs_for
@@ -615,7 +615,7 @@ async def roll_back(
                 logger.error(f"[docker] {what}: {e}")  # noqa: TRY400 — see above
                 continue
             if not result.is_ok:
-                logger.error(f"[docker] {what}: {result.value}")
+                logger.error(f"[docker] {what}: {result.output}")
 
     names = ", ".join(f"{stack.project} on {stack.parent.id}" for stack in started)
     await compensate(
@@ -804,7 +804,7 @@ async def _up_and_register(
     )
     live_services: set[str] = set()
     if live.is_ok:
-        live_services = {s.strip() for s in live.value.splitlines() if s.strip()}
+        live_services = {s.strip() for s in live.output.splitlines() if s.strip()}
         if declared_services and set(declared_services) != live_services:
             logger.warning(
                 f"[docker] declared services {sorted(declared_services)} differ from "
@@ -815,7 +815,7 @@ async def _up_and_register(
         # comparison costs a warning, not the stack.
         logger.warning(
             f"[docker] could not list {proj}'s services to cross-check the declared "
-            f"ones: {live.value}"
+            f"ones: {live.output}"
         )
     else:
         # Nothing declared AND nothing listed: `services` below would be empty,
@@ -825,7 +825,7 @@ async def _up_and_register(
         raise HostCommandError(
             f"listing {proj}'s services on {parent.id} failed and the project declares "
             f"none of its own, so no container host can be registered — add "
-            f"`services = [...]` to [[docker.composes]] to name them: {live.value}"
+            f"`services = [...]` to [[docker.composes]] to name them: {live.output}"
         )
 
     services = declared_services or sorted(live_services)
@@ -1020,7 +1020,7 @@ async def compose_down_project(
         ~otto.result.CommandNotRunError: this is a dry run. Armed here, not
             inherited from ``exec``, because the second half of this function
             MUTATES ``lab.hosts`` -- a dry run must leave the lab alone, and a
-            declined ``down`` result whose ``.value`` is read would raise from
+            declined ``down`` result whose ``.output`` is read would raise from
             the logging line instead, naming the wrong thing.
     """
     if is_dry_run():
@@ -1044,7 +1044,7 @@ async def compose_down_project(
     result = await _run_compose(parent, command)
     if not result.is_ok:
         logger.error(
-            f"[docker] compose down failed for {compose_project} on {parent.id}: {result.value}"
+            f"[docker] compose down failed for {compose_project} on {parent.id}: {result.output}"
         )
     if remove_ids_under is not None:
         await unregister_container_hosts(lab, remove_ids_under)
@@ -1681,9 +1681,9 @@ async def staging_to_remove(host: Host, project: Project) -> StagingSurvey:
     if not listed.is_ok:
         raise HostCommandError(
             f"{host.id}: could not list the docker staging of {project.name}: "
-            f"{listed.value.strip()}"
+            f"{listed.output.strip()}"
         )
-    present = set(listed.value.split())
+    present = set(listed.output.split())
     remove: list[StagingKey] = []
     kept: list[str] = []
     unreadable: list[str] = []
@@ -1756,7 +1756,7 @@ async def remove_project_staging(host: Host, project: Project) -> Result:
         removed, outcome = removal.result, removal.outcome
         if not removed.is_ok:
             # The note quotes the refusal's first line: not `rm`'s line per file.
-            failed.append(f"{staging.key}: {removal.note or removed.value.strip()}")
+            failed.append(f"{staging.key}: {removal.note or removed.output.strip()}")
         elif outcome == STAGING_KEPT:
             kept.append(staging.key)
         elif outcome == STAGING_UNREADABLE:

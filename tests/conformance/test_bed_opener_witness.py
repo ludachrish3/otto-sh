@@ -133,9 +133,9 @@ async def test_the_bed_opener_opens_a_real_unix_host_over_ssh(transfer: str) -> 
     - the OUTPUT of a command that actually crossed the wire, because
       ``verify_connection`` succeeding proves a socket, not a shell.
 
-    ``.only``, never ``.value``: ``run()`` returns ``Results``, whose ``value``
-    is the LIST of per-command results. It stringifies to
-    ``[CommandResult(...)]``, which CONTAINS the output -- so an ``in`` check
+    ``.only``, never the aggregate's ``output``: ``run()`` returns ``Results``,
+    whose ``output`` is the LIST of per-command outputs. It stringifies to
+    ``['...']``, which CONTAINS the output -- so an ``in`` check
     against the wrong attribute passes while measuring nothing. That has
     already cost this workstream one bug.
     """
@@ -149,7 +149,7 @@ async def test_the_bed_opener_opens_a_real_unix_host_over_ssh(transfer: str) -> 
         )
         answered = (await host.run(f"echo {_ECHO_TOKEN}")).only
         assert answered.is_ok, answered
-        assert answered.value == _ECHO_TOKEN
+        assert answered.output == _ECHO_TOKEN
 
 
 async def test_the_bed_opener_opens_a_real_hopped_busybox_guest_over_telnet() -> None:
@@ -193,4 +193,4 @@ async def test_the_bed_opener_opens_a_real_hopped_busybox_guest_over_telnet() ->
         )
         answered = (await host.run(f"echo {_ECHO_TOKEN}")).only
         assert answered.is_ok, answered
-        assert answered.value == _ECHO_TOKEN
+        assert answered.output == _ECHO_TOKEN

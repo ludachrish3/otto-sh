@@ -339,20 +339,20 @@ async def test_local_cancel_stops_a_nohup_child_too(tmp_path):
 
 async def test_local_exec_gives_the_command_end_of_file_on_stdin():
     r = await LocalHost().exec("cat; echo otto-cf-eof", timeout=5)
-    assert (r.timed_out, r.value) == (False, "otto-cf-eof")
+    assert (r.timed_out, r.output) == (False, "otto-cf-eof")
 
 
 async def test_local_exec_keeps_a_line_longer_than_64_kib():
     # Regression only: pull request 1 fixed it.
     r = await LocalHost().exec("head -c 200000 /dev/zero | tr '\\0' a")
     assert r.is_ok
-    assert r.value == "a" * 200000
+    assert r.output == "a" * 200000
 
 
 async def test_local_eof_before_exit_still_times_out_inside_the_budget():
     r = await LocalHost().exec("exec >/dev/null 2>&1; sleep 10", timeout=0.5)
     assert r.timed_out  # before: returned after 10 s, timed_out=False
-    assert r.value == "Command timed out after 0.5s"
+    assert r.output == "Command timed out after 0.5s"
 
 
 async def test_local_stop_ends_when_the_leader_exits_though_a_survivor_holds_its_output(

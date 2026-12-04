@@ -47,7 +47,7 @@ the output it wrote before the budget expired, and the exit code is
 ({doc}`/cli/host/exec`, {ref}`the host exit codes <host-exit-codes>`). From
 Python, `run` and `exec` hand back a {class}`~otto.result.CommandResult` whose
 fields hold the same answers: `retcode` is the command's own return code,
-`exit_code` is what the CLI exits with, and `value` is the output. For
+`exit_code` is what the CLI exits with, and `output` is the text. For
 example (the result built here stands for what `await host.exec(...)`
 returns):
 
@@ -55,9 +55,9 @@ returns):
 >>> from otto.result import CommandResult
 >>> from otto.utils import Status
 >>> result = CommandResult(
-...     status=Status.Success, retcode=0, value="hello"
+...     status=Status.Success, retcode=0, output="hello"
 ... )
->>> result.retcode, result.timed_out, result.value
+>>> result.retcode, result.timed_out, result.output
 (0, False, 'hello')
 ```
 
@@ -142,7 +142,7 @@ otherwise. Anything else is not promised, in one of three ways:
 ## What the output and timeout promises mean
 
 What a command's output holds, line by line, is defined in
-{ref}`What a command's value holds <command-output-contract>`.
+{ref}`What a command's output holds <command-output-contract>`.
 
 The time budget is the call's `timeout`: 30 seconds by
 default ({data}`~otto.host.host.DEFAULT_COMMAND_TIMEOUT`), for `run` and
@@ -151,7 +151,7 @@ not raise. Its result has `timed_out` set to `True`, `status`
 `Status.Error`, `retcode` `-1` (the command
 never finished, so it has no exit code of its own) and `exit_code`
 `255`; `otto host <id> exec` exits 255.
-Its `value` begins with the timeout line (for a 5-second budget,
+Its `output` begins with the timeout line (for a 5-second budget,
 `Command timed out after 5.0s`); the rest of its shape is in
 {ref}`Timed out <timed-out-command-result>`. `retcode` `-1` also means
 other things, so `timed_out` is the field that tells a timeout apart
@@ -200,7 +200,7 @@ session a proxied login takes is covered by unit tests only, and none of
 the promises on these pages is checked through it.
 
 A docker container's `exec` is designed to follow its parent host's session
-({ref}`What a command's value holds <command-output-contract>`), but no
+({ref}`What a command's output holds <command-output-contract>`), but no
 host the conformance suite reaches is a container, so nothing on these
 pages is promised for one.
 
@@ -314,7 +314,7 @@ producing them:
   a program that leaves the terminal in raw mode, passing every byte through
   unchanged. The session measured its terminal when it opened and does not
   measure again until a new session opens
-  ({ref}`What a command's value holds <command-output-contract>`).
+  ({ref}`What a command's output holds <command-output-contract>`).
 - On a Zephyr board, output that no recording of a firmware command shows (`tests/unit/host/shell_transcripts/README.md`): a `\r` the program itself writes; output that does not end with a newline; empty output on Zephyr 3.7 and 4.4 (on Zephyr 2.7 a command with no output was recorded, and it arrives as nothing); spaces at the end of a line (spaces at the start of a line, as `help` writes, are recorded and kept); an info-level coloured line; plain output followed by an error line; a `\r\n` the command writes itself (seen once, not recorded: `log status` arrives as `\r\r\n`). Exact output is promised there only for the firmware's own commands, as above.
 - An `exec(sudo=True)` whose sudo or su asks for a password that otto answers,
   where no device measures it. Password sudo over `ssh` is measured on the

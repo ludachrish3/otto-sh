@@ -239,19 +239,19 @@ class _CommandPowerController(PowerController):
     @override
     async def on(self, host: "Host") -> Result:
         cmd_result = await self._exec(self.config.on_cmd, host)
-        return Result(status=cmd_result.status, msg=cmd_result.value)
+        return Result(status=cmd_result.status, msg=cmd_result.output)
 
     @override
     async def off(self, host: "Host") -> Result:
         cmd_result = await self._exec(self.config.off_cmd, host)
-        return Result(status=cmd_result.status, msg=cmd_result.value)
+        return Result(status=cmd_result.status, msg=cmd_result.output)
 
     @override
     async def status(self, host: "Host") -> PowerState | None:
         if self.config.status_cmd is None:
             return None
         cmd_result = await self._exec(self.config.status_cmd, host)
-        return PowerState.ON if self.config.status_on in cmd_result.value else PowerState.OFF
+        return PowerState.ON if self.config.status_on in cmd_result.output else PowerState.OFF
 
 
 def _command_power(c: Configured[CommandPowerConfig, PowerEnv]) -> _CommandPowerController:

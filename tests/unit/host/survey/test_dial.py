@@ -235,7 +235,7 @@ class _HopRun:
     async def __call__(self, cmd):
         self.cmds.append(cmd)
         return CommandResult(
-            status=Status.Success, value=self.text, command=cmd, retcode=self.retcode
+            status=Status.Success, output=self.text, command=cmd, retcode=self.retcode
         )
 
 
@@ -373,7 +373,7 @@ async def _bash_hop_run(cmd: str):
     out, _ = await proc.communicate()
     return CommandResult(
         status=Status.Success,
-        value=out.decode("utf-8", "replace"),
+        output=out.decode("utf-8", "replace"),
         command=cmd,
         retcode=proc.returncode or 0,
     )
@@ -403,9 +403,9 @@ async def test_the_real_hop_script_reads_a_banner_from_a_service_that_holds_the_
     # pre-fix script reported the port open and then died at its own timeout
     # with not one hex byte of the banner it had been holding since
     # millisecond one.
-    assert "OTTO_STATE=open" in str(pre_fix.value), pre_fix.value
-    assert "OTTO_RC=124" in str(pre_fix.value), pre_fix.value
-    assert "53 53 48" not in str(pre_fix.value), (
+    assert "OTTO_STATE=open" in str(pre_fix.output), pre_fix.output
+    assert "OTTO_RC=124" in str(pre_fix.output), pre_fix.output
+    assert "53 53 48" not in str(pre_fix.output), (
         "the pre-fix script emitted hex; the red this test controls for is gone"
     )
 

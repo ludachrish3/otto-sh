@@ -39,7 +39,7 @@ runner = CliRunner()
 # _main_probe` drives ensure_cli_session (logging) + ensure_lab_context
 # (lab load + reservation state) + the per-command output dir + the gate.
 async def _main_probe() -> CommandResult:
-    return CommandResult(status=Status.Success, value="", command="probe", retcode=0)
+    return CommandResult(status=Status.Success, output="", command="probe", retcode=0)
 
 
 # gate=False: these tests exercise logging/lab/context, not the reservation

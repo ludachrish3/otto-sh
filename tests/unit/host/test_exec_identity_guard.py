@@ -80,7 +80,7 @@ async def test_a_guarded_exec_runs_only_in_the_shell_that_carries_the_mark(
         skipped = await session.run_cmd(
             cmd=f"echo ran > {tmp_path}/second", exec_input=guarded, timeout=10
         )
-        assert skipped.value == NEVER_RAN
+        assert skipped.output == NEVER_RAN
         assert skipped.status is Status.Failed
         assert not ran_to_its_end(skipped)
         assert parsed_result(skipped, list[Row]) is skipped
@@ -101,11 +101,11 @@ async def test_the_mark_is_never_exported_and_the_shell_s_options_are_kept(name:
         mark = await _switch_and_mark(session, name, before=before)
         probe = f"alias {IDENTITY_MARK_PREFIX}{mark} >/dev/null 2>&1 && echo has || echo none"
         own = await session.run_cmd(cmd=probe, timeout=5)
-        assert own.value == "has"
+        assert own.output == "has"
         child = await session.run_cmd(cmd=f"{_inner(name)} -c {shlex.quote(probe)}", timeout=5)
-        assert child.value == "none", "a program the shell starts never has the mark"
+        assert child.output == "none", "a program the shell starts never has the mark"
         options = await session.run_cmd(cmd="echo opts=$-", timeout=5)
-        assert ("a" in options.value.removeprefix("opts=")) == (before == "set -a")
+        assert ("a" in options.output.removeprefix("opts=")) == (before == "set -a")
 
 
 @pytest.mark.asyncio
@@ -131,7 +131,7 @@ async def test_only_the_alias_answers_the_guard(name: str, tmp_path: Path):
         skipped = await session.run_cmd(
             cmd=f"echo ran > {tmp_path}/below", exec_input=guarded, timeout=10
         )
-        assert skipped.value == NEVER_RAN
+        assert skipped.output == NEVER_RAN
         assert skipped.status is Status.Failed
         assert not ran_to_its_end(skipped)
         assert parsed_result(skipped, list[Row]) is skipped
@@ -146,7 +146,7 @@ async def test_a_function_exported_to_a_child_bash_does_not_pass(tmp_path: Path)
         probe = f"alias {named} >/dev/null 2>&1 && echo has || echo none"
         cmd = f"{named}() {{ :; }}; export -f {named}; bash -c {shlex.quote(probe)}"
         child = await session.run_cmd(cmd=cmd, timeout=5)
-        assert child.value == "none"
+        assert child.output == "none"
 
 
 @pytest.mark.asyncio
@@ -256,7 +256,7 @@ async def test_a_session_reached_by_a_login_proxy_hop_is_marked_and_kept(pool, h
     try:
         first = await _exec(mgr, "echo one")
         second = await _exec(mgr, "echo two")
-        assert (first.value, second.value) == ("one", "two")
+        assert (first.output, second.output) == ("one", "two")
         (kept,) = mgr._exec_pools[(_ME, False)]
         assert kept._session.reached_by_switch
         assert kept._session.identity_mark is not None

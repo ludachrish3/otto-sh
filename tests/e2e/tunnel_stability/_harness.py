@@ -114,11 +114,11 @@ async def sshd_listener_pid(control) -> int:
     would freeze the control channel we recover through."""
     result = await exec_own(control, _SSHD_PID_CMD, timeout=15, log=LogMode.QUIET)
     # `[-1]`: if `systemctl show ssh` prints and then fails, its line precedes sshd's.
-    lines = result.value.splitlines()
+    lines = result.output.splitlines()
     pid = int(lines[-1]) if lines else 0
-    assert pid > 0, f"could not resolve sshd MainPID: {result.value!r}"
+    assert pid > 0, f"could not resolve sshd MainPID: {result.output!r}"
     session_parent = await exec_own(control, "sh -c 'echo $PPID'", timeout=15, log=LogMode.QUIET)
-    assert str(pid) != session_parent.value, (
+    assert str(pid) != session_parent.output, (
         f"MainPID {pid} IS our session's server process — refusing to stop it"
     )
     return pid

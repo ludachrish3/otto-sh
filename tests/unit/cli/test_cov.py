@@ -1378,7 +1378,7 @@ class TestCovGetContainerOnlyPattern:
         # The `docker ps` probe answers with no id: the stack is not up.
         parent.exec = AsyncMock(
             return_value=CommandResult(
-                status=Status.Success, value="", command="docker ps", retcode=0
+                status=Status.Success, output="", command="docker ps", retcode=0
             )
         )
         container = DockerContainerHost(

@@ -73,7 +73,7 @@ async def test_the_exit_code_that_crosses_the_frame_is_the_commands(guest, cmd, 
     res = await host.exec(cmd)
     assert res.retcode == code, (
         f"{host.element.name} (BusyBox {version}) returned {res.retcode} for {cmd!r}, "
-        f"not {code} (status={res.status}, output={res.value!r})"
+        f"not {code} (status={res.status}, output={res.output!r})"
     )
 
 
@@ -114,11 +114,11 @@ async def test_the_recover_probes_status_is_its_own_lines(guest):
     probe = frame.recover(markers).rstrip("\n")
     res = await host.exec(f"(exit {_PRECEDING_CODE}); {probe}")
 
-    match = frame.recover_pattern(markers).search(res.value)
+    match = frame.recover_pattern(markers).search(res.output)
     assert match, (
         f"no RECOVER marker with a status came back from {host.element.name} "
         f"(BusyBox {version}) -- the shell did not expand a status into "
-        f"recover()'s payload at all: {res.value!r}"
+        f"recover()'s payload at all: {res.output!r}"
     )
     assert match.group(1) == "0", (
         f"{host.element.name} (BusyBox {version}) reported {match.group(1)} in the "
@@ -139,8 +139,8 @@ async def test_command_output_is_bracketed_in_order_with_no_marker_bleed(guest):
     """
     host, version = guest
     res = await host.exec("echo alpha; echo beta")
-    assert res.value == "alpha\nbeta", (
-        f"{host.element.name} (BusyBox {version}) answered {res.value!r} -- either the "
+    assert res.output == "alpha\nbeta", (
+        f"{host.element.name} (BusyBox {version}) answered {res.output!r} -- either the "
         f"lines are out of order or a sentinel/prompt leaked into the parsed output"
     )
 
@@ -151,18 +151,18 @@ async def test_a_command_may_end_with_an_ampersand_or_a_comment(guest):
     comment swallowed the END echo the same way."""
     host, version = guest
     bg = await host.exec("sleep 1 >/dev/null 2>&1 &", timeout=10)
-    assert not bg.timed_out, f"{host.element.name} (BusyBox {version}): {bg.value!r}"
-    assert bg.retcode == 0, f"{host.element.name} (BusyBox {version}): {bg.status} {bg.value!r}"
+    assert not bg.timed_out, f"{host.element.name} (BusyBox {version}): {bg.output!r}"
+    assert bg.retcode == 0, f"{host.element.name} (BusyBox {version}): {bg.status} {bg.output!r}"
     noted = await host.exec("echo noted # a trailing comment", timeout=10)
-    assert noted.value == "noted", f"{host.element.name} (BusyBox {version}): {noted.value!r}"
+    assert noted.output == "noted", f"{host.element.name} (BusyBox {version}): {noted.output!r}"
 
 
 async def test_a_two_line_command_comes_back_without_a_continuation_prompt(guest):
     """The brace group spans two typed lines; ash prints PS2 before BEGIN, never after."""
     host, version = guest
     res = await host.exec("echo one\necho two", timeout=10)
-    assert res.value == "one\ntwo", (
-        f"{host.element.name} (BusyBox {version}) answered {res.value!r}"
+    assert res.output == "one\ntwo", (
+        f"{host.element.name} (BusyBox {version}) answered {res.output!r}"
     )
 
 
@@ -195,10 +195,10 @@ async def test_history_suppression_runs_and_sets_histfile(guest):
     res = await host.exec(payload)
     assert res.retcode == 0, (
         f"the history payload failed on {host.element.name} (BusyBox {version}): "
-        f"rc={res.retcode} {res.value!r}"
+        f"rc={res.retcode} {res.output!r}"
     )
-    assert res.value == "H=[/dev/null]", (
-        f"{host.element.name} (BusyBox {version}) answered {res.value!r}. Either the "
+    assert res.output == "H=[/dev/null]", (
+        f"{host.element.name} (BusyBox {version}) answered {res.output!r}. Either the "
         f"payload did not overwrite HISTFILE={_HISTFILE_SENTINEL}, or one of its "
         f"clauses printed a complaint into the stream otto parses"
     )
@@ -216,30 +216,30 @@ async def test_ash_rejects_set_plus_o_history_but_the_shell_survives(guest):
 
     ``command set +o history``, mirroring the payload's own construction, so
     what is measured is the shape otto actually sends. The rejection reaches
-    ``value`` rather than a separate stderr for the same reason the test above
+    ``output`` rather than a separate stderr for the same reason the test above
     can assert emptiness: on a pty there is one stream.
     """
     host, version = guest
     res = await host.exec("command set +o history; echo AFTER=$?")
-    assert "illegal option" in res.value, (
+    assert "illegal option" in res.output, (
         f"{host.element.name} (BusyBox {version}) was expected to reject `+o history` "
-        f"outright: {res.value!r}"
+        f"outright: {res.output!r}"
     )
-    assert "history" in res.value, (
-        f"{host.element.name}'s rejection did not name the option it rejected: {res.value!r}"
+    assert "history" in res.output, (
+        f"{host.element.name}'s rejection did not name the option it rejected: {res.output!r}"
     )
-    after = [line for line in res.value.splitlines() if line.startswith("AFTER=")]
+    after = [line for line in res.output.splitlines() if line.startswith("AFTER=")]
     assert after, (
         f"nothing after the rejection reported a status on {host.element.name}, so the "
-        f"shell did not survive it: {res.value!r}"
+        f"shell did not survive it: {res.output!r}"
     )
     assert after[0] != "AFTER=0", (
-        f"the rejection must be a real non-zero status -- {host.element.name} said {res.value!r}"
+        f"the rejection must be a real non-zero status -- {host.element.name} said {res.output!r}"
     )
     alive = await host.exec("echo alive")
-    assert alive.value == "alive", (
+    assert alive.output == "alive", (
         f"the rejected `set +o history` took {host.element.name}'s shell down with it: "
-        f"{alive.value!r}"
+        f"{alive.output!r}"
     )
 
 
@@ -263,7 +263,7 @@ async def test_glob_expands_and_filters_under_live_ash(guest):
         f"rm -rf {_GLOB_DIR} && mkdir -p {_GLOB_DIR} && "
         f"touch {_GLOB_DIR}/messages1 {_GLOB_DIR}/messages2 {_GLOB_DIR}/other"
     )
-    assert prep.retcode == 0, f"could not stage {_GLOB_DIR} on {host.element.name}: {prep.value!r}"
+    assert prep.retcode == 0, f"could not stage {_GLOB_DIR} on {host.element.name}: {prep.output!r}"
     try:
         matched = await host.glob(f"{_GLOB_DIR}/messages*")
         assert sorted(matched) == [f"{_GLOB_DIR}/messages1", f"{_GLOB_DIR}/messages2"], (
@@ -319,8 +319,8 @@ async def test_a_timed_out_command_leaves_no_orphan_process(guest):
     cleared = await host.exec(
         f"rm -f {_ORPHAN_MARKER}; [ -f {_ORPHAN_MARKER} ] && echo STALE || echo GONE"
     )
-    assert cleared.value == "GONE", (
-        f"could not clear {_ORPHAN_MARKER} on {host.element.name} ({cleared.value!r}), so "
+    assert cleared.output == "GONE", (
+        f"could not clear {_ORPHAN_MARKER} on {host.element.name} ({cleared.output!r}), so "
         f"the arrival control below would read a stale marker as this run's proof"
     )
 
@@ -328,41 +328,41 @@ async def test_a_timed_out_command_leaves_no_orphan_process(guest):
         f"{_ORPHAN_COMMAND} & c=$!; sleep 1; ps | grep -c '{_ORPHAN_PATTERN}'; "
         f"kill $c 2>/dev/null; wait $c 2>/dev/null; ps | grep -c '{_ORPHAN_PATTERN}'"
     )
-    counts = probe_lines(control.value)
+    counts = probe_lines(control.output)
     assert len(counts) == 2, (
-        f"the instrument control on {host.element.name} answered {control.value!r}, not "
+        f"the instrument control on {host.element.name} answered {control.output!r}, not "
         f"two counts -- `ps` or `grep -c` is not behaving as this row assumes"
     )
     assert int(counts[0]) >= 1, (
         f"`ps | grep -c '{_ORPHAN_PATTERN}'` did not see a {_ORPHAN_COMMAND!r} this "
-        f"test had just started on {host.element.name} ({control.value!r}), so the count "
+        f"test had just started on {host.element.name} ({control.output!r}), so the count "
         f"below cannot mean the timeout reaped anything"
     )
     assert int(counts[1]) == 0, (
         f"the control's own {_ORPHAN_COMMAND!r} survived being killed on "
-        f"{host.element.name} ({control.value!r}) -- the count cannot come back down, so "
+        f"{host.element.name} ({control.output!r}) -- the count cannot come back down, so "
         f"a zero below would say nothing"
     )
 
     res = await host.exec(f"touch {_ORPHAN_MARKER}; {_ORPHAN_COMMAND}", timeout=5)
     assert res.timed_out, (
         f"{_ORPHAN_COMMAND!r} did not time out on {host.element.name} (BusyBox {version}): "
-        f"status={res.status} timed_out={res.timed_out} value={res.value!r}"
+        f"status={res.status} timed_out={res.timed_out} output={res.output!r}"
     )
     assert res.status is Status.Error, (
         f"a timed-out command must answer Status.Error on {host.element.name}, not "
-        f"{res.status} ({res.value!r})"
+        f"{res.status} ({res.output!r})"
     )
 
     after = await host.exec(
         f"[ -f {_ORPHAN_MARKER} ] && echo RAN || echo NEVER; "
         f"ps | grep -c '{_ORPHAN_PATTERN}'; rm -f {_ORPHAN_MARKER}"
     )
-    lines = probe_lines(after.value)
-    assert len(lines) == 2, f"the survivor probe answered {after.value!r}, not two lines"
+    lines = probe_lines(after.output)
+    assert len(lines) == 2, f"the survivor probe answered {after.output!r}, not two lines"
     assert lines[0] == "RAN", (
         f"the abandoned command never reached {host.element.name} -- the timeout fired "
-        f"before it ran, so 'no survivors' below would prove nothing ({after.value!r})"
+        f"before it ran, so 'no survivors' below would prove nothing ({after.output!r})"
     )
     assert int(lines[1]) == 0, (
         f"{host.element.name} (BusyBox {version}) is still running {int(lines[1])} "

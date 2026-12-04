@@ -89,7 +89,7 @@ class EchoScan:
 async def scan(host: Any) -> EchoScan:
     """Every ``otto-check:v1`` echo running on *host*, whatever run started it."""
     result = await check_read(host, SWEEP_COMMAND)
-    said = result.value or ""
+    said = result.output
     if ps_failed(said):
         return EchoScan([], listed=False)
     found = []
@@ -271,7 +271,7 @@ async def start_echo(host: Any, tag: EchoTag, bind_ip: str, port: int) -> EchoSt
     started = await check_read(host, launch)
     if not started.is_ok:
         return EchoStart(
-            [launch], started.value, f"could not start the {tag.role} echo on {host.id}"
+            [launch], started.output, f"could not start the {tag.role} echo on {host.id}"
         )
     listing = listen_command(tag.protocol)
     deadline = clock() + READY_DEADLINE_S
@@ -279,23 +279,23 @@ async def start_echo(host: Any, tag: EchoTag, bind_ip: str, port: int) -> EchoSt
         listed = await check_read(host, listing)
         if not listed.is_ok:
             return EchoStart([launch], None, None, confirmed=tag in (await scan(host)).tags)
-        if _bound_at(listed.value or "", bind_ip, port):
+        if _bound_at(listed.output, bind_ip, port):
             seen = await scan(host)
             if not seen.listed:
                 return EchoStart(
-                    [launch, listing, SWEEP_COMMAND], listed.value, unconfirmed(host.id)
+                    [launch, listing, SWEEP_COMMAND], listed.output, unconfirmed(host.id)
                 )
             if tag in seen.tags:
                 return EchoStart([launch], None, None, confirmed=True)
             return EchoStart(
                 [launch, listing, SWEEP_COMMAND],
-                listed.value,
+                listed.output,
                 held_by_another(host.id, port),
             )
         if clock() >= deadline:
             return EchoStart(
                 [launch, listing],
-                listed.value,
+                listed.output,
                 f"the {tag.role} echo on {host.id} never listened on {bind_ip}:{port}",
             )
         await sleep(_READY_INTERVAL_S)

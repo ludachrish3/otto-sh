@@ -1,7 +1,7 @@
 """Telnet NVT decoding (RFC 854): ``CR NUL`` is a bare CR, decoded before any pattern sees it.
 
 A telnet server sends a bare carriage return as ``CR NUL``; nothing in
-telnetlib3 decodes it, so the NUL used to reach ``CommandResult.value``
+telnetlib3 decodes it, so the NUL used to reach ``CommandResult.output``
 (``printf 'a\\rb'`` came back as ``'a\\x00b'`` once the CR was deleted, #713).
 The decoder runs where telnetlib3 feeds in-band bytes to the reader, so the
 inbound BINARY state it consults is the state AT THAT STREAM POSITION, and

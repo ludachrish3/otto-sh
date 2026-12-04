@@ -119,7 +119,7 @@ def _observe_report(host_ids):
                 host_id=h,
                 command="docker x",
                 result=CommandResult(
-                    status=Status.Success, value="ok\n", command="docker x", retcode=0
+                    status=Status.Success, output="ok\n", command="docker x", retcode=0
                 ),
             )
             for h in host_ids
@@ -189,7 +189,7 @@ def _report_with_a_failed_host(ok_host, failed_host):
             host_id=failed_host,
             command="docker x",
             result=CommandResult(
-                status=Status.Failed, value="unreachable", command="docker x", retcode=255
+                status=Status.Failed, output="unreachable", command="docker x", retcode=255
             ),
         )
     )
@@ -257,9 +257,9 @@ def test_a_failed_render_still_records_and_still_exits_1(argv, seam, kind):
 def test_compose_down_does_not_probe_a_host_whose_teardown_failed():
     from otto.docker.reports import TeardownReport
 
-    ok = CommandResult(status=Status.Success, value="", command="docker compose down", retcode=0)
+    ok = CommandResult(status=Status.Success, output="", command="docker compose down", retcode=0)
     bad = CommandResult(
-        status=Status.Failed, value="gone", command="docker compose down", retcode=255
+        status=Status.Failed, output="gone", command="docker compose down", retcode=255
     )
     report = TeardownReport(hosts={"test3": [ok], "alt2": [bad]}, use_case="integration")
     with (
@@ -276,8 +276,8 @@ def test_compose_down_does_not_probe_a_host_whose_teardown_failed():
 def _two_host_build_report():
     from otto.docker.reports import BuildReport, ImageBuild, ProjectBuild
 
-    ok = CommandResult(status=Status.Success, value="", command="docker build", retcode=0)
-    bad = CommandResult(status=Status.Failed, value="boom", command="docker build", retcode=1)
+    ok = CommandResult(status=Status.Success, output="", command="docker build", retcode=0)
+    bad = CommandResult(status=Status.Failed, output="boom", command="docker build", retcode=1)
     return BuildReport(
         projects=[
             ProjectBuild(

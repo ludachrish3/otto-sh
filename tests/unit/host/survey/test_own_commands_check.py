@@ -94,7 +94,7 @@ class _Host:
             raise answer
         status, text = answer if isinstance(answer, tuple) else (Status.Success, answer)
         retcode = 0 if status is Status.Success else 1
-        return Results.collect(items=[CommandResult(status=status, value=text, retcode=retcode)])
+        return Results.collect(items=[CommandResult(status=status, output=text, retcode=retcode)])
 
     def ran(self) -> list[str]:
         return [cmd for cmd, _own, _t in self.calls]
@@ -521,7 +521,7 @@ def _scripted_run(script: dict, calls: list):
     async def run(self, cmds, *, timeout=None, log=None, sudo=False, _own=False):
         calls.append((str(cmds), _own))
         text = script.get(str(cmds), "")
-        return Results.collect(items=[CommandResult(status=Status.Success, value=text, retcode=0)])
+        return Results.collect(items=[CommandResult(status=Status.Success, output=text, retcode=0)])
 
     return run
 
@@ -610,7 +610,7 @@ def test_the_report_names_the_vantage_and_keeps_not_checked_apart():
 async def test_survey_runs_are_owned():
     host = _Host({"x": "out"})
     got = await engine._run_only(host, "x")
-    assert got.value == "out"
+    assert got.output == "out"
     assert host.calls[-1][:2] == ("x", True)
     await engine._hop_run(host, 1.0, "x")
     assert host.calls[-1] == ("x", True, 3.0)

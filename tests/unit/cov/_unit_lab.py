@@ -54,27 +54,27 @@ class ContainerHost(FakeHost):
     staged: dict[str, bytes] = field(default_factory=dict)
 
     def _scan_answer(self) -> Any:
-        from otto.result import Result
+        from otto.result import CommandResult
         from otto.utils import Status
 
         if self.scan is not None:
             return self.scan
         listed = "".join(f"{p}\n" for p in self.files)
-        return Result(status=Status.Success, value=listed + "otto-scan-rc:0\n")
+        return CommandResult(status=Status.Success, output=listed + "otto-scan-rc:0\n")
 
     async def exec(self, cmd: str, timeout: float | None = None) -> Any:  # noqa: PLR0911 — one answer per docker command
         import json
 
-        from otto.result import Result
+        from otto.result import CommandResult
         from otto.utils import Status
 
         self.calls.append(cmd)
-        ok = Result(status=Status.Success, value="")
+        ok = CommandResult(status=Status.Success, output="")
         if cmd.startswith("docker container inspect"):
             if self.state is None:
-                return Result(
+                return CommandResult(
                     status=Status.Error,
-                    value="Error response from daemon: No such container: img-c",
+                    output="Error response from daemon: No such container: img-c",
                 )
             state = {
                 "status": self.state,
@@ -84,16 +84,16 @@ class ContainerHost(FakeHost):
                 "user": "",
                 "groups": None,
             }
-            return Result(status=Status.Success, value=json.dumps(state))
+            return CommandResult(status=Status.Success, output=json.dumps(state))
         if cmd.startswith("docker image inspect --format '{{.Id}}' "):
             if not self.image_present:
-                return Result(
+                return CommandResult(
                     status=Status.Error,
-                    value="Error response from daemon: No such image: registry.example/img:1",
+                    output="Error response from daemon: No such image: registry.example/img:1",
                 )
-            return Result(status=Status.Success, value="sha256:feed")
+            return CommandResult(status=Status.Success, output="sha256:feed")
         if cmd == "date +%s":
-            return Result(status=Status.Success, value="1700000000")
+            return CommandResult(status=Status.Success, output="1700000000")
         if cmd.startswith(("docker ps -a --filter label=otto.scan=1", "docker image ls -q")):
             return ok  # no scan leftovers to sweep
         if cmd.startswith(("docker commit", "docker create", "docker rm -f -v otto-scan-")):
@@ -107,13 +107,13 @@ class ContainerHost(FakeHost):
         if cmd.startswith("docker exec"):
             return self._scan_answer()
         if cmd.startswith('d="${TMPDIR:-/tmp}/otto-objlist.'):
-            return Result(status=Status.Success, value="/tmp/otto-objlist.x\n")
+            return CommandResult(status=Status.Success, output="/tmp/otto-objlist.x\n")
         if cmd.startswith("docker cp"):
             _docker, _cp, src, dest = shlex.split(cmd)
             self.staged[dest] = self.files[src.split(":", 1)[1]]
-            return Result(status=Status.Success, value="")
+            return CommandResult(status=Status.Success, output="")
         if cmd.startswith("rm -rf"):
-            return Result(status=Status.Success, value="")
+            return CommandResult(status=Status.Success, output="")
         raise AssertionError(f"unexpected command: {cmd}")
 
     async def get(self, src_files: list[Path], dest_dir: Path, **_: Any) -> Any:

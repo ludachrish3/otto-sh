@@ -65,7 +65,7 @@ def _why(refusal: ConsoleError) -> str:
 async def _value(s: PtySession, cmd: str) -> str:
     done = await s.run_cmd(cmd=cmd, timeout=5)
     assert (done.timed_out, done.retcode) == (False, 0), done
-    return done.value
+    return done.output
 
 
 def _io(s: PtySession):

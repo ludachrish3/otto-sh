@@ -252,7 +252,7 @@ def _never_answered(result: CommandResult) -> bool:
     its command never ran) carries otto's text rather than the rung's. An
     empty answer is no answer either.
     """
-    return gave_no_exit_status(result) or not result.value.strip()
+    return gave_no_exit_status(result) or not result.output.strip()
 
 
 # The rung scripts, and the contract each keeps (one line on stdout, a
@@ -411,13 +411,13 @@ async def available_rungs(run: Runner) -> frozenset[str]:
     if result.timed_out or result.retcode != 0:
         raise _probe_failure(
             result.timed_out,
-            f"netcat rung availability probe failed: {cut_for_message(result.value)}",
+            f"netcat rung availability probe failed: {cut_for_message(result.output)}",
         )
-    names = frozenset(result.value.split())
+    names = frozenset(result.output.split())
     unknown = names - _PORT_RUNGS.keys() - _LISTENER_RUNGS.keys()
     if unknown:
         raise HostCommandError(
-            f"netcat rung availability probe named no rung: {cut_for_message(result.value)}"
+            f"netcat rung availability probe named no rung: {cut_for_message(result.output)}"
         )
     return names
 
@@ -465,9 +465,9 @@ async def run_port_rung(rung: PortRung, run: Runner, *, base_port: int, reserved
             break
         script, result = after, await run(after)
     if rung.sentinel:
-        if result.timed_out or (result.retcode != 0 and not _printed_tool_failed(result.value)):
+        if result.timed_out or (result.retcode != 0 and not _printed_tool_failed(result.output)):
             raise _probe_failure(
-                result.timed_out, f"{rung.failed}: {cut_for_message(result.value)}"
+                result.timed_out, f"{rung.failed}: {cut_for_message(result.output)}"
             )
     elif result.retcode != 0 or result.timed_out:
         # A script whose exit status is its answer begins with the command it
@@ -475,12 +475,14 @@ async def run_port_rung(rung: PortRung, run: Runner, *, base_port: int, reserved
         exe = script.split(" ", 1)[0]
         if result.timed_out:
             detail = f"{exe} timed out"
-        elif result.value.strip():
-            detail = cut_for_message(result.value)
+        elif result.output.strip():
+            detail = cut_for_message(result.output)
         else:
             detail = f"{exe} printed nothing (exit status {result.retcode})"
         raise _probe_failure(result.timed_out, f"{rung.failed}: {detail}")
-    return read_rung_answer(result.value, rung=rung.name, what=f"{rung.name} free port", kind=_PORT)
+    return read_rung_answer(
+        result.output, rung=rung.name, what=f"{rung.name} free port", kind=_PORT
+    )
 
 
 async def run_listener_rung(rung: ListenerRung, run: Runner, port: int) -> int | None:
@@ -499,7 +501,7 @@ async def run_listener_rung(rung: ListenerRung, run: Runner, port: int) -> int |
     if _never_answered(result):
         return None
     return read_rung_answer(
-        result.value, rung=rung.name, what=f"{rung.name} listener count", kind=_LISTENER_COUNT
+        result.output, rung=rung.name, what=f"{rung.name} listener count", kind=_LISTENER_COUNT
     )
 
 
@@ -673,7 +675,10 @@ def _how_netcat_ended(
         return None, f"the '{exec_name}' command failed: {error}"
     result = command.result()
     if gave_no_exit_status(result):
-        return None, f"the '{exec_name}' command gave no exit status ({result.value or result.msg})"
+        return (
+            None,
+            f"the '{exec_name}' command gave no exit status ({result.output or result.msg})",
+        )
     status = result.retcode
     if status == 127:  # noqa: PLR2004 — the shell's "command not found"
         because = "so it was not found on the host"
@@ -924,7 +929,7 @@ def _nc_get_stat_verdict(src: Path, stat_result: CommandResult) -> Result:
     # First line only, and split on the FIRST space: `%F` is a phrase
     # ("regular empty file", "character special file"), so everything after
     # that space is the type.
-    answer = str(stat_result.value).strip().split("\n", 1)[0].strip()
+    answer = stat_result.output.strip().split("\n", 1)[0].strip()
     size, _, file_type = answer.partition(" ")
     if not size.isdigit() or not file_type:
         return _could_not_stat(repr(answer))
@@ -1350,14 +1355,14 @@ class NcFileTransfer(UnixFileTransfer):
             if result.retcode != 0:
                 _logger.debug(
                     f"{self._name}: strategy probe failed (retcode={result.retcode}, "
-                    f"output={result.value!r}); lazy cascades will resolve"
+                    f"output={result.output!r}); lazy cascades will resolve"
                 )
                 return
-            parts = result.value.strip().split()
+            parts = result.output.strip().split()
             if len(parts) != 2:  # noqa: PLR2004 — strategy probe output is exactly "port_choice listener_choice" (2 words)
                 _logger.debug(
                     f"{self._name}: strategy probe returned malformed output "
-                    f"{result.value!r}; lazy cascades will resolve"
+                    f"{result.output!r}; lazy cascades will resolve"
                 )
                 return
             port_choice, listener_choice = parts
@@ -1541,8 +1546,8 @@ class NcFileTransfer(UnixFileTransfer):
             raise ValueError("nc_port_strategy is 'custom' but nc_port_cmd is None")
         result = await (run or self._control_run)(self._nc_port_cmd)
         if result.retcode != 0:
-            raise _probe_failure(result.timed_out, f"Custom port command failed: {result.value}")
-        return read_value(result.value, _PORT, what="custom port command's port")
+            raise _probe_failure(result.timed_out, f"Custom port command failed: {result.output}")
+        return read_value(result.output, _PORT, what="custom port command's port")
 
     def _release_port(self, port: int) -> None:
         """Remove *port* from the reserved set after a transfer completes."""
@@ -1863,7 +1868,7 @@ class NcFileTransfer(UnixFileTransfer):
         verify = await self._exec_cmd(
             f"stat -c %s -- {path_operand(dst)} 2>/dev/null || echo MISSING"
         )
-        actual_output = verify.value.strip()
+        actual_output = verify.output.strip()
         if actual_output == "MISSING":
             return Result(
                 status=Status.Error,

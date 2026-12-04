@@ -79,11 +79,11 @@ _PARENT_IP = "10.0.0.1"
 
 
 def _ok(out: str = "") -> CommandResult:
-    return CommandResult(status=Status.Success, value=out, command="", retcode=0)
+    return CommandResult(status=Status.Success, output=out, command="", retcode=0)
 
 
 def _fail(out: str = "boom") -> CommandResult:
-    return CommandResult(status=Status.Failed, value=out, command="", retcode=1)
+    return CommandResult(status=Status.Failed, output=out, command="", retcode=1)
 
 
 def _bare_parent() -> UnixHost:
@@ -101,7 +101,7 @@ async def _real_decline(cmd: str = "docker ps -q") -> NotRunResult:
 
     Not hand-built. ``CommandResult(status=Status.NotRun, ...)`` typed out here would
     still satisfy every guard below after the primitive stopped producing that
-    shape -- and the primitive's shape (a ``NotRunResult`` whose ``value``
+    shape -- and the primitive's shape (a ``NotRunResult`` whose ``output``
     raises) is precisely what the guards exist to catch. Asserted on the way
     out so this helper cannot silently become a different object.
     """
@@ -111,7 +111,7 @@ async def _real_decline(cmd: str = "docker ps -q") -> NotRunResult:
     assert isinstance(result, NotRunResult), f"the primitive stopped declining: {result!r}"
     assert result.status is Status.NotRun
     with pytest.raises(CommandNotRunError):
-        _ = result.value
+        _ = result.output
     return result
 
 
@@ -371,11 +371,11 @@ class TestTheReadProbesRefuseInsteadOfInventing:
         parent.exec = AsyncMock(return_value=_fail("permission denied"))  # type: ignore[method-assign]
         report = await run_on([parent], "docker ps", asked="list_containers")
         assert not report.ok
-        assert report.hosts[0].result.value == "permission denied"
+        assert report.hosts[0].result.output == "permission denied"
         parent.exec = AsyncMock(return_value=_ok("CONTAINER ID\n"))  # type: ignore[method-assign]
         report = await run_on([parent], "docker ps", asked="list_containers")
         assert report.ok
-        assert report.hosts[0].result.value == "CONTAINER ID\n"
+        assert report.hosts[0].result.output == "CONTAINER ID\n"
 
 
 class TestIsRunningStopsAnsweringForAContainerItNeverAskedAbout:

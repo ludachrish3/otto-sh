@@ -121,7 +121,7 @@ class TestPooledExec:
     async def test_plain_pooled_exec_returns_the_session(self):
         mgr = _mgr(term="telnet")
         result = await _exec(mgr, cmd="id")
-        assert result.value == "OUT"
+        assert result.output == "OUT"
         assert len(idle_exec_sessions(mgr)) == 1
         assert idle_exec_sessions(mgr)[0]._session.run_cmd_calls == ["id"]
 
@@ -157,7 +157,7 @@ class TestPooledExec:
 
         mgr._session_factory = _Switching
         result = await _exec(mgr, cmd="id", user="root")
-        assert result.value == "OUT"
+        assert result.output == "OUT"
         assert seen[-1] == ("id", "root")
         assert [s.current_user for s in mgr._exec_pools[("root", False)]] == ["root"]
         assert ("admin", False) not in mgr._exec_pools, "no session was opened as the login"
@@ -175,7 +175,7 @@ class TestPooledExec:
         mgr._session_factory = _Becomes
         with caplog.at_level(logging.WARNING, logger="otto.host.session"):
             result = await _exec(mgr, cmd="su -")
-        assert result.value == "OUT"
+        assert result.output == "OUT"
         assert idle_exec_sessions(mgr) == []
         assert "opened for 'admin'" in caplog.text, caplog.text
 
@@ -296,7 +296,7 @@ class TestPooledExec:
 
         mgr._session_factory = _LosesRecord
         result = await _exec(mgr, cmd="id")
-        assert result.value == "OUT"
+        assert result.output == "OUT"
         assert idle_exec_sessions(mgr) == []
 
 
@@ -377,7 +377,7 @@ class TestAnSshExecRunsOnAPooledSession:
         mgr._session_factory = _Switching
         result = await _exec(mgr, cmd="id", user="root")
 
-        assert result.value == "OUT"
+        assert result.output == "OUT"
         # As root, not as the login user.
         assert seen[-1] == ("id", "root")
         assert len(idle_exec_sessions(mgr)) == 1
@@ -396,7 +396,7 @@ class TestAnSshExecRunsOnAPooledSession:
         mgr._session_factory = _RecordingExpects
         result = await _exec(mgr, cmd="sudo -S id", expects=[("assword", "pw\n")])
 
-        assert result.value == "OUT"
+        assert result.output == "OUT"
         assert idle_exec_sessions(mgr)[0]._session.run_cmd_calls == ["sudo -S id"]
         assert seen == [[("assword", "pw\n")]], "the answers have to REACH the shell"
 
@@ -409,7 +409,7 @@ class TestAnSshExecRunsOnAPooledSession:
         mgr = _mgr(term="ssh")
         result = await _exec(mgr, cmd="id")
 
-        assert result.value == "OUT"
+        assert result.output == "OUT"
         assert idle_exec_sessions(mgr)[0]._session.run_cmd_calls == ["id"]
 
 
@@ -440,7 +440,7 @@ class TestConsoleTermExecRunsOnTheDefaultSession:
             cmd, expects=None, timeout=0.0, log=None, write_progress=None, exec_input=None
         ):
             ran.append((cmd, expects, timeout))
-            return CommandResult(status=Status.Success, value="out", command=cmd, retcode=0)
+            return CommandResult(status=Status.Success, output="out", command=cmd, retcode=0)
 
         async def no_pool(name):
             raise AssertionError(f"a console must never open a second session ({name})")
@@ -457,7 +457,7 @@ class TestConsoleTermExecRunsOnTheDefaultSession:
         result = await _exec_default(mgr, cmd="id -un", timeout=5.0)
 
         assert ran == [("id -un", None, 5.0)]
-        assert result.value == "out"
+        assert result.output == "out"
         assert idle_exec_sessions(mgr) == []
         assert mgr._exec_pool_count == 0, "no pool session was ever asked for"
 
@@ -558,10 +558,10 @@ class _SwitchedShellGone(_StubExecSession):
         self.exec_inputs.append(exec_input)
         if exec_input is not None and exec_input.identity is not None and self.gone:
             self._identity_lost = True
-            return CommandResult(status=Status.Failed, value=NEVER_RAN, command=cmd, retcode=-1)
+            return CommandResult(status=Status.Failed, output=NEVER_RAN, command=cmd, retcode=-1)
         if on_output is not None:
             on_output("OUT")  # a command that ran relays its line, as a session does
-        return CommandResult(status=Status.Success, value="OUT", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="OUT", command=cmd, retcode=0)
 
 
 def _gone_mgr(*gone: bool) -> tuple[SessionManager, list[_SwitchedShellGone]]:
@@ -633,7 +633,7 @@ class TestSwitchedShellIdentity:
     ):
         mgr, built = _gone_mgr(True, False)
         result = await _exec(mgr, cmd="c", user="alice", exec_input=_EXEC)
-        assert result.value == "OUT"
+        assert result.output == "OUT"
         gone, fresh = built
         assert gone.identity_lost
         assert not gone.alive
@@ -690,7 +690,7 @@ class TestPoolMode:
     async def test_serial_plain_execs_reuse_one_session(self, shells):
         first = await _exec_mode(shells, "echo $OTTO_SESSION", plain=True)
         second = await _exec_mode(shells, "echo $OTTO_SESSION", plain=True)
-        assert first.value == second.value
+        assert first.output == second.output
         assert shells._exec_pool_count == 1
 
     @pytest.mark.asyncio
@@ -722,7 +722,7 @@ class TestPoolMode:
         monkeypatch.setattr(shells, "_open_exec_session", _open)
         monkeypatch.setattr(shells, "_exec_on_pooled", _run)
         result = await _exec_mode(shells, "echo hi", plain=True)
-        assert result.value == "hi"
+        assert result.output == "hi"
         assert opened == [True, True]
         (kept,) = shells._exec_pools[("user", True)]
         assert not kept.reads_a_terminal

@@ -68,7 +68,7 @@ class _Entries:
     """The two session manager entries of one host, spied: which ran, and with which ``plain``."""
 
     def __init__(self, mgr: SessionManager, monkeypatch) -> None:
-        ok = CommandResult(status=Status.Success, value="", command="x", retcode=0)
+        ok = CommandResult(status=Status.Success, output="", command="x", retcode=0)
         self.pooled = AsyncMock(return_value=ok)
         self.default = AsyncMock(return_value=ok)
         monkeypatch.setattr(mgr, "exec_pooled", self.pooled)
@@ -314,7 +314,7 @@ async def test_an_embedded_exec_runs_on_the_default_session_with_its_restore(mon
 
         async def run_cmd(self, cmd, *args, exec_input=None, **kwargs) -> CommandResult:
             seen.append(exec_input)
-            return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+            return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
     frame = build_command_frame(type_name="ash")
     mgr = session_manager(
@@ -651,7 +651,7 @@ class _NarrowStandIn:
 
     async def exec(self, cmd, timeout=_UNSET):
         self.calls.append({} if timeout is _UNSET else {"timeout": timeout})
-        return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
 
 class _AuditingUnixHost(UnixHost):
@@ -698,7 +698,7 @@ async def test_a_host_whose_exec_is_not_otto_s_own_receives_the_public_call(monk
 
     stock = _unix_host(term="ssh")
     replaced = AsyncMock(
-        return_value=CommandResult(status=Status.Success, value="", command="true", retcode=0)
+        return_value=CommandResult(status=Status.Success, output="", command="true", retcode=0)
     )
     stock.exec = replaced  # ty: ignore[invalid-assignment]
     assert not runs_stock_exec(stock)

@@ -42,7 +42,7 @@ async def test_the_shared_body_stops_a_step_that_outlives_its_timeout():
     r = await s._run_bounded(
         _never, cmd="c", timeout=0.05, on_output=None, lost=lambda exc: s._lost_result("c", exc)
     )
-    assert (r.timed_out, r.value) == (True, "Command timed out after 0.05s")
+    assert (r.timed_out, r.output) == (True, "Command timed out after 0.05s")
     assert "\x03" in s.shell.writes  # the stop ran
     assert s.alive  # and confirmed the shell
     assert not s._needs_recovery
@@ -56,7 +56,7 @@ async def test_the_shared_body_recovers_a_flagged_session_before_its_step_runs()
 
     async def step(_sink, _output, _line_log) -> CommandResult:
         seen.append(s._needs_recovery)
-        return CommandResult(status=Status.Success, value="", command="c", retcode=0)
+        return CommandResult(status=Status.Success, output="", command="c", retcode=0)
 
     await s._run_bounded(
         step, cmd="c", timeout=5, on_output=None, lost=lambda exc: s._lost_result("c", exc)
@@ -94,7 +94,7 @@ async def test_a_transport_lost_while_getting_ready_is_not_turned_into_a_result(
 @pytest.mark.asyncio
 async def test_a_transport_lost_inside_the_step_goes_to_the_lost_handler():
     s = await opened_stream_session()
-    sentinel = CommandResult(status=Status.Error, value="lost", command="c", retcode=-1)
+    sentinel = CommandResult(status=Status.Error, output="lost", command="c", retcode=-1)
 
     async def step(_sink, _output, _line_log) -> CommandResult:
         raise asyncio.IncompleteReadError(b"", None)
@@ -141,7 +141,7 @@ async def _assert_health(s, *, dies: bool) -> None:
     if dies:
         assert s.alive
         assert not s._needs_recovery
-        assert (await s.run_cmd(cmd="x")).value == "bash:x"
+        assert (await s.run_cmd(cmd="x")).output == "bash:x"
     else:
         assert not s.alive
         with pytest.raises(RuntimeError, match="not alive"):
@@ -194,7 +194,7 @@ async def test_a_launch_that_ends_first_returns_its_status_and_output():
     s = await _launch_session()
     s.feed(_b(s) + "bash: mysql: command not found\r\n" + _end(s, 127))
     r = await _launch(s, PROMPT)
-    assert (r.retcode, r.value, r.timed_out) == (127, "bash: mysql: command not found", False)
+    assert (r.retcode, r.output, r.timed_out) == (127, "bash: mysql: command not found", False)
     assert s.alive
     assert not s._needs_recovery
     assert "\x03" not in s.shell.writes
@@ -205,7 +205,7 @@ async def test_a_launch_that_ends_with_status_zero_is_reported_the_same_way():
     s = await _launch_session()
     s.feed(_b(s) + _end(s, 0))
     r = await _launch(s, PROMPT)
-    assert (r.retcode, r.value) == (0, "")
+    assert (r.retcode, r.output) == (0, "")
 
 
 @pytest.mark.asyncio
@@ -252,7 +252,7 @@ async def test_a_launch_that_neither_prompts_nor_ends_is_stopped_at_once(dies, m
     s = await _launch_session(app_dies_on_interrupt=dies)
     s.feed(_b(s) + "Welcome\r\nwrong> ")
     r = await _launch(s, PROMPT)
-    assert r.value == "Command timed out after 5.0s\nWelcome\nwrong> "
+    assert r.output == "Command timed out after 5.0s\nWelcome\nwrong> "
     assert _interrupted_after_the_frame(s)
     await _assert_health(s, dies=dies)
 
@@ -301,7 +301,7 @@ async def test_a_bare_launch_that_times_out_reports_the_raw_read_and_is_stopped(
         app_dies_on_interrupt=dies,
     )
     r = await _launch(s, PROMPT)
-    assert r.value == "Command timed out after 5.0s\nwrong> "
+    assert r.output == "Command timed out after 5.0s\nwrong> "
     assert "\x03" in s.shell.writes
     await _assert_health(s, dies=dies)
 
@@ -396,8 +396,8 @@ async def test_a_sink_that_raises_on_a_started_launch_s_text_leaves_the_session_
         )
     assert s._needs_recovery
     assert s.alive
-    assert (await s.run_cmd(cmd="x")).value == "bash:x"
-    assert (await s.run_cmd(cmd="y")).value == "bash:y"
+    assert (await s.run_cmd(cmd="x")).output == "bash:x"
+    assert (await s.run_cmd(cmd="y")).output == "bash:y"
 
 
 class _RaisesOnLaunchStarted(logging.Handler):
@@ -423,8 +423,8 @@ async def test_a_handler_that_raises_on_the_launch_started_record_leaves_the_ses
         session_mod.logger.setLevel(level)
     assert s._needs_recovery
     assert s.alive
-    assert (await s.run_cmd(cmd="x")).value == "bash:x"
-    assert (await s.run_cmd(cmd="y")).value == "bash:y"
+    assert (await s.run_cmd(cmd="x")).output == "bash:x"
+    assert (await s.run_cmd(cmd="y")).output == "bash:y"
 
 
 @pytest.mark.asyncio
@@ -457,7 +457,7 @@ class _WholeBufferStatus(BashFrame):
 async def test_a_run_reads_its_status_from_the_whole_buffer_only():
     s = await opened_stream_session(command_frame=_WholeBufferStatus())
     r = await s.run_cmd(cmd="x")
-    assert (r.value, r.retcode) == ("bash:x", 0)
+    assert (r.output, r.retcode) == ("bash:x", 0)
 
 
 @pytest.mark.asyncio
@@ -732,8 +732,8 @@ async def test_leave_app_with_nothing_types_only_the_probe():
     assert not s._needs_recovery
     first = await s.run_cmd(cmd="echo one")
     second = await s.run_cmd(cmd="echo two")
-    assert (first.value, first.retcode) == ("bash:echo one", 0)
-    assert (second.value, second.retcode) == ("bash:echo two", 0)
+    assert (first.output, first.retcode) == ("bash:echo one", 0)
+    assert (second.output, second.retcode) == ("bash:echo two", 0)
 
 
 @pytest.mark.asyncio

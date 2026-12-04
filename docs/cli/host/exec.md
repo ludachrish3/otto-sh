@@ -89,7 +89,7 @@ each kind of host, and how long one command line can be are on
 >>> result = run(host.run(["echo hello", "echo world"]))
 >>> result.status
 <Status.Success: 0>
->>> [cr.value for cr in result]
+>>> [cr.output for cr in result]
 ['hello', 'world']
 ```
 

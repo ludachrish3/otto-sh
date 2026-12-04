@@ -36,12 +36,14 @@ class _RunHost:
     async def run(self, cmd, **kwargs):
         self.run_calls.append((cmd, kwargs))
         return Results.collect(
-            items=[CommandResult(status=Status.Success, value="", command=cmd, retcode=0)]
+            items=[CommandResult(status=Status.Success, output="", command=cmd, retcode=0)]
         )
 
     async def exec(self, cmd, **kwargs):
         self.exec_calls.append(cmd)
-        return CommandResult(status=Status.Error, value="Permission denied", command=cmd, retcode=1)
+        return CommandResult(
+            status=Status.Error, output="Permission denied", command=cmd, retcode=1
+        )
 
 
 @pytest.mark.asyncio
@@ -105,7 +107,7 @@ async def test_every_elevated_coverage_caller_goes_through_the_core(monkeypatch)
         return Results.collect(
             items=[
                 CommandResult(
-                    status=Status.Success, value=value, command=f"sh -c {script}", retcode=0
+                    status=Status.Success, output=value, command=f"sh -c {script}", retcode=0
                 )
             ]
         )

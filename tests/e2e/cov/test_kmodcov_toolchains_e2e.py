@@ -148,15 +148,15 @@ async def _refusal_on_the_bed(foreign_ko) -> "tuple[bool, str, list[str]]":
             assert library.is_ok, f"this column's library did not load: {library.msg}"
             marker = f"kmodcov-control {uuid.uuid4().hex}"
             stamped = await host.run(f"sh -c 'echo {marker} > /dev/kmsg'", sudo=True)
-            assert stamped.is_ok, stamped.only.value
+            assert stamped.is_ok, stamped.only.output
             demo = await host.load(foreign_ko, name=_DEMO, params="cov_dir=/var/cov/otto_kmod_demo")
             # Slice on the host. The whole ring buffer is thousands of lines the
             # host layer logs at INFO, once per column; only the window this
             # column stamped is evidence. The marker is a literal plus a uuid
             # hex, so it carries no sed address or shell metacharacter.
             log = await host.run(f"sh -c \"dmesg | sed -n '/{marker}/,\\$p'\"", sudo=True)
-            assert log.is_ok, log.only.value
-            text = log.only.value
+            assert log.is_ok, log.only.output
+            text = log.only.output
             # No fallback to the whole buffer: the ring buffer still holds the
             # previous column's refusal (the lane runs several columns in one
             # session), so a lost marker must fail here rather than hand the

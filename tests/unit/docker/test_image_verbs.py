@@ -38,12 +38,12 @@ def _record(host, *, fail: bool = False):
         if fail:
             return CommandResult(
                 status=Status.Failed,
-                value=f"Error: No such image on {host.id}\n",
+                output=f"Error: No such image on {host.id}\n",
                 command=cmd,
                 retcode=1,
             )
         return CommandResult(
-            status=Status.Success, value=f"Deleted on {host.id}\n", command=cmd, retcode=0
+            status=Status.Success, output=f"Deleted on {host.id}\n", command=cmd, retcode=0
         )
 
     host.exec = AsyncMock(side_effect=_exec)
@@ -132,7 +132,7 @@ async def test_no_parent_runs_on_every_docker_capable_host_in_lab_order(two_host
     assert [h.command for h in report.hosts] == [command, command]
     # The device call itself, not only what the report says it was.
     assert all(host.commands == [command] for host in two_hosts)
-    assert report.hosts[0].result.value == "Deleted on test3\n"
+    assert report.hosts[0].result.output == "Deleted on test3\n"
     assert report.ok
 
 
@@ -177,8 +177,8 @@ async def test_a_failing_host_keeps_its_own_error_and_the_others_still_run(two_h
     _record(t3, fail=True)
     report = await remove_images(images=["api"])
     assert [h.result.is_ok for h in report.hosts] == [False, True]
-    assert report.hosts[0].result.value == "Error: No such image on test3\n"
-    assert report.hosts[1].result.value == "Deleted on alt2\n"
+    assert report.hosts[0].result.output == "Error: No such image on test3\n"
+    assert report.hosts[1].result.output == "Deleted on alt2\n"
     assert not report.ok
     assert alt2.commands == ["docker image rm -- api"]
 
@@ -189,7 +189,7 @@ async def test_an_unreachable_host_is_reported_unreached_and_the_others_still_ru
     t3.exec = AsyncMock(side_effect=ConnectionError())
     report = await prune_images(force=True)
     assert [h.reached for h in report.hosts] == [False, True]
-    assert report.hosts[0].result.value == "otto: host 'test3' unreachable: ConnectionError()"
+    assert report.hosts[0].result.output == "otto: host 'test3' unreachable: ConnectionError()"
     assert not report.ok
     assert alt2.commands == ["docker image prune -f"]
 

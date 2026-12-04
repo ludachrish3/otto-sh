@@ -58,12 +58,14 @@ class _KmodHost(SimpleNamespace):
         self.run_calls.append((cmd, kw))
         retcode = 0 if self._run_status is Status.Success else 1
         value = framed(cmd, self._run_value)
-        result = CommandResult(command=cmd, value=value, status=self._run_status, retcode=retcode)
+        result = CommandResult(command=cmd, output=value, status=self._run_status, retcode=retcode)
         return Results.collect(items=[result])
 
     async def exec(self, cmd, **kw):
         self.exec_calls.append((cmd, kw))
-        return CommandResult(status=self._run_status, value=framed(cmd, ""), command=cmd, retcode=0)
+        return CommandResult(
+            status=self._run_status, output=framed(cmd, ""), command=cmd, retcode=0
+        )
 
 
 def _build(host=None, **params) -> KmodProduct:

@@ -151,7 +151,7 @@ async def probe_presence(host: "Host", products: "Sequence[Product]") -> frozens
     result = await exec_own(host, _presence_script(dirs), timeout=60)
     if result.status is Status.NotRun or not result.is_ok:
         return None
-    answers = _parse_presence(result.value, len(dirs))
+    answers = _parse_presence(result.output, len(dirs))
     if answers is None:
         return None
     return frozenset(p.name for p, present in zip(products, answers, strict=True) if present)
@@ -288,7 +288,7 @@ def _parse_probe(output: str, dirs: Sequence[str], retcode: int = 0) -> list[Ans
 
 
 def _command_value(cmd: "CommandResult") -> tuple[str, int]:
-    return cmd.value or "", cmd.retcode
+    return cmd.output, cmd.retcode
 
 
 async def _probe(host: "Host", products: "Sequence[Product]") -> "dict[str, Answer]":

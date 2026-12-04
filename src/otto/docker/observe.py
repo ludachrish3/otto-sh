@@ -145,7 +145,7 @@ class HostOutput:
     command: str
     """The exact docker command run on the host."""
     result: CommandResult
-    """Docker's output verbatim in ``value``, and whether docker succeeded."""
+    """Docker's output verbatim in ``output``, and whether docker succeeded."""
     reached: bool = True
     """False when otto could not reach the host at all; ``result`` then carries
     otto's words, never docker's. A daemon's own refusal is a reached host."""
@@ -348,7 +348,7 @@ async def _probe(host_id: str, command: str) -> "str | None":
 
     parent = docker_parent(lab=require_run().lab, parent=host_id)
     result = await exec_own(parent, command, log=LogMode.QUIET)
-    return result.value if result.status.is_ok and isinstance(result.value, str) else None
+    return result.output if result.status.is_ok else None
 
 
 async def observed_images(host_id: str) -> ObservedImages:

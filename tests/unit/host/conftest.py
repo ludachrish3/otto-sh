@@ -471,7 +471,7 @@ class InFlight:
                 await asyncio.sleep(0)
         finally:
             self.in_flight -= 1
-        return CommandResult(command=cmd, value="", status=Status.Success, retcode=0)
+        return CommandResult(command=cmd, output="", status=Status.Success, retcode=0)
 
     async def run_cmd(self, **kw: Any) -> CommandResult:
         return await self._call(kw["cmd"])

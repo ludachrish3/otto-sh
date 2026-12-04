@@ -80,7 +80,7 @@ def _fast_resync(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.asyncio
 async def test_the_handshake_baseline_is_what_the_next_exec_sees(name):
     async with pty_session(name) as s:
-        assert (await s.exec_(_read())).value == POSIX.terminal_baseline_answer
+        assert (await s.exec_(_read())).output == POSIX.terminal_baseline_answer
 
 
 @pytest.mark.parametrize("name", TERMINAL_SHELLS)
@@ -90,7 +90,7 @@ async def test_a_terminal_change_does_not_reach_the_next_exec_even_a_long_one(na
         await s.exec_(_change())
         long = await s.exec_(LONG, timeout=5)
         after = await s.exec_(_read())
-    assert (long.value, after.value) == ("longok", POSIX.terminal_baseline_answer)  # M3
+    assert (long.output, after.output) == ("longok", POSIX.terminal_baseline_answer)  # M3
 
 
 @pytest.mark.parametrize("name", TERMINAL_SHELLS)
@@ -103,7 +103,7 @@ async def test_a_timed_out_exec_is_restored_before_the_next_one(name):
         assert s.alive
         long = await s.exec_(LONG, timeout=5)
         after = await s.exec_(_read())
-    assert (long.value, after.value) == ("longok", POSIX.terminal_baseline_answer)  # M4
+    assert (long.output, after.output) == ("longok", POSIX.terminal_baseline_answer)  # M4
 
 
 @pytest.mark.parametrize("name", TERMINAL_SHELLS)
@@ -113,7 +113,7 @@ async def test_a_console_exec_restores_to_its_own_start_so_run_keeps_its_termina
         await s.run_cmd(cmd="stty -icanon </dev/tty")
         await s.exec_("stty echo </dev/tty")
         after = await s.run_cmd(cmd=_read())
-    assert after.value == "noecho noicanon"  # M5
+    assert after.output == "noecho noicanon"  # M5
 
 
 @pytest.mark.parametrize("name", TERMINAL_SHELLS)
@@ -137,7 +137,7 @@ async def test_an_exec_with_no_time_left_types_nothing(name, monkeypatch, tmp_pa
         assert [w for w in writes if str(marker) in w] == [], "the command is never typed"
         monkeypatch.undo()
         assert s.alive
-        assert (await s.exec_("echo next")).value == "next"
+        assert (await s.exec_("echo next")).output == "next"
     assert not marker.exists()
 
 
@@ -150,7 +150,7 @@ async def test_an_exec_that_never_starts_restores_no_earlier_exec_s_terminal(nam
         assert (await s.exec_("true", timeout=0)).timed_out
         after = await s.run_cmd(cmd=_read())
         assert s.alive
-    assert after.value == "echo noicanon"
+    assert after.output == "echo noicanon"
 
 
 @pytest.mark.parametrize("name", TERMINAL_SHELLS)
@@ -164,10 +164,10 @@ async def test_a_failed_snapshot_is_no_restore_and_the_session_survives(
         # Which stty the shell resolved, named in any failure. Not via
         # ``record_property``: it warns (an error here) under ``--junitxml``
         # in a single-process run, which every xdist lane hides.
-        stty = (await s.run_cmd(cmd="type stty")).value
+        stty = (await s.run_cmd(cmd="type stty")).output
         r = await s.exec_("printf ok", timeout=5)
         t = await s.exec_("exec sleep 30", timeout=0.3)
-        got = (r.value, r.retcode, t.timed_out, s.alive)
+        got = (r.output, r.retcode, t.timed_out, s.alive)
         assert got == ("ok", 0, True, True), f"stty resolved to: {stty}"
         assert not s.exec_baseline_lost, f"stty resolved to: {stty}"
 
@@ -188,10 +188,10 @@ async def test_control_without_the_tail_and_the_post_recovery_line_the_change_is
     monkeypatch.setattr(BashFrame, "terminal_restore", lambda self, restore: ":")
     async with pty_session(name) as s:
         await s.exec_(_change())  # arm (tail)
-        tail = (await s.exec_(_read())).value
+        tail = (await s.exec_(_read())).output
         await s.exec_("stty -echo icanon </dev/tty")  # back to the baseline by hand
         await s.exec_(f"{_change()}; exec sleep 30", timeout=0.5)  # arm (after recovery)
-        recovered = (await s.exec_(_read())).value
+        recovered = (await s.exec_(_read())).output
     assert tail == "echo noicanon"
     assert recovered.startswith("echo")
 
@@ -290,7 +290,7 @@ def test_the_whole_resync_keeps_a_seeded_outer_record(name, options):
 
 
 async def _state(s) -> str:
-    return (await s.run_cmd(cmd=STATE)).value
+    return (await s.run_cmd(cmd=STATE)).output
 
 
 @pytest.mark.parametrize("name", TERMINAL_SHELLS)
@@ -300,7 +300,7 @@ async def test_a_rejected_switch_after_a_terminal_change_keeps_the_outer_record(
     async with pty_session(name) as s:
         before = await _state(s)
         await s.run_cmd(cmd="stty -icanon </dev/tty")
-        changed = (await s.run_cmd(cmd="2>/dev/null stty -g")).value
+        changed = (await s.run_cmd(cmd="2>/dev/null stty -g")).output
         # su rejected the password and exited: the shell answering is the outer one.
         with pytest.raises(LoginProxyError, match="answered as"):
             await _resync_shell(s, "h", "nobody", expect_user="otto-no-such-user")
@@ -359,9 +359,9 @@ async def test_a_lost_record_is_reported_once_and_never_re_snapshotted(name, cap
         with caplog.at_level(logging.WARNING, logger="otto.host.session"):
             first = await s.exec_("printf one")
             second = await s.exec_("printf two")
-        assert (first.value, second.value) == ("one", "two")
+        assert (first.output, second.output) == ("one", "two")
         assert s.exec_baseline_lost
-        assert (await s.run_cmd(cmd="echo ${__otto_base+set}")).value == ""
+        assert (await s.run_cmd(cmd="echo ${__otto_base+set}")).output == ""
     lost = [r for r in caplog.records if "baseline lost" in r.getMessage()]
     assert len(lost) == 1
 

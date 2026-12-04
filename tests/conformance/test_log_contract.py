@@ -1,8 +1,8 @@
-"""What every host owes a reader of its log: the lines of a command's ``value``.
+"""What every host owes a reader of its log: the lines of a command's ``output``.
 
 otto's rule (``docs/architecture/utilities/results.md``, "What the host log
 shows of a command's output"): for a command that completed, the host log
-receives :func:`~otto.logger.relay.log_lines` of its ``value``, one record
+receives :func:`~otto.logger.relay.log_lines` of its ``output``, one record
 per line, under ``log=LogMode.NORMAL`` and ``log=LogMode.QUIET`` alike, each
 stamped with its mode (a quiet record is still written; the console filter
 reads the stamp to decide where it shows), and nothing at all under
@@ -14,7 +14,7 @@ This contract issues every output case the output contract issues
 contracts never choose differently) through the cell's entry under each log
 mode, and compares the host's output records
 (:func:`~tests.conformance._log.logged_lines`) with the lines of the
-``value`` that call returned. The value's own correctness is the output
+``output`` that call returned. The output's own correctness is the output
 contract's; here it is the reference the log is held to.
 
 The comparison is :func:`log_mismatch`, shared by the contract and its
@@ -72,7 +72,7 @@ async def logged_mismatches(
         for mode in [*LOGGING_MODES, LogMode.NEVER]:
             with logged_output(host) as logged:
                 result = await issue(host, resolved, case.command, log=mode)
-            if (why := log_mismatch(case, mode, list(logged), result.value)) is not None:
+            if (why := log_mismatch(case, mode, list(logged), result.output)) is not None:
                 wrong.append(why)
     return wrong
 
@@ -91,8 +91,8 @@ async def never_leaks(host: BaseHost, resolved: ResolvedCell) -> "list[str]":
     command = resolved.vocabulary.distinct_answer_template.format(token=token)
     with records_containing(token) as leaked:
         result = await issue(host, resolved, command, log=LogMode.NEVER)
-    assert token in result.value, (
-        f"{cell_label(resolved)}: `{command}` returned {result.value!r}, without its token"
+    assert token in result.output, (
+        f"{cell_label(resolved)}: `{command}` returned {result.output!r}, without its token"
     )
     return list(leaked)
 
@@ -106,7 +106,7 @@ async def never_leaks(host: BaseHost, resolved: ResolvedCell) -> "list[str]":
 async def test_the_log_receives_the_lines_of_value(
     resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
 ) -> None:
-    """Each case's output records are the lines of its ``value``, stamped with its mode.
+    """Each case's output records are the lines of its ``output``, stamped with its mode.
 
     None under ``NEVER``, and nothing of a NEVER command in any record of otto's, at any level.
     """

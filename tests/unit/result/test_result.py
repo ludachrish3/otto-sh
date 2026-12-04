@@ -67,7 +67,7 @@ class TestCommandResult:
 
 
 def test_shell_result_success_truthy_with_parsed_value():
-    r = ShellResult(status=Status.Success, value={"n": 1}, command="SELECT 1;", output="| 1 |")
+    r = ShellResult(status=Status.Success, parsed={"n": 1}, command="SELECT 1;", output="| 1 |")
     assert r
     assert r.exit_code == 0
     assert r.output == "| 1 |"
@@ -76,7 +76,6 @@ def test_shell_result_success_truthy_with_parsed_value():
 def test_shell_result_parse_failure_is_falsy_and_keeps_output():
     r = ShellResult(
         status=Status.Failed,
-        value=None,
         msg="pattern did not match",
         command="SELECT 1;",
         output="garbage",
@@ -87,7 +86,7 @@ def test_shell_result_parse_failure_is_falsy_and_keeps_output():
 
 
 def _cr(status: Status, retcode: int = 0, command: str = "c") -> CommandResult:
-    return CommandResult(status=status, value="", command=command, retcode=retcode)
+    return CommandResult(status=status, output="", command=command, retcode=retcode)
 
 
 class TestResults:

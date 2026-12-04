@@ -112,7 +112,7 @@ class _FailingProbeHost(ShellHost):
     async def exec(self, cmd, **kwargs):
         if "otto-cov-presence" in cmd:
             self.calls.append(("exec", cmd))
-            return CommandResult(status=Status.Error, value="boom", command=cmd, retcode=2)
+            return CommandResult(status=Status.Error, output="boom", command=cmd, retcode=2)
         return await super().exec(cmd, **kwargs)
 
 

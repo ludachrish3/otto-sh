@@ -263,10 +263,10 @@ def applet_program(name: str, links: str) -> str:
 
 async def reads_bang_and_hash_as_a_script_does(s: PtySession) -> None:
     """The three typed lines an interactive bash or zsh would read otherwise (#1346)."""
-    assert (await s.run_cmd(cmd="echo a !b c", timeout=5)).value == "a !b c"
-    assert (await s.run_cmd(cmd='echo "x!y" "!z"', timeout=5)).value == "x!y !z"
+    assert (await s.run_cmd(cmd="echo a !b c", timeout=5)).output == "a !b c"
+    assert (await s.run_cmd(cmd='echo "x!y" "!z"', timeout=5)).output == "x!y !z"
     r = await s.run_cmd(cmd="echo kept # it's a comment", timeout=5)
-    assert (r.timed_out, r.value, r.retcode) == (False, "kept", 0)
+    assert (r.timed_out, r.output, r.retcode) == (False, "kept", 0)
 
 
 def outliving_console(*, logged_in: bool = False, logout: bool = True) -> ConsoleClient:

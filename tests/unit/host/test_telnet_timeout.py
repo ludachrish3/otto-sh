@@ -67,7 +67,7 @@ async def test_a_split_character_is_held_for_the_next_read_not_replaced():
     s, shell = await _opened()
     shell.replies.append(f"{s.markers.begin}\r\n".encode() + b"a\r\nhal" + "é".encode()[:1])
     r = await s.run_cmd(cmd="c", timeout=0.05)
-    assert r.value == "Command timed out after 0.05s\na\nhal"
+    assert r.output == "Command timed out after 0.05s\na\nhal"
 
     # The take itself, with no recovery after it: the first byte of `é` stays
     # in the decoder, and the second byte completes it in the next read.
@@ -90,7 +90,7 @@ async def test_an_unfinished_line_past_twice_the_limit_is_kept_whole():
     line = b"x" * (2 * LIMIT + 10)
     shell.replies.append(f"{s.markers.begin}\r\n".encode() + line)
     r = await s.run_cmd(cmd="c", timeout=0.5)
-    assert r.value == "Command timed out after 0.5s\n" + line.decode()
+    assert r.output == "Command timed out after 0.5s\n" + line.decode()
 
 
 async def test_a_reader_carrying_the_connections_failure_takes_without_raising():
@@ -105,7 +105,7 @@ async def test_what_arrives_after_the_interrupt_is_not_the_commands():
     m = s.markers
     shell.replies.append(f"{m.begin}\r\nhalf".encode())
     r = await s.run_cmd(cmd="c", timeout=0.05)
-    assert r.value == "Command timed out after 0.05s\nhalf"
+    assert r.output == "Command timed out after 0.05s\nhalf"
     shell.replies.append(f"{m.begin}\r\nok\r\n{m.end_prefix}0__\r\n".encode())
     nxt = await s.run_cmd(cmd="echo ok")
-    assert nxt.value == "ok"
+    assert nxt.output == "ok"

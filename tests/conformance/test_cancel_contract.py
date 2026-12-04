@@ -160,7 +160,7 @@ async def _cancel_once_started(host, resolved: ResolvedCell, cmd: str) -> None:
                 returned = task.result()
                 raise AssertionError(
                     f"{resolved.cell}: the command returned before it was cancelled -- "
-                    f"{returned.status!r} {returned.value!r}"
+                    f"{returned.status!r} {returned.output!r}"
                 )
             assert seen.done(), (
                 f"{resolved.cell}: the command printed no {STARTED_TOKEN!r} in {_START_WAIT_S}s"
@@ -195,7 +195,7 @@ async def test_cancelling_an_exec_stops_its_command_and_leaves_the_host_usable(
     assert pid_word is not None, f"{resolved_cell.cell}: the domain admitted no session pid read"
     async with opened(resolved_cell) as host:
         # The session the cancelled exec takes: this one, left idle in the pool.
-        before = (await issue(host, resolved_cell, pid_word)).value
+        before = (await issue(host, resolved_cell, pid_word)).output
         async with witness(resolved_cell, host, purpose="cancel") as w:
             await _cancel_once_started(host, resolved_cell, cancel_stimulus(resolved_cell, w.path))
             assert await _seen_stopped(w, words), (
@@ -203,17 +203,17 @@ async def test_cancelling_an_exec_stops_its_command_and_leaves_the_host_usable(
                 f"{_STOPPED_WITHIN_S}s after the cancel returned"
             )
         afterwards = await issue(host, resolved_cell, words.single_line_command)
-        after = (await issue(host, resolved_cell, pid_word)).value
+        after = (await issue(host, resolved_cell, pid_word)).output
     assert after != before, (
         f"{resolved_cell.cell}: `{pid_word}` answered {after!r} before and after the cancel, "
         f"so the cancelled exec's session was recovered and reused, not closed"
     )
     assert afterwards.is_ok, (
         f"{resolved_cell.cell}: the host did not answer after the cancel -- "
-        f"{afterwards.status!r} {afterwards.value!r}"
+        f"{afterwards.status!r} {afterwards.output!r}"
     )
     assert_single_line_answer(
-        afterwards.value, words, resolved_cell.cell, "the command after the cancel"
+        afterwards.output, words, resolved_cell.cell, "the command after the cancel"
     )
 
 

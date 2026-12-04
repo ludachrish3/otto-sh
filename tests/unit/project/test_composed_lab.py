@@ -94,7 +94,7 @@ class _FleetHost(BaseHost):
     ):
         del timeout, log, user, expects, needs_shell, exec_input, owned
         self.events.append((self.id, f"exec:{cmd}"))
-        return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
     async def put(self, src_files, dest_dir, mode=None):
         self.events.append((self.id, f"put:{src_files}"))

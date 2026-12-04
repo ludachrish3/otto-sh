@@ -242,7 +242,7 @@ async def sweep_stale(host: Any) -> SweepResult:
     and is left. One display line per namespace found, either way.
     """
     listing = await check_exec(host, SWEEP_LIST_COMMAND)
-    found = parse_stale(listing.value or "")
+    found = parse_stale(listing.output)
     said = []
     for stale in found:
         if stale.age_s is not None and not sweepable(stale.age_s):
@@ -309,7 +309,7 @@ async def open_sandbox(host: Any, sb: Sandbox) -> AsyncGenerator[SandboxProblem 
 async def _check_route(host: Any, sb: Sandbox) -> SandboxProblem | None:
     """``None`` when *host* routes *sb*'s namespace address through *sb*'s own veth."""
     routed = await check_exec(host, route_command(sb))
-    dev = _route_dev(routed.value or "") if routed.is_ok else None
+    dev = _route_dev(routed.output) if routed.is_ok else None
     if dev == sb.veth:
         return None
     return SandboxProblem(

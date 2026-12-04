@@ -64,7 +64,7 @@ async def columns() -> CommandResult:
     finally:
         await host.close()
     with open(os.environ["WIDTH_PROBE_OUT"], "w") as out:
-        out.write(result.value)
+        out.write(result.output)
     return result
 """
 

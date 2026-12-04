@@ -142,7 +142,7 @@ class LlextHexLoader(BinaryLoader):
         ``cov_ext``'s, and the line may follow other output.
 
         Measured (``llext/shell.c``, 3.7 and 4.4): the shell prints that line
-        uncoloured. *output* is a command's ``value``, which the Zephyr frame
+        uncoloured. *output* is a command's ``output``, which the Zephyr frame
         has already cleared of the shell's message-level colouring
         (``otto.host.command_frame.strip_zephyr_levels``), so a build that
         prints the line through ``shell_error`` still reads bare here; this

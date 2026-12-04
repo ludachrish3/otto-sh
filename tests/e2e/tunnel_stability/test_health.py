@@ -190,7 +190,7 @@ async def test_sigstop_wedge_uncertain_then_recovers(
         # Arm auto-recovery BEFORE stopping: a failed teardown cannot wedge the bed.
         arm_tag = await arm_auto_cont(control, pid)
         stop_result = await control.exec(f"sudo -n kill -STOP {pid}", timeout=15, log=LogMode.QUIET)
-        assert stop_result.is_ok, f"kill -STOP failed: {stop_result.value!r}"
+        assert stop_result.is_ok, f"kill -STOP failed: {stop_result.output!r}"
         stopped = True
 
         # Fresh lab: test2 unreachable, tunnel 'uncertain', scan bounded.
@@ -240,7 +240,7 @@ async def test_sigstop_wedge_uncertain_then_recovers(
 
         # Recover, then prove it through ANOTHER fresh lab.
         cont_result = await control.exec(f"sudo -n kill -CONT {pid}", timeout=15, log=LogMode.QUIET)
-        assert cont_result.is_ok, f"kill -CONT failed: {cont_result.value!r}"
+        assert cont_result.is_ok, f"kill -CONT failed: {cont_result.output!r}"
         stopped = False
         await assert_sshd_responsive(test2_ip)
 

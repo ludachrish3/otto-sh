@@ -165,11 +165,11 @@ async def _dump_one_product(
             "%s failed on %s: %s",
             dump_command,
             host.id,
-            str(result.value),
+            result.output,
         )
-        raise ProductFetchError(f"{dump_command} failed: {result.value}")
+        raise ProductFetchError(f"{dump_command} failed: {result.output}")
 
-    blocks = decode_cov_dump(result.value)
+    blocks = decode_cov_dump(result.output)
     if not blocks:
         logger.warning("No coverage data decoded for %s from %s", product.name, host.id)
         return None

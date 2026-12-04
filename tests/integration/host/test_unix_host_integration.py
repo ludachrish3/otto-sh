@@ -90,27 +90,27 @@ class TestBasicCommands:
     async def test_echo(self, host1: Host):
         result = (await host1.run("echo hello")).only
         assert result.status == Status.Success
-        assert "hello" in result.value
+        assert "hello" in result.output
 
     @pytest.mark.asyncio
     async def test_multiple_commands_run_in_order(self, host1: Host):
         result = await host1.run(["echo first", "echo second"])
         assert result.status == Status.Success
         assert len(result) == 2
-        assert "first" in result[0].value
-        assert "second" in result[1].value
+        assert "first" in result[0].output
+        assert "second" in result[1].output
 
     @pytest.mark.asyncio
     async def test_uname_returns_linux(self, host1: Host):
         result = (await host1.run("uname -s")).only
         assert result.status == Status.Success
-        assert "Linux" in result.value
+        assert "Linux" in result.output
 
     @pytest.mark.asyncio
     async def test_multiline_output(self, host1: Host):
         result = (await host1.run("echo -e 'line1\\nline2\\nline3'")).only
         assert result.status == Status.Success
-        assert result.value == "line1\nline2\nline3"
+        assert result.output == "line1\nline2\nline3"
 
     @pytest.mark.asyncio
     async def test_failing_command_returns_failed_status(self, host1: Host):
@@ -146,14 +146,14 @@ class TestStatePersistence:
         await host1.run("cd tmp")
         result = (await host1.run("pwd")).only
         assert result.status == Status.Success
-        assert result.value == "/tmp"
+        assert result.output == "/tmp"
 
     @pytest.mark.asyncio
     async def test_env_var_persists(self, host1: Host):
         await host1.run("export OTTO_TEST_VAR=hello123")
         result = (await host1.run("echo $OTTO_TEST_VAR")).only
         assert result.status == Status.Success
-        assert "hello123" in result.value
+        assert "hello123" in result.output
 
 
 # ---------------------------------------------------------------------------
@@ -168,11 +168,11 @@ class TestTimeout:
         result = (await host1.run("sleep 999", timeout=0.1)).only
         assert result.status == Status.Error, (
             f"expected Status.Error, got {result.status!r}; "
-            f"retcode={result.retcode!r} output={result.value!r}"
+            f"retcode={result.retcode!r} output={result.output!r}"
         )
-        assert "timed out" in result.value, (
+        assert "timed out" in result.output, (
             f"expected 'timed out' in output; "
-            f"status={result.status!r} retcode={result.retcode!r} output={result.value!r}"
+            f"status={result.status!r} retcode={result.retcode!r} output={result.output!r}"
         )
         # The SSH process is killed on timeout, surfacing the sentinel retcode.
         # ``LocalHost`` carries no ``term``; the assertion is ssh-scoped.
@@ -184,7 +184,7 @@ class TestTimeout:
         await host1.run("sleep 999", timeout=0.1)
         result = (await host1.run("echo recovered")).only
         assert result.status == Status.Success
-        assert "recovered" in result.value
+        assert "recovered" in result.output
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +202,7 @@ class TestTerminalSwitch:
     @pytest.mark.asyncio
     async def test_a_named_session_without_a_terminal_reads_a_pipe(self, host1: Host):
         async with await host1.open_session("plain", terminal=False) as plain:
-            assert (await plain.run(_TTY_PROBE)).only.value == "pipe"
+            assert (await plain.run(_TTY_PROBE)).only.output == "pipe"
 
     @pytest.mark.asyncio
     async def test_the_session_without_a_terminal_keeps_state_of_its_own(self, host1: Host):
@@ -210,7 +210,7 @@ class TestTerminalSwitch:
         await host1.run("cd / && OTTO_MODE=term")
         plain = (await host1.run("echo $PWD $OTTO_MODE", terminal=False)).only
         term = (await host1.run("echo $PWD $OTTO_MODE")).only
-        assert (plain.value, term.value) == ("/tmp plain", "/ term")
+        assert (plain.output, term.output) == ("/tmp plain", "/ term")
 
     @pytest.mark.asyncio
     async def test_a_timed_out_command_without_a_terminal_is_stopped(self, host1: Host):
@@ -223,10 +223,10 @@ class TestTerminalSwitch:
             await host1.run(f"sh -c 'sleep {length}; :'; touch {ran_on}", timeout=2, terminal=False)
         ).only
         assert result.timed_out, result
-        assert (await host1.run("echo again", terminal=False)).only.value == "again"
+        assert (await host1.run("echo again", terminal=False)).only.output == "again"
         # The bracket keeps the pattern from matching the shell that runs pgrep.
         left = await exec_own(host1, f"pgrep -f '[s]leep {length}'; [ -e {ran_on} ] && echo ran-on")
-        assert left.value == "", left
+        assert left.output == "", left
 
 
 @pytest.mark.parametrize("host1", ["telnet"], indirect=True)
@@ -234,7 +234,7 @@ class TestTerminalSwitch:
 async def test_telnet_refuses_a_session_without_a_terminal(host1: Host):
     with pytest.raises(UnsupportedOptionError, match="terminal=False needs an ssh transport"):
         await host1.run("true", terminal=False)
-    assert (await host1.run(_TTY_PROBE)).only.value == "tty"
+    assert (await host1.run(_TTY_PROBE)).only.output == "tty"
 
 
 # ---------------------------------------------------------------------------
@@ -267,7 +267,7 @@ class TestNamedSessionIntegration:
         mon = await host1.open_session("monitor")
         result = (await mon.run("echo hello")).only
         assert result.status == Status.Success
-        assert "hello" in result.value
+        assert "hello" in result.output
         await mon.close()
 
     @pytest.mark.asyncio
@@ -278,8 +278,8 @@ class TestNamedSessionIntegration:
         await s2.run("cd /home")
         r1 = (await s1.run("pwd")).only
         r2 = (await s2.run("pwd")).only
-        assert r1.value == "/tmp"
-        assert r2.value == "/home"
+        assert r1.output == "/tmp"
+        assert r2.output == "/home"
         await s1.close()
         await s2.close()
 
@@ -337,8 +337,8 @@ class TestAppShellLaunch:
                     pytest.fail("the body must not run when the launch fails")
             assert caught.value.retcode == 127
             assert "not found" in caught.value.output
-            assert (await session.run("echo one")).only.value == "one"
-            assert (await session.run("echo two")).only.value == "two"
+            assert (await session.run("echo one")).only.output == "one"
+            assert (await session.run("echo two")).only.output == "two"
 
     @pytest.mark.asyncio
     async def test_a_caller_owned_attach_leaves_no_stray_output_on_a_terminal_session(
@@ -347,24 +347,24 @@ class TestAppShellLaunch:
         async with await host1.open_session("appshell_caller_owned") as session:
             assert session.reads_a_terminal
             async with _PyRepl.attach(session) as py:
-                assert "42" in (await py.cmd("print(6 * 7)")).value
-            assert (await session.run("echo one")).only.value == "one"
-            assert (await session.run("echo two")).only.value == "two"
+                assert "42" in (await py.cmd("print(6 * 7)")).output
+            assert (await session.run("echo one")).only.output == "one"
+            assert (await session.run("echo two")).only.output == "two"
 
     @pytest.mark.asyncio
     async def test_a_cmd_that_ends_the_app_raises_at_once_on_a_terminal_session(self, host1: Host):
         async with await host1.open_session("appshell_exited_app") as session:
             assert session.reads_a_terminal
             async with _PyRepl.attach(session) as py:
-                assert "42" in (await py.cmd("print(6 * 7)")).value
+                assert "42" in (await py.cmd("print(6 * 7)")).output
                 with pytest.raises(AppShellExitedError) as caught:
                     await py.cmd("import os; os._exit(3)")
                 assert (caught.value.command, caught.value.retcode) == (
                     "import os; os._exit(3)",
                     3,
                 )
-            assert (await session.run("echo one")).only.value == "one"
-            assert (await session.run("echo two")).only.value == "two"
+            assert (await session.run("echo one")).only.output == "one"
+            assert (await session.run("echo two")).only.output == "two"
 
 
 # ---------------------------------------------------------------------------
@@ -461,7 +461,7 @@ class TestReachability:
             for host in (host1, host2):
                 result = (await host.run("echo ping")).only
                 assert result.status == Status.Success
-                assert "ping" in result.value
+                assert "ping" in result.output
         finally:
             await host2.close()
 
@@ -489,7 +489,7 @@ class TestCredentials:
         try:
             result = (await host.run("whoami")).only
             assert result.status == Status.Success
-            assert second_user in result.value
+            assert second_user in result.output
         finally:
             await host.close()
 
@@ -571,7 +571,7 @@ class TestCredentials:
             transfer="ftp",
         )
         try:
-            assert "ping" in (await bad.run("echo ping")).only.value  # ssh: the unscoped cred
+            assert "ping" in (await bad.run("echo ping")).only.output  # ssh: the unscoped cred
             # A rejected login raises rather than returning a failed Result:
             # the connection manager turns aioftp's StatusCodeError into an
             # otto error naming the host, the LOGIN ftp picked and the status
@@ -671,14 +671,14 @@ class TestUserAuthenticates:
         try:
             as_second = await host.exec("id -un", user=second)
             assert as_second.status == Status.Success, (
-                f"exec as {second} failed: {as_second.value!r}"
+                f"exec as {second} failed: {as_second.output!r}"
             )
-            assert as_second.value == second, f"exec(user={second!r}) ran as {as_second.value!r}"
+            assert as_second.output == second, f"exec(user={second!r}) ran as {as_second.output!r}"
 
             as_default = await host.exec("id -un")
-            assert as_default.status == Status.Success, f"exec failed: {as_default.value!r}"
-            assert as_default.value == default_login, (
-                f"plain exec ran as {as_default.value!r}, not the login user"
+            assert as_default.status == Status.Success, f"exec failed: {as_default.output!r}"
+            assert as_default.output == default_login, (
+                f"plain exec ran as {as_default.output!r}, not the login user"
             )
         finally:
             await host.close()
@@ -698,7 +698,7 @@ class TestUserAuthenticates:
         remote_dir = f"/tmp/otto_put_user_{uuid.uuid4().hex}"
         try:
             mk = await host.exec(f"mkdir -m 777 {remote_dir}")
-            assert mk.status == Status.Success, f"could not make {remote_dir}: {mk.value!r}"
+            assert mk.status == Status.Success, f"could not make {remote_dir}: {mk.output!r}"
 
             by_second = tmp_path / "by_second.txt"
             by_second.write_text("as the second user")
@@ -710,18 +710,18 @@ class TestUserAuthenticates:
             )
             assert res.status == Status.Success, f"put(user={second!r}) failed: {res.msg}"
             landed = await exec_own(host, f"stat -c %U:%s {remote_dir}/{by_second.name}")
-            assert landed.status == Status.Success, f"stat failed: {landed.value!r}"
-            assert landed.value == f"{second}:{len(by_second.read_bytes())}", (
-                f"put(user={second!r}) landed {landed.value!r}, expected "
+            assert landed.status == Status.Success, f"stat failed: {landed.output!r}"
+            assert landed.output == f"{second}:{len(by_second.read_bytes())}", (
+                f"put(user={second!r}) landed {landed.output!r}, expected "
                 f"{second}:{len(by_second.read_bytes())} (owner:size)"
             )
 
             res = await transfer_with_retry(lambda: host.put([by_default], Path(remote_dir)))
             assert res.status == Status.Success, f"control put failed: {res.msg}"
             landed = await exec_own(host, f"stat -c %U:%s {remote_dir}/{by_default.name}")
-            assert landed.status == Status.Success, f"stat failed: {landed.value!r}"
-            assert landed.value == f"{default_login}:{len(by_default.read_bytes())}", (
-                f"control put landed {landed.value!r}, expected "
+            assert landed.status == Status.Success, f"stat failed: {landed.output!r}"
+            assert landed.output == f"{default_login}:{len(by_default.read_bytes())}", (
+                f"control put landed {landed.output!r}, expected "
                 f"{default_login}:{len(by_default.read_bytes())} (owner:size)"
             )
         finally:
@@ -743,19 +743,19 @@ class TestUserAuthenticates:
         remote_path = f"/tmp/otto_get_user_{uuid.uuid4().hex}"
         try:
             uid = await exec_own(host, "id -u")
-            assert uid.status == Status.Success, f"id -u failed: {uid.value!r}"
-            assert uid.value != "0", (
+            assert uid.status == Status.Success, f"id -u failed: {uid.output!r}"
+            assert uid.output != "0", (
                 f"the bed's default login for test2 ({default_login!r}) is root; "
                 f"file permissions cannot discriminate an authenticated read, so "
                 f"this test needs an unprivileged default user"
             )
 
             made = await host.exec(f"umask 077 && printf secret > {remote_path}", user=second)
-            assert made.status == Status.Success, f"could not write {remote_path}: {made.value!r}"
+            assert made.status == Status.Success, f"could not write {remote_path}: {made.output!r}"
             perms = await exec_own(host, f"stat -c %U:%a {remote_path}")
-            assert perms.status == Status.Success, f"stat failed: {perms.value!r}"
-            assert perms.value == f"{second}:600", (
-                f"{remote_path} is {perms.value!r}; the test needs it owned "
+            assert perms.status == Status.Success, f"stat failed: {perms.output!r}"
+            assert perms.output == f"{second}:600", (
+                f"{remote_path} is {perms.output!r}; the test needs it owned "
                 f"by {second!r} and unreadable by anyone else"
             )
 
@@ -822,8 +822,8 @@ class TestFileTransfer:
         asserting the console's fidelity, not the transfer's.
         """
         digest = (await transfer_host.run("md5sum /etc/passwd")).only
-        assert digest.status == Status.Success, f"md5sum failed: {digest.value!r}"
-        expected = digest.value.split()[0]
+        assert digest.status == Status.Success, f"md5sum failed: {digest.output!r}"
+        expected = digest.output.split()[0]
 
         res = await transfer_with_retry(lambda: transfer_host.get([Path("/etc/passwd")], tmp_path))
         assert res.status == Status.Success, f"get failed: {res.msg}"
@@ -847,7 +847,7 @@ class TestFileTransfer:
         assert res.status == Status.Success, f"put failed: {res.msg}"
 
         result = (await transfer_host.run(f"cat {remote_path}")).only
-        assert content in result.value
+        assert content in result.output
 
         await transfer_host.run(f"rm -f {remote_path}")
 
@@ -882,7 +882,7 @@ class TestFtpNonRecursiveRefusals:
         assert res.value[src].status == Status.Error, res.value[src].msg
         assert absent in (res.value[src].msg or ""), res.value[src].msg
         probe = (await transfer_host.run(f"test -e {absent}; echo rc=$?")).only
-        assert "rc=1" in probe.value, f"{absent} exists after a put without -r: {probe.value!r}"
+        assert "rc=1" in probe.output, f"{absent} exists after a put without -r: {probe.output!r}"
 
     @pytest.mark.asyncio
     async def test_get_into_a_missing_local_directory_fails_and_does_not_desync(

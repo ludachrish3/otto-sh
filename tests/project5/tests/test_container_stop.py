@@ -42,10 +42,10 @@ def _test3() -> UnixHost:
 
 
 async def _ok(host: UnixHost, cmd: str, timeout: float = 120) -> str:
-    """Run *cmd* on *host* as one raw ``host.exec``; assert it succeeded and return its value."""
+    """Run *cmd* on *host* as one raw ``host.exec``; assert it succeeded and return its output."""
     result = await host.exec(cmd, timeout=timeout)
-    assert result.status.is_ok, (cmd, result.value)
-    return result.value
+    assert result.status.is_ok, (cmd, result.output)
+    return result.output
 
 
 class TestContainerReinstall:
@@ -56,7 +56,7 @@ class TestContainerReinstall:
         host = _test3()
         await install_products(host, "project5")
         stopped = await host.exec(f"docker stop {' '.join(PRODUCTS)}", timeout=120)
-        assert stopped.status.is_ok, stopped.value
+        assert stopped.status.is_ok, stopped.output
         for name in PRODUCTS:
             inspected = await inspect_container(host, name)
             assert inspected.state is not None, (name, inspected.result)
@@ -162,5 +162,5 @@ class TestContainerStopCleanup:
         listed = await _test3().exec(
             "docker ps -a --filter name=cov_container --format '{{.Names}}'", timeout=60
         )
-        assert listed.status.is_ok, listed.value
-        assert listed.value == ""
+        assert listed.status.is_ok, listed.output
+        assert listed.output == ""

@@ -100,7 +100,7 @@ Where an `exec` starts, and what it can leave behind:
   variable, an option, an `exit`) reaches a later `run` or `exec`. `$$`
   inside it is the console's one shell, so a command that kills `$$` ends
   the session, from `exec` as from `run`. On otto's pty test fixture that
-  call returns an error result with `retcode` `-1` and a `value` beginning
+  call returns an error result with `retcode` `-1` and an `output` beginning
   `Session died unexpectedly`; a real console line need not close when the
   device's shell dies. What the console promises is on
   {ref}`the console's promise <command-contracts-narrower>`.
@@ -307,7 +307,7 @@ implemented:
 
 `_take_unread()` is called once a command's budget has run out, before
 anything is written to interrupt it, so the timed-out result carries what the
-command had printed ({ref}`what a timed-out value holds <timed-out-command-result>`). It must:
+command had printed ({ref}`what a timed-out output holds <timed-out-command-result>`). It must:
 
 - **never wait**: return only what has already arrived, `""` when nothing has;
 - **consume**: a piece it returns is never returned again, by it or by

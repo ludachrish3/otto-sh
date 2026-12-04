@@ -55,11 +55,11 @@ class TunnelNotMeasuredError(OttoError, RuntimeError):
     :func:`~otto.tunnel.socat.parse_listening_ports` returned an empty set and
     the carrier ports were always 49152/49153; it parses to zero observations,
     so ``otto tunnel list`` reported a reachable, empty lab; and
-    ``result.value.strip()`` made it a container's IP ADDRESS, which then flowed
+    ``result.output.strip()`` made it a container's IP ADDRESS, which then flowed
     into a socat argv. A raise cannot be mistaken for a measurement; a clean
     read can.
 
-    The primitive now returns a ``Status.NotRun`` decline whose ``value``
+    The primitive now returns a ``Status.NotRun`` decline whose ``output``
     raises (:exc:`~otto.result.CommandNotRunError`), so every one of those
     parses would break rather than lie. This backstop STAYS — it names the
     tunnel and the read, it fires before a device call is attempted at all,
@@ -115,7 +115,7 @@ async def _device_read(host: Any, cmd: str) -> Any:
     here: they are unreachable under a dry run because the three public entry
     points short-circuit above them, and routing them through a function whose
     name says READ would blur which of the two guarantees is holding. They do
-    read their replies — ``is_ok``/``timed_out``, and ``result.value`` for the
+    read their replies — ``is_ok``/``timed_out``, and ``result.output`` for the
     failure message — but never for DEVICE STATE, which is the parse a
     synthetic reply corrupts. Unreachability, not indifference, is what makes
     them safe.
@@ -196,7 +196,7 @@ async def _scan_hosts(hosts: list[Any]) -> tuple[list[tuple[str, Observation]], 
             if result.timed_out:
                 logger.warning(f"otto tunnel: timed out scanning host {host.id!r}")
                 return [], host.id
-            observed = parse_process_discovery(result.value)
+            observed = parse_process_discovery(result.output)
         except TunnelNotMeasuredError:
             # BEFORE both arms below, and this is the whole reason the arm is
             # written out rather than left to the wide one. A backstop raise

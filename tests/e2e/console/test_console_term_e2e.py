@@ -57,13 +57,13 @@ _OTHER = next(c for c in _CREDS if c.login != _CONSOLE_LOGIN.login)
 async def test_login_and_run(host1):
     res = (await host1.run("id -un")).only
     assert res.retcode == 0, res
-    assert res.value == _CONSOLE_LOGIN.login
+    assert res.output == _CONSOLE_LOGIN.login
 
 
 async def test_direct_dial():
     h = make_console_host("test2", console_options=replace(_OPTS, dial="direct"))
     try:
-        assert (await h.run("hostname")).only.value == "test2"
+        assert (await h.run("hostname")).only.output == "test2"
     finally:
         await h.close()
 
@@ -136,11 +136,11 @@ async def test_a_login_false_console_leaves_the_persons_shell_as_it_found_it():
         h = make_console_host("test2", console_options=replace(_OPTS, login=False))
         try:
             ppid = (await h.run("echo $PPID")).only
-            assert (ppid.retcode, ppid.value) == (0, str(before.shell.pid)), ppid
+            assert (ppid.retcode, ppid.output) == (0, str(before.shell.pid)), ppid
             bang = (await h.run("echo a !b c")).only
-            assert (bang.retcode, bang.value) == (0, "a !b c"), bang
+            assert (bang.retcode, bang.output) == (0, "a !b c"), bang
             tab = (await h.run("echo 'a\tb'")).only
-            assert (tab.retcode, tab.value) == (0, "a\tb"), tab
+            assert (tab.retcode, tab.output) == (0, "a\tb"), tab
         finally:
             await h.close()
         after = await _person_state()
@@ -224,9 +224,9 @@ async def test_busy_console_fails_loud():
 async def test_console_exec_runs_on_the_single_session(host1):
     """exec is a special case of run on a console: output and exit code, call after call."""
     first = await host1.exec("id -un")
-    assert (first.retcode, first.value) == (0, _CONSOLE_LOGIN.login), first
+    assert (first.retcode, first.output) == (0, _CONSOLE_LOGIN.login), first
     second = await host1.exec("sh -c 'exit 3'")
     assert second.retcode == 3, second
-    assert (await host1.run("echo still-here")).only.value == "still-here"
+    assert (await host1.run("echo still-here")).only.output == "still-here"
     with pytest.raises(ConsoleError, match=r"single-client.*named sessions"):
         await host1.open_session("aux")

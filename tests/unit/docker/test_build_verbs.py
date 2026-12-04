@@ -25,11 +25,11 @@ from .test_deploy import ROOT, _frag, _host, _lab
 
 
 def _ok(value="") -> CommandResult:
-    return CommandResult(status=Status.Success, value=value, command="docker build", retcode=0)
+    return CommandResult(status=Status.Success, output=value, command="docker build", retcode=0)
 
 
 def _fail(value="boom") -> CommandResult:
-    return CommandResult(status=Status.Failed, value=value, command="docker build", retcode=1)
+    return CommandResult(status=Status.Failed, output=value, command="docker build", retcode=1)
 
 
 def _image(name, *, is_archive=False, context=None):
@@ -351,7 +351,7 @@ async def test_a_failed_image_makes_the_report_not_ok(install):
         report = await build_on(parent="test3")
     assert not report.ok
     assert [(f.project, f.image) for f in report.failed] == [("a", "api")]
-    assert "syntax error" in report.failed[0].result.value
+    assert "syntax error" in report.failed[0].result.output
 
 
 @pytest.mark.asyncio

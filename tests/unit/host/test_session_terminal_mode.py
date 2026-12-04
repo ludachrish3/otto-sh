@@ -265,7 +265,7 @@ async def test_a_tab_is_written_bare_and_arrives(openssh):
     session = _session(openssh)
     result = await session.run_cmd(cmd="printf 'a\\tb\tc'", timeout=10)
     assert result.retcode == 0
-    assert result.value == "a\tb\tc"
+    assert result.output == "a\tb\tc"
     written = b"".join(openssh.processes[0].written)
     assert LITERAL_NEXT.encode() not in written
     assert session.echoes is False
@@ -276,8 +276,8 @@ async def test_every_command_carries_the_session_s_token(openssh):
     """What the shell starts inherits the token the stop looks for."""
     session = _session(openssh)
     result = await session.run_cmd(cmd="sh -c 'echo $OTTO_SESSION'", timeout=10)
-    assert re.fullmatch(r"[0-9a-f]{32}", result.value)
-    assert openssh.opened[0][0].startswith(f"OTTO_SESSION={result.value} ")
+    assert re.fullmatch(r"[0-9a-f]{32}", result.output)
+    assert openssh.opened[0][0].startswith(f"OTTO_SESSION={result.output} ")
 
 
 async def _pid_in(path: Path) -> int:

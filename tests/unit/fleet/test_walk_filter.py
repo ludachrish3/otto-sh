@@ -284,7 +284,7 @@ def test_a_walks_three_spellings_take_the_same_keywords(walk):
 async def test_a_view_walk_takes_what_it_took_before(lab_hosts):
     """Commands reach the view positionally or as cmds=, as before the options were spelled out."""
     ran = Results.collect(
-        items=[CommandResult(status=Status.Success, value="", command="true", retcode=0)]
+        items=[CommandResult(status=Status.Success, output="", command="true", retcode=0)]
     )
     view = get_context().for_project(name="any")
     with patch("otto.host.unix_host.UnixHost.run", new_callable=AsyncMock, return_value=ran):
@@ -309,7 +309,7 @@ async def test_the_three_walks_reach_the_same_hosts_for_one_selection(lab_hosts)
         return host.id
 
     ran = Results.collect(
-        items=[CommandResult(status=Status.Success, value="", command="true", retcode=0)]
+        items=[CommandResult(status=Status.Success, output="", command="true", retcode=0)]
     )
     ctx = get_context()
     view = ctx.for_project(name="any")
@@ -326,7 +326,7 @@ async def test_the_three_walks_reach_the_same_hosts_for_one_selection(lab_hosts)
 @pytest.mark.asyncio
 async def test_run_on_all_hosts_include_local(lab_hosts):
     ran = Results.collect(
-        items=[CommandResult(status=Status.Success, value="", command="true", retcode=0)]
+        items=[CommandResult(status=Status.Success, output="", command="true", retcode=0)]
     )
     with (
         patch("otto.host.unix_host.UnixHost.run", new_callable=AsyncMock, return_value=ran),

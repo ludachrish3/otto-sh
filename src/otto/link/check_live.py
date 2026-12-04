@@ -589,7 +589,7 @@ async def _reused_listeners(live: _Live, far: Any) -> list[str]:
     scan, sent only when the sweep left something on *far*.
     """
     scanned = await check_root_run(far, SWEEP_SCAN)
-    procs = _parse_scan(scanned.value or "")
+    procs = _parse_scan(scanned.output)
     ours = {_listen_port(p.args) for p in procs if p.tag == live.tag}
     said = []
     for port in rows.LISTEN_PORTS:
@@ -621,11 +621,11 @@ async def _sweep(live: _Live) -> list[str]:
         if host is None:
             continue
         scanned = await check_root_run(host, SWEEP_SCAN)
-        if ps_failed(scanned.value or ""):
+        if ps_failed(scanned.output):
             said.append(f"could not list processes on {host_id}; sweep skipped")
             continue
         by_tag: dict[str, list[_Tagged]] = {}
-        for proc in _parse_scan(scanned.value or ""):
+        for proc in _parse_scan(scanned.output):
             by_tag.setdefault(proc.tag, []).append(proc)
         old: list[int] = []
         for tag, procs in by_tag.items():

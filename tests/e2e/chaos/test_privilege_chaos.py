@@ -45,13 +45,13 @@ shell, which is exactly the gap an e2e proof closes.
 
 Deviation from the brief's literal transcription (live-bed rule: root-cause
 first, never paper over): ``host.run(...)``/``session.run(...)`` always
-return a :class:`~otto.result.Results` aggregate (``.value`` is a
-``list[CommandResult]``, never a bare string) -- every other module in this
+return a :class:`~otto.result.Results` aggregate (``.output`` is a
+``list[str]``, never a bare string) -- every other module in this
 family (``test_login_proxy_e2e.py``, ``test_proxy_user_stability_integration.py``,
 ``test_unix_host_integration.py``) unwraps the single command via
-``.only.value``/``.only.status``, so this module does the same rather than
-the brief's bare ``.value``/``.status``, which would raise
-``AttributeError``/always-false membership on a real ``Results``.
+``.only.output``/``.only.status``, so this module does the same rather than
+the brief's bare ``.output``/``.status``, which would compare a list with a
+string on a real ``Results``.
 
 Session-continuity marker (review finding): ``whoami`` answering the login
 user again is NOT, by itself, proof the shielded undo ran on the SAME shell
@@ -91,7 +91,7 @@ def test_cancel_inside_as_user_restores_login_user(chaos_bed, chaos_rng):
     async def scenario() -> None:
         host = build_bed_host(chaos_bed.element)
         try:
-            login_user = (await host.run("whoami", timeout=30)).only.value
+            login_user = (await host.run("whoami", timeout=30)).only.output
 
             # Identity nonce for THIS shell process only -- reproducibility
             # isn't needed (unlike chaos_rng's seeded offsets), just
@@ -106,7 +106,7 @@ def test_cancel_inside_as_user_restores_login_user(chaos_bed, chaos_rng):
             async def body() -> None:
                 async with host.as_user(user="test"):
                     who = (await host.run("whoami", timeout=30)).only
-                    assert who.value == "test", f"{who.value!r}"
+                    assert who.output == "test", f"{who.output!r}"
                     switched.set()
                     await asyncio.sleep(60)  # the cancel window
 
@@ -119,19 +119,19 @@ def test_cancel_inside_as_user_restores_login_user(chaos_bed, chaos_rng):
 
             who_now = (await host.run("whoami", timeout=30)).only
             assert who_now.status == Status.Success
-            assert who_now.value == login_user, (
-                f"{chaos_bed.element}: session stranded as {who_now.value!r} "
+            assert who_now.output == login_user, (
+                f"{chaos_bed.element}: session stranded as {who_now.output!r} "
                 "after interrupted as_user"
             )
             cont = (await host.run("echo $OTTO_CHAOS_CONT", timeout=30)).only
-            assert cont.value == token, (
+            assert cont.output == token, (
                 f"{chaos_bed.element}: continuity marker missing/mismatched "
-                f"(want {token!r}, got {cont.value!r}) -- session was "
+                f"(want {token!r}, got {cont.output!r}) -- session was "
                 "rebuilt, the undo never ran on the original shell"
             )
             ok = (await host.run("echo usable", timeout=30)).only
             assert ok.status == Status.Success
-            assert "usable" in ok.value
+            assert "usable" in ok.output
         finally:
             await host.close()
 
@@ -149,7 +149,7 @@ def test_cancel_inside_named_session_as_user_restores_login_user(chaos_bed, chao
         try:
             session = await host.open_session("privilege_chaos")
             try:
-                login_user = (await session.run("whoami", timeout=30)).only.value
+                login_user = (await session.run("whoami", timeout=30)).only.output
 
                 # Identity nonce for THIS named session's shell process only --
                 # reproducibility isn't needed, just per-test uniqueness. See
@@ -162,7 +162,7 @@ def test_cancel_inside_named_session_as_user_restores_login_user(chaos_bed, chao
                 async def body() -> None:
                     async with session.as_user(user="test"):
                         who = (await session.run("whoami", timeout=30)).only
-                        assert who.value == "test", f"{who.value!r}"
+                        assert who.output == "test", f"{who.output!r}"
                         switched.set()
                         await asyncio.sleep(60)  # the cancel window
 
@@ -175,20 +175,20 @@ def test_cancel_inside_named_session_as_user_restores_login_user(chaos_bed, chao
 
                 who_now = (await session.run("whoami", timeout=30)).only
                 assert who_now.status == Status.Success
-                assert who_now.value == login_user, (
+                assert who_now.output == login_user, (
                     f"{chaos_bed.element}: named session stranded as "
-                    f"{who_now.value!r} after interrupted as_user"
+                    f"{who_now.output!r} after interrupted as_user"
                 )
                 cont = (await session.run("echo $OTTO_CHAOS_CONT", timeout=30)).only
-                assert cont.value == token, (
+                assert cont.output == token, (
                     f"{chaos_bed.element}: named session continuity marker "
                     f"missing/mismatched (want {token!r}, got "
-                    f"{cont.value!r}) -- session was rebuilt, the undo "
+                    f"{cont.output!r}) -- session was rebuilt, the undo "
                     "never ran on the original shell"
                 )
                 ok = (await session.run("echo usable", timeout=30)).only
                 assert ok.status == Status.Success
-                assert "usable" in ok.value
+                assert "usable" in ok.output
             finally:
                 await session.close()
         finally:

@@ -19,6 +19,7 @@ retired ``expose._render_result`` unit tests).
 """
 
 import dataclasses
+import warnings
 from pathlib import Path
 
 import pytest
@@ -26,9 +27,10 @@ import typer
 from typing_extensions import override
 
 from otto.cli.invoke import RENDER_POLICY_KEY, RenderPolicy, render_leaf_value
-from otto.result import CliReport, CommandResult, Result, Results
+from otto.result import CliReport, CommandResult, NotRunResult, Result, Results, ShellResult
 from otto.utils import Status
 from tests._fixtures.dispatch import DispatchRunner
+from tests.unit.host.test_parsing import Row
 
 # ---------------------------------------------------------------------------
 # The production seam: return values rendered by the leaf-invoke wrapper
@@ -55,7 +57,7 @@ def test_results_retcode_passes_through_as_exit_code():
     @app.command()
     async def run42() -> Results:
         return Results.collect(
-            items=[CommandResult(status=Status.Failed, value="", command="exit 42", retcode=42)]
+            items=[CommandResult(status=Status.Failed, output="", command="exit 42", retcode=42)]
         )
 
     r = DispatchRunner().invoke(app, [])
@@ -238,7 +240,7 @@ def _exit_code(value, policy=None):
 
 def test_command_retcode_passthrough():
     res = Results.collect(
-        items=[CommandResult(status=Status.Failed, value="", command="exit 42", retcode=42)]
+        items=[CommandResult(status=Status.Failed, output="", command="exit 42", retcode=42)]
     )
     assert _exit_code(res) == 42
 
@@ -333,7 +335,7 @@ def test_command_results_print_nothing_on_ok(capsys):
 
 def test_command_results_print_per_entry_diagnostics_on_failure(capsys):
     res = Results.collect(
-        items=[CommandResult(status=Status.Error, value="", command="x", retcode=3, msg="boom")]
+        items=[CommandResult(status=Status.Error, output="", command="x", retcode=3, msg="boom")]
     )
     with pytest.raises(typer.Exit) as excinfo:
         render_leaf_value(res)
@@ -454,4 +456,57 @@ def test_only_a_bool_false_is_a_failing_predicate(value, printed, capsys):
 
 def test_a_successful_result_holding_false_still_exits_zero():
     """A bool INSIDE a Result is data; the Result branch decides the exit code."""
-    render_leaf_value(CommandResult(status=Status.Success, value=False, command="x", retcode=0))
+    render_leaf_value(CommandResult(status=Status.Success, parsed=False, command="x", retcode=0))
+
+
+# ---------------------------------------------------------------------------
+# The payload reader takes a command result's output or parsed object
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def warnings_are_errors():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        yield
+
+
+@pytest.mark.parametrize(
+    "failed",
+    [
+        CommandResult(status=Status.Failed, output="boom", command="false", retcode=3),
+        Results.collect(
+            items=[CommandResult(status=Status.Failed, output="boom", command="false", retcode=3)]
+        ),
+        ShellResult(status=Status.Failed, msg="Row: no match", command="SELECT 1;", output="x"),
+    ],
+)
+def test_a_failed_command_result_renders_without_the_deprecated_read(failed, warnings_are_errors):
+    with pytest.raises(typer.Exit) as exited:
+        render_leaf_value(failed)
+    assert exited.value.exit_code == failed.exit_code
+
+
+def test_a_successful_app_result_shows_its_text_or_its_parsed_object(capsys, warnings_are_errors):
+    render_leaf_value(ShellResult(status=Status.Success, command="c", output="raw text"))
+    assert "raw text" in capsys.readouterr().out
+    render_leaf_value(
+        ShellResult(
+            status=Status.Success, command="c", output="1 ann", parsed=[Row(id=1, name="ann")]
+        )
+    )
+    shown = capsys.readouterr().out
+    assert "Row(id=1, name='ann')" in shown
+    assert "1 ann" not in shown
+
+
+def test_a_successful_command_result_prints_nothing_more(capsys, warnings_are_errors):
+    render_leaf_value(CommandResult(status=Status.Success, output="streamed already", retcode=0))
+    assert "streamed already" not in capsys.readouterr().out
+
+
+def test_a_declined_command_among_a_results_entries_is_announced(capsys, warnings_are_errors):
+    declined = NotRunResult(status=Status.NotRun, command="uptime", retcode=-1, host_name="box")
+    render_leaf_value(Result(status=Status.Success, value={"box": declined}))
+    shown = capsys.readouterr()
+    assert "uptime" in shown.out + shown.err

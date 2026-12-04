@@ -185,7 +185,7 @@ async def observe_tunnel_processes(hosts: tuple[str, ...] = UNIX) -> list:
             result = await exec_own(host, DISCOVERY_PS_COMMAND, timeout=15, log=LogMode.QUIET)
             # A timed-out or errored discovery raises, never reads as "clean".
             check_probe_result(host.id, result)
-            found.extend((host.id, o) for o in parse_process_discovery(result.value))
+            found.extend((host.id, o) for o in parse_process_discovery(result.output))
     finally:
         await asyncio.gather(*(h.close() for h in bed_hosts), return_exceptions=True)
     return found
@@ -249,7 +249,7 @@ async def wait_for_udp_bound(
         result = await exec_own(
             host, "ss -H -u -a -n 2>/dev/null || true", timeout=15, log=LogMode.QUIET
         )
-        return needle in result.value
+        return needle in result.output
 
     await wait_for_async(
         _bound,
@@ -310,7 +310,7 @@ async def wait_for_tcp_bound(
 
     async def _bound() -> bool:
         result = await exec_own(host, "ss -Htln 2>/dev/null || true", timeout=15, log=LogMode.QUIET)
-        return needle in result.value
+        return needle in result.output
 
     await wait_for_async(
         _bound,
@@ -380,7 +380,7 @@ async def wait_for_listener_output(
         result = await exec_own(
             host, f"cat {shlex.quote(outfile)} 2>/dev/null || true", timeout=15, log=LogMode.QUIET
         )
-        last = result.value
+        last = result.output
         return bool(last)
 
     await wait_for_async(

@@ -151,8 +151,8 @@ async def test_base64_presence_matches_what_the_matrix_records(guest):
     """
     host, version = guest
     res = await host.exec("command -v base64 >/dev/null 2>&1 && echo yes || echo no")
-    assert res.retcode == 0, f"the probe did not run on {host.element.name}: {res.value!r}"
-    seen = res.value == "yes"
+    assert res.retcode == 0, f"the probe did not run on {host.element.name}: {res.output!r}"
+    seen = res.output == "yes"
     assert seen is _EXPECTED_BASE64[version], (
         f"{host.element.name} (BusyBox {version}): base64 "
         f"{'appeared' if seen else 'vanished'} relative to the recorded matrix "
@@ -187,15 +187,15 @@ async def test_standalone_shell_matches_what_the_matrix_records(guest):
         "(PATH=/bin; command -v ls && echo SANE; "
         "PATH=/nonexistent; command -v ls && echo RESOLVED || echo BLOCKED)"
     )
-    assert "SANE" in res.value, (
+    assert "SANE" in res.output, (
         f"ls did not resolve on {host.element.name} even with PATH=/bin, so the "
-        f"no-PATH result says nothing about standalone-shell support: {res.value!r}"
+        f"no-PATH result says nothing about standalone-shell support: {res.output!r}"
     )
-    seen = "RESOLVED" in res.value
+    seen = "RESOLVED" in res.output
     assert seen is _EXPECTED_STANDALONE_SHELL[version], (
         f"{host.element.name} (BusyBox {version}): standalone-shell resolution "
         f"{'appeared' if seen else 'is absent'} relative to the recorded matrix "
-        f"({_EXPECTED_STANDALONE_SHELL[version]}): {res.value!r}"
+        f"({_EXPECTED_STANDALONE_SHELL[version]}): {res.output!r}"
     )
 
 
@@ -225,18 +225,18 @@ async def test_su_login_flag_spelling_matches_what_the_matrix_records(guest):
         "su --help 2>&1 | grep -qE -- '(^|[^a-zA-Z])-l([^a-zA-Z]|$)' "
         "&& echo HAS_L || echo NO_L"
     )
-    assert "DASH_OK" in res.value, (
+    assert "DASH_OK" in res.output, (
         f"{host.element.name} (BusyBox {version}) does not advertise the bare `-` "
         f"login-shell form that otto.host.login_proxy._su_proxy sends on every "
-        f"switch, so this row's `-l` answer proves nothing either: {res.value!r}"
+        f"switch, so this row's `-l` answer proves nothing either: {res.output!r}"
     )
-    seen = "HAS_L" in res.value
+    seen = "HAS_L" in res.output
     assert seen is _EXPECTED_SU_DASH_L[version], (
         f"{host.element.name} (BusyBox {version}): `su -l` "
         f"{'appeared' if seen else 'vanished'} relative to the recorded matrix "
         f"({_EXPECTED_SU_DASH_L[version]}). The table is the oracle -- if this "
         f"guest's build really changed, update it in the same commit that "
-        f"explains why: {res.value!r}"
+        f"explains why: {res.output!r}"
     )
 
 
@@ -264,9 +264,9 @@ async def test_applet_enumeration_is_unavailable_on_the_oldest_row(guest):
         f"grep -c 'applet not found' {_APPLET_LIST_PATH}; "
         f"rm -f {_APPLET_LIST_PATH}"
     )
-    lines = probe_lines(res.value)
+    lines = probe_lines(res.output)
     assert len(lines) == 3, (
-        f"the probe on {host.element.name} answered {res.value!r}, not three lines"
+        f"the probe on {host.element.name} answered {res.output!r}, not three lines"
     )
     rc, base64_lines, refusal_lines = lines[0], int(lines[1]), int(lines[2])
 
@@ -278,16 +278,16 @@ async def test_applet_enumeration_is_unavailable_on_the_oldest_row(guest):
         )
         assert refusal_lines >= 1, (
             f"{host.element.name} refused `--list` differently -- no `applet not found` "
-            f"in its output: {res.value!r}"
+            f"in its output: {res.output!r}"
         )
     else:
         assert rc == "rc=0", (
             f"`busybox --list` failed on {host.element.name} (BusyBox {version}); the "
-            f"recorded finding is that 1.16.1 alone lacks it: {res.value!r}"
+            f"recorded finding is that 1.16.1 alone lacks it: {res.output!r}"
         )
         assert base64_lines == 1, (
             f"`--list` on {host.element.name} enumerated nothing recognisable -- no "
-            f"`base64` line in {base64_lines} matches: {res.value!r}"
+            f"`base64` line in {base64_lines} matches: {res.output!r}"
         )
 
 

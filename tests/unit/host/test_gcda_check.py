@@ -24,7 +24,7 @@ from tests.unit.host._gcda_frame import CHECK_MARK, check_line
 
 def _raw(retcode: int, value: str) -> CommandResult:
     status = Status.Success if retcode == 0 else Status.Failed
-    return CommandResult(status=status, value=value, command="find", retcode=retcode)
+    return CommandResult(status=status, output=value, command="find", retcode=retcode)
 
 
 def _cmd(retcode: int, value: str) -> CommandResult:
@@ -150,7 +150,7 @@ def test_a_failure_carries_finds_output():
 
 
 def test_a_zero_exit_that_otto_marked_failed_is_an_error_not_a_listing():
-    cmd = CommandResult(status=Status.Error, value=f"\n{CHECK_MARK}\n", command="find", retcode=0)
+    cmd = CommandResult(status=Status.Error, output=f"\n{CHECK_MARK}\n", command="find", retcode=0)
     assert isinstance(classify_gcda_check("/x/cov", cmd), GcdaFindError)
 
 
@@ -160,12 +160,12 @@ def test_the_check_command_prints_the_marker_before_the_guarded_find():
 
 def test_the_guards_absent_answer_is_absent_only_on_a_zero_exit():
     absent = f"\n{CHECK_MARK}\notto-gcda-absent\n"
-    ok = CommandResult(status=Status.Success, value=absent, command="sh", retcode=0)
+    ok = CommandResult(status=Status.Success, output=absent, command="sh", retcode=0)
     assert classify_gcda_check("/x/cov", ok) == "absent"
-    failed = CommandResult(status=Status.Failed, value=absent, command="sh", retcode=1)
+    failed = CommandResult(status=Status.Failed, output=absent, command="sh", retcode=1)
     assert isinstance(classify_gcda_check("/x/cov", failed), GcdaFindError)
     extra = f"\n{CHECK_MARK}\notto-gcda-absent\n/x/cov/a.gcda\n"
-    more = CommandResult(status=Status.Success, value=extra, command="sh", retcode=0)
+    more = CommandResult(status=Status.Success, output=extra, command="sh", retcode=0)
     assert isinstance(classify_gcda_check("/x/cov", more), GcdaFindError)
 
 

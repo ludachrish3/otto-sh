@@ -73,6 +73,6 @@ async def test_a_probe_line_that_lost_its_head_is_resent_whole(monkeypatch):
         assert session.terminal_mapping == "onlcr"
         assert writes[0] == cut["tail"]
         assert cut["full"] in writes[1:], "the line was never sent again whole"
-        assert (await host.run("printf 'a\\n\\n'")).only.value == "a\n"
+        assert (await host.run("printf 'a\\n\\n'")).only.output == "a\n"
     finally:
         await host.close()

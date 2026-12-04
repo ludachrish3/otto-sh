@@ -64,7 +64,7 @@ def _tar_get(files: dict[str, bytes] | None = None):
     return _get
 
 
-_OK = CommandResult(status=Status.Success, value="", command="sh", retcode=0)
+_OK = CommandResult(status=Status.Success, output="", command="sh", retcode=0)
 
 
 def _mktemp_exec(host: MagicMock):
@@ -79,7 +79,7 @@ def _mktemp_exec(host: MagicMock):
         if "tar -cf" in cmd and token is not None:
             path = f"/tmp/{token.group(0)}.Ab12Cd"
             return CommandResult(
-                status=Status.Success, value=f"otto-archive:{path}\n", command="sh", retcode=0
+                status=Status.Success, output=f"otto-archive:{path}\n", command="sh", retcode=0
             )
         return _OK
 
@@ -327,7 +327,7 @@ class TestGcdaFetcher:
         host = _make_mock_host("host1")
         host.exec.return_value = CommandResult(
             status=Status.Error,
-            value="tar: ./z: Cannot open: Permission denied",
+            output="tar: ./z: Cannot open: Permission denied",
             command="sh",
             retcode=2,
         )
@@ -362,7 +362,7 @@ class TestGcdaFetcher:
         output = "tar: ./[x:y].gcda: Cannot open [/x]"
         host = _make_mock_host("host1")
         host.exec.return_value = CommandResult(
-            status=Status.Error, value=output, command="sh", retcode=2
+            status=Status.Error, output=output, command="sh", retcode=2
         )
         fake_config_module(host)
 
@@ -383,7 +383,7 @@ class TestGcdaFetcher:
 
         host = _make_mock_host("host1")
         host.exec.return_value = CommandResult(
-            status=Status.Success, value=f"{_NO_COV_DIR}\n", command="sh", retcode=0
+            status=Status.Success, output=f"{_NO_COV_DIR}\n", command="sh", retcode=0
         )
         fake_config_module(host)
 
@@ -666,7 +666,7 @@ class TestFetchFailuresAreRecorded:
     async def test_a_product_with_no_cov_dir_is_not_a_failure(self, tmp_path, fake_config_module):
         host = _make_mock_host("host1")
         host.exec.return_value = CommandResult(
-            status=Status.Success, value="otto-no-cov-dir\n", command="sh", retcode=0
+            status=Status.Success, output="otto-no-cov-dir\n", command="sh", retcode=0
         )
         fake_config_module(host)
         failures: dict = {}

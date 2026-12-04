@@ -3177,20 +3177,35 @@ def _print_value(value: Any, *, literal: bool) -> None:
 def _payload_or_decline(value: Any) -> Any:
     """Read a Result's payload, or report the decline and yield ``None``.
 
-    A :class:`~otto.result.NotRunResult` raises on ``.value`` — deliberately,
+    The one place a renderer reads a payload. A
+    :class:`~otto.result.ShellResult`'s payload is its ``parsed`` object, or
+    its ``output`` when nothing parsed it. A
+    :class:`~otto.result.CommandResult` or :class:`~otto.result.Results` has
+    none (its output streamed as the command ran), but its ``output`` is
+    still read so that a decline is announced. Any other ``Result`` gives
+    its ``value``.
+
+    A :class:`~otto.result.NotRunResult` raises on ``.output`` — deliberately,
     at the line that mistook a non-measurement for a measurement. That is
     right for a PARSER and wrong for a RENDERER: an error thrown at the print
     statement reports the mistake at a line that made none, which is the same
     misdirection the raising property exists to prevent, pointed the other
     way. So the renderer names the decline and prints nothing else.
     """
-    from ..result import CommandNotRunError
+    from ..result import CommandNotRunError, CommandResult, Results, ShellResult
 
     try:
-        return value.value
+        if isinstance(value, ShellResult):
+            payload = value.parsed if value.parsed is not None else value.output
+        elif isinstance(value, (CommandResult, Results)):
+            _ = value.output  # raises for a declined command
+            payload = None
+        else:
+            payload = value.value
     except CommandNotRunError as e:
         print_error(e)
         return None
+    return payload
 
 
 def _render_dry_run_decline(value: Any) -> None:

@@ -3,7 +3,7 @@
 Under a dry run (``otto -n``, ``OttoContext.policy.dry_run``) ``run`` and
 ``exec`` decline: they contact nothing and return a
 :class:`~otto.result.NotRunResult` -- ``Status.NotRun``, ``retcode == -1``,
-``command`` the line a live call would type, and a ``value`` that
+``command`` the line a live call would type, and an ``output`` that
 raises :exc:`~otto.result.CommandNotRunError`
 (``docs/extend/dry-run-contract.md``).
 
@@ -128,8 +128,8 @@ def dry_run_mismatch(result: CommandResult, left: CommandResult, command: str) -
         wrong.append(f"the result is {shape!r}, not (NotRun, -1, {command!r})")
     else:
         try:
-            _ = result.value
-            wrong.append("reading its value did not raise CommandNotRunError")
+            _ = result.output
+            wrong.append("reading its output did not raise CommandNotRunError")
         except CommandNotRunError:
             pass
     return "; ".join(wrong) or None

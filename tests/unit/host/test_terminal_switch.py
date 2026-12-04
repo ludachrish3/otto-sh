@@ -174,7 +174,7 @@ def _refuses_opening(host: UnixHost) -> None:
 async def test_run_without_a_terminal_opens_a_session_with_no_pty(piped):
     host, conn = piped
     result = (await host.run("echo hi", terminal=False)).only
-    assert (result.status, result.value) == (Status.Success, "hi")
+    assert (result.status, result.output) == (Status.Success, "hi")
     assert [asked.get("request_pty") for asked in conn.asked] == [False]
 
 
@@ -186,7 +186,7 @@ async def test_an_exec_without_a_terminal_keeps_stderr_where_it_was_written(pipe
     """The connection forwards two pipes in its own order; the value keeps the written one."""
     host, _ = piped
     result = await host.exec(command, terminal=False)
-    assert (result.status, result.value) == (Status.Success, value)
+    assert (result.status, result.output) == (Status.Success, value)
 
 
 @pytest.mark.asyncio
@@ -195,7 +195,7 @@ async def test_the_session_without_a_terminal_keeps_its_own_state(piped):
     host, conn = piped
     await host.run("cd /tmp && V=kept", terminal=False)
     result = (await host.run("echo $PWD $V", terminal=False)).only
-    assert result.value == "/tmp kept"
+    assert result.output == "/tmp kept"
     assert len(conn.processes) == 1
 
 
@@ -203,7 +203,7 @@ async def test_the_session_without_a_terminal_keeps_its_own_state(piped):
 async def test_a_sequence_without_a_terminal_runs_every_command_there(piped):
     host, conn = piped
     results = await host.run(["V=seq", "echo $V"], terminal=False)
-    assert [r.value for r in results] == ["", "seq"]
+    assert [r.output for r in results] == ["", "seq"]
     assert [asked.get("request_pty") for asked in conn.asked] == [False]
 
 
@@ -217,10 +217,10 @@ async def test_a_dead_session_without_a_terminal_is_replaced_in_its_own_place(pi
     default, baseline, dead = mgr._session, mgr._baseline_user, mgr._plain_session
     assert dead is not None
     await dead.close()
-    assert (await host.run("echo ${V-fresh}", terminal=False)).only.value == "fresh"
+    assert (await host.run("echo ${V-fresh}", terminal=False)).only.output == "fresh"
     assert mgr._plain_session is not dead
     assert (mgr._session, mgr._baseline_user) == (default, baseline)
-    assert (await host.run("echo $V")).only.value == "term"
+    assert (await host.run("echo $V")).only.output == "term"
     assert len(conn.processes) == 3
 
 
@@ -234,9 +234,9 @@ async def test_the_two_modes_are_two_sessions_and_close_closes_both(piped):
         (False, False),
         (True, None),
     ]
-    assert (await host.run("echo $V", terminal=False)).only.value == "plain"
-    assert (await host.run("echo $V")).only.value == "term"
-    assert (await host.run("echo $V", terminal=True)).only.value == "term"
+    assert (await host.run("echo $V", terminal=False)).only.output == "plain"
+    assert (await host.run("echo $V")).only.output == "term"
+    assert (await host.run("echo $V", terminal=True)).only.output == "term"
     mgr = host._session_mgr
     plain, default = mgr._plain_session, mgr._session
     assert plain is not None
@@ -313,7 +313,7 @@ async def test_the_local_host_refuses_a_terminal_for_run_and_exec_and_takes_none
             f"from open_session() has a terminal by default"
         )
         result = await getattr(host, verb)("echo hi", terminal=False)
-        assert getattr(result, "only", result).value == "hi"
+        assert getattr(result, "only", result).output == "hi"
     finally:
         await host.close()
 
@@ -329,7 +329,7 @@ async def test_a_local_named_session_has_a_terminal_unless_asked_for_none():
             ("pipe", False, "no"),
         ):
             session = await host.open_session(name, terminal=terminal)
-            assert (await session.run(probe)).only.value == expected
+            assert (await session.run(probe)).only.output == expected
     finally:
         await host.close()
 
@@ -436,7 +436,7 @@ def _pooled_execs(host: UnixHost) -> AsyncMock:
     async def ran(**_kw: object) -> CommandResult:
         return CommandResult(
             status=Status.Success,
-            value="",
+            output="",
             command="true",
             retcode=0,
         )
@@ -517,7 +517,7 @@ async def test_exec_without_a_terminal_on_the_local_host_still_answers_prompts()
             expects=("name: ", "otto\n"),
             terminal=False,
         )
-        assert result.value.endswith("got otto")
+        assert result.output.endswith("got otto")
     finally:
         await host.close()
 
@@ -533,7 +533,7 @@ async def test_a_named_session_without_a_terminal_keeps_its_mode(piped):
     plain = await host.open_session("aux", terminal=False)
     assert plain.reads_a_terminal is False
     assert conn.asked[0].get("request_pty") is False
-    assert (await plain.run("echo hi")).only.value == "hi"
+    assert (await plain.run("echo hi")).only.output == "hi"
     assert await host.open_session("aux") is plain
     assert await host.open_session("aux", terminal=False) is plain
     with pytest.raises(ValueError, match="session 'aux' is open without a terminal") as refused:
@@ -579,7 +579,7 @@ async def test_an_unset_exec_on_ssh_runs_on_a_session_with_a_terminal(piped):
     """As ``run`` does: the pty is asked for, and the no-terminal session's token is not set."""
     host, conn = piped
     result = await host.exec('echo "${OTTO_SESSION:-unset}"')
-    assert (result.status, result.value) == (Status.Success, "unset")
+    assert (result.status, result.output) == (Status.Success, "unset")
     assert [asked.get("request_pty") for asked in conn.asked] == [None]
 
 
@@ -589,7 +589,7 @@ async def test_exec_without_a_terminal_on_ssh_runs_on_a_session_without_one(pipe
     result = await host.exec(
         'test -t 1 && echo tty || echo pipe; echo "${OTTO_SESSION:+set}"', terminal=False
     )
-    assert (result.status, result.value) == (Status.Success, "pipe\nset")
+    assert (result.status, result.output) == (Status.Success, "pipe\nset")
     assert [asked.get("request_pty") for asked in conn.asked] == [False]
 
 
@@ -620,7 +620,7 @@ async def test_eight_held_execs_are_on_eight_sessions_and_one_stays_idle(piped, 
     finally:
         (gate / "go").touch()
         results = await asyncio.gather(*calls)
-    assert len({r.value for r in results}) == 8
+    assert len({r.output for r in results}) == 8
     (idle,) = host._session_mgr._exec_pools[("user", False)]
     assert idle.alive
     assert [s for s in host._session_mgr._named_sessions.values() if s.alive] == [idle]
@@ -646,7 +646,7 @@ async def test_a_long_line_arrives_byte_identical_on_an_exec_without_a_terminal(
     )
     expected = (await cksum.communicate(payload.encode()))[0].decode().strip()
     result = await host.exec(f"printf %s '{payload}' | cksum", timeout=60, terminal=False)
-    assert (result.status, result.value) == (Status.Success, expected)
+    assert (result.status, result.output) == (Status.Success, expected)
 
 
 @pytest.mark.asyncio
@@ -660,7 +660,7 @@ async def test_a_printing_profile_sets_its_value_and_prints_into_no_output(tmp_p
     try:
         cold = await host.exec("echo $FROM_PROFILE", log=LogMode.NORMAL)
         warm = await host.exec("echo $FROM_PROFILE", log=LogMode.NORMAL)
-        assert (cold.value, warm.value) == ("yes", "yes")
+        assert (cold.output, warm.output) == ("yes", "yes")
         assert host._session_mgr._exec_pool_count == 1, "the warm call reused the session"
     finally:
         await host.close()
@@ -683,7 +683,7 @@ async def test_an_unset_exec_on_a_hooked_host_runs_on_a_terminal_session(piped):
         host.session_setup = SessionSetup(name=name)
         host._session_mgr._session_setup = host.session_setup
         result = await host.exec("echo $APP_ENV")
-    assert (result.status, result.value) == (Status.Success, "lab")
+    assert (result.status, result.output) == (Status.Success, "lab")
     assert host._session_mgr._exec_pool_count == 1, "the exec ran on a pooled session"
     assert [asked.get("request_pty") for asked in conn.asked] == [None]
 
@@ -710,7 +710,7 @@ async def test_a_direct_login_user_s_exec_is_a_session_over_their_own_login(
     h._connections.ssh_as = AsyncMock(return_value=own)  # ty: ignore[invalid-assignment]
     try:
         result = await h.exec("echo hi", user="root", terminal=terminal)
-        assert result.value == "hi"
+        assert result.output == "hi"
         assert h._connections.ssh_as.await_args.kwargs["user"] == "root"
         assert [asked.get("request_pty") for asked in own.asked] == [pty]
     finally:
@@ -818,7 +818,7 @@ async def test_a_stopped_exec_without_a_terminal_stops_everything_its_session_st
         assert _sleeping(duration) == []
         assert _running(survivor)
         nxt = await host.exec("echo $OTTO_SESSION", terminal=False)
-        assert nxt.value != first.value
+        assert nxt.output != first.output
         mgr = host._session_mgr
         alive = [s for idle in mgr._exec_pools.values() for s in idle if s.alive]
         assert len(alive) == 1
@@ -854,7 +854,7 @@ async def test_a_detached_launch_outlives_a_later_stop_of_its_session(
         )
         assert result.timed_out
         # The stopped exec ran on the session that launched the survivor.
-        assert result.value.splitlines()[1] == first.value.splitlines()[0]
+        assert result.output.splitlines()[1] == first.output.splitlines()[0]
         await wait_for_async(
             lambda: not _running(int(started.read_text())),
             10.0,
@@ -947,7 +947,7 @@ async def test_a_daemon_otto_launches_outlives_a_later_timed_out_exec_on_its_ses
         "otto-test:v1:keep", ["sh", "-c", f"echo $$ > {daemon}; exec sleep 600"]
     )
     try:
-        session_token = (await host.exec("echo $OTTO_SESSION", terminal=False)).value
+        session_token = (await host.exec("echo $OTTO_SESSION", terminal=False)).output
         assert session_token
         await host.exec(f"PATH={bin_dir} {launch}", terminal=False)
         pid = await _pid_of(daemon)
@@ -1008,7 +1008,7 @@ async def test_a_timed_out_unset_exec_is_stopped_by_ctrl_c_and_an_earlier_backgr
         (shell,) = conn._ptys
         assert b"\x03" in shell.written, "the timeout was not a Ctrl-C"
         assert conn.ran == [], "a stop sweep ran on a terminal session"
-        assert (await host.exec("echo after")).value == "after"
+        assert (await host.exec("echo after")).output == "after"
         assert _running(background), "the Ctrl-C reached the earlier exec's background child"
     finally:
         await host.close()
@@ -1056,7 +1056,7 @@ async def test_users_and_otto_s_execs_together_complete_and_keep_one_idle_sessio
     finally:
         (gate / "go").touch()
         results = await asyncio.gather(*users, *owns)
-    assert [r.value for r in results] == [f"u{i}" for i in range(_EACH_KIND)] + [
+    assert [r.output for r in results] == [f"u{i}" for i in range(_EACH_KIND)] + [
         f"o{i}" for i in range(_EACH_KIND)
     ]
     asked = [a.get("request_pty") for a in conn.asked]
@@ -1083,4 +1083,4 @@ async def test_a_users_unset_exec_refuses_a_control_character_that_runs_without_
     with pytest.raises(UntypableCommandError, match=r"Ctrl-G \(0x07\)"):
         await host.exec(cmd)
     result = await host.exec(cmd, terminal=False)
-    assert (result.status, result.value) == (Status.Success, "3")
+    assert (result.status, result.output) == (Status.Success, "3")

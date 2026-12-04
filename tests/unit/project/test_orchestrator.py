@@ -78,7 +78,7 @@ from otto.project import (
 )
 from otto.project.orchestrator import InactiveRequiredDependencyError
 from otto.registry import registering_project
-from otto.result import CommandNotRunError, Result
+from otto.result import CommandNotRunError, CommandResult, Result
 from otto.run_context import WALK_SELECTION
 from otto.tunnel import (
     DiscoveredTunnel,
@@ -2124,7 +2124,9 @@ async def test_ensure_clean_cleans_a_lab_dirty_only_in_docker_staging(monkeypatc
         del stack, trusted_refs
         removed.append((host.id, key))
         # A removed tree prints nothing.
-        return staging_mod.StagingRemoval(Result(status=Status.Success, value=""), None, "")
+        return staging_mod.StagingRemoval(
+            CommandResult(status=Status.Success, output="", retcode=0), None, ""
+        )
 
     monkeypatch.setattr(compose_mod, "staging_keys_on", lambda h, p: [StagingKey("stack-a", True)])
     monkeypatch.setattr(compose_mod, "staging_to_remove", _survey)

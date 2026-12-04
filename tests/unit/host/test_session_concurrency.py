@@ -893,16 +893,16 @@ async def test_ensure_session_retry_backoff_is_configurable(
 
 
 async def _open_default(host: "UnixHost") -> str:
-    return (await host.run("echo default"))[0].value
+    return (await host.run("echo default"))[0].output
 
 
 async def _open_named(host: "UnixHost") -> str:
     session = await host._session_mgr.open_session(name="named")
-    return (await session.run("echo named"))[0].value
+    return (await session.run("echo named"))[0].output
 
 
 async def _open_pooled(host: "UnixHost") -> str:
-    return (await host.exec("echo pooled")).value
+    return (await host.exec("echo pooled")).output
 
 
 @pytest.mark.asyncio
@@ -918,7 +918,7 @@ async def test_an_exec_session_is_opened_again_when_the_device_refuses_the_first
         finally:
             await host.close()
     assert result.status.is_ok, result
-    assert result.value == "hi"
+    assert result.output == "hi"
     assert device.connections == 2
     # Fails for the right reason: the password line itself was discarded,
     # and what the device then refused as a password was another line.
@@ -966,7 +966,7 @@ async def test_four_concurrent_execs_all_answer_when_one_login_is_refused() -> N
             results = await _gather_settled(*(host.exec(f"echo {i}") for i in range(4)))
         finally:
             await host.close()
-    assert [getattr(r, "value", r) for r in results] == ["0", "1", "2", "3"]
+    assert [getattr(r, "output", r) for r in results] == ["0", "1", "2", "3"]
     assert device.connections == 5
 
 
@@ -1143,11 +1143,11 @@ async def test_a_second_open_on_a_one_client_line_dials_once(open_) -> None:
     async with telnet_device(["accept"], one_client=True) as (port, device):
         host = telnet_host(port, single_client_console=True)
         try:
-            assert (await host.run("echo first"))[0].value == "first"
+            assert (await host.run("echo first"))[0].output == "first"
             with pytest.raises(ConnectionError):
                 await open_(host)
             dials = device.connections
-            after = (await host.run("echo after"))[0].value
+            after = (await host.run("echo after"))[0].output
         finally:
             await host.close()
     assert dials == 2, "the named or pooled open dialled the held line again"
@@ -1169,11 +1169,11 @@ async def test_a_default_open_on_a_held_one_client_line_dials_once() -> None:
         holder = telnet_host(port, single_client_console=True)
         late = telnet_host(port, single_client_console=True)
         try:
-            assert (await holder.run("echo first"))[0].value == "first"
+            assert (await holder.run("echo first"))[0].output == "first"
             with pytest.raises(ConnectionError):
                 await late._session_mgr._ensure_session()
             dials = device.connections
-            after = (await holder.run("echo after"))[0].value
+            after = (await holder.run("echo after"))[0].output
         finally:
             await late.close()
             await holder.close()

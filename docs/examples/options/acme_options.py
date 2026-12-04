@@ -84,7 +84,7 @@ class TestAgent:
         level = ctx.options(Acme).debug_level
         for host in all_hosts():
             result = await host.run("agent-ctl log-level")
-            assert result.only.value == str(level)
+            assert result.only.output == str(level)
             # doc: end test
 
 

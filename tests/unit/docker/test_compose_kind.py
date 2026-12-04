@@ -268,7 +268,7 @@ async def test_an_unlisted_error_propagates(world, hook):
 async def test_a_failed_down_is_an_error_carrying_its_output(world):
     product = _build(world.host)
     failed = CommandResult(
-        status=Status.Failed, value="network in use", command="docker compose down", retcode=1
+        status=Status.Failed, output="network in use", command="docker compose down", retcode=1
     )
     report = TeardownReport(hosts={"test3": [failed]}, use_case="integration")
     with patch.object(kind_mod, "teardown", return_value=report):
@@ -304,7 +304,7 @@ def _daemon(host, *, states=_UP, one_offs=(), receipt=None):
             return _ok("cid\n" * len(counted))
         if RECEIPT_NAME in cmd:
             if receipt is None:
-                return CommandResult(status=Status.Failed, value="No such file", retcode=1)
+                return CommandResult(status=Status.Failed, output="No such file", retcode=1)
             return _ok(json.dumps(dataclasses.asdict(receipt)))
         return _ok()
 

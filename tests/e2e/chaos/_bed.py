@@ -101,10 +101,10 @@ def run_probe(element: str, coro_factory):
 
     A non-ok :class:`~otto.result.Result` coming back from the factory RAISES
     (host-named, status-quoted) instead of being returned — an oracle reading
-    ``.value`` off a dead probe would report "clean bed" for the exact
+    ``.output`` off a dead probe would report "clean bed" for the exact
     failures chaos manufactures (G5). The check can only vet what it sees:
     factories must return the ``Result`` itself (or use :func:`probe_text`),
-    never unwrap ``.value`` before returning.
+    never unwrap ``.output`` before returning.
     """
 
     async def _go():
@@ -120,13 +120,13 @@ def run_probe(element: str, coro_factory):
 def probe_text(element: str, cmd: str, *, timeout: float = _PROBE_TIMEOUT) -> str:
     """The one spelling for a checked text read off the bed.
 
-    ``run_probe`` + ``exec`` + the status check + ``.value`` unwrap in one
+    ``run_probe`` + ``exec`` + the status check + ``.output`` unwrap in one
     call, so probe-reading helpers cannot drift back to the unchecked
     ``(result.value or "")`` shape that turned probe failures into clean
     oracle answers.
     """
     out = run_probe(element, lambda h: exec_own(h, cmd, timeout=timeout, log=LogMode.QUIET))
-    return out.value
+    return out.output
 
 
 def declared_link_id(host_a: str, host_b: str) -> str:
@@ -465,9 +465,9 @@ def _hopped_probe(guest_element: str, lab_name: str, coro_factory):
 
     Carries the same G5 contract as :func:`run_probe`: a non-ok
     :class:`~otto.result.Result` coming back RAISES (host-named, status-quoted)
-    rather than being returned, because an oracle reading ``.value`` off a dead
+    rather than being returned, because an oracle reading ``.output`` off a dead
     probe reports "clean bed" for exactly the failures chaos manufactures.
-    Factories must return the ``Result`` itself, never unwrap ``.value`` first.
+    Factories must return the ``Result`` itself, never unwrap ``.output`` first.
 
     The host is built by the FACTORY from the committed lab entry, never by
     hand: ``UnixHost(...)`` direct would default ``term="ssh"`` on a guest
@@ -495,7 +495,7 @@ def _exec_factory(cmd: str, timeout: float):
     """The ``coro_factory`` of every checked guest text read: ``exec`` *cmd* quietly.
 
     Returns the ``Result`` itself, so the probe's status check vets it before
-    the twins unwrap ``.value`` (``busybox_probe_text``, ``chaos_guest_probe_text``).
+    the twins unwrap ``.output`` (``busybox_probe_text``, ``chaos_guest_probe_text``).
     """
     return lambda h: exec_own(h, cmd, timeout=timeout, log=LogMode.QUIET)
 
@@ -520,7 +520,7 @@ def busybox_probe_text(cmd: str, *, timeout: float = _PROBE_TIMEOUT) -> str:
     is also a fresh LOGIN through the hop, and its success is itself evidence
     the guest's console still serves a shell.
     """
-    return busybox_probe(_exec_factory(cmd, timeout)).value
+    return busybox_probe(_exec_factory(cmd, timeout)).output
 
 
 def _prove_guest_shell(probe_text, *, marker: str, where: str, remedy: str) -> None:
@@ -612,7 +612,7 @@ def chaos_guest_probe(coro_factory):
 
 def chaos_guest_probe_text(cmd: str, *, timeout: float = _PROBE_TIMEOUT) -> str:
     """The one spelling for a checked text read off the reboot guest."""
-    return chaos_guest_probe(_exec_factory(cmd, timeout)).value
+    return chaos_guest_probe(_exec_factory(cmd, timeout)).output
 
 
 def observe_guest_tunnel_processes() -> list[Observation]:

@@ -34,7 +34,7 @@ def _result(
     status: Status, *, timed_out: bool = False, msg: str = "", value: str = ""
 ) -> CommandResult:
     return CommandResult(
-        status=status, value=value, msg=msg, command="uptime", retcode=0, timed_out=timed_out
+        status=status, output=value, msg=msg, command="uptime", retcode=0, timed_out=timed_out
     )
 
 
@@ -76,7 +76,7 @@ class TestExecOrRaise:
     async def test_ok_returns_the_result_and_forwards_timeout_and_log(self):
         host = _StubHost(_result(Status.Success, value="ok"))
         result = await exec_or_raise(host, "uptime", timeout=9.0)
-        assert result.value == "ok"
+        assert result.output == "ok"
         # QUIET by default: every caller is a read done on the caller's behalf,
         # not a command the user asked to see.
         assert host.calls == [("uptime", 9.0, LogMode.QUIET)]

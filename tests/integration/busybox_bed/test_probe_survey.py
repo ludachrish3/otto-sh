@@ -43,10 +43,10 @@ SSHD_GUESTS = {g.element for g in GUEST_TABLE if g.sshd == "dropbear"}
 async def test_the_netstat_arm_parses_on_every_guest_version(guest):
     host, version = guest
     out = (await host.run(INVENTORY_SCRIPT)).only
-    inv = parse_inventory(str(out.value), elevated=True)
-    assert inv.tool == "netstat", (version, str(out.value)[:200])
+    inv = parse_inventory(str(out.output), elevated=True)
+    assert inv.tool == "netstat", (version, str(out.output)[:200])
     assert inv.error == ""
-    assert inv.unparsed == 0, (version, str(out.value))
+    assert inv.unparsed == 0, (version, str(out.output))
     telnet = [
         lis
         for lis in inv.listeners

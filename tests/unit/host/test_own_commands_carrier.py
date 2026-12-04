@@ -113,7 +113,7 @@ async def test_the_delegated_and_spawned_execs_are_owned(piped, frames):
 @pytest.mark.asyncio
 async def test_the_sudo_probe_is_owned():
     host = await _host_with_userland("sudo", _ADMIN)
-    seen = _record_exec_one(host, [CommandResult(status=Status.Success, value="", retcode=0)])
+    seen = _record_exec_one(host, [CommandResult(status=Status.Success, output="", retcode=0)])
     assert await host._probe_sudo_shell(None) is True
     (probe,) = seen
     assert probe["owned"] is True
@@ -132,7 +132,7 @@ class _PreKeywordRunOne(_Recording):
         self, cmd, timeout, expects=None, log=LogMode.NORMAL, user=None, exec_escapes=False
     ):
         self.run_calls.append({"cmd": cmd})
-        return CommandResult(status=Status.Success, value="out", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="out", command=cmd, retcode=0)
 
 
 def _close_the_entries(mgr: SessionManager) -> "list[str]":
@@ -155,13 +155,13 @@ def _close_the_entries(mgr: SessionManager) -> "list[str]":
         exec_escapes=False,
     ):
         calls.append(f"run:{cmd}")
-        return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
     async def exec_pooled(
         *, cmd, timeout, log, expects=None, user=None, exec_input=None, plain=False
     ):
         calls.append(f"exec:{cmd}")
-        return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
     mgr.run_cmd = run_cmd  # ty: ignore[invalid-assignment]
     mgr.exec_pooled = exec_pooled  # ty: ignore[invalid-assignment]
@@ -387,7 +387,7 @@ async def test_a_containers_delegated_exec_logs_the_containers_command(tmp_path)
             r = await container.exec("echo inside")
     finally:
         await close_ssh_parent(parent, dial)
-    assert (r.status, r.value) == (Status.Success, "inside")
+    assert (r.status, r.output) == (Status.Success, "inside")
     mine = [m.getMessage() for m in records if getattr(m, "host", None) is container]
     assert any(m.endswith("echo inside") for m in mine), mine
     tagged = [m.getMessage() for m in records if getattr(m, "host", None) in (container, parent)]

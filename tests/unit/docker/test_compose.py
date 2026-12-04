@@ -70,11 +70,11 @@ from tests.unit.host.test_parsing import Row
 
 
 def _ok(out: str = "") -> CommandResult:
-    return CommandResult(status=Status.Success, value=out, command="", retcode=0)
+    return CommandResult(status=Status.Success, output=out, command="", retcode=0)
 
 
 def _fail(out: str = "") -> CommandResult:
-    return CommandResult(status=Status.Failed, value=out, command="", retcode=1)
+    return CommandResult(status=Status.Failed, output=out, command="", retcode=1)
 
 
 _SHIPPED_RESOLVE_TIMEOUT_S = compose_mod._CONTAINER_ID_RESOLVE_TIMEOUT_S
@@ -1949,7 +1949,7 @@ async def test_compose_up_build_failure_raises(tmp_path):
             [],
             None,
             CommandResult(
-                status=Status.Failed, value="push access denied", command="docker build", retcode=1
+                status=Status.Failed, output="push access denied", command="docker build", retcode=1
             ),
         )
     }
@@ -2419,7 +2419,7 @@ async def test_compose_down_returns_a_failure_when_staging_cannot_be_prepared(tm
 
     result = await compose_down(project=project, lab=lab)
     assert not result.is_ok
-    assert "read-only file system" in result.value
+    assert "read-only file system" in result.output
 
 
 @pytest.mark.asyncio

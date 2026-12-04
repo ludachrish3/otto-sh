@@ -208,14 +208,14 @@ class DockerImageProduct(ArtifactProduct):
     def _error_from(host: "Host", what: str, result: CommandResult) -> Result:
         """Build an ``Error`` naming *what* failed, or propagate a dry-run decline unread.
 
-        *result* is a command's own answer: reading its ``.value`` when it declined
+        *result* is a command's own answer: reading its ``.output`` when it declined
         (``Status.NotRun``) raises (:class:`~otto.result.NotRunResult`'s whole point), so the
-        decline is checked and returned first, before anything touches ``.value``.
+        decline is checked and returned first, before anything touches ``.output``.
         """
         if result.status is Status.NotRun:
             return Result(status=Status.NotRun)
         return Result(
-            status=Status.Error, msg=f"{what} failed on {host.id}: {result.value.strip()}"
+            status=Status.Error, msg=f"{what} failed on {host.id}: {result.output.strip()}"
         )
 
     @override
@@ -325,12 +325,12 @@ class DockerImageProduct(ArtifactProduct):
             # product) — best-effort cleanup, same as kmod's staged .ko;
             # its own failure must not fail an otherwise-successful install.
             await exec_own(host, self._cleanup_command(staged), timeout=30)
-            ref = _loaded_reference(loaded.value)
+            ref = _loaded_reference(loaded.output)
             if ref is None:
                 return Result(
                     status=Status.Error,
                     msg=f"{self.name}: docker load reported no image on {host.id}: "
-                    f"{loaded.value.strip()}",
+                    f"{loaded.output.strip()}",
                 )
         elif self.pull:
             pulled = await exec_own(host, self._pull_command(), timeout=_PULL_TIMEOUT)
@@ -481,7 +481,7 @@ class DockerImageProduct(ArtifactProduct):
             what = f"{self.name}: docker logs {self.container_name}"
             failure = self._error_from(host, what, logs)
             return hauled if not hauled.is_ok else failure
-        (dest / "container.log").write_text(logs.value)
+        (dest / "container.log").write_text(logs.output)
         return hauled
 
 

@@ -182,7 +182,7 @@ class _ScriptedHost:
 
     async def exec(self, cmd: str, timeout: float | None = None, **_: object) -> CommandResult:
         output = self.canned_outputs.get(cmd, "")
-        return CommandResult(status=Status.Success, value=output, command=cmd)
+        return CommandResult(status=Status.Success, output=output, command=cmd)
 
 
 @pytest.mark.asyncio
@@ -264,7 +264,7 @@ class _TerminalOnlyHost:
     async def exec(self, cmd: str, **kw: object) -> CommandResult:
         assert "terminal" not in kw, f"a terminal-only host refuses terminal=..., got {kw}"
         self.calls.append((cmd, kw))
-        return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
 
 @pytest.mark.asyncio

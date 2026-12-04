@@ -134,9 +134,9 @@ class _Device:
         if self._raises is not None:
             raise self._raises
         if self._batch is not None and cmd == self._batch:
-            return CommandResult(status=Status.Success, value=self._batch_out or "", retcode=0)
+            return CommandResult(status=Status.Success, output=self._batch_out or "", retcode=0)
         status = Status.Success if self._retcode == 0 else Status.Error
-        return CommandResult(status=status, value="", retcode=self._retcode)
+        return CommandResult(status=status, output="", retcode=self._retcode)
 
 
 _PROBE_LOGIN = "admin"

@@ -210,7 +210,7 @@ def unmeasured_missing(names: list[str], missing: MissingTools) -> list[FeatureR
 async def _otto_tunnel_on(host: Any, protocol: str, port: int) -> str | None:
     """Find an otto tunnel whose ingress binds *port* on *host*; return its id, or ``None``."""
     scanned = await check_read(host, DISCOVERY_PS_COMMAND)
-    for obs in parse_process_discovery(scanned.value or ""):
+    for obs in parse_process_discovery(scanned.output):
         tunnel = obs.parsed.tunnel
         if (
             obs.parsed.role is Role.INGRESS
@@ -231,11 +231,11 @@ async def service_port_row(endpoints: list[Any], protocol: str, port: int) -> Fe
     ids: list[str] = []
     for host in endpoints:
         result = await check_read(host, cmd)
-        said.append(f"{host.id}: {result.value or ''}".rstrip())
+        said.append(f"{host.id}: {result.output}".rstrip())
         if not result.is_ok:
             blind.append(host.id)
             continue
-        lines = parse_port_holders(result.value or "", port)
+        lines = parse_port_holders(result.output, port)
         held += [f"{host.id}: {line}" for line in lines]
         if lines:
             holders.append(host.id)
@@ -299,8 +299,8 @@ async def segment_row(
             return SegmentResult(_echo_failed(name, start))
         script = trips_script(protocol, b.ip, port, 1, trips=TRIPS)
         result = await check_read(a.host, script)
-        trips = parse_trips(result.value or "", TRIPS)
-        commands, output = [script], result.value
+        trips = parse_trips(result.output, TRIPS)
+        commands, output = [script], result.output
         if trips.matched == TRIPS:
             rtt = statistics.median(trips.rtts_ms) if trips.rtts_ms else None
             measured = f"{TRIPS}/{TRIPS} echoed"
@@ -357,7 +357,7 @@ async def last_segment_row(
         return unmeasured_missing([name], gap)[0]
     script = handshake_script(dest.ip, port)
     result = await check_read(last.host, script)
-    said = result.value or ""
+    said = result.output
     if _HANDSHAKE_OK in [line.strip() for line in said.splitlines()]:
         return FeatureResult(
             name,
@@ -365,7 +365,7 @@ async def last_segment_row(
             measured="connected",
             detail=HANDSHAKE_ONLY,
             commands=[script],
-            output=result.value,
+            output=result.output,
         )
     return FeatureResult(
         name,
@@ -373,7 +373,7 @@ async def last_segment_row(
         detail=f"{last.hop.host} → {dest.hop.host}: no TCP handshake with {dest.ip}:{port}",
         hint=_HANDSHAKE_HINT.format(last=last.hop.host, port=port, dest=dest.hop.host),
         commands=[script],
-        output=result.value,
+        output=result.output,
     )
 
 
@@ -398,7 +398,7 @@ async def payloads(hop: ResolvedHop, direction: str, protocol: str, port: int) -
     for name, size in zip(names[: len(SMALL_SIZES)], SMALL_SIZES, strict=True):
         script = trips_script(protocol, hop.ip, port, size)
         result = await check_read(hop.host, script)
-        trips = parse_trips(result.value or "", TRIPS)
+        trips = parse_trips(result.output, TRIPS)
         verdict = Verdict.PASS if trips.matched == TRIPS else Verdict.FAIL
         rows.append(
             FeatureResult(
@@ -407,14 +407,14 @@ async def payloads(hop: ResolvedHop, direction: str, protocol: str, port: int) -
                 measured=f"{trips.matched}/{TRIPS} echoed byte for byte",
                 wanted=f"{TRIPS}/{TRIPS}",
                 commands=[script],
-                output=result.value,
+                output=result.output,
             )
         )
         if size == 1:
             rtts = trips.rtts_ms
     script = bulk_script(protocol, hop.ip, port, BULK_SIZE[protocol])
     result = await check_read(hop.host, script)
-    bulk = parse_bulk(result.value or "")
+    bulk = parse_bulk(result.output)
     ok = bulk.match and bulk.got == bulk.sent
     rows.append(
         FeatureResult(
@@ -423,7 +423,7 @@ async def payloads(hop: ResolvedHop, direction: str, protocol: str, port: int) -
             measured=f"got {bulk.got} of {bulk.sent} B",
             wanted=f"{BULK_SIZE[protocol]} B, checksum-identical",
             commands=[script],
-            output=result.value,
+            output=result.output,
         )
     )
     return Payloads(rows, rtts)

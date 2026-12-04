@@ -174,7 +174,7 @@ class LcovMerger:
         )
         result = await exec_own(self.localhost, cmd, timeout=300, log=LogMode.QUIET)
         if result.status != Status.Success:
-            raw = result.value or ""
+            raw = result.output
             detail = short_failure(raw, verbose_log_path())
             if "stamp mismatch" in raw:
                 raise CoverageDataMismatchError(detail)

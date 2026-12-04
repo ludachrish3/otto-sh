@@ -58,7 +58,7 @@ async def test_a_command_killed_by_a_signal_reports_128_plus_n(resolved_cell: Re
         f"({killed.status}), not {words.signal_exit_code} and a failure"
     )
     assert_single_line_answer(
-        afterwards.value, words, resolved_cell.cell, "the command after the signal"
+        afterwards.output, words, resolved_cell.cell, "the command after the signal"
     )
 
 

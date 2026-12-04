@@ -133,7 +133,7 @@ def judge(resolved: ResolvedCell, terminal: "bool | None", observed: Observed) -
         f"{observed.refused}"
     )
     assert observed.result is not None
-    answer = observed.result.value
+    answer = observed.result.output
     if words.terminal_read_command is None:
         assert_single_line_answer(answer, words, resolved.cell, f"the command sent with {label}")
         return FRAGMENTS[terminal, "answered"]
@@ -173,7 +173,7 @@ async def test_a_command_sees_the_terminal_mode_it_asked_for(
 
 def _answered(value: str, resolved: ResolvedCell) -> CommandResult:
     """A successful answer *value* to the probe: the wrong answer the control hands the judge."""
-    return CommandResult(status=Status.Success, value=value, command=_probe(resolved), retcode=0)
+    return CommandResult(status=Status.Success, output=value, command=_probe(resolved), retcode=0)
 
 
 @pytest.mark.entries("run", "exec")

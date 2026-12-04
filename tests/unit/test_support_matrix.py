@@ -2647,7 +2647,7 @@ class _FakeHost:
             if mode or "the-terminal-read-answers-one-value" in self._twists
             else _terminal_contract.UNREAD
         )
-        return CommandResult(status=Status.Success, value=value, command=command, retcode=0)
+        return CommandResult(status=Status.Success, output=value, command=command, retcode=0)
 
     def _prompted(self, command, expects) -> "CommandResult | None":
         """The prompting command's answer: its prompt, then the line *expects* typed.
@@ -2664,7 +2664,7 @@ class _FakeHost:
         if "every-prompt-answers-one-value" in self._twists:
             typed = "otto-cf-one-value"
         value = f"{POSIX.prompt_text}{typed}"
-        return CommandResult(status=Status.Success, value=value, command=command, retcode=0)
+        return CommandResult(status=Status.Success, output=value, command=command, retcode=0)
 
     def _log_output(self, output: str, mode: LogMode = LogMode.NORMAL) -> None:
         """The real host's output seam, looked up on ``BaseHost`` at call time.
@@ -2676,7 +2676,7 @@ class _FakeHost:
 
     def _logged(self, result: CommandResult, mode: LogMode) -> CommandResult:
         """Log *result*'s lines as a host does, through its seam unless a twist bypasses it."""
-        for line in log_lines(result.value):
+        for line in log_lines(result.output):
             if "the-log-bypasses-its-seam" in self._twists:
                 if mode is not LogMode.NEVER:
                     _fake_output_logger.info(
@@ -2712,7 +2712,7 @@ class _FakeHost:
         if "always-times-out" in self._twists:
             return CommandResult(
                 status=Status.Error,
-                value=f"Command timed out after {timeout}s; partial output discarded",
+                output=f"Command timed out after {timeout}s; partial output discarded",
                 command=command,
                 retcode=-1,
                 timed_out=True,
@@ -2726,7 +2726,7 @@ class _FakeHost:
         ):
             return CommandResult(
                 status=Status.Error,
-                value=f"Command timed out after {timeout}s",
+                output=f"Command timed out after {timeout}s",
                 command=command,
                 retcode=-1,
                 timed_out=True,
@@ -2734,28 +2734,28 @@ class _FakeHost:
         if (printed := self._witnesses.answer(command)) is not None:
             if printed and "every-process-reads-stopped" in self._twists:
                 printed = STOPPED
-            return CommandResult(status=Status.Success, value=printed, command=command, retcode=0)
+            return CommandResult(status=Status.Success, output=printed, command=command, retcode=0)
         if "one-exit-code" in self._twists:
-            return CommandResult(status=Status.Failed, value="", command=command, retcode=7)
+            return CommandResult(status=Status.Failed, output="", command=command, retcode=7)
         if "every-command-fails" in self._twists:
-            return CommandResult(status=Status.Failed, value="", command=command, retcode=3)
+            return CommandResult(status=Status.Failed, output="", command=command, retcode=3)
         if "every-command-exits-143" in self._twists:
-            return CommandResult(status=Status.Failed, value="", command=command, retcode=143)
+            return CommandResult(status=Status.Failed, output="", command=command, retcode=143)
         if command == POSIX.signal_lookalike_command:
             # The twisted host reads any status above 128 as a signal death.
             retcode = 15 if "rewrites-a-genuine-143" in self._twists else 143
-            return CommandResult(status=Status.Failed, value="", command=command, retcode=retcode)
+            return CommandResult(status=Status.Failed, output="", command=command, retcode=retcode)
         case = next((one for one in POSIX.output_cases if one.command == command), None)
         if case is None and _is_state_command(command):
             return CommandResult(
                 status=Status.Success,
-                value=self._state_answer(command, state),
+                output=self._state_answer(command, state),
                 command=command,
                 retcode=0,
             )
         retcode, value = (case.retcode, case.value) if case else self._honest(command)
         status = Status.Success if retcode == 0 else Status.Failed
-        return CommandResult(status=status, value=value, command=command, retcode=retcode)
+        return CommandResult(status=status, output=value, command=command, retcode=retcode)
 
     def _state_answer(self, command: str, state: "dict[str, str]") -> str:
         """Apply the state words *command* chains, in order, to *state*; return the last read.
@@ -8407,7 +8407,7 @@ def test_the_timed_out_fields_on_the_overview_come_from_the_one_builder(monkeypa
     real = session.timed_out_result
     example = real(cmd="x", timeout=5.0, output=session.ExecOutput())
     assert f"`Status.{example.status.name}`, `retcode` `{example.retcode}`" in page
-    assert f"`{example.value.splitlines()[0]}`" in page
+    assert f"`{example.output.splitlines()[0]}`" in page
     monkeypatch.setattr(
         session, "timed_out_result", lambda **kw: _dc.replace(real(**kw), retcode=-7)
     )

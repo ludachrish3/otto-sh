@@ -41,7 +41,7 @@ class _PsHost:
         self.listing = listing
 
     async def exec(self, cmd, *, timeout, log):
-        return CommandResult(status=Status.Success, value=self.listing, command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output=self.listing, command=cmd, retcode=0)
 
 
 def _tunnel_v1(observations) -> None:

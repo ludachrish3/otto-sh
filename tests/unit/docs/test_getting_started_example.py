@@ -381,7 +381,7 @@ def test_the_agent_install_passes_the_elements_role(element_metadata, role) -> N
         async def run(self, cmd):
             ran.append(cmd)
             return Results.collect(
-                items=[CommandResult(status=Status.Success, value="", command=cmd)]
+                items=[CommandResult(status=Status.Success, output="", command=cmd)]
             )
 
     FakeHost.element = element

@@ -72,19 +72,19 @@ async def test_an_owned_listing_shows_no_escape(name, shape, tmp_path: Path):
     async with pty_session(name, rc=_rc(name)) as s:
         unowned = await _go(s, f"ls {tmp_path}", shape, False)
         r = await _go(s, f"ls {tmp_path}", shape, True)
-    assert "\x1b" in unowned.value  # the control: the user's `ls` alias ran
-    assert (r.value, r.retcode) == ("d", 0)
-    assert "\x1b" not in r.value
+    assert "\x1b" in unowned.output  # the control: the user's `ls` alias ran
+    assert (r.output, r.retcode) == ("d", 0)
+    assert "\x1b" not in r.output
 
 
 @pytest.mark.asyncio
 @pytest.mark.skipif("zsh" not in PTY_SHELLS, reason="zsh is not installed")
 async def test_zsh_does_not_rewrite_a_one_word_owned_payload():
     async with pty_session("zsh", rc=_rc("zsh")) as s:
-        assert (await _go(s, "__otto_g", "run", False)).value == "G"
+        assert (await _go(s, "__otto_g", "run", False)).output == "G"
         for shape in _SHAPES:
             r = await _go(s, "__otto_g", shape, True)
-            assert (r.value.endswith("G"), r.retcode) == (False, 127), (shape, r)
+            assert (r.output.endswith("G"), r.retcode) == (False, 127), (shape, r)
 
 
 @pytest.mark.asyncio
@@ -94,8 +94,8 @@ async def test_a_quote_and_an_empty_command(name, shape):
     async with pty_session(name, rc=_rc(name)) as s:
         quoted = await _go(s, "echo 'a b'", shape, True)
         empty = await _go(s, "", shape, True)
-    assert (quoted.value, quoted.retcode) == ("a b", 0)
-    assert (empty.value, empty.retcode) == ("", 0)
+    assert (quoted.output, quoted.retcode) == ("a b", 0)
+    assert (empty.output, empty.retcode) == ("", 0)
 
 
 _NESTED = [
@@ -113,7 +113,7 @@ async def test_the_frame_edge_cases_and_nested_quoting_come_back_owned(name, sha
     async with pty_session(name, rc=_rc(name)) as s:
         for text, expected, code in cases:
             r = await _go(s, text, shape, True)
-            assert (r.timed_out, r.value, r.retcode) == (False, expected, code), text
+            assert (r.timed_out, r.output, r.retcode) == (False, expected, code), text
 
 
 @pytest.mark.asyncio
@@ -124,7 +124,7 @@ async def test_exit_3_comes_back_and_the_session_survives(name, shape):
         r = await _go(s, "exit 3", shape, True)
         after = await _go(s, "echo next", "run", False)
     assert (r.timed_out, r.retcode) == (False, 3)
-    assert (after.value, after.retcode) == ("next", 0)
+    assert (after.output, after.retcode) == ("next", 0)
 
 
 @pytest.mark.asyncio
@@ -134,7 +134,7 @@ async def test_fd3_reaches_an_owned_exec(name):
     async with pty_session(name, rc=_rc(name)) as s:
         kept = await _go(s, probe, "exec", True, credential=True)
         closed = await _go(s, probe, "exec", True)
-    assert (kept.value, closed.value) == ("fd3-open", "fd3-closed")
+    assert (kept.output, closed.output) == ("fd3-open", "fd3-closed")
 
 
 @pytest.mark.asyncio
@@ -151,12 +151,12 @@ async def test_a_parent_set_e_and_set_eu_stop_an_owned_exec_not_the_shell(name, 
             alive = await s.run_cmd(cmd="echo alive", timeout=5)
         finally:
             await s.run_cmd(cmd="set +eu", timeout=5)
-    assert "after" not in failed.value
+    assert "after" not in failed.output
     assert failed.retcode != 0
     if options == "set -eu":
-        assert "after" not in unset.value
+        assert "after" not in unset.output
         assert unset.retcode != 0
-    assert alive.value == "alive"
+    assert alive.output == "alive"
 
 
 @pytest.mark.asyncio
@@ -179,7 +179,7 @@ async def test_aliases_named_unalias_and_eval_are_bypassed(name, shape):
         defined = await _go(s, "alias unalias='echo U'; alias eval='echo E'", "run", False)
         assert defined.retcode == 0, defined
         r = await _go(s, "echo ok", shape, True)
-    assert (r.value, r.retcode) == ("ok", 0)
+    assert (r.output, r.retcode) == ("ok", 0)
 
 
 @pytest.mark.asyncio
@@ -189,11 +189,11 @@ async def test_an_owned_run_resets_a_caught_signal_handler(name):
     async with pty_session(name, rc=_rc(name) + "; trap 'echo caught' USR1") as s:
         unowned = await _go(s, cmd, "run", False)
         owned = await _go(s, cmd, "run", True)
-    assert (unowned.value.endswith("SURVIVED"), unowned.retcode) == (True, 0)
+    assert (unowned.output.endswith("SURVIVED"), unowned.retcode) == (True, 0)
     assert owned.retcode == 138
     # bash reports the signal with the command's text, which holds the word: only
     # the echo's own output line would prove the subshell went on.
-    assert "SURVIVED" not in [line.strip() for line in owned.value.splitlines()]
+    assert "SURVIVED" not in [line.strip() for line in owned.output.splitlines()]
 
 
 @pytest.mark.asyncio
@@ -206,7 +206,7 @@ async def test_the_identity_mark_survives_an_owned_exec(name):
         first = await _go(s, "echo ran", "exec", True, identity=mark)
         second = await _go(s, "echo ran", "exec", True, identity=mark)
         assert not s.identity_lost
-    assert (first.value, second.value) == ("ran", "ran")
+    assert (first.output, second.output) == ("ran", "ran")
 
 
 @pytest.mark.asyncio
@@ -218,8 +218,8 @@ async def test_a_timed_out_owned_run_leaves_the_session_usable(name):
         unowned = await _go(s, "echo ok", "run", False)
         alias = await s.run_cmd(cmd="alias rm", timeout=5)
     assert stopped.timed_out
-    assert "armed" in stopped.value
-    assert (owned.value, unowned.value, alias.retcode) == ("ok", "ok", 0)
+    assert "armed" in stopped.output
+    assert (owned.output, unowned.output, alias.retcode) == ("ok", "ok", 0)
 
 
 @pytest.mark.asyncio

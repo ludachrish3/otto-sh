@@ -98,9 +98,9 @@ async def _check_echoes() -> list[tuple[str, int, str]]:
     try:
         for host in hosts:
             result = await exec_own(host, SWEEP_COMMAND, timeout=15, log=LogMode.QUIET)
-            assert result.is_ok, f"sweep scan failed on {host.id}: {result.value!r}"
+            assert result.is_ok, f"sweep scan failed on {host.id}: {result.output!r}"
             found.extend(
-                (host.id, pid, token) for pid, token in check_echo_procs(result.value, host.id)
+                (host.id, pid, token) for pid, token in check_echo_procs(result.output, host.id)
             )
     finally:
         await asyncio.gather(*(h.close() for h in hosts), return_exceptions=True)
@@ -165,8 +165,8 @@ async def _assert_nothing_tagged_left(lab: Lab) -> None:
     assert not echoes, _echo_report(echoes, "check echoes survived the check:")
     for host in lab.hosts.values():
         result = await exec_own(host, DISCOVERY_PS_COMMAND, timeout=15, log=LogMode.QUIET)
-        assert result.is_ok, f"tunnel scan failed on {host.id}: {result.value!r}"
-        left = parse_process_discovery(result.value)
+        assert result.is_ok, f"tunnel scan failed on {host.id}: {result.output!r}"
+        left = parse_process_discovery(result.output)
         assert not left, f"tunnel processes survived on {host.id}: " + ", ".join(
             f"pid {o.pid} {o.parsed.tunnel.id}" for o in left
         )
@@ -227,7 +227,7 @@ async def _plant_killed_run(lab: Lab, token: str) -> str:
         timeout=15,
         log=LogMode.QUIET,
     )
-    assert launched.is_ok, f"could not plant the echo on test2: {launched.value!r}"
+    assert launched.is_ok, f"could not plant the echo on test2: {launched.output!r}"
     await wait_for_tcp_bound(test2, "127.0.0.1", _PORT_PLANTED)
     discovered = await discover_tunnels(lab)
     assert added.tunnel.id in [t.tunnel.id for t in discovered.tunnels], (

@@ -18,7 +18,7 @@ The simplest pattern: run one command and inspect the result.
 >>> result = asyncio.run(host.run("echo hello")).only
 >>> result.status
 <Status.Success: 0>
->>> result.value
+>>> result.output
 'hello'
 ```
 
@@ -31,7 +31,7 @@ state like the working directory persists between calls:
 >>> run(host.run("cd /tmp"))
 Results([CommandResult(status=<Status.Success: 0>, msg='', output='', parsed=None, command='cd /tmp', retcode=0, timed_out=False)], status=<Status.Success: 0>, msg='')
 >>> result = run(host.run("pwd")).only
->>> result.value
+>>> result.output
 '/tmp'
 ```
 
@@ -48,7 +48,7 @@ aggregate status plus individual per-command results:
 >>> result = asyncio.run(host.run(["echo first", "echo second"]))
 >>> result.status
 <Status.Success: 0>
->>> [cr.value for cr in result]
+>>> [cr.output for cr in result]
 ['first', 'second']
 ```
 
@@ -69,7 +69,7 @@ Unlike `run`, each `exec` call runs on a pooled session no other call holds
 ...         host.exec("echo two"),
 ...         host.exec("echo three"),
 ...     )
-...     return [r.value for r in results]
+...     return [r.output for r in results]
 >>> run(concurrent_exec())
 ['one', 'two', 'three']
 ```
@@ -119,7 +119,7 @@ async def check_all_hosts():
         if isinstance(result, BaseException):
             print(f"{host_id}: ERROR - {result}")
         else:
-            print(f"{host_id}: {result.only.value}")
+            print(f"{host_id}: {result.only.output}")
 
 
 async def check_routers_only():
@@ -172,7 +172,7 @@ argument — handy for multi-step workflows:
 async def install_and_verify(host: UnixHost, package: str) -> str:
     await host.exec(f"sudo apt-get install -y {package}")
     result = await host.exec(f"dpkg -s {package}")
-    return result.value
+    return result.output
 
 
 results = await do_for_all_hosts(install_and_verify, "nginx")
@@ -203,11 +203,11 @@ async def mixed_workload():
 ## Handling CommandResult results
 
 {class}`~otto.result.CommandResult` is a frozen dataclass with a
-`status`/`value`/`msg` base plus `command` and `retcode`:
+`status`/`msg` base plus `output`, `parsed`, `command` and `retcode`:
 
 ```{doctest}
 >>> from otto import CommandResult, Status
->>> result = CommandResult(status=Status.Success, value="hi", command="echo hi", retcode=0)
+>>> result = CommandResult(status=Status.Success, output="hi", command="echo hi", retcode=0)
 >>> result.command
 'echo hi'
 >>> result.status.is_ok

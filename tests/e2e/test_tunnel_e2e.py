@@ -404,7 +404,7 @@ async def _wait_for_container_udp_bound(
         result = await exec_own(
             container, "cat /proc/net/udp 2>/dev/null || true", timeout=15, log=LogMode.QUIET
         )
-        return needle in result.value
+        return needle in result.output
 
     await wait_for_async(
         _bound,
@@ -431,7 +431,7 @@ async def _wait_for_container_file(
         result = await exec_own(
             container, f"cat {shlex.quote(path)} 2>/dev/null || true", timeout=15, log=LogMode.QUIET
         )
-        last = result.value
+        last = result.output
         return bool(last)
 
     await wait_for_async(
@@ -567,7 +567,7 @@ async def test_foreign_socat_excluded_and_outofband_kill_degrades(tunnel_lab, re
         ]
         assert killed_pids, f"expected tagged processes on {_INGRESS!r} before kill"
         result = await test1.exec(kill_command(killed_pids), timeout=15, log=LogMode.QUIET)
-        assert result.is_ok, f"out-of-band kill on {_INGRESS!r} failed: {result.value!r}"
+        assert result.is_ok, f"out-of-band kill on {_INGRESS!r} failed: {result.output!r}"
 
         degraded = await discover_tunnels(tunnel_lab)
         found = next((d for d in degraded.tunnels if d.tunnel.id == added.tunnel.id), None)
@@ -593,7 +593,7 @@ async def test_foreign_socat_excluded_and_outofband_kill_degrades(tunnel_lab, re
             timeout=15,
             log=LogMode.QUIET,
         )
-        assert result.is_ok, f"rogue-socat cleanup on {_EXIT!r} failed: {result.value!r}"
+        assert result.is_ok, f"rogue-socat cleanup on {_EXIT!r} failed: {result.output!r}"
 
 
 # ---------------------------------------------------------------------------
@@ -797,9 +797,9 @@ async def test_udp_flow_resumes_after_an_opted_in_idle_timeout(tunnel_lab, reap_
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as c:
             c.settimeout(5)
             assert _round_trip(c, ingress, b"before-idle") == b"before-idle"
-            busy = int((await exec_own(test2, count, timeout=15, log=LogMode.QUIET)).value or 0)
+            busy = int((await exec_own(test2, count, timeout=15, log=LogMode.QUIET)).output or 0)
             await asyncio.sleep(_IDLE_S + 10)
-            idle = int((await exec_own(test2, count, timeout=15, log=LogMode.QUIET)).value or 0)
+            idle = int((await exec_own(test2, count, timeout=15, log=LogMode.QUIET)).output or 0)
             # test2 (the relay hop) always holds the fwd and rev relay
             # PARENTS -- this test's traffic is one-directional (client to
             # echo and its reply both ride the fwd flow's own connected
@@ -850,7 +850,7 @@ async def test_tcp_idle_timeout_never_takes_down_the_listeners(tunnel_lab, reap_
 
     async def _tunnel_process_count(host: UnixHost) -> int:
         result = await exec_own(host, count, timeout=15, log=LogMode.QUIET)
-        return int(result.value or 0)
+        return int(result.output or 0)
 
     # Both hosts are ENDPOINTS of this 2-hop tunnel (no relay hop in between),
     # so each always holds exactly 2 parents: test2 the fwd egress that

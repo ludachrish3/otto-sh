@@ -40,7 +40,7 @@ def _cs(command: str, output: str, status: Status, retcode: int) -> CommandResul
     same positional ``(command, output, status, retcode)`` call shape the
     ``FakeZephyrFs`` uses, mapping ``output`` onto ``value``.
     """
-    return CommandResult(command=command, value=output, status=status, retcode=retcode)
+    return CommandResult(command=command, output=output, status=status, retcode=retcode)
 
 
 def _sm(result) -> tuple[Status, str]:

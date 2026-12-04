@@ -142,6 +142,7 @@ def test_each_renderer_writes_where_the_registry_says(tmp_path):
     }
     assert {r.module for r in RENDERED} == set(written)
     for entry in RENDERED:
+        # ast-grep-ignore: no-stripped-command-value -- a page path, not a command's result
         assert docs / entry.output.rstrip("/") == written[entry.module], entry.module
         # A directory entry is one the renderer writes many pages into: no suffix.
         assert entry.output.endswith("/") == (written[entry.module].suffix == ""), entry.module

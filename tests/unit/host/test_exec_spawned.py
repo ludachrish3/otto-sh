@@ -47,7 +47,7 @@ async def test_on_typed_fires_once_after_the_open_and_before_the_command_ends(
             on_typed=typed,
             terminal=terminal,
         )
-    assert (result.status, result.value) == (Status.Success, "finished")
+    assert (result.status, result.output) == (Status.Success, "finished")
     # One call, one callback: its session was open, its command not yet done.
     assert seen == [(1, False)]
 
@@ -82,7 +82,7 @@ async def test_the_spawned_task_is_returned_running_once_its_command_is_typed(pi
     finally:
         (gate / "go").touch()
     result = await task
-    assert (result.status, result.value) == (Status.Success, "finished")
+    assert (result.status, result.output) == (Status.Success, "finished")
     assert (gate / "done").exists()
 
 

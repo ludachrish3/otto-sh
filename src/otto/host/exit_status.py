@@ -60,7 +60,7 @@ def gave_no_exit_status(result: CommandResult) -> bool:
     ``retcode == -1``, the field's documented meaning
     (:attr:`~otto.result.CommandResult.retcode`; a shell cannot exit -1),
     which otto's own result for a session that died mid-command carries. The
-    ``value`` of such a result is otto's text, never the command's answer,
+    ``output`` of such a result is otto's text, never the command's answer,
     so a caller that parses an answer asks this first.
     """
     return result.timed_out or result.retcode == -1

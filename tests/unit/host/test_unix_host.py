@@ -51,11 +51,10 @@ def _cs(
 ) -> CommandResult:
     """Build a :class:`~otto.result.CommandResult` for the netcat-transfer fakes.
 
-    The nc backend reads command output from ``.value``; this keeps the old
-    ``command=/output=/status=/retcode=`` keyword call shape, mapping ``output``
-    onto ``value``.
+    The nc backend reads a command's ``output``; this keeps the fakes' one
+    ``command=/output=/status=/retcode=`` keyword call shape.
     """
-    return CommandResult(command=command, value=output, status=status, retcode=retcode)
+    return CommandResult(command=command, output=output, status=status, retcode=retcode)
 
 
 def _sm(result) -> tuple[Status, str]:
@@ -333,7 +332,7 @@ class TestUserland:
         async def fake_exec(cmd: str, *_a, **_kw) -> CommandResult:
             seen.append(cmd)
             rc = 0 if cmd == "command -v su" else 1
-            return CommandResult(command=cmd, value="", status=Status.Success, retcode=rc)
+            return CommandResult(command=cmd, output="", status=Status.Success, retcode=rc)
 
         monkeypatch.setattr(h, "exec", fake_exec)
         await h._userland().resolve()
@@ -371,7 +370,7 @@ class TestUserland:
         def _recorder(into: list[str]):
             async def _exec(cmd: str, *_a, **_kw) -> CommandResult:
                 into.append(cmd)
-                return CommandResult(command=cmd, value="", status=Status.Success, retcode=1)
+                return CommandResult(command=cmd, output="", status=Status.Success, retcode=1)
 
             return _exec
 
@@ -526,7 +525,7 @@ class TestClose:
 class TestRunList:
     @pytest.mark.asyncio
     async def test_single_element_list(self, host: UnixHost):
-        ok = CommandResult(command="echo hi", value="hi", status=Status.Success, retcode=0)
+        ok = CommandResult(command="echo hi", output="hi", status=Status.Success, retcode=0)
         with patch.object(host, "_run_one", new_callable=AsyncMock, return_value=ok):
             result = await host.run(["echo hi"])
         assert len(result) == 1
@@ -535,24 +534,24 @@ class TestRunList:
 
     @pytest.mark.asyncio
     async def test_accepts_list_of_commands(self, host: UnixHost):
-        r1 = CommandResult(command="ls", value="", status=Status.Success, retcode=0)
-        r2 = CommandResult(command="pwd", value="/home", status=Status.Success, retcode=0)
+        r1 = CommandResult(command="ls", output="", status=Status.Success, retcode=0)
+        r2 = CommandResult(command="pwd", output="/home", status=Status.Success, retcode=0)
         with patch.object(host, "_run_one", new_callable=AsyncMock, side_effect=[r1, r2]):
             result = await host.run(["ls", "pwd"])
         assert len(result) == 2
 
     @pytest.mark.asyncio
     async def test_overall_success_when_all_pass(self, host: UnixHost):
-        r1 = CommandResult(command="ls", value="", status=Status.Success, retcode=0)
-        r2 = CommandResult(command="pwd", value="", status=Status.Success, retcode=0)
+        r1 = CommandResult(command="ls", output="", status=Status.Success, retcode=0)
+        r2 = CommandResult(command="pwd", output="", status=Status.Success, retcode=0)
         with patch.object(host, "_run_one", new_callable=AsyncMock, side_effect=[r1, r2]):
             result = await host.run(["ls", "pwd"])
         assert result.status == Status.Success
 
     @pytest.mark.asyncio
     async def test_overall_failed_when_any_fails(self, host: UnixHost):
-        r1 = CommandResult(command="ls", value="", status=Status.Success, retcode=0)
-        r2 = CommandResult(command="badcmd", value="", status=Status.Failed, retcode=127)
+        r1 = CommandResult(command="ls", output="", status=Status.Success, retcode=0)
+        r2 = CommandResult(command="badcmd", output="", status=Status.Failed, retcode=127)
         with patch.object(host, "_run_one", new_callable=AsyncMock, side_effect=[r1, r2]):
             result = await host.run(["ls", "badcmd"])
         assert result.status == Status.Failed
@@ -577,17 +576,17 @@ class TestCommandExecution:
 
     @pytest.mark.asyncio
     async def test_success(self, host: UnixHost):
-        ok = CommandResult(command="echo hello", value="hello", status=Status.Success, retcode=0)
+        ok = CommandResult(command="echo hello", output="hello", status=Status.Success, retcode=0)
         host._session_mgr._session = self._mock_session(ok)
         result = (await host.run("echo hello")).only
         assert result.status == Status.Success
         assert result.retcode == 0
-        assert result.value == "hello"
+        assert result.output == "hello"
 
     @pytest.mark.asyncio
     async def test_failure(self, host: UnixHost):
         fail = CommandResult(
-            command="badcmd", value="command not found", status=Status.Failed, retcode=127
+            command="badcmd", output="command not found", status=Status.Failed, retcode=127
         )
         host._session_mgr._session = self._mock_session(fail)
         result = (await host.run("badcmd")).only
@@ -609,14 +608,14 @@ class TestCommandExecution:
 
     @pytest.mark.asyncio
     async def test_command_recorded(self, host: UnixHost):
-        ok = CommandResult(command="echo out", value="out", status=Status.Success, retcode=0)
+        ok = CommandResult(command="echo out", output="out", status=Status.Success, retcode=0)
         host._session_mgr._session = self._mock_session(ok)
         result = (await host.run("echo out")).only
         assert result.command == "echo out"
 
     @pytest.mark.asyncio
     async def test_expects_forwarded_to_session(self, host: UnixHost):
-        ok = CommandResult(command="sudo ls", value="", status=Status.Success, retcode=0)
+        ok = CommandResult(command="sudo ls", output="", status=Status.Success, retcode=0)
         host._session_mgr._session = self._mock_session(ok)
         expects = [(r"Password:", "secret\n")]
         await host.run("sudo ls", expects=expects)
@@ -633,7 +632,7 @@ class TestCommandExecution:
 
     @pytest.mark.asyncio
     async def test_timeout_forwarded_to_session(self, host: UnixHost):
-        ok = CommandResult(command="sleep 1", value="", status=Status.Success, retcode=0)
+        ok = CommandResult(command="sleep 1", output="", status=Status.Success, retcode=0)
         host._session_mgr._session = self._mock_session(ok)
         await host.run("sleep 1", timeout=30.0)
         host._session_mgr._session.run_cmd.assert_called_once()
@@ -682,7 +681,7 @@ class TestExec:
 
         assert result.status == Status.Success
         assert result.retcode == 0
-        assert result.value == "hello"
+        assert result.output == "hello"
 
     @pytest.mark.asyncio
     async def test_exec_ssh_nonzero_exit(self, piped):
@@ -717,7 +716,7 @@ class TestExec:
 
         assert host._connections.ssh_as.await_args.kwargs["user"] == "postgres"
         assert len(user_conn.processes) == 1  # the session rode X's connection
-        assert result.value == "uid=70"
+        assert result.output == "uid=70"
 
     @pytest.mark.asyncio
     async def test_exec_user_on_telnet_switches_on_the_pooled_shell(self):
@@ -731,11 +730,13 @@ class TestExec:
             log=LogMode.QUIET,
         )
         h._session_mgr.exec_pooled = AsyncMock(
-            return_value=CommandResult(status=Status.Success, value="root", command="id", retcode=0)
+            return_value=CommandResult(
+                status=Status.Success, output="root", command="id", retcode=0
+            )
         )
         h._connections.ssh_as = AsyncMock()
         result = await h.exec("id", user="root")
-        assert result.value == "root"
+        assert result.output == "root"
         h._session_mgr.exec_pooled.assert_awaited_once()
         assert h._session_mgr.exec_pooled.await_args.kwargs["user"] == "root"
         h._connections.ssh_as.assert_not_awaited()
@@ -771,7 +772,9 @@ class TestExec:
         )
         h._connections.ssh_as = AsyncMock()
         h._session_mgr.exec_pooled = AsyncMock(
-            return_value=CommandResult(status=Status.Success, value="root", command="id", retcode=0)
+            return_value=CommandResult(
+                status=Status.Success, output="root", command="id", retcode=0
+            )
         )
         await h.exec("id", user="root")
         h._connections.ssh_as.assert_not_awaited()
@@ -789,7 +792,7 @@ class TestExec:
         )
         h._connections.ssh_as = AsyncMock()
         h._session_mgr.exec_pooled = AsyncMock(
-            return_value=CommandResult(status=Status.Success, value="", command="cat", retcode=0)
+            return_value=CommandResult(status=Status.Success, output="", command="cat", retcode=0)
         )
         await h.exec("cat", user="root", expects=[("more", " ")])
         h._connections.ssh_as.assert_not_awaited()
@@ -807,7 +810,7 @@ class TestExec:
             log=LogMode.QUIET,
         )
         expected = CommandResult(
-            command="echo hello", value="hello", status=Status.Success, retcode=0
+            command="echo hello", output="hello", status=Status.Success, retcode=0
         )
 
         mock_client = MagicMock()
@@ -832,7 +835,7 @@ class TestExec:
             result = await h.exec("echo hello")
 
         assert result.status == Status.Success
-        assert result.value == "hello"
+        assert result.output == "hello"
         mock_client.connect.assert_called_once()
         mock_session.run_cmd.assert_called_once()
         args, kwargs = mock_session.run_cmd.call_args
@@ -883,7 +886,7 @@ class TestExec:
             if "nc -l" in cmd:
                 listener_running.set()
                 await release_listener.wait()
-            return CommandResult(command=cmd, value="", status=Status.Success, retcode=0)
+            return CommandResult(command=cmd, output="", status=Status.Success, retcode=0)
 
         def _new_client(*args, **kwargs):
             c = MagicMock()
@@ -939,7 +942,7 @@ class TestExec:
     async def test_exec_timeout_forwarded(self, host: UnixHost):
         host._session_mgr.exec_pooled = AsyncMock(  # ty: ignore[invalid-assignment]
             return_value=CommandResult(
-                status=Status.Success, value="", command="sleep 5", retcode=0
+                status=Status.Success, output="", command="sleep 5", retcode=0
             )
         )
 
@@ -959,7 +962,7 @@ class TestExec:
         h._session_mgr.exec_pooled = AsyncMock(  # ty: ignore[invalid-assignment]
             return_value=CommandResult(
                 command="c",
-                value="",
+                output="",
                 status=Status.Success,
                 retcode=0,
             )
@@ -1189,7 +1192,7 @@ class TestPutGetUser:
             log=LogMode.QUIET,
         )
         h._session_mgr.exec_pooled = AsyncMock(
-            return_value=CommandResult(status=Status.Success, value="", command="true", retcode=0)
+            return_value=CommandResult(status=Status.Success, output="", command="true", retcode=0)
         )
         result = await h._transfer_for("root")._exec_cmd("true")
         assert h._session_mgr.exec_pooled.await_args.kwargs["user"] == "root"
@@ -1249,7 +1252,7 @@ class TestConsoleTermTransfers:
         result = await host._file_transfer._exec_cmd("md5sum /tmp/a", timeout=5.0)
 
         assert calls == [("md5sum /tmp/a", 5.0)]
-        assert result.value == "ok"
+        assert result.output == "ok"
 
     @pytest.mark.asyncio
     async def test_the_login_user_is_the_default_session_so_it_needs_no_switch(
@@ -1324,7 +1327,7 @@ class TestConsoleExec:
         result = await host.exec("uname -a", timeout=7.0)
 
         assert calls == [("uname -a", 7.0)]
-        assert (result.value, result.retcode) == ("ok", 0)
+        assert (result.output, result.retcode) == ("ok", 0)
         assert idle_exec_sessions(host._session_mgr) == []
         assert host._session_mgr._exec_pool_count == 0
 
@@ -1392,7 +1395,7 @@ class TestConsoleExec:
         assert host._line_lock is not None
         assert not host._line_lock._lock.locked(), "the failed exec kept the line"
         after = await asyncio.wait_for(host.exec("id -un"), timeout=1.0)
-        assert after.value == "test"
+        assert after.output == "test"
         assert events == ["as root", "run boom as root", "back", "run id -un as test"]
 
     @pytest.mark.asyncio
@@ -2265,7 +2268,7 @@ class TestOpenSession:
     """Unit tests for UnixHost.open_session() — session creation and registration."""
 
     def _mock_shell_session(self, alive: bool = True) -> MagicMock:
-        ok = CommandResult(command="echo hi", value="hi", status=Status.Success, retcode=0)
+        ok = CommandResult(command="echo hi", output="hi", status=Status.Success, retcode=0)
         session = MagicMock(spec=ShellSession)
         # Every real ShellSession sets its frame in __init__; the shared
         # run step reads it to judge the typed line.
@@ -2590,7 +2593,7 @@ class TestHostSessionProxy:
         name: str = "monitor",
         alive: bool = True,
     ) -> tuple[HostSession, MagicMock]:
-        ok = CommandResult(command="echo hi", value="hi", status=Status.Success, retcode=0)
+        ok = CommandResult(command="echo hi", output="hi", status=Status.Success, retcode=0)
         shell = MagicMock(spec=ShellSession)
         shell._frame = BashFrame()  # set by every real ShellSession's __init__
         shell.alive = alive
@@ -2614,7 +2617,7 @@ class TestHostSessionProxy:
         result = (await session.run("echo hi")).only
         assert isinstance(result, CommandResult)
         assert result.status == Status.Success
-        assert result.value == "hi"
+        assert result.output == "hi"
 
     @pytest.mark.asyncio
     async def test_run_delegates_cmd_to_shell_session(self, host: UnixHost):
@@ -2859,11 +2862,11 @@ async def test_run_user_switches_for_the_call_and_restores():
     async def _record_run(*_a, **_kw):
         entered.append("run")
         ran_as.append(h.current_user)
-        return CommandResult(status=Status.Success, value="root", command="id", retcode=0)
+        return CommandResult(status=Status.Success, output="root", command="id", retcode=0)
 
     h._run_one = AsyncMock(side_effect=_record_run)
     result = await h.run("id", user="root")
-    assert result.only.value == "root"
+    assert result.only.output == "root"
     # The command's own marker sits BETWEEN the two switch markers: a `run`
     # that entered and exited the switch and ran the command outside it would
     # satisfy `entered == ["enter root", "exit root"]` just as well.
@@ -2921,7 +2924,7 @@ async def test_loaded_modules_parses_proc_modules_column_one():
     proc = "ext4 737280 2 - Live 0x0\nnvme 49152 3 nvme_core, Live 0x0\n"
     host.exec = AsyncMock(
         return_value=CommandResult(
-            command="cat /proc/modules", value=proc, status=Status.Success, retcode=0
+            command="cat /proc/modules", output=proc, status=Status.Success, retcode=0
         )
     )
     mods = await host._loaded_modules()
@@ -2939,7 +2942,7 @@ async def test_loaded_modules_empty_when_read_fails():
     host = _unix_host()
     host.exec = AsyncMock(
         return_value=CommandResult(
-            command="cat /proc/modules", value="", status=Status.Error, retcode=1
+            command="cat /proc/modules", output="", status=Status.Error, retcode=1
         )
     )
     mods = await host._loaded_modules()
@@ -2962,7 +2965,7 @@ def _run_result(cmd, output, status, retcode):
     from otto.result import CommandResult, Results
 
     return Results.collect(
-        items=[CommandResult(command=cmd, value=output, status=status, retcode=retcode)]
+        items=[CommandResult(command=cmd, output=output, status=status, retcode=retcode)]
     )
 
 
@@ -3549,7 +3552,7 @@ def _home_probe_host(home="/home/vagrant"):
     host._session_mgr = MagicMock()
     host._session_mgr.current_user = "admin"  # non-root: the insmod is sudo'd
     host.exec = AsyncMock(
-        return_value=CommandResult(status=Status.Success, value=home, command="printf", retcode=0)
+        return_value=CommandResult(status=Status.Success, output=home, command="printf", retcode=0)
     )
     host.put = AsyncMock(return_value=Result(status=Status.Success, value={}))
     host.run = AsyncMock(return_value=_run_result("insmod", "", Status.Success, 0))
@@ -3596,7 +3599,7 @@ async def test_a_failed_login_home_probe_is_refused():
 
     host = _home_probe_host()
     host.exec = AsyncMock(
-        return_value=CommandResult(status=Status.Error, value="", command="printf", retcode=1)
+        return_value=CommandResult(status=Status.Error, output="", command="printf", retcode=1)
     )
     with pytest.raises(HostCommandError, match="home directory"):
         await host.login_home()
@@ -3620,7 +3623,7 @@ async def test_a_refused_login_home_quotes_what_the_probe_answered(status, answe
     host = _home_probe_host()
     host.exec = AsyncMock(
         return_value=CommandResult(
-            status=status, value=answer, command="printf", retcode=0 if status.is_ok else 1
+            status=status, output=answer, command="printf", retcode=0 if status.is_ok else 1
         )
     )
     with pytest.raises(HostCommandError, match="home directory") as info:
@@ -3770,7 +3773,7 @@ async def test_exec_runs_as_the_ambient_user_of_the_switched_default_session(mon
 
     result = await h.exec("id")
 
-    assert result.value == "OUT"
+    assert result.output == "OUT"
     assert seen[-1] == ("id", "root"), "exec ignored the ambient identity and ran as the login user"
 
 
@@ -3795,7 +3798,7 @@ async def test_exec_without_an_ambient_user_runs_as_the_login_user(monkeypatch):
     await mgr.run_cmd(cmd="whoami")
     result = await h.exec("id")
 
-    assert result.value == "OUT"
+    assert result.output == "OUT"
     assert seen[-1] == ("id", "admin")
 
 
@@ -4349,7 +4352,7 @@ async def test_the_console_probe_dials_the_console_never_telnet_or_ssh(
 
     result = await console_unix_host.verify_connection()
 
-    assert result.status is Status.Success, result.value
+    assert result.status is Status.Success, result.output
     console.assert_awaited_once()
 
 

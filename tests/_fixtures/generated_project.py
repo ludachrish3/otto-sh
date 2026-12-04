@@ -165,7 +165,9 @@ from otto.utils import Status
 @instruction()
 async def noop() -> CommandResult:
     """Budget no-op: a real dispatch whose body does no work."""
-    return CommandResult(status=Status.Success, value="", command="noop", retcode=0)
+    # No output keyword: this text also runs on the released base, whose result
+    # spells the field differently, and the default is the empty output on both.
+    return CommandResult(status=Status.Success, command="noop", retcode=0)
 
 
 @instruction()

@@ -181,12 +181,12 @@ def _container(
             if inspect_timeout:
                 return CommandResult(
                     status=Status.Error,
-                    value=f"Command timed out after {timeout}s",
+                    output=f"Command timed out after {timeout}s",
                     command=cmd,
                     retcode=-1,
                     timed_out=True,
                 )
-            return CommandResult(status=Status.Success, value=f"{inspect_ip}\n", command=cmd)
+            return CommandResult(status=Status.Success, output=f"{inspect_ip}\n", command=cmd)
 
     ctr = DockerContainerHost.__new__(DockerContainerHost)
     object.__setattr__(ctr, "id", cid)
@@ -260,10 +260,10 @@ def _real_placeholder(running_cid: str = "", inspect_ip: str = "172.17.0.2"):
 
     async def _exec(cmd: str, timeout: float | None = None, **_: object) -> CommandResult:
         if cmd.startswith("docker ps -q"):
-            return CommandResult(status=Status.Success, value=f"{running_cid}\n", command=cmd)
+            return CommandResult(status=Status.Success, output=f"{running_cid}\n", command=cmd)
         if cmd.startswith("docker inspect") and running_cid and running_cid in cmd:
-            return CommandResult(status=Status.Success, value=f"{inspect_ip}\n", command=cmd)
-        return CommandResult(status=Status.Failed, value="Error: No such object", command=cmd)
+            return CommandResult(status=Status.Success, output=f"{inspect_ip}\n", command=cmd)
+        return CommandResult(status=Status.Failed, output="Error: No such object", command=cmd)
 
     parent.exec = AsyncMock(side_effect=_exec)
     return DockerContainerHost(

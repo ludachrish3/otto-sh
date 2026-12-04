@@ -73,11 +73,11 @@ alone; the quoting itself is ``PosixFileOps._q``'s contract and is pinned in
 
 
 def _ok(cmd: str, out: str = "") -> CommandResult:
-    return CommandResult(status=Status.Success, value=out, command=cmd, retcode=0)
+    return CommandResult(status=Status.Success, output=out, command=cmd, retcode=0)
 
 
 def _fail(cmd: str, out: str, code: int = 127) -> CommandResult:
-    return CommandResult(status=Status.Error, value=out, command=cmd, retcode=code)
+    return CommandResult(status=Status.Error, output=out, command=cmd, retcode=code)
 
 
 class _Device:
@@ -662,8 +662,8 @@ class TestWhyTheseTwoPathsAreStillOpen:
         """
         host = LocalHost(log=LogMode.QUIET)
         try:
-            probe_shell = (await host.exec('echo "$0"')).value
-            command_shell = (await host.run('echo "$0"')).only.value
+            probe_shell = (await host.exec('echo "$0"')).output
+            command_shell = (await host.run('echo "$0"')).only.output
         finally:
             # `run` opens the persistent session; the fd watermark fixture fails
             # the test if it is left open.

@@ -97,7 +97,7 @@ async def _capture(host: Any, commands: list[str], entry: str) -> list[dict[str,
                 "entry": entry,
                 "buffer": rec.get("buffer"),
                 "raw": "".join(rec.get("raw", [])) if teed else None,
-                "value": result.value,
+                "value": result.output,
                 "retcode": result.retcode,
                 "_meta": rec,
             }

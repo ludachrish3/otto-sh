@@ -196,7 +196,7 @@ async def _assert_reachable(element: str, ip: str) -> None:
 async def _root(host: UnixHost, cmd: str) -> None:
     """Run *cmd* on *host* with sudo; assert it actually succeeded (fixture setup only)."""
     result = (await host.run(cmd, sudo=True, log=LogMode.QUIET)).only
-    assert result.is_ok, f"{host.id}: {cmd!r} failed: {result.value!r}"
+    assert result.is_ok, f"{host.id}: {cmd!r} failed: {result.output!r}"
 
 
 async def _root_best_effort(host: UnixHost, cmd: str) -> None:
@@ -220,13 +220,13 @@ async def _avg_rtt_ms(host: UnixHost, target_ip: str) -> float:
     result = await exec_own(
         host, f"ping -c 3 -i 0.3 -W 2 {target_ip}", timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET
     )
-    assert result.is_ok, f"ping {target_ip} from {host.id!r} failed: {result.value!r}"
+    assert result.is_ok, f"ping {target_ip} from {host.id!r} failed: {result.output!r}"
     marker = "rtt min/avg/max/mdev"
-    for line in result.value.splitlines():
+    for line in result.output.splitlines():
         if marker in line:
             return float(line.split("=")[1].split("/")[1])
     raise AssertionError(
-        f"no {marker!r} line in ping output from {host.id!r} to {target_ip}: {result.value!r}"
+        f"no {marker!r} line in ping output from {host.id!r} to {target_ip}: {result.output!r}"
     )
 
 
@@ -270,7 +270,7 @@ async def impair_lab():
             await exec_own(
                 test3, "sysctl -n net.ipv4.ip_forward", timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET
             )
-        ).value
+        ).output
         await _root(test3, "sysctl -w net.ipv4.ip_forward=1")
 
         await _root(test1, f"ip route add {_VLAN200_NET} via {_TEST3_VLAN100_IP}")
@@ -333,17 +333,17 @@ async def _assert_bed_hygiene() -> None:
             ps_result = await exec_own(
                 host, IMPAIR_PS_COMMAND, timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET
             )
-            timers = parse_impair_ps(ps_result.value)
+            timers = parse_impair_ps(ps_result.output)
             if timers:
                 leaks.append(f"{host.id}: leftover otto-impair timers {timers!r}")
 
             qdisc_result = await exec_own(
                 host, "tc qdisc show dev eth1", timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET
             )
-            if parse_qdisc_show(qdisc_result.value) is not None:
+            if parse_qdisc_show(qdisc_result.output) is not None:
                 leaks.append(
                     f"{host.id}: mgmt interface eth1 still carries a netem qdisc: "
-                    f"{qdisc_result.value!r}"
+                    f"{qdisc_result.output!r}"
                 )
 
             # Two separate commands: a pgrep pattern must not appear literally
@@ -352,14 +352,14 @@ async def _assert_bed_hygiene() -> None:
                 check_result = await exec_own(
                     host, probe, timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET
                 )
-                left = [ln for ln in check_result.value.splitlines() if "otto-check-" in ln]
+                left = [ln for ln in check_result.output.splitlines() if "otto-check-" in ln]
                 if left:
                     leaks.append(f"{host.id}: otto link check left behind: {left!r}")
 
             link_result = await exec_own(
                 host, "ip -o link show", timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET
             )
-            link_text = link_result.value
+            link_text = link_result.output
             leaks.extend(
                 f"{host.id}: {dev!r} still present"
                 for dev in (_VLAN100_DEV, _VLAN200_DEV)
@@ -368,7 +368,7 @@ async def _assert_bed_hygiene() -> None:
 
             if host.id == _TEST3:
                 forward_result = await host.run("iptables -S FORWARD", sudo=True, log=LogMode.QUIET)
-                forward_text = forward_result.only.value
+                forward_text = forward_result.only.output
                 if _VLAN100_DEV in forward_text or _VLAN200_DEV in forward_text:
                     leaks.append(
                         f"{host.id}: FORWARD chain still references a VLAN sub-interface: "
@@ -478,8 +478,8 @@ async def test_inpath_placements_and_endpoint_purity(impair_lab: Lab) -> None:
         purity = await exec_own(
             test1, f"tc qdisc show dev {_VLAN100_DEV}", timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET
         )
-        assert parse_qdisc_show(purity.value) is None, (
-            f"test1's {_VLAN100_DEV} must stay pure in in-path mode, got: {purity.value!r}"
+        assert parse_qdisc_show(purity.output) is None, (
+            f"test1's {_VLAN100_DEV} must stay pure in in-path mode, got: {purity.output!r}"
         )
     finally:
         await repair_link(impair_lab, ident="dataplane")
@@ -534,7 +534,7 @@ async def test_expire_self_heals(impair_lab: Lab) -> None:
         ps_result = await exec_own(
             test1, IMPAIR_PS_COMMAND, timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET
         )
-        timers = [t for t in parse_impair_ps(ps_result.value) if t.link_id == "edge"]
+        timers = [t for t in parse_impair_ps(ps_result.output) if t.link_id == "edge"]
         assert not timers, f"expire timer for 'edge' still running on test1: {timers!r}"
     finally:
         await repair_link(impair_lab, ident="edge")
@@ -599,7 +599,7 @@ async def test_merge_and_out_of_band_clear(impair_lab: Lab) -> None:
         oob = (
             await test1.run(f"tc qdisc del dev {_VLAN100_DEV} root", sudo=True, log=LogMode.QUIET)
         ).only
-        assert oob.is_ok, f"out-of-band tc qdisc del on test1 failed: {oob.value!r}"
+        assert oob.is_ok, f"out-of-band tc qdisc del on test1 failed: {oob.output!r}"
 
         states = await read_link_states(impair_lab)
         edge_state = next(s for s in states if s.link.id == "edge")
@@ -673,9 +673,9 @@ async def test_scoped_impair_readback_and_pristine_repair(impair_lab: Lab) -> No
     qdisc = await exec_own(
         test1, f"tc qdisc show dev {_VLAN100_DEV}", timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET
     )
-    line = qdisc.value.splitlines()[0] if qdisc.value else ""
-    assert "prio 1:" not in line, f"expected pristine root after bare repair, got: {qdisc.value!r}"
-    assert "netem" not in line, f"expected pristine root after bare repair, got: {qdisc.value!r}"
+    line = qdisc.output.splitlines()[0] if qdisc.output else ""
+    assert "prio 1:" not in line, f"expected pristine root after bare repair, got: {qdisc.output!r}"
+    assert "netem" not in line, f"expected pristine root after bare repair, got: {qdisc.output!r}"
 
 
 # ---------------------------------------------------------------------------
@@ -698,8 +698,8 @@ async def _tcp_rtt_ms(host: UnixHost, target_ip: str, port: int) -> float:
         "EOF"
     )
     result = await exec_own(host, cmd, timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET)
-    assert result.is_ok, f"tcp echo to {target_ip}:{port} failed: {result.value!r}"
-    return float(result.value)
+    assert result.is_ok, f"tcp echo to {target_ip}:{port} failed: {result.output!r}"
+    return float(result.output)
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -827,9 +827,9 @@ async def test_range_dst_selector_live(impair_lab: Lab) -> None:
         qdisc = await exec_own(
             test1, f"tc qdisc show dev {_VLAN100_DEV}", timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET
         )
-        first = qdisc.value.splitlines()[0] if qdisc.value else ""
-        assert "prio 1:" not in first, qdisc.value
-        assert "netem" not in first, qdisc.value
+        first = qdisc.output.splitlines()[0] if qdisc.output else ""
+        assert "prio 1:" not in first, qdisc.output
+        assert "netem" not in first, qdisc.output
     finally:
         for port in (_SCOPED_PORT, _CLEAN_PORT):
             await _root_best_effort(test3, f"pkill -f '{argv_pattern(f'TCP4-LISTEN:{port}')}'")
@@ -894,7 +894,7 @@ async def test_scoped_expire_clears_only_its_selector(impair_lab: Lab) -> None:
         )
         stale = [
             t
-            for t in parse_impair_ps(ps_result.value)
+            for t in parse_impair_ps(ps_result.output)
             if t.link_id == "edge" and t.selector == expire_sel
         ]
         assert not stale, f"expired selector's timer still running: {stale!r}"
@@ -990,9 +990,9 @@ async def test_narrower_nested_selector_outranks_its_wide_parent(impair_lab: Lab
         qdisc = await exec_own(
             test1, f"tc qdisc show dev {_VLAN100_DEV}", timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET
         )
-        first = qdisc.value.splitlines()[0] if qdisc.value else ""
-        assert "prio 1:" not in first, qdisc.value
-        assert "netem" not in first, qdisc.value
+        first = qdisc.output.splitlines()[0] if qdisc.output else ""
+        assert "prio 1:" not in first, qdisc.output
+        assert "netem" not in first, qdisc.output
     finally:
         await _root_best_effort(test3, f"pkill -f '{argv_pattern(f'TCP4-LISTEN:{_NARROW_PORT}')}'")
 
@@ -1020,7 +1020,7 @@ async def _check_netns_left(host: UnixHost) -> str:
         timeout=_HOST_CMD_TIMEOUT,
         log=LogMode.QUIET,
     )
-    return result.value
+    return result.output
 
 
 @pytest.mark.asyncio(loop_scope="module")

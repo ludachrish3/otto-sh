@@ -77,7 +77,7 @@ class RecordingHost(BaseHost):
         self._scripted_exec.append(
             CommandResult(
                 status=Status.Success if ok else Status.Failed,
-                value=output,
+                output=output,
                 retcode=0 if ok else 1,
             )
         )
@@ -85,7 +85,7 @@ class RecordingHost(BaseHost):
     def _next_exec_result(self, cmd: str) -> CommandResult:
         if self._scripted_exec:
             return replace(self._scripted_exec.pop(0), command=cmd)
-        return CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
     async def _exec_one(
         self,
@@ -250,7 +250,7 @@ class PlanRecorder(UnixHost):
         for item in items:
             cmd = item if isinstance(item, str) else item.cmd
             self.lines.append(f"sudo {cmd}" if sudo else cmd)
-            results.append(CommandResult(status=Status.Success, value="", command=cmd, retcode=0))
+            results.append(CommandResult(status=Status.Success, output="", command=cmd, retcode=0))
         return Results.collect(items=results)
 
     async def _exec_in_turn(self, cmd, *, sudo, **kwargs):  # ty: ignore[invalid-method-override] — the recorder narrows the vocabulary
@@ -274,7 +274,7 @@ class PlanRecorder(UnixHost):
         self.lines.append(cmd)
         queued = self._scripts.get(cmd)
         output = queued.pop(0) if queued else ""
-        return CommandResult(status=Status.Success, value=output, command=cmd, retcode=0)
+        return CommandResult(status=Status.Success, output=output, command=cmd, retcode=0)
 
 
 class EmbeddedPlanRecorder(RecordingHost):

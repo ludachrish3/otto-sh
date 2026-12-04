@@ -11,7 +11,7 @@ from otto.result import CommandResult
 
 
 def crossed(results: "Sequence[CommandResult]", tokens: "Sequence[str]") -> "list[str]":
-    """One sentence per result whose value lacks its own token or carries another call's.
+    """One sentence per result whose output lacks its own token or carries another call's.
 
     *results* and *tokens* are in call order: the i-th result answers the
     call that printed the i-th token. An empty list is the contract's pass.
@@ -21,10 +21,10 @@ def crossed(results: "Sequence[CommandResult]", tokens: "Sequence[str]") -> "lis
     )
     problems: list[str] = []
     for i, (result, token) in enumerate(zip(results, tokens, strict=True)):
-        others = [other for other in tokens if other != token and other in result.value]
-        if token not in result.value or others:
+        others = [other for other in tokens if other != token and other in result.output]
+        if token not in result.output or others:
             problems.append(
-                f"call {i} printed {token!r} but its value is {result.value!r}"
+                f"call {i} printed {token!r} but its output is {result.output!r}"
                 + (f", which carries {others}" if others else "")
             )
     return problems

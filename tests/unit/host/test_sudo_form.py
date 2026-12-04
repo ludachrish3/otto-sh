@@ -162,7 +162,7 @@ def _record_exec_one(host, results: "list[CommandResult | BaseException]"):
         r = (
             results.pop(0)
             if results
-            else CommandResult(status=Status.Success, value="", command=cmd, retcode=0)
+            else CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
         )
         if isinstance(r, BaseException):
             raise r
@@ -174,7 +174,7 @@ def _record_exec_one(host, results: "list[CommandResult | BaseException]"):
 
 def _ok(retcode: int = 0, *, timed_out: bool = False) -> CommandResult:
     status = Status.Success if retcode == 0 else Status.Failed
-    return CommandResult(status=status, value="", command="", retcode=retcode, timed_out=timed_out)
+    return CommandResult(status=status, output="", command="", retcode=retcode, timed_out=timed_out)
 
 
 @pytest.mark.asyncio
@@ -316,9 +316,9 @@ async def test_an_unconfigured_host_probes_its_sudo_and_the_exec_follows(
         reader = await host.exec("cat; echo otto-cf-eof", sudo=True)
         assert s.alive
     assert host._userland().sudo_form(login="admin") == form
-    assert (r.retcode, r.value.splitlines()[-2:]) == (0, ["root", second or getpass.getuser()]), r
+    assert (r.retcode, r.output.splitlines()[-2:]) == (0, ["root", second or getpass.getuser()]), r
     # The stdin reader read nothing: the only output is its own marker.
-    assert (reader.retcode, reader.value.splitlines()) == (0, ["otto-cf-eof"]), reader
+    assert (reader.retcode, reader.output.splitlines()) == (0, ["otto-cf-eof"]), reader
 
 
 @pytest.mark.asyncio
@@ -330,7 +330,7 @@ async def test_a_wrong_password_is_typed_once_and_leaves_nothing_pending(tmp_pat
             await host.exec("true", sudo=True)
         after = await s.exec_("echo alive", timeout=5)
     assert not host._userland().sudo_form_known(login="admin")
-    assert (after.timed_out, after.value) == (False, "alive")
+    assert (after.timed_out, after.output) == (False, "alive")
     # The probe's one answer, and no second attempt by the exec in that call.
     assert _reads(tmp_path) == 1
 
@@ -342,7 +342,7 @@ async def test_a_validate_host_on_a_sudo_without_timestamp_is_refused_as_declare
     async with _on_a_real_shell(host, env) as s:
         r = await host.exec("id -un", sudo=True)
         assert s.alive
-    assert (r.retcode, r.value.endswith("sudo: a password is required")) == (1, True), r
+    assert (r.retcode, r.output.endswith("sudo: a password is required")) == (1, True), r
 
 
 def _reads(tmp_path) -> int:
@@ -360,7 +360,7 @@ async def test_the_first_exec_answers_at_most_once_for_the_probe_and_once_for_th
     host = await _host_with_userland("sudo", _ADMIN)
     async with _on_a_real_shell(host, env):
         r = await host.exec("id -un", sudo=True)
-    assert (r.retcode, r.value.splitlines()[-1].endswith("root")) == (0, True), r
+    assert (r.retcode, r.output.splitlines()[-1].endswith("root")) == (0, True), r
     assert _reads(tmp_path) == answers
 
 
@@ -373,7 +373,7 @@ async def test_the_stand_in_refusing_the_session_s_shell_resolves_to_validate(tm
     async with _on_a_real_shell(host, env | {"SHELL": "/bin/bash"}):
         r = await host.exec("id -un", sudo=True)
     assert host._userland().as_lab_json(sudo_login="admin")["sudo_form"] == SUDO_FORM_VALIDATE
-    assert (r.retcode, r.value.splitlines()[-1]) == (0, "root"), r
+    assert (r.retcode, r.output.splitlines()[-1]) == (0, "root"), r
 
 
 @pytest.mark.asyncio
@@ -402,8 +402,8 @@ async def test_a_nopasswd_probe_types_nothing_and_measures_shell(tmp_path):
         r = await host.exec("cat; echo otto-cf-eof", sudo=True)
         after = await s.exec_("echo alive", timeout=5)
     assert host._userland().as_lab_json(sudo_login="admin")["sudo_form"] == SUDO_FORM_SHELL
-    assert (r.retcode, r.value) == (0, "otto-cf-eof"), r
-    assert (_reads(tmp_path), after.value) == (0, "alive")
+    assert (r.retcode, r.output) == (0, "otto-cf-eof"), r
+    assert (_reads(tmp_path), after.output) == (0, "alive")
 
 
 # ---------------------------------------------------------------------------
@@ -453,9 +453,9 @@ async def test_a_single_attempt_sudo_gets_exactly_one_answer_in_the_call(
                 await host.exec("id -un", sudo=True)
         else:
             r = await host.exec("id -un", sudo=True)
-            assert (r.retcode, r.value.splitlines()[-1]) == (0, "root"), r
+            assert (r.retcode, r.output.splitlines()[-1]) == (0, "root"), r
         after = await s.exec_("echo alive", timeout=5)
-    assert after.value == "alive"
+    assert after.output == "alive"
     assert _reads(tmp_path) == 1
     userland = host._userland()
     assert userland.as_lab_json(sudo_login="admin").get("sudo_form") == form
@@ -478,7 +478,7 @@ def _per_login_sudo(host, allows_shell: "dict[str, bool]"):
         await asyncio.sleep(0)
         probe = '-l "${SHELL:-/bin/sh}"' in cmd
         retcode = _REFUSED_HELD if probe and not allows_shell[login] else 0
-        return CommandResult(status=Status.Success, value="", command=cmd, retcode=retcode)
+        return CommandResult(status=Status.Success, output="", command=cmd, retcode=retcode)
 
     host._exec_one = _exec_one
     return seen
@@ -566,6 +566,6 @@ async def test_the_probe_reads_the_timestamp_on_the_terminal_it_authenticated_on
     async with _on_two_pooled_shells(host, env | {"SHELL": "/bin/bash"}):
         r = await host.exec("id -un", sudo=True)
     assert host._userland().as_lab_json(sudo_login="admin")["sudo_form"] == SUDO_FORM_VALIDATE
-    assert (r.retcode, r.value.splitlines()[-1].endswith("root")) == (0, True), r
+    assert (r.retcode, r.output.splitlines()[-1].endswith("root")) == (0, True), r
     # One answer for the probe, one for the exec on the other terminal.
     assert _reads(tmp_path) == 2

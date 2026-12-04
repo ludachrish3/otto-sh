@@ -54,7 +54,7 @@ rather than exercised here:
             "print(f'{sys.version_info[0]}.{sys.version_info[1]}')",
             parse=Version,
         )
-        result.value.major  # 3
+        result.parsed.major  # 3
 
 A proxied login (the login-proxy half of this feature — see
 :mod:`otto.examples.login_proxy`) composes transparently: pass ``user=`` to

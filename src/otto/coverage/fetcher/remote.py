@@ -193,7 +193,7 @@ async def _take_archive(
     output — a ``$TMPDIR`` path or a login banner may contain either.
     """
     dest = layout.cov_product_dir_in(staging_root, host.id, product.name)
-    lines = (archive.value or "").splitlines()
+    lines = archive.output.splitlines()
     remote_tar = next(
         (line[len(_ARCHIVE_MARK) :].strip() for line in lines if line.startswith(_ARCHIVE_MARK)),
         "",

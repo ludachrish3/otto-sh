@@ -636,10 +636,10 @@ async def _build_for(units: "list[_ProjectUnit]", parent: UnixHost) -> None:
         results = await build_images(project=unit.project, parent=parent)
         for name, built in results.items():
             if not built.is_ok:
-                # value, not msg: the captured build output is the diagnosis.
+                # output, not msg: the captured build output is the diagnosis.
                 raise HostCommandError(
                     f"build for image {name!r} of project {unit.project.name!r} failed "
-                    f"before the use-case stack came up: {built.result.value}"
+                    f"before the use-case stack came up: {built.result.output}"
                 )
 
 
@@ -1302,7 +1302,7 @@ async def teardown(
             ran.append(result)
             if not result.is_ok:
                 logger.error(
-                    f"[docker] `{verb}` failed for {proj} on {parent_host.id}: {result.value}"
+                    f"[docker] `{verb}` failed for {proj} on {parent_host.id}: {result.output}"
                 )
         await unregister_container_hosts(resolution.lab, prefix, services=wanted)
         hosts[host_id] = ran
@@ -1419,7 +1419,7 @@ async def deployed(
             else:
                 if report is not None and not report.ok:
                     detail = "; ".join(
-                        f"{host}: " + " | ".join(f"{r.command}: {r.value}" for r in results)
+                        f"{host}: " + " | ".join(f"{r.command}: {r.output}" for r in results)
                         for host, results in report.failed.items()
                     )
                     message = (

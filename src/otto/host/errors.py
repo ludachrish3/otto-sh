@@ -10,7 +10,7 @@ both paths name the one class.
 
 There is a THIRD outcome that is not defined here: ``CommandNotRunError``, for
 a command a dry run declined to issue, lives in ``otto.result`` next to the
-only thing that raises it (``NotRunResult.value``). It cannot live here —
+only thing that raises it (``NotRunResult.output``). It cannot live here —
 ``otto.result`` would have to import this module to raise it, and this module
 imports ``CommandResult`` from ``otto.result``, so the edge is a circular
 import at runtime and a layering inversion in ``tach.toml`` (``otto.host``
