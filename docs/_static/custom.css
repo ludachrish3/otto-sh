@@ -68,8 +68,52 @@ label.md-header__button[for="__search"] {
   flex: 0 1 24rem;
   min-width: 10rem;
   margin-left: 0.8rem;
+  /* Every colour Pagefind draws with follows the theme's palette, light or
+     dark ("slate"), as the theme's own toggle sets it. Pagefind's own dark
+     colours follow the OS preference only, so they could disagree with the
+     page: dark results on a light page, or the reverse. */
   --pf-text: var(--md-default-fg-color);
+  --pf-text-secondary: var(--md-default-fg-color--light);
+  --pf-text-muted: var(--md-default-fg-color--light);
   --pf-background: var(--md-default-bg-color);
+  --pf-hover: var(--md-default-fg-color--lightest);
+  --pf-border: var(--md-default-fg-color--lightest);
+  --pf-border-focus: var(--md-accent-fg-color);
+  --pf-outline-focus: var(--md-accent-fg-color);
+  --pf-mark: var(--md-accent-fg-color);
+  --pf-skeleton: var(--md-default-fg-color--lightest);
+  --pf-skeleton-shine: var(--md-default-fg-color--lighter);
+  --pf-border-radius: 0.1rem;
+}
+.otto-search .pf-searchbox-input-wrapper,
+.otto-search .pf-dropdown-trigger,
+.otto-search .pf-dropdown-clear {
+  /* In the header, the search box and the Area button look as otto 0.20's
+     search did: a dark wash over the header colour with the header's light
+     text, and a lighter wash on hover. Pagefind's own rules outrank any
+     selector here, so its variables are set instead of its properties. */
+  --pf-background: rgba(0, 0, 0, 0.26);
+  --pf-text: var(--md-primary-bg-color);
+  --pf-text-secondary: var(--md-primary-bg-color--light);
+  --pf-text-muted: var(--md-primary-bg-color--light);
+  --pf-hover: hsla(0, 0%, 100%, 0.12);
+  --pf-border: transparent;
+}
+.otto-search .pf-searchbox-input-wrapper:hover,
+.otto-search .pf-dropdown-trigger:hover {
+  --pf-background: hsla(0, 0%, 100%, 0.12);
+}
+/* Once the box has focus it takes the page's own colours, as the results
+   under it do. */
+.otto-search .pf-searchbox-input-wrapper:focus-within {
+  --pf-background: var(--md-default-bg-color);
+  --pf-text: var(--md-default-fg-color);
+  --pf-text-secondary: var(--md-default-fg-color--light);
+  --pf-text-muted: var(--md-default-fg-color--light);
+  --pf-hover: var(--md-default-fg-color--lightest);
+}
+.otto-search .pf-dropdown-clear:hover {
+  --pf-text-secondary: var(--md-primary-bg-color);
 }
 .md-search.otto-search {
   align-items: center;
