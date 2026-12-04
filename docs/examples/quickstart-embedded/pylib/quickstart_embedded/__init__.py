@@ -1,9 +1,11 @@
 """The embedded track's project code: call an exported function of the loaded extension.
 
 otto imports this module at startup (``init`` in ``.otto/settings.toml``), so
-the options classes it registers put their flags on the commands they name.
+the options classes it registers put their flags on the commands they name, and
+its two instructions are ``otto run`` commands.
 """
 
+import json
 import logging
 
 import otto
@@ -16,13 +18,23 @@ class CallError(RuntimeError):
     """The extension's function did not run."""
 
 
+def _timeout() -> float:
+    """Return the ``--embedded-timeout`` in force: tests and instructions both come through here."""
+    from .options import EmbeddedOptions
+
+    return otto.get_options(EmbeddedOptions).embedded_timeout
+
+
 async def call_fn(product: str, fn: str) -> str:
-    """Run ``fn`` of the extension named ``product`` on dut; return what it printed."""
+    """Run ``fn`` of the extension named ``product`` on dut; return what it printed.
+
+    The call may take ``--embedded-timeout`` seconds.
+    """
     dut = get_host("dut")
     loader = getattr(dut, "loader", None)
     if loader is None:
         raise CallError("dut declares no binary loader")
-    result = await dut.exec(loader.call_command(product, fn))
+    result = await dut.exec(loader.call_command(product, fn), timeout=_timeout())
     if loader.reports_not_loaded(result.value, product):
         raise CallError(f"extension {product} is not loaded on dut")
     if not result.is_ok:
@@ -37,37 +49,44 @@ otto.register_options("quickstart_embedded.options:EmbeddedOptions", verbs=otto.
 otto.register_options("quickstart_embedded.options:EmbeddedSuiteOptions", verbs=["test"])
 otto.register_options("quickstart_embedded.options:EmbeddedRunOptions", verbs=["run"])
 otto.register_options(
-    "quickstart_embedded.options:EmbeddedGreetOptions", verbs=["run embedded-greet"]
+    "quickstart_embedded.options:EmbeddedCallOptions", verbs=["run embedded-call"]
 )
 
 logger = logging.getLogger(__name__)
 
-
-@instruction("embedded-greet")
-async def greet(ctx: OttoContext) -> None:
-    """Greet someone, with no host.
-
-    It takes ``--embedded-greeting`` (every command), ``--embedded-loud`` (every
-    instruction) and ``--embedded-name`` (this instruction alone).
-    """
-    from .options import EmbeddedGreetOptions, EmbeddedOptions, EmbeddedRunOptions
-
-    greeting = ctx.options(EmbeddedOptions).embedded_greeting
-    text = f"{greeting}, {ctx.options(EmbeddedGreetOptions).embedded_name}"
-    logger.info(text.upper() if ctx.options(EmbeddedRunOptions).embedded_loud else text)
+PRINTED = {
+    "op_clamp_lo": "op_clamp_lo=0",
+    "op_clamp_in": "op_clamp_in=7",
+    "op_div_ok": "op_div_ok=0,5",
+    "op_div_zero": "op_div_zero=-1,0",
+}
+"""What each exported function prints, as the logic computes it."""
 
 
-@instruction("embedded-wave")
-async def wave(ctx: OttoContext) -> None:
-    """Log the greeting alone, with no host.
+def _report(ctx: OttoContext, result: "dict[str, object]", text: str) -> None:
+    """Log *text*, or *result* as one JSON object under ``--embedded-json``."""
+    from .options import EmbeddedRunOptions
 
-    It takes ``--embedded-greeting`` and ``--embedded-loud``; ``--embedded-name`` is
-    ``embedded-greet``'s alone.
-    """
-    from .options import EmbeddedOptions, EmbeddedRunOptions
+    logger.info(json.dumps(result) if ctx.options(EmbeddedRunOptions).embedded_json else text)
 
-    text = ctx.options(EmbeddedOptions).embedded_greeting
-    logger.info(text.upper() if ctx.options(EmbeddedRunOptions).embedded_loud else text)
+
+@instruction("embedded-call")
+async def call(ctx: OttoContext) -> None:
+    """Call ``--embedded-fn`` of the extension on dut, and log what the board printed."""
+    from .options import EmbeddedCallOptions
+
+    fn = ctx.options(EmbeddedCallOptions).embedded_fn
+    printed = (await call_fn("mathops", fn)).strip()
+    _report(ctx, {"fn": fn, "printed": printed}, f"{fn} printed {printed!r}")
+
+
+@instruction("embedded-check")
+async def check(ctx: OttoContext) -> None:
+    """Call each exported function on dut, and fail unless each prints its known result."""
+    wrong = [fn for fn, line in PRINTED.items() if line not in await call_fn("mathops", fn)]
+    if wrong:
+        raise RuntimeError(f"on dut, {', '.join(wrong)} printed the wrong result")
+    _report(ctx, {"checked": list(PRINTED)}, f"all {len(PRINTED)} functions printed their results")
 
 
 # doc: end option-registrations

@@ -305,22 +305,33 @@ def test_the_e2e_test_runs_under_ensure_installed():
     assert '@pytest.mark.ensure("installed")' in source
 
 
-def _helper() -> ModuleType:
-    """Load the example's helper alone, with a stand-in for the lab lookup."""
+TIMEOUT = 12.5
+"""The stand-in ``--embedded-timeout`` read: test_quickstart_options.py tests the real one."""
+
+
+def _helper(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """Load the example's helper alone, with a stand-in for the lab lookup.
+
+    Alone, it has no package to read ``options`` from, so its
+    ``--embedded-timeout`` read gives :data:`TIMEOUT`.
+    """
     path = EXAMPLE / "pylib" / "quickstart_embedded" / "__init__.py"
     spec = importlib.util.spec_from_file_location("qs_embedded_helper_under_test", path)
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "_timeout", lambda: TIMEOUT)
     return module
 
 
-def _dut(result: CommandResult, loader: object) -> "tuple[SimpleNamespace, list[str]]":
-    calls: list[str] = []
+def _dut(
+    result: CommandResult, loader: object
+) -> "tuple[SimpleNamespace, list[tuple[str, float]]]":
+    calls: list[tuple[str, float]] = []
 
-    async def exec_(cmd: str) -> CommandResult:
-        calls.append(cmd)
+    async def exec_(cmd: str, *, timeout: float) -> CommandResult:
+        calls.append((cmd, timeout))
         return result
 
     return SimpleNamespace(exec=exec_, loader=loader), calls
@@ -336,17 +347,17 @@ class _Loader:
 
 @pytest.mark.asyncio
 async def test_the_helper_asks_the_loader_for_the_command_and_returns_the_output(monkeypatch):
-    helper = _helper()
+    helper = _helper(monkeypatch)
     ok = CommandResult(status=Status.Success, value="op=1\n", command="", retcode=0)
     dut, calls = _dut(ok, _Loader())
     monkeypatch.setattr(helper, "get_host", lambda _name: dut)
     assert await helper.call_fn("ext", "op_a") == "op=1\n"
-    assert calls == ["CALL ext op_a"]
+    assert calls == [("CALL ext op_a", TIMEOUT)]  # bounded by --embedded-timeout
 
 
 @pytest.mark.asyncio
 async def test_the_helper_names_an_extension_that_is_not_resident(monkeypatch):
-    helper = _helper()
+    helper = _helper(monkeypatch)
     gone = CommandResult(status=Status.Failed, value="No such extension ext", command="", retcode=1)
     dut, _ = _dut(gone, _Loader())
     monkeypatch.setattr(helper, "get_host", lambda _name: dut)
@@ -356,7 +367,7 @@ async def test_the_helper_names_an_extension_that_is_not_resident(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_the_helper_refuses_a_failed_call_and_a_host_with_no_loader(monkeypatch):
-    helper = _helper()
+    helper = _helper(monkeypatch)
     bad = CommandResult(status=Status.Failed, value="boom", command="", retcode=1)
     dut, _ = _dut(bad, _Loader())
     monkeypatch.setattr(helper, "get_host", lambda _name: dut)

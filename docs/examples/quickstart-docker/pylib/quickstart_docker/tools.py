@@ -2,6 +2,7 @@
 
 from typing import Any
 
+import otto
 from otto.host import Host
 from otto.lab import get_host
 
@@ -11,6 +12,13 @@ PARENT = "docker-host"
 
 class ToolFailedError(RuntimeError):
     """A tool failed: a non-zero exit, a timeout, a kill or a lost session."""
+
+
+def _timeout() -> float:
+    """Return the ``--docker-timeout`` in force: tests and instructions both come through here."""
+    from .options import DockerOptions
+
+    return otto.get_options(DockerOptions).docker_timeout
 
 
 def _find(name: str) -> "tuple[str, Host, Any]":
@@ -37,7 +45,8 @@ async def run_tool(name: str, args: str) -> str:
     wordcount and shout run in the compose container with both variables set.
     banner runs in its own container through `docker exec` on the parent, and
     adds nothing: otto set both variables on that container's `docker run`.
-    ``args`` is shell text: quote what needs it.
+    ``args`` is shell text: quote what needs it. The tool may run for
+    ``--docker-timeout`` seconds.
     """
     host_id, host, product = _find(name)
     if product.kind == "docker_image":
@@ -47,7 +56,7 @@ async def run_tool(name: str, args: str) -> str:
             f"GCOV_PREFIX={product.cov_dir} GCOV_PREFIX_STRIP={product.gcov_prefix_strip} "
             f"/opt/quickstart/{name} {args}"
         )
-    result = await host.exec(command)
+    result = await host.exec(command, timeout=_timeout())
     if not result.is_ok:
         if result.timed_out:
             why = "timed out"

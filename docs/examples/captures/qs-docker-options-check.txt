@@ -1,0 +1,16 @@
+$ otto --lab example_lab run docker-check --docker-json --docker-timeout 60
+INFO     fleet of interest: 2 of 3 lab hosts (1 project(s), 0 excluded)
+INFO     @docker-host   | docker ps -q --filter
+         label=com.docker.compose.project=example_lab-quickstart-docs --filter
+         label=com.docker.compose.service=tools --filter label=com.docker.compose.oneoff=False
+INFO     @docker-host > | <id>
+INFO     @docker-host:tools   | GCOV_PREFIX=/tmp/wordcount GCOV_PREFIX_STRIP=3
+         /opt/quickstart/wordcount one two three
+INFO     @docker-host:tools > | 3
+INFO     @docker-host:tools   | GCOV_PREFIX=/tmp/shout GCOV_PREFIX_STRIP=3 /opt/quickstart/shout hey
+INFO     @docker-host:tools > | HEY
+INFO     @docker-host   | docker exec quickstart-banner /opt/quickstart/banner one two
+INFO     @docker-host > | [2] one two
+INFO     {"wordcount": "3", "shout": "HEY", "banner": "[2] one two"}
+
+Output directory: /tmp/otto-gs/xdir/run/<run>_docker_check

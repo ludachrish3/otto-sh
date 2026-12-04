@@ -315,9 +315,8 @@ where `otto test` finds this page's tests ({doc}`../../configuration/settings`):
 :end-before: "# doc: begin option-registrations"
 ```
 
-The rest of the init module registers the classes of the project's
-`options.py`, which shows the four kinds of options class, and defines two
-hostless instructions that read them ({doc}`../shared-setup`).
+The rest of the init module registers the project's options classes and
+defines two instructions: [Options](#options), below.
 
 A test monitors the lab's Unix hosts (here just `dut`, see
 {doc}`../selecting-hosts`) while `shout` runs, then checks that the metric
@@ -342,6 +341,76 @@ otto --lab example_lab test --no-cov --no-random TestMonitoring
 
 {doc}`../../extend/custom-parsers` covers project-level parsers, and
 {doc}`../../cli/monitor/live` covers watching a lab live.
+
+## Options
+
+The project declares four options classes, one of each kind
+([Options](../shared-setup.md#options)), and each one drives the tools on
+`dut`:
+
+```{literalinclude} ../../examples/quickstart-shell/pylib/quickstart_shell/options.py
+:language: python
+:caption: pylib/quickstart_shell/options.py
+:start-after: "# doc: begin option-kinds"
+:end-before: "# doc: end option-kinds"
+```
+
+`--shell-timeout` is read by `run_tool`, the helper in
+[An end-to-end test](#an-end-to-end-test), which passes it to `dut.exec`.
+The class is registered for every command, but only `otto test` and
+`otto run` reach the helper; other commands accept the flag and ignore it.
+[Which commands run which hook](../options-advanced.md#which-commands-run-which-hook) shows how a flag reaches every command for real.
+
+The init module registers the classes by name, and defines two instructions
+that run the tools. Both read `--shell-json`; only `shell-count` takes
+`--shell-text`:
+
+```{literalinclude} ../../examples/quickstart-shell/pylib/quickstart_shell/__init__.py
+:language: python
+:caption: pylib/quickstart_shell/\_\_init\_\_.py
+:start-after: "# doc: begin option-registrations"
+:end-before: "# doc: end option-registrations"
+```
+
+Count the words of a line with `wordcount` on `dut`:
+
+```bash
+otto --lab example_lab run shell-count --shell-text "one two three"
+```
+
+```{literalinclude} ../../examples/captures/qs-shell-options-count.txt
+:language: text
+```
+
+Check both tools, with the result as JSON and a longer timeout:
+
+```bash
+otto --lab example_lab run shell-check --shell-json --shell-timeout 60
+```
+
+```{literalinclude} ../../examples/captures/qs-shell-options-check.txt
+:language: text
+```
+
+`--shell-text` belongs to `shell-count` alone: `otto run shell-check
+--shell-text x` stops with `No such option`.
+
+A test reads the `otto test` class:
+
+```{literalinclude} ../../examples/quickstart-shell/tests/test_option_kinds.py
+:language: python
+:caption: tests/test_option_kinds.py
+```
+
+```bash
+otto --lab example_lab test --no-cov --no-random --shell-rounds 2 TestOptionKinds
+```
+
+```{literalinclude} ../../examples/captures/qs-shell-options-test.txt
+:language: text
+```
+
+{doc}`../options-classes` explains each way to read a value.
 
 ## Clean up
 

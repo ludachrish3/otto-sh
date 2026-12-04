@@ -1,0 +1,15 @@
+$ otto --lab example_lab test --no-cov --no-random --docker-rounds 2 TestOptionKinds
+INFO     fleet of interest: 2 of 3 lab hosts (1 project(s), 0 excluded)
+======================================= test session starts ========================================
+INFO     === test_banner_answers_every_round ===
+INFO     @docker-host   | docker exec quickstart-banner /opt/quickstart/banner one two
+INFO     @docker-host > | [2] one two
+INFO     round 1: banner answered
+INFO     @docker-host   | docker exec quickstart-banner /opt/quickstart/banner one two
+INFO     @docker-host > | [2] one two
+INFO     round 2: banner answered
+
+------------- generated xml file: /tmp/otto-gs/xdir/test/<run>/junit.xml -------------
+=== 1 passed, 6 deselected in <t>s ===
+
+Output directory: /tmp/otto-gs/xdir/test/<run>

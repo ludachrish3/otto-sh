@@ -1,0 +1,15 @@
+$ otto --lab example_lab run embedded-check --embedded-json --embedded-timeout 60
+INFO     fleet of interest: 2 of 3 lab hosts (1 project(s), 0 excluded)
+INFO     Connected to <Peer 127.0.0.1 <port>>
+INFO     @dut   | llext call_fn mathops op_clamp_lo
+INFO     @dut > | op_clamp_lo=0
+INFO     @dut   | llext call_fn mathops op_clamp_in
+INFO     @dut > | op_clamp_in=7
+INFO     @dut   | llext call_fn mathops op_div_ok
+INFO     @dut > | op_div_ok=0,5
+INFO     @dut   | llext call_fn mathops op_div_zero
+INFO     @dut > | op_div_zero=-1,0
+INFO     {"checked": ["op_clamp_lo", "op_clamp_in", "op_div_ok", "op_div_zero"]}
+INFO     Connection closed to <Peer 127.0.0.1 <port>>
+
+Output directory: /tmp/otto-gs/xdir/run/<run>_embedded_check

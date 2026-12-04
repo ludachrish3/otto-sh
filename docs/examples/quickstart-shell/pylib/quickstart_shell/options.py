@@ -9,6 +9,7 @@ project shares an ``OTTOPATH`` with any other quickstart.
 from typing import Annotated
 
 import typer
+from pydantic import Field
 
 import otto
 
@@ -19,28 +20,34 @@ import otto
 class ShellOptions:
     """Flags every otto command takes (``verbs=otto.EVERY_VERB``)."""
 
-    shell_greeting: Annotated[str, typer.Option(help="What the samples greet with.")] = "hello"
+    shell_timeout: Annotated[float, typer.Option(help="Seconds each tool may run on dut.")] = Field(
+        default=30.0, gt=0
+    )
 
 
 @otto.options
 class ShellSuiteOptions:
     """Flags only ``otto test`` takes (``verbs=["test"]``)."""
 
-    shell_rounds: Annotated[int, typer.Option(help="Times the test greets.")] = 1
+    shell_rounds: Annotated[
+        int, typer.Option(help="Times TestOptionKinds runs each tool on dut.")
+    ] = 1
 
 
 @otto.options
 class ShellRunOptions:
     """Flags every ``otto run`` instruction takes (``verbs=["run"]``)."""
 
-    shell_loud: Annotated[bool, typer.Option(help="Shout the greeting.")] = False
+    shell_json: Annotated[
+        bool, typer.Option(help="Log the instruction's result as one JSON object.")
+    ] = False
 
 
 @otto.options
-class ShellGreetOptions:
-    """Flags only ``otto run shell-greet`` takes (``verbs=["run shell-greet"]``)."""
+class ShellCountOptions:
+    """Flags only ``otto run shell-count`` takes (``verbs=["run shell-count"]``)."""
 
-    shell_name: Annotated[str, typer.Option(help="Who the greeting is for.")] = "world"
+    shell_text: Annotated[str, typer.Option(help="The text shell-count counts.")] = "hello world"
 
 
 # doc: end option-kinds

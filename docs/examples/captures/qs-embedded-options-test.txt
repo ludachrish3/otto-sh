@@ -1,0 +1,20 @@
+$ otto --lab example_lab test --no-cov --no-random --embedded-rounds 2 TestOptionKinds
+INFO     fleet of interest: 2 of 3 lab hosts (1 project(s), 0 excluded)
+======================================= test session starts ========================================
+INFO     === test_the_extension_answers_every_round ===
+INFO     Connected to <Peer 127.0.0.1 <port>>
+INFO     @dut   | llext list
+INFO     @dut > | | Name             | Size         |
+INFO     @dut > | |          mathops |        48752 |
+INFO     @dut   | llext call_fn mathops op_clamp_in
+INFO     @dut > | op_clamp_in=7
+INFO     round 1: op_clamp_in printed 7
+INFO     @dut   | llext call_fn mathops op_clamp_in
+INFO     @dut > | op_clamp_in=7
+INFO     round 2: op_clamp_in printed 7
+INFO     Connection closed to <Peer 127.0.0.1 <port>>
+
+------------- generated xml file: /tmp/otto-gs/xdir/test/<run>/junit.xml -------------
+=== 1 passed, 5 deselected in <t>s ===
+
+Output directory: /tmp/otto-gs/xdir/test/<run>

@@ -1,0 +1,8 @@
+$ otto --lab example_lab run shell-count --shell-text 'one two three'
+INFO     fleet of interest: 1 of 2 lab hosts (1 project(s), 0 excluded)
+INFO     @dut   | GCOV_PREFIX=/tmp/wordcount GCOV_PREFIX_STRIP=3 /tmp/quickstart/wordcount 'one two
+         three'
+INFO     @dut > | 3
+INFO     'one two three' holds 3 word(s)
+
+Output directory: /tmp/otto-gs/xdir/run/<run>_shell_count

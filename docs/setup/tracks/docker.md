@@ -288,9 +288,8 @@ finds this page's tests ({doc}`../../configuration/settings`):
 :end-before: "# doc: end libs"
 ```
 
-`init` imports `quickstart_docker` at startup. It registers the classes of the
-project's `options.py`, which shows the four kinds of options class, and
-defines two hostless instructions that read them ({doc}`../shared-setup`).
+`init` imports `quickstart_docker` at startup. It registers the project's
+options classes and defines two instructions ([Options](#options), below).
 
 The tests run each tool through one helper:
 
@@ -465,6 +464,75 @@ leaves container hosts out of its walk ({ref}`a project's own
 containers <fleet-owned-containers>`). Monitor the parent like any Linux
 host: {doc}`../../cli/monitor/live`, and {doc}`../../extend/custom-parsers`
 for a metric of your own; {doc}`shell` shows one.
+
+## Options
+
+The project declares four options classes, one of each kind
+([Options](../shared-setup.md#options)), and each one drives the tools:
+
+```{literalinclude} ../../examples/quickstart-docker/pylib/quickstart_docker/options.py
+:language: python
+:caption: pylib/quickstart_docker/options.py
+:start-after: "# doc: begin option-kinds"
+:end-before: "# doc: end option-kinds"
+```
+
+`--docker-timeout` is read by `run_tool`, the helper in [An end-to-end
+test](#an-end-to-end-test), which passes it to `exec` on the container or
+the parent. The class is registered for every command, but only `otto test`
+and `otto run` reach the helper; other commands accept the flag and ignore it.
+[Which commands run which hook](../options-advanced.md#which-commands-run-which-hook) shows how a flag reaches every command for real.
+
+The init module registers the classes by name, and defines two instructions
+that run the tools. Both read `--docker-json`; only `docker-banner` takes
+`--docker-text`:
+
+```{literalinclude} ../../examples/quickstart-docker/pylib/quickstart_docker/__init__.py
+:language: python
+:caption: pylib/quickstart_docker/\_\_init\_\_.py
+:start-after: "# doc: begin option-registrations"
+:end-before: "# doc: end option-registrations"
+```
+
+Hand `banner` a line in its container:
+
+```bash
+otto --lab example_lab run docker-banner --docker-text "hello docker"
+```
+
+```{literalinclude} ../../examples/captures/qs-docker-options-banner.txt
+:language: text
+```
+
+Check all three tools, with the result as JSON and a longer timeout:
+
+```bash
+otto --lab example_lab run docker-check --docker-json --docker-timeout 60
+```
+
+```{literalinclude} ../../examples/captures/qs-docker-options-check.txt
+:language: text
+```
+
+`--docker-text` belongs to `docker-banner` alone: `otto run docker-check
+--docker-text x` stops with `No such option`.
+
+A test reads the `otto test` class:
+
+```{literalinclude} ../../examples/quickstart-docker/tests/test_option_kinds.py
+:language: python
+:caption: tests/test_option_kinds.py
+```
+
+```bash
+otto --lab example_lab test --no-cov --no-random --docker-rounds 2 TestOptionKinds
+```
+
+```{literalinclude} ../../examples/captures/qs-docker-options-test.txt
+:language: text
+```
+
+{doc}`../options-classes` explains each way to read a value.
 
 ## Clean up
 

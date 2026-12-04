@@ -1,0 +1,7 @@
+$ otto --lab example_lab run docker-banner --docker-text 'hello docker'
+INFO     fleet of interest: 2 of 3 lab hosts (1 project(s), 0 excluded)
+INFO     @docker-host   | docker exec quickstart-banner /opt/quickstart/banner 'hello docker'
+INFO     @docker-host > | [2] hello docker
+INFO     [2] hello docker
+
+Output directory: /tmp/otto-gs/xdir/run/<run>_docker_banner
