@@ -333,6 +333,47 @@ def test_an_open_page_shows_its_sidebar_and_pages_its_text() -> None:
     assert nav == ["overview.html", "setup/selecting-hosts.html"]
 
 
+def test_every_task_sits_in_the_file_of_its_first_answers_area() -> None:
+    """One file per area, so pull requests adding tasks elsewhere never conflict (#1599)."""
+    import tomli
+
+    misplaced = [
+        (path.name, task["id"], findability.task_area(task))
+        for path in sorted(findability.TASKS_DIR.glob("*.toml"))
+        for task in tomli.loads(path.read_text(encoding="utf-8")).get("task", [])
+        if f"{findability.task_area(task)}.toml" != path.name
+    ]
+    assert misplaced == [], "move each task to the file of its area (scripts/findability_tasks/)"
+
+
+def test_a_task_id_repeated_across_files_is_refused(tmp_path: pathlib.Path) -> None:
+    entry = '[[task]]\nid = "dup"\nask = "?"\nanswers = ["{page}"]\nsource = "#1"\n'
+    (tmp_path / "cli.toml").write_text(entry.format(page="cli/index"))
+    (tmp_path / "setup.toml").write_text(entry.format(page="setup/index"))
+    with pytest.raises(findability.StudyError, match=r"dup is in cli\.toml and setup\.toml"):
+        findability.load_tasks(tmp_path)
+
+
+def test_a_task_id_repeated_in_one_file_is_refused(tmp_path: pathlib.Path) -> None:
+    entry = '[[task]]\nid = "dup"\nask = "?"\nanswers = ["cli/index"]\nsource = "#1"\n'
+    (tmp_path / "cli.toml").write_text(entry + "\n" + entry)
+    with pytest.raises(findability.StudyError, match=r"dup is twice in cli\.toml"):
+        findability.load_tasks(tmp_path)
+
+
+def test_a_directory_with_no_task_file_is_refused(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(findability.StudyError, match="no task file"):
+        findability.load_tasks(tmp_path)
+
+
+def test_the_area_files_are_read_as_one_set(tmp_path: pathlib.Path) -> None:
+    entry = '[[task]]\nid = "{id}"\nask = "?"\nanswers = ["{page}"]\nsource = "#1"\n'
+    (tmp_path / "start.toml").write_text(entry.format(id="b", page="installation"))
+    (tmp_path / "cli.toml").write_text(entry.format(id="a", page="cli/index"))
+    (tmp_path / "README.md").write_text("not a task file")
+    assert [t["id"] for t in findability.load_tasks(tmp_path)] == ["a", "b"]
+
+
 def test_every_task_names_pages_that_exist_and_has_a_unique_id() -> None:
     tasks = findability.load_tasks()
     ids = [t["id"] for t in tasks]

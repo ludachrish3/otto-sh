@@ -1,0 +1,38 @@
+# Findability tasks whose first answer is in Extend otto (docs/extend/).
+# The rules for a task are in README.md beside this file.
+
+[[task]]
+id = "own-booking-tool"
+ask = "Our team tracks who has which lab in an in-house booking tool. Can otto read that before it runs against a lab?"
+answers = ["extend/reservation-backends", "cli/reservation/index"]
+source = "a task for #1429's Extend lead lines: what a reader comes to that page for"
+
+[[task]]
+id = "unsupported-device"
+ask = "We have a kind of device otto doesn't support out of the box, with its own login prompts. How do I add support for it?"
+answers = ["extend/custom-host-classes"]
+source = "a task for #1429's Extend lead lines: what a reader comes to that page for"
+
+[[task]]
+id = "passwords-from-vault"
+ask = "Our device passwords live in HashiCorp Vault. Can otto fetch them from there instead of a file?"
+answers = ["extend/creds-backends"]
+source = "a task for #1429's Extend lead lines: what a reader comes to that page for"
+
+[[task]]
+id = "drive-interactive-program"
+ask = "I need to drive an interactive program on a device: type something, wait for its prompt, then type again."
+answers = ["extend/sessions"]
+source = "a task for #1429's Extend lead lines: what a reader comes to that page for"
+
+[[task]]
+id = "hosts-from-own-database"
+ask = "Our machines are listed in an in-house asset database, not NetBox. Can otto read them from it?"
+answers = ["extend/inventory-backends"]
+source = "a task for #1429's Extend lead lines: what a reader comes to that page for"
+
+[[task]]
+id = "close-extra-session"
+ask = "My test opens a second shell session on a device to watch a log while it works. How do I make sure that session gets closed even when the test fails partway?"
+answers = ["extend/sessions"]
+source = "a task for #1539: async with host.open_session(...)"

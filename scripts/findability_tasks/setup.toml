@@ -1,0 +1,38 @@
+# Findability tasks whose first answer is in Set up a project (docs/setup/).
+# The rules for a task are in README.md beside this file.
+
+[[task]]
+id = "field-reaches-test"
+ask = "Does the --field flag also apply when I run otto test, or only when I install?"
+answers = ["setup/customizing-project-instructions"]
+source = "#1423"
+
+[[task]]
+id = "per-host-install-step"
+ask = "One of my hosts needs an extra step when my product installs on it. Where does that code go?"
+answers = ["setup/customizing-project-instructions", "setup/defining-products-and-tools"]
+source = "#1424"
+
+[[task]]
+id = "every-host-of-a-kind"
+ask = "My lab has a varying number of switches; I want one piece of code that runs the same command on all of them."
+answers = ["setup/selecting-hosts"]
+source = "#1190"
+
+[[task]]
+id = "log-in-once"
+ask = "My tests log in to the device again for every test. Can they log in once for the whole run?"
+answers = ["setup/host-scopes"]
+source = "a task from the reader checks of #1429's lead lines"
+
+[[task]]
+id = "own-command"
+ask = "I want a command of my own that reboots everything in the lab."
+answers = ["setup/writing-instructions", "setup/running-instructions", "extend/extending-cli"]
+source = "a task from the reader checks of #1429's lead lines"
+
+[[task]]
+id = "flag-for-my-commands"
+ask = "Add a --fast flag to my project's commands and read its value in my code."
+answers = ["setup/options-classes"]
+source = "a task from the reader checks of #1429's lead lines"

@@ -1,0 +1,8 @@
+# Findability tasks whose first answer is in the home page and the Start here pages (installation, overview, tasks, glossary).
+# The rules for a task are in README.md beside this file.
+
+[[task]]
+id = "air-gap-lock-wants-gojsonnet"
+ask = "Inside our air gap, `uv add otto-sh` fails on an x86 Linux host with an error naming gojsonnet, though we staged the wheels as the docs say. What do I change?"
+answers = ["installation"]
+source = "a task for #1588: the air-gapped project's environments must name the machine type"
