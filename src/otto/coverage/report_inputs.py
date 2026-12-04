@@ -48,6 +48,10 @@ class ReportInputs:
     selects :class:`~otto.coverage.store.model.Thresholds`'s own 80.0/70.0
     defaults.
 
+    ``fail_under`` comes from ``[coverage.report]`` too
+    (:func:`otto.coverage.report_config.load_fail_under`): the floor that
+    fails ``otto cov report``. ``None`` sets no floor.
+
     ``ticket_spec`` comes from ``[coverage.tickets]`` — the compiled
     commit-message ticket pattern (:func:`otto.coverage.tickets.load_ticket_spec`).
     ``None`` is the feature-absent signal: the reporter runs no git log walk
@@ -65,6 +69,7 @@ class ReportInputs:
     tier_configs: "list[TierConfig] | None" = None
     exclusion_rules: "list[ExclusionRule]" = dataclasses.field(default_factory=list)
     thresholds: "Thresholds | None" = None
+    fail_under: float | None = None
     ticket_spec: "TicketSpec | None" = None
     overrides: "OverrideConfig | None" = None
 
@@ -85,7 +90,7 @@ def resolve_report_inputs(projects: "list[Project]") -> ReportInputs:
     from ..config.coverage_settings import get_cov_config, get_cov_project
     from .exclusions.rules import load_exclusion_rules
     from .overrides import load_override_config
-    from .report_config import load_report_thresholds
+    from .report_config import load_fail_under, load_report_thresholds
     from .tickets import load_ticket_spec
     from .tiers import load_tiers
 
@@ -100,6 +105,7 @@ def resolve_report_inputs(projects: "list[Project]") -> ReportInputs:
         tier_configs=tier_configs,
         exclusion_rules=load_exclusion_rules(cov_config),
         thresholds=load_report_thresholds(cov_config),
+        fail_under=load_fail_under(cov_config),
         ticket_spec=load_ticket_spec(cov_config),
         overrides=load_override_config(cov_config, cov_project.root, tier_configs),
     )

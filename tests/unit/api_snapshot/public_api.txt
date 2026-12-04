@@ -410,6 +410,7 @@ call	otto.coverage:ReportInputs	sync	@manifest:construct=false
 member	otto.coverage:ReportInputs.__eq__	method	sync	PK:other:-
 member	otto.coverage:ReportInputs.__hash__	method	sync	-
 member	otto.coverage:ReportInputs.exclusion_rules	field
+member	otto.coverage:ReportInputs.fail_under	field
 member	otto.coverage:ReportInputs.overrides	field
 member	otto.coverage:ReportInputs.project_name	field
 member	otto.coverage:ReportInputs.project_root	field

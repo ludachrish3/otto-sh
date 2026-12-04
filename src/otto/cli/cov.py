@@ -394,11 +394,12 @@ def report(
         logger.error("no coverage data found in: %s", where)
         raise typer.Exit(1)
 
-    logger.info(
-        "Coverage: %.1f%% overall (%d files)",
-        store.overall_pct(),
-        store.file_count(),
-    )
+    from ..coverage.report_config import printed_pct
+
+    # The floor judges the total as printed, so a run that reads "80.0%"
+    # never fails a floor of 80.
+    overall = printed_pct(store.overall_pct())
+    logger.info("Coverage: %.1f%% overall (%d files)", overall, store.file_count())
     logger.info("Report: %s", report_dir / "index.html")
 
     if tickets_json is not None:
@@ -439,6 +440,16 @@ def report(
             logger.error(str(e))  # noqa: TRY400 — deliberately no traceback: clean cause line
             raise typer.Exit(1) from e
         logger.info("Ticket export: %s", tickets_json)
+
+    if inputs.fail_under is not None and overall < inputs.fail_under:
+        # Last, after every output is written: CI keeps the report of a run
+        # it fails.
+        logger.error(
+            "coverage %.1f%% is below the floor of %g%% ([coverage.report] fail_under)",
+            overall,
+            inputs.fail_under,
+        )
+        raise typer.Exit(1)
 
 
 report.__cli_gate__ = False  # ty: ignore[missing-attribute]

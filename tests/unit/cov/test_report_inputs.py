@@ -38,6 +38,12 @@ def test_a_coverage_table_resolves_every_input(tmp_path):
     assert inputs.thresholds == Thresholds()
     assert inputs.ticket_spec is None
     assert inputs.overrides is None
+    assert inputs.fail_under is None
+
+
+def test_the_floor_reaches_the_report_inputs(tmp_path):
+    cov = {"tiers": {"e2e": {"kind": "e2e", "precedence": 1}}, "report": {"fail_under": 72.5}}
+    assert resolve_report_inputs([_project(cov, tmp_path)]).fail_under == 72.5
 
 
 @pytest.mark.asyncio

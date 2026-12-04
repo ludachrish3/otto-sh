@@ -137,6 +137,20 @@ def test_report_parses_values() -> None:
     assert s.coverage.report.medium == 75.0
 
 
+def test_report_has_no_floor_by_default() -> None:
+    assert SettingsModel.model_validate(BASE).coverage.report.fail_under is None
+
+
+def test_report_parses_the_floor() -> None:
+    assert _settings({"report": {"fail_under": 72.5}}).coverage.report.fail_under == 72.5
+
+
+@pytest.mark.parametrize("floor", [-1, 101])
+def test_report_rejects_a_floor_out_of_range(floor) -> None:
+    with pytest.raises(ValidationError, match=r"coverage\.report\.fail_under"):
+        _settings({"report": {"fail_under": floor}})
+
+
 def test_report_rejects_medium_above_high() -> None:
     with pytest.raises(
         ValidationError,
