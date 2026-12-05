@@ -746,7 +746,7 @@ name	otto.examples.app_shell:PyRepl	class
 mro	otto.examples.app_shell:PyRepl	{otto.host.app_shell:AppShell,otto:AppShell}
 call	otto.examples.app_shell:PyRepl	sync	KO:session:- KO:timeout:N
 member	otto.examples.app_shell:PyRepl.attach	classmethod	asyncgen	PK:session:- KO:timeout:N
-member	otto.examples.app_shell:PyRepl.cmd	method	coroutine	PK:text:- KO:parse:N KO:timeout:N
+member	otto.examples.app_shell:PyRepl.cmd	method	coroutine	PK:text:- KO:parse:N KO:expects:N KO:timeout:N KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
 member	otto.examples.app_shell:PyRepl.cmd_timeout	attribute
 member	otto.examples.app_shell:PyRepl.launch	attribute
 member	otto.examples.app_shell:PyRepl.prompt	attribute
@@ -851,7 +851,7 @@ name	otto.host.app_shell:AppShell	class
 mro	otto.host.app_shell:AppShell	-
 call	otto.host.app_shell:AppShell	sync	KO:session:- KO:timeout:N
 member	otto.host.app_shell:AppShell.attach	classmethod	asyncgen	PK:session:- KO:timeout:N
-member	otto.host.app_shell:AppShell.cmd	method	coroutine	PK:text:- KO:parse:N KO:timeout:N
+member	otto.host.app_shell:AppShell.cmd	method	coroutine	PK:text:- KO:parse:N KO:expects:N KO:timeout:N KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
 member	otto.host.app_shell:AppShell.cmd_timeout	attribute
 member	otto.host.app_shell:AppShell.quit_cmd	attribute
 member	otto.host.app_shell:AppShell.user	attribute
@@ -2869,6 +2869,7 @@ member	otto.host:LocalSession.markers	property:g--
 member	otto.host:LocalSession.note_reached_by_switch	method	sync	-
 member	otto.host:LocalSession.open_transport	method	coroutine	-
 member	otto.host:LocalSession.reached_by_switch	property:g--
+member	otto.host:LocalSession.read_transport_match	method	coroutine	KO:pattern:-
 member	otto.host:LocalSession.read_transport_until	method	coroutine	KO:pattern:-
 member	otto.host:LocalSession.reads_a_terminal	attribute
 member	otto.host:LocalSession.run_cmd	method	coroutine	KO:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:on_output:N KO:redact:B:false KO:write_progress:N KO:exec_input:N KO:owned:B:false
@@ -3085,6 +3086,16 @@ name	otto.host:RawLandingError	class
 mro	otto.host:RawLandingError	{otto.errors:OttoError} @builtin:builtins.RuntimeError @builtin:builtins.Exception @builtin:builtins.BaseException
 call	otto.host:RawLandingError	sync	@builtin:builtins.RuntimeError
 abstract	otto.host:RawLandingError	-
+name	otto.host:ReadMatch	class
+mro	otto.host:ReadMatch	-
+call	otto.host:ReadMatch	sync	KO:data:- KO:start:- KO:names:-
+member	otto.host:ReadMatch.__eq__	method	sync	PK:other:-
+member	otto.host:ReadMatch.__hash__	method	sync	-
+member	otto.host:ReadMatch.data	field
+member	otto.host:ReadMatch.from_match	classmethod	sync	PK:match:- KO:before:S:""
+member	otto.host:ReadMatch.names	field
+member	otto.host:ReadMatch.start	field
+abstract	otto.host:ReadMatch	@final @manifest:subclass=false
 name	otto.host:RemoteHost	class
 mro	otto.host:RemoteHost	{otto.host:BaseHost}
 call	otto.host:RemoteHost	sync	KO:name:S:"" KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:reboot_options:O KO:lab_info:O KO:resources:O KO:element:- KO:inventory_ref:O KO:products:O KO:dev_tools:O KO:shadowed_products:O KO:shadowed_dev_tools:O KO:toolchain:O KO:power_control:N KO:debug_log_globs:O KO:has_bash:B:true KO:ip:- KO:lab_entry:N KO:creds:O KO:board:N KO:slot:N KO:site:N KO:rack:N KO:shelf:N KO:hop:N KO:os_type:S:"unix" KO:os_name:N KO:os_version:N KO:hw_version:N KO:sw_version:N KO:term:S:"ssh" KO:transfer:S:"scp" KO:valid_terms:O KO:valid_transfers:O KO:is_virtual:B:false KO:command_frame:N KO:landing_frame:N KO:session_setup:N KO:default_dest_dir:O KO:max_filename_len:I:255 KO:telnet_options:O KO:console_options:O KO:snmp:N KO:metadata:O KO:interfaces:O KO:_lab:N
@@ -3335,6 +3346,7 @@ member	otto.host:ShellSession.markers	property:g--
 member	otto.host:ShellSession.note_reached_by_switch	method	sync	-
 member	otto.host:ShellSession.open_transport	method	coroutine	-
 member	otto.host:ShellSession.reached_by_switch	property:g--
+member	otto.host:ShellSession.read_transport_match	method	coroutine	KO:pattern:-
 member	otto.host:ShellSession.read_transport_until	method	coroutine	KO:pattern:-
 member	otto.host:ShellSession.reads_a_terminal	attribute
 member	otto.host:ShellSession.run_cmd	method	coroutine	KO:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:on_output:N KO:redact:B:false KO:write_progress:N KO:exec_input:N KO:owned:B:false
@@ -3393,6 +3405,7 @@ member	otto.host:TelnetSession.markers	property:g--
 member	otto.host:TelnetSession.note_reached_by_switch	method	sync	-
 member	otto.host:TelnetSession.open_transport	method	coroutine	-
 member	otto.host:TelnetSession.reached_by_switch	property:g--
+member	otto.host:TelnetSession.read_transport_match	method	coroutine	KO:pattern:-
 member	otto.host:TelnetSession.read_transport_until	method	coroutine	KO:pattern:-
 member	otto.host:TelnetSession.reads_a_terminal	attribute
 member	otto.host:TelnetSession.run_cmd	method	coroutine	KO:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:on_output:N KO:redact:B:false KO:write_progress:N KO:exec_input:N KO:owned:B:false
@@ -6772,7 +6785,7 @@ name	otto:AppShell	class
 mro	otto:AppShell	-
 call	otto:AppShell	sync	KO:session:- KO:timeout:N
 member	otto:AppShell.attach	classmethod	asyncgen	PK:session:- KO:timeout:N
-member	otto:AppShell.cmd	method	coroutine	PK:text:- KO:parse:N KO:timeout:N
+member	otto:AppShell.cmd	method	coroutine	PK:text:- KO:parse:N KO:expects:N KO:timeout:N KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
 member	otto:AppShell.cmd_timeout	attribute
 member	otto:AppShell.quit_cmd	attribute
 member	otto:AppShell.user	attribute

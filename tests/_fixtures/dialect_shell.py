@@ -56,7 +56,7 @@ from typing import Any
 from pydantic import SecretStr
 
 from otto.host.command_frame import _PROBE_VAR, READY_SUFFIX, RECOVER_SUFFIX
-from otto.host.output_codec import PatternReader
+from otto.host.output_codec import PatternReader, ReadMatch
 from otto.host.secret_wire import reveal
 from otto.host.session import ShellSession, _PatternReaderTransport
 from otto.host.terminal_mapping import CALIBRATION_COMMAND, SAVED_SETTINGS_PROBE
@@ -424,6 +424,10 @@ class DialectStreamSession(_PatternReaderTransport, DialectSession):
             await asyncio.Event().wait()
         raise asyncio.TimeoutError("the console has nothing to say")
 
+    # The base's own read_transport_until, not DialectSession's: this stream's
+    # reads go through its read_transport_match, exactly.
+    read_transport_until = ShellSession.read_transport_until
+
     async def write_transport(self, data: str | SecretStr) -> None:
         text = reveal(data)
         if self.on_write is not None:
@@ -435,9 +439,9 @@ class DialectStreamSession(_PatternReaderTransport, DialectSession):
         if reply is not None:
             self.feed(reply)
 
-    async def read_transport_until(self, pattern: re.Pattern[str]) -> str:
+    async def read_transport_match(self, *, pattern: re.Pattern[str]) -> ReadMatch:
         assert self._reader is not None
-        return await self._reader.read_transport_until(pattern)
+        return await self._reader.read_transport_match(pattern)
 
 
 async def opened_stream_session(

@@ -6,20 +6,16 @@ INFO     @test1   | export APP_ENV=lab
 INFO     @test1   | python3 -u -i
 INFO     @test1 > | Python 3.12.3 (main, Aug 14 2025, 17:47:21) [GCC 13.3.0] on linux
 INFO     @test1 > | Type "help", "copyright", "credits" or "license" for more information.
-INFO     @test1 > | >>>
 INFO     @test1   | open('/tmp/otto-gs-provisioned', 'w').write('ok')
 INFO     @test1 > | 2
-INFO     @test1 > | >>>
 INFO     @test1   | exit()
 INFO     Connected to <Peer 10.10.200.11 23>
 INFO     @test1   | export APP_ENV=lab
 INFO     @test1   | python3 -u -i
 INFO     @test1 > | Python 3.12.3 (main, Aug 14 2025, 17:47:21) [GCC 13.3.0] on linux
 INFO     @test1 > | Type "help", "copyright", "credits" or "license" for more information.
-INFO     @test1 > | >>>
 INFO     @test1   | open('/tmp/otto-gs-provisioned', 'w').write('ok')
 INFO     @test1 > | 2
-INFO     @test1 > | >>>
 INFO     @test1   | exit()
 INFO     Connection closed to <Peer 10.10.200.11 23>
 INFO     @test1   | export APP_ENV=lab

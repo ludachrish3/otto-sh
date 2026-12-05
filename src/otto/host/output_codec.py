@@ -5,7 +5,7 @@ the same bytes differently: UTF-8, with a byte that is not valid UTF-8 replaced
 (U+FFFD) instead of raised. The contract it serves is
 :ref:`command-output-contract`.
 
-A leaf on purpose: it imports only the standard library, so a light module
+A leaf on purpose: it imports none of otto's modules, so a light module
 such as :mod:`otto.host.console` can use it without loading the session layer.
 """
 
@@ -15,6 +15,9 @@ import functools
 import re
 import weakref
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+
+from typing_extensions import final
 
 OUTPUT_ENCODING = "utf-8"
 """The encoding otto decodes a command's output bytes with.
@@ -58,6 +61,105 @@ def held_bytes(decoder: codecs.IncrementalDecoder) -> bytes:
     """
     held, _flag = decoder.getstate()
     return held
+
+
+@final
+@dataclass(frozen=True, kw_only=True)
+class ReadMatch:
+    r"""What one read through a pattern consumed, and where and how the pattern matched.
+
+    The reader that found the match hands it out, so no caller works it out
+    again from the text: the text holds only what the read consumed, and a
+    search over it alone can find another alternative (``A\Z`` and ``A``
+    on ``"AB"`` match differently once the ``B`` is cut off).
+    """
+
+    data: str
+    """The text consumed, the match included; what ``read_transport_until`` returns."""
+    start: int
+    """Where the match begins in :attr:`data`; it ends where :attr:`data` ends."""
+    names: frozenset[str]
+    """The pattern's named groups that took part in the match."""
+
+    @classmethod
+    def from_match(cls, match: "re.Match[str]", *, before: str = "") -> "ReadMatch":
+        """Build the read that *match*, searched over the unread text, ended.
+
+        :attr:`data` is the text searched up to the match's end,
+        :attr:`start` the match's start, and :attr:`names` the named groups
+        that took part (:func:`match_names`). *before* is unread text that
+        came before the text searched (a reader that searched only its
+        newest part): it leads :attr:`data` and offsets :attr:`start`.
+        """
+        return cls(
+            data=before + match.string[: match.end()],
+            start=len(before) + match.start(),
+            names=match_names(match),
+        )
+
+
+_OTTO_GROUP = re.compile(r"sentinel|newline|expect_\d+")
+"""The group names otto's own parts of a session read's pattern take."""
+
+
+def _otto_groups_in(pattern: "re.Pattern[str]") -> list[str]:
+    """Return the named groups of *pattern* that otto's own read takes (:data:`_OTTO_GROUP`).
+
+    The one decision of which names a caller's prompt may not define: the
+    read that joins a prompt to otto's parts refuses them, and so does an
+    application shell's class where it is defined.
+    """
+    return sorted(name for name in pattern.groupindex if _OTTO_GROUP.fullmatch(name))
+
+
+def match_names(match: "re.Match[str] | re.Match[bytes]") -> frozenset[str]:
+    """Return the named groups of *match*'s pattern that took part in *match*."""
+    return frozenset(name for name, value in match.groupdict().items() if value is not None)
+
+
+def match_ending_at_end(pattern: "re.Pattern[str]", text: str) -> "re.Match[str] | None":
+    """Return the leftmost match of *pattern* that ends exactly at the end of *text*, or ``None``.
+
+    How a read's match is reconstructed when its reader handed out only the
+    text it consumed (see :class:`ReadMatch`): the text ends where the match
+    ended. It is the reader's match unless two alternatives start at the same
+    place and differ only in what follows the match, which the text no
+    longer holds.
+    """
+    # The leftmost match, when it ends at the end, is the one the scan
+    # below finds first: a full match at an earlier start would have been
+    # found there by the search, and the same alternative wins at the same
+    # start.
+    match = pattern.search(text)
+    if match is not None and match.end() == len(text):
+        return match
+    return _scanned_match_ending_at_end(pattern, text)
+
+
+def _scanned_match_ending_at_end(pattern: "re.Pattern[str]", text: str) -> "re.Match[str] | None":
+    """:func:`match_ending_at_end` by one ``fullmatch`` per start, leftmost first."""
+    for start in range(len(text) + 1):
+        match = pattern.fullmatch(text, start)
+        if match is not None:
+            return match
+    return None
+
+
+def reconstructed_match(pattern: "re.Pattern[str]", data: str) -> ReadMatch:
+    """Return the :class:`ReadMatch` of a read that returned only *data*.
+
+    :func:`match_ending_at_end`; failing that (a reader that returned more
+    than it matched), the leftmost match anywhere in *data*; failing that, a
+    match at the end with no names.
+    """
+    exact = match_ending_at_end(pattern, data)
+    if exact is not None:
+        return ReadMatch.from_match(exact)
+    match = pattern.search(data)
+    if match is None:
+        return ReadMatch(data=data, start=len(data), names=frozenset())
+    # More than the match was returned: the read's data is all of it.
+    return ReadMatch(data=data, start=match.start(), names=match_names(match))
 
 
 @functools.lru_cache(maxsize=64)
@@ -198,6 +300,11 @@ class PatternReader:
         ``None`` at end of stream, with the decoder flushed into
         :attr:`unmatched`, as every output reader does.
         """
+        matched = await self.read_match(pattern)
+        return None if matched is None else matched.data
+
+    async def read_match(self, pattern: re.Pattern[str]) -> ReadMatch | None:
+        """:meth:`read_until`, with the match that ended the read (:class:`ReadMatch`)."""
         if self._head:
             self._tail = self.unmatched
             self._head = []
@@ -206,7 +313,7 @@ class PatternReader:
         while True:
             match = pattern.search(self._tail, start)
             if match is not None:
-                matched = "".join(self._head) + self._tail[: match.end()]
+                matched = ReadMatch.from_match(match, before="".join(self._head))
                 self._head = []
                 self._tail = self._tail[match.end() :]
                 return matched
@@ -235,7 +342,11 @@ class PatternReader:
         stream raises :exc:`asyncio.IncompleteReadError` carrying the
         unmatched text.
         """
-        matched = await self.read_until(pattern)
+        return (await self.read_transport_match(pattern)).data
+
+    async def read_transport_match(self, pattern: re.Pattern[str]) -> ReadMatch:
+        """:meth:`read_match`, raising at end of stream as :meth:`read_transport_until` does."""
+        matched = await self.read_match(pattern)
         if matched is None:
             raise asyncio.IncompleteReadError(self.unmatched.encode(OUTPUT_ENCODING), None)
         return matched

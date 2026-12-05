@@ -2348,6 +2348,13 @@ why = "implementer-facing"
 [symbols."otto.host:RawFrame.save_terminal"]
 positional = ["m"]
 
+[symbols."otto.host:ReadMatch"]
+subclass = false
+
+[symbols."otto.host:ReadMatch.from_match"]
+positional = ["match"]
+why = "the match is what the value is built from"
+
 [symbols."otto.host:RemoteHost.app_shell"]
 positional = ["shell_cls"]
 why = "implementer-facing"

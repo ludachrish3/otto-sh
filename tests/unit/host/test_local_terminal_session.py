@@ -890,3 +890,22 @@ async def test_text_before_the_relay_s_pid_line_is_not_taken_for_it(
         assert session._shell_pid == int(shell)
     finally:
         await session.close()
+
+
+@pytest.mark.parametrize("secret", [False, True])
+@pytest.mark.asyncio
+async def test_an_expects_answer_too_long_for_a_local_terminal_is_refused_before_anything_is_typed(
+    host: LocalHost, typed: "list[str]", secret: bool
+) -> None:
+    """An application line's answer is judged as a ``run``'s is; a secret is never shown."""
+    async with host.app_shell(_Py, timeout=10.0) as py:
+        typed.clear()
+        answer = "q" * (_ceiling() + 1)
+        with pytest.raises(UnsupportedOnUserlandError, match=r"terminal=False") as refused:
+            await py.cmd(
+                "input()",
+                expects=(r"never", SecretStr(answer) if secret else answer + "\n"),
+            )
+        assert typed == []
+        assert answer not in str(refused.value)
+        assert (await py.cmd("1 + 1")).output == "2\n"

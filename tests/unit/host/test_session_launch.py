@@ -13,7 +13,15 @@ from otto.host.command_frame import BashFrame, RawFrame, ZephyrFrame, _launch_is
 from otto.host.errors import UntypableCommandError
 from otto.host.host import _validate_timeout
 from otto.host.output_codec import is_bounded
-from otto.host.session import AppLeave, CommandResult, DeclinedSession, identity_fold
+from otto.host.session import (
+    AppLeave,
+    AppReply,
+    CommandResult,
+    DeclinedSession,
+    ExecOutput,
+    ReplyEnd,
+    identity_fold,
+)
 from otto.logger.mode import LogMode
 from otto.result import CommandNotRunError
 from otto.utils import Status
@@ -155,25 +163,13 @@ async def test_text_before_begin_is_never_taken_for_the_prompt():
     for chunk in ("vagrant@fake:~$ > ", _b(s), "Welcome\r\n> "):
         s.feed(chunk)
     assert await _launch(s, r"> ", logged) is None
-    assert logged == ["Welcome", "> "]
+    assert logged == ["Welcome"]
     assert s._reader.unmatched == ""
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("split", [True, False], ids=["split", "one-read"])
-async def test_a_prompt_that_needs_the_line_break_before_it_matches(split):
-    s = await _launch_session()
-    if split:
-        for chunk in (_b(s), "Welcome\r\n", "> "):
-            s.feed(chunk)
-    else:
-        s.feed(_b(s) + "Welcome\r\n> ")
-    assert await _launch(s, r"\n> \Z") is None
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("prompt", "text"), [(r"(\w+)-\1> ", "ab-ab> "), (r"(?P<sentinel>mysql)> \Z", "mysql> ")]
+    ("prompt", "text"), [(r"(\w+)-\1> ", "ab-ab> "), (r"(?P<who>mysql)> \Z", "mysql> ")]
 )
 async def test_a_prompt_keeps_its_own_numbered_and_named_groups(prompt, text):
     s = await _launch_session()
@@ -225,12 +221,12 @@ async def test_an_unanchored_prompt_before_the_end_record_has_started():
 
 
 @pytest.mark.asyncio
-async def test_the_started_path_logs_the_banner_lines_and_the_prompt_line():
+async def test_the_started_path_logs_the_banner_lines_and_not_the_prompt():
     s = await _launch_session()
     logged: list[str] = []
     s.feed(_b(s) + "Welcome\r\nType help.\r\nmysql> ")
     assert await _launch(s, PROMPT, logged) is None
-    assert logged == ["Welcome", "Type help.", "mysql> "]
+    assert logged == ["Welcome", "Type help."]
 
 
 @pytest.mark.asyncio
@@ -275,7 +271,7 @@ async def test_a_frame_that_cannot_bracket_types_the_bare_line():
     logged: list[str] = []
     assert await _launch(s, PROMPT, logged) is None
     assert s.shell.writes[-1] == "mysql\n"
-    assert logged == ["hi", "mysql> "]
+    assert logged == ["hi"]
 
 
 @pytest.mark.asyncio
@@ -286,7 +282,7 @@ async def test_a_frame_that_never_set_the_attribute_types_the_bare_line_and_logs
     logged: list[str] = []
     assert await _launch(s, PROMPT, logged) is None
     assert s.shell.writes[-1] == "mysql\n"
-    assert logged[-2:] == ["\x1b[1;31mhi\x1b[m", "mysql> "]
+    assert logged[-1:] == ["\x1b[1;31mhi\x1b[m"]
 
 
 @pytest.mark.asyncio
@@ -380,10 +376,12 @@ async def test_a_launch_cancelled_while_it_reads_is_stopped(dies, monkeypatch):
 @pytest.mark.parametrize("bare", [False, True], ids=["framed", "bare"])
 async def test_a_sink_that_raises_on_a_started_launch_s_text_leaves_the_session_flagged(bare):
     kw = {"command_frame": Unbracketed()} if bare else {}
-    s = await _launch_session(session_kw=kw, app_greets=True, app_dies_on_interrupt=True)
+    s = await _launch_session(
+        session_kw=kw, app_greets=True, app_banner="Welcome\n", app_dies_on_interrupt=True
+    )
 
     def sink(line: str) -> None:
-        if line == "mysql> ":
+        if line == "Welcome":
             raise ValueError("sink")
 
     with pytest.raises(ValueError, match="sink"):
@@ -437,9 +435,13 @@ async def test_a_started_launch_leaves_the_session_unflagged_when_its_log_is_del
 @pytest.mark.asyncio
 async def test_the_end_record_helper_splits_raw_text_and_ignores_a_literal_dollar_question():
     s = await opened_stream_session()
-    assert s._end_record_in("a\r\n" + end_record(s.markers, 3)) == "a\r\n"
-    assert s._end_record_in(f"{s.markers.end_prefix}$?__") is None
-    assert s._end_record_in("mysql> ") is None
+    text = "a\r\n" + end_record(s.markers, 3)
+    match = s._end_match_in(text)
+    assert match is not None
+    assert text[: match.start()] == "a\r\n"
+    assert s._end_record_status(text) == 3
+    assert s._end_match_in(f"{s.markers.end_prefix}$?__") is None
+    assert s._end_match_in("mysql> ") is None
 
 
 class _WholeBufferStatus(BashFrame):
@@ -461,16 +463,25 @@ async def test_a_run_reads_its_status_from_the_whole_buffer_only():
 
 
 @pytest.mark.asyncio
-async def test_the_launch_pattern_has_no_newline_alternative_and_is_not_bounded():
+async def test_the_launch_pattern_returns_at_every_line_end_and_is_not_bounded():
     s = await opened_stream_session()
-    p = s._build_combined_pattern(None, started=re.compile("(a)\\1", re.IGNORECASE))
+    p = s._build_combined_pattern(None, ReplyEnd(prompt=re.compile("(a)\\1", re.IGNORECASE)))
     m = p.match("AA")
     assert m is not None
     assert m.group(1) == "A"
-    assert p.search("x\n") is None
-    assert p.search(end_record(s.markers, 3))
+    newline = p.search("x\n")
+    assert newline is not None
+    assert newline.lastgroup == "newline"
+    record = p.search(end_record(s.markers, 3))
+    assert record is not None
+    assert record.lastgroup == "sentinel"
     assert not is_bounded(p)
-    assert p.groupindex == {}
+    assert set(p.groupindex) == {"sentinel", "newline"}
+    bare = s._build_combined_pattern(
+        None, ReplyEnd(record=False, prompt=re.compile("(a)\\1"), gated=False)
+    )
+    assert set(bare.groupindex) == {"newline"}
+    assert not is_bounded(bare)
 
 
 def _declined_session(commands: list[tuple[str, LogMode]]) -> DeclinedSession:
@@ -490,7 +501,7 @@ async def test_the_launch_logs_its_bare_command_and_no_marker():
     )
     assert await session._launch("mysql", started=PROMPT, framed=True, timeout=5.0) is None
     assert commands == [("mysql", LogMode.NORMAL)]
-    assert outputs == [("Welcome", LogMode.NORMAL), ("mysql> ", LogMode.NORMAL)]
+    assert outputs == [("Welcome", LogMode.NORMAL)]
     assert "__OTTO_" not in repr(commands + outputs)
     assert parse_bash_frame(inner.shell.writes[-1]).cmd == "mysql"  # the bytes are the frame's
 
@@ -586,7 +597,7 @@ async def test_leave_app_does_not_interrupt_the_app_before_the_quit_line():
     assert "\x03" not in s.shell.writes[before:]
 
 
-# --- expect, or the END record of an application that exited ---
+# --- an application line's read: the prompt, or the END record of an application that exited ---
 
 
 @pytest.mark.asyncio
@@ -596,22 +607,41 @@ async def test_plain_expect_is_unchanged_and_never_ends_on_the_record():
     assert await s.expect(PROMPT) == _end(s, 0) + "mysql> "
 
 
+async def _app_read(s, prompt, payload: str = "x\n"):
+    """Read an application line's reply as ``_app_cmd`` reads it: to the prompt or the record."""
+    pattern = re.compile(prompt) if isinstance(prompt, str) else prompt
+    return await s._read_reply(
+        payload,
+        ReplyEnd(prompt=pattern, gated=False),
+        expects=None,
+        read=ExecOutput(),
+        line_log=s._line_log(lambda _line: None, begun=True, clean=False),
+    )
+
+
 @pytest.mark.asyncio
 async def test_the_prompt_first_is_the_text_expect_returns():
     s = await _launch_session(app_greets=True, app_replies={"SELECT 1\n": "SELECT 1\n1\n"})
     await _launch(s, PROMPT)
-    await s.send("SELECT 1\n")
-    assert await s._expect_outcome(PROMPT, timeout=5.0, or_end=True) == (
-        "SELECT 1\n1\nmysql> ",
-        None,
-    )
+    reply = await _app_read(s, PROMPT, "SELECT 1\n")
+    assert reply.record is None
+    assert reply.read.raw() == "SELECT 1\n1\nmysql> "
+    assert reply.tail == ""
+    assert s._reader.unmatched == ""
 
 
 @pytest.mark.asyncio
 async def test_the_end_record_first_gives_the_raw_text_before_it_and_the_status():
     s = await _launch_session()
-    s.feed("closing\r\n" + _end(s, 3))
-    assert await s._expect_outcome(PROMPT, timeout=5.0, or_end=True) == ("closing\r\n", 3)
+    # Unfinished before the record, so the record's read carries it: a
+    # complete line would be read, and logged, before the record.
+    s.feed("closing" + _end(s, 3))
+    reply = await _app_read(s, PROMPT)
+    assert reply.record is not None
+    assert reply.final_lines == []
+    assert reply.tail == "closing"
+    assert reply.body == "closing"
+    assert s._end_record_status(reply.read.raw()) == 3
     assert s._reader.unmatched == "\r\n"
 
 
@@ -619,16 +649,25 @@ async def test_the_end_record_first_gives_the_raw_text_before_it_and_the_status(
 async def test_a_read_holding_the_prompt_and_the_end_record_has_ended_on_expect():
     s = await _launch_session()
     s.feed("mysql> bye\r\n" + _end(s, 0))
-    _text, status = await s._expect_outcome(r"(?s)mysql> .*", timeout=5.0, or_end=True)
-    assert status == 0
+    reply = await _app_read(s, r"(?s)mysql> .*")
+    assert reply.record is not None
+    assert s._end_record_status(reply.read.raw()) == 0
 
 
 @pytest.mark.asyncio
 async def test_an_unanchored_prompt_then_the_record_in_one_chunk_returns_the_prompt():
     s = await _launch_session()
     s.feed("mysql> " + _end(s, 0))
-    assert await s._expect_outcome(r"mysql> ", timeout=5.0, or_end=True) == ("mysql> ", None)
+    reply = await _app_read(s, r"mysql> ")
+    assert reply.record is None
+    assert reply.tail == ""
     assert s._reader.unmatched == _end(s, 0)
+
+
+async def _app_cmd(s) -> AppReply:
+    return await s._app_cmd(
+        text="x", prompt=PROMPT, bracketed=True, expects=None, timeout=5.0, ended=lambda _s: None
+    )
 
 
 @pytest.mark.asyncio
@@ -636,20 +675,33 @@ async def test_an_unanchored_prompt_then_the_record_in_one_chunk_returns_the_pro
 async def test_neither_prompt_nor_end_times_out_dead_and_cancelled_as_expect_does():
     s = await _launch_session()
     with pytest.raises(asyncio.TimeoutError):
-        await s._expect_outcome(PROMPT, timeout=5.0, or_end=True)
+        await _app_cmd(s)
     lost = await _launch_session()
     lost.lose_transport()
     with pytest.raises(asyncio.IncompleteReadError):
-        await lost._expect_outcome(PROMPT, timeout=5.0, or_end=True)
+        await _app_cmd(lost)
     assert not lost.alive
     held = await _launch_session()
     held.block_when_silent = True
-    task = asyncio.ensure_future(held._expect_outcome(PROMPT, timeout=5.0, or_end=True))
+    task = asyncio.ensure_future(_app_cmd(held))
     await held.blocked.wait()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
     assert held._needs_recovery
+    assert held._line_started
+
+
+async def _handle_app_cmd(session, statuses: list[int], *, timeout: float = 5.0):
+    return await session._app_cmd(
+        "crash",
+        prompt=PROMPT,
+        bracketed=True,
+        expects=None,
+        timeout=timeout,
+        log=LogMode.NORMAL,
+        ended=statuses.append,
+    )
 
 
 @pytest.mark.asyncio
@@ -658,8 +710,8 @@ async def test_the_handle_logs_the_text_before_the_record_once_and_never_the_rec
     statuses: list[int] = []
     # The app wrote CRLF and the terminal's onlcr added a CR.
     inner.feed("closing\r\r\n" + end_record(inner.markers, 3) + "\r\n")
-    got = await session._expect_outcome(PROMPT, timeout=5.0, ended=statuses.append)
-    assert got == ("closing\r\r\n", 3)
+    got = await _handle_app_cmd(session, statuses)
+    assert got == AppReply(text="closing\r\r\n", status=3)
     assert statuses == [3]
     assert outputs[-1] == ("closing\r", LogMode.NORMAL)
     assert [text for text, _mode in outputs].count("closing\r") == 1
@@ -676,9 +728,11 @@ async def test_the_handle_reports_the_status_before_it_logs():
 
     session, inner, _commands, _outputs = await app_session()
     session._log_output = raising
-    inner.feed("closing\r\n" + end_record(inner.markers, 3) + "\r\n")
+    # The text before the record is unfinished, so it is logged after the
+    # record is read: a line ended before it would be logged as it arrived.
+    inner.feed("closing" + end_record(inner.markers, 3) + "\r\n")
     with pytest.raises(ValueError, match="sink"):
-        await session._expect_outcome(PROMPT, timeout=5.0, ended=statuses.append)
+        await _handle_app_cmd(session, statuses)
     assert statuses == [3]
 
 
@@ -692,7 +746,7 @@ async def test_plain_expect_on_the_handle_still_calls_the_session_s_expect():
 
 
 @pytest.mark.asyncio
-async def test_the_or_end_form_validates_and_refuses_as_expect_does():
+async def test_the_app_line_validates_and_refuses_as_expect_does():
     session, inner, _commands, _outputs = await app_session()
     statuses: list[int] = []
     pending = end_record(inner.markers, 3) + "\r\n"
@@ -700,14 +754,14 @@ async def test_the_or_end_form_validates_and_refuses_as_expect_does():
     with pytest.raises(ValueError, match="NaN") as plain:
         await session.expect(PROMPT, timeout=float("nan"))
     with pytest.raises(type(plain.value), match=re.escape(str(plain.value))):
-        await session._expect_outcome(PROMPT, timeout=float("nan"), ended=statuses.append)
+        await _handle_app_cmd(session, statuses, timeout=float("nan"))
     with active_context(dry_run=True), pytest.raises(CommandNotRunError) as dry:
         await session.expect(PROMPT)
     with (
         active_context(dry_run=True),
         pytest.raises(type(dry.value), match=re.escape(str(dry.value))),
     ):
-        await session._expect_outcome(PROMPT, timeout=5.0, ended=statuses.append)
+        await _handle_app_cmd(session, statuses)
     assert statuses == []
     assert list(inner._chunks) == [pending]
 

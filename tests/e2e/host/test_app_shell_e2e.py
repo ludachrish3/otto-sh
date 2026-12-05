@@ -42,8 +42,10 @@ client dump results directly instead of paging through ``less``.
 
 import asyncio
 import contextlib
+import logging
 import re
 from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -125,6 +127,50 @@ async def test_python_repl_roundtrip(local_host: LocalHost) -> None:
     # success proves the app-shell lifecycle left the host uncorrupted, NOT that
     # the REPL's own session recovered (see test_run_blocked_while_attached).
     assert (await local_host.run("echo back")).only.output == "back"
+
+
+class _Acknowledging(logging.Handler):
+    """Creates *flag* when the record relaying the line *line* is logged."""
+
+    def __init__(self, line: str, flag: Path) -> None:
+        super().__init__(level=logging.DEBUG)
+        self._line = line
+        self._flag = flag
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if getattr(record, "relayed", None) == self._line:
+            self._flag.touch()
+
+
+@pytest.mark.hostless
+@pytest.mark.asyncio
+async def test_a_slow_cmd_is_logged_while_it_runs(local_host: LocalHost, tmp_path: Path) -> None:
+    """The first line of a ``cmd`` is logged before the application prints its second.
+
+    The application prints ``tick 0``, then waits for a file that the host
+    log's handler creates when ``tick 0`` is logged, then prints ``tick 1`` if
+    the file came (``never logged`` if not, after a wait that only a log that
+    holds the line back until the call returns can run out). The order is the
+    test's own event, so no machine load changes the outcome.
+    """
+    flag = tmp_path / "tick-0-logged"
+    ack = _Acknowledging("tick 0", flag)
+    line = (
+        f"import os, time; P = {str(flag)!r}; print('tick 0', flush=True); "
+        "_ = [time.sleep(0.05) for _ in range(400) if not os.path.exists(P)]; "
+        "print('tick 1' if os.path.exists(P) else 'never logged', flush=True)"
+    )
+    host_logger = logging.getLogger("otto.host.host")
+    saved_level = host_logger.level
+    host_logger.addHandler(ack)
+    host_logger.setLevel(logging.DEBUG)
+    try:
+        async with local_host.app_shell(PyRepl) as py:
+            result = await py.cmd(line)
+    finally:
+        host_logger.removeHandler(ack)
+        host_logger.setLevel(saved_level)
+    assert result.output == "tick 0\ntick 1\n"
 
 
 class PlainPy(AppShell):

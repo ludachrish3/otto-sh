@@ -523,6 +523,33 @@ Three pieces of per-session state matter architecturally:
   `ShellSession.open_transport()` and `ShellSession._handshake()` are the two halves;
   frame entry re-runs only the second.
 
+### One read for commands and application shells
+
+A framed command (`run`, `exec`), an application's launch and an
+application's `cmd()` are read by one function, `ShellSession._read_reply`.
+It writes the line, builds the one pattern every read waits on (a line end,
+the frame's END record, an `expects` question, the application's prompt),
+answers `expects`, logs each line as it completes, drops the terminal's echo,
+and keeps what a timeout or cancellation had read in the log. The prompt is
+matched in the line in progress, which is why an `AppShell` prompt pattern
+may not hold a line break. Each caller says how its read ends and where its
+output begins (`ReplyEnd`), and finishes its own result from what was read:
+
+| Caller | Frame reports an end | The read ends at | Output begins at | First line equal to the typed text |
+|---|---|---|---|---|
+| `run`, `exec` | any | END record | BEGIN line | — |
+| launch | yes | prompt or END record | BEGIN line | — |
+| launch | no | prompt | the write | — |
+| `cmd()` | yes | prompt or END record | the write | the echo, on a session that reads a terminal |
+| `cmd()` | no | prompt | the write | the echo, on a session that reads a terminal |
+
+"Frame reports an end" is whether the session's command frame can tell a
+launch that ended from a slow one
+({attr}`~otto.host.command_frame.CommandFrame.reads_frame_before_running`).
+For `run` and `exec` the frame then parses the output and the return code;
+a launch that met its END record is a failed launch; a `cmd()` that met it
+is an application that exited.
+
 Every Unix shell otto opens also suppresses its own shell history
 ({ref}`per-host-shell-history`), so automation traffic does not bury a human's
 history on a shared lab box. otto neutralizes `HISTFILE` rather than clearing

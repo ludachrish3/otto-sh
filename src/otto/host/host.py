@@ -733,9 +733,10 @@ def _is_expect_pair(item: object) -> "TypeGuard[Expect]":
 def _expects_refusal(value: object) -> str:
     """Build the refusal ``_normalize_expects`` raises: the parameter, then the move."""
     return (
-        f"expects must be a (pattern, response) pair or a sequence of them, not "
-        f"{value!r}. `exec`'s positional order is now (cmd, expects, timeout, "
-        f"log, sudo, user) — pass timeout= by keyword."
+        f"expects must be a (pattern, answer) pair or a list of pairs, not "
+        f"{value!r}. If this came from a positional argument of `exec`, its "
+        f"order is now (cmd, expects, timeout, log, sudo, user): pass "
+        f"timeout= by keyword."
     )
 
 

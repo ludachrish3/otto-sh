@@ -105,6 +105,7 @@ if TYPE_CHECKING:
     from .os_profile import register_host_class as register_host_class
     from .os_profile import register_os_profile as register_os_profile
     from .os_profile import resolve_os_profile as resolve_os_profile
+    from .output_codec import ReadMatch as ReadMatch
     from .power import CommandPowerConfig as CommandPowerConfig
     from .power import PowerConstructionError as PowerConstructionError
     from .power import PowerControlError as PowerControlError
@@ -254,6 +255,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "registered_product_providers": "otto.host.product",
     "staged_file": "otto.host.product",
     "staged_path": "otto.host.product",
+    "ReadMatch": "otto.host.output_codec",
     "OsType": "otto.host.remote_host",
     "RemoteHost": "otto.host.remote_host",
     "Expect": "otto.host.session",
@@ -371,6 +373,7 @@ __all__ = [
     "ProfileFields",
     "RawFrame",
     "RawLandingError",
+    "ReadMatch",
     "RemoteHost",
     "Resolve",
     "Results",
