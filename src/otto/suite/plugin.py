@@ -92,6 +92,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 import pytest_asyncio
 from _pytest.runner import call_and_report, show_test_item
+from typing_extensions import override
 
 from otto.suite._retry import report_retries, retry_hookwrapper
 from otto.suite.loops import RUNNER_FIXTURE, runner_for, runner_label, sweep_runner_loop
@@ -247,6 +248,27 @@ class JUnitPromotion:
         final = written.with_name(self._final_name)
         written.replace(final)
         xml.logfile = str(final)
+
+
+class _NotOtto(logging.Filter):
+    """Pass every record except otto's own (the ``otto`` logger and its children)."""
+
+    @override
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not (record.name == "otto" or record.name.startswith("otto."))
+
+
+def keep_otto_records_out(handler: logging.Handler) -> None:
+    """Keep otto's own records out of *handler*, a handler of someone else's on root.
+
+    For a test session's capture (``otto test`` applies it to pytest's
+    ``caplog`` and report handlers): otto's console already prints otto's records with
+    their rich styling, at the run's level and with a quiet host's output held
+    back, and the files keep them. Records from any other logger still reach
+    *handler*. Idempotent.
+    """
+    if not any(isinstance(f, _NotOtto) for f in handler.filters):
+        handler.addFilter(_NotOtto())
 
 
 class OttoPlugin:
@@ -560,10 +582,10 @@ class OttoPlugin:
     def pytest_sessionstart(self, session: pytest.Session) -> None:
         r"""Quiet down pytest's terminal reporter output.
 
-        Two adjustments, both because otto streams its own Rich log output
+        Three adjustments, all because otto streams its own Rich log output
         and pytest's terse terminal chatter just collides with it. Done here
         rather than in ``pytest_configure`` because the terminalreporter
-        isn't registered yet at configure time.
+        and the logging plugin aren't registered yet at configure time.
 
         ``showfspath = False``: in non-verbose mode pytest writes the test
         file path with no trailing newline (``write_fspath_result``),
@@ -581,6 +603,15 @@ class OttoPlugin:
         erase the line on the final call and park the cursor at column 0 for
         the next writer. Collection counts are tracked separately and stay
         intact.
+
+        ``caplog`` and the report sections stop taking otto's own records
+        (``keep_otto_records_out``):
+        a test's ``caplog`` holds its own loggers' records, and otto's show on
+        otto's console, rich, at the run's log level and with a quiet host's
+        output held back. ``verbose.log`` keeps every record. (``otto test``
+        also passes ``--show-capture=no``, so a failed test's report re-prints
+        no log lines, and ``log_cli=false``; otto's own tests read otto's lines
+        through pytest's live log, so that handler is left alone.)
         """
         # The seed line. The runner passes --no-header, which hides
         # pytest-randomly's own "Using --randomly-seed=N", so this is the only
@@ -605,6 +636,13 @@ class OttoPlugin:
                     tr.write("\r")
 
             tr.report_collect = _erase_collect_line
+        logging_plugin = session.config.pluginmanager.get_plugin("logging-plugin")
+        if logging_plugin is not None:
+            keep_otto_records_out(logging_plugin.caplog_handler)
+            # The report handler too: --show-capture=no keeps its sections off
+            # the terminal, but a JUnit file with junit_logging on, or any
+            # plugin reading report.sections, still reads them.
+            keep_otto_records_out(logging_plugin.report_handler)
 
     def _outside_the_test_dirs(self, path: Path) -> bool:
         """Whether *path* is neither in a project test dir nor above one; ``False`` with no dirs."""

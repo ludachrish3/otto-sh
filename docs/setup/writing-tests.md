@@ -102,11 +102,17 @@ every test of that name in any class or module, and
 `retry` and the other markers otto runs with, and for where your own
 markers, such as `integration`, are declared.
 
+(test-logging)=
 **Logging.** Put `logger = logging.getLogger(__name__)` at the top of the
 file. Everything that logs during a run (your tests, otto, any library
 either imports) reaches otto's console and log files. Known-noisy libraries
 are quieted by default; the floor is per-logger configurable in
 {ref}`[logging.levels] <logging-levels>`.
+
+Every line shows once, live on otto's console, as it does for an
+instruction: at the run's log level, with a `quiet` host's output held back.
+A failed test's report adds no captured-log section, and `verbose.log` keeps
+every record. pytest's `caplog` holds your loggers' records, not otto's.
 
 (log-markup)=
 ### Styled log messages

@@ -342,7 +342,8 @@ Three postures cover every way the process gets configured:
 - **Inner pytest sessions (`otto test`)** — same process, already
   configured by the CLI posture above. pytest's own logging plugin (caplog,
   `log_cli`) coexists rather than competing — see "Handler ownership"
-  below.
+  below — except that otto's own records stay out of its capture, so they
+  show once, on otto's console ({ref}`Logging in tests <test-logging>`).
 - **Library mode** — `import otto` configures nothing beyond the
   `NullHandler`; an embedding process opts in with one call, and undoes
   it with {func}`otto.logger.reset <otto.logger.management.reset>`. The call
@@ -359,10 +360,12 @@ Every handler otto attaches to root carries a marker attribute
 (`otto.logger.management.OTTO_HANDLER_ATTR`); otto detaches only its own
 marked handlers, on re-install or
 {func}`reset() <otto.logger.management.reset>`. A foreign root handler —
-pytest's caplog/`log_cli` capture, an embedder's own — is never touched and
+pytest's caplog/`log_cli` capture, an embedder's own — is never detached and
 keeps receiving records by propagation alongside otto's sinks. This is what
 lets postures 2 and 3 coexist with otto's own handlers rather than fighting
-them for root.
+them for root. The one exception is `otto test`, which filters otto's own
+records out of pytest's capture handlers
+({ref}`Logging in tests <test-logging>`).
 
 ## Retrieved logs are a different tree
 

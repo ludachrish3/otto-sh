@@ -145,7 +145,9 @@ OTTO_HANDLER_ATTR = "_otto_installed"
 
 Otto detaches ONLY marked handlers (install, re-install, reset) — foreign
 root handlers (pytest's caplog/log-cli capture, an embedder's own) keep
-receiving records via propagation and are never touched. See spec §3.2.
+receiving records via propagation and are never detached. See spec §3.2.
+(``otto test`` filters otto's own records out of pytest's capture handlers:
+``otto.suite.plugin.keep_otto_records_out``.)
 """
 
 

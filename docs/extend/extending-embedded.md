@@ -320,8 +320,10 @@ different `retval`-equivalent output, different ANSI noise — the loop is **not
 
 1. Raise the `otto.host` logger to DEBUG (standard Python logging — no env var,
    no custom dial). From the CLI verbose flag, from
-   `logging.getLogger("otto.host").setLevel(logging.DEBUG)`, or from a pytest
-   run with `log_level = "DEBUG"`.
+   `logging.getLogger("otto.host").setLevel(logging.DEBUG)`, or from a plain
+   pytest run with `log_level = "DEBUG"`. Under `otto test`, run
+   `otto --log-level DEBUG test ...`: the lines show on otto's console and in
+   `verbose.log`.
 2. Run a single command against the target (`await host.run("...")`).
 3. Read the log. The session logs the framed write and the marker matching, so
    you see the exact bytes that came back and the buffer each parse method was

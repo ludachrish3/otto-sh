@@ -36,6 +36,13 @@ def captured_argv(monkeypatch):
     return calls
 
 
+def test_a_failed_tests_report_re_prints_no_captured_output(tmp_path, captured_argv):
+    """otto's console printed every line live; the report adds no plain copy (#1622)."""
+    run_tests(names=[DOUBLE_TEST_NAME], output_dir=tmp_path)
+    (argv,) = captured_argv
+    assert "--show-capture=no" in argv
+
+
 class TestRunnerArgv:
     def test_default_is_random_on_a_seed_the_run_draws(self, tmp_path, captured_argv, caplog):
         """The run draws one seed and passes it to every session, so ``--seed N`` reproduces it."""

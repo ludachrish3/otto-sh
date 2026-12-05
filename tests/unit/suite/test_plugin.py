@@ -909,3 +909,94 @@ class TestNoWarn:
         sys.modules.pop(test_file.stem, None)
         reset_context(token)
     assert exit_code == pytest.ExitCode.OK
+
+
+_CAPLOG_SUITE = """
+import logging
+
+from otto.logger.mode import LogMode
+
+otto_log = logging.getLogger("otto.host.host")
+own_log = logging.getLogger("inner")
+
+
+class Box:
+    id = "box"
+
+
+def _log_everything():
+    own_log.warning("own warning kept")
+    otto_log.warning("[yellow]quiet host output", extra={"host": Box(), "log_mode": LogMode.QUIET})
+    otto_log.warning("otto warning", extra={"markup": True})
+
+
+def test_caplog_holds_the_tests_own_records_only(caplog):
+    caplog.set_level(logging.INFO)
+    _log_everything()
+    assert [r.getMessage() for r in caplog.records] == ["own warning kept"]
+
+
+def test_asking_caplog_for_ottos_logger_by_name_still_gets_none(caplog):
+    caplog.set_level(logging.DEBUG, logger="otto.host")
+    _log_everything()
+    assert [r.getMessage() for r in caplog.records] == ["own warning kept"]
+
+
+def test_fails():
+    _log_everything()
+    assert False
+"""
+
+
+def test_pytest_capture_takes_a_tests_own_records_and_none_of_ottos(pytester, tmp_path):
+    """In ``otto test``, otto's records show on otto's console only (#1592, #1622).
+
+    ``caplog`` and a failed test's report sections held them too, as plain
+    text with the markup showing (``[yellow]``) and with a quiet host's output
+    that the console held back. The report sections reach a JUnit file whose
+    project turns ``junit_logging`` on, even with ``--show-capture=no``.
+    """
+    pytester.makepyfile(test_inner=_CAPLOG_SUITE)
+    junit = tmp_path / "junit.xml"
+
+    result = pytester.runpytest_inprocess(
+        *INNER_ARGS,
+        "-o",
+        "junit_logging=log",
+        f"--junitxml={junit}",
+        plugins=[OttoPlugin()],
+    )
+
+    result.assert_outcomes(passed=2, failed=1)
+    xml = junit.read_text()
+    assert "own warning kept" in xml
+    assert "quiet host output" not in xml
+    assert "otto warning" not in xml
+
+
+def test_a_session_without_pytests_logging_plugin_still_runs(pytester):
+    pytester.makepyfile(test_inner="def test_ok():\n    pass\n")
+
+    result = pytester.runpytest_inprocess(*INNER_ARGS, "-p", "no:logging", plugins=[OttoPlugin()])
+
+    result.assert_outcomes(passed=1)
+
+
+def test_keeping_otto_records_out_is_by_logger_name_and_idempotent():
+    import logging
+
+    from otto.suite.plugin import keep_otto_records_out
+
+    handler = logging.Handler()
+    keep_otto_records_out(handler)
+    keep_otto_records_out(handler)
+    assert len(handler.filters) == 1
+
+    def passes(name: str) -> bool:
+        return bool(handler.filter(logging.LogRecord(name, logging.INFO, "f", 1, "m", None, None)))
+
+    assert not passes("otto")
+    assert not passes("otto.host.host")
+    assert passes("ottoman")
+    assert passes("inner")
+    assert passes("root")
