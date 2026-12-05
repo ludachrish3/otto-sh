@@ -120,8 +120,11 @@ To return the exact output, otto undoes two things that sit between the program 
 and nothing else:
 
 - **Telnet's own encoding.** A telnet server sends a bare carriage return as
-  `CR NUL` (RFC 854). otto decodes that on every telnet and console stream
-  before it reads anything, unless the server negotiated BINARY.
+  `CR NUL` (RFC 854), and some servers send a NUL right after a
+  sub-negotiation of their own. On every telnet and console stream, before
+  it reads anything, otto reads `CR NUL` as a bare CR and drops that NUL
+  after a sub-negotiation; any other NUL is data. None of this applies when
+  the server negotiated BINARY.
 - **The terminal's newline translation.** `run` runs on a shell session, and
   so does every `exec` ({ref}`exec-session`). Where that session
   has a terminal, a Linux terminal by default sends each `\n` as `\r\n` (`onlcr`).

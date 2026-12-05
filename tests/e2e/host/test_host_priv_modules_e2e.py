@@ -118,6 +118,15 @@ def test_host_run_sudo_elevates(unix_host: str, tmp_path: Path) -> None:
     assert "uid=0" in combined, (
         f"Expected 'uid=0' in output of sudo'd 'id' on {unix_host!r}, got:\n{combined}"
     )
+    # The output line is exactly what ``id`` printed: nothing before it (a
+    # telnet daemon's NUL once led it on the telnet host).
+    output_lines = [
+        line.split(" | ", 1)[1].rstrip()
+        for line in result.stdout.splitlines()
+        if f"@{unix_host} > | " in line
+    ]
+    assert len(output_lines) == 1, result.stdout
+    assert output_lines[0].startswith("uid=0("), repr(output_lines[0])
 
     # Passwordless sudo should NOT echo a password prompt or credential text.
     lower = combined.lower()
