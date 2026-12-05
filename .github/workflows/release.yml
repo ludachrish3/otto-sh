@@ -65,7 +65,7 @@ jobs:
       # that wheel over the runtime dependencies alone and runs otto from it
       # (#593), so a tag never publishes a wheel only the dev venv can run.
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -100,7 +100,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: .nvmrc
 
