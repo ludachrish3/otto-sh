@@ -156,3 +156,9 @@ id = "tunnel-check-duration"
 ask = "Before I add a tunnel I want to test the path first. How long should that test take on a quiet path, and does it touch every host at the same time?"
 answers = ["cli/tunnel/check"]
 source = "a task for #1618: the check reads every hop at once, traffic probes one at a time"
+
+[[task]]
+id = "tunnel-add-when-already-up"
+ask = "My setup script adds the same tunnel every time it runs, and the second run fails because the tunnel already exists. How do I make it reuse the tunnel that is up, or rebuild it if it is broken?"
+answers = ["cli/tunnel/add"]
+source = "a task for #1621: exist_ok and ensure on otto tunnel add"

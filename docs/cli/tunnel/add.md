@@ -7,7 +7,7 @@ port's traffic end to end. To test whether a path can carry a tunnel
 without building one, see {doc}`check`.
 
 ```text
-otto tunnel add --hosts <h0[@if0],h1[@if1],...,hn-1[@ifn-1]> --port <P> [--protocol tcp|udp] [--dest <host[@if]>] [--carrier <name>] [--idle-timeout <seconds>]
+otto tunnel add --hosts <h0[@if0],h1[@if1],...,hn-1[@ifn-1]> --port <P> [--protocol tcp|udp] [--dest <host[@if]>] [--carrier <name>] [--idle-timeout <seconds>] [--exist-ok | --ensure]
 ```
 
 ```bash
@@ -24,6 +24,8 @@ otto --lab unix tunnel add --hosts test1@eth2,test3,test2 --port 6001
 | `--dest` | no (default: loopback on the far endpoint) | Deliver the far endpoint's traffic on to a **third** host instead of terminating on that host's loopback — see *Relaying with `--dest`*, next. |
 | `--carrier` | no (default `socat`) | Tunnel transport — a registered `TunnelCarrier` name, applied chain-wide. See [Custom carriers](../../extend/network-api.md#custom-tunnel-carriers). |
 | `--idle-timeout` | no (default: never) | Seconds of silence after which a connection (TCP) or flow (UDP) is dropped; default never. See [Idle timeout](#idle-timeout). |
+| `--exist-ok` | no | If this tunnel is already up, healthy and the same in every setting, say so and succeed instead of refusing. See [When the tunnel is already up](#when-the-tunnel-is-already-up). |
+| `--ensure` | no | Like `--exist-ok`, and rebuild the tunnel if it is up but degraded. |
 
 ## UDP limitations
 
@@ -120,7 +122,9 @@ checks it against every **live** tunnel discovered right now — declared
 `lab.json` links make no port claims, so they play no part in this check:
 
 - **Id idempotency** — an existing tunnel with the exact same id (same
-  ordered path, protocol, and port) is a duplicate: `add` refuses.
+  ordered path, protocol, and port) is a duplicate: `add` refuses, unless
+  `--exist-ok` or `--ensure` is given
+  ([When the tunnel is already up](#when-the-tunnel-is-already-up)).
 - **Endpoint-bind conflict** — no existing tunnel may already hold an
   ingress bind on the same `(host, port, protocol)` as either endpoint of
   the new one. This is what rejects a reversed path (`b,c,a` after
@@ -139,3 +143,33 @@ everything it already started and raises, naming exactly what failed — no
 half-built tunnel survives a failed `add`. How the spawn is ordered to make that
 safe is covered in {doc}`../../architecture/subsystems/network`.
 
+## When the tunnel is already up
+
+A script that sets up its tunnels every run can pass `--exist-ok`, so a
+tunnel from an earlier run is not an error:
+
+```bash
+otto --lab unix tunnel add --hosts test1@eth2,test2 --port 6001 --exist-ok
+```
+
+If that tunnel is already up, `add` prints `already up` with its id and
+carrier ports, launches nothing, and exits 0. Otherwise it adds the tunnel as
+usual.
+
+The tunnel is the same one when its id matches (the same ordered path,
+protocol and port) and so do its `--dest`, `--carrier` and `--idle-timeout`.
+`add` refuses instead in these cases:
+
+- **A setting differs.** The refusal names each one, as `wanted … , live …`.
+  Remove the tunnel first, or ask for it as it is.
+- **It is degraded.** Some of its processes are gone. `--ensure` removes
+  what is left and builds it again; `--exist-ok` refuses, naming its health
+  (`degraded (4/6)`, say).
+- **A hop did not answer.** Its health is unknown, so even `--ensure` refuses.
+- **An otto before 0.22 launched it.** Those tunnels did not record their
+  carrier or idle timeout, so `add` cannot confirm they match. Remove it and
+  add it again.
+
+From Python, the same flags are `add_tunnel(..., exist_ok=True)` and
+`ensure=True`. The returned `AddedTunnel.created` is `False` when the tunnel
+was already up.

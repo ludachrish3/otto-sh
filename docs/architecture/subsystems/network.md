@@ -144,7 +144,8 @@ pair — one portable `ps` run on every eligible host, plus a pure function
 turning its output into observations, the same shape the monitor's parser
 contract expects — a resemblance that is now WIRED, not just structural (see
 "Tunnels in the monitor" below). Every tagged process carries an
-`otto-tunnel:v1:` sentinel in
+`otto-tunnel:v2:` sentinel (`v1` before 0.22, still read; see
+[Labs shared by two otto versions](../../cli/tunnel/identity.md#labs-shared-by-two-otto-versions)) in
 its `argv[0]` that self-describes that process's role, direction, and the
 tunnel's full path, so *any one* surviving process is enough to reconstruct the
 whole intended tunnel. Discovery therefore survives every other chain host

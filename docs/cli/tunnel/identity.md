@@ -32,3 +32,18 @@ parser contract it is shaped to plug into. Tunnels appear live in the
 monitor's topology view, riding the links their path traverses — see
 [Topology view](../monitor/dashboard.md#topology-view) in {doc}`../monitor/index`.
 
+### Labs shared by two otto versions
+
+The process tag changed in 0.22: otto 0.22 tags its tunnel processes
+`otto-tunnel:v2`, and reads both those and the `otto-tunnel:v1` tags earlier
+versions wrote. An otto before 0.22 cannot read `v2` tags, so it does not see
+the tunnels 0.22 launched:
+
+- `otto tunnel list` leaves them out;
+- `otto tunnel remove` (`<id>` or `--all`) leaves them running;
+- `otto tunnel add` does not check them for conflicts.
+
+Upgrade every otto that shares a lab together. Upgrading one first breaks
+nothing for it: 0.22 still lists, removes and conflict-checks tunnels an
+older otto launched.
+

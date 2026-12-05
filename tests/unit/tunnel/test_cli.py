@@ -302,6 +302,46 @@ def test_add_command_happy_path_prints_id_endpoints_and_carriers():
     assert "carriers 49200/49201" in result.output
 
 
+def test_add_says_already_up_when_exist_ok_found_it():
+    tunnel = Tunnel(
+        protocol="tcp",
+        service_port=161,
+        path=(TunnelHop(host="test1"), TunnelHop(host="test2")),
+    )
+    added = AddedTunnel(tunnel=tunnel, carrier_fwd=49200, carrier_rev=49201, created=False)
+    fake_add = AsyncMock(return_value=added)
+    with (
+        patch("otto.fleet.get_lab", return_value=object()),
+        patch("otto.cli.tunnel.add_tunnel", fake_add),
+    ):
+        result = runner.invoke(
+            tunnel_app, ["add", "--hosts", "test1,test2", "--port", "161", "--exist-ok"]
+        )
+    assert result.exit_code == 0, result.output
+    assert f"already up {tunnel.id}" in result.output
+    assert "added" not in result.output
+    kwargs = fake_add.await_args.kwargs
+    assert (kwargs["exist_ok"], kwargs["ensure"]) == (True, False)
+
+
+def test_add_passes_ensure_through():
+    tunnel = Tunnel(
+        protocol="tcp",
+        service_port=161,
+        path=(TunnelHop(host="test1"), TunnelHop(host="test2")),
+    )
+    fake_add = AsyncMock(return_value=AddedTunnel(tunnel=tunnel, carrier_fwd=1, carrier_rev=2))
+    with (
+        patch("otto.fleet.get_lab", return_value=object()),
+        patch("otto.cli.tunnel.add_tunnel", fake_add),
+    ):
+        result = runner.invoke(
+            tunnel_app, ["add", "--hosts", "test1,test2", "--port", "161", "--ensure"]
+        )
+    assert result.exit_code == 0, result.output
+    assert fake_add.await_args.kwargs["ensure"] is True
+
+
 def test_add_passes_carrier_through():
     tunnel = Tunnel(
         protocol="tcp",

@@ -2,7 +2,7 @@
 
 import asyncio
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import count
 from typing import Any
 
@@ -21,7 +21,7 @@ from otto.tunnel.manage import (
     add_tunnel,
     probe_port_budget,
 )
-from otto.tunnel.model import Direction, ProcKey, Role, Tunnel, TunnelHop
+from otto.tunnel.model import Direction, ProcKey, Role, Tunnel, TunnelHop, TunnelSetup
 from otto.tunnel.sentinel import ParsedSentinel, encode_sentinel, parse_sentinel
 from otto.tunnel.socat import FREE_PORT_PROBE_COMMAND, SocatCarrier, socket_dump_command
 from otto.utils import Status
@@ -29,7 +29,7 @@ from tests._fixtures.fleet import DoubleLab
 from tests.conftest import active_context
 
 _LAUNCH_PREFIX = "bash -c 'if command -v systemd-run"
-_SENTINEL_RE = re.compile(r"otto-tunnel:v1:\S+")
+_SENTINEL_RE = re.compile(r"otto-tunnel:v2:\S+")
 
 _LO = 49152
 
@@ -253,6 +253,99 @@ class TestAddDirectPair:
         assert (launches[3][1].direction, launches[3][1].role) == (Direction.REV, Role.INGRESS)
         for _host, parsed in launches:
             assert parsed.tunnel.id == tunnel.id
+
+
+_AB = [("a", None), ("b", None)]
+_SOCAT = TunnelSetup(carrier="socat")
+"""What a plain ``add_tunnel(lab, hosts=_AB, port=8080)`` records: socat, never idle out."""
+
+
+def _up(tunnel: Tunnel, setup: TunnelSetup | None = _SOCAT, fwd: int = 50001) -> list[str]:
+    """Each of a and b's ``ps`` reply for *tunnel* fully up, recorded with *setup*."""
+    live = replace(tunnel, setup=setup)
+    return [_full_ps(live, host, fwd, fwd + 1) for host in ("a", "b")]
+
+
+class TestExistOk:
+    """``exist_ok`` / ``ensure`` (#1621): a tunnel already up is returned, refused or rebuilt."""
+
+    def test_a_healthy_match_is_returned_and_nothing_is_launched(self) -> None:
+        lab, calls, tunnel = _pair()
+        lab.hosts["a"].ps_texts, lab.hosts["b"].ps_texts = ([text] for text in _up(tunnel))
+        added = asyncio.run(add_tunnel(lab, hosts=_AB, port=8080, exist_ok=True))
+        assert added.created is False
+        assert added.tunnel.id == tunnel.id
+        assert (added.carrier_fwd, added.carrier_rev) == (50001, 50002)
+        assert _launches(calls) == []
+        assert all("command -v socat" not in cmd for _h, cmd in calls)
+
+    def test_without_exist_ok_it_is_refused_as_before(self) -> None:
+        lab, _calls, tunnel = _pair()
+        lab.hosts["a"].ps_texts, lab.hosts["b"].ps_texts = ([text] for text in _up(tunnel))
+        with pytest.raises(ValueError, match=r"already exists on this path\+port"):
+            asyncio.run(add_tunnel(lab, hosts=_AB, port=8080))
+
+    def test_a_different_idle_timeout_is_refused_naming_it(self) -> None:
+        lab, calls, tunnel = _pair()
+        lab.hosts["a"].ps_texts, lab.hosts["b"].ps_texts = ([text] for text in _up(tunnel))
+        with pytest.raises(ValueError, match="idle timeout: wanted 30 s, live never"):
+            asyncio.run(add_tunnel(lab, hosts=_AB, port=8080, idle_timeout=30, exist_ok=True))
+        assert _launches(calls) == []
+
+    def test_a_tunnel_without_a_recorded_setup_is_refused(self) -> None:
+        """An otto before 0.22 wrote ``v1`` tags, which carry no carrier or idle timeout."""
+        lab, calls, tunnel = _pair()
+        a, b = _up(tunnel, setup=None)
+        lab.hosts["a"].ps_texts, lab.hosts["b"].ps_texts = [a], [b]
+        with pytest.raises(ValueError, match=r"before 0\.22"):
+            asyncio.run(add_tunnel(lab, hosts=_AB, port=8080, ensure=True))
+        assert _launches(calls) == []
+
+    def test_a_degraded_match_is_refused_naming_its_health(self) -> None:
+        lab, calls, tunnel = _pair()
+        lab.hosts["a"].ps_texts = [_up(tunnel)[0]]
+        with pytest.raises(ValueError, match=r"degraded \(2/4\).*--ensure"):
+            asyncio.run(add_tunnel(lab, hosts=_AB, port=8080, exist_ok=True))
+        assert _launches(calls) == []
+
+    def test_ensure_clears_a_degraded_match_and_builds_it_again(self) -> None:
+        lab, calls, tunnel = _pair()
+        a, b = lab.hosts["a"], lab.hosts["b"]
+        new = _up(tunnel, fwd=_LO)
+        # a: the degraded tunnel (add's scan, then the reap's own), gone after the
+        # kill (its verify, and the re-discovery), then the new one up. b never had it.
+        a.ps_texts = [_up(tunnel)[0], _up(tunnel)[0], "", "", new[0]]
+        b.ps_texts = ["", "", "", new[1]]
+        added = asyncio.run(add_tunnel(lab, hosts=_AB, port=8080, ensure=True))
+        assert added.created is True
+        assert any(cmd.startswith("kill ") for cmd in a.commands)
+        assert len(_launches(calls)) == 4
+
+    def test_a_match_with_a_silent_hop_is_refused_even_with_ensure(self) -> None:
+        lab, calls, tunnel = _pair()
+        lab.hosts["a"].ps_texts = [_up(tunnel)[0]]
+        lab.hosts["b"].scan_fail = True
+        with pytest.raises(ValueError, match="health is unknown"):
+            asyncio.run(add_tunnel(lab, hosts=_AB, port=8080, ensure=True))
+        assert _launches(calls) == []
+
+    def test_every_differing_setting_is_named(self) -> None:
+        path = (TunnelHop("a"), TunnelHop("b"))
+        wanted = Tunnel("tcp", 8080, path, dest="c", setup=TunnelSetup("socat", 30))
+        live = Tunnel("tcp", 8080, path, setup=TunnelSetup("other"))
+        assert manage._differences(wanted, live) == [
+            "dest: wanted c, live loopback on the last hop",
+            "carrier: wanted socat, live other",
+            "idle timeout: wanted 30 s, live never",
+        ]
+
+    def test_launched_processes_record_the_carrier_and_idle_timeout(self) -> None:
+        lab, calls, tunnel = _pair()
+        live = replace(tunnel, setup=TunnelSetup("socat", 30))
+        lab.hosts["a"].ps_texts = ["", _full_ps(live, "a", _LO, _LO + 1)]
+        lab.hosts["b"].ps_texts = ["", _full_ps(live, "b", _LO, _LO + 1)]
+        asyncio.run(add_tunnel(lab, hosts=_AB, port=8080, idle_timeout=30))
+        assert {parsed.tunnel.setup for _host, parsed in _launches(calls)} == {live.setup}
 
 
 class TestProtocolCase:
@@ -1011,6 +1104,23 @@ class TestAddDryRunPlansInsteadOfAccusing:
         assert f"b fwd/egress: socat TCP4-LISTEN:{_LO},fork,reuseaddr TCP4:127.0.0.1:8080" in would
         assert "b rev/ingress: socat TCP4-LISTEN:8080,bind=10.0.0.2," in would
         assert sum(line.count("socat") for line in added.plan.would) == 4
+
+    @pytest.mark.parametrize(
+        ("flags", "degraded"),
+        [({"exist_ok": True}, "refuse it"), ({"ensure": True}, "remove it and build it again")],
+    )
+    def test_exist_ok_previews_looking_for_the_live_tunnel_first(self, flags, degraded) -> None:
+        lab, calls, tunnel = _pair()
+        added = self._dry_add(lab, _AB, port=8080, **flags)
+        assert calls == []
+        first = added.plan.would[0]
+        assert first.startswith(f"first look for a live {tunnel.id}: return it as it is")
+        assert f"{degraded} when it is degraded" in first
+
+    def test_without_exist_ok_the_preview_does_not_look_first(self) -> None:
+        lab, _calls, _tunnel = _pair()
+        added = self._dry_add(lab, _AB, port=8080)
+        assert not any(line.startswith("first look") for line in added.plan.would)
 
     def test_the_carrier_ports_are_marked_provisional_and_kept_off_the_report(self) -> None:
         lab, _calls, _tunnel = _pair()

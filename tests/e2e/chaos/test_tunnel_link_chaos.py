@@ -175,7 +175,7 @@ def test_sigkill_mid_tunnel_recovers_via_remove_all(tmp_path):
     )
     try:
         # phase: at least one daemon launched (sentinel in a QUIET exec line)
-        _wait_for_stdout(p, r"otto-tunnel:v1:", timeout=120.0)
+        _wait_for_stdout(p, r"otto-tunnel:v2:", timeout=120.0)
         p.signal(9)  # SIGKILL -- no teardown possible
         p.wait(timeout=30.0)
         # Recovery command reconciles the bed.
@@ -317,7 +317,7 @@ def test_interrupt_during_rollback_still_reaps(tmp_path):
         )
         # phase: the LAST launch (test2's REV ingress) dispatched -- all 4
         # launches attempted; only verify -> retry -> rollback remains.
-        _wait_for_stdout(p, r"otto-tunnel:v1:[^:]+:[^:]+:\d+:\d+:rev:ingress:", timeout=60.0)
+        _wait_for_stdout(p, r"otto-tunnel:v2:[^:]+:[^:]+:\d+:\d+:rev:ingress:", timeout=60.0)
         if p.proc.poll() is None:
             with contextlib.suppress(ProcessLookupError):
                 p.signal(2)  # SIGINT

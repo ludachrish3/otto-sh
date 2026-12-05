@@ -40,7 +40,7 @@ class Role(enum.Enum):
 ProcKey = tuple[str, Direction, Role]
 """One expected or observed tunnel process, as ``(host_id, direction, role)``."""
 
-TUNNEL_SENTINEL_READ_VERSIONS: list[str] = ["v1"]
+TUNNEL_SENTINEL_READ_VERSIONS: list[str] = ["v1", "v2"]
 """``otto-tunnel`` argv sentinel versions :mod:`otto.tunnel.sentinel` decodes (dump spec §13).
 
 This list, and the three below, live beside the model the sentinels describe
@@ -48,8 +48,11 @@ because this module imports only the standard library and the sentinel
 readers already import it; a module of their own would add an import to
 ``otto tunnel`` completion."""
 
-TUNNEL_SENTINEL_WRITE_VERSIONS: list[str] = ["v1"]
-"""``otto-tunnel`` sentinel versions otto launches tunnel processes under."""
+TUNNEL_SENTINEL_WRITE_VERSIONS: list[str] = ["v2"]
+"""``otto-tunnel`` sentinel versions otto launches tunnel processes under.
+
+``v2`` adds the carrier, the idle timeout and the delivery address to ``v1``'s record, so
+``add_tunnel(exist_ok=True)`` can tell whether a live tunnel is the one asked for."""
 
 CHECK_ECHO_READ_VERSIONS: list[str] = ["v1"]
 """``otto-check`` echo-listener sentinel versions ``otto tunnel check``'s sweep decodes."""
@@ -85,6 +88,25 @@ def make_tunnel_id(*, path: tuple[TunnelHop, ...], protocol: str, service_port: 
 
 @final
 @dataclass(frozen=True, slots=True)
+class TunnelSetup:
+    """What a tunnel was set up with beyond its path, protocol, port and dest."""
+
+    carrier: str
+    """The registered carrier name (``--carrier``)."""
+
+    idle_timeout: int | None = None
+    """Seconds a quiet connection or UDP flow lasts (``--idle-timeout``); ``None`` = never."""
+
+    delivery: str | None = None
+    """The address the far end delivers to, ``--dest``'s or else the last hop's loopback.
+
+    Kept beside the dest host because the same host reached on another
+    interface, or a container dest that came back on a new address, is
+    another tunnel. ``None`` when not known."""
+
+
+@final
+@dataclass(frozen=True, slots=True)
 class Tunnel:
     """One end-to-end forwarding path (one ``add`` = one tunnel, spec D4)."""
 
@@ -104,6 +126,14 @@ class Tunnel:
     id: str = ""
     """Auto-computed via :func:`make_tunnel_id` when empty. A sentinel-parsed
     tunnel passes its wire id through verbatim (never recomputed)."""
+
+    setup: TunnelSetup | None = None
+    """Its carrier, idle timeout and delivery address, or ``None`` when they are
+    not known. A tunnel an otto before 0.22 launched (sentinel ``v1``) did not
+    record them, and a ``v2`` tag whose record is unreadable gives none.
+
+    Appended, because this is a public dataclass and inserting a field
+    mid-order silently rebinds positional construction instead of failing."""
 
     def __post_init__(self) -> None:
         min_hosts = 2
