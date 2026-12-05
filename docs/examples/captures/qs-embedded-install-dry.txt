@@ -2,10 +2,10 @@ $ otto --lab example_lab -n run install
 INFO     [DRY RUN] Commands and file transfers will be skipped. No device will be contacted.
 INFO     fleet of interest: 2 of 3 lab hosts (1 project(s), 0 excluded)
 quickstart-embedded
-  dut
-    install  mathops  LOAD /tmp/otto-gs/quickstart-embedded/build/ext/zephyr/mathops.stripped.llext as mathops
-                      llext call_fn mathops cov_init
-  test4
+  phase 1: dut, test4
+    wave 0 (the only wave)
+      dut  mathops  LOAD /tmp/otto-gs/quickstart-embedded/build/ext/zephyr/mathops.stripped.llext as mathops
+                    llext call_fn mathops cov_init
   not checked:
     dut: mathops: the device's answer to the load and to each unload round (at most 16 rounds)
     dut: already installed: each product's is_installed and is_current are read first; an installed, current product is neither staged nor installed

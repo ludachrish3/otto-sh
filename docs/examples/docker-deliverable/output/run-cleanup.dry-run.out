@@ -1,10 +1,11 @@
 $ otto --lab example_lab -n run cleanup
 docker-deliverable
-  edge
-  docker-host.deliverable.api
-    uninstall    agent  rm -f /opt/deliverable/agent
-  docker-host
-    uninstall    api-stack  sh /tmp/otto-docker-admin/example_lab-deliverable-me/compose/otto-env.sh docker compose -p example_lab-deliverable-me -f /tmp/otto-docker-admin/example_lab-deliverable-me/compose/0/api.yml down --timeout 1
+  phase 1: edge, docker-host.deliverable.api
+    wave 0 (the only wave)
+      docker-host.deliverable.api  agent  rm -f /opt/deliverable/agent
+  phase 2: docker-host
+    wave 0 (the only wave)
+      docker-host  api-stack  sh /tmp/otto-docker-admin/example_lab-deliverable-me/compose/otto-env.sh docker compose -p example_lab-deliverable-me -f /tmp/otto-docker-admin/example_lab-deliverable-me/compose/0/api.yml down --timeout 1
   not checked:
     edge: product logs: each product's get_logs files and its debug_log_globs are collected before anything is removed
     docker-host.deliverable.api: product logs: each product's get_logs files and its debug_log_globs are collected before anything is removed

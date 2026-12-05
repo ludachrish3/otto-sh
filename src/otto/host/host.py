@@ -1566,15 +1566,18 @@ class Host(Protocol):
     async def install(self, *, stage_only: bool = False, owner: str | None = None) -> Result:
         """Stage and then install every product on this host that is not installed yet.
 
-        Each product's ``is_installed`` is read first, before anything is
-        staged; an installed product is passed over (neither staged nor
-        installed) with a ``<product>: skipped — already installed`` line, and
-        an exception from a probe propagates before anything is staged. There
-        is no force mode: to reinstall, uninstall first. When *stage_only* is
-        ``True``, stops after staging without installing. *owner* narrows the
-        walk to that project's products. Returns a :class:`~otto.result.Result`,
-        short-circuiting on the first failure; Success when every product was
-        already installed.
+        Runs in layers: *check* (each product's ``is_installed``, before
+        anything is staged), *stage* (every pending product), then install
+        *waves* by ``install_order`` ascending, declaration order inside a
+        wave, one product at a time on this host. A current installed product
+        is passed over with a ``<product>: skipped — already installed`` line.
+        There is no force mode: to reinstall, uninstall first. When
+        *stage_only* is ``True``, stops after staging. *owner* narrows the
+        walk to that project's products. Stops at the host's first failure;
+        an exception from a probe or product comes back as an Error
+        :class:`~otto.result.Result`. Success when every product was already
+        installed. A class replacing this verb is run whole by ``otto run``
+        only in a one-order phase.
         """
         ...
 
@@ -1585,10 +1588,15 @@ class Host(Protocol):
         get_debug_logs: bool = True,
         owner: str | None = None,
     ) -> Result:
-        """Gather logs, uninstall every product, gather debug logs (best-effort).
+        """Gather logs, uninstall every product in reverse waves, gather debug logs (best-effort).
 
-        Returns a :class:`~otto.result.Result` — the first non-ok outcome, after
-        attempting every step.
+        Product logs once, then waves highest ``install_order`` first (reverse
+        declaration order inside a wave, one product at a time on this host),
+        then debug logs. Returns a
+        :class:`~otto.result.Result` — the failing product declared first, else
+        a failed log haul, after attempting every step; an exception comes back
+        as an Error result. A class replacing this verb is run whole by
+        ``otto run`` only in a one-order phase.
         """
         ...
 
@@ -4078,9 +4086,9 @@ class BaseHost(ABC):
 
     def _owned_products(self, owner: str | None) -> "list[Product]":
         """Products filtered by owner; ``None`` = all (the pre-owner behavior)."""
-        if owner is None:
-            return list(self.products)
-        return [p for p in self.products if p.owner == owner]
+        from .product import _owned_by
+
+        return _owned_by(self.products, owner)
 
     @cli_exposed
     async def stage(self, *, owner: str | None = None) -> Result:
@@ -4110,12 +4118,42 @@ class BaseHost(ABC):
                 return result
         return Result(status=Status.Success)
 
+    async def install_product(self, product: "Product") -> Result:
+        """Install one *product*, log the outcome line, return its result whole.
+
+        The per-product install step, and the public seam a custom host class
+        specialises when a product must be installed differently on its own
+        hardware: the wave runner calls it for each product of each wave
+        (:ref:`install-waves`), so an override keeps the waves, where one
+        replacing :meth:`install` runs whole and is refused in a phase with
+        more than one ``install_order``. An exception it raises comes back as
+        that product's Error result.
+        """
+        result = await product.install(cast("Host", self))
+        self._log_outcome(product.name, "installed", result)
+        return result
+
+    async def uninstall_product(self, product: "Product") -> Result:
+        """Uninstall one *product*, log the outcome line, return its result whole.
+
+        The per-product uninstall step, and the public seam a custom host class
+        specialises, as :meth:`install_product`: the wave runner calls it for
+        each product of each wave in reverse (:ref:`install-waves`), so an
+        override keeps the waves, where one replacing :meth:`uninstall` does
+        not. An exception it raises comes back as that product's Error result.
+        """
+        result = await product.uninstall(cast("Host", self))
+        self._log_outcome(product.name, "uninstalled", result)
+        return result
+
     async def _not_installed(self, owner: str | None) -> "list[Product]":
         """Return the *owner*-scoped products that are not installed, in declaration order.
 
         THE ONE install-skip decision (#367): every default install entry
         (``otto host <id> install``, ``otto run install``, ``--ensure``, a
-        library ``await host.install()``) reaches it through :meth:`install`.
+        library ``await host.install()``) reaches it through the wave runner's
+        check layer (``otto.host.waves.install_layers``), which
+        :meth:`install` and the project walk both call.
         Each product's ``is_installed`` is read in turn, all of them before
         anything is staged. True then asks the product's ``is_current``: True
         passes the product over and logs ``<product>: skipped — already
@@ -4123,8 +4161,9 @@ class BaseHost(ABC):
         current — updating``. ``is_installed`` False keeps the product without
         asking ``is_current``, including a False because the probe could not
         read the host (the install that follows may or may not report a
-        failure, depending on the product). An exception propagates, so the
-        install stops before anything is staged.
+        failure, depending on the product). An exception propagates out of this
+        method, so this host stages and installs nothing; the wave runner
+        turns it into an Error result for the verb.
         """
         pending: list[Product] = []
         for product in self._owned_products(owner):
@@ -4144,33 +4183,32 @@ class BaseHost(ABC):
 
     @cli_exposed
     async def install(self, *, stage_only: bool = False, owner: str | None = None) -> Result:
-        """Stage, then install every product that is not installed yet.
+        """Stage, then install every product that is not installed yet, in waves.
 
-        Reads every product's ``is_installed`` first, before anything is
-        staged. An installed product that is current (``is_current``) is
-        passed over, neither staged nor installed, and logged as
-        ``<product>: skipped — already installed``; ``stage_only`` passes over
-        it too. An installed product that is not current is staged and
-        installed like one that is not installed. There is no force mode: to
-        reinstall a product, uninstall it first. An exception raised by a
-        probe propagates before anything is staged.
+        The one-host case of the wave runner (``otto.host.waves``), in
+        layers: *check*, which reads every product's ``is_installed`` before
+        anything is staged; *stage*, every pending product of every order; then
+        install *waves*, one per distinct ``install_order``, lowest first, the
+        products of a wave in declaration order, one after another on this
+        host. It stops at the host's first failure: a failed check or stage
+        installs nothing, a failed wave starts no later wave. An installed
+        product that is current (``is_current``) is passed over, neither staged
+        nor installed, and logged as ``<product>: skipped — already installed``;
+        ``stage_only`` stops after the stage layer. An installed product that
+        is not current is staged and installed like one that is not installed.
+        There is no force mode: to reinstall a product, uninstall it first.
 
-        The remaining products are staged; returns early if ``stage_only`` is
-        set or the stage step failed. Otherwise installs each in declaration
-        order, short-circuiting on the first failure. The result is Success
-        when every product was already installed. *owner* scopes every step.
-        Projects may override for cross-product ordering/dependencies.
+        An exception raised by a probe or a product comes back as an Error
+        result, not raised. The result is Success when every product was
+        already installed. *owner* scopes every step. A class that replaces
+        this verb is run whole by ``otto run`` only in a phase where every
+        host's products share one ``install_order``; otherwise the walk
+        refuses before touching any host (a host the compose stack creates is
+        refused when the fleet is listed again, after the stack phase).
         """
-        pending = await self._not_installed(owner)
-        stage_result = await self._stage_each(pending)
-        if stage_only or not stage_result.is_ok:
-            return stage_result
-        for product in pending:
-            result = await product.install(cast("Host", self))
-            self._log_outcome(product.name, "installed", result)
-            if not result.is_ok:
-                return result
-        return Result(status=Status.Success)
+        from .waves import install_layers
+
+        return (await install_layers([self], owner=owner, stage_only=stage_only))[self.id]
 
     @cli_exposed
     async def uninstall(
@@ -4180,37 +4218,43 @@ class BaseHost(ABC):
         get_debug_logs: bool = True,
         owner: str | None = None,
     ) -> Result:
-        """Gather product logs, uninstall every product, gather debug logs.
+        """Gather product logs, uninstall every product in waves, gather debug logs.
 
-        **The order is the contract.** Product logs come off the host BEFORE
-        anything is torn down — a lost log set is the frustration this whole
-        surface exists to prevent — and debug logs come off AFTER, because
-        teardown-time activity is typically exactly what they exist to capture.
+        The one-host case of the wave runner (``otto.host.waves``). Waves
+        run highest ``install_order`` first, the mirror of install; inside a
+        wave the products run in reverse declaration order, one after another
+        on this host. **The order is the contract.** Product logs come off
+        the host ONCE, BEFORE the first wave — a lost log set is the
+        frustration this whole surface exists to prevent — and debug logs
+        come off AFTER the last, because teardown-time activity is typically
+        exactly what they exist to capture.
 
         Best-effort throughout: every product is attempted even if one fails,
         and a failed log haul is recorded as a failure but never aborts the
         uninstall (that would strand products on the host over a lost log).
-        The first non-ok result seen is what returns. *owner* scopes both the
-        product walk and the product-log haul; debug logs are host-level and
-        unscoped, which is why the per-project walk turns them off with
-        ``get_debug_logs=False`` rather than filtering them.
+        An exception raised by a product or a log haul comes back as an Error
+        result, not raised. The result is the failing product declared first,
+        else a failed product log haul, else a failed debug log haul, else
+        Success. *owner* scopes both the product walk and the product-log
+        haul; debug logs are host-level and unscoped, which is why the
+        per-project walk turns them off with ``get_debug_logs=False`` rather
+        than filtering them.
+
+        A class that replaces this verb is run whole by ``otto run`` only in
+        a phase where every host's products share one ``install_order``;
+        otherwise the walk refuses before touching any host (every teardown
+        phase is known before the first one runs).
         """
-        first_failure: Result | None = None
+        from .waves import uninstall_layers
 
-        def note(result: Result) -> None:
-            nonlocal first_failure
-            if not result.is_ok and first_failure is None:
-                first_failure = result
-
-        if get_product_logs:
-            note(await self.get_product_logs(owner=owner))
-        for product in self._owned_products(owner):
-            result = await product.uninstall(cast("Host", self))
-            self._log_outcome(product.name, "uninstalled", result)
-            note(result)
-        if get_debug_logs:
-            note(await self.get_debug_logs())
-        return first_failure if first_failure is not None else Result(status=Status.Success)
+        return (
+            await uninstall_layers(
+                [self],
+                owner=owner,
+                get_product_logs=get_product_logs,
+                get_debug_logs=get_debug_logs,
+            )
+        )[self.id]
 
     @cli_exposed(output_dir=False)
     async def is_installed(self, *, owner: str | None = None) -> bool:
@@ -4501,15 +4545,15 @@ class BaseHost(ABC):
     def _owned_dev_tools(self, owner: str | None) -> "list[DevTool]":
         """Dev tools filtered by owner; ``None`` = all (the pre-owner behavior).
 
-        The twin of :meth:`_owned_products`, deliberately identical in shape:
-        both attachment kinds carry the same ``owner`` stamp, so a reader who
-        knows one filter knows the other. ``None`` is "every tool", not "the
+        The twin of :meth:`_owned_products`: both attachment kinds carry the
+        same ``owner`` stamp and go through the one filter,
+        :func:`otto.host.product._owned_by`. ``None`` is "every tool", not "the
         tools with no owner" — the pre-owner callers (``otto host <id>
         install-tools``, :meth:`cleanup`) are host-global and must stay so.
         """
-        if owner is None:
-            return list(self.dev_tools)
-        return [t for t in self.dev_tools if t.owner == owner]
+        from .product import _owned_by
+
+        return _owned_by(self.dev_tools, owner)
 
     @cli_exposed
     async def install_dev_tools(self, *, owner: str | None = None) -> Result:

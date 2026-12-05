@@ -602,6 +602,44 @@ and the listing's `instrumented` column says whether each artifact carries
 coverage instrumentation — the question a debug variant exists to answer
 ({ref}`list-products-flag`).
 
+(install-order-key)=
+
+## `install_order` — which wave a product installs in
+
+`install_order = <integer>` on a `[[products]]` entry puts the product in an
+install wave. Products install from the lowest order to the highest, and the
+products of one order install together. A product that sets nothing is order 0:
+
+```toml
+[[products]]
+name = "db"
+kind = "shell"
+artifact = "build/db"
+match = { id = "host-a" }              # order 0: installs first
+
+[[products]]
+name = "web"
+kind = "shell"
+artifact = "build/web"
+install_order = 1                      # installs after every order-0 product
+match = { id = "host-b" }
+```
+
+The rules:
+
+- **A strict integer.** `1` is accepted; `"1"`, `1.5` and `true` fail the lab
+  load, naming the entry. Negative values are allowed (`-1` installs before
+  order 0).
+- **Products only.** A `[[dev_tools]]` entry that sets it fails the lab load:
+  dev tools install one after another with no waves.
+- **Any kind.** Every kind and a `class =` entry take it. A Python product
+  class can set `install_order` as a class attribute for its default, and an
+  explicit setting in the entry overrides it. A provider's product has no
+  entry: it sets the attribute in code, or takes the class default.
+
+What a wave means across hosts, in what order uninstall runs, and how a
+failure stops the walk is in {ref}`install-waves`.
+
 ## The `embedded` kind
 
 Built in, products only: a binary loaded into an embedded target's runtime

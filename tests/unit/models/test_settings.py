@@ -358,6 +358,25 @@ def test_settings_forbids_unknown_top_level_key():
     assert "labz" in str(exc.value)
 
 
+def test_halt_install_on_failure_defaults_to_false():
+    """Spec goal 6: a project that sets nothing carries on past a failed host."""
+    assert SettingsModel.model_validate(_minimal()).halt_install_on_failure is False
+
+
+def test_halt_install_on_failure_true_parses():
+    m = SettingsModel.model_validate({**_minimal(), "halt_install_on_failure": True})
+    assert m.halt_install_on_failure is True
+
+
+@pytest.mark.parametrize("value", ["yes", "true", 1, 0])
+def test_halt_install_on_failure_is_a_strict_bool(value):
+    """A string or integer is refused, never read as a boolean."""
+    with pytest.raises(
+        ValidationError, match=r"(?m)^halt_install_on_failure\n\s+Input should be a valid boolean"
+    ):
+        SettingsModel.model_validate({**_minimal(), "halt_install_on_failure": value})
+
+
 def test_settings_paths_coerce_to_path_lists():
     m = SettingsModel.model_validate(
         {

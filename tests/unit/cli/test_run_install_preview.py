@@ -194,8 +194,10 @@ def test_a_dry_run_cleanup_previews_every_removal_host_by_host(monkeypatch, tmp_
     assert dry.exit_code == 0, dry.output
     out = dry.output
     order = [
-        "uninstall    agent    sh uninstall",
-        "remove tool  kmodcov  sudo rmmod otto_kmodcov",
+        "wave 0 (the only wave)",
+        "test1  agent  sh uninstall",
+        "remove tool",
+        "test1  kmodcov  sudo rmmod otto_kmodcov",
         "after every project",
         "debug logs   fetch /var/log/agent.log",
         "impairments  would attempt to clear otto-owned impairments",

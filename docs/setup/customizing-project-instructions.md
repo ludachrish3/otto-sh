@@ -104,7 +104,10 @@ Three things that code relies on:
   and what each body then receives, is in [Project
   instructions](project-instructions.md#project-instructions).
 - **`super()` keeps the default behavior.** The body above does its own work
-  and then calls up; otto's body reads only the fields otto declared.
+  and then calls up; otto's body reads only the fields otto declared. For
+  `install`, `uninstall` and `cleanup`, `super()` runs the whole phased walk
+  once, with the `install_order` waves ({ref}`install-waves`). A body that
+  walks the hosts itself gets no ordering across hosts ({ref}`install-waves`).
 - **`self.ctx` is this project's view of the lab** — `self.ctx.all_hosts()` is
   already narrowed to the hosts this project declared an interest in, and already
   scoped to this project's products.

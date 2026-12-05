@@ -171,6 +171,20 @@ init
   Defaults to `[]`; omitted or `[]` means the project has no init modules, which
   is legitimate (`otto init` reports the instructions area as not present).
 
+(settings-halt-install-on-failure)=
+`halt_install_on_failure`
+: Whether one host's install failure stops this project's install waves on
+  the other hosts.  Defaults to `false`: the failed host drops out, and the
+  other hosts install this project's later waves.  `true` stops every host:
+  once a host fails during one of this project's install waves, no later wave
+  starts, and the other hosts report their remaining products as Skipped.
+  Each project reads its own setting.  A project that fails still stops the
+  walk before the projects after it
+  ([the walk](../cli/run/defaults.md#zero-effort-one-project-one-command)).
+  Read by `otto run install`, `--ensure` and an `ensure("installed")` marker;
+  `otto host <id> install`, uninstall and cleanup ignore it.  The value must
+  be a TOML boolean, so `"yes"` or `1` is refused.  See {ref}`install-waves`.
+
 \[host_preferences\]
 : Optional table of product-wide selector-scoped preferences.  Each
   sub-table key is a Python regex matched against host ids; inner keys

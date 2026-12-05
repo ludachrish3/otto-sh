@@ -1521,6 +1521,10 @@ why = "transfer: sources then destination, the cp convention the docs teach"
 [symbols."otto.host:BaseHost.get_debug_logs"]
 implementer = true
 
+[symbols."otto.host:BaseHost.install_product"]
+positional = ["product"]
+why = "implementer-facing"
+
 [symbols."otto.host:BaseHost.open_session"]
 positional = ["name"]
 why = "implementer-facing"
@@ -1539,6 +1543,10 @@ why = "implementer-facing"
 
 [symbols."otto.host:BaseHost.send"]
 positional = ["text"]
+why = "implementer-facing"
+
+[symbols."otto.host:BaseHost.uninstall_product"]
+positional = ["product"]
 why = "implementer-facing"
 
 [symbols."otto.host:BaseHost.wait_until_down"]

@@ -34,7 +34,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn, Protocol
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn, Protocol, TypeVar
 
 from typing_extensions import Self, TypeIs, final, override
 
@@ -649,6 +649,13 @@ class Product(ABC):
     source leaves the container writing into a deleted directory, where
     every counter it writes afterwards fails and is lost."""
 
+    install_order: int = 0
+    """The install wave. Products install in ascending order, equal orders together.
+
+    Set per product by ``install_order`` in its ``[[products]]`` entry, or as a
+    subclass's class default. How the waves run is in
+    :ref:`install-waves`; the key's rules are in :ref:`install-order-key`."""
+
     kind: str = "code"
     """The declared kind that built this product (``"shell"``, ``"kmod"``, ...),
     stamped by :meth:`~otto.declared.KindBuilder.build`; ``"code"`` for a
@@ -833,6 +840,27 @@ class Product(ABC):
                 checked before any command is issued.
         """
         return await _clear_gcda(self, host)
+
+
+_OwnedT = TypeVar("_OwnedT", "Product", "DevTool")
+"""Either owner-stamped host attachment; both share :func:`_owned_by`."""
+
+
+def _owned_by(items: "Iterable[_OwnedT]", owner: str | None) -> "list[_OwnedT]":
+    """Return the *items* (products or dev tools) stamped with *owner*; ``None`` keeps them all.
+
+    THE ONE owner filter. The host verbs call it
+    (:meth:`~otto.host.host.BaseHost._owned_products`,
+    :meth:`~otto.host.host.BaseHost._owned_dev_tools`), as do the wave runner
+    (``otto.host.waves``) and the project questions and preview
+    (:mod:`otto.project.actions`, :mod:`otto.project.plan`), which always pass
+    a project's name: an unowned attachment belongs to no project's actions.
+    ``None`` is "every item", not "the items with no owner": the pre-owner
+    callers (``otto host <id> install-tools``, ``cleanup``) are host-global.
+    """
+    if owner is None:
+        return list(items)
+    return [item for item in items if item.owner == owner]
 
 
 def cov_dir_of_name(name: str) -> str:

@@ -237,8 +237,8 @@ host_patterns = ["dut", "peer[12]"]
 ({ref}`project-scope`).
 
 [Matching](../configuration/declared-products-tools.md#matching) lists every
-key a `match` table takes. On one host, products install and uninstall in
-declaration order, so put first a product that another's `install` needs.
+key a `match` table takes. To make one product install before another, on the
+same host or a different one, see {ref}`install-waves`.
 Two entries that would stage files with the same basename into one directory
 on one host are refused: two artifacts both called `app` need
 different `stage_dir`s ([when the check runs](../configuration/declared-products-tools.md)). Each product has its own `cov_dir`, `/tmp/<name>` by
@@ -256,6 +256,123 @@ is about. Any of these can run every product's `uninstall` in the middle of a
 coverage run, which is why an `uninstall` leaves coverage data alone
 ({ref}`the coverage lifecycle <cov-dir-lifecycle>`).
 {ref}`teardown-recipe` is the order to take it all down in.
+
+(install-waves)=
+
+### Installing one product before another
+
+Give each product an `install_order` ({ref}`the key <install-order-key>`).
+Products of the same order form a *wave*. Waves install from the lowest order to
+the highest, and a wave finishes on every host before the next one starts on
+any. Say host A's product must be up before B's and C's install:
+
+```toml
+[[products]]
+name = "db"
+kind = "shell"
+artifact = "build/db"
+stage_dir = "/opt/demo"
+install = "/opt/demo/db --start"
+check = "test -x /opt/demo/db"
+match = { id = "host-a" }            # order 0: the default
+
+[[products]]
+name = "web"
+kind = "shell"
+artifact = "build/web"
+stage_dir = "/opt/demo"
+install = "/opt/demo/web --start"
+check = "test -x /opt/demo/web"
+install_order = 1
+match = { id = "host-b" }
+
+[[products]]
+name = "cache"
+kind = "shell"
+artifact = "build/cache"
+stage_dir = "/opt/demo"
+install = "/opt/demo/cache --start"
+check = "test -x /opt/demo/cache"
+install_order = 1
+match = { id = "host-c" }
+```
+
+`db` installs alone. Then `web` and `cache` install, on their two hosts at
+the same time. A project that sets no `install_order` has one wave, order 0.
+`otto -n run install` previews it ({ref}`dry-run-lab-verbs`).
+
+**The layers.** Every install path (`otto run install`, `otto host <id>
+install`, `await host.install()`, `--ensure` and an `ensure("installed")`
+marker) runs in layers, and each layer finishes on every host before the next
+starts:
+
+1. *check*: every host reads which of its products are already installed;
+2. *stage*: every pending product of every order is staged;
+3. *install waves*: one wave at a time, lowest order first.
+
+So a product's `check` and its staging cannot depend on what a lower-order
+product installs: only the `install` steps are ordered. A compose stack stages
+inside its own `install`, and a shell product with no `stage_dir` or artifact
+has no staging apart from its install, so for those the ordering covers
+everything. The probes `--ensure` runs before anything installs must likewise
+tolerate a lower-order prerequisite that is not there yet.
+
+**One host, one product at a time.** The hosts run each layer concurrently with
+one another. On one host, products go one at a time, in declaration order
+inside a wave, so two products never share one session. Declaration order
+orders products of the same wave on one host; `install_order` orders the waves.
+
+**A failure.** A host whose check or staging fails, or raises (a stopped
+container, a host otto cannot reach), drops out with that failure, and the
+other hosts carry on to their install waves. A host that drops out does not
+hold back later waves, even when it carried a lower order. In the install waves, install
+stops at a host's first failure, since a later product may need it, and that
+host drops out. The other hosts finish the wave that is running and carry on
+through the project's later waves. To stop every host instead, so that no
+later wave of the project starts once any host fails, set
+{ref}`halt_install_on_failure <settings-halt-install-on-failure>` in the
+project's `.otto/settings.toml`; each project reads its own:
+
+```toml
+halt_install_on_failure = true
+```
+
+Whatever the setting, a failed compose stack phase
+({ref}`stacks-that-are-products`) stops the install before the other hosts,
+because the stack creates hosts they may need.
+
+An exception a product's `install` or `uninstall` raises comes back as
+that product's failed result. One raised by a check comes back as the host's
+Error result, without a product name.
+
+**Uninstall and cleanup** run the waves highest order first, and in reverse
+declaration order inside a wave on a host, the mirror of install. They are
+best-effort: a failure does not stop the later waves. Their product logs are
+collected once per phase, before that phase's first teardown wave.
+
+**A compose stack goes first.** Hosts that a `docker_compose` product creates
+({ref}`stacks-that-are-products`) form the first phase on install and the last
+on uninstall, and otto lists the fleet again between phases. Each phase runs
+its own waves, so `install_order` compares products only within a phase: it
+cannot put a product ahead of the stack's own phase.
+
+**A host class that replaces `install` or `uninstall`** runs whole, so it
+cannot be split into waves. In a phase whose products share one order it runs
+whole as before. In a phase with more than one order, `otto run install`,
+`uninstall` and `cleanup` refuse the whole walk before any host is touched,
+naming the host; specialise the host's per-product steps
+(`install_product` and `uninstall_product`) instead, or give the phase's
+products one `install_order`. A host that the compose stack creates does not
+exist yet when the walk starts, so for `install` its refusal comes when the fleet
+is listed again, after the stack's phase has installed.
+
+**A project `install` body that walks the hosts itself**, calling each host's
+`install` through `self.ctx.do_for_all_hosts(...)`, gets each host's own waves
+but no ordering across hosts. Call `super().install()` for the waved walk
+({doc}`customizing-project-instructions`).
+
+`otto -n run install` shows the phases, a stage step and each wave, host by
+host ({ref}`dry-run-lab-verbs`).
 
 ## Variants
 

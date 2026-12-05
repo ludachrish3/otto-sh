@@ -27,6 +27,11 @@ tests = ["tests"]     # defines where test discovery happens
 libs = ["pylib"]      # added to sys.path at startup
 init = ["{init_module}"]           # modules imported at startup (register instructions)
 
+# One host's install failure stops only that host in this project's install
+# waves; the others install this project's later install_order waves. Set true
+# to start none of this project's later waves on any host instead.
+#halt_install_on_failure = true
+
 {lab_sources}
 # --- [dependencies] — other OTTOPATH projects this project depends on --------
 # Entries are "name" or "name <op> X.Y.Z[, <op> X.Y.Z ...]"; names match other

@@ -55,7 +55,8 @@ product before it stages anything:
 - **False** permits installing it. That includes a False because the probe could
   not read the host. Whether the install that follows reports a failure depends
   on the product: one whose install is a no-op reports nothing.
-- **An exception** stops the install before any product is staged.
+- **An exception** comes back as the host's Error result, and nothing on that
+  host is staged or installed.
 
 Because it runs before staging, a product's own `is_installed` must be safe to
 call then: it should only read the host, and it must not depend on the staged
@@ -75,15 +76,17 @@ one exception is an installed product that is not current
 | Method | `owner=` | Behavior |
 |--------|----------|----------|
 | `await host.stage()` | yes | Stage every product (no install), installed or not. |
-| `await host.install(stage_only=False)` | yes | Pass over every installed product, then stage and install the rest (stage only, with `stage_only`). |
-| `await host.uninstall()` | yes | Product logs, uninstall every product, debug logs (best-effort). |
+| `await host.install(stage_only=False)` | yes | Pass over every installed product, stage the rest, then install them in waves by `install_order`, lowest first, one product at a time (stage only, with `stage_only`). |
+| `await host.uninstall()` | yes | Product logs, uninstall every product in waves, highest `install_order` first and in reverse declaration order, one product at a time, then debug logs (best-effort). |
 | `await host.is_installed()` | yes | True iff ≥1 product and all installed. A partly installed host is not. |
 | `await host.is_uninstalled()` | yes | True iff no product is installed (also with none declared). A partly installed host is neither installed nor uninstalled. |
 | `await host.cleanup()` | no | `uninstall()`, then remove coverage data, dev tools, the files staged for products and tools, and toolchain tools. |
 | `await host.is_clean()` | no | True iff no product, dev tool, coverage data, staged file, or toolchain tool is present. |
 
 With no products, `stage`/`install`/`uninstall` are successful no-ops and
-`is_installed()` is `False`.
+`is_installed()` is `False`. An exception a product raises comes back as that
+product's Error result rather than being raised. {ref}`install-waves` has the
+wave rules.
 
 The five product verbs take `owner=` — the name of the project whose products to
 act on (`None`, the default, means all of them). That is what keeps one project's

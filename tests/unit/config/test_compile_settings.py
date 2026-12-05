@@ -162,3 +162,14 @@ def test_the_loader_reads_settings_as_utf8_under_an_ascii_locale(tmp_path: Path)
         check=True,
     ).stdout
     assert bytes.fromhex(out.strip()).decode() == "café"
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"), [("", False), ("halt_install_on_failure = true\n", True)]
+)
+def test_halt_install_on_failure_reaches_the_project(
+    tmp_path: Path, body: str, expected: bool
+) -> None:
+    """Spec goal 6: the key travels from settings.toml to the loaded Project, false by default."""
+    _write(tmp_path, body)
+    assert Project(root=tmp_path).halt_install_on_failure is expected

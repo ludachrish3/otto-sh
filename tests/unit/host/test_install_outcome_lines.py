@@ -212,13 +212,16 @@ async def test_the_stage_verb_still_stages_an_installed_product(caplog_host):
 
 @pytest.mark.asyncio
 async def test_a_probe_that_raises_stops_the_install_before_anything_is_staged(caplog_host):
+    """spec goal 6: a raising probe is the host's Error result; nothing is staged."""
+
     class _Down(_Product):
         async def is_installed(self, host):
             raise RuntimeError("probe failed")
 
     first = _Product("first")
-    with pytest.raises(RuntimeError, match="probe failed"):
-        await _host(products=[first, _Down("down")]).install()
+    result = await _host(products=[first, _Down("down")]).install()
+    assert result.status is Status.Error
+    assert "probe failed" in (result.msg or "")
     assert first.calls == []  # the whole probe pass runs before any stage
 
 
@@ -298,6 +301,7 @@ async def test_stage_logs_staged_and_skipped(caplog_host):
 
 @pytest.mark.asyncio
 async def test_uninstall_is_best_effort_and_every_product_gets_a_line(caplog_host):
+    """spec goal 7: uninstall reverses declaration order; every product still gets a line."""
     failure = Result(status=Status.Error, msg="stuck")
     a, b = _Product("a", uninstall=failure), _Product("b")
     host = _host(products=[a, b])
@@ -308,8 +312,8 @@ async def test_uninstall_is_best_effort_and_every_product_gets_a_line(caplog_hos
     assert a.calls == ["uninstall"]
     assert b.calls == ["uninstall"]
     assert _lines(caplog_host) == [
-        (logging.WARNING, "a: error — stuck"),
         (logging.INFO, "b: uninstalled"),
+        (logging.WARNING, "a: error — stuck"),
     ]
 
 

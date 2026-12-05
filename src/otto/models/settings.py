@@ -28,6 +28,7 @@ from pydantic import (
     Field,
     ModelWrapValidatorHandler,
     PrivateAttr,
+    StrictBool,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -1324,8 +1325,8 @@ class DeclaredEntrySpec(OttoModel):
     The one sanctioned ``extra='allow'`` beyond the historical-data readers:
     every non-reserved key is a param for the entry's *kind*, whose factory —
     not this spec — knows the param schema. Reserved keys are ``name``,
-    ``match``, ``variant`` and exactly one of ``kind``/``class``; ``match`` is
-    validated here, at parse, because a match table is static (the
+    ``match``, ``variant``, ``install_order`` (products only) and exactly one of
+    ``kind``/``class``; ``match`` is validated here, at parse, because a match table is static (the
     :class:`ProjectScopeSpec` compile-at-parse rule). Builds a
     :class:`~otto.declared.DeclaredEntry` via :meth:`to_runtime`; the caller
     supplies what the TOML cannot know — the declaring project, its root, and
@@ -1339,6 +1340,19 @@ class DeclaredEntrySpec(OttoModel):
     cls: str | None = Field(default=None, alias="class")
     match: dict[str, MatchLeaf | list[MatchLeaf]] = Field(default_factory=dict)
     variant: str | None = None
+    install_order: int | None = None
+    """The install wave, for ``[[products]]`` entries only; ``None`` keeps the class default."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _install_order_is_an_integer(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("install_order") is not None:
+            value = data["install_order"]
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(
+                    f"entry {data.get('name')!r}: install_order must be an integer, got {value!r}"
+                )
+        return data
 
     @model_validator(mode="after")
     def _validate_reserved_keys(self) -> "DeclaredEntrySpec":
@@ -1363,11 +1377,16 @@ class DeclaredEntrySpec(OttoModel):
 
     def to_runtime(self, *, owner: str, base_dir: Path, seam: str) -> DeclaredEntry:
         """Build the runtime entry; extras become the kind's params, verbatim."""
+        if self.install_order is not None and seam != "products":
+            raise ValueError(
+                f"entry {self.name!r}: install_order is for [[products]] only, not [[{seam}]]"
+            )
         return DeclaredEntry(
             name=self.name,
             kind=self.kind,
             cls=self.cls,
             variant=self.variant,
+            install_order=self.install_order,
             seam=seam,
             owner=owner,
             base_dir=base_dir,
@@ -1393,6 +1412,17 @@ class SettingsModel(OttoModel):
     libs: list[ProjectPath] = Field(default_factory=list)
     tests: list[ProjectPath] = Field(default_factory=list)
     init: list[str] = Field(default_factory=list)
+
+    halt_install_on_failure: StrictBool = False
+    """Whether one host's install failure stops this project's later install waves.
+
+    ``False`` (the default): the failed host drops out and the other hosts
+    carry on through this project's later waves. ``True``: once any host
+    fails during one of this project's install waves, no later wave starts on
+    any host. Each project reads its own key, in its own
+    :meth:`otto.project.ProjectActions.install`; a failed project still stops
+    the walk before the projects after it. Strict, so ``"yes"`` or ``1`` is
+    refused rather than read as true."""
 
     # structured sub-tables
     host_preferences: dict[str, dict[str, Any]] = Field(default_factory=dict)

@@ -1,13 +1,15 @@
 $ otto --lab example_lab -n run install
 docker-deliverable
-  docker-host
-    install  api-stack  BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker build -t deliverable-api:latest -f /tmp/otto-docker-admin/otto-docker-deliverable-me/build/deliverable-api/Dockerfile /tmp/otto-docker-admin/otto-docker-deliverable-me/build/deliverable-api
-                        sh /tmp/otto-docker-admin/example_lab-deliverable-me/compose/otto-env.sh docker compose -p example_lab-deliverable-me -f /tmp/otto-docker-admin/example_lab-deliverable-me/compose/0/api.yml up -d --remove-orphans
-  edge
-  docker-host.deliverable.api
-    stage    agent  mkdir -p /opt/deliverable
-                    PUT /home/you/docker-deliverable/build/agent -> /opt/deliverable
-    install  agent  GCOV_PREFIX=/cov/agent GCOV_PREFIX_STRIP=3 /opt/deliverable/agent
+  phase 1: docker-host
+    wave 0 (the only wave)
+      docker-host  api-stack  BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker build -t deliverable-api:latest -f /tmp/otto-docker-admin/otto-docker-deliverable-me/build/deliverable-api/Dockerfile /tmp/otto-docker-admin/otto-docker-deliverable-me/build/deliverable-api
+                              sh /tmp/otto-docker-admin/example_lab-deliverable-me/compose/otto-env.sh docker compose -p example_lab-deliverable-me -f /tmp/otto-docker-admin/example_lab-deliverable-me/compose/0/api.yml up -d --remove-orphans
+  phase 2: edge, docker-host.deliverable.api
+    stage (every wave)
+      docker-host.deliverable.api  agent  mkdir -p /opt/deliverable
+                                          PUT /home/you/docker-deliverable/build/agent -> /opt/deliverable
+    wave 0 (the only wave)
+      docker-host.deliverable.api  agent  GCOV_PREFIX=/cov/agent GCOV_PREFIX_STRIP=3 /opt/deliverable/agent
   not checked:
     docker-host: api-stack: any env_file: sidecar the compose files name (found only by reading them)
     docker-host: api-stack: if the staged files are gone from docker-host, teardown falls back to the project label

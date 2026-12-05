@@ -1,3 +1,5 @@
+import pytest
+
 from otto.host.product import ProductPlan
 from otto.project.plan import HostPlan, ProductPlanEntry, ProjectPlan
 from otto.project.render import render_plan
@@ -174,4 +176,141 @@ def test_a_cleanup_with_no_applicable_project_still_prints_its_tail():
         "after every project",
         "  lab",
         "    impairments  would attempt to clear otto-owned impairments",
+    ]
+
+
+def _waved(name):
+    def host(host_id, product, order):
+        return HostPlan(
+            host_id,
+            [
+                ProductPlanEntry(
+                    product,
+                    ProductPlan(
+                        stage=[f"PUT {product} -> /s"],
+                        install=[f"sh {product}"],
+                        uninstall=[f"rm {product}"],
+                    ),
+                    order,
+                )
+            ],
+        )
+
+    hosts = [host("A", "a", 0), host("B", "b", 1), host("C", "c", 1)]
+    return [ProjectPlan("p", hosts, [], [["A", "B", "C"]])] if name else []
+
+
+def test_install_preview_shows_waves():
+    assert render_plan("install", _waved("install")).splitlines() == [
+        "p",
+        "  phase 1: A, B, C",
+        "    stage (every wave)",
+        "      A  a  PUT a -> /s",
+        "      B  b  PUT b -> /s",
+        "      C  c  PUT c -> /s",
+        "    wave 0",
+        "      A  a  sh a",
+        "    wave 1",
+        "      B  b  sh b",
+        "      C  c  sh c",
+    ]
+
+
+def test_uninstall_preview_shows_waves_highest_first():
+    assert render_plan("uninstall", _waved("uninstall")).splitlines() == [
+        "p",
+        "  phase 1: A, B, C",
+        "    wave 1",
+        "      B  b  rm b",
+        "      C  c  rm c",
+        "    wave 0",
+        "      A  a  rm a",
+    ]
+
+
+def test_single_wave_preview_says_so():
+    plans = [
+        ProjectPlan(
+            "p",
+            [HostPlan("A", [ProductPlanEntry("a", ProductPlan(install=["sh a"]))])],
+            [],
+            [["A"]],
+        )
+    ]
+    assert "    wave 0 (the only wave)" in render_plan("install", plans).splitlines()
+
+
+@pytest.mark.parametrize(
+    ("name", "verb"), [("install", "install"), ("uninstall", "uninstall"), ("cleanup", "uninstall")]
+)
+def test_a_wave_with_no_step_says_so_rather_than_printing_a_bare_heading(name, verb):
+    """A stage-only product (a copied binary) has no install step: its wave says so."""
+    plans = [
+        ProjectPlan(
+            "p",
+            [HostPlan("A", [ProductPlanEntry("a", ProductPlan(stage=["PUT a -> /s"]))])],
+            [],
+            [["A"]],
+        )
+    ]
+    assert f"    wave 0 (the only wave): no {verb} step" in render_plan(name, plans).splitlines()
+
+
+def test_override_still_not_previewed():
+    plans = [
+        ProjectPlan("p", [HostPlan("A", [], ["`x.H.install` replaces the default"])], [], [["A"]])
+    ]
+    out = render_plan("install", plans).splitlines()
+    assert "  phase 1: A" in out
+    assert "    A: `x.H.install` replaces the default" in out
+
+
+def test_a_hosts_products_of_one_wave_run_in_reverse_on_uninstall():
+    host = HostPlan(
+        "A",
+        [
+            ProductPlanEntry("first", ProductPlan(uninstall=["rm first"]), 0),
+            ProductPlanEntry("second", ProductPlan(uninstall=["rm second"]), 0),
+        ],
+    )
+    out = render_plan("uninstall", [ProjectPlan("p", [host], [], [["A"]])])
+    assert out.index("rm second") < out.index("rm first")
+    install = render_plan(
+        "install",
+        [
+            ProjectPlan(
+                "p",
+                [
+                    HostPlan(
+                        "A",
+                        [
+                            ProductPlanEntry("first", ProductPlan(install=["sh first"]), 0),
+                            ProductPlanEntry("second", ProductPlan(install=["sh second"]), 0),
+                        ],
+                    )
+                ],
+                [],
+                [["A"]],
+            )
+        ],
+    )
+    assert install.index("sh first") < install.index("sh second")
+
+
+def test_a_refusal_is_the_only_line_and_no_phase_runs():
+    plans = [
+        ProjectPlan(
+            "p",
+            [
+                HostPlan("A", [ProductPlanEntry("a", ProductPlan(install=["sh a"]), 0)]),
+                HostPlan("B", [ProductPlanEntry("b", ProductPlan(install=["sh b"]), 1)]),
+            ],
+            [],
+            [["A", "B"]],
+            (0, "host 'A' replaces install"),
+        )
+    ]
+    assert render_plan("install", plans).splitlines() == [
+        "p",
+        "  refused (phase 1: A, B): host 'A' replaces install",
     ]

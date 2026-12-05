@@ -9,6 +9,10 @@ else. For what each of those commands does on its own, see {doc}`defaults`.
 
 What `cleanup` leaves behind is in {ref}`cleanup-leaves`.
 
+In step 1, products come off in the reverse of the order they install
+in: the highest `install_order` first, and on one host the last-declared
+product first ({ref}`install-waves`).
+
 1. `otto --lab my_lab run uninstall` takes every project's products off and
    leaves their coverage data ({ref}`the coverage lifecycle <cov-dir-lifecycle>`).
 2. `otto --lab my_lab run uninstall-tools` takes their dev tools off.

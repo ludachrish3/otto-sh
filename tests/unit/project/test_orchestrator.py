@@ -100,6 +100,7 @@ class _FakeItem:
     """Product / dev-tool double: an owner stamp and a fixed install state."""
 
     creates_hosts = False
+    install_order = 0  # a Product double carries the wave key (spec goal 1)
 
     def __init__(self, owner, installed=False, current=True, name="p"):
         self.owner = owner
