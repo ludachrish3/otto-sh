@@ -4,9 +4,9 @@ The maintainer's own pull request passes at once. Anyone else's waits, as a
 ``pending`` status, until the maintainer's latest deciding review approves the
 head commit: a later push or a dismissal puts it back to waiting, and an
 approval from anyone else counts for nothing. Only the maintainer's "Request
-changes" turns it to ``failure``. The ``owner-approval.yml`` workflow runs this
-on every pull request event and every review, and posts the verdict as the
-``owner-approval`` commit status.
+changes" turns it to ``failure``. ``owner-approval.yml`` runs this once
+``owner-approval-trigger.yml`` completes on a pull request event or a review,
+and it posts the verdict as the ``owner-approval`` commit status.
 
 It is a commit status, not the job's own pass or fail, because a job can only
 end green or red: "not approved yet" would read as a failure on every pull
@@ -15,8 +15,10 @@ pull request or post the status.
 
 It judges and stamps the pull request's head as it is when the run reads it,
 not the head the triggering event named: runs share one concurrency group per
-pull request, so a later run may cancel an earlier one, and the last run must
-leave the newest head stamped.
+branch, so a later run may cancel an earlier one, and the last run must leave
+the newest head stamped. The pull requests come from the triggering run
+(``--pr``); a fork's run names none, so then they are the open pull requests
+from the triggering run's branch (``--head``, ``owner:branch``).
 
 It is stdlib only because CI runs it with the runner's ``python3``.
 """
@@ -111,6 +113,46 @@ def _read(slug: str, number: int, *, gh: GhRunner) -> PullRequest:
     return PullRequest(author, head_sha, reviews)
 
 
+def _find(slug: str, head: str, *, gh: GhRunner) -> "list[int]":
+    """Return the open pull requests from branch *head* (``owner:branch``).
+
+    By branch, not by commit: a run superseded by a newer push still finds the
+    pull request, and stamps its live head.
+    """
+    listed = gh(
+        [
+            "api",
+            "--paginate",
+            "-X",
+            "GET",
+            f"repos/{slug}/pulls",
+            "-f",
+            "state=open",
+            "-f",
+            f"head={head}",
+            "-f",
+            "per_page=100",
+            "--jq",
+            ".[]",
+        ]
+    )
+    if listed.status != 0:
+        raise RuntimeError(f"cannot list the open pull requests: {listed.stderr.strip()}")
+    try:
+        pulls = [json.loads(line) for line in listed.stdout.splitlines() if line.strip()]
+        return [int(p["number"]) for p in pulls]
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise RuntimeError(f"cannot read the open pull requests: {exc!r}") from exc
+
+
+def _judge(slug: str, number: int, owner: str, *, target_url: str, gh: GhRunner) -> Decision:
+    """Read pull request *number*, judge it and post the status on its live head."""
+    pull = _read(slug, number, gh=gh)
+    decision = decide(author=pull.author, owner=owner, head_sha=pull.head_sha, reviews=pull.reviews)
+    _post(slug, pull.head_sha, decision, target_url=target_url, gh=gh)
+    return decision
+
+
 def _post(slug: str, sha: str, decision: Decision, *, target_url: str, gh: GhRunner) -> None:
     """Post *decision* as the ``owner-approval`` status on *sha*."""
     argv = [
@@ -133,24 +175,41 @@ def _post(slug: str, sha: str, decision: Decision, *, target_url: str, gh: GhRun
 
 
 def main(argv: "list[str] | None" = None, *, gh: GhRunner = run_gh) -> int:
-    """Judge the pull request and post the status; exit 0 (posted) or 2 (unread or unposted)."""
+    """Judge each pull request and post its status; exit 0 (all posted) or 2 (any not)."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--repo-slug", required=True)
-    parser.add_argument("--pr", type=int, required=True)
+    parser.add_argument(
+        "--pr", default="", help="the triggering run's pull request numbers, space-separated"
+    )
+    parser.add_argument("--head", default="", help="the triggering run's branch, owner:branch")
     parser.add_argument("--owner", required=True)
     parser.add_argument("--target-url", default="", help="the run the status links to")
     args = parser.parse_args(argv)
     try:
-        pull = _read(args.repo_slug, args.pr, gh=gh)
-        decision = decide(
-            author=pull.author, owner=args.owner, head_sha=pull.head_sha, reviews=pull.reviews
-        )
-        _post(args.repo_slug, pull.head_sha, decision, target_url=args.target_url, gh=gh)
+        numbers = [int(n) for n in args.pr.split()]
+    except ValueError:
+        parser.error(f"--pr takes pull request numbers, got {args.pr!r}")
+    failed = 0
+    try:
+        if not numbers:
+            if not args.head:
+                parser.error("give --pr, or --head to find the pull request by its branch")
+            numbers = _find(args.repo_slug, args.head, gh=gh)
+            if not numbers:
+                print(f"{OWNER_APPROVAL}: no open pull request from {args.head}")
+                return 0
     except RuntimeError as exc:
         print(f"{OWNER_APPROVAL}: {exc}", file=sys.stderr)
         return 2
-    print(f"{OWNER_APPROVAL}: {decision.state}: {decision.reason}")
-    return 0
+    for number in numbers:
+        try:
+            decision = _judge(args.repo_slug, number, args.owner, target_url=args.target_url, gh=gh)
+        except RuntimeError as exc:
+            print(f"{OWNER_APPROVAL}: {exc}", file=sys.stderr)
+            failed += 1
+            continue
+        print(f"{OWNER_APPROVAL}: #{number} {decision.state}: {decision.reason}")
+    return 2 if failed else 0
 
 
 if __name__ == "__main__":

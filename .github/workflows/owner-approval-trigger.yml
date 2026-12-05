@@ -1,0 +1,32 @@
+name: Owner approval trigger
+
+# The first of owner-approval's two steps (#1631). It holds no rights and runs
+# no code: it only marks that a pull request event or a review happened, so that
+# `owner-approval.yml`, a `workflow_run` workflow that runs main's copy with a
+# token that may write a status, judges the pull request and posts the
+# `owner-approval` status. Two steps because the events that carry the answer
+# cannot post it themselves: a Dependabot or fork pull request's own run gets a
+# read-only token, and GitHub blocks `pull_request_target` by default in public
+# repositories (since 2026-12-02).
+#
+# It runs on every event that can change the answer: the pull request opened,
+# pushed or reopened, and a review submitted, edited or dismissed.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions: {}
+
+jobs:
+  mark:
+    name: owner-approval trigger
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Hand the pull request to owner-approval.yml
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: echo "owner-approval.yml judges pull request $PR_NUMBER once this run completes"
