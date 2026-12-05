@@ -1709,20 +1709,24 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
 
         Idempotent: removing a module that is not resident succeeds without running ``rmmod``
         (mirrors :meth:`~otto.host.embedded_host.EmbeddedHost.unload`). Elevated as
-        :meth:`insmod` is; a dry run's decline comes back as ``NotRun``.
+        :meth:`insmod` is; a dry run's decline comes back as ``NotRun``. A failed read of
+        ``/proc/modules`` is an ``Error`` carrying :meth:`lsmod`'s message, never a
+        success: whether the module is still loaded is unknown, and this is the kmod
+        product's and dev tool's uninstall (#611).
         """
         resolved = name.replace("-", "_")
-        # A failed module read yields value=[] -> treated as not-resident
-        # (old-behavior parity; lsmod carries the failure channel).
-        #
         # The `not is_dry_run()` half is what keeps the residency logic from
         # RUNNING AT ALL under a dry run — the third of the three honest
         # behaviours, and the only one available here. Reading `.value` would
         # raise (`_loaded_modules` declines), and before it declined the
         # fabricated empty list made a dry-run unload short-circuit to Success
         # without ever naming an `rmmod`.
-        if not is_dry_run() and resolved not in (await self._loaded_modules()).value:
-            return Result(status=Status.Success)
+        if not is_dry_run():
+            loaded = await self._loaded_modules()
+            if not loaded.is_ok:
+                return Result(status=Status.Error, msg=f"unload {resolved}: {loaded.msg}")
+            if resolved not in loaded.value:
+                return Result(status=Status.Success)
         return _module_step(
             await _run_root_work(self, f"rmmod {self._q(resolved)}"), f"rmmod {resolved}"
         )

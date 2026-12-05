@@ -3252,6 +3252,29 @@ async def test_unload_idempotent_when_not_resident():
 
 
 @pytest.mark.asyncio
+async def test_unload_reports_a_failed_module_read_instead_of_success():
+    """#611: a failed /proc/modules read is not "not resident"; the module may still be loaded."""
+    from unittest.mock import AsyncMock
+
+    from otto.host.kmod_tool_kind import unload_module
+    from otto.utils import Status
+
+    host = _unix_host()
+    failed = Result(
+        status=Status.Error,
+        value=[],
+        msg="reading /proc/modules failed: Command timed out after 30.0s",
+    )
+    host._loaded_modules = AsyncMock(return_value=failed)
+    host.run = AsyncMock()
+    for result in (await host.unload("my_mod"), await unload_module(host, "my_mod")):
+        assert result.status is Status.Error
+        assert "my_mod" in result.msg
+        assert "reading /proc/modules failed: Command timed out" in result.msg
+    host.run.assert_not_awaited()  # residency unknown -> no rmmod guessed either
+
+
+@pytest.mark.asyncio
 async def test_unload_rmmod_with_sudo_when_resident():
     from unittest.mock import AsyncMock, MagicMock
 
