@@ -10,13 +10,14 @@ a project whose actions override the body, a host class that overrides the verb,
 """
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from typing_extensions import final
 
 from ..host.host import runs_stock
 from ..host.product import (
     ProductPlan,
+    _owned_by,
     cov_dir_of,
     cov_dir_products,
     gcda_remove_dirs,
@@ -28,7 +29,7 @@ from ..host.product import (
 from ..host.toolchain import toolchain_removal_command
 from ..instruction_catalog import PREVIEWABLE_INSTRUCTIONS
 from ..params import RecordedOptions, lookup_options
-from .actions import ProjectActions, _owned, host_phases, uninstall_overridden
+from .actions import ProjectActions, _split_phases, host_phases, uninstall_overridden
 from .options import (
     CleanupOptions,
     InstallOptions,
@@ -61,6 +62,8 @@ class ProductPlanEntry:
 
     name: str
     plan: ProductPlan
+    install_order: int = 0
+    """The product's wave; a dev tool has none and stays 0."""
 
 
 @final
@@ -101,7 +104,24 @@ class ProjectPlan:
     project: str
     hosts: list[HostPlan] = field(default_factory=list)
     gaps: list[str] = field(default_factory=list)
+    phases: list[list[str]] = field(default_factory=list)
+    """``install`` / ``uninstall`` / ``cleanup``: the host ids of each phase, in the walk's order.
 
+    The phases partition ``hosts``; the preview runs each phase's waves
+    (``otto.host.waves``) over the hosts' entries. Empty when the walk has
+    no phases (an overridden body, cleanup over an overridden ``uninstall``,
+    the tool verbs).
+    """
+    refusal: tuple[int, str] | None = None
+    """The walk's refusal, decided before anything runs, as ``(phase index, sentence)``.
+
+    It is the first in walk order, as the walk returns it; the phase's waves
+    and every later phase do not run.
+    """
+
+
+_WAVE_INSTRUCTIONS = ("install", "uninstall")
+"""The previews whose phases run in waves: the host verbs the wave runner takes."""
 
 _HOST_VERBS: dict[str, list[str]] = {
     "install": ["stage", "install"],
@@ -151,8 +171,8 @@ _TOOL_INSTRUCTIONS = ("install-tools", "uninstall-tools")
 def _attached(host: "Host", name: str, owner: str) -> "list[Product] | list[DevTool]":
     """Return what *host* attaches for *owner*: dev tools for the tool verbs, else products."""
     if name in _TOOL_INSTRUCTIONS:
-        return _owned(host.dev_tools, owner)
-    return _owned(host.products, owner)
+        return _owned_by(host.dev_tools, owner)
+    return _owned_by(host.products, owner)
 
 
 def _ensure_gap(recover_partial: bool) -> str:
@@ -203,13 +223,23 @@ _PRODUCT_LOGS_GAP = (
 
 
 def _add_entries(
-    host: "Host", items: "list[Product] | list[DevTool]", entries: list[ProductPlanEntry]
+    host: "Host",
+    items: "list[Product] | list[DevTool]",
+    entries: list[ProductPlanEntry],
+    *,
+    products: bool,
 ) -> list[str]:
-    """Append each item's plan to *entries*; return its unchecked reads, prefixed with its name."""
+    """Append each item's plan to *entries*; return its unchecked reads, prefixed with its name.
+
+    *products* says *items* are products, whose entries carry their
+    ``install_order``; dev tools run one after another with no waves, so theirs
+    is 0.
+    """
     gaps: list[str] = []
     for item in items:
         plan = plan_of(item, host)
-        entries.append(ProductPlanEntry(item.name, plan))
+        order = cast("Product", item).install_order if products else 0
+        entries.append(ProductPlanEntry(item.name, plan, order))
         gaps += [f"{item.name}: {line}" for line in plan.unchecked]
     return gaps
 
@@ -261,7 +291,7 @@ def _coverage_sweep_gap(host: "Host", owner: str) -> str | None:
     ``cov_dir`` is root-owned. A host class that replaces
     :meth:`~otto.host.host.BaseHost.remove_coverage_dirs` is named instead.
     """
-    products = cov_dir_products(host, _owned(host.products, owner))
+    products = cov_dir_products(host, _owned_by(host.products, owner))
     if not products:
         return None
     replaced = _replaced(host, "remove_coverage_dirs")
@@ -292,7 +322,9 @@ def _staged_files_gap(host: "Host", owner: str) -> str | None:
     replaced = _replaced(host, "remove_staged_files")
     if replaced is not None:
         return f"staged files: {replaced}; its steps are not previewed"
-    covered = staged_entries(host, [*_owned(host.products, owner), *_owned(host.dev_tools, owner)])
+    covered = staged_entries(
+        host, [*_owned_by(host.products, owner), *_owned_by(host.dev_tools, owner)]
+    )
     if not covered:
         return None
     removals = []
@@ -325,7 +357,9 @@ def _cleanup_host_plan(
         if replaced is not None:
             host_plan.gaps.append(replaced)
         else:
-            host_plan.gaps += _add_entries(host, _owned(host.products, owner), host_plan.products)
+            host_plan.gaps += _add_entries(
+                host, _owned_by(host.products, owner), host_plan.products, products=True
+            )
             if product_logs:
                 host_plan.gaps.append(_PRODUCT_LOGS_GAP)
     sweep = _coverage_sweep_gap(host, owner)
@@ -335,7 +369,9 @@ def _cleanup_host_plan(
     if replaced is not None:
         host_plan.gaps.append(replaced)
     else:
-        host_plan.gaps += _add_entries(host, _owned(host.dev_tools, owner), host_plan.dev_tools)
+        host_plan.gaps += _add_entries(
+            host, _owned_by(host.dev_tools, owner), host_plan.dev_tools, products=False
+        )
     staged = _staged_files_gap(host, owner)
     if staged is not None:
         host_plan.gaps.append(staged)
@@ -415,10 +451,10 @@ def _fleet_steps(ctx: "OttoContext", opts: CleanupOptions) -> list[TailStep]:
     return steps
 
 
-def _preview_hosts(
+def _preview_phases(
     name: str, actions: ProjectActions, project: "Project", overridden: bool
-) -> "list[Host]":
-    """Return *project*'s fleet in the order the real *name* body walks it.
+) -> "list[list[Host]]":
+    """Return *project*'s fleet in the phases the real *name* body walks it in.
 
     The default ``install`` walks the hosts that carry a host-creating product
     first and ``uninstall``/``cleanup`` walk them last
@@ -428,12 +464,30 @@ def _preview_hosts(
     """
     hosts = list(actions.ctx.all_hosts())
     if overridden or name not in ("install", "uninstall", "cleanup"):
-        return hosts
+        return [hosts]
     if name == "cleanup" and uninstall_overridden(actions):
-        return hosts
+        return [hosts]
     phases = host_phases(hosts, project.name)
-    order = phases.install_order() if name == "install" else phases.teardown_order()
-    return [host for phase in order for host in phase]
+    return phases.install_phases() if name == "install" else phases.teardown_phases()
+
+
+def _plan_phases(
+    project_plan: ProjectPlan, phases: "list[list[Host]]", owner: str, verb: str
+) -> None:
+    """Record *phases* on *project_plan*, and the refusal the walk would return for them.
+
+    The refusal is the walk's own, from the one phase walk
+    (:func:`~otto.project.actions._split_phases`): the first in walk order.
+    A dry run asks no host, so a stopped container counts toward its phase's
+    orders here, where the real teardown leaves it out: the preview may
+    refuse what the run would not, never the reverse.
+    """
+    project_plan.phases = [[host.id for host in phase] for phase in phases]
+    refused = _split_phases(phases, owner, verb)
+    if isinstance(refused, list):
+        return
+    more = "" if verb == "install" else " (the preview counts stopped containers too)"
+    project_plan.refusal = (refused.phase, f"{refused.result.msg}{more}")
 
 
 def plan_instruction(
@@ -502,6 +556,9 @@ def plan_instruction(
                     "previewed"
                 )
             if not overridden:
+                phases = [p for p in _preview_phases(name, actions, project, False) if p]
+                if not uninstall_replaced:
+                    _plan_phases(project_plan, phases, project.name, "uninstall")
                 project_plan.hosts += [
                     _cleanup_host_plan(
                         host,
@@ -509,13 +566,17 @@ def plan_instruction(
                         uninstall_replaced=uninstall_replaced,
                         product_logs=cleanup.product_logs,
                     )
-                    for host in _preview_hosts(name, actions, project, overridden)
+                    for phase in phases
+                    for host in phase
                 ]
             else:
                 project_plan.hosts += [HostPlan(host.id) for host in actions.ctx.all_hosts()]
             plans.append(project_plan)
             continue
-        for host in _preview_hosts(name, actions, project, overridden):
+        phases = [p for p in _preview_phases(name, actions, project, overridden) if p]
+        if name in _WAVE_INSTRUCTIONS and not overridden:
+            _plan_phases(project_plan, phases, project.name, name)
+        for host in (host for phase in phases for host in phase):
             host_plan = HostPlan(host.id)
             # ``--no-dev`` never reaches the host verb, so an override of it would
             # name a step that does not run.
@@ -526,7 +587,9 @@ def plan_instruction(
                 host_plan.gaps.append(override)
             elif dispatches:
                 attached = _attached(host, name, project.name)
-                host_plan.gaps += _add_entries(host, attached, entries)
+                host_plan.gaps += _add_entries(
+                    host, attached, entries, products=name not in _TOOL_INSTRUCTIONS
+                )
                 if name == "install" and attached:
                     host_plan.gaps.append(_ALREADY_INSTALLED_GAP)
             if isinstance(tools, InstallToolsOptions) and tools.toolchain:

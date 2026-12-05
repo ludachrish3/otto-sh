@@ -294,11 +294,13 @@ alone, and then the standard block. A real run is unchanged.
 ```text
 [DRY RUN] Commands and file transfers will be skipped. No device will be contacted.
 project1
-  test1
-    stage    agent  mkdir -p /opt/stage
+  phase 1: test1
+    stage (every wave)
+      test1  agent  mkdir -p /opt/stage
                     PUT /work/project1/build/agent.tar.gz -> /opt/stage
-    install  agent  tar -xzf /opt/stage/agent.tar.gz -C /opt/agent && /opt/agent/install.sh
-    install  kcov   mkdir -p <login home>
+    wave 0 (the only wave)
+      test1  agent  tar -xzf /opt/stage/agent.tar.gz -C /opt/agent && /opt/agent/install.sh
+      test1  kcov   mkdir -p <login home>
                     PUT /work/project1/build/kcov.ko -> <login home>
                     sudo insmod '<login home>/kcov.ko'
                     rm -f '<login home>/kcov.ko'
@@ -314,9 +316,38 @@ dry run: no command body was run and no device was contacted
   lab: bench (3 hosts)
 ```
 
-`install` lists every product's `stage` lines before any product's `install`
-lines, the order a host really uses; `install-tools` keeps each tool's two
-phases together, and `uninstall-tools` lists each dev tool's removal as a
+`install` groups each project's hosts into phases, as the real run does
+({ref}`stacks-that-are-products`), and lists a phase's `stage (every wave)`
+step before its waves, then one `wave <order>` block per `install_order`,
+lowest first ({ref}`install-waves`). A project that sets no `install_order`
+shows `wave 0 (the only wave)`. With `db` at order 0 on one host and `web` and
+`cache` at order 1 on two others ({ref}`install-waves`), `install` prints (the
+`PUT` lines of the stage step are left out):
+
+```text
+  phase 1: host-a, host-b, host-c
+    stage (every wave)
+      host-a  db     mkdir -p /opt/demo
+      host-b  web    mkdir -p /opt/demo
+      host-c  cache  mkdir -p /opt/demo
+    wave 0
+      host-a  db  /opt/demo/db --start
+    wave 1
+      host-b  web    /opt/demo/web --start
+      host-c  cache  /opt/demo/cache --start
+```
+
+A wave with no step to run reads `wave 0: no install step` (`no uninstall
+step` for `uninstall` and `cleanup`), as when its products only copy files in
+the stage step.
+
+`uninstall` and `cleanup` list the phases and waves the other way round: the
+stack's phase last, and the highest order first. A walk the real run would
+refuse prints one `refused (phase 1: host-a): <the reason>` line and nothing
+else; the rule is in {ref}`install-waves`.
+
+`install-tools` keeps each tool's two
+steps together, and `uninstall-tools` lists each dev tool's removal as a
 `remove tool` line (with `--toolchain`, the `rm -f` of each toolchain tool
 under `not checked:`). `cleanup` lists each project's products (`uninstall`)
 and then its dev tools (`remove tool`). Under `not checked:` it names the

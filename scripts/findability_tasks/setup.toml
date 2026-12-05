@@ -48,3 +48,9 @@ id = "option-without-the-flag"
 ask = "Our CI job can't easily add a flag to the otto command line. Is there another way to give one of my project's flags a value?"
 answers = ["setup/options-classes"]
 source = "a task for #1543: where an option's value comes from (flag, environment variable, default)"
+
+[[task]]
+id = "install-one-product-first"
+ask = "How do I make one product install before another, on a different host?"
+answers = ["setup/defining-products-and-tools"]
+source = "#1612: product install order"

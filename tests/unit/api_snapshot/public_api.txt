@@ -131,6 +131,7 @@ member	otto.config:Project.get_instructions_panel	method	sync	KO:names:N
 member	otto.config:Project.get_lab_panel	method	sync	KO:report:N KO:view:N KO:listed_labs:Z:[] KO:absence_provable:B:false
 member	otto.config:Project.get_markers_panel	method	sync	KO:markers:-
 member	otto.config:Project.get_otto_settings_path	method	sync	-
+member	otto.config:Project.halt_install_on_failure	field
 member	otto.config:Project.host_preferences	field
 member	otto.config:Project.import_init_modules	method	sync	-
 member	otto.config:Project.init	field
@@ -541,6 +542,7 @@ member	otto.docker:DockerComposeProduct.gcov_prefix_strip	property:g--
 member	otto.docker:DockerComposeProduct.get_debug_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.docker:DockerComposeProduct.get_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.docker:DockerComposeProduct.install	method	coroutine	PK:host:-
+member	otto.docker:DockerComposeProduct.install_order	attribute
 member	otto.docker:DockerComposeProduct.instrumented	method	sync	-
 member	otto.docker:DockerComposeProduct.is_current	method	coroutine	PK:host:-
 member	otto.docker:DockerComposeProduct.is_installed	method	coroutine	PK:host:-
@@ -1325,6 +1327,7 @@ member	otto.host.product:ArtifactProduct.gcov_prefix_strip	property:g--
 member	otto.host.product:ArtifactProduct.get_debug_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host.product:ArtifactProduct.get_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host.product:ArtifactProduct.install	method	coroutine	PK:host:-
+member	otto.host.product:ArtifactProduct.install_order	attribute
 member	otto.host.product:ArtifactProduct.instrumented	method	sync	-
 member	otto.host.product:ArtifactProduct.instrumented_override	field
 member	otto.host.product:ArtifactProduct.is_current	method	coroutine	PK:host:-
@@ -1353,6 +1356,7 @@ member	otto.host.product:DeclaredEntry.__eq__	method	sync	PK:other:-
 member	otto.host.product:DeclaredEntry.__hash__	method	sync	-
 member	otto.host.product:DeclaredEntry.base_dir	field
 member	otto.host.product:DeclaredEntry.cls	field
+member	otto.host.product:DeclaredEntry.install_order	field
 member	otto.host.product:DeclaredEntry.kind	field
 member	otto.host.product:DeclaredEntry.kind_label	property:g--
 member	otto.host.product:DeclaredEntry.match	field
@@ -1375,6 +1379,7 @@ member	otto.host.product:Product.gcov_prefix_strip	property:g--
 member	otto.host.product:Product.get_debug_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host.product:Product.get_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host.product:Product.install	method	coroutine	PK:host:-
+member	otto.host.product:Product.install_order	attribute
 member	otto.host.product:Product.instrumented	method	sync	-
 member	otto.host.product:Product.is_current	method	coroutine	PK:host:-
 member	otto.host.product:Product.is_installed	method	coroutine	PK:host:-
@@ -1421,6 +1426,7 @@ member	otto.host.product:ShellProduct.get_debug_logs	method	coroutine	PK:host:- 
 member	otto.host.product:ShellProduct.get_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host.product:ShellProduct.install	method	coroutine	PK:host:-
 member	otto.host.product:ShellProduct.install_cmd	field
+member	otto.host.product:ShellProduct.install_order	attribute
 member	otto.host.product:ShellProduct.instrumented	method	sync	-
 member	otto.host.product:ShellProduct.instrumented_override	field
 member	otto.host.product:ShellProduct.is_current	method	coroutine	PK:host:-
@@ -1712,6 +1718,7 @@ member	otto.host:ArtifactProduct.gcov_prefix_strip	property:g--
 member	otto.host:ArtifactProduct.get_debug_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host:ArtifactProduct.get_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host:ArtifactProduct.install	method	coroutine	PK:host:-
+member	otto.host:ArtifactProduct.install_order	attribute
 member	otto.host:ArtifactProduct.instrumented	method	sync	-
 member	otto.host:ArtifactProduct.instrumented_override	field
 member	otto.host:ArtifactProduct.is_current	method	coroutine	PK:host:-
@@ -1759,6 +1766,7 @@ member	otto.host:BaseHost.has_bash	field
 member	otto.host:BaseHost.id	field
 member	otto.host:BaseHost.install	method	coroutine	KO:stage_only:B:false KO:owner:N
 member	otto.host:BaseHost.install_dev_tools	method	coroutine	KO:owner:N
+member	otto.host:BaseHost.install_product	method	coroutine	PK:product:-
 member	otto.host:BaseHost.install_toolchain_tools	method	coroutine	-
 member	otto.host:BaseHost.install_tools	method	coroutine	KO:dev:B:true KO:toolchain:B:false
 member	otto.host:BaseHost.inventory_ref	field
@@ -1801,6 +1809,7 @@ member	otto.host:BaseHost.toolchain	field
 member	otto.host:BaseHost.toolchain_tools_absent	method	coroutine	-
 member	otto.host:BaseHost.uninstall	method	coroutine	KO:get_product_logs:B:true KO:get_debug_logs:B:true KO:owner:N
 member	otto.host:BaseHost.uninstall_dev_tools	method	coroutine	KO:owner:N
+member	otto.host:BaseHost.uninstall_product	method	coroutine	PK:product:-
 member	otto.host:BaseHost.wait_until_down	method	coroutine	PK:timeout:- KO:interval:F:0x1.0000000000000p+1
 member	otto.host:BaseHost.wait_until_up	method	coroutine	PK:timeout:- KO:interval:F:0x1.0000000000000p+1
 abstract	otto.host:BaseHost	get put
@@ -1967,6 +1976,7 @@ member	otto.host:DeclaredEntry.__eq__	method	sync	PK:other:-
 member	otto.host:DeclaredEntry.__hash__	method	sync	-
 member	otto.host:DeclaredEntry.base_dir	field
 member	otto.host:DeclaredEntry.cls	field
+member	otto.host:DeclaredEntry.install_order	field
 member	otto.host:DeclaredEntry.kind	field
 member	otto.host:DeclaredEntry.kind_label	property:g--
 member	otto.host:DeclaredEntry.match	field
@@ -2024,6 +2034,7 @@ member	otto.host:DockerContainerHost.has_bash	field
 member	otto.host:DockerContainerHost.id	field
 member	otto.host:DockerContainerHost.install	method	coroutine	KO:stage_only:B:false KO:owner:N
 member	otto.host:DockerContainerHost.install_dev_tools	method	coroutine	KO:owner:N
+member	otto.host:DockerContainerHost.install_product	method	coroutine	PK:product:-
 member	otto.host:DockerContainerHost.install_toolchain_tools	method	coroutine	-
 member	otto.host:DockerContainerHost.install_tools	method	coroutine	KO:dev:B:true KO:toolchain:B:false
 member	otto.host:DockerContainerHost.inventory_ref	field
@@ -2080,6 +2091,7 @@ member	otto.host:DockerContainerHost.toolchain	field
 member	otto.host:DockerContainerHost.toolchain_tools_absent	method	coroutine	-
 member	otto.host:DockerContainerHost.uninstall	method	coroutine	KO:get_product_logs:B:true KO:get_debug_logs:B:true KO:owner:N
 member	otto.host:DockerContainerHost.uninstall_dev_tools	method	coroutine	KO:owner:N
+member	otto.host:DockerContainerHost.uninstall_product	method	coroutine	PK:product:-
 member	otto.host:DockerContainerHost.user	field
 member	otto.host:DockerContainerHost.userland	method	sync	-
 member	otto.host:DockerContainerHost.wait_until_down	method	coroutine	PK:timeout:- KO:interval:F:0x1.0000000000000p+1
@@ -2104,6 +2116,7 @@ member	otto.host:DockerImageProduct.get_debug_logs	method	coroutine	PK:host:- KO
 member	otto.host:DockerImageProduct.get_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host:DockerImageProduct.image	field
 member	otto.host:DockerImageProduct.install	method	coroutine	PK:host:-
+member	otto.host:DockerImageProduct.install_order	attribute
 member	otto.host:DockerImageProduct.instrumented	method	sync	-
 member	otto.host:DockerImageProduct.instrumented_override	field
 member	otto.host:DockerImageProduct.is_current	method	coroutine	PK:host:-
@@ -2196,6 +2209,7 @@ member	otto.host:EmbeddedHost.hw_version	field
 member	otto.host:EmbeddedHost.id	field
 member	otto.host:EmbeddedHost.install	method	coroutine	KO:stage_only:B:false KO:owner:N
 member	otto.host:EmbeddedHost.install_dev_tools	method	coroutine	KO:owner:N
+member	otto.host:EmbeddedHost.install_product	method	coroutine	PK:product:-
 member	otto.host:EmbeddedHost.install_toolchain_tools	method	coroutine	-
 member	otto.host:EmbeddedHost.install_tools	method	coroutine	KO:dev:B:true KO:toolchain:B:false
 member	otto.host:EmbeddedHost.interfaces	field
@@ -2266,6 +2280,7 @@ member	otto.host:EmbeddedHost.toolchain_tools_absent	method	coroutine	-
 member	otto.host:EmbeddedHost.transfer	field
 member	otto.host:EmbeddedHost.uninstall	method	coroutine	KO:get_product_logs:B:true KO:get_debug_logs:B:true KO:owner:N
 member	otto.host:EmbeddedHost.uninstall_dev_tools	method	coroutine	KO:owner:N
+member	otto.host:EmbeddedHost.uninstall_product	method	coroutine	PK:product:-
 member	otto.host:EmbeddedHost.unload	method	coroutine	PK:name:- KO:timeout:F:0x1.4000000000000p+4
 member	otto.host:EmbeddedHost.userland	method	sync	-
 member	otto.host:EmbeddedHost.valid_terms	field
@@ -2381,6 +2396,7 @@ member	otto.host:EmbeddedProduct.gcov_prefix_strip	property:g--
 member	otto.host:EmbeddedProduct.get_debug_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host:EmbeddedProduct.get_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host:EmbeddedProduct.install	method	coroutine	PK:host:-
+member	otto.host:EmbeddedProduct.install_order	attribute
 member	otto.host:EmbeddedProduct.instrumented	method	sync	-
 member	otto.host:EmbeddedProduct.instrumented_override	field
 member	otto.host:EmbeddedProduct.is_current	method	coroutine	PK:host:-
@@ -2678,6 +2694,7 @@ member	otto.host:KmodProduct.gcov_prefix_strip	property:g--
 member	otto.host:KmodProduct.get_debug_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host:KmodProduct.get_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host:KmodProduct.install	method	coroutine	PK:host:-
+member	otto.host:KmodProduct.install_order	attribute
 member	otto.host:KmodProduct.instrumented	method	sync	-
 member	otto.host:KmodProduct.instrumented_override	field
 member	otto.host:KmodProduct.is_current	method	coroutine	PK:host:-
@@ -2781,6 +2798,7 @@ member	otto.host:LocalHost.has_bash	field
 member	otto.host:LocalHost.id	field
 member	otto.host:LocalHost.install	method	coroutine	KO:stage_only:B:false KO:owner:N
 member	otto.host:LocalHost.install_dev_tools	method	coroutine	KO:owner:N
+member	otto.host:LocalHost.install_product	method	coroutine	PK:product:-
 member	otto.host:LocalHost.install_toolchain_tools	method	coroutine	-
 member	otto.host:LocalHost.install_tools	method	coroutine	KO:dev:B:true KO:toolchain:B:false
 member	otto.host:LocalHost.inventory_ref	field
@@ -2829,6 +2847,7 @@ member	otto.host:LocalHost.toolchain	field
 member	otto.host:LocalHost.toolchain_tools_absent	method	coroutine	-
 member	otto.host:LocalHost.uninstall	method	coroutine	KO:get_product_logs:B:true KO:get_debug_logs:B:true KO:owner:N
 member	otto.host:LocalHost.uninstall_dev_tools	method	coroutine	KO:owner:N
+member	otto.host:LocalHost.uninstall_product	method	coroutine	PK:product:-
 member	otto.host:LocalHost.userland	method	sync	-
 member	otto.host:LocalHost.wait_until_down	method	coroutine	PK:timeout:- KO:interval:F:0x1.0000000000000p+1
 member	otto.host:LocalHost.wait_until_up	method	coroutine	PK:timeout:- KO:interval:F:0x1.0000000000000p+1
@@ -2972,6 +2991,7 @@ member	otto.host:Product.gcov_prefix_strip	property:g--
 member	otto.host:Product.get_debug_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host:Product.get_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host:Product.install	method	coroutine	PK:host:-
+member	otto.host:Product.install_order	attribute
 member	otto.host:Product.instrumented	method	sync	-
 member	otto.host:Product.is_current	method	coroutine	PK:host:-
 member	otto.host:Product.is_installed	method	coroutine	PK:host:-
@@ -3102,6 +3122,7 @@ member	otto.host:RemoteHost.hw_version	field
 member	otto.host:RemoteHost.id	field
 member	otto.host:RemoteHost.install	method	coroutine	KO:stage_only:B:false KO:owner:N
 member	otto.host:RemoteHost.install_dev_tools	method	coroutine	KO:owner:N
+member	otto.host:RemoteHost.install_product	method	coroutine	PK:product:-
 member	otto.host:RemoteHost.install_toolchain_tools	method	coroutine	-
 member	otto.host:RemoteHost.install_tools	method	coroutine	KO:dev:B:true KO:toolchain:B:false
 member	otto.host:RemoteHost.interfaces	field
@@ -3164,6 +3185,7 @@ member	otto.host:RemoteHost.toolchain_tools_absent	method	coroutine	-
 member	otto.host:RemoteHost.transfer	field
 member	otto.host:RemoteHost.uninstall	method	coroutine	KO:get_product_logs:B:true KO:get_debug_logs:B:true KO:owner:N
 member	otto.host:RemoteHost.uninstall_dev_tools	method	coroutine	KO:owner:N
+member	otto.host:RemoteHost.uninstall_product	method	coroutine	PK:product:-
 member	otto.host:RemoteHost.valid_terms	field
 member	otto.host:RemoteHost.valid_transfers	field
 member	otto.host:RemoteHost.verify_connection	method	coroutine	-
@@ -3274,6 +3296,7 @@ member	otto.host:ShellProduct.get_debug_logs	method	coroutine	PK:host:- KO:dest:
 member	otto.host:ShellProduct.get_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host:ShellProduct.install	method	coroutine	PK:host:-
 member	otto.host:ShellProduct.install_cmd	field
+member	otto.host:ShellProduct.install_order	attribute
 member	otto.host:ShellProduct.instrumented	method	sync	-
 member	otto.host:ShellProduct.instrumented_override	field
 member	otto.host:ShellProduct.is_current	method	coroutine	PK:host:-
@@ -3505,6 +3528,7 @@ member	otto.host:UnixHost.impairer	field
 member	otto.host:UnixHost.init_timeout	field
 member	otto.host:UnixHost.install	method	coroutine	KO:stage_only:B:false KO:owner:N
 member	otto.host:UnixHost.install_dev_tools	method	coroutine	KO:owner:N
+member	otto.host:UnixHost.install_product	method	coroutine	PK:product:-
 member	otto.host:UnixHost.install_toolchain_tools	method	coroutine	-
 member	otto.host:UnixHost.install_tools	method	coroutine	KO:dev:B:true KO:toolchain:B:false
 member	otto.host:UnixHost.interfaces	field
@@ -3581,6 +3605,7 @@ member	otto.host:UnixHost.toolchain_tools_absent	method	coroutine	-
 member	otto.host:UnixHost.transfer	field
 member	otto.host:UnixHost.uninstall	method	coroutine	KO:get_product_logs:B:true KO:get_debug_logs:B:true KO:owner:N
 member	otto.host:UnixHost.uninstall_dev_tools	method	coroutine	KO:owner:N
+member	otto.host:UnixHost.uninstall_product	method	coroutine	PK:product:-
 member	otto.host:UnixHost.unload	method	coroutine	PK:name:-
 member	otto.host:UnixHost.userland	method	sync	-
 member	otto.host:UnixHost.userland_options	field
@@ -3823,6 +3848,7 @@ member	otto.host:ZephyrHost.hw_version	field
 member	otto.host:ZephyrHost.id	field
 member	otto.host:ZephyrHost.install	method	coroutine	KO:stage_only:B:false KO:owner:N
 member	otto.host:ZephyrHost.install_dev_tools	method	coroutine	KO:owner:N
+member	otto.host:ZephyrHost.install_product	method	coroutine	PK:product:-
 member	otto.host:ZephyrHost.install_toolchain_tools	method	coroutine	-
 member	otto.host:ZephyrHost.install_tools	method	coroutine	KO:dev:B:true KO:toolchain:B:false
 member	otto.host:ZephyrHost.interfaces	field
@@ -3893,6 +3919,7 @@ member	otto.host:ZephyrHost.toolchain_tools_absent	method	coroutine	-
 member	otto.host:ZephyrHost.transfer	field
 member	otto.host:ZephyrHost.uninstall	method	coroutine	KO:get_product_logs:B:true KO:get_debug_logs:B:true KO:owner:N
 member	otto.host:ZephyrHost.uninstall_dev_tools	method	coroutine	KO:owner:N
+member	otto.host:ZephyrHost.uninstall_product	method	coroutine	PK:product:-
 member	otto.host:ZephyrHost.unload	method	coroutine	PK:name:- KO:timeout:F:0x1.4000000000000p+4
 member	otto.host:ZephyrHost.userland	method	sync	-
 member	otto.host:ZephyrHost.valid_terms	field
@@ -5298,6 +5325,7 @@ member	otto.models:SettingsModel.creds	field
 member	otto.models:SettingsModel.dependencies	field
 member	otto.models:SettingsModel.dev_tools	field
 member	otto.models:SettingsModel.docker	field
+member	otto.models:SettingsModel.halt_install_on_failure	field
 member	otto.models:SettingsModel.host_preferences	field
 member	otto.models:SettingsModel.init	field
 member	otto.models:SettingsModel.inventories	field
@@ -5770,6 +5798,7 @@ name	otto.project:ProductPlanEntry	class
 mro	otto.project:ProductPlanEntry	-
 call	otto.project:ProductPlanEntry	sync	@manifest:construct=false
 member	otto.project:ProductPlanEntry.__eq__	method	sync	PK:other:-
+member	otto.project:ProductPlanEntry.install_order	field
 member	otto.project:ProductPlanEntry.name	field
 member	otto.project:ProductPlanEntry.plan	field
 abstract	otto.project:ProductPlanEntry	@final @manifest:subclass=false
@@ -5794,7 +5823,9 @@ call	otto.project:ProjectPlan	sync	@manifest:construct=false
 member	otto.project:ProjectPlan.__eq__	method	sync	PK:other:-
 member	otto.project:ProjectPlan.gaps	field
 member	otto.project:ProjectPlan.hosts	field
+member	otto.project:ProjectPlan.phases	field
 member	otto.project:ProjectPlan.project	field
+member	otto.project:ProjectPlan.refusal	field
 abstract	otto.project:ProjectPlan	@final @manifest:subclass=false
 name	otto.project:ProjectScopeSummary	class
 mro	otto.project:ProjectScopeSummary	-

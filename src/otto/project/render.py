@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from rich.table import Table
 
     from ..params import OptionsSource
-    from .plan import ProjectPlan, TailStep
+    from .plan import ProductPlanEntry, ProjectPlan, TailStep
     from .state import CleanlinessReport, ProjectScopeSummary, ProjectStatus
 
 STATE_ANSWERS: "dict[InstallState, Result]" = {
@@ -265,20 +265,100 @@ walks.
 """
 
 
+def _step_rows(indent: str, columns: str, lines: "list[str]") -> list[str]:
+    """Return one step's rows: *columns* heads the first, blanks of its width the rest.
+
+    *lines* are the step's commands; a multi-line command keeps its extra
+    lines in the blank columns.
+    """
+    pad = " " * len(columns)
+    out: list[str] = []
+    for line in lines:
+        for physical in line.splitlines() or [""]:
+            out.append(f"{indent}{pad if out else columns}  {physical}")
+    return out
+
+
+def _wave_lines(entries: "list[tuple[str, ProductPlanEntry]]", attr: str, indent: str) -> list[str]:
+    """Return one step's lines: a row per ``(host id, entry)`` command line."""
+    hosts = max((len(host_id) for host_id, _ in entries), default=0)
+    names = max((len(entry.name) for _, entry in entries), default=0)
+    out: list[str] = []
+    for host_id, entry in entries:
+        columns = f"{host_id:<{hosts}}  {entry.name:<{names}}"
+        out += _step_rows(indent, columns, getattr(entry.plan, attr))
+    return out
+
+
+def _render_phases(name: str, project: "ProjectPlan", *, tools: bool = False) -> list[str]:
+    """Render ``install`` and the product half of ``uninstall`` / ``cleanup`` as phases, with waves.
+
+    The waves and their order are ``otto.host.waves.wave_sequence``'s,
+    the one the wave runner walks. An install phase prints its stage step
+    (every wave's products) before its first wave. A refusal
+    (``ProjectPlan.refusal``) is the walk's own decision, made for the whole walk
+    before any host is touched, so it is the only line printed: no phase, stage
+    step, wave or dev-tool removal runs. *tools* (cleanup) adds each phase's ``remove tool`` step
+    after its waves, inside the phase, the order ``_cleanup_hosts`` runs them.
+    """
+    from ..host.waves import wave_sequence
+
+    install = name == "install"
+    by_id = {host.host_id: host for host in project.hosts}
+    out: list[str] = []
+    if project.refusal is not None:
+        index, sentence = project.refusal
+        return [f"  refused (phase {index + 1}: {', '.join(project.phases[index])}): {sentence}"]
+    for number, ids in enumerate(project.phases, 1):
+        phase = [by_id[host_id] for host_id in ids]
+        out.append(f"  phase {number}: {', '.join(ids)}")
+        if install:
+            everything = [(host.host_id, entry) for host in phase for entry in host.products]
+            staged = _wave_lines(everything, "stage", "      ")
+            if staged:
+                out += ["    stage (every wave)", *staged]
+        sequence = wave_sequence({host.host_id: host.products for host in phase}, install=install)
+        for order, members in sequence:
+            wave = [
+                (host.host_id, entry)
+                for host in phase
+                for _, entry in members.get(host.host_id, [])
+            ]
+            verb = "install" if install else "uninstall"
+            lines = _wave_lines(wave, verb, "      ")
+            note = " (the only wave)" if len(sequence) == 1 else ""
+            # A stage-only product (a copied binary) has no step here: say so, not a bare heading.
+            empty = "" if lines else f": no {verb} step"
+            out += [f"    wave {order}{note}{empty}", *lines]
+        if tools:
+            # Cleanup runs a phase whole: its products, then its dev tools, then the next phase.
+            removals = [(host.host_id, entry) for host in phase for entry in host.dev_tools]
+            if removals:
+                out += ["    remove tool", *_wave_lines(removals, "uninstall", "      ")]
+    return out
+
+
 def render_plan(name: str, plans: "list[ProjectPlan]", tail: "list[TailStep] | None" = None) -> str:
     """Render :func:`~otto.project.plan.plan_instruction`'s answer as indented plain text.
 
-    A plan is a step list, not a table. ``install`` prints every product's
-    ``stage`` lines before any ``install`` line, the order
-    :meth:`~otto.host.host.BaseHost.install` really uses, while
-    ``install-tools`` keeps each tool's two phases together, as
-    :meth:`~otto.host.host.BaseHost.install_dev_tools` does. Gaps close each
-    project under ``not checked:``, project-level ones first. A gap that is true of
-    the whole lab arrives under every project, so each fully rendered gap line
-    prints once, at its first occurrence, and a project left with none prints no
-    block. ``cleanup`` lists each host's products and then its dev tools, and
-    *tail*, :func:`~otto.project.plan.plan_lab_tail`'s steps, closes the plan
-    under ``after every project``: per host, then the lab-wide steps.
+    A plan is a step list, not a table. ``install`` and ``uninstall`` print
+    each phase of the host walk (``phase N: hosts``) and, inside it, its waves
+    (``otto.host.waves.wave_sequence``): ``install`` prints the phase's
+    ``stage`` step for every wave's products before its first wave, and
+    ``uninstall`` prints its waves highest order first. A walk the project's
+    host classes refuse prints one ``refused`` line, naming its phase, and nothing else.
+    ``cleanup`` prints each phase like ``uninstall`` and, still inside the
+    phase, its hosts' dev tools (``remove tool``), as the run does.
+    ``install-tools`` and ``uninstall-tools`` keep the
+    per-host layout, each tool's two phases together for ``install-tools``, as
+    :meth:`~otto.host.host.BaseHost.install_dev_tools` does. A project whose
+    body is overridden has no phases and prints the per-host layout. Gaps
+    close each project under ``not checked:``, project-level ones first. A gap
+    that is true of the whole lab arrives under every project, so each fully
+    rendered gap line prints once, at its first occurrence, and a project left
+    with none prints no block. *tail*,
+    :func:`~otto.project.plan.plan_lab_tail`'s steps, closes the plan under
+    ``after every project``: per host, then the lab-wide steps.
     """
     phases = _PHASES[name]
     width = max(len(label) for label, _, _ in phases)
@@ -286,7 +366,10 @@ def render_plan(name: str, plans: "list[ProjectPlan]", tail: "list[TailStep] | N
     out: list[str] = []
     for project in plans:
         out.append(project.project)
-        for host in project.hosts:
+        wave_name = "install" if name == "install" else "uninstall"
+        if project.phases:
+            out += _render_phases(wave_name, project, tools=name == "cleanup")
+        for host in () if project.phases else project.hosts:
             out.append(f"  {host.host_id}")
             names = max((len(entry.name) for entry in [*host.products, *host.dev_tools]), default=0)
             steps = (
@@ -295,16 +378,8 @@ def render_plan(name: str, plans: "list[ProjectPlan]", tail: "list[TailStep] | N
                 else [(phase, entry) for phase in phases for entry in getattr(host, phase[2])]
             )
             for (label, attr, _), entry in steps:
-                first = True
-                for line in getattr(entry.plan, attr):
-                    # A multi-line command keeps its extra lines in the step column.
-                    for physical in line.splitlines() or [""]:
-                        if first:
-                            column = f"{label:<{width}}  {entry.name:<{names}}"
-                            first = False
-                        else:
-                            column = " " * (width + 2 + names)
-                        out.append(f"    {column}  {physical}")
+                columns = f"{label:<{width}}  {entry.name:<{names}}"
+                out += _step_rows("    ", columns, getattr(entry.plan, attr))
         gaps = list(project.gaps) + [
             f"{host.host_id}: {gap}" for host in project.hosts for gap in host.gaps
         ]

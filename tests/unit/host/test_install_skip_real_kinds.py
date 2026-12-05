@@ -149,6 +149,7 @@ async def test_a_resident_kmod_is_passed_over(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_probe_that_raises_aborts_before_staging(tmp_path, monkeypatch):
+    """spec goal 6: a raising probe aborts before staging, as an Error result."""
     host = _host(_declared(tmp_path), _kmod(tmp_path))
     seam = _Seam(
         host,
@@ -156,8 +157,10 @@ async def test_a_probe_that_raises_aborts_before_staging(tmp_path, monkeypatch):
         check_passes=False,  # a is not installed: it would stage, were it reached
         lsmod=HostUnreachableError("lsmod: the transport dropped"),
     )
-    with pytest.raises(HostUnreachableError):
-        await host.install()
+    # spec goal 6: the probe's exception is the host's Error result, not raised.
+    result = await host.install()
+    assert result.status is Status.Error
+    assert "lsmod: the transport dropped" in (result.msg or "")
     # The probe pass comes first: a's stage never ran.
     assert seam.puts == []
     assert seam.loads == []

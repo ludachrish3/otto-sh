@@ -54,3 +54,9 @@ id = "flag-in-every-project"
 ask = "We load three otto projects together. I added a flag in one of them; will it be there whichever project's commands I run, and when would it vanish?"
 answers = ["configuration/settings", "setup/options-advanced"]
 source = "a task for #1543: the issue's acceptance task, an option that applies to every project"
+
+[[task]]
+id = "install-stops-on-failed-host"
+ask = "My product failed to install on one host. Does otto keep installing on the other hosts, and can I make it stop at the first failure instead?"
+answers = ["configuration/settings", "setup/defining-products-and-tools"]
+source = "a task for #1612: halt_install_on_failure"

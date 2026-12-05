@@ -20,6 +20,11 @@ here is not a crash but a silently WIDER sweep, project A's uninstall taking pro
 B's products off a host they share. A subclass that dispatches a host verb
 taking no ``owner`` passes ``with_owner=False``.
 
+The one exception is the wave runner (``otto.host.waves``), which install
+and uninstall hand a phase's hosts at once rather than a per-host dispatch: it
+is given ``self.project.name`` -- the name the phase split and the status
+reads already use -- over hosts the view listed, so its reach is the view's.
+
 Two things are deliberately ABSENT from these signatures, both for the same
 reason -- they are host-global, so they belong to no project and are the
 orchestrator's to perform once (spec section 5):
@@ -32,13 +37,15 @@ orchestrator's to perform once (spec section 5):
   ``opts.toolchain`` is read by the orchestrator, not at this layer.
 """
 
+import asyncio
 import dataclasses
 import functools
 import logging
-from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, cast
 
 from .. import layout
+from ..host.product import _owned_by
 from ..instruction_catalog import (
     PROJECT_ACTIONS,
     PROJECT_INSTRUCTIONS,
@@ -69,30 +76,8 @@ logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from ..config.project import Project
-    from ..host.dev_tool import DevTool
-    from ..host.host import Host
-    from ..host.product import Product
+    from ..host.host import BaseHost, Host
     from ..run_context import OttoContext, ProjectContextView
-
-_OwnedT = TypeVar("_OwnedT", "Product", "DevTool")
-"""Either owner-stamped host attachment; the two seams share this filter."""
-
-
-def _owned(items: "list[_OwnedT]", owner: str) -> "list[_OwnedT]":
-    """Return the *items* stamped with *owner*.
-
-    The read-side twin of :meth:`otto.host.host.BaseHost._owned_products` and
-    :meth:`~otto.host.host.BaseHost._owned_dev_tools`, which filter the same
-    way inside the host verbs. This copy exists because the QUESTIONS below
-    (:attr:`ProjectActions.owns_products`, :meth:`~ProjectActions.status`,
-    :meth:`~ProjectActions.is_clean`) count attachments rather than driving a
-    verb; every ACTION passes ``owner=`` down and lets the host filter. The
-    install preview (:mod:`otto.project.plan`) reads attachments through it too.
-
-    Nothing here filters on ``None``: an unowned attachment belongs to no
-    project's actions, so no project's default touches it.
-    """
-    return [item for item in items if item.owner == owner]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -112,11 +97,11 @@ class HostPhases:
         """Whether any host creates hosts; when not, every body is one walk."""
         return bool(self.creating)
 
-    def install_order(self) -> "list[list[Host]]":
+    def install_phases(self) -> "list[list[Host]]":
         """Return the phases in install order: the creating hosts, then the rest."""
         return [self.creating, self.rest]
 
-    def teardown_order(self) -> "list[list[Host]]":
+    def teardown_phases(self) -> "list[list[Host]]":
         """Return the phases in teardown order: the rest, then the creating hosts."""
         return [self.rest, self.creating]
 
@@ -149,7 +134,7 @@ def host_phases(hosts: "Sequence[Host]", owner: str) -> HostPhases:
     creating: list[Host] = []
     rest: list[Host] = []
     for host in hosts:
-        owned = _owned(host.products, owner)
+        owned = _owned_by(host.products, owner)
         (creating if any(p.creates_hosts for p in owned) else rest).append(host)
     return HostPhases(creating=creating, rest=rest)
 
@@ -406,9 +391,18 @@ def _options_for(actions: "ProjectActions", name: str, base: Any, caller: str) -
 #
 # EVERY ONE OF THESE IS A ONE-LINE FORWARD, and that is the whole design: the
 # behaviour -- what to filter, in what order, and whether to stop at the first
-# failure -- belongs to the host verb, so this layer never carries a second
+# failure -- belongs to the host layer, so this layer never carries a second
 # copy of it to drift from. The dev-tool pair below were such a copy until
 # ``install_dev_tools``/``uninstall_dev_tools`` learned ``owner=``.
+#
+# PRODUCT INSTALL AND UNINSTALL ARE THE EXCEPTION TO "THE HOST'S OWN METHOD".
+# Their order is the wave runner's decision (``otto.host.waves``): a wave
+# spans the fleet, so no one host's verb can keep the barrier, and the walk
+# hands each phase's stock hosts to the runner at once. The host verb is still
+# the code for a host CLASS that replaces it (``runs_stock`` false): that host
+# runs whole, through ``_dispatch_install``/``_dispatch_uninstall`` below,
+# beside the runner -- and only in a phase with one ``install_order``, since a
+# whole verb cannot be split into waves (:func:`_split_by_verb`).
 
 
 async def _stopped(host: "Host") -> bool:
@@ -439,7 +433,7 @@ def _passed_over(host: "Host", what: str) -> Result:
 
 
 async def _dispatch_install(host: "Host", owner: "str | None" = None) -> Result:
-    """Install *host*'s ``owner``-scoped products through the host's OWN method."""
+    """Install *host*'s ``owner``-scoped products through its class's replacing ``install``."""
     return await host.install(owner=owner)
 
 
@@ -449,14 +443,163 @@ async def _dispatch_uninstall(
     get_debug_logs: bool = True,
     owner: "str | None" = None,
 ) -> Result:
-    """Uninstall *host*'s ``owner``-scoped products through the host's OWN method."""
-    if await _stopped(host):
-        return _passed_over(host, "products to uninstall")
+    """Uninstall *host*'s ``owner``-scoped products through its class's replacing ``uninstall``.
+
+    The walk has already passed a stopped container over (:meth:`ProjectActions.uninstall`).
+    """
     return await host.uninstall(
         get_product_logs=get_product_logs,
         get_debug_logs=get_debug_logs,
         owner=owner,
     )
+
+
+def _split_by_verb(
+    hosts: "Sequence[Host]", owner: str, verb: str
+) -> "tuple[list[BaseHost], list[Host]] | Result":
+    """Split one phase's *hosts* into the wave runner's and the whole-verb ones, or refuse.
+
+    Returns ``(stock, whole)``, each in fleet order: the hosts whose *verb*
+    (``install`` or ``uninstall``) is otto's own (:func:`~otto.host.host.runs_stock`),
+    and those whose class replaces it. A replaced verb runs all of a host's
+    products in one call, so it keeps the wave barrier only when the phase has
+    one ``install_order``: with more, running it whole could put a product of
+    a later wave ahead of another host's earlier one, and the refusal is
+    returned instead. Decided before anything is asked of a host; the walks
+    decide it for EVERY phase before the first runs (:class:`_PhaseSplit`).
+    """
+    from ..host.host import runs_stock  # lazy: keeps this module import-light
+    from ..host.waves import distinct_orders
+
+    stocked = [(host, runs_stock(host, verb)) for host in hosts]
+    stock = [cast("BaseHost", host) for host, ok in stocked if ok]  # runs_stock held
+    whole = [host for host, ok in stocked if not ok]
+    if not whole or distinct_orders(hosts, owner) <= 1:
+        return stock, whole
+    host = whole[0]
+    return Result(
+        status=Status.Error,
+        msg=(
+            f"host {host.id!r}: its class {type(host).__name__} replaces {verb}, which cannot "
+            f"be split into the install_order waves its phase has, so nothing was "
+            f"{verb}ed; specialise {verb}_product on the class instead, or give the phase's "
+            f"products one install_order"
+        ),
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class _PhaseSplit:
+    """One phase of an install or teardown, split by :func:`_split_by_verb` before any phase runs.
+
+    The walks split every phase first, so a refusal in any phase comes back
+    before any host's check, stage, install or uninstall has run.
+
+    Attributes:
+        hosts: The phase's hosts, in fleet order.
+        stock: The hosts the wave runner takes.
+        whole: The hosts whose class replaces the verb, run whole.
+        passed: Uninstall only: each stopped container's ``_passed_over``
+            result, or the exception its probe raised, by host id.
+    """
+
+    hosts: "list[Host]"
+    stock: "list[BaseHost]"
+    whole: "list[Host]"
+    passed: "dict[str, Result | BaseException]" = dataclasses.field(default_factory=dict)
+
+
+@dataclasses.dataclass(frozen=True)
+class _Refused:
+    """The first phase :func:`_split_phases` refuses: its index in the phases given, and why."""
+
+    phase: int
+    result: Result
+
+
+def _split_phases(
+    phases: "Sequence[Sequence[Host]]",
+    owner: str,
+    verb: str,
+    passed: "Sequence[Mapping[str, Result | BaseException]] | None" = None,
+) -> "list[_PhaseSplit] | _Refused":
+    """Split each non-empty phase of *phases* for *verb*, or return the first refusal in walk order.
+
+    THE one walk over the phases, for the install and teardown walks and
+    for the preview (:mod:`otto.project.plan`), so the refusal a dry run
+    shows is the one the run returns. *passed*, per phase, holds the hosts
+    set aside before the split (teardown's stopped containers): they are
+    left out of the phase's ``install_order`` count.
+    """
+    splits: list[_PhaseSplit] = []
+    for index, hosts in enumerate(phases):
+        if not hosts:
+            continue
+        aside = dict(passed[index]) if passed is not None else {}
+        live = [host for host in hosts if host.id not in aside]
+        split = _split_by_verb(live, owner, verb)
+        if isinstance(split, Result):
+            return _Refused(index, split)
+        splits.append(_PhaseSplit(list(hosts), *split, passed=aside))
+    return splits
+
+
+def _install_splits(phases: "Sequence[Sequence[Host]]", owner: str) -> "list[_PhaseSplit] | Result":
+    """Split each non-empty install phase in *phases*, or return the first refusal."""
+    splits = _split_phases(phases, owner, "install")
+    return splits.result if isinstance(splits, _Refused) else splits
+
+
+async def _teardown_splits(
+    phases: "Sequence[Sequence[Host]]", owner: str
+) -> "list[_PhaseSplit] | Result":
+    """Split each non-empty teardown phase in *phases*, stopped containers aside, or refuse.
+
+    Every host's ``is_running`` is asked first (a stopped container's
+    products do not count toward its phase's orders); nothing else is.
+    """
+    passed: list[dict[str, Result | BaseException]] = []
+    for hosts in phases:
+        probed = await asyncio.gather(*(_stopped(host) for host in hosts), return_exceptions=True)
+        aside: dict[str, Result | BaseException] = {}
+        for host, stopped in zip(hosts, probed, strict=True):
+            if isinstance(stopped, BaseException):
+                aside[host.id] = stopped
+            elif stopped:
+                aside[host.id] = _passed_over(host, "products to uninstall")
+        passed.append(aside)
+    splits = _split_phases(phases, owner, "uninstall", passed)
+    return splits.result if isinstance(splits, _Refused) else splits
+
+
+async def _with_whole(
+    layered: "Awaitable[dict[str, Result]] | None",
+    whole: "Awaitable[dict[str, Result | BaseException]] | None",
+) -> "dict[str, Result | BaseException]":
+    """Run the wave runner's hosts (*layered*) and the whole-verb hosts (*whole*) concurrently.
+
+    Both finish before either's outcome is read; ``None`` is a side with no
+    host. A raise from the runner itself (not a host's step, which it
+    captures) is re-raised once both are done.
+    """
+    steps = [step for step in (layered, whole) if step is not None]
+    merged: dict[str, Result | BaseException] = {}
+    for outcome in await asyncio.gather(*steps, return_exceptions=True):
+        if isinstance(outcome, BaseException):
+            raise outcome
+        merged.update(outcome)
+    return merged
+
+
+def _in_fleet_order(
+    hosts: "Sequence[Host]", outcomes: "dict[str, Result | BaseException]"
+) -> "dict[str, Result | BaseException]":
+    """Order one phase's *outcomes* as *hosts* are, for :func:`_reduce_results`.
+
+    A whole-verb host the dispatch's fresh listing no longer found has no
+    outcome and is left out, as a walk that did not reach it always was.
+    """
+    return {host.id: outcomes[host.id] for host in hosts if host.id in outcomes}
 
 
 async def _dispatch_get_product_logs(host: "Host", owner: "str | None" = None) -> Result:
@@ -605,37 +748,75 @@ class ProjectActions:
         dry_run_preview=True,
     )
     async def install(self, opts: InstallOptions) -> Result:  # noqa: ARG002 — the base body needs no flag; the parameter is the override's, and super() passes it through
-        """Install this project's products on every fleet host.
+        """Install this project's products on every fleet host, in waves.
 
-        Hosts proceed in parallel; within a host, products install in
-        declaration order -- which is already project-dependency order, because
-        bootstrap imports init modules topologically and providers append in
-        registration order.
+        Each phase runs through the wave runner (``otto.host.waves``): every
+        host checks which products are installed, then stages the pending ones,
+        then installs them one ``install_order`` wave at a time, lowest first.
+        A wave finishes on every host before the next starts on any; hosts
+        run each layer concurrently, and one host's products of a wave go one
+        after another in declaration order -- which is already
+        project-dependency order, because bootstrap imports init modules
+        topologically and providers append in registration order. A host
+        whose check or stage fails (a stopped container, an unreachable host)
+        drops out and the other hosts carry on. A host whose install fails
+        stops there and drops out; by default the other hosts carry on
+        through every later wave, and with the project's
+        ``halt_install_on_failure`` set no later wave starts on any host.
+        The failure reported is the first host's in fleet order.
 
         A host carrying a product of this project's that creates hosts
-        (:func:`host_phases`) installs FIRST, alone; the rest of the fleet is
-        then enumerated afresh, so the hosts that install brought up are the
-        live ones, and installs only when the first pass succeeded.
+        (:func:`host_phases`) installs FIRST, alone, through all its waves; the
+        rest of the fleet is then enumerated afresh, so the hosts that install
+        brought up are the live ones, and installs only when the first pass
+        succeeded. ``install_order`` compares only within a phase.
+
+        A host whose class replaces ``install`` runs that method whole,
+        concurrently with the runner's hosts, in a phase with one
+        ``install_order``; a phase with more is refused before any host is
+        asked anything, except for a host the stack phase creates, which is
+        checked when the fleet is re-listed, so its refusal comes after the
+        stack phase has installed.
         """
         phases = host_phases(list(self.ctx.all_hosts()), self.project.name)
+        # Every phase as listed now is split before the first runs, so a
+        # refusal anywhere comes back before any host is asked anything.
+        splits = _install_splits(phases.install_phases(), self.project.name)
+        if isinstance(splits, Result):
+            return splits
         if not phases.phased:
-            return _reduce_results(await self.ctx.do_for_all_hosts(_dispatch_install))
-        results: list[Result] = []
-        for index in range(len(phases.install_order())):
-            if index:
-                # A later phase is read from a fresh enumeration: the hosts the
-                # earlier phase brought up are the live ones.
-                phases = host_phases(list(self.ctx.all_hosts()), self.project.name)
-            hosts = phases.install_order()[index]
-            if not hosts:
-                continue
-            outcome = _reduce_results(
-                await self.ctx.do_for_all_hosts(_dispatch_install, filter=_phase_filter(hosts))
+            return _reported(*[await self._install_split(split) for split in splits])
+        outcome = await self._install_split(splits[0])  # the creating phase
+        if not outcome.is_ok:
+            return outcome
+        # The rest is read from a fresh enumeration: the hosts the creating
+        # phase brought up are the live ones. It is split again as a whole,
+        # because a host the stack created can add an order to a phase in
+        # which a host that replaces the verb was already sitting.
+        phases = host_phases(list(self.ctx.all_hosts()), self.project.name)
+        rest = _install_splits([phases.rest], self.project.name)
+        if isinstance(rest, Result):
+            return _reported(outcome, rest)
+        return _reported(outcome, *[await self._install_split(split) for split in rest])
+
+    async def _install_split(self, split: _PhaseSplit) -> Result:
+        """Install one phase: the wave runner's hosts and the whole-verb ones together."""
+        from ..host.waves import install_layers  # lazy: keeps this module import-light
+
+        hosts, stock, whole = split.hosts, split.stock, split.whole
+        outcomes = await _with_whole(
+            install_layers(
+                stock,
+                owner=self.project.name,
+                halt_on_failure=self.project.halt_install_on_failure,
             )
-            results.append(outcome)
-            if not outcome.is_ok:
-                break
-        return _reported(*results)
+            if stock
+            else None,
+            self.ctx.do_for_all_hosts(_dispatch_install, filter=_phase_filter(whole))
+            if whole
+            else None,
+        )
+        return _reduce_results(_in_fleet_order(hosts, outcomes))
 
     @instruction(
         options=UninstallOptions,
@@ -649,36 +830,57 @@ class ProjectActions:
         dry_run_preview=True,
     )
     async def uninstall(self, opts: UninstallOptions) -> Result:
-        """Uninstall this project's products on every fleet host.
+        """Uninstall this project's products on every fleet host, in reverse waves.
 
-        Product logs come off each host BEFORE its teardown, which is the host
-        verb's own contract. Debug logs are NOT gathered here and there is no
-        flag to ask for them: they are host-level, belong to no project, and the
-        orchestrator sweeps them once after every project has torn down.
+        Each phase runs through the wave runner (``otto.host.waves``):
+        every host's product logs come off once, BEFORE the first wave; then
+        the ``install_order`` waves run highest first, a host's products of a
+        wave in reverse declaration order, every host concurrently.
+        Best-effort: every wave runs whatever failed. Debug logs are NOT
+        gathered here and there is no flag to ask for them: they are
+        host-level, belong to no project, and the orchestrator sweeps them once
+        after every project has torn down. A container whose stack is down is
+        passed over (Skipped), and the other hosts' waves still run.
 
         A host carrying a product of this project's that creates hosts
         (:func:`host_phases`) is uninstalled LAST, after every other host, so
-        the hosts it created are torn down while they still exist.
+        the hosts it created are torn down while they still exist. A host
+        whose class replaces ``uninstall`` is handled as :meth:`install`
+        handles one replacing ``install``.
         """
         phases = host_phases(list(self.ctx.all_hosts()), self.project.name)
-        if not phases.phased:
-            return await self._uninstall_hosts(opts, None)
-        return _reported(
-            *[await self._uninstall_hosts(opts, p) for p in phases.teardown_order() if p]
-        )
+        splits = await _teardown_splits(phases.teardown_phases(), self.project.name)
+        if isinstance(splits, Result):
+            return splits
+        return _reported(*[await self._uninstall_split(opts, split) for split in splits])
 
-    async def _uninstall_hosts(
-        self, inst: UninstallOptions, hosts: "Sequence[Host] | None"
-    ) -> Result:
-        """Run the default uninstall walk over *hosts* (``None``: the whole fleet)."""
-        return _reduce_results(
-            await self.ctx.do_for_all_hosts(
-                _dispatch_uninstall,
-                get_product_logs=inst.product_logs,
-                get_debug_logs=False,
-                filter=None if hosts is None else _phase_filter(hosts),
+    async def _uninstall_split(self, inst: UninstallOptions, split: _PhaseSplit) -> Result:
+        """Uninstall one phase: stopped containers passed over, the rest in waves."""
+        from ..host.waves import uninstall_layers  # lazy: keeps this module import-light
+
+        hosts, stock, whole = split.hosts, split.stock, split.whole
+        outcomes = dict(split.passed)
+        outcomes.update(
+            await _with_whole(
+                uninstall_layers(
+                    stock,
+                    owner=self.project.name,
+                    get_product_logs=inst.product_logs,
+                    get_debug_logs=False,
+                )
+                if stock
+                else None,
+                self.ctx.do_for_all_hosts(
+                    _dispatch_uninstall,
+                    get_product_logs=inst.product_logs,
+                    get_debug_logs=False,
+                    filter=_phase_filter(whole),
+                )
+                if whole
+                else None,
             )
         )
+        return _reduce_results(_in_fleet_order(hosts, outcomes))
 
     @instruction(
         options=CleanupOptions,
@@ -740,19 +942,22 @@ class ProjectActions:
         base = UninstallOptions(product_logs=opts.product_logs)
         inst = _options_for(self, "uninstall", base, "cleanup")
         laid = (base,) if inst is base else (base, inst)
-        phases = HostPhases(creating=[], rest=[])
-        if not uninstall_overridden(self):
-            phases = host_phases(list(self.ctx.all_hosts()), self.project.name)
-        if not phases.phased:
+        if uninstall_overridden(self):
+            # The product half is the override's: one unphased sweep.
             steps = await self._cleanup_hosts(laid, inst, None)
         else:
-            # Phased: every step on the rest, then every step on the creating
+            # Every phase is split before the first runs -- an unphased lab is
+            # one phase -- so a refusal comes back before anything is removed.
+            # Then every step on the rest, then every step on the creating
             # hosts, so the hosts a stack created go before the stack.
+            phases = host_phases(list(self.ctx.all_hosts()), self.project.name)
+            splits = await _teardown_splits(phases.teardown_phases(), self.project.name)
+            if isinstance(splits, Result):
+                return splits
             steps = [
                 result
-                for phase in phases.teardown_order()
-                if phase
-                for result in await self._cleanup_hosts(laid, inst, phase)
+                for split in splits
+                for result in await self._cleanup_hosts(laid, inst, split)
             ]
         staging = _reduce_results(
             await self.ctx.do_for_all_hosts(
@@ -765,20 +970,20 @@ class ProjectActions:
         self,
         laid: "tuple[UninstallOptions, ...]",
         inst: UninstallOptions,
-        hosts: "Sequence[Host] | None",
+        split: "_PhaseSplit | None",
     ) -> list[Result]:
-        """Cleanup's per-host steps over *hosts*, in order; ``None`` is the whole fleet.
+        """Cleanup's per-host steps over one phase, *split*, in order; ``None`` is the whole fleet.
 
-        Over the whole fleet the product half is ``self.uninstall`` (an
-        override is honoured); over one phase it is the default walk on that
-        phase's hosts, which is only reached when ``uninstall`` is the default.
+        ``None`` is reached only under a project ``uninstall`` override, which
+        is then the product half; over one phase it is the default walk on that
+        phase's hosts.
         """
-        walk = None if hosts is None else _phase_filter(hosts)
+        walk = None if split is None else _phase_filter(split.hosts)
         with own_options(*laid, gives=("product_logs",)):
-            if hosts is None:
+            if split is None:
                 uninstalled = await self.uninstall(inst)
             else:
-                uninstalled = await self._uninstall_hosts(inst, hosts)
+                uninstalled = await self._uninstall_split(inst, split)
         from ..host.cov_sweep import warn_if_counters_discarded  # lazy: import-light
 
         swept = await self.ctx.do_for_all_hosts(_dispatch_remove_coverage_dirs, filter=walk)
@@ -786,7 +991,7 @@ class ProjectActions:
         warn_if_counters_discarded(
             self.ctx.policy,
             [
-                (host, _owned(host.products, self.project.name), swept[host.id])
+                (host, _owned_by(host.products, self.project.name), swept[host.id])
                 for host in self.ctx.all_hosts()
                 if host.id in swept
             ],
@@ -844,7 +1049,7 @@ class ProjectActions:
             # symptom.
             return haul
         for host in self.ctx.all_hosts():
-            owned = _owned(host.products, self.project.name)
+            owned = _owned_by(host.products, self.project.name)
             if not owned:
                 continue
             # One directory per product, straight from the run-tree contract:
@@ -935,7 +1140,7 @@ class ProjectActions:
         project, say) has no install state to contribute and must not drag the
         lab-level aggregate to PARTIAL.
         """
-        return any(_owned(host.products, self.project.name) for host in self.ctx.all_hosts())
+        return any(_owned_by(host.products, self.project.name) for host in self.ctx.all_hosts())
 
     @instruction(
         options=StatusOptions,
@@ -968,7 +1173,7 @@ class ProjectActions:
         installed = 0
         total = 0
         for host in self.ctx.all_hosts():
-            owned = _owned(host.products, self.project.name)
+            owned = _owned_by(host.products, self.project.name)
             if not owned:
                 continue
             total += len(owned)
@@ -1002,7 +1207,7 @@ class ProjectActions:
         """
         stale: list[str] = []
         for host in self.ctx.all_hosts():
-            owned = _owned(host.products, self.project.name)
+            owned = _owned_by(host.products, self.project.name)
             if not owned:
                 continue
             stale += [f"{host.id}/{p.name}" for p in owned if not await p.is_current(host)]
@@ -1049,8 +1254,8 @@ class ProjectActions:
         products pass skips such a host.
         """
         for host in self.ctx.all_hosts():
-            products = _owned(host.products, self.project.name)
-            tools = _owned(host.dev_tools, self.project.name)
+            products = _owned_by(host.products, self.project.name)
+            tools = _owned_by(host.dev_tools, self.project.name)
             if not (products or tools) or await _stopped(host):
                 continue  # nothing of ours here, or a stopped container: nothing installed
             for product in products:

@@ -152,6 +152,7 @@ class CompiledSettings:
     libs: list[Path]
     tests: list[Path]
     init: list[str]
+    halt_install_on_failure: bool
     declared_dependencies: list["ParsedDependency"]
     host_preferences: dict[str, dict[str, Any]]
     logging_levels: dict[str, str]
@@ -204,6 +205,7 @@ def compile_settings(data: dict[str, Any], root: Path) -> CompiledSettings:
         libs=list(model.libs),
         tests=list(model.tests),
         init=list(model.init),
+        halt_install_on_failure=model.halt_install_on_failure,
         declared_dependencies=declared_dependencies,
         host_preferences={
             sel: {k: (list(v) if isinstance(v, list) else dict(v)) for k, v in entries.items()}
@@ -349,6 +351,12 @@ class Project:
 
     tests: list[Path] = field(default_factory=list[Path], init=False)
     """Directories that contain test suites."""
+
+    halt_install_on_failure: bool = field(default=False, init=False)
+    """The ``halt_install_on_failure`` key: whether one host's install failure
+    stops this project's later install waves on every host
+    (:meth:`otto.project.ProjectActions.install`). ``False`` by default: the
+    failed host drops out and the other hosts carry on."""
 
     declared_dependencies: list["ParsedDependency"] = field(default_factory=list, init=False)
     """Parsed ``[dependencies]`` entries — required first, then optional, declaration order."""
@@ -615,6 +623,7 @@ class Project:
         self.libs = compiled.libs
         self.tests = compiled.tests
         self.init = compiled.init
+        self.halt_install_on_failure = compiled.halt_install_on_failure
         self.declared_dependencies = compiled.declared_dependencies
         self.host_preferences = compiled.host_preferences
         self.logging_levels = compiled.logging_levels

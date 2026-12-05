@@ -14,6 +14,7 @@ from otto.params import RecordedOptions
 from otto.project.actions import ProjectActions, register_project_actions
 from otto.project.options import InstallOptions
 from otto.project.plan import HostPlan, ProductPlanEntry, ProjectPlan, plan_instruction
+from otto.project.render import render_plan
 from otto.registry import registering_project
 from otto.result import Result
 from otto.utils import Status
@@ -25,6 +26,7 @@ class _Planned:
     """A product/dev tool whose plan is scripted."""
 
     creates_hosts = False
+    install_order = 0
 
     def __init__(self, name, owner, plan):
         self.name, self.owner, self._plan = name, owner, plan
@@ -126,6 +128,7 @@ def test_install_lists_every_owned_product_in_declaration_order_and_lifts_its_ga
                 )
             ],
             [],
+            [["h1"]],
         )
     ]
 
@@ -1133,3 +1136,143 @@ def test_without_a_creating_product_the_previews_keep_the_fleet_order(monkeypatc
         _wire(monkeypatch, ["r1"], ctx)
         [project] = plan_instruction(name=name, ctx=ctx, kwargs={})
         assert [h.host_id for h in project.hosts] == ["plain", "parent", "parent.stack.web"]
+
+
+class _Ordered(_Planned):
+    def __init__(self, name, owner, plan, install_order):
+        super().__init__(name, owner, plan)
+        self.install_order = install_order
+
+
+def _chris_example():
+    """Host A's product is order 0, B's and C's are order 1."""
+    return [
+        _Host("A", [_Ordered("a", "r1", _plan(stage=["put a"], install=["sh a"]), 0)]),
+        _Host("B", [_Ordered("b", "r1", _plan(stage=["put b"], install=["sh b"]), 1)]),
+        _Host("C", [_Ordered("c", "r1", _plan(stage=["put c"], install=["sh c"]), 1)]),
+    ]
+
+
+def test_install_preview_entries_carry_their_wave_and_the_phase_boundaries(monkeypatch):
+    ctx = _Ctx(_chris_example())
+    _wire(monkeypatch, ["r1"], ctx)
+    [project] = plan_instruction(name="install", ctx=ctx, kwargs={})
+    assert project.phases == [["A", "B", "C"]]
+    assert [(h.host_id, [e.install_order for e in h.products]) for h in project.hosts] == [
+        ("A", [0]),
+        ("B", [1]),
+        ("C", [1]),
+    ]
+
+
+def test_the_preview_records_the_walks_refusal_for_the_phase(monkeypatch):
+    hosts = _chris_example()
+    hosts[0] = _Overriding("A", hosts[0].products)
+    ctx = _Ctx(hosts)
+    _wire(monkeypatch, ["r1"], ctx)
+    [project] = plan_instruction(name="install", ctx=ctx, kwargs={})
+    index, sentence = project.refusal
+    assert index == 0
+    assert "host 'A'" in sentence
+    assert "replaces install" in sentence
+    assert not any("refused" in gap for gap in project.gaps)
+
+
+class _OverridingUninstall(_Host):
+    async def uninstall(self, *a, **k):  # pragma: no cover
+        return Result(status=Status.Success)
+
+
+@pytest.mark.parametrize("name", ["uninstall", "cleanup"])
+def test_the_teardown_refusal_says_it_counts_stopped_containers(monkeypatch, name):
+    hosts = _chris_example()
+    hosts[0] = _OverridingUninstall("A", hosts[0].products)
+    ctx = _Ctx(hosts)
+    _wire(monkeypatch, ["r1"], ctx)
+    [project] = plan_instruction(name=name, ctx=ctx, kwargs={})
+    assert project.refusal is not None
+    assert project.refusal[1].endswith("(the preview counts stopped containers too)")
+
+
+def test_cleanup_preview_is_phased_like_uninstall(monkeypatch):
+    """db is order 0 and app order 1: cleanup removes app, then db, and so does its preview."""
+    db = _Ordered("db", "r1", _plan(uninstall=["rm db"]), 0)
+    app = _Ordered("app", "r1", _plan(uninstall=["rm app"]), 1)
+    ctx = _Ctx([_Host("h", [db, app])])
+    _wire(monkeypatch, ["r1"], ctx)
+    [project] = plan_instruction(name="cleanup", ctx=ctx, kwargs={})
+    assert project.phases == [["h"]]
+    assert [(e.name, e.install_order) for e in project.hosts[0].products] == [("db", 0), ("app", 1)]
+    text = render_plan("cleanup", [project])
+    assert text.index("wave 1") < text.index("rm app") < text.index("wave 0") < text.index("rm db")
+
+
+class _Tool:
+    install_order = 0
+    creates_hosts = False
+
+    def __init__(self, name, owner, plan):
+        self.name, self.owner, self._plan = name, owner, plan
+
+    def plan(self, host):
+        del host
+        return self._plan
+
+    def instrumented(self):
+        return None
+
+
+def _two_phase_cleanup_hosts():
+    stack = _CreatingPlanned("stack", "r1", _plan(uninstall=["down stack"]))
+    tool = _Tool("kmodcov", "r1", _plan(uninstall=["rmmod"]))
+    return [
+        _Host(
+            "plain", products=[_Planned("app", "r1", _plan(uninstall=["rm app"]))], dev_tools=[tool]
+        ),
+        _Host("parent", products=[stack]),
+    ]
+
+
+def test_cleanup_removes_a_phases_dev_tools_inside_that_phase(monkeypatch):
+    ctx = _Ctx(_two_phase_cleanup_hosts())
+    _wire(monkeypatch, ["r1"], ctx)
+    [project] = plan_instruction(name="cleanup", ctx=ctx, kwargs={})
+    text = render_plan("cleanup", [project])
+    assert (
+        text.index("rm app")
+        < text.index("rmmod")
+        < text.index("phase 2")
+        < text.index("down stack")
+    )
+
+
+def test_a_refused_cleanup_prints_no_dev_tool_removal(monkeypatch):
+    plain = _two_phase_cleanup_hosts()[0]
+    plain.products.append(_Ordered("late", "r1", _plan(uninstall=["rm late"]), 1))
+    hosts = [_OverridingUninstall("plain", plain.products, plain.dev_tools)]
+    hosts.append(_two_phase_cleanup_hosts()[1])
+    ctx = _Ctx(hosts)
+    _wire(monkeypatch, ["r1"], ctx)
+    [project] = plan_instruction(name="cleanup", ctx=ctx, kwargs={})
+    assert project.refusal is not None
+    assert project.refusal[0] == 0
+    text = render_plan("cleanup", [project])
+    assert "refused (phase 1: plain)" in text
+    assert "rmmod" not in text
+    assert "phase 2" not in text
+    assert "down stack" not in text
+
+
+def test_a_refusal_in_a_later_phase_still_runs_nothing(monkeypatch):
+    """The walk decides for the whole walk before any host is touched."""
+    hosts = _two_phase_cleanup_hosts()
+    parent = _OverridingUninstall("parent", hosts[1].products)
+    parent.products.append(_Ordered("late", "r1", _plan(uninstall=["rm late"]), 1))
+    ctx = _Ctx([hosts[0], parent])
+    _wire(monkeypatch, ["r1"], ctx)
+    [project] = plan_instruction(name="cleanup", ctx=ctx, kwargs={})
+    assert project.refusal is not None
+    text = render_plan("cleanup", [project])
+    assert "refused (phase 2" in text
+    assert "rm app" not in text
+    assert "rmmod" not in text

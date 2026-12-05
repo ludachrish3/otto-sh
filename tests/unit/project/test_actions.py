@@ -57,6 +57,7 @@ class _FakeItem:
     """Product/dev-tool double — the four lifecycle verbs plus ``name``/``owner``."""
 
     creates_hosts = False
+    install_order = 0  # a Product double carries the wave key (spec goal 1)
 
     def __init__(self, name, owner, installed=False, current=True, **scripted):
         self.name = name

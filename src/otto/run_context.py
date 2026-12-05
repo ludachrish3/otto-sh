@@ -1666,9 +1666,9 @@ class ProjectContextView:
 
     Returned by :meth:`OttoContext.for_project` and handed to every
     :class:`~otto.project.actions.ProjectActions` by
-    :func:`~otto.project.actions.actions_for`, so a project's ``install()`` reads
-    ``self.ctx.do_for_all_hosts(_dispatch_install)`` — no ``owner=``, no
-    universe plumbing.
+    :func:`~otto.project.actions.actions_for`, so a project's ``install_tools()``
+    reads ``self.ctx.do_for_all_hosts(_dispatch_install_dev_tools)`` — no
+    ``owner=``, no universe plumbing.
 
     THE POINT IS WHERE THE SCOPE COMES FROM. Both narrowings — which hosts a
     walk may reach, and which owner's products the host verb touches — are

@@ -64,11 +64,13 @@ That walk is:
    container the project owns nothing on, and every host outside the
    project's declared universe (see [The fleet of
    interest](#the-fleet-of-interest)). Hosts proceed in parallel.
-4. On each host, `install(owner=<project name>)` installs that project's products in
-   declaration order.
+4. The project's products install in layers (check, stage, then waves by
+   `install_order`), one wave at a time across all of its hosts
+   ({ref}`install-waves`). Within a wave, a host installs the project's
+   products in declaration order.
 5. The first project that will not install stops the walk.
 
-Because of the `owner=` scope in step 4, on a host shared by two projects one
+Because each project's walk is scoped to its own products, on a host shared by two projects one
 project's `install` never touches the other's products.
 
 The other six follow the same shape:
@@ -119,7 +121,9 @@ installed lab is a skip, unless a product on it is out of date: then the
 install runs, and updates that product. An uninstalled lab is installed. A partially
 installed lab is not topped up: with `--recover-partial` (on by default) otto
 runs `uninstall` over the whole lab, every project and every product, then
-installs everything again. If that uninstall fails, nothing is installed.
+installs everything again. That uninstall runs the waves highest order first,
+and the install then runs them lowest first ({ref}`install-waves`). If that
+uninstall fails, nothing is installed.
 `--no-recover-partial` goes straight to the install instead, and that install
 passes over every product that is already installed, so only the missing ones
 are installed. That recovery runs
@@ -137,7 +141,8 @@ by host:
 
 - `install` installs the hosts that carry such a product first, on their
   own. It then lists the fleet again, so the containers the stack just
-  brought up are live hosts, and installs every other host. The second
+  brought up are live hosts, and installs every other host. Each phase runs
+  its own `install_order` waves ({ref}`install-waves`). The second
   phase runs only when the first one succeeded: when the stack's host
   fails to install, the other hosts are not attempted.
 - `uninstall` and `cleanup` work the other way round: every other host
@@ -150,8 +155,9 @@ by host:
 Each preview (`otto -n run install`, `uninstall`, `cleanup`) lists the
 hosts in the order that command walks them. A project with no such product walks its fleet once, as above.
 
-The phases belong to the default bodies. A project that overrides
-`install`, `uninstall` or `cleanup` gets none in the body it overrides, and
+The phases and the `install_order` waves belong to the default bodies. A project that overrides
+`install`, `uninstall` or `cleanup` gets none in the body it overrides, unless
+the body calls `super()`, which runs the whole phased walk once, and
 one that overrides `uninstall` gets none in `cleanup` either. These bodies
 are the project's instructions, not the product hooks of the same names
 ({doc}`../host/capabilities/products`): a project `uninstall` override that
@@ -264,6 +270,9 @@ picks a **subset**, never a superset:
 ```python
 await self.ctx.do_for_all_hosts(_dispatch_install, filter=lambda h: h.id.startswith("sensor-"))
 ```
+
+A body that installs this way gets no ordering across hosts
+({ref}`install-waves`).
 
 `pattern=` says the same by id alone, and is a full match:
 

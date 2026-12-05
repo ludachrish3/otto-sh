@@ -127,7 +127,8 @@ class DeclaredEntry:
 
     seam: str
     """The TOML array this entry came from (``"products"``/``"dev_tools"``) —
-    error wording only, so a factory's complaint names the table to fix."""
+    error wording, so a factory's complaint names the table to fix, and the check that
+    refuses :attr:`install_order` on any seam but ``"products"``."""
 
     owner: str | None
     """Declaring project's name; stamped onto built instances whose own owner is None."""
@@ -149,6 +150,11 @@ class DeclaredEntry:
 
     variant: str | None = None
     """``variant = "debug" | "field"``: the run variant this entry is for; ``None`` is any run."""
+
+    install_order: int | None = None
+    """``install_order = <int>`` (products only): the install wave; ``None`` keeps the built
+    product's own :attr:`~otto.host.product.Product.install_order`. See
+    :ref:`install-order-key`."""
 
     @property
     def kind_label(self) -> str:
@@ -516,6 +522,8 @@ class KindBuilder(Generic[T]):
             obj.kind = entry.kind_label  # ty: ignore[missing-attribute]
             obj.origin = "declared"  # ty: ignore[missing-attribute]
             obj.source_entry = entry  # ty: ignore[missing-attribute]
+            if entry.install_order is not None:
+                obj.install_order = entry.install_order  # ty: ignore[missing-attribute]
             out.append(obj)
             taken.add(entry.name)
         return out
