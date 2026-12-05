@@ -34,7 +34,9 @@ from asyncssh.mac import get_default_mac_algs, get_mac_algs
 from asyncssh.public_key import get_default_public_key_algs, get_public_key_algs
 from cryptography.utils import CryptographyDeprecationWarning
 
-from otto.host.connections import (
+from otto.host._asyncssh import (
+    DSA_DEPRECATION_MESSAGE,
+    DSA_DEPRECATION_MODULE,
     FFDH_DEPRECATION_MESSAGE,
     FFDH_DEPRECATION_MODULE,
     install_asyncssh_warning_filters,
@@ -237,6 +239,48 @@ def test_a_different_deprecation_from_asyncssh_dh_still_surfaces():
             _emit("DHParameterNumbers is going away in 51.0.0", "asyncssh.crypto.dh")
 
 
+DSA_TEXT = (
+    "DSA is deprecated and support will be removed in a future release. "
+    "Use a more modern signature algorithm."
+)
+"""cryptography 51's wording, as asyncssh's import raises it (#1654)."""
+
+
+@pytest.mark.parametrize("module", ["asyncssh.crypto.misc", "asyncssh.crypto.dsa"])
+def test_the_dsa_deprecation_attributed_to_asyncssh_s_crypto_modules_is_silenced(module):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        install_asyncssh_warning_filters()
+        _emit(DSA_TEXT, module)  # must not raise
+
+
+def test_the_dsa_deprecation_from_any_other_module_still_surfaces():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        install_asyncssh_warning_filters()
+        with pytest.raises(CryptographyDeprecationWarning):
+            _emit(DSA_TEXT, "otto.host.connections")
+
+
+def test_installing_twice_keeps_one_copy_of_each_filter_at_the_front():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        install_asyncssh_warning_filters()
+        warnings.simplefilter("error")  # pytest pushes an error entry in front, per test
+        install_asyncssh_warning_filters()
+        patterns = [
+            (entry[1].pattern, entry[3].pattern)
+            for entry in warnings.filters
+            if entry[0] == "ignore" and entry[1] is not None and entry[3] is not None
+        ]
+        assert patterns[:2] == [
+            (FFDH_DEPRECATION_MESSAGE, FFDH_DEPRECATION_MODULE),
+            (DSA_DEPRECATION_MESSAGE, DSA_DEPRECATION_MODULE),
+        ]
+        assert patterns.count((DSA_DEPRECATION_MESSAGE, DSA_DEPRECATION_MODULE)) == 1
+        assert patterns.count((FFDH_DEPRECATION_MESSAGE, FFDH_DEPRECATION_MODULE)) == 1
+
+
 def test_the_pytest_configuration_carries_the_same_filter():
     """The bed cell runs under ``filterwarnings = ["error"]``; the moment the
     lock moves to cryptography 50 it needs this ini line or it reds on the
@@ -252,4 +296,8 @@ def test_the_pytest_configuration_carries_the_same_filter():
     assert (
         f"ignore:{FFDH_DEPRECATION_MESSAGE}:cryptography.utils."
         f"CryptographyDeprecationWarning:{FFDH_DEPRECATION_MODULE}"
+    ) in filters
+    assert (
+        f"ignore:{DSA_DEPRECATION_MESSAGE}:cryptography.utils."
+        f"CryptographyDeprecationWarning:{DSA_DEPRECATION_MODULE}"
     ) in filters

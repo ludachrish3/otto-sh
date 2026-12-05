@@ -32,13 +32,113 @@ own dependencies looks up in that time is answered from the cache as well.
 
 asyncssh imported by other code before otto reaches this module has already run
 its own lookup; this import then finds it loaded and changes nothing.
+
+**The deprecations asyncssh raises on its own.** cryptography deprecates
+algorithms asyncssh still names, and asyncssh raises the warnings from its own
+modules, some of them while it imports. Being the one import site, this module
+installs the filters that silence exactly those
+(:func:`install_asyncssh_warning_filters`) before it imports asyncssh.
 """
 
 import contextlib
 import ctypes.util
+import warnings
 from collections.abc import Generator
+from typing import Any, cast
 
 __all__ = ["asyncssh"]
+
+
+FFDH_DEPRECATION_MESSAGE = r"Diffie-Hellman over finite fields \(FFDH\) is deprecated"
+"""Regex for cryptography 50's finite-field Diffie-Hellman deprecation, as a prefix.
+
+asyncssh routes every ``diffie-hellman-group*`` key exchange through it
+(``asyncssh/crypto/dh.py``), so the warning fires twice per handshake
+exactly when the peer is a legacy sshd that speaks nothing else. otto can do
+nothing about the peer's algorithm set; the removal the message announces is
+guarded by ``tests/unit/host/test_legacy_ssh_algorithms.py`` instead.
+"""
+
+FFDH_DEPRECATION_MODULE = r"asyncssh\.crypto\.dh"
+"""The module the FFDH warning is attributed to. The filter is scoped to it on
+purpose: the same deprecation reached from anywhere else still surfaces."""
+
+DSA_DEPRECATION_MESSAGE = r"DSA is deprecated"
+"""Regex for cryptography 51's DSA deprecation, as a prefix.
+
+asyncssh names cryptography's DSA classes at module level in
+``asyncssh/crypto/misc.py`` and ``asyncssh/crypto/dsa.py``, so every
+``import asyncssh`` raises it five times under cryptography 51, whether or not
+anything ever uses a DSA key (#1654). No asyncssh release avoids it yet.
+"""
+
+DSA_DEPRECATION_MODULE = r"asyncssh\.crypto\.(misc|dsa)"
+"""The two modules the DSA warning is attributed to. Scoped the same way as
+:data:`FFDH_DEPRECATION_MODULE`: a DSA deprecation from anywhere else surfaces."""
+
+_SILENCED: tuple[tuple[str, str], ...] = (
+    (FFDH_DEPRECATION_MESSAGE, FFDH_DEPRECATION_MODULE),
+    (DSA_DEPRECATION_MESSAGE, DSA_DEPRECATION_MODULE),
+)
+"""Every cryptography deprecation otto silences, as ``(message, module)`` regexes.
+
+Both come from asyncssh's own code and neither is anything a user can act on.
+"""
+
+
+def install_asyncssh_warning_filters() -> None:
+    """Silence the cryptography deprecations asyncssh raises on its own (:data:`_SILENCED`).
+
+    Runs before this module imports asyncssh (the DSA warning fires during the
+    import) and again on every connect (the FFDH one fires during a handshake).
+
+    Idempotent by content and position rather than by a module flag:
+    ``warnings.filters`` is process state that tests reset with
+    ``catch_warnings`` (a flag would then report "installed" for a list that
+    no longer holds the entries), and anyone can push an ``error`` entry in
+    front of installed copies afterwards — pytest does exactly that per test
+    — which shadows them. So each entry is kept exactly once, at the front.
+    """
+    from cryptography.utils import CryptographyDeprecationWarning
+
+    def is_ours(entry: Any, message_pattern: str, module_pattern: str) -> bool:
+        action, message, category, module, _lineno = entry
+        return (
+            action == "ignore"
+            and message is not None
+            and message.pattern == message_pattern
+            and category is CryptographyDeprecationWarning
+            and module is not None
+            and module.pattern == module_pattern
+        )
+
+    count = len(_SILENCED)
+    head = list(warnings.filters[:count])
+    if len(head) == count and all(
+        is_ours(entry, message, module)
+        for entry, (message, module) in zip(head, _SILENCED, strict=True)
+    ):
+        return
+    for message, module in reversed(_SILENCED):
+        warnings.filterwarnings(
+            "ignore", message=message, category=CryptographyDeprecationWarning, module=module
+        )
+    # typeshed declares warnings.filters as a read-only Sequence; at runtime it
+    # is the live list the C module reads, and the slice keeps the entries just
+    # inserted at the front while dropping every stale copy behind them.
+    filter_list = cast("list[Any]", warnings.filters)
+    # This slice assignment mutates warnings.filters IN PLACE without calling
+    # warnings._filters_mutated(): harmless here because every entry the
+    # comprehension removes duplicates one already at the front, so no
+    # filter's match outcome changes either way. Assumes warnings.filters is
+    # the live list this venv's C module reads (true on 3.10 and on GIL builds
+    # of 3.14); a free-threaded 3.14 with context-aware warnings reads the
+    # active context's list instead, not this module attribute.
+    filter_list[count:] = [
+        entry
+        for entry in filter_list[count:]
+        if not any(is_ours(entry, message, module) for message, module in _SILENCED)
+    ]
 
 
 @contextlib.contextmanager
@@ -64,5 +164,6 @@ def _linker_cache_lookup() -> Generator[None, None, None]:
         ctypes.util.find_library = platform_lookup
 
 
+install_asyncssh_warning_filters()
 with _linker_cache_lookup():
     import asyncssh

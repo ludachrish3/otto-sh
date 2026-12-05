@@ -15,12 +15,11 @@ import pytest
 from cryptography.utils import CryptographyDeprecationWarning
 from pydantic import SecretStr
 
+from otto.host._asyncssh import FFDH_DEPRECATION_MESSAGE, install_asyncssh_warning_filters
 from otto.host.connections import (
-    FFDH_DEPRECATION_MESSAGE,
     apply_ssh_debug_level,
     describe_connect_kwargs,
     describe_negotiated,
-    install_asyncssh_warning_filters,
     ssh_connect,
 )
 
