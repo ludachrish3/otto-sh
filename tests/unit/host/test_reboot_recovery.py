@@ -293,7 +293,12 @@ def test_an_explicit_argument_obeys_the_same_policy_as_lab_data(monkeypatch):
 
 
 def test_wait_until_down_never_trusts_a_cached_transport(monkeypatch):
-    """#435: the first probe during a shutdown hold logs in; every later probe must dial."""
+    """#435: the first probe during a shutdown hold logs in; every later probe must dial.
+
+    Bounded by the number of probes, not by a clock (#1678): the second probe
+    must see the refusal, so a third probe means the wait trusted the cached
+    transport. A 1.0 s deadline failed on a loaded CI runner.
+    """
     host = _unix_host()
     dials: "list[int]" = []
 
@@ -304,8 +309,18 @@ def test_wait_until_down_never_trusts_a_cached_transport(monkeypatch):
         raise ConnectionRefusedError  # then sshd is gone
 
     monkeypatch.setattr(connections_mod, "ssh_connect", AsyncMock(side_effect=fake_connect))
-    assert asyncio.run(host.wait_until_down(1.0, interval=0.01)) is True
-    assert len(dials) >= 2
+    real_probe = UnixHost._probe_down
+    probes = 0
+
+    async def counted_probe(self, timeout):
+        nonlocal probes
+        probes += 1
+        assert probes <= 2, "the down wait kept probing after the refusal"
+        return await real_probe(self, timeout)
+
+    monkeypatch.setattr(UnixHost, "_probe_down", counted_probe)
+    assert asyncio.run(host.wait_until_down(30.0, interval=0)) is True
+    assert len(dials) == 2
 
 
 def _count_builds(monkeypatch, host) -> "tuple[list[object], list[object]]":
@@ -449,7 +464,7 @@ def test_a_stalled_close_does_not_defeat_the_down_window(monkeypatch):
         m = real_build(self)
 
         async def close():
-            await asyncio.sleep(60)
+            await asyncio.sleep(3600)
 
         monkeypatch.setattr(m, "close", close)
         return m
@@ -460,8 +475,12 @@ def test_a_stalled_close_does_not_defeat_the_down_window(monkeypatch):
         connections_mod, "ssh_connect", AsyncMock(side_effect=ConnectionRefusedError)
     )
 
+    # The close stalls for an hour; the probe must come back on its own bounds
+    # (0.05 s + _FRESH_CLOSE_S). The outer bound is far below the stall and far
+    # above those bounds plus any cold setup, so only the close leaking into
+    # the probe can trip it (#1678).
     async def probe() -> bool:
-        return await asyncio.wait_for(host.is_reachable(timeout=0.05, fresh=True), 0.1)
+        return await asyncio.wait_for(host.is_reachable(timeout=0.05, fresh=True), 30.0)
 
     assert asyncio.run(probe()) is False
 
