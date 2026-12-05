@@ -1,0 +1,41 @@
+name: Owner approval
+
+# A pull request merges on the maintainer's approval (#1631). The maintainer's
+# own pull request passes at once; anyone else's passes only while the
+# maintainer's latest deciding review approves the head commit
+# (scripts/owner_approval.py decides; main's ruleset requires this job).
+#
+# It runs on every event that can change the answer: the pull request opened,
+# pushed or reopened, and a review submitted, edited or dismissed. Every run
+# uses the pull request's own copy of this file and the script, so this guards
+# against an accident, not intent: a change to either is read closely in review
+# (docs/contributing.md, "Gating a branch before it lands").
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+concurrency:
+  group: owner-approval-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  owner-approval:
+    name: owner-approval
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: The maintainer opened it, or approved its head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/owner_approval.py --repo-slug "$GITHUB_REPOSITORY" --pr "${{ github.event.pull_request.number }}" --owner "${{ github.repository_owner }}" --head-sha "${{ github.event.pull_request.head.sha }}"

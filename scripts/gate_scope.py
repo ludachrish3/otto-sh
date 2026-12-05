@@ -390,6 +390,7 @@ WORKFLOW_READERS = [
     "tests/unit/host/test_cut_sweep_shards.py",
     "tests/unit/scripts/test_ci_breaking_marks_checkout.py",
     "tests/unit/scripts/test_ci_failure_report.py",
+    "tests/unit/scripts/test_owner_approval.py",
     "tests/unit/test_changed_repeat_lanes.py",
     "tests/unit/test_ci_color_env.py",
     "tests/unit/test_ci_gate_admission.py",
@@ -412,6 +413,7 @@ the others to `make quick`."""
 WORKFLOW_ROWS = {
     ".github/workflows/dependabot-local-gate.yml": WORKFLOW_READERS,
     ".github/workflows/nightly.yml": WORKFLOW_READERS,
+    ".github/workflows/owner-approval.yml": WORKFLOW_READERS,
     ".github/workflows/release.yml": WORKFLOW_READERS,
     ".github/workflows/release-testpypi.yml": WORKFLOW_READERS,
     ".github/workflows/untitledui-drift.yml": WORKFLOW_READERS,

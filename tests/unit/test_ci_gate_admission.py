@@ -98,10 +98,13 @@ def test_report_failure_waits_for_the_admission_job():
     assert "gate-admission" in CI["jobs"]["report-failure"]["needs"]
 
 
-def test_every_required_context_but_the_status_is_a_declared_job():
+def test_every_required_context_but_the_status_and_the_approval_is_a_declared_job():
+    """``owner-approval`` is its own workflow's job (``test_owner_approval.py`` pins it)."""
     declared = {name for job_id, job in CI["jobs"].items() for name in _expand(job_id, job)}
     required = _required()
-    assert set(required) - {"local-gate"} <= declared, set(required) - {"local-gate"} - declared
+    elsewhere = {"local-gate", local_gate_status.OWNER_APPROVAL}
+    assert set(required) - elsewhere <= declared, set(required) - elsewhere - declared
+    assert local_gate_status.OWNER_APPROVAL not in declared
     assert "busybox-artifacts (x86_64)" not in required
     assert "report-failure" not in required
 
