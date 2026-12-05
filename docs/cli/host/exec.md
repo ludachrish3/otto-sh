@@ -93,6 +93,8 @@ each kind of host, and how long one command line can be are on
 ['hello', 'world']
 ```
 
+(log-modes)=
+
 ### Log modes
 
 `host.run(...)` — and each per-command `ShellCommand` inside it — accepts a

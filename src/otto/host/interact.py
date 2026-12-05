@@ -55,7 +55,7 @@ from .command_frame import CommandFrame
 from .exit_status import exit_status_of
 from .host import DEFAULT_COMMAND_TIMEOUT
 from .login_proxy import run_proxy
-from .output_codec import OUTPUT_ENCODING, OUTPUT_ERRORS, PatternReader
+from .output_codec import OUTPUT_ENCODING, OUTPUT_ERRORS, PatternReader, ReadMatch
 from .secret_wire import reveal, reveal_bytes
 from .session import (
     BridgeSetup,
@@ -548,9 +548,9 @@ class _BridgeShellSession(_PatternReaderTransport, ShellSession):
         await self._write_remote(data.encode("utf-8"))
 
     @override
-    async def read_transport_until(self, *, pattern: re.Pattern[str]) -> str:
+    async def read_transport_match(self, *, pattern: re.Pattern[str]) -> ReadMatch:
         assert self._reader is not None  # noqa: S101 — internal invariant: the reader is built in __init__
-        return await self._reader.read_transport_until(pattern)
+        return await self._reader.read_transport_match(pattern)
 
     @override
     async def console_login(self) -> None:

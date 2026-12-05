@@ -18,7 +18,9 @@ from typing_extensions import override
 from otto.host import app_shell as app_shell_mod
 from otto.host import session as session_mod
 from otto.host.command_frame import BashFrame
+from otto.host.host import DEFAULT_COMMAND_TIMEOUT
 from otto.host.session import (
+    AppReply,
     HostSession,
     SessionManager,
     _SessionProxyIO,
@@ -60,8 +62,8 @@ class RecordingHostSession(HostSession):
     ``calls`` holds ``("switch_user", user, n)`` (*n* is how many writes the
     shell had seen when it was asked; the switch is recorded and NOT carried
     out) and ``("close", None)`` (recorded, then carried out). ``expected``
-    holds each ``expect`` (plain, or ending on a launch's end) as
-    ``(pattern, timeout)``, then delegates it;
+    holds each ``expect`` and each application line (``_app_cmd``, its
+    prompt) as ``(pattern, timeout)``, then delegates it;
     ``launches`` holds each ``_launch`` as ``(launch, started, timeout)``, then
     delegates it.
     """
@@ -83,15 +85,32 @@ class RecordingHostSession(HostSession):
         await super().close()
 
     @override
-    async def _expect_outcome(
-        self,
-        pattern: Any,
-        *,
-        timeout: float,
-        ended: Callable[[int], None] | None = None,
-    ) -> tuple[str, int | None]:
+    async def expect(self, pattern: Any, *, timeout: float = DEFAULT_COMMAND_TIMEOUT) -> str:
         self.expected.append((pattern, timeout))
-        return await super()._expect_outcome(pattern, timeout=timeout, ended=ended)
+        return await super().expect(pattern, timeout=timeout)
+
+    @override
+    async def _app_cmd(
+        self,
+        text: str,
+        *,
+        prompt: re.Pattern[str],
+        bracketed: bool,
+        expects: Any,
+        timeout: float,
+        log: LogMode,
+        ended: Callable[[int], None],
+    ) -> AppReply:
+        self.expected.append((prompt, timeout))
+        return await super()._app_cmd(
+            text,
+            prompt=prompt,
+            bracketed=bracketed,
+            expects=expects,
+            timeout=timeout,
+            log=log,
+            ended=ended,
+        )
 
     @override
     async def _launch(

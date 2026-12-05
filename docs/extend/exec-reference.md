@@ -294,16 +294,51 @@ closed, which the CLI does as it exits.
 A new way to reach a shell (a transport other than ssh, telnet or a local
 process) is a {class}`~otto.host.session.ShellSession` subclass. The session
 owns the framing, the handshake and recovery; the subclass implements the
-transport's hooks, and the class cannot be constructed until every one is
-implemented:
+transport's hooks, and the class cannot be constructed until each one marked
+required is implemented:
 
 | Hook | What it does |
 |------|--------------|
-| `open_transport()` | Bring the transport up; the session calls it before its handshake. |
-| `write_transport(data=...)` | Write raw text; a `SecretStr` is revealed inside the transport call itself. |
-| `read_transport_until(pattern=...)` | Read until `pattern` matches; return the data, match included. |
-| `_take_unread()` | Return what has arrived and no read has returned yet, and consume it. |
-| `close()` | Close the transport. |
+| `open_transport()` | Required. Bring the transport up; the session calls it before its handshake. |
+| `write_transport(data=...)` | Required. Write raw text; a `SecretStr` is revealed inside the transport call itself. |
+| `read_transport_match(pattern=...)` or `read_transport_until(pattern=...)` | One of the two. Read until `pattern` matches. |
+| `_take_unread()` | Required. Return what has arrived and no read has returned yet, and consume it. |
+| `close()` | Required. Close the transport. |
+
+`read_transport_until` returns the text read, the match included.
+`read_transport_match` returns the same read as a `ReadMatch`: the text, where
+the match starts in it, and the pattern's named groups that took part. A
+command's read uses the match to tell which part of its pattern ended each read
+(a line end, the end record, an expected prompt, an application's prompt).
+Import it beside the session class:
+
+```python
+from otto.host import ReadMatch, ShellSession
+```
+
+A class implements one of the two hooks, and the other comes with it. A class
+that defines both is read through `read_transport_until`. Implement
+`read_transport_match` when your reader has the match in hand, and build its
+value from the match your reader searched, over the text it had not returned
+yet:
+
+```python
+matched = ReadMatch.from_match(match)  # match: the re.Match your reader found
+```
+
+A class that implements only `read_transport_until` works too. Whenever
+`read_transport_until` is overridden or replaced (by a subclass, a mixin, or a
+patch of the class or of one session), every read goes through it, and the
+session works the match out from the text it returns. That is exact except in
+two cases: two parts of the pattern that start at the same place and differ
+only in what follows the match cannot be told apart; and a
+`read_transport_until` that returns more than its match breaks its contract,
+so an expected prompt followed by a line end in the same returned text is read
+as a line. An override of `read_transport_until` must not call
+`read_transport_match` unless the class implements it: the default
+`read_transport_match` works the match out by calling `read_transport_until`,
+so the two would call each other and the read would never end. A class that
+implements neither cannot be constructed.
 
 `_take_unread()` is called once a command's budget has run out, before
 anything is written to interrupt it, so the timed-out result carries what the

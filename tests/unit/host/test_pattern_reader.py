@@ -22,7 +22,10 @@ from otto.host.output_codec import (
     MAX_SEPARATOR_LEN,
     READ_CHUNK,
     PatternReader,
+    ReadMatch,
+    _scanned_match_ending_at_end,
     bounded_pattern,
+    match_ending_at_end,
 )
 from otto.host.session import LocalSession, SshSession, TelnetSession
 from otto.host.telnet import ReadGate
@@ -564,3 +567,44 @@ def test_only_the_framing_pattern_without_a_callers_part_is_bounded() -> None:
     session = LocalSession()
     assert is_bounded(session._build_combined_pattern(None))
     assert not is_bounded(session._build_combined_pattern([("BEGINx{300}END", "y\n")]))
+
+
+# The examples the read hooks' docstrings give, and a few whose leftmost
+# search match does not end at the end, so the scan decides.
+_ENDING_CASES = [
+    (r"A\Z|(?P<e>A)", "A"),
+    (r"A(?=B)|(?P<e>A)", "A"),
+    (r"A\Z", "AB"),
+    (r"A", "AB"),
+    (r"a|ab", "ab"),
+    (r"(?P<x>\n)|(?P<y>> \Z)", "x\n"),
+    (r"(?s).*app> \Z", "banner\napp> "),
+    (r"\d+", "12 34"),
+    (r"x", ""),
+]
+
+
+@pytest.mark.parametrize(("pattern", "text"), _ENDING_CASES)
+def test_the_match_ending_at_the_end_is_the_scan_s(pattern: str, text: str) -> None:
+    compiled = re.compile(pattern)
+    fast = match_ending_at_end(compiled, text)
+    scanned = _scanned_match_ending_at_end(compiled, text)
+    if scanned is None:
+        assert fast is None
+        return
+    assert fast is not None
+    assert (fast.span(), fast.groupdict()) == (scanned.span(), scanned.groupdict())
+
+
+def test_a_read_match_is_built_from_its_match() -> None:
+    match = re.compile(r"(?P<p>> )|(?P<q>x)").search("ab> rest")
+    assert match is not None
+    assert ReadMatch.from_match(match) == ReadMatch(data="ab> ", start=2, names=frozenset({"p"}))
+    assert ReadMatch.from_match(match, before="head ") == ReadMatch(
+        data="head ab> ", start=7, names=frozenset({"p"})
+    )
+
+
+def test_a_read_match_takes_keywords_only() -> None:
+    with pytest.raises(TypeError):
+        ReadMatch("ab> ", 2, frozenset())  # type: ignore[misc]

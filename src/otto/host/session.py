@@ -33,7 +33,7 @@ from collections.abc import (
 )
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, TypeVar, overload
+from typing import TYPE_CHECKING, Any, TypeVar, cast, overload
 
 from pydantic import SecretStr
 from typing_extensions import Never, Self, override
@@ -43,6 +43,7 @@ from ..models.base import Cred
 from . import login_proxy
 from .cancel_safe import result_within
 from .command_frame import (
+    _ANSI_RE,
     AshFrame,
     BashFrame,
     CommandFrame,
@@ -80,14 +81,20 @@ from .login_proxy import (
     switch_and_stamp,
 )
 from .output_codec import (
+    _OTTO_GROUP,
     MAX_SEPARATOR_LEN,
     OUTPUT_ENCODING,
     READ_CHUNK,
     PatternReader,
+    ReadMatch,
+    _otto_groups_in,
     bounded_pattern,
     finish_character,
     is_bounded,
+    match_ending_at_end,
+    match_names,
     output_decoder,
+    reconstructed_match,
 )
 from .secret_wire import reveal, shown
 from .shell_liveness import confirm_live
@@ -100,6 +107,7 @@ from .telnet import (
     telnet_line_ends,
 )
 from .terminal_mapping import (
+    IDENTITY,
     ONLCR,
     UNMEASURED,
     Measurement,
@@ -593,11 +601,7 @@ async def _log_and_run(  # noqa: PLR0913 — the one live step: each keyword is 
             bare=started is not None and not framed,
             **_owned_choice(owned),
         )
-    # Each expects answer is typed as a raw send is, so it is judged as one,
-    # before the command is typed: an answer the terminal would cut is never sent.
-    for expect in expects or ():
-        response = expect.response if isinstance(expect, CredentialExpect) else expect[1]
-        refuse_if_local_terminal_would_cut(session, response, host=line_host or host)
+    _refuse_answers_cut(session, expects, host=line_host or host)
     xl = begin_exec_log(cmd, mode, log_command, log_output, exec_input=exec_input)
     if started is not None:
         return await session._launch_cmd(  # noqa: SLF001 -- this module's own session
@@ -617,6 +621,62 @@ async def _log_and_run(  # noqa: PLR0913 — the one live step: each keyword is 
         write_progress=write_progress,
         exec_input=exec_input,
         **_owned_choice(owned),
+    )
+
+
+def _refuse_answers_cut(
+    session: "ShellSession",
+    expects: "Sequence[Expect | CredentialExpect] | None",
+    *,
+    host: str,
+) -> None:
+    """Refuse, before anything is typed, an *expects* answer the terminal would cut.
+
+    Each answer is typed as a raw send is, so it is judged as one
+    (:func:`refuse_if_local_terminal_would_cut`): an answer the terminal
+    would cut is never sent. A command's entry and an application line's
+    both judge their answers here.
+    """
+    for expect in expects or ():
+        response = expect.response if isinstance(expect, CredentialExpect) else expect[1]
+        refuse_if_local_terminal_would_cut(session, response, host=host)
+
+
+async def _log_and_ask(  # noqa: PLR0913 — each keyword is one thing the handle already resolved
+    session: "ShellSession",
+    log_command: Callable[[str, LogMode], None],
+    log_output: Callable[[str, LogMode], None],
+    text: str,
+    *,
+    mode: LogMode,
+    expects: "list[Expect] | None",
+    timeout: float,
+    prompt: re.Pattern[str],
+    bracketed: bool,
+    ended: Callable[[int], None],
+    host: str,
+) -> "AppReply":
+    """Type *text* to the application *session* runs, logged as ``_log_and_run`` logs a command.
+
+    The line is refused first as a raw ``send`` is
+    (:func:`refuse_if_local_terminal_would_cut`; a bare application line
+    is no framed payload, so nothing else judges it), then each *expects*
+    answer (:func:`_refuse_answers_cut`). Then the line is logged once as a
+    command line under *mode*, and its output lines as they arrive
+    (``ShellSession._app_cmd``). *host* names the host in a refusal.
+    """
+    refuse_if_local_terminal_would_cut(session, text + "\n", host=host)
+    _refuse_answers_cut(session, expects, host=host)
+    xl = begin_exec_log(text, mode, log_command, log_output, exec_input=None)
+    return await session._app_cmd(  # noqa: SLF001 -- this module's own session
+        text=text,
+        prompt=prompt,
+        bracketed=bracketed,
+        expects=expects,
+        timeout=timeout,
+        ended=ended,
+        on_output=_sink_for(xl.context.log_output, xl.context.mode),
+        redact=xl.redact,
     )
 
 
@@ -975,10 +1035,11 @@ def refuse_if_local_terminal_would_cut(
 ) -> None:
     """Refuse a raw write of *text* that a local session's terminal would cut.
 
-    :meth:`HostSession.send` (which :meth:`~otto.host.app_shell.AppShell.cmd`
-    rides) calls it before anything is logged or written, after a dry run
-    has declined (as ``run`` does), and ``_log_and_run`` calls it for each
-    ``expects`` answer before the command is typed. Only a
+    :meth:`HostSession.send` and an application's line
+    (``_log_and_ask``, which :meth:`~otto.host.app_shell.AppShell.cmd`
+    rides) call it before anything is logged or written, after a dry run
+    has declined (as ``run`` does), and each ``expects`` answer is judged
+    by it before the command is typed (``_refuse_answers_cut``). Only a
     :class:`LocalSession` that reads a terminal is judged: there otto knows
     the canonical line (:func:`typed_line_ceiling`). Each physical line is
     judged as typed, as ``run`` judges a command's; a ``SecretStr`` is
@@ -1181,11 +1242,31 @@ class AppLeave(enum.Enum):
     """The application is known to have exited, so nothing is typed and the shell confirmed."""
 
 
-class ShellSession(ABC):
+class _ReadHookGuard:
+    """Refuse a session class that implements neither read hook, as an abstract one is refused.
+
+    A base of its own, so that the session classes' signatures stay their
+    ``__init__``'s.
+    """
+
+    def __new__(cls, *_args: Any, **_kwargs: Any) -> Self:
+        match = getattr(cls, "read_transport_match", None)
+        if not _until_replaced(cls) and match is ShellSession.read_transport_match:
+            abstract = getattr(cls, "__abstractmethods__", frozenset())
+            missing = ", ".join(sorted({*abstract, "read_transport_until"}))
+            raise TypeError(
+                f"Can't instantiate abstract class {cls.__name__} with abstract methods "
+                f"{missing} (read_transport_match may stand in for read_transport_until)"
+            )
+        return super().__new__(cls)
+
+
+class ShellSession(ABC, _ReadHookGuard):
     """Abstract base for persistent shell sessions.
 
     A session is **transport + dialect**. Subclasses implement the I/O
-    primitives (write_transport, read_transport_until, open_transport, close) — that is the
+    primitives (write_transport, open_transport, close, and one of the two
+    read hooks, read_transport_match or read_transport_until) — that is the
     transport (SSH, telnet, local subprocess). The *dialect* — how a command is
     wrapped in sentinels and how output/retcode are parsed back — is composed
     in as a :class:`~otto.host.command_frame.CommandFrame` (default
@@ -1311,6 +1392,12 @@ class ShellSession(ABC):
         # honored by transports that pace their writes (TelnetSession). Used to
         # drive a transfer-style bar for bulk console pushes (EmbeddedHost.load).
         self._write_progress: Callable[[int, int], None] | None = None
+        # Whether the write of a read's payload has started: _read_reply sets
+        # it before every write (a command's and a launch's too). Only a line
+        # typed to an application reads it (AppShell.cmd); HostSession._app_cmd
+        # clears it first, so that reader never trusts a value a former read
+        # left.
+        self._line_started = False
         # The OS user this shell is currently running as. Seeded by
         # SessionManager from the host's login user; mutated only by the
         # elevation flow (switch_user/as_user). '' on loginless shells.
@@ -1573,14 +1660,76 @@ class ShellSession(ABC):
         """
         ...
 
-    @abstractmethod
     async def read_transport_until(self, *, pattern: re.Pattern[str]) -> str:
         """Read the transport until *pattern* matches; return the data, match included.
 
-        A hook: a transport implements it, and callers use
-        :meth:`~otto.host.session.ShellSession.expect`.
+        A hook: callers use :meth:`~otto.host.session.ShellSession.expect`.
+        A transport implements this or
+        :meth:`~otto.host.session.ShellSession.read_transport_match`, and either
+        way the other comes with it: here, the text of the match. A class
+        that implements neither cannot be instantiated. A transport that
+        implements only this hook, as before the match hook existed, keeps
+        working. Whenever this hook is overridden or replaced (by a
+        subclass, a mixin, or a patch of the class or the instance), every
+        read of a command goes through it, and the match is worked out from
+        the text it returns (the match hook says when that is inexact).
         """
-        ...
+        return (await self.read_transport_match(pattern=pattern)).data
+
+    async def read_transport_match(self, *, pattern: re.Pattern[str]) -> ReadMatch:
+        r"""Read the transport until *pattern* matches; return the read and the match that ended it.
+
+        A command's read asks which alternative of its pattern ended each
+        read (a line end, the END record, an expect, a prompt), and only the
+        reader knows: the text it returns holds only what it consumed. Every
+        built-in transport implements this hook with its reader's own match,
+        and :meth:`~otto.host.session.ShellSession.read_transport_until`
+        comes with it.
+
+        This default serves a transport that implements only
+        :meth:`~otto.host.session.ShellSession.read_transport_until`: it calls
+        that and works the match out from the text returned, as the leftmost
+        match of *pattern* that ends
+        exactly at its end (:func:`~otto.host.output_codec.match_ending_at_end`).
+        That is exact but in two cases. Two alternatives that start at the
+        same place and differ only in what follows the match (``A\Z`` and
+        ``A(?=B)``) cannot be told apart, since the text no longer holds what
+        followed. And a :meth:`~otto.host.session.ShellSession.read_transport_until`
+        that returns more than its match breaks that hook's contract: an expect followed by a line
+        end in the same text is then read as a line. A transport whose
+        reader has its match in hand implements this hook.
+
+        Raises:
+            NotImplementedError: the transport implements neither hook.
+        """
+        if not _until_replaced(self):
+            raise NotImplementedError(
+                f"{type(self).__name__} implements neither read_transport_match "
+                f"nor read_transport_until"
+            )
+        return await self._read_through_until(pattern)
+
+    async def _read_match(self, pattern: re.Pattern[str]) -> ReadMatch:
+        """Read until *pattern* matches, through the hook this session's reads go through.
+
+        The one decision of which hook a read takes, made at each read:
+        :meth:`~otto.host.session.ShellSession.read_transport_until` as the
+        instance sees it, when it was overridden or replaced anywhere (a
+        subclass, a mixin, a patch of the
+        class or the instance), with the match worked out from its text;
+        otherwise :meth:`~otto.host.session.ShellSession.read_transport_match`.
+        """
+        if _until_replaced(self):
+            return await self._read_through_until(pattern)
+        return await self.read_transport_match(pattern=pattern)
+
+    async def _read_through_until(self, pattern: re.Pattern[str]) -> ReadMatch:
+        """Read through :meth:`read_transport_until` as the instance sees it; work the match out.
+
+        The one reconstructing read: the match is worked out from the text
+        returned (:func:`~otto.host.output_codec.reconstructed_match`).
+        """
+        return reconstructed_match(pattern, await self.read_transport_until(pattern=pattern))
 
     @abstractmethod
     async def _take_unread(self) -> str:
@@ -1680,7 +1829,8 @@ class ShellSession(ABC):
         """Close the session and release resources."""
         ...
 
-    def _abandon(self) -> None:  # noqa: B027 — an empty default is the POINT: most sessions ride a connection their manager aborts
+    # An empty default is the point: most sessions ride a connection their manager aborts.
+    def _abandon(self) -> None:
         """Release, synchronously, awaiting nothing, what this session holds beyond its connection.
 
         For a session manager dropped unclosed (:meth:`SessionManager._abandon`).
@@ -1689,7 +1839,8 @@ class ShellSession(ABC):
         overrides it (:meth:`LocalSession._abandon`).
         """
 
-    async def end_input(self) -> None:  # noqa: B027 — an empty default is the POINT: only a pipe shell exits on its input's end
+    # An empty default is the point: only a pipe shell exits on its input's end.
+    async def end_input(self) -> None:
         """Before a :meth:`close`, let an idle shell exit on the end of its input, where it can.
 
         A shell that exits this way is closed without a signal, so a process
@@ -2278,31 +2429,11 @@ class ShellSession(ABC):
         Raises asyncio.TimeoutError if the pattern isn't seen within timeout.
         Marks the session as dead if EOF is received or the transport is lost.
         """
-        return (await self._expect_outcome(pattern, timeout=timeout))[0]
-
-    async def _expect_outcome(
-        self,
-        pattern: str | re.Pattern[str],
-        *,
-        timeout: float,
-        or_end: bool = False,
-    ) -> tuple[str, int | None]:
-        """Wait for *pattern*, or with *or_end* for a launch's END record too: ``expect``'s body.
-
-        Returns the text :meth:`expect` returns and ``None``; with *or_end*,
-        a read whose text holds the END record (the application the launch
-        started has exited) returns the RAW text before the record and its
-        status instead, the record consumed. The read is the launch's own
-        (``_build_combined_pattern`` with *started*), so the prompt and the
-        record are told apart as a launch tells them.
-        """
         await self._ensure_ready()
         self._require_alive()
         compiled = re.compile(pattern) if isinstance(pattern, str) else pattern
-        if or_end:
-            compiled = self._build_combined_pattern(None, started=compiled)
         try:
-            data = await result_within(
+            return await result_within(
                 self.read_transport_until(pattern=compiled),
                 timeout=timeout,
             )
@@ -2321,10 +2452,6 @@ class ShellSession(ABC):
         except asyncio.CancelledError:
             self._needs_recovery = True
             raise
-        record = self._end_record_in(data) if or_end else None
-        if record is None:
-            return data, None
-        return record, self._end_record_status(data)
 
     async def run_cmd(
         self,
@@ -2452,22 +2579,119 @@ class ShellSession(ABC):
                 session is marked dead.
         """
 
-        def lost(exc: BaseException) -> CommandResult:
-            self._alive = False
-            raise exc
-
-        def step(
+        async def step(
             sink: Callable[[str], None], output: "ExecOutput", line_log: "OutputLog"
-        ) -> Coroutine[Any, Any, CommandResult | None]:
+        ) -> CommandResult | None:
+            # The read flags the session once the launch is typed
+            # (_flag_typed_launch), before its first line can reach the sink,
+            # so a sink that raises on any of them, live or final, leaves it
+            # to be recovered first; a refusal before anything is typed
+            # leaves it untouched. A started launch clears the flag once its
+            # log is delivered (_deliver_started), an ended one here.
             if framed:
-                return self._run_cmd_inner(
+                result = await self._run_cmd_inner(
                     cmd, None, sink, output, line_log, redact, started=started
                 )
-            return self._launch_bare(cmd, started, sink, output, line_log, redact=redact)
+                if result is not None:
+                    self._needs_recovery = False
+                return result
+            if not redact:
+                logger.debug(f"{self._log_tag}: bare launch cmd={cmd!r}")
+            # Nothing but the prompt ends the read; what followed it stays unread.
+            reply = await self._read_reply(
+                cmd + "\n",
+                ReplyEnd(record=False, prompt=started, gated=False),
+                expects=None,
+                read=output,
+                line_log=line_log,
+                redact=redact,
+                typed=self._flag_typed_launch,
+            )
+            self._deliver_started(
+                lambda: self._log_rest(
+                    line_log, sink, ended=reply.final_lines, tail=reply.tail, value=None
+                )
+            )
+            return None
 
         return await self._run_bounded(
-            step, cmd=cmd, timeout=timeout, on_output=on_output, lost=lost, framed=framed
+            step, cmd=cmd, timeout=timeout, on_output=on_output, lost=self._lost_dead, framed=framed
         )
+
+    def _lost_dead(self, exc: BaseException) -> Never:
+        """Mark the session dead and raise *exc*, a lost transport, which no result renders."""
+        self._alive = False
+        raise exc
+
+    async def _app_cmd(
+        self,
+        *,
+        text: str,
+        prompt: re.Pattern[str],
+        bracketed: bool,
+        expects: list[Expect] | None,
+        timeout: float,
+        ended: Callable[[int], None],
+        on_output: Callable[[str], None] | None = None,
+        redact: bool = False,
+    ) -> "AppReply":
+        """Type *text* to the attached application.
+
+        Returns an :class:`AppReply`: the reply's body, and the status when
+        the END record ended the read (``None`` when the prompt came back);
+        *ended* is called with
+        the status after the record is recognised and BEFORE the final text is
+        logged.
+
+        The line is typed bare and read from the write on, as a launch that
+        the frame cannot bracket is; the END record ends the read only when
+        *bracketed*. On a session that reads a terminal a first line equal to
+        *text* is the terminal's echo, neither logged nor in the body. Each
+        output line is logged as it arrives, the prompt never. This takes no
+        lock: the caller holds the session for the application. Nothing here
+        stops the application: a timeout or any other failure reaches the
+        caller (``_run_bounded`` without *stops*), whose leave decides what is
+        typed, and only a cancellation flags the session for recovery.
+
+        Raises:
+            asyncio.TimeoutError: neither the prompt nor the END record came
+                within *timeout*.
+            asyncio.IncompleteReadError: or another lost-transport error; the
+                session is marked dead.
+        """
+        end = ReplyEnd(
+            record=bracketed,
+            prompt=prompt,
+            gated=False,
+            echo=text if self.reads_a_terminal else None,
+        )
+        answers: list[Expect | CredentialExpect] | None = None if expects is None else [*expects]
+
+        async def step(
+            sink: Callable[[str], None], output: "ExecOutput", line_log: "OutputLog"
+        ) -> "AppReply":
+            reply = await self._read_reply(
+                text + "\n", end, expects=answers, read=output, line_log=line_log, redact=redact
+            )
+            status: int | None = None
+            if reply.record is not None:
+                status = self._end_record_status(reply.read.raw())
+                ended(status)
+            self._log_rest(line_log, sink, ended=reply.final_lines, tail=reply.tail, value=None)
+            return AppReply(text=reply.body, status=status)
+
+        result = await self._run_bounded(
+            step,
+            cmd=text,
+            timeout=timeout,
+            on_output=on_output,
+            lost=self._lost_dead,
+            framed=False,
+            stops=False,
+            record=end.record,
+        )
+        # Without stops nothing renders a result: every abnormal end raises.
+        return cast("AppReply", result)
 
     async def _leave_app(
         self,
@@ -2504,6 +2728,10 @@ class ShellSession(ABC):
         use recovers first, and an unread END record never reaches a
         command.
         """
+        if isinstance(typing, AppLeave):
+            # A dead session is typed nothing at all: not the interrupt, not
+            # the probe.
+            self._require_alive()
         self._needs_recovery = True
         if typing is AppLeave.NOTHING:
             await self._confirm_recovered(deadline=deadline)
@@ -2520,31 +2748,6 @@ class ShellSession(ABC):
         if self._alive:
             self._needs_recovery = False
 
-    async def _launch_bare(
-        self,
-        cmd: str,
-        started: re.Pattern[str],
-        on_output: Callable[[str], None],
-        read: "ExecOutput",
-        line_log: "OutputLog",
-        *,
-        redact: bool,
-    ) -> None:
-        """Type *cmd* as a bare line and read until *started*, on a frame that cannot bracket it.
-
-        Nothing but the prompt ends the read. Its lines are logged from the
-        write on (``_deliver_started``); what followed the prompt stays unread.
-        """
-        if not redact:
-            logger.debug(f"{self._log_tag}: bare launch cmd={cmd!r}")
-        await self.write_transport(data=cmd + "\n")
-        completed = read.feed(await self.read_transport_until(pattern=started))
-        self._deliver_started(
-            lambda: self._log_rest(
-                line_log, on_output, ended=completed, tail=read.tail(), value=None
-            )
-        )
-
     async def _run_bounded(
         self,
         step: Callable[[Callable[[str], None], "ExecOutput", "OutputLog"], Coroutine[Any, Any, _R]],
@@ -2556,6 +2759,8 @@ class ShellSession(ABC):
         restore: ExecRestore | None = None,
         disposable: bool = False,
         framed: bool = True,
+        stops: bool = True,
+        record: bool = True,
     ) -> _R | CommandResult:
         """Run *step* on a ready, live session under *timeout*, stopping it on any interrupt.
 
@@ -2567,6 +2772,11 @@ class ShellSession(ABC):
         Without *framed* (a bare line typed with no frame around it) the
         output context is the raw read: a timeout reports it with the
         terminal mapping undone, and its log begins at the write.
+
+        Without *stops* (a line typed to an application, whose leave decides
+        what is typed next) nothing is written to stop *step*
+        (:meth:`_run_unstopped`). *record* is whether the END record ends
+        *step*'s read: only then is what a timed-out reader held cut at one.
         """
         await self._ensure_ready()
         # A stop that could not confirm the shell (an unconfirmed restore
@@ -2582,19 +2792,21 @@ class ShellSession(ABC):
         else:
             output = ExecOutput(valuer=self._undo_terminal_mapping)
             line_log = self._line_log(sink, begun=True, clean=False)
+        if not stops:
+            return await self._run_unstopped(
+                step(sink, output, line_log),
+                timeout=timeout,
+                output=output,
+                line_log=line_log,
+                lost=lost,
+                record=record,
+            )
         try:
             # Always bounded: `inf` never fires, so an intentionally unbounded
             # command needs no separate branch.
             return await result_within(step(sink, output, line_log), timeout=timeout)
         except asyncio.TimeoutError:
-            # The value is what the command had written when the budget ran
-            # out: what the reader holds past its last match, taken before
-            # the interrupt is written. What the recovery reads after it (the
-            # echoed ^C, the prompt) is the shell's, never the command's.
-            taken = await self._take_unread()
-            loggable = self._before_end_record(taken)
-            unread = output.feed(loggable)
-            output.feed(taken[len(loggable) :])
+            unread = await self._feed_unread(output, record=record)
             await self._stop_under_bound(restore=restore, disposable=disposable)
             result = timed_out_result(cmd=cmd, timeout=timeout, output=output)
             if line_log.holds:
@@ -2641,6 +2853,57 @@ class ShellSession(ABC):
             # CommandResult shape rather than letting a raw traceback escape.
             return lost(exc)
 
+    async def _feed_unread(self, output: "ExecOutput", *, record: bool) -> list[str]:
+        """Feed *output* what the reader still held when the budget ran out; return its lines.
+
+        The value is what the command had written when the budget ran out:
+        what the reader holds past its last match, taken before anything is
+        written to stop it. What a recovery reads after it (the echoed ^C,
+        the prompt) is the shell's, never the command's. The complete lines
+        before any END record (when *record*: the record ends the read) are
+        returned, to be logged.
+        """
+        taken = await self._take_unread()
+        loggable = self._before_end_record(taken) if record else taken
+        unread = output.feed(loggable)
+        output.feed(taken[len(loggable) :])
+        return unread
+
+    async def _run_unstopped(
+        self,
+        run: Coroutine[Any, Any, _R],
+        *,
+        timeout: float,
+        output: "ExecOutput",
+        line_log: "OutputLog",
+        lost: Callable[[BaseException], object],
+        record: bool,
+    ) -> _R:
+        """Await *run*, a line typed to an application, under *timeout*, writing nothing to stop it.
+
+        The application's leave interrupts it. A timeout logs the complete
+        lines the reader still held (:meth:`_feed_unread`) and is raised,
+        the session unflagged: the next line, or a raw ``send``, is typed as
+        it is. A cancellation flags the session for recovery, as a cancelled
+        ``send`` or ``expect`` does, so its next use recovers it first. A
+        lost transport is handed to *lost*, which marks the session dead.
+        Anything else out of *run* (a sink that raised, a
+        ``KeyboardInterrupt``) is raised unchanged and flags nothing.
+        Whether the line's write had started is in ``_line_started`` for
+        the caller.
+        """
+        try:
+            return await result_within(run, timeout=timeout)
+        except asyncio.TimeoutError:
+            line_log.stop(await self._feed_unread(output, record=record))
+            raise
+        except asyncio.CancelledError:
+            self._needs_recovery = True
+            raise
+        except tuple(self._connection_lost_errors()) as exc:
+            lost(exc)
+            raise
+
     def _lost_result(self, cmd: str, exc: BaseException) -> CommandResult:
         """Mark the session dead and render *exc*, a lost transport, as *cmd*'s result."""
         self._alive = False
@@ -2683,31 +2946,52 @@ class ShellSession(ABC):
         terminal mapping undone, then what the frame's shell adds removed
         (:meth:`~otto.host.command_frame.CommandFrame.clean_output`).
         A bare application launch has no BEGIN line: its log is *begun* at
-        the write, and without *clean* its lines are folded as
-        :meth:`_logged_lines` folds what :meth:`expect` reads, the mapping
-        undone and nothing removed.
+        the write, holding each newest line as :meth:`_holds_newest` decides
+        for a read with no BEGIN line, and without *clean* its lines are
+        folded as :meth:`_logged_lines` folds what :meth:`expect` reads, the
+        mapping undone and nothing removed.
         """
+        hold_newest = begun and self._holds_newest(None)
         if not clean:
-            return OutputLog(on_output, fold=self._undo_terminal_mapping, begun=begun)
+            return OutputLog(
+                on_output,
+                hold_newest=hold_newest,
+                fold=self._undo_terminal_mapping,
+                begun=begun,
+            )
         return OutputLog(
             on_output,
+            hold_newest=hold_newest,
             fold=lambda raw: self._frame.clean_output(self._undo_terminal_mapping(raw)),
             begun=begun,
         )
 
+    def _holds_newest(self, begin_ending: str | None) -> bool:
+        r"""Whether a line log holds each newest line, as a line's final CR may be the terminal's.
+
+        Then only the next line or the end tells whether that CR is the
+        terminal's or the program's. *begin_ending* is the ending of the
+        command's BEGIN line, folded
+        (:func:`~otto.host.command_frame.begin_line_ending`, the decision the
+        frame's parse makes): ``"\r\n"`` holds. A read with no BEGIN line
+        (``None``) asks the session's measured terminal mapping instead: one
+        otto folds exactly (``identity``, ``onlcr``) leaves no terminal CR,
+        and any other, an unmeasured one included, holds.
+        """
+        if begin_ending is not None:
+            return begin_ending == "\r\n"
+        return self._terminal.mapping not in (IDENTITY, ONLCR)
+
     def _begin_line_log(self, line_log: "OutputLog", data: str) -> None:
         """Begin *line_log* at the read *data* that holds the command's BEGIN line.
 
-        It holds each newest line when the BEGIN line, folded, still ends in
-        the terminal's CR (:func:`~otto.host.command_frame.begin_line_ending`,
-        the decision the frame's parse makes): only the next line or the end
-        then tells whether a line's final CR is the terminal's or the
-        program's.
+        It holds each newest line as :meth:`_holds_newest` decides from the
+        BEGIN line's ending.
         """
         folded = self._undo_terminal_mapping(data)
         start = folded.rfind(self._markers.begin) + len(self._markers.begin)
         line_log.begin(
-            hold_newest=begin_line_ending(folded, start) == "\r\n",
+            hold_newest=self._holds_newest(begin_line_ending(folded, start)),
             hold=self._frame.live_hold_lines,
             skip=self._frame.live_skip_lines,
         )
@@ -2850,25 +3134,23 @@ class ShellSession(ABC):
         whichever path logs it: the read that ends the command, or what a
         reader still held when the budget ran out.
         """
-        end = self._end_pattern.search(data)
+        end = self._end_match_in(data)
         return data if end is None else data[: end.start()]
 
-    def _end_record_in(self, data: str) -> str | None:
-        """Return the raw text of *data* before its END record, or ``None`` when it holds none.
+    def _end_match_in(self, data: str) -> "re.Match[str] | None":
+        """Return the match of the END record in *data*, or ``None`` when it holds none.
 
         The one test of whether a read holds the END record. It calls no
         frame hook: a command's status is read from its whole buffer once
         it ended.
         """
-        if self._end_pattern.search(data) is None:
-            return None
-        return self._before_end_record(data)
+        return self._end_pattern.search(data)
 
     def _end_record_status(self, data: str) -> int:
         """Return the status the END record in *data* carries, as the frame reads it.
 
         Called only where a read consumed an application's END record
-        (``_expect_outcome``); a command's status is read from its whole
+        (``_app_cmd``); a command's status is read from its whole
         buffer instead.
         """
         return self._frame.extract_retcode(data, m=self._markers)
@@ -2899,6 +3181,13 @@ class ShellSession(ABC):
         elif value is not None:
             for line in log_lines(value):
                 on_output(line)
+
+    def _flag_typed_launch(self) -> None:
+        """Flag the session for recovery: a launch was typed, and the application may own it now.
+
+        Called once the launch's line is written, before anything is read.
+        """
+        self._needs_recovery = True
 
     def _deliver_started(self, deliver: Callable[[], None]) -> None:
         """Run *deliver*, a started launch's logging, with the session flagged for recovery.
@@ -2964,11 +3253,11 @@ class ShellSession(ABC):
         command's :meth:`~otto.host.command_frame.CommandFrame.own_body`.
 
         *started* is an application's prompt (``_launch_cmd``): after the
-        BEGIN line the read waits for it or the END record, with no line
-        breaks between (``_build_combined_pattern``). A read that holds no
-        END record has started the application: its lines are logged
-        (``_deliver_started``) and ``None`` is returned, with what followed
-        the prompt left unread. An END record ends the launch as it ends a
+        BEGIN line the read ends at it, matched in the line in progress, or
+        at the END record (:meth:`_read_reply`). A prompt with no END record
+        has started the application: the lines before it are logged
+        (``_deliver_started``), the prompt is not, and ``None`` is returned,
+        with what followed the prompt left unread. An END record ends the launch as it ends a
         command, except that one with no BEGIN before it raises
         :exc:`asyncio.TimeoutError`: the application may still be starting,
         so the session is stopped as on a timeout.
@@ -2986,15 +3275,6 @@ class ShellSession(ABC):
         is fed to *read*, the command's :class:`ExecOutput`, which the caller
         still holds when a timeout cancels this read.
         """
-        live = self._frame.streams_output_live
-        # Build regex that matches any expect pattern OR the end sentinel OR
-        # a newline.  The newline alternative causes read_transport_until to
-        # return after every line, enabling incremental output streaming.
-        # Built before the write, so a caller pattern it refuses
-        # (scoped_source) sends nothing.
-        combined = self._build_combined_pattern(expects)
-        launch = None if started is None else self._build_combined_pattern(None, started=started)
-
         # Write the framed command. The framing — BEGIN/END sentinels and how
         # the exit code is captured — is supplied by the session's CommandFrame
         # so that a target can diverge from the bash form (see ZephyrFrame);
@@ -3022,86 +3302,24 @@ class ShellSession(ABC):
             )
         else:
             logger.debug(f"{self._log_tag}: framed write cmd={cmd!r} payload={shown!r}")
-        self._write_progress = write_progress
-        try:
-            await self.write_transport(data=framed)
-        finally:
-            self._write_progress = None
-        if exec_input is not None and exec_input.on_typed is not None:
-            exec_input.on_typed()
+        reply = await self._read_reply(
+            framed,
+            ReplyEnd() if started is None else ReplyEnd(prompt=started),
+            expects=expects,
+            read=read,
+            line_log=line_log,
+            redact=redact,
+            write_progress=write_progress,
+            typed=(
+                self._flag_typed_launch
+                if started is not None
+                else None
+                if exec_input is None
+                else exec_input.on_typed
+            ),
+        )
 
-        # Read loop: handle expect responses; *read* accumulates every chunk
-        # read, so a timeout that cancels this loop keeps them.
-        seen_begin = False
-        answered: set[int] = set()
-        # A live frame logs each line of output as *read* completes it, the
-        # terminal mapping undone, and the text before the END record once
-        # the command ended. *line_log* begins at the BEGIN line, whose ending
-        # says whether a line's final CR may be the terminal's, as the
-        # frame's parse decides it.
-        # The output line in progress at the END record, from its start to
-        # the record: its complete lines and the unfinished last one are what
-        # a live frame logs once the command ended.
-        before_end = ExecOutput()
-        ended: list[str] = []
-        # The complete lines of the read that took a launch's prompt.
-        prompted: list[str] | None = None
-        try:
-            while True:
-                # Where this read starts in the line in progress, for a
-                # credential's read to be cut from it.
-                prior = read.tail()
-                start = len(prior)
-                data = await self.read_transport_until(
-                    pattern=launch if launch is not None and seen_begin else combined
-                )
-
-                record = self._end_record_in(data)
-                if record is not None:
-                    # Nothing at or after the END record is ever logged,
-                    # whatever the read spans (an expect match can carry it
-                    # past the record): only the text before it is. A
-                    # launch's read that holds the record ended, whatever
-                    # its prompt pattern matched across.
-                    read.feed(data)
-                    ended = before_end.feed(prior + record)
-                    break
-                completed = read.feed(data)
-                if launch is not None and seen_begin:
-                    # The application's prompt, after BEGIN and with no end
-                    # record: the launch started.
-                    prompted = completed
-                    break
-
-                # BEGIN first, and on every chunk, including one an expect
-                # matches: a credential answer is gated on it. The begin marker
-                # check uses rstrip + startswith to avoid false matches when the
-                # shell echoes the wrapped command (which embeds the marker
-                # inside quotes on the same line).
-                began_before = seen_begin
-                if not seen_begin and self._frame.marks_begin(data, m=self._markers):
-                    if not redact:
-                        logger.debug(f"{self._log_tag}: begin marker matched on chunk={data!r}")
-                    seen_begin = True
-                    if live:
-                        self._begin_line_log(line_log, data)
-
-                answering = self._matched_expect(
-                    data, expects or [], seen_begin=seen_begin, answered=answered
-                )
-
-                # Stream each content line to the callback, before the answer
-                # is typed: a timeout inside that write finds them logged.
-                if line_log.begun and began_before:
-                    _log_read(line_log, completed, start, data, answering)
-                if answering is not None:
-                    await self._answer_expect(answering, redact=redact)
-        except BaseException:
-            # Timed out, cancelled or refused: the complete lines held are logged.
-            line_log.stop()
-            raise
-
-        if prompted is not None:
+        if reply.record is None:
             # The application owns the session now: it is flagged before its
             # lines reach the sink, so a sink that fails on them leaves it so.
             # The debug record is part of the delivery: a handler that
@@ -3110,7 +3328,11 @@ class ShellSession(ABC):
                 if not redact:
                     logger.debug(f"{self._log_tag}: launch started cmd={cmd!r}")
                 self._log_rest(
-                    line_log, on_output, ended=prompted, tail=read.tail(), value=read.value()
+                    line_log,
+                    on_output,
+                    ended=reply.final_lines,
+                    tail=reply.tail,
+                    value=reply.read.value(),
                 )
 
             self._deliver_started(deliver)
@@ -3119,10 +3341,10 @@ class ShellSession(ABC):
         # Everything that decides the session's health and the command's
         # result happens before the tail is logged, so a sink that fails on
         # it costs only log lines.
-        buffer = self._undo_terminal_mapping(read.raw())
+        buffer = self._undo_terminal_mapping(reply.read.raw())
         if exec_input is not None:
             self._note_exec_baseline(buffer)
-        begun = seen_begin or self._begun_before_end(buffer)
+        begun = reply.began or self._begun_before_end(buffer)
         if not begun and exec_input is not None and exec_input.identity is not None:
             # The identity guard skipped the command: this shell is not the
             # one the session was switched to.
@@ -3157,8 +3379,8 @@ class ShellSession(ABC):
         self._log_rest(
             line_log,
             on_output,
-            ended=ended,
-            tail=before_end.tail(),
+            ended=reply.final_lines,
+            tail=reply.tail,
             value=output if begun else None,
         )
         # Log a per-command summary at the seam. The full buffer is dumped at
@@ -3184,6 +3406,185 @@ class ShellSession(ABC):
             status=status, output=output, command=cmd, retcode=retcode, _ended=begun
         )
 
+    async def _read_reply(
+        self,
+        payload: str,
+        end: "ReplyEnd",
+        *,
+        expects: list[Expect | CredentialExpect] | None,
+        read: "ExecOutput",
+        line_log: "OutputLog",
+        redact: bool = False,
+        write_progress: Callable[[int, int], None] | None = None,
+        typed: Callable[[], None] | None = None,
+    ) -> "Reply":
+        """Write *payload* and read its reply until *end* says the read is over.
+
+        Every read returns at a line end, the END record, an expect or *end*'s
+        prompt, whichever matched first (:meth:`_build_combined_pattern`),
+        and the alternative that ended it is read from the match's names
+        (:func:`_read_kind`). Expects are answered after the frame's BEGIN
+        line only (:meth:`_matched_expect`), or from the write on a read that
+        is not *gated*, and a live frame logs each line to *line_log* as
+        *read* completes it. The read ends at the frame's END record or,
+        with *end*'s prompt, at that prompt, matched in the line in
+        progress, after BEGIN (or anywhere when not gated) with no END
+        record. *typed* runs once *payload* is written. Every chunk read is
+        fed to *read*, which the caller still holds when a timeout cancels
+        this read; whatever ends the read early, the complete lines
+        *line_log* holds are logged.
+
+        With *end*'s echo, the first complete line read, its ANSI sequences
+        and trailing CRs removed, is the terminal's echo when it equals the
+        echo: it is never given to *line_log* nor in the reply's body, and
+        ``read`` keeps it. An echo beside a credential is refused, since the
+        credential's cut is placed in the lines the log is given.
+
+        Raises:
+            TypeError: *end* has an echo and *expects* holds a credential.
+        """
+        if end.echo is not None and any(isinstance(e, CredentialExpect) for e in expects or ()):
+            raise TypeError("a read that drops an echo cannot answer a credential")
+        live = self._frame.streams_output_live
+        # Built before the write, so a caller pattern it refuses
+        # (scoped_source) sends nothing.
+        combined = self._build_combined_pattern(expects, end)
+        self._write_progress = write_progress
+        # From here part of the payload may be with the shell or the
+        # application, even if the write is cancelled before it returns.
+        self._line_started = True
+        try:
+            await self.write_transport(data=payload)
+        finally:
+            self._write_progress = None
+        if typed is not None:
+            typed()
+
+        # Read loop: handle expect responses; *read* accumulates every chunk
+        # read, so a timeout that cancels this loop keeps them. A read that is
+        # not gated has its output from the write on.
+        seen_begin = not end.gated
+        answered: set[int] = set()
+        # A live frame logs each line of output as *read* completes it, the
+        # terminal mapping undone, and the text before the END record once
+        # the command ended. *line_log* begins at the BEGIN line, whose ending
+        # says whether a line's final CR may be the terminal's, as the
+        # frame's parse decides it.
+        # The output line in progress at the END record, from its start to
+        # the record: its complete lines and the unfinished last one are what
+        # a live frame logs once the command ended.
+        before_end = ExecOutput()
+        ended: list[str] = []
+        # The line in progress through the END record; None when the prompt
+        # ended the read.
+        ended_on: str | None = None
+        # The line in progress before the prompt, when the prompt ended the read.
+        before_prompt = ""
+        # The echo is looked for in the first complete line only; its raw
+        # length, once dropped, is where the body begins.
+        echo_open = end.echo is not None
+        echo_len = 0
+        # How much has been fed to *read*, and where the body ends in it.
+        fed = 0
+        body_end = 0
+
+        def without_echo(lines: list[str]) -> list[str]:
+            nonlocal echo_open, echo_len
+            if not echo_open or not lines:
+                return lines
+            echo_open = False
+            first = lines[0]
+            if _ANSI_RE.sub("", first.removesuffix("\n")).rstrip("\r") != end.echo:
+                return lines
+            echo_len = len(first)
+            return lines[1:]
+
+        try:
+            over = False
+            while not over:
+                matched = await self._read_match(combined)
+                pieces = _read_pieces(matched, prompt=end.prompt)
+                for at, (data, kind, match_at) in enumerate(pieces):
+                    # Where this piece starts in the line in progress, for a
+                    # credential's read to be cut from it.
+                    prior = read.tail()
+                    start = len(prior)
+
+                    end_at = self._end_match_in(data) if end.record else None
+                    if end_at is not None:
+                        # Nothing at or after the END record is ever logged,
+                        # whatever the read spans (an expect match can carry
+                        # it past the record): only the text before it is.
+                        # What the read held past this piece is fed with it.
+                        after = "".join(text for text, _, _ in pieces[at + 1 :])
+                        read.feed(data + after)
+                        body_end = fed + end_at.start()
+                        fed += len(data) + len(after)
+                        ended = without_echo(before_end.feed(prior + data[: end_at.start()]))
+                        ended_on = prior + data[: end_at.end()]
+                        over = True
+                        break
+                    completed = without_echo(read.feed(data))
+                    fed += len(data)
+                    if kind == _PROMPT and end.prompt is not None and seen_begin:
+                        # The prompt, in the line in progress (_read_pieces
+                        # cut a match that spans lines, and kept it the
+                        # prompt only when that line matches alone): the
+                        # text before it on its line is output, logged at
+                        # the end.
+                        line = read.tail()
+                        before_prompt = line[: len(line) - (len(data) - match_at)]
+                        if not _ANSI_RE.sub("", before_prompt):
+                            # Only a coloured prompt's leading sequences:
+                            # nothing of the line is output to log.
+                            before_prompt = ""
+                        body_end = fed - (len(data) - match_at)
+                        ended = completed
+                        over = True
+                        break
+
+                    # BEGIN first, and on every chunk, including one an expect
+                    # matches: a credential answer is gated on it. The begin
+                    # marker check uses rstrip + startswith to avoid false
+                    # matches when the shell echoes the wrapped command (which
+                    # embeds the marker inside quotes on the same line).
+                    began_before = seen_begin
+                    if not seen_begin and self._frame.marks_begin(data, m=self._markers):
+                        if not redact:
+                            logger.debug(f"{self._log_tag}: begin marker matched on chunk={data!r}")
+                        seen_begin = True
+                        if live:
+                            self._begin_line_log(line_log, data)
+
+                    answering = self._matched_expect(
+                        kind if isinstance(kind, int) else None,
+                        data,
+                        expects or [],
+                        seen_begin=seen_begin,
+                        answered=answered,
+                    )
+
+                    # Stream each content line to the callback, before the
+                    # answer is typed: a timeout inside that write finds them
+                    # logged.
+                    if line_log.begun and began_before:
+                        _log_read(line_log, completed, start, data, answering)
+                    if answering is not None:
+                        await self._answer_expect(answering, redact=redact)
+        except BaseException:
+            # Timed out, cancelled or refused: the complete lines held are logged.
+            line_log.stop()
+            raise
+
+        return Reply(
+            read=read,
+            began=seen_begin,
+            record=ended_on,
+            final_lines=ended,
+            tail=before_end.tail() if ended_on is not None else before_prompt,
+            body="" if end.gated else read.raw()[echo_len:body_end],
+        )
+
     def _begun_before_end(self, buffer: str) -> bool:
         """Whether a line of *buffer* before its end record is the BEGIN marker's (marks_begin).
 
@@ -3205,37 +3606,53 @@ class ShellSession(ABC):
 
     def _matched_expect(
         self,
+        index: int | None,
         data: str,
         expects: list[Expect | CredentialExpect],
         *,
         seen_begin: bool,
         answered: set[int],
     ) -> "Expect | CredentialExpect | None":
-        """Return the first expect whose pattern is in *data*, to be answered; or ``None``.
+        r"""Return the expect to answer for the read *data*; or ``None``.
 
+        Every read after BEGIN is searched, whatever ended it: the first
+        expect, in list order, whose pattern is in *data* answers, so a
+        pattern anchored at a line's end (``$``, ``\Z``) is answered whether
+        the line arrived alone or with more after it. *index* is the expect
+        whose match ended the read, ``None`` when no expect did
+        (:func:`_read_kind`); it answers only when the search found no
+        pattern in *data* (one whose match needed what followed it).
         Nothing is answered before the command's BEGIN marker, on any frame:
         what precedes it is the shell's (the echoed command line, a console
         login profile's output), never the command's, so no pattern, the
-        caller's or otto's own, is matched against it. A
+        caller's or otto's own, is answered there. A
         :class:`~otto.host.host.CredentialExpect` answers once: its index goes
-        into *answered*. A later
-        match raises :exc:`_CredentialRefusedError` when the pair is
-        ``refused_on_repeat``, and is plain output otherwise.
+        into *answered*. A later match raises :exc:`_CredentialRefusedError`
+        when the pair is ``refused_on_repeat``, and is plain output
+        otherwise, and the next expect in the list is considered.
         """
         if not seen_begin:
             return None
-        for i, expect in enumerate(expects):
-            pattern = expect.pattern if isinstance(expect, CredentialExpect) else expect[0]
-            if not re.search(pattern, data):
-                continue
+
+        def take(i: int) -> "Expect | CredentialExpect | None":
+            expect = expects[i]
             if isinstance(expect, CredentialExpect):
                 if i in answered:
                     if expect.refused_on_repeat:
                         raise _CredentialRefusedError(expect)
-                    continue  # answered once already: this match is output
+                    return None  # answered once already: this match is output
                 answered.add(i)
             return expect
-        return None
+
+        found = False
+        for i, expect in enumerate(expects):
+            pattern = expect.pattern if isinstance(expect, CredentialExpect) else expect[0]
+            if not re.search(pattern, data):
+                continue
+            found = True
+            if (taken := take(i)) is not None:
+                return taken
+        return None if found or index is None else take(index)
 
     async def _answer_expect(self, expect: "Expect | CredentialExpect", *, redact: bool) -> None:
         """Type *expect*'s answer.
@@ -3258,41 +3675,51 @@ class ShellSession(ABC):
     def _build_combined_pattern(
         self,
         expects: list[Expect | CredentialExpect] | None,
-        *,
-        started: re.Pattern[str] | None = None,
+        end: "ReplyEnd | None" = None,
     ) -> re.Pattern[str]:
-        r"""Build a combined regex: expect patterns | end sentinel | newline.
+        r"""Build one read's regex: the prompt | expect patterns | end sentinel | newline.
 
-        The ``\\n`` alternative (lowest priority) causes
-        ``read_transport_until`` to return after every line, enabling
-        incremental output streaming. Without *expects* the pattern is
+        The ``\n`` alternative (lowest priority) causes every read to
+        return at a line end, enabling incremental output streaming. *end*
+        (``None``: a command's read, :class:`ReplyEnd`'s defaults) adds its
+        prompt first and keeps the sentinel only when the END record ends
+        the read. The alternative that matched is read from its names
+        (:func:`_read_kind`). Without *expects* or a prompt the pattern is
         otto's own and is recorded as such
         (:func:`~otto.host.output_codec.bounded_pattern`).
 
         Each caller pattern joins as :func:`scoped_source` renders it, so it
         matches with its own flags, as it would alone under ``re.search``,
-        and lends none of them to otto's parts or to another caller's.
+        and lends none of them to otto's parts or to another caller's. The
+        prompt comes first and in no group of otto's, so its own group
+        numbers, backreferences and names are what they are alone; a prompt
+        that defines a group named as one of otto's parts is refused.
 
-        With *started* (an application's prompt, *expects* then ``None``) it
-        is the launch's pattern instead: the prompt first, then the end
-        record, both unnamed so the prompt keeps its own group numbers and
-        names, and no newline alternative, so the prompt sees everything
-        since the last match as one text. A caller's pattern, it is never
-        recorded as bounded.
+        Raises:
+            ValueError: a caller pattern :func:`scoped_source` refuses, or a
+                prompt that defines a group named ``sentinel``, ``newline``
+                or ``expect_<n>``.
         """
-        if started is not None:
-            return re.compile(f"{scoped_source(started)}|(?:{self._end_pattern.pattern})")
+        prompt = None if end is None else end.prompt
         parts: list[str] = []
+        if prompt is not None:
+            if taken := _otto_groups_in(prompt):
+                raise ValueError(
+                    f"prompt pattern {prompt.pattern!r} defines the group {taken[0]!r}, "
+                    f"a name otto's own read uses"
+                )
+            parts.append(scoped_source(prompt))
         if expects:
             for i, expect in enumerate(expects):
                 pattern = expect.pattern if isinstance(expect, CredentialExpect) else expect[0]
                 parts.append(f"(?P<expect_{i}>{scoped_source(pattern)})")
-        parts.append(f"(?P<sentinel>{self._end_pattern.pattern})")
+        if end is None or end.record:
+            parts.append(f"(?P<sentinel>{self._end_pattern.pattern})")
         parts.append(r"(?P<newline>\n)")
         combined = re.compile("|".join(parts))
         # Recorded only when no caller pattern joined otto's parts: the
         # contract bounded_pattern states is otto's to keep, never a caller's.
-        return combined if expects else bounded_pattern(combined)
+        return combined if expects or prompt is not None else bounded_pattern(combined)
 
     async def _recover_session(self, deadline: float | None = None) -> None:
         """Interrupt the hung command, then confirm the shell is back (echo-proof).
@@ -3518,9 +3945,9 @@ class SshSession(_PatternReaderTransport, ShellSession):
         self._process.stdin.write(reveal(data).encode(OUTPUT_ENCODING))
 
     @override
-    async def read_transport_until(self, *, pattern: re.Pattern[str]) -> str:
-        assert self._reader is not None  # noqa: S101 — internal invariant: open_transport() must run before read_transport_until()
-        return await self._reader.read_transport_until(pattern)
+    async def read_transport_match(self, *, pattern: re.Pattern[str]) -> ReadMatch:
+        assert self._reader is not None  # noqa: S101 — internal invariant: open_transport() must run before read_transport_match()
+        return await self._reader.read_transport_match(pattern)
 
     def _marked_stop_grace(self) -> float:
         """Seconds the marked stop's ``TERM`` grace adds to a stop's bound; 0 when unmarked.
@@ -3612,7 +4039,7 @@ class SshSession(_PatternReaderTransport, ShellSession):
 
 async def _readuntil_past_limit(
     reader: Any, pattern: re.Pattern[bytes], *, bounded: bool, taken: bytearray
-) -> bytes:
+) -> "tuple[bytes, re.Match[bytes] | None, int]":
     r"""telnetlib3's ``readuntil_pattern``, for a match further away than the reader's limit.
 
     telnetlib3 raises :exc:`asyncio.LimitOverrunError` once the bytes up to a
@@ -3659,19 +4086,44 @@ async def _readuntil_past_limit(
     telnetlib3 5.0.1 has no public setter for the limit; ``_limit`` is pinned
     by tests/unit/host/test_telnet_long_line.py, so an upgrade that renames it
     fails there by name.
+
+    Returns the bytes read, the match that ended the read
+    (:func:`_readuntil_matched`) and where in those bytes the matched read
+    begins (past what *taken* held).
     """
     if bounded:
         return await _readuntil_taking_prefix(reader, pattern, taken)
     return await _readuntil_raising_limit(reader, pattern)
 
 
+async def _readuntil_matched(
+    reader: Any, pattern: re.Pattern[bytes]
+) -> "tuple[bytes, re.Match[bytes] | None]":
+    """telnetlib3's ``readuntil_pattern``, and its match, or ``None`` when it cannot be had.
+
+    telnetlib3 searches its whole buffer and returns only the bytes through
+    the match. Its buffer then holds what followed, and nothing can arrive
+    before this returns (no await lies between), so the same search over
+    the same bytes, the returned ones and what follows them, is that match.
+    A reader with no ``_buffer`` (pinned beside ``_limit``) is searched over
+    what it returned, and a match that does not end there is ``None``.
+    """
+    raw: bytes = await reader.readuntil_pattern(pattern)  # ty: ignore[unsound-assignment] — telnetlib3 reader is untyped here (Any)
+    # telnetlib3's private buffer, read guarded: a reader without it is
+    # searched over what it returned, and a match that does not end there
+    # falls back to the reconstruction over the returned text.
+    following = bytes(getattr(reader, "_buffer", b""))
+    match = pattern.search(raw + following)
+    return raw, match if match is not None and match.end() == len(raw) else None
+
+
 async def _readuntil_taking_prefix(
     reader: Any, pattern: re.Pattern[bytes], taken: bytearray
-) -> bytes:
+) -> "tuple[bytes, re.Match[bytes] | None, int]":
     """Read past the limit for otto's own pattern: take all but a tail into *taken*, retry."""
     while True:
         try:
-            raw: bytes = await reader.readuntil_pattern(pattern)  # ty: ignore[unsound-assignment] — telnetlib3 reader is untyped here (Any)
+            raw, match = await _readuntil_matched(reader, pattern)
         except asyncio.LimitOverrunError as exc:
             taken += await reader.readexactly(max(1, exc.consumed - MAX_SEPARATOR_LEN))
             continue
@@ -3681,22 +4133,24 @@ async def _readuntil_taking_prefix(
             raise asyncio.IncompleteReadError(head + exc.partial, exc.expected) from exc
         head = bytes(taken)
         taken.clear()
-        return head + raw
+        return head + raw, match, len(head)
 
 
-async def _readuntil_raising_limit(reader: Any, pattern: re.Pattern[bytes]) -> bytes:
+async def _readuntil_raising_limit(
+    reader: Any, pattern: re.Pattern[bytes]
+) -> "tuple[bytes, re.Match[bytes] | None, int]":
     """Read past the limit for a caller's pattern: raise the limit, search again."""
     original: int | None = None  # the reader's own limit, once this read has raised it
     try:
         while True:
             try:
-                raw: bytes = await reader.readuntil_pattern(pattern)  # ty: ignore[unsound-assignment] — telnetlib3 reader is untyped here (Any)
+                raw, match = await _readuntil_matched(reader, pattern)
             except asyncio.LimitOverrunError as exc:
                 if original is None:
                     original = reader._limit  # noqa: SLF001  # ty: ignore[unsound-assignment] — telnetlib3 is untyped (Any) and has no public limit setter; pinned by test_telnet_long_line.py
                 reader._limit = max(2 * reader._limit, exc.consumed + 1)  # noqa: SLF001 — as above
                 continue
-            return raw
+            return raw, match, 0
     finally:
         if original is not None:
             reader._limit = original  # noqa: SLF001 — as above
@@ -3819,7 +4273,7 @@ class TelnetSession(ShellSession):
                 self._write_progress(total, total)
 
     @override
-    async def read_transport_until(self, *, pattern: re.Pattern[str]) -> str:
+    async def read_transport_match(self, *, pattern: re.Pattern[str]) -> ReadMatch:
         # telnetlib3 operates in bytes mode — compile a bytes version of the
         # pattern, with its flags (MULTILINE, DOTALL...): only re.UNICODE, which
         # every str pattern carries and a bytes pattern refuses, is dropped.
@@ -3831,7 +4285,7 @@ class TelnetSession(ShellSession):
         reader = self._reader
         with self._read_gate.reading():
             try:
-                raw = await _readuntil_past_limit(
+                raw, match, offset = await _readuntil_past_limit(
                     reader, bytes_pattern, bounded=is_bounded(pattern), taken=self._taken
                 )
             except asyncio.IncompleteReadError as exc:
@@ -3840,12 +4294,18 @@ class TelnetSession(ShellSession):
                 # U+FFFD.
                 tail = self._decoder.decode(exc.partial, final=True)
                 raise asyncio.IncompleteReadError(tail.encode(), exc.expected) from exc
-            self._unreturned = self._decoder.decode(raw)
+            # Decoded in two pieces, so the match's start is an offset into
+            # the text, not into the bytes.
+            at = len(raw) if match is None else offset + match.start()
+            before = self._decoder.decode(raw[:at])
+            self._unreturned = before + self._decoder.decode(raw[at:])
             # The byte match can end inside a character: read the rest of it,
             # so the text holds the whole match.
             rest = await finish_character(self._decoder, reader.readuntil_pattern)
             text, self._unreturned = self._unreturned + rest, ""
-            return text
+        if match is None:
+            return reconstructed_match(pattern, text)
+        return ReadMatch(data=text, start=len(before), names=match_names(match))
 
     @override
     async def _take_unread(self) -> str:
@@ -4153,10 +4613,10 @@ class LocalSession(_PatternReaderTransport, ShellSession):
         await self._process.stdin.drain()
 
     @override
-    async def read_transport_until(self, *, pattern: re.Pattern[str]) -> str:
-        assert self._process is not None  # noqa: S101 — internal invariant: process created in open_transport() before read_transport_until()
-        assert self._reader is not None  # noqa: S101 — internal invariant: reader created in open_transport() before read_transport_until()
-        return await self._reader.read_transport_until(pattern)
+    async def read_transport_match(self, *, pattern: re.Pattern[str]) -> ReadMatch:
+        assert self._process is not None  # noqa: S101 — internal invariant: process created in open_transport() before read_transport_match()
+        assert self._reader is not None  # noqa: S101 — internal invariant: reader created in open_transport() before read_transport_match()
+        return await self._reader.read_transport_match(pattern)
 
     @override
     async def _recover_session(self, deadline: float | None = None) -> None:
@@ -4884,12 +5344,15 @@ class HostSession:
         # A dry run declines first, as `run` does; else before it is logged:
         # a refused line was never sent.
         if written:
-            refuse_if_local_terminal_would_cut(
-                self._session, text, host=self._host_name or self._host_id or self._name
-            )
+            refuse_if_local_terminal_would_cut(self._session, text, host=self._line_host)
         announce()
         if written:
             await self._session.send(text)
+
+    @property
+    def _line_host(self) -> str:
+        """How a refusal of a line this handle types names its host."""
+        return self._host_name or self._host_id or self._name
 
     def _sent_line(
         self, text: str | SecretStr, log: LogMode = LogMode.NORMAL
@@ -4919,39 +5382,56 @@ class HostSession:
                 command for a pattern to match — see
                 :func:`~otto.host.host.refuse_declined_match`.
         """
-        return (await self._expect_outcome(pattern, timeout=timeout))[0]
-
-    async def _expect_outcome(
-        self,
-        pattern: str | re.Pattern[str],
-        *,
-        timeout: float,
-        ended: Callable[[int], None] | None = None,
-    ) -> tuple[str, int | None]:
-        """:meth:`expect`'s body; with *ended*, the read may also end on a launch's END record.
-
-        Without *ended* the session's ``expect`` reads and the status is
-        ``None``. With it the session's ``_expect_outcome`` reads for the
-        prompt or the END record; on the record *ended* is called with its
-        status BEFORE anything is logged, then the raw text before the
-        record is logged (never the record) and returned with the status.
-        """
         from .host import _validate_timeout
 
         timeout = _validate_timeout(timeout)
         if is_dry_run():
             refuse_declined_match(pattern, self._host_id, self._log_command)
-        status: int | None = None
-        if ended is None:
-            text = await self._session.expect(pattern, timeout=timeout)
-        else:
-            text, status = await self._session._expect_outcome(  # noqa: SLF001 -- this module's own session
-                pattern, timeout=timeout, or_end=True
-            )
-            if status is not None:
-                ended(status)
+        text = await self._session.expect(pattern, timeout=timeout)
         _relay_expect_read(self._session, text, self._log_output, self._fold_log(LogMode.NORMAL))
-        return text, status
+        return text
+
+    async def _app_cmd(
+        self,
+        text: str,
+        *,
+        prompt: re.Pattern[str],
+        bracketed: bool,
+        expects: list[Expect] | None,
+        timeout: float,
+        log: LogMode,
+        ended: Callable[[int], None],
+    ) -> "AppReply":
+        """Type *text* to this session's application and read to its prompt or its end.
+
+        The line is logged once as a command line under *log* folded with
+        this session's mode, and each output line as it arrives
+        (``_log_and_ask``); under a dry run the line is announced and
+        its match refused, as a launch's is. Returns what
+        ``ShellSession._app_cmd`` returns; on the END record *ended* is
+        called with its status before the final text is logged.
+        """
+        from .host import _validate_timeout
+
+        # Cleared before anything here can fail, so a line refused before its
+        # write never reads as typed by a former read's value.
+        self._session._line_started = False  # noqa: SLF001 -- this module's own session
+        timeout = _validate_timeout(timeout)
+        if is_dry_run():
+            self._decline_line(text, prompt)
+        return await _log_and_ask(
+            self._session,
+            self._log_command,
+            self._log_output,
+            text,
+            mode=self._fold_log(log),
+            expects=expects,
+            timeout=timeout,
+            prompt=prompt,
+            bracketed=bracketed,
+            ended=ended,
+            host=self._line_host,
+        )
 
     def _unmapped(self, text: str) -> str:
         """Return *text* with the session's terminal mapping undone (``_undo_terminal_mapping``)."""
@@ -4975,7 +5455,7 @@ class HostSession:
         The command log names the bare *launch* under this session's folded
         mode, and a line the terminal would act on is refused before anything
         is typed, as a ``run``'s. Under a dry run the launch is announced and
-        its match refused (``_decline_launch``). *framed* is
+        its match refused (``_decline_line``). *framed* is
         :attr:`_brackets_launch`, read once by the caller. Returns what
         ``ShellSession._launch_cmd`` returns.
         """
@@ -4983,7 +5463,7 @@ class HostSession:
 
         timeout = _validate_timeout(timeout)
         if is_dry_run():
-            self._decline_launch(launch, started)
+            self._decline_line(launch, started)
         return await _log_and_run(
             self._session,
             self._log_command,
@@ -5014,10 +5494,10 @@ class HostSession:
             typing=typing, deadline=deadline, announce=announce, written=written
         )
 
-    def _decline_launch(self, launch: str, started: re.Pattern[str]) -> Never:
-        """Announce the launch a dry run will not type, and refuse to invent its prompt."""
-        _announce_dry_send(self._log_command, launch + "\n", self._fold_log(LogMode.NORMAL))
-        refuse_declined_match(started, self._host_id, self._log_command)
+    def _decline_line(self, line: str, prompt: re.Pattern[str]) -> Never:
+        """Announce a launch or application line a dry run will not type; refuse its prompt."""
+        _announce_dry_send(self._log_command, line + "\n", self._fold_log(LogMode.NORMAL))
+        refuse_declined_match(prompt, self._host_id, self._log_command)
 
     async def enter_frame(self, *, timeout: float | None = None) -> None:
         """Enter the host's ``command_frame`` now, from inside a session-setup hook.
@@ -5127,7 +5607,7 @@ class _NoTransport(ShellSession):
         raise CommandNotRunError(shown(data), host=self._host_id)
 
     @override
-    async def read_transport_until(self, *, pattern: re.Pattern[str]) -> str:
+    async def read_transport_match(self, *, pattern: re.Pattern[str]) -> ReadMatch:
         raise CommandNotRunError(f"read until {pattern.pattern!r}", host=self._host_id)
 
     @override
@@ -5277,7 +5757,25 @@ class DeclinedSession(HostSession):
         from .host import _validate_timeout
 
         _validate_timeout(timeout)
-        self._decline_launch(launch, started)
+        self._decline_line(launch, started)
+
+    @override
+    async def _app_cmd(
+        self,
+        text: str,
+        *,
+        prompt: re.Pattern[str],
+        bracketed: bool,
+        expects: list[Expect] | None,
+        timeout: float,
+        log: LogMode,
+        ended: Callable[[int], None],
+    ) -> "AppReply":
+        """Announce the line and refuse to invent its prompt."""
+        from .host import _validate_timeout
+
+        _validate_timeout(timeout)
+        self._decline_line(text, prompt)
 
     @override
     async def switch_user(self, *, user: str = "", password: str | SecretStr | None = None) -> None:
@@ -5577,6 +6075,54 @@ class ExecOutput:
         return self._valuer(self.raw())
 
 
+@dataclass(frozen=True)
+class ReplyEnd:
+    """How one reply's read ends and where its output begins: the caller's say."""
+
+    record: bool = True
+    """The frame's END record ends the read."""
+    prompt: re.Pattern[str] | None = None
+    """An application's prompt ends the read."""
+    gated: bool = True
+    """Output begins at the frame's BEGIN line; else at the write."""
+    echo: str | None = None
+    """A first line equal to this is the terminal's echo."""
+
+
+@dataclass
+class Reply:
+    """What one read found; its caller finishes the result."""
+
+    read: ExecOutput
+    """Every chunk read, untouched; a frame parses ``read.raw()``."""
+    began: bool
+    """The BEGIN line was seen in the loop (always True when not gated)."""
+    record: str | None
+    """The line in progress up to and including the END record.
+
+    ``None`` when the prompt ended the read.
+    """
+    final_lines: list[str]
+    """Raw lines, line ends kept, of the last read that the line log has not been given."""
+    tail: str
+    """The unfinished text before the END record or before the prompt's match.
+
+    Before the prompt, ``""`` when that text is only ANSI sequences.
+    """
+    body: str
+    """For an ungated read, all output read, echo line and terminator absent, raw; "" when gated."""
+
+
+@dataclass(frozen=True)
+class AppReply:
+    """An application's reply to one line typed to it."""
+
+    text: str
+    """The raw text it printed for the line, without the echo or the prompt."""
+    status: int | None
+    """The status it ended with when its END record ended the read; ``None`` when it prompted."""
+
+
 class OutputLog:
     r"""The one logger of a command's output lines as they complete, on every session.
 
@@ -5860,6 +6406,66 @@ def _log_read(
         line_log.withhold_read(start, data)
     for raw in completed:
         line_log.line(raw)
+
+
+_PROMPT = "prompt"
+"""What :func:`_read_kind` returns for a read the prompt ended."""
+
+_UNENDED = "unended"
+"""The kind of a piece no alternative ended (:func:`_read_pieces`): text of the line in progress."""
+
+
+def _read_pieces(
+    matched: ReadMatch, *, prompt: "re.Pattern[str] | None"
+) -> "list[tuple[str, str | int, int]]":
+    """Split one read into the pieces the read loop takes in turn: (text, kind, match start).
+
+    The kind is :func:`_read_kind`'s. A prompt is matched in the line in
+    progress, so a read the *prompt* ended whose match spans line breaks is
+    cut at the last one: each complete line before it is a piece of its
+    own, a line end, as if it had been read alone. The rest, the line in
+    progress, is the prompt only when *prompt* matches it alone, ending
+    where it ends (:func:`~otto.host.output_codec.match_ending_at_end`);
+    otherwise it is :data:`_UNENDED` and stays in progress. A prompt that
+    needs the line break before it so never matches, however the text
+    arrived. Any other read is one piece.
+    """
+    kind = _read_kind(matched.names)
+    data = matched.data
+    cut = data.rfind("\n", matched.start) + 1
+    if kind != _PROMPT or prompt is None or cut == 0:
+        return [(data, kind, matched.start)]
+    lines = data[:cut].split("\n")[:-1]
+    line = data[cut:]
+    alone = match_ending_at_end(prompt, line)
+    last = (line, _PROMPT, alone.start()) if alone is not None else (line, _UNENDED, len(line))
+    return [*((text + "\n", "newline", len(text)) for text in lines), last]
+
+
+def _until_replaced(owner: object) -> bool:
+    """Whether the ``read_transport_until`` *owner* (a session class or instance) sees is replaced.
+
+    The one answer to which read hook a session's reads take: overridden or
+    replaced anywhere (a subclass, a mixin, a patch of the class or the
+    instance), it is; otherwise :meth:`ShellSession.read_transport_match` is.
+    """
+    until = getattr(owner, "read_transport_until", None)
+    return getattr(until, "__func__", until) is not ShellSession.read_transport_until
+
+
+def _read_kind(names: frozenset[str]) -> "str | int":
+    """Return which alternative of a read's pattern ended it, from its match's *names*.
+
+    ``"sentinel"`` (the END record), ``"newline"`` (a line end), the index
+    of the expect whose match it was, or :data:`_PROMPT` when none of
+    otto's parts took part: the prompt, whose own group names are never
+    otto's (``_build_combined_pattern`` refuses them).
+    """
+    for name in ("sentinel", "newline"):
+        if name in names:
+            return name
+    expects = [int(name.removeprefix("expect_")) for name in names if _OTTO_GROUP.fullmatch(name)]
+    return min(expects) if expects else _PROMPT
 
 
 @dataclass(frozen=True)

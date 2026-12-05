@@ -42,3 +42,9 @@ id = "parse-command-output"
 ask = "A command on my device prints a table. I want its rows back as objects with typed fields, not text I split myself."
 answers = ["extend/parse-command-output"]
 source = "a task for #1582: parse= on run() and exec()"
+
+[[task]]
+id = "answer-program-question"
+ask = "I'm driving a database shell on a device from my test. One of its commands stops and asks \"are you sure? [y/N]\" before it goes on. How do I answer that?"
+answers = ["extend/sessions"]
+source = "a task for #1585: expects= on an application's cmd()"

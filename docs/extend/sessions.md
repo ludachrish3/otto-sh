@@ -198,8 +198,67 @@ While a shell is attached (either entry point), the session's sentinel-framed
 {meth}`~otto.host.session.HostSession.run` raises
 {class}`~otto.host.app_shell.AppShellActiveError` — the command frame must
 never be typed into the app itself. Raw `send`/`expect` stay available for
-power users (`cmd()` is built on them), so the low-level pattern above is
-still there when a REPL's quirks don't fit the `AppShell` mold.
+power users, so the low-level pattern above is still there when a REPL's
+quirks don't fit the `AppShell` mold.
+
+#### A prompt is one line
+
+The prompt is matched in the line being read, so a `prompt` pattern cannot
+span lines. A pattern that holds a line break (the character itself, or `\n`
+or `\r` outside a `[^...]` class) is refused with a `TypeError` where the
+class is defined:
+
+```text
+TypeError: Bad.prompt 'done\\n> \\Z' holds a line break; a prompt is matched in the line being read, so write the part after the last line break (for example r'> \Z')
+```
+
+Write the part of the pattern after the last line break: `r"> \Z"` in place
+of `r"done\n> \Z"`. The pattern is tried against the line being read alone,
+so one that needs the line break before the prompt in a way the check cannot
+see (through `\s`, an escape such as `\x0a`, or a negated class such as
+`[^>]`) is accepted but never matches. A `prompt` that defines a group named
+`sentinel`, `newline` or `expect_` and a number is refused with a `TypeError`
+in the same place, since otto's own read uses those names: rename the group.
+
+#### Answering a question the application asks
+
+When the line makes the application ask something before it prompts again,
+pass `expects=`: a `(pattern, answer)` pair, or a list of them, matched in
+the output as {meth}`~otto.host.host.BaseHost.run` matches its own. The
+answer is written when the pattern matches; end it with `\n` when the application reads a whole line.
+The question stays in `output`:
+
+```{doctest}
+>>> async def answer_demo():
+...     appshell_host = LocalHost()
+...     try:
+...         async with appshell_host.app_shell(PyRepl) as py:
+...             asked = await py.cmd(
+...                 "answer = input('Delete it? [y/n] ')",
+...                 expects=(r"\[y/n\] ", "y\n"),
+...             )
+...             said = await py.cmd("print(answer)")
+...             return asked.output, said.output
+...     finally:
+...         await appshell_host.close()
+>>> run(answer_demo())
+('Delete it? [y/n] ', 'y\n')
+```
+
+#### What a `cmd()` logs
+
+A `cmd()` is logged like a command: its line once, as a command line, then
+each line the application prints as it arrives, not all at once when the
+prompt comes back. The terminal's echo of your line and the prompt are not
+logged, and neither is in `output`. On a session that reads a pipe rather
+than a terminal there is no echo, so a first line that happens to equal your
+line is the application's own output and stays in `output`. A `cmd()` that
+times out, is cancelled or fails keeps in the log every complete line it had
+read. The launch is logged the same way: the application's banner as it
+arrives, its prompt line not at all.
+
+`cmd()` takes `log=`, with the same modes as `run`
+({ref}`the log modes <log-modes>`).
 
 (appshell-launch-errors)=
 
@@ -246,6 +305,8 @@ The launch must run in the foreground. A launch such as `app &` ends at once
 with status 0, so it is reported as an `AppShellLaunchError`, and the
 background job may go on writing to the session.
 
+(appshell-cmd-errors)=
+
 #### What a `cmd()` can raise
 
 If the app has exited (it crashed, or a line such as its own quit command
@@ -266,9 +327,9 @@ async with PyRepl.attach(session) as py:
 ```
 
 After that, every `cmd()` on the same shell raises the same error and sends
-nothing, and leaving the block confirms the session's shell without typing
-the quit command. `run()` is still refused inside the block, so leave the
-block first. {class}`~otto.host.app_shell.AppShellTimeoutError` still means
+nothing; how leaving the block then treats the application is in
+{ref}`appshell-cmd-leave`. `run()` is still refused inside the block, so
+leave the block first. {class}`~otto.host.app_shell.AppShellTimeoutError` still means
 the prompt did not come back while the app was running.
 
 This is detected on the same sessions that
@@ -283,6 +344,35 @@ app that has exited still times out. Its limits:
   detected: there a `cmd()` still times out or loses the session (an
   `exec app` ends the shell with the app, so the session's connection is
   lost).
+
+(appshell-cmd-leave)=
+
+#### Timeouts, and the state a `cmd()` leaves
+
+`cmd()` waits for the prompt for its `timeout=`, in seconds; without one it
+waits for the `timeout=` given when the shell was entered (to
+{meth}`~otto.host.host.BaseHost.app_shell` or
+{meth}`~otto.host.app_shell.AppShell.attach`), else for the class's
+`cmd_timeout`, 30 seconds unless the class sets its own. The timeout covers
+writing the line as well as waiting for the prompt.
+
+Leaving the `async with` block normally types the class's `quit_cmd` and
+waits until the session's shell answers again. When a `cmd()` did not end at
+its prompt (it timed out, was cancelled, a log callback raised, or anything
+else failed after the line was typed), leaving the block interrupts the
+application instead and confirms the session's shell; the quit command is
+never typed into an application in an unknown state. When the application is
+known to have exited ({ref}`appshell-cmd-errors`), nothing is typed at all. A
+line refused before it is typed (an answer a terminal would cut, for example)
+leaves the application as it was, and the next `cmd()` works.
+
+After a `cmd()` that timed out or failed, the next `cmd()` is typed as it
+is: nothing interrupts or checks the application in between, so its line
+reaches whatever state the earlier line left, and its `output` can begin with
+the rest of the earlier reply. After a cancelled `cmd()`, the next use of the
+session first interrupts what runs in it and confirms the session's shell,
+as after a cancelled `send`. In every case, leaving the block is what
+interrupts the application and confirms the shell.
 
 ## Periodic tasks
 

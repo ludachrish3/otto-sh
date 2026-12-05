@@ -24,9 +24,11 @@ from otto.result import ShellResult
 from otto.utils import Status
 
 from ..errors import OttoError
+from ..logger.mode import LogMode
 from .command_frame import _ANSI_RE
 from .connections import teardown_step
-from .host import DEFAULT_COMMAND_TIMEOUT
+from .host import DEFAULT_COMMAND_TIMEOUT, Expect, _normalize_expects
+from .output_codec import _otto_groups_in
 from .parsing import (  # noqa: F401 — the parsing engine's old import path: the same objects
     Parsed,
     ParseMismatch,
@@ -109,6 +111,40 @@ def _last_lines(text: str) -> str:
     return "\n".join(text.removesuffix("\n").split("\n")[-_ERROR_TAIL_LINES:])
 
 
+def _holds_line_break(source: str) -> bool:
+    r"""Whether the pattern *source* holds a line break outside a negated class (``[^...]``).
+
+    A line break is a literal LF or CR, or the escape ``\n`` or ``\r``; an
+    escaped backslash (``\\``) is consumed first, so ``\\n`` is a backslash
+    and an ``n``. Nothing else is detected: ``\x0a``, ``\s`` and ``(?s).``
+    pass.
+    """
+    in_class = negated = False
+    at = 0
+    while at < len(source):
+        char = source[at]
+        counts = not (in_class and negated)
+        if char == "\\":
+            if counts and source[at + 1 : at + 2] in ("n", "r"):
+                return True
+            at += 2
+            continue
+        if char in "\r\n" and counts:
+            return True
+        if in_class:
+            in_class = char != "]"
+        elif char == "[":
+            in_class = True
+            at += 1
+            negated = source[at : at + 1] == "^"
+            at += int(negated)
+            # A ``]`` first in a class is one of its members, not its end.
+            at += int(source[at : at + 1] == "]")
+            continue
+        at += 1
+    return False
+
+
 class AppShellTimeoutError(OttoError, TimeoutError):
     """The application REPL's prompt did not return within the timeout.
 
@@ -172,7 +208,18 @@ class AppShell:
     prompt: ClassVar[re.Pattern[str]]
     r"""Pattern matching the app's prompt. A ``str`` is compiled at
     class-definition time; an end-anchored pattern (``r"...\Z"``) is recommended
-    so a prompt-looking substring in the output cannot match early."""
+    so a prompt-looking substring in the output cannot match early.
+
+    The read returns at every line end, so the prompt is matched in the line
+    being read, alone, and never sees an earlier one. A pattern that holds a
+    line break (the character, or ``\n`` or ``\r``, outside a ``[^...]``
+    class) is refused with :exc:`TypeError` where the class is defined:
+    write the part after the last line break. One that needs the line break
+    before the prompt in a way the check cannot see (through ``\s``, an
+    escape such as ``\x0a``, or a negated class) is accepted but never
+    matches, however the text arrives. A pattern that defines a group named
+    ``sentinel``, ``newline`` or ``expect_<n>`` (names otto's own read
+    uses) is refused with :exc:`TypeError` there too: rename the group."""
 
     quit_cmd: ClassVar[str] = "exit"
     """Line sent on a clean context exit to leave the REPL."""
@@ -223,6 +270,18 @@ class AppShell:
             raise TypeError(
                 f"{cls.__name__}.prompt must be a str or compiled re.Pattern, "
                 f"got {type(cls.prompt).__name__}"
+            )
+        source = cls.prompt.pattern
+        if _holds_line_break(source):
+            raise TypeError(
+                f"{cls.__name__}.prompt {source!r} holds a line break; a prompt is matched "
+                f"in the line being read, so write the part after the last line break "
+                f"(for example r'> \\Z')"
+            )
+        if taken := _otto_groups_in(cls.prompt):
+            raise TypeError(
+                f"{cls.__name__}.prompt {source!r} defines the group {taken[0]!r}, a name "
+                f"otto's own read uses; rename the group"
             )
 
     @classmethod
@@ -349,13 +408,18 @@ class AppShell:
         text: str,
         *,
         parse: Any = None,
+        expects: Expect | list[Expect] | None = None,
         timeout: float | None = None,
+        log: LogMode = LogMode.NORMAL,
     ) -> ShellResult:
         """Run one line in the REPL and return its :class:`~otto.result.ShellResult`.
 
-        Sends ``text``, waits for the next :attr:`prompt`, and strips the echoed
-        command line (if the app echoed it), ANSI sequences, and the matched
-        prompt — what remains is :attr:`~otto.result.ShellResult.output`. With a
+        Sends ``text``, waits for the next :attr:`prompt`, and removes ANSI
+        sequences; the prompt is never part of the output, nor, on a session
+        that reads a terminal, a first line equal to ``text`` (the terminal's
+        echo). What remains is :attr:`~otto.result.ShellResult.output`. The
+        line is logged once as a command line, and each output line as it
+        arrives; neither the echo nor the prompt is logged. With a
         ``parse`` spec the output is fed to :func:`apply_parse`, and what it
         made is :attr:`~otto.result.ShellResult.parsed`. A parse mismatch is a *data*
         problem — it returns a failed :class:`~otto.result.ShellResult` with the
@@ -371,10 +435,31 @@ class AppShell:
           while the application may still be running (or on a session that
           cannot tell that it exited). The shell is marked broken.
 
+        Any other failure once the line is typed (a cancellation, a log
+        callback that raises) also marks the shell broken and surfaces
+        unchanged: leaving the block then interrupts the application and
+        confirms the shell, and never types :attr:`quit_cmd`. After a timeout or
+        a failure a later ``cmd`` in the block is typed as it is, with
+        nothing interrupting the application first, and its output can begin
+        with the rest of the earlier reply; after a cancellation the session's
+        next use interrupts and confirms its shell first. A lost transport
+        leaves the session dead, and nothing more is typed.
+
+        ``expects`` are ``(pattern, response)`` pair(s) for a question the
+        application asks before it prompts again, as for
+        :meth:`~otto.host.host.BaseHost.run`: the response is written when
+        the pattern matches, and the question stays in the output, inside
+        its line. A response a local terminal would cut is refused before
+        anything is typed.
+
         ``timeout``, if given, overrides this session's default prompt-wait for
         this call only; otherwise the session default set at :meth:`attach`
         time is used (which itself falls back to :attr:`cmd_timeout`).
+
+        ``log`` is whether to log the line and its output for this call, as
+        for :meth:`~otto.host.host.BaseHost.run`.
         """
+        answers = _normalize_expects(expects)
         name = type(self).__name__
         if self._exited is not None:
             raise AppShellExitedError(
@@ -384,22 +469,35 @@ class AppShell:
                 retcode=self._exited,
                 output="",
             )
-        await self._session.send(text + "\n")
         wait = timeout if timeout is not None else self._timeout
+        inner = self._session._session  # noqa: SLF001 — intra-package read of whether the line was typed
         try:
-            if self._bracketed:
-                out, status = await self._session._expect_outcome(  # noqa: SLF001 — intra-package: the prompt or the launch's end
-                    self.prompt, timeout=wait, ended=self._record_exit
-                )
-            else:
-                out, status = await self._session.expect(self.prompt, timeout=wait), None
+            reply = await self._session._app_cmd(  # noqa: SLF001 — intra-package: the line, read to the prompt or the launch's end
+                text,
+                prompt=self.prompt,
+                bracketed=self._bracketed,
+                expects=answers,
+                timeout=wait,
+                log=log,
+                ended=self._record_exit,
+            )
         except (TimeoutError, asyncio.TimeoutError) as exc:
             self._broken = True
             raise AppShellTimeoutError(
                 f"{name}: prompt {self.prompt.pattern!r} not seen within {wait}s of {text!r}"
             ) from exc
-        if status is not None:
-            output = self._reduced(text, self._session._unmapped(out))  # noqa: SLF001 — intra-package: undo the terminal mapping once
+        except BaseException:
+            # Once the line's write started, a read that ended neither at the
+            # prompt nor at the END record left the application in a state
+            # nobody knows: the leave interrupts it. A line refused before it
+            # was typed leaves the application at its prompt.
+            if inner._line_started or not inner.alive:  # noqa: SLF001 — intra-package read of whether the line's write started
+                self._broken = True
+            raise
+        # The engine left out the echo and the prompt: only the ANSI
+        # sequences are removed and the terminal's mapping undone, once.
+        output = self._session._unmapped(_ANSI_RE.sub("", reply.text))  # noqa: SLF001 — intra-package: undo the terminal mapping once
+        if (status := reply.status) is not None:
             message = (
                 f"{name}: the application had exited with status {status} "
                 f"when {text!r} was sent or answered"
@@ -407,44 +505,11 @@ class AppShell:
             if output:
                 message += f": {_last_lines(output)}"
             raise AppShellExitedError(message, command=text, retcode=status, output=output)
-        # The echo and the prompt are cut on the text as read, which the
-        # prompt's pattern is written against (a `\r\n` before it); the
-        # terminal's mapping (a newline read back as CR LF) is then undone
-        # once on what is left, as for an application that exited above.
-        body = self._session._unmapped(self._strip_output(text, out))  # noqa: SLF001 — intra-package: undo the terminal mapping once
-        return parsed_result(ShellResult(status=Status.Success, command=text, output=body), parse)
+        return parsed_result(ShellResult(status=Status.Success, command=text, output=output), parse)
 
     def _record_exit(self, status: int) -> None:
         """Record that the application ended with *status*, before its text is logged."""
         self._exited = status
-
-    def _strip_output(self, text: str, out: str) -> str:
-        """Reduce a raw ``expect`` capture, which ends at the prompt, to the command's output."""
-        return self._reduced(text, out, prompt=self.prompt)
-
-    @staticmethod
-    def _reduced(text: str, body: str, *, prompt: re.Pattern[str] | None = None) -> str:
-        """Reduce *body*, read for the line *text*, to the command's output.
-
-        Removes ANSI control sequences, then, when a *prompt* is given, cuts
-        at its last match, then drops a leading echoed copy of ``text`` (apps
-        differ on whether they echo the input line). A multi-line ``text`` is
-        only echo-matched on its first line, which is acceptable for the
-        single-line commands AppShell targets.
-        """
-        body = _ANSI_RE.sub("", body)
-        if prompt is not None:
-            # The read returns data up to and including the prompt match, so
-            # the prompt is at the tail: take the last match's start as the cut.
-            last: re.Match[str] | None = None
-            for match in prompt.finditer(body):
-                last = match
-            if last is not None:
-                body = body[: last.start()]
-        first, sep, rest = body.partition("\n")
-        if sep and first.rstrip("\r") == text:
-            body = rest
-        return body
 
     async def _exit(self) -> None:
         """Leave the REPL and confirm the POSIX shell, always releasing the lock.
