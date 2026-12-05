@@ -10,7 +10,7 @@ from otto.tunnel import _tunnel_echoes as tunnel_echoes
 from otto.tunnel import check_probes, model, sentinel
 from otto.tunnel.check_probes import EchoTag, echo_sentinel
 from otto.tunnel.discovery import parse_process_discovery
-from otto.tunnel.model import Direction, Role, Tunnel, TunnelHop
+from otto.tunnel.model import Direction, Role, Tunnel, TunnelHop, TunnelSetup
 from otto.tunnel.sentinel import encode_sentinel
 from otto.utils import Status
 from tests._fixtures.paths import TESTS_ROOT
@@ -23,6 +23,16 @@ SAMPLE_TUNNEL = Tunnel(
     path=(TunnelHop("rack1-a", "eth1"), TunnelHop("rack1-b")),
     dest="10.0.0.9",
 )
+SAMPLE_TUNNEL_V2 = Tunnel(
+    protocol="udp",
+    service_port=5000,
+    path=(TunnelHop("rack1-a", "eth1"), TunnelHop("rack1-b")),
+    dest="10.0.0.9",
+    setup=TunnelSetup(carrier="socat", idle_timeout=30, delivery="10.0.0.9"),
+)
+"""The v1 sample, plus the carrier, idle timeout and delivery address that v2 records."""
+WRITTEN = {"v2": SAMPLE_TUNNEL_V2}
+"""The tunnel each declared write version's sample line was written from."""
 SAMPLE_TAG = EchoTag(
     run="a1b2c3",
     tunnel_id="tun-000000000001-5000",
@@ -44,10 +54,10 @@ class _PsHost:
         return CommandResult(status=Status.Success, output=self.listing, command=cmd, retcode=0)
 
 
-def _tunnel_v1(observations) -> None:
+def _tunnel_v1(observations, sample: Tunnel = SAMPLE_TUNNEL) -> None:
     (seen,) = observations
     assert (seen.pid, seen.age_seconds) == (530366, 25891)
-    assert seen.parsed.tunnel == SAMPLE_TUNNEL
+    assert seen.parsed.tunnel == sample
     assert (
         seen.parsed.direction,
         seen.parsed.role,
@@ -61,7 +71,12 @@ def _echo_v1(scan) -> None:
     assert [(e.pid, e.tag, e.age_s) for e in scan.echoes] == [(777, SAMPLE_TAG, 65)]
 
 
-TUNNEL_MEANING = {"v1": _tunnel_v1}
+def _tunnel_v2(observations) -> None:
+    """v1's meaning, with the carrier and the idle timeout it adds."""
+    _tunnel_v1(observations, SAMPLE_TUNNEL_V2)
+
+
+TUNNEL_MEANING = {"v1": _tunnel_v1, "v2": _tunnel_v2}
 ECHO_MEANING = {"v1": _echo_v1}
 
 
@@ -100,7 +115,7 @@ def test_every_declared_write_version_is_also_read():
 @pytest.mark.parametrize("version", model.TUNNEL_SENTINEL_WRITE_VERSIONS)
 def test_the_tunnel_writer_emits_each_declared_version_byte_for_byte(version):
     token = encode_sentinel(
-        tunnel=SAMPLE_TUNNEL,
+        tunnel=WRITTEN[version],
         direction=Direction.FWD,
         role=Role.INGRESS,
         hop_index=0,

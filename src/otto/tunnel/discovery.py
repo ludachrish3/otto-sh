@@ -9,7 +9,7 @@ must exist.
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from typing_extensions import final
@@ -18,7 +18,7 @@ from ..errors import OttoError
 from ..host.daemon import parse_ps_output, ps_scan_command
 from ..host.host import exec_own, is_dry_run
 from ..logger.mode import LogMode
-from .model import ProcKey, Tunnel
+from .model import Direction, ProcKey, Tunnel
 from .sentinel import SENTINEL_PREFIX, ParsedSentinel, parse_sentinel
 
 if TYPE_CHECKING:
@@ -247,6 +247,12 @@ class DiscoveredTunnel:
     uncertain: bool
     """True when >=1 chain host was unreachable during the scan."""
 
+    carrier_ports: dict[Direction, int] = field(default_factory=dict)
+    """Each direction's carrier port, as its observed processes record it.
+
+    Appended, because this is a public dataclass and inserting a field
+    mid-order silently rebinds positional construction instead of failing."""
+
     @property
     def status(self) -> str:
         """``ok`` / ``degraded (<present>/<expected>)``, ``?``-suffixed if uncertain."""
@@ -336,6 +342,7 @@ def group_observations(
                 missing=missing,
                 age_seconds=max(o.age_seconds for _origin, o in group),
                 uncertain=bool(chain_hosts & unreachable_set),
+                carrier_ports={o.parsed.direction: o.parsed.carrier_port for _origin, o in group},
             )
         )
     return out

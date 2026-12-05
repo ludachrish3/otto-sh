@@ -100,7 +100,7 @@ dry run test1 <-> test2: no device was contacted — nothing was read and nothin
     tcp:8080, delivering to 127.0.0.1 on test2
   would: carry fwd traffic on port 49152 and rev on 49153 — PROVISIONAL, see the first
     `not checked` line
-  would: start each process below detached, with its argv[0] replaced by an `otto-tunnel:v1`
+  would: start each process below detached, with its argv[0] replaced by an `otto-tunnel:v2`
     sentinel …
   would: test2 fwd/egress: socat TCP4-LISTEN:49152,fork,reuseaddr TCP4:127.0.0.1:8080
   would: test3 fwd/relay: socat TCP4-LISTEN:49152,fork,reuseaddr TCP4:192.168.1.12:49152

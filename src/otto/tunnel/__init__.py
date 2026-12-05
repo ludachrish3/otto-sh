@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from .model import Role as Role
     from .model import Tunnel as Tunnel
     from .model import TunnelHop as TunnelHop
+    from .model import TunnelSetup as TunnelSetup
     from .model import make_tunnel_id as make_tunnel_id
     from .sentinel import SENTINEL_PREFIX as SENTINEL_PREFIX
     from .sentinel import ParsedSentinel as ParsedSentinel
@@ -65,6 +66,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "Role": "otto.tunnel.model",
     "Tunnel": "otto.tunnel.model",
     "TunnelHop": "otto.tunnel.model",
+    "TunnelSetup": "otto.tunnel.model",
     "make_tunnel_id": "otto.tunnel.model",
     "ParsedSentinel": "otto.tunnel.sentinel",
     "SENTINEL_PREFIX": "otto.tunnel.sentinel",
@@ -107,6 +109,7 @@ __all__ = [
     "TunnelDiscovery",
     "TunnelHop",
     "TunnelNotMeasuredError",
+    "TunnelSetup",
     "add_tunnel",
     "build_carrier",
     "check_tunnel",

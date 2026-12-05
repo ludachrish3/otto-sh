@@ -2,7 +2,7 @@
 
 import pytest
 
-from otto.tunnel.model import Direction, Role, Tunnel, TunnelHop
+from otto.tunnel.model import Direction, Role, Tunnel, TunnelHop, TunnelSetup
 from otto.tunnel.sentinel import encode_sentinel, parse_sentinel
 
 TUNNEL = Tunnel(
@@ -82,8 +82,9 @@ class TestRoundTrip:
         assert parsed is not None
         assert parsed.tunnel.path[0].interface == iface
 
-    def test_segment_count_is_eleven(self) -> None:
-        assert len(_token().split(":")) == 11
+    def test_segment_count_is_fourteen(self) -> None:
+        """Prefix, version, and v2's twelve payload segments."""
+        assert len(_token().split(":")) == 14
 
 
 class TestRejection:
@@ -93,7 +94,7 @@ class TestRejection:
             "",
             "socat",
             "otto-link:v1:lnk-abc-5000:udp:a:eth0:5000:b:eth0:5000",  # v1 era: gone
-            "otto-tunnel:v2:x:udp:5000:50001:fwd:relay:1::a%40,b",  # unknown version
+            "otto-tunnel:v9:x:udp:5000:50001:fwd:relay:1::a%40,b",  # unknown version
             "otto-tunnel:v1:only:three",  # wrong segment count
         ],
     )
@@ -118,7 +119,7 @@ class TestRejection:
 
 
 class TestWireGolden:
-    def test_encode_produces_the_exact_v1_bytes(self):
+    def test_encode_produces_the_exact_v2_bytes(self):
         # STABILITY CONTRACT (spec §5): these bytes are what live processes
         # carry in argv[0]. If this test fails, the refactor broke the wire.
         tunnel = Tunnel(
@@ -135,9 +136,34 @@ class TestWireGolden:
             hop_index=0,
             carrier_port=50000,
         )
+        # No setup recorded: v2's carrier, idle-timeout and delivery segments are empty.
         assert token == (
-            "otto-tunnel:v1:tun-abc-8080:tcp:8080:50000:fwd:ingress:0::h1%2540eth0%2Ch2"
+            "otto-tunnel:v2:tun-abc-8080:tcp:8080:50000:fwd:ingress:0::h1%2540eth0%2Ch2:::"
         )
         parsed = parse_sentinel(token=token)
         assert parsed is not None
         assert parsed.tunnel == tunnel
+
+
+class TestV2Setup:
+    """What v2 adds: the carrier, the idle timeout and the delivery address (#1621)."""
+
+    _HEAD = "otto-tunnel:v2:tun-abc-8080:tcp:8080:50000:fwd:ingress:0::h1%2540eth0%2Ch2"
+
+    def test_the_three_segments_read_back_as_the_setup(self) -> None:
+        parsed = parse_sentinel(token=self._HEAD + ":socat:30:10.0.0.9")
+        assert parsed is not None
+        assert parsed.tunnel.setup == TunnelSetup("socat", 30, "10.0.0.9")
+
+    def test_an_empty_idle_timeout_is_never(self) -> None:
+        parsed = parse_sentinel(token=self._HEAD + ":socat::127.0.0.1")
+        assert parsed is not None
+        assert parsed.tunnel.setup == TunnelSetup("socat", None, "127.0.0.1")
+
+    @pytest.mark.parametrize("tail", [":socat:soon:127.0.0.1", "::30:127.0.0.1", ":::"])
+    def test_an_unreadable_setup_keeps_the_process_visible_with_none(self, tail) -> None:
+        """A process whose setup cannot be read is still listed and removable."""
+        parsed = parse_sentinel(token=self._HEAD + tail)
+        assert parsed is not None
+        assert parsed.tunnel.id == "tun-abc-8080"
+        assert parsed.tunnel.setup is None

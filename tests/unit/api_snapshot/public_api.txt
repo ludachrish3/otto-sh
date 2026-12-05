@@ -6525,6 +6525,7 @@ member	otto.tunnel:AddedTunnel.__eq__	method	sync	PK:other:-
 member	otto.tunnel:AddedTunnel.__hash__	method	sync	-
 member	otto.tunnel:AddedTunnel.carrier_fwd	field
 member	otto.tunnel:AddedTunnel.carrier_rev	field
+member	otto.tunnel:AddedTunnel.created	field
 member	otto.tunnel:AddedTunnel.plan	field
 member	otto.tunnel:AddedTunnel.tunnel	field
 abstract	otto.tunnel:AddedTunnel	@final @manifest:subclass=false
@@ -6540,6 +6541,7 @@ call	otto.tunnel:DiscoveredTunnel	sync	@manifest:construct=false
 member	otto.tunnel:DiscoveredTunnel.__eq__	method	sync	PK:other:-
 member	otto.tunnel:DiscoveredTunnel.__hash__	method	sync	-
 member	otto.tunnel:DiscoveredTunnel.age_seconds	field
+member	otto.tunnel:DiscoveredTunnel.carrier_ports	field
 member	otto.tunnel:DiscoveredTunnel.health	property:g--
 member	otto.tunnel:DiscoveredTunnel.missing	field
 member	otto.tunnel:DiscoveredTunnel.present	field
@@ -6605,6 +6607,7 @@ member	otto.tunnel:Tunnel.id	field
 member	otto.tunnel:Tunnel.path	field
 member	otto.tunnel:Tunnel.protocol	field
 member	otto.tunnel:Tunnel.service_port	field
+member	otto.tunnel:Tunnel.setup	field
 abstract	otto.tunnel:Tunnel	@final @manifest:subclass=false
 name	otto.tunnel:TunnelCarrier	class
 mro	otto.tunnel:TunnelCarrier	-
@@ -6659,8 +6662,17 @@ name	otto.tunnel:TunnelNotMeasuredError	class
 mro	otto.tunnel:TunnelNotMeasuredError	{otto.errors:OttoError} @builtin:builtins.RuntimeError @builtin:builtins.Exception @builtin:builtins.BaseException
 call	otto.tunnel:TunnelNotMeasuredError	sync	@builtin:builtins.RuntimeError
 abstract	otto.tunnel:TunnelNotMeasuredError	-
+name	otto.tunnel:TunnelSetup	class
+mro	otto.tunnel:TunnelSetup	-
+call	otto.tunnel:TunnelSetup	sync	@manifest:construct=false
+member	otto.tunnel:TunnelSetup.__eq__	method	sync	PK:other:-
+member	otto.tunnel:TunnelSetup.__hash__	method	sync	-
+member	otto.tunnel:TunnelSetup.carrier	field
+member	otto.tunnel:TunnelSetup.delivery	field
+member	otto.tunnel:TunnelSetup.idle_timeout	field
+abstract	otto.tunnel:TunnelSetup	@final @manifest:subclass=false
 name	otto.tunnel:add_tunnel	function
-call	otto.tunnel:add_tunnel	coroutine	PK:lab:- KO:hosts:- KO:port:- KO:protocol:S:"tcp" KO:dest:N KO:carrier:S:"socat" KO:idle_timeout:N
+call	otto.tunnel:add_tunnel	coroutine	PK:lab:- KO:hosts:- KO:port:- KO:protocol:S:"tcp" KO:dest:N KO:carrier:S:"socat" KO:idle_timeout:N KO:exist_ok:B:false KO:ensure:B:false
 name	otto.tunnel:build_carrier	function
 call	otto.tunnel:build_carrier	sync	KO:name:-
 name	otto.tunnel:check_tunnel	function
@@ -6963,4 +6975,4 @@ format	monitor-database	I:2	I:2
 format	monitor-export	I:1	I:1
 format	monitor-live-stream	I:1	I:1
 format	reservations-file	I:1	-
-format	tunnel-sentinel	S:"v1"	S:"v1"
+format	tunnel-sentinel	S:"v1" S:"v2"	S:"v2"

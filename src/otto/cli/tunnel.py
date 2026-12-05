@@ -206,6 +206,17 @@ async def add(
         min=1,
         help="Drop a connection or UDP flow idle this many seconds. Default: never.",
     ),
+    exist_ok: bool = typer.Option(
+        False,
+        "--exist-ok",
+        help="If this tunnel is already up, healthy and the same in every setting, "
+        "say so and succeed instead of refusing.",
+    ),
+    ensure: bool = typer.Option(
+        False,
+        "--ensure",
+        help="Like --exist-ok, and rebuild the tunnel if it is up but degraded.",
+    ),
 ) -> None:
     """Create a bidirectional tunnel along an explicit host path."""
     from ..fleet import get_lab
@@ -221,6 +232,8 @@ async def add(
             dest=dest_spec,
             carrier=carrier,
             idle_timeout=idle_timeout,
+            exist_ok=exist_ok,
+            ensure=ensure,
         )
     except (ValueError, RuntimeError) as e:
         # Known, expected failures (unknown host, ambiguous/empty interface,
@@ -242,7 +255,7 @@ async def add(
 
     _row(
         Text.assemble(
-            ("added", "green"),
+            ("added", "green") if added.created else ("already up", "green"),
             f" {t.id} ({t.path[0].host} <-> {t.path[-1].host}, via {_fmt_via(t)}, "
             f"carriers {added.carrier_fwd}/{added.carrier_rev})",
         )
