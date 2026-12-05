@@ -124,7 +124,10 @@ on an example.
   at all. See {doc}`../index`.
 - **Staying current**: `otto cov kmodcov check <dir>` exits 0 when the
   directory is current, 1 when it differs (naming the files and the otto
-  that exported them), or 2 when it is absent; run it in CI. `otto init`
+  that exported them), or 2 when it is absent; run it in CI. A file differs
+  when its content does or when it has lost or gained an execute bit, so a
+  copy of `build.sh` that can no longer run directly is named too; `export`
+  puts the bit back. `otto init`
   reports the same drift as a warning for every declared kmodcov `source`.
   Neither command notices a file that a later otto no longer ships — both
   walk only the list of files this otto currently ships — so a re-export
