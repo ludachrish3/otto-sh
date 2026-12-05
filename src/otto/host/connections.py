@@ -29,10 +29,9 @@ import contextlib
 import functools
 import logging
 import os
-import warnings
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, NoReturn, cast
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from pydantic import SecretStr
 from typing_extensions import final, override
@@ -238,68 +237,7 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-FFDH_DEPRECATION_MESSAGE = r"Diffie-Hellman over finite fields \(FFDH\) is deprecated"
-"""Regex for the one cryptography deprecation otto silences, as a prefix.
-
-cryptography 50 deprecates finite-field Diffie-Hellman and asyncssh routes
-every ``diffie-hellman-group*`` key exchange through it
-(``asyncssh/crypto/dh.py``), so the warning fires twice per handshake
-exactly when the peer is a legacy sshd that speaks nothing else. otto can do
-nothing about the peer's algorithm set; the removal the message announces is
-guarded by ``tests/unit/host/test_legacy_ssh_algorithms.py`` instead.
-"""
-
-FFDH_DEPRECATION_MODULE = r"asyncssh\.crypto\.dh"
-"""The module the warning is attributed to. The filter is scoped to it on
-purpose: the same deprecation reached from anywhere else still surfaces."""
-
 _REDACTED_CONNECT_KEYS = frozenset({"password", "passphrase"})
-
-
-def install_asyncssh_warning_filters() -> None:
-    """Silence the FFDH deprecation as raised through asyncssh's DH module.
-
-    Idempotent by content and position rather than by a module flag:
-    ``warnings.filters`` is process state that tests reset with
-    ``catch_warnings`` (a flag would then report "installed" for a list that
-    no longer holds the entry), and anyone can push an ``error`` entry in
-    front of an installed copy afterwards — pytest does exactly that per test
-    — which shadows it. So the entry is kept exactly once, and first.
-    """
-    from cryptography.utils import CryptographyDeprecationWarning
-
-    def is_ours(entry: Any) -> bool:
-        action, message, category, module, _lineno = entry
-        return (
-            action == "ignore"
-            and message is not None
-            and message.pattern == FFDH_DEPRECATION_MESSAGE
-            and category is CryptographyDeprecationWarning
-            and module is not None
-            and module.pattern == FFDH_DEPRECATION_MODULE
-        )
-
-    if warnings.filters and is_ours(warnings.filters[0]):
-        return
-    warnings.filterwarnings(
-        "ignore",
-        message=FFDH_DEPRECATION_MESSAGE,
-        category=CryptographyDeprecationWarning,
-        module=FFDH_DEPRECATION_MODULE,
-    )
-    # typeshed declares warnings.filters as a read-only Sequence; at runtime it
-    # is the live list the C module reads, and the slice keeps the entry just
-    # inserted at index 0 while dropping every stale copy behind it.
-    filter_list = cast("list[Any]", warnings.filters)
-    # This slice assignment mutates warnings.filters IN PLACE without calling
-    # warnings._filters_mutated(): harmless here because every entry the
-    # comprehension removes is a duplicate of the one already at index 0, so
-    # no filter's match outcome changes either way. Assumes warnings.filters
-    # is the live list this venv's C module reads (true on 3.10 and on GIL
-    # builds of 3.14); a free-threaded 3.14 with context-aware warnings reads
-    # the active context's list instead, not this module attribute.
-    filter_list[1:] = [entry for entry in filter_list[1:] if not is_ours(entry)]
-
 
 SSH_DEBUG_ENV_VAR = "OTTO_SSH_DEBUG"
 """The env var that raises asyncssh's debug level for one invocation (1..3)."""
@@ -422,16 +360,20 @@ async def ssh_connect(
     ``tests/unit/host/test_lazy_network_imports.py``. Every connect otto makes
     comes through here, including the hop tunnels, which is what makes it the
     right place for the two pieces of process-wide asyncssh state otto sets:
-    the FFDH deprecation filter and the ``OTTO_SSH_DEBUG`` level.
+    the cryptography deprecation filters (put back at the front of
+    ``warnings.filters``, as the FFDH one fires during the handshake; see
+    ``otto.host._asyncssh.install_asyncssh_warning_filters``) and the
+    ``OTTO_SSH_DEBUG`` level.
 
     *password* and *passphrase* (``SshOptions.passphrase``, the key
     passphrase) stay ``SecretStr`` here and are unwrapped inside the
     ``connect(...)`` call itself, so no otto frame on a failing connect's
     traceback holds a raw value (see :mod:`otto.host.secret_wire`).
     """
+    from ._asyncssh import asyncssh, install_asyncssh_warning_filters
+
     install_asyncssh_warning_filters()
     apply_ssh_debug_level()
-    from ._asyncssh import asyncssh
 
     return await asyncssh.connect(
         host,

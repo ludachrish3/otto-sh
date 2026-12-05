@@ -49,7 +49,7 @@ from dataclasses import dataclass
 import asyncssh
 import pytest
 
-from otto.host.connections import install_asyncssh_warning_filters
+from otto.host._asyncssh import install_asyncssh_warning_filters
 from tests._fixtures.ssh_algorithm_matrix import (
     CIPHER,
     COMPRESSION,
