@@ -12,9 +12,10 @@ exception; only a host that does not answer raises
 
 import statistics
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ..check.fingerprint import TUNNEL_TOOLS, HostFingerprint, check_read
+from ..check.hosts import on_every_host
 from ..check.verdict import FeatureResult, UnmeasuredReason, Verdict
 from ._tunnel_echoes import EchoStart, kill_matching, listen_command, start_echo
 from .check_probes import (
@@ -33,8 +34,20 @@ from .manage import ResolvedHop
 from .model import Role
 from .socat import parse_port_holders
 
+if TYPE_CHECKING:
+    from ..result import CommandResult
+
 LOOPBACK = "127.0.0.1"
 """Where the throwaway tunnel's egress delivers, and so where its two echoes listen."""
+
+
+class _PortLook(NamedTuple):
+    """What one endpoint's socket listing said about the service port."""
+
+    result: "CommandResult"
+    lines: list[str]
+    tunnel_id: str | None
+
 
 SERVICE_PORT_ROW = "service port"
 BUILD_ROW = "build"
@@ -224,22 +237,30 @@ async def _otto_tunnel_on(host: Any, protocol: str, port: int) -> str | None:
 async def service_port_row(endpoints: list[Any], protocol: str, port: int) -> FeatureResult:
     """Whether *port* is free for *protocol* on both endpoints — looked at, never bound."""
     cmd = listen_command(protocol)
+
+    async def look(host: Any) -> _PortLook:
+        result = await check_read(host, cmd)
+        if not result.is_ok:
+            return _PortLook(result, [], None)
+        lines = parse_port_holders(result.output, port)
+        tunnel_id = await _otto_tunnel_on(host, protocol, port) if lines else None
+        return _PortLook(result, lines, tunnel_id)
+
+    # The endpoints are two different hosts, so both are looked at once.
+    looked = await on_every_host(look(host) for host in endpoints)
     said: list[str] = []
     held: list[str] = []
     holders: list[str] = []
     blind: list[str] = []
     ids: list[str] = []
-    for host in endpoints:
-        result = await check_read(host, cmd)
+    for host, (result, lines, tunnel_id) in zip(endpoints, looked, strict=True):
         said.append(f"{host.id}: {result.output}".rstrip())
         if not result.is_ok:
             blind.append(host.id)
             continue
-        lines = parse_port_holders(result.output, port)
         held += [f"{host.id}: {line}" for line in lines]
         if lines:
             holders.append(host.id)
-            tunnel_id = await _otto_tunnel_on(host, protocol, port)
             if tunnel_id is not None:
                 ids.append(f"{tunnel_id} on {host.id}")
     commands, output = [cmd], "\n".join(said)

@@ -441,11 +441,11 @@ class TestEveryDeviceTouchInThePackageIsDeclared:
             "the failure message, never parsed for device state, and a dry run never reaches "
             "it: add_tunnel short-circuits into _plan_add above."
         ),
-        ("_kill_tunnel_on", "exec"): (
+        ("rollback_kill", "exec"): (
             "MUTATION (rollback reap). Reached only from add_tunnel's failure path, which a "
             "dry run never enters."
         ),
-        ("_reap", "exec"): (
+        ("reap_on", "exec"): (
             "MUTATION (the kill). remove_tunnel/remove_all_tunnels short-circuit into "
             "_plan_remove above it."
         ),

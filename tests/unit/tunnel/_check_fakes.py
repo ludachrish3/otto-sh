@@ -161,6 +161,8 @@ class BedHost(ScriptedHost):
     ps_fails: bool = False
     """``ps`` rejects the scan's ``-o`` fields (a busybox ``ps`` without them), so the
     sweep scan prints only its failure marker."""
+    running: int = 0
+    """This host's commands in flight right now."""
 
     def plant(self, token: str, **kw: Any) -> int:
         """Start a process tagged *token* that the check did not start; return its pid."""
@@ -180,20 +182,30 @@ class BedHost(ScriptedHost):
         """Answer from the explicit rules first, then from the simulated bed.
 
         Every call yields to the event loop while it is "running", and the bed
-        counts how many are in flight at once, so a check that overlaps two
-        probes is caught (``Bed.peak``).
+        counts how many are in flight at once (``Bed.peak``), how many on this
+        host (``Bed.host_peak``), and every traffic command (an echo launch or a
+        client send) that ran while any other command did (``Bed.overlapped``).
         """
-        assert self.bed is not None
-        self.bed.in_flight += 1
-        self.bed.peak = max(self.bed.peak, self.bed.in_flight)
+        bed = self.bed
+        assert bed is not None
+        traffic = bool(_CLIENT_RE.search(cmd) or _LAUNCH_RE.search(cmd))
+        bed.in_flight += 1
+        self.running += 1
+        bed.traffic_in_flight += traffic
+        bed.peak = max(bed.peak, bed.in_flight)
+        bed.host_peak = max(bed.host_peak, self.running)
         try:
             await asyncio.sleep(0)
+            if bed.traffic_in_flight and bed.in_flight > 1:
+                bed.overlapped.append(cmd)
             if self.block_on is not None and self.block_on in cmd:
                 self.entered.set()
                 await asyncio.Event().wait()
             return self._answer(cmd)
         finally:
-            self.bed.in_flight -= 1
+            bed.in_flight -= 1
+            self.running -= 1
+            bed.traffic_in_flight -= traffic
 
     def _answer(self, cmd: str) -> CommandResult:
         self.commands.append(cmd)
@@ -338,7 +350,12 @@ class Bed:
     """tunnel id -> the lab hosts its removal's scan could not reach."""
     in_flight: int = 0
     peak: int = 0
-    """The most host commands that were ever running at once."""
+    """The most host commands that were ever running at once, across hosts."""
+    host_peak: int = 0
+    """The most commands that were ever running at once on any one host."""
+    traffic_in_flight: int = 0
+    overlapped: list[str] = field(default_factory=list)
+    """Commands that ran while a traffic command (an echo launch or a client send) also did."""
     budget_hosts: list[list[str]] = field(default_factory=list)
     """The hosts each ``probe_port_budget`` call was asked about."""
     now: float = 0.0

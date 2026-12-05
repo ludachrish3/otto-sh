@@ -38,6 +38,7 @@ from ..check.fingerprint import (
     probe_elevation,
     probe_fingerprint,
 )
+from ..check.hosts import on_every_host
 from ..check.proven import range_labels
 from ..check.render import CheckRow, CheckSection, proven_range_line
 from ..check.sweep import (
@@ -613,10 +614,17 @@ async def check_link(
     by_host: dict[str, list[Placement]] = {}
     for placement in resolved.placements:
         by_host.setdefault(placement.host_id, []).append(placement)
-    hosts = []
-    for host_id, group in by_host.items():
-        addresses = {p.netdev: resolved.addresses[p] for p in group if p in resolved.addresses}
-        hosts.append(await _check_host(lab_host(lab, host_id), group, addresses, wanted))
+    # Each host's pass runs in a sandbox namespace of its own on that host, so
+    # the hosts are checked at once, one command at a time on each.
+    hosts = await on_every_host(
+        _check_host(
+            lab_host(lab, host_id),
+            group,
+            {p.netdev: resolved.addresses[p] for p in group if p in resolved.addresses},
+            wanted,
+        )
+        for host_id, group in by_host.items()
+    )
     if not live:
         return report(hosts)
     outcome = await run_live(

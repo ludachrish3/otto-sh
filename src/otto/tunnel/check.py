@@ -53,6 +53,7 @@ from typing_extensions import final, override
 
 from ..check.errors import CheckHostUnreachableError
 from ..check.fingerprint import TUNNEL_TOOLS, TUNNEL_VERSIONS, HostFingerprint, probe_fingerprint
+from ..check.hosts import alongside, on_every_host
 from ..check.proven import range_labels
 from ..check.render import CheckSection
 from ..check.sweep import left_line, run_age, sweepable, swept_note
@@ -430,27 +431,33 @@ async def _sweep(lab: Any, resolved: list[ResolvedHop]) -> dict[str, list[str]]:
     something was killed is scanned again, and an echo still running there
     (one this login may not signal) is named as such, never called swept.
 
+    Each step runs on every hop at once (the hops are distinct hosts), and
+    one command at a time on each hop; the tunnel removals in between go one
+    after another, since each one scans the whole lab.
+
     Removing a named tunnel scans the whole lab, the way ``otto tunnel remove``
     does. As in the teardown, only a swept host that did not answer leaves a
     removal unverified: an unrelated lab host that is down would otherwise
     pin the leftover, and re-try it, on every run for as long as it stays down.
     """
-    scans = {r.hop.host: await tagged.scan(r.host) for r in resolved}
+    scanned = await on_every_host(tagged.scan(r.host) for r in resolved)
+    scans = {r.hop.host: scan for r, scan in zip(resolved, scanned, strict=True)}
     found = _aged_by_run({host: scanned.echoes for host, scanned in scans.items()})
     every = [e for echoes in found.values() for e in echoes]
     tunnels = await _remove_leftover_tunnels(lab, every, set(found))
-    said: dict[str, list[str]] = {}
-    for r in resolved:
+
+    async def sweep_hop(r: ResolvedHop) -> list[str]:
         if not scans[r.hop.host].listed:
-            said[r.hop.host] = [tagged.could_not_list(r.hop.host)]
-            continue
+            return [tagged.could_not_list(r.hop.host)]
         echoes = found[r.hop.host]
         old = [e for e in echoes if sweepable(e.age_s) and e.tag.tunnel_id not in tunnels.kept]
         survived = await tagged.kill_confirmed(r.host, [e.pid for e in old])
-        said[r.hop.host] = [
+        return [
             _sweep_line(r.hop.host, e, tunnels, survived=survived, killed=e in old) for e in echoes
         ]
-    return said
+
+    lines = await on_every_host(sweep_hop(r) for r in resolved)
+    return {r.hop.host: said for r, said in zip(resolved, lines, strict=True)}
 
 
 @dataclass
@@ -551,8 +558,8 @@ class _Teardown:
 async def _teardown(run: _Run, tunnel_id: str, state: _ColumnState) -> _Teardown:
     """Remove the tunnel, kill this run's echoes, and re-scan every hop for survivors.
 
-    Best effort on every hop: a hop that does not answer is named, the others
-    are still cleaned, and the first such error is handed back for the caller
+    Best effort on every hop, all hops at once: a hop that does not answer is
+    named, the others are still cleaned, and the first such error is handed back for the caller
     to raise once nothing else is in flight.
 
     When the tunnel's removal does not verify clean, the echoes carrying its
@@ -599,8 +606,10 @@ async def _teardown(run: _Run, tunnel_id: str, state: _ColumnState) -> _Teardown
                 "run and name it"
             )
     keep = tunnel_id if leaked else None
-    for r in run.echo_hops:
-        cleaned = await tagged.clean_hop(r, run.token, keep_tunnel=keep)
+    cleanups = await on_every_host(
+        tagged.clean_hop(r, run.token, keep_tunnel=keep) for r in run.echo_hops
+    )
+    for r, cleaned in zip(run.echo_hops, cleanups, strict=True):
         problems += cleaned.problems
         unreachable = unreachable or cleaned.unreachable
         # A hop that did not answer, or whose ps lists nothing, shows nothing gone.
@@ -763,19 +772,27 @@ async def check_tunnel(
         lines = plan.dry_run_plan(planned, protocols, port=port, dest=dest, carrier=carrier)
         return report(dry_run_plan=lines)
     try:
-        resolved = await resolve_chain(lab, hosts)
-        dest_hop = await resolve_endpoint(lab, dest) if dest is not None else None
+        # The dest resolves alongside the chain: it is never one of the chain's hosts.
+        if dest is None:
+            resolved, dest_hop = await resolve_chain(lab, hosts), None
+        else:
+            both = await alongside(resolve_chain(lab, hosts), resolve_endpoint(lab, dest))
+            resolved, dest_hop = both.first, both.second
     except ValueError as e:
         return report(refusal=str(e), refusal_hint=REFUSAL_HINT)
     except (OSError, HostUnreachableError) as e:
         raise CheckHostUnreachableError(f"resolving {' → '.join(given)}: {e}") from e
-    fingerprints = [
-        await probe_fingerprint(r.host, tools=TUNNEL_TOOLS, versions=TUNNEL_VERSIONS)
-        for r in resolved
-    ]
-    the_dest = (
-        await _decide_dest(dest, dest_hop) if dest is not None and dest_hop is not None else None
+    # Every hop and the dest are distinct hosts (the chain names each once, and
+    # the dest is refused inside it), so they are all fingerprinted at once.
+    # Only these reads overlap: the probes that send traffic stay one at a time.
+    probes = on_every_host(
+        probe_fingerprint(r.host, tools=TUNNEL_TOOLS, versions=TUNNEL_VERSIONS) for r in resolved
     )
+    if dest is None or dest_hop is None:
+        fingerprints, the_dest = await probes, None
+    else:
+        read = await alongside(probes, _decide_dest(dest, dest_hop))
+        fingerprints, the_dest = read.first, read.second
     echo_hops = _echo_hops(resolved, the_dest)
     swept = await _sweep(lab, echo_hops)
 

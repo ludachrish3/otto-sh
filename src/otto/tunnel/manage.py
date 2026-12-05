@@ -260,10 +260,16 @@ def validate_path(lab: "LabView", specs: list[EndpointSpec]) -> None:
 async def resolve_chain(lab: "LabView", specs: list[EndpointSpec]) -> list[ResolvedHop]:
     """Resolve + validate the whole ordered chain (spec §6, §8 container rules).
 
+    Every hop resolves at once; a chain names each host once
+    (:func:`validate_path`). A refusal names the first hop, in path order,
+    that is refused.
+
     Public: ``otto tunnel check`` resolves the chain it will probe this same way.
     """
+    from ..check.hosts import on_every_host
+
     validate_path(lab, specs)
-    return [await resolve_endpoint(lab, spec) for spec in specs]
+    return await on_every_host(resolve_endpoint(lab, spec) for spec in specs)
 
 
 def _check_conflicts(discovery: TunnelDiscovery, tunnel: Tunnel) -> None:
@@ -570,20 +576,27 @@ async def probe_port_budget(resolved: list[ResolvedHop]) -> PortBudget:
 
 async def _kill_tunnel_on(hosts: list[Any], tunnel_id: str) -> None:
     """Best-effort reap of *tunnel_id*'s processes on *hosts* (rollback path)."""
+    from ..check.hosts import on_every_host
+
     observations, _unreachable = await _scan_hosts(hosts)
     by_host: dict[str, list[int]] = {}
     host_by_id = {h.id: h for h in hosts}
     for origin, obs in observations:
         if obs.parsed.tunnel.id == tunnel_id:
             by_host.setdefault(origin, []).append(obs.pid)
-    for host_id, pids in by_host.items():
-        kill_cmd = kill_command(pids)
+
+    async def rollback_kill(host_id: str, pids: list[int]) -> None:
         try:
             await exec_own(
-                host_by_id[host_id], kill_cmd, timeout=_TUNNEL_HOST_TIMEOUT, log=LogMode.QUIET
+                host_by_id[host_id],
+                kill_command(pids),
+                timeout=_TUNNEL_HOST_TIMEOUT,
+                log=LogMode.QUIET,
             )
         except Exception as e:  # noqa: BLE001 — rollback is best-effort by design
             logger.warning(f"otto tunnel: rollback reap failed on {host_id!r}: {e}")
+
+    await on_every_host(rollback_kill(host_id, pids) for host_id, pids in by_host.items())
 
 
 async def _verify_chain(
@@ -1033,6 +1046,8 @@ async def add_tunnel(
     command string does not carry it. It sits BELOW the carrier lookup and the
     protocol check, which are pure and refuse identically either way.
     """
+    from ..check.hosts import on_every_host
+
     protocol = protocol.lower()
     carrier_obj = build_carrier(name=carrier)()
     if protocol not in carrier_obj.supported_protocols:
@@ -1074,8 +1089,7 @@ async def add_tunnel(
         # The whole lab, past any project scope: a live tunnel on a host no
         # project targets still holds its id and its service port.
         _check_conflicts(await discover_tunnels(whole_lab(lab)), tunnel)
-        for r in resolved:
-            await _require_tools(r.host, carrier_obj)
+        await on_every_host(_require_tools(r.host, carrier_obj) for r in resolved)
 
         budget = await probe_port_budget(resolved)
         used = budget.used | {port}
@@ -1175,6 +1189,8 @@ class RemovedReport:
 
 async def _reap(lab: "LabView", predicate: Any) -> RemovedReport:
     """Discover, kill matching pids per host, then re-scan to verify (spec §10)."""
+    from ..check.hosts import on_every_host
+
     observations, unreachable_discovery = await discover_observations(lab)
     ids: set[str] = set()
     by_host: dict[str, list[int]] = {}
@@ -1183,26 +1199,32 @@ async def _reap(lab: "LabView", predicate: Any) -> RemovedReport:
             ids.add(obs.parsed.tunnel.id)
             by_host.setdefault(origin, []).append(obs.pid)
 
-    killed: dict[str, list[int]] = {}
-    unreachable: set[str] = set(unreachable_discovery)
-    for host_id, pids in by_host.items():
+    async def reap_on(host_id: str, pids: list[int]) -> bool:
+        """Kill *pids* on one host; whether the kill was delivered."""
         host = lab.hosts[host_id]
         kill_cmd = kill_command(pids)
         try:
             result = await exec_own(host, kill_cmd, timeout=_TUNNEL_HOST_TIMEOUT, log=LogMode.QUIET)
         except Exception as e:  # noqa: BLE001 — transparent partial reap
             logger.warning(f"otto tunnel: could not reap on host {host_id!r}: {e}")
-            unreachable.add(host_id)
-            continue
+            return False
         if result.timed_out:
             logger.warning(f"otto tunnel: timed out reaping host {host_id!r}")
-            unreachable.add(host_id)
-            continue
+            return False
         if not result.is_ok:
             logger.warning(f"otto tunnel: kill failed on host {host_id!r}: {result.output!r}")
+            return False
+        return True
+
+    # Every host's kill at once; each host gets one kill command.
+    delivered = await on_every_host(reap_on(h, pids) for h, pids in by_host.items())
+    killed: dict[str, list[int]] = {}
+    unreachable: set[str] = set(unreachable_discovery)
+    for (host_id, pids), ok in zip(by_host.items(), delivered, strict=True):
+        if ok:
+            killed[host_id] = sorted(pids)
+        else:
             unreachable.add(host_id)
-            continue
-        killed[host_id] = sorted(pids)
 
     # Post-remove verify (spec §10): re-scan only the hosts we killed on, giving
     # the killed processes the shared settle to exit before any is a survivor.
