@@ -17,10 +17,12 @@ process otto starts and whose group is stopped is the terminal's relay
 (``_pty_relay.py``), and the shell is the relay's child, leading a session of
 its own on the terminal. Its jobs get process groups of their own (job
 control), but stay in its session. The relay passes the stop on: on ``TERM``
-it sends ``TERM`` to every process of the shell's session, gives them the
-same grace (``_EXEC_REAP_TIMEOUT``, handed to the relay) to go, then hangs
-the terminal up and ``KILL``s what is left (:func:`relay_stop_wait` is how
-long otto waits for it). Where otto has to ``KILL`` the relay itself, it
+it sends ``TERM`` to every process of the shell's session and gives them the
+same grace (``_EXEC_REAP_TIMEOUT``, handed to the relay) to go. What is left
+of the grace is the shell's: it is asked to exit with its terminal still
+open, so its ``EXIT`` handler runs to its end within that. Then the relay
+hangs the terminal up and ``KILL``s what is left (:func:`relay_stop_wait` is
+how long otto waits for it). Where otto has to ``KILL`` the relay itself, it
 sweeps the shell's session with the relay's own
 :func:`~otto.host._pty_relay.kill_session`, so nothing the shell started is
 left either way. A process that left the shell's session (``setsid``) is

@@ -4260,7 +4260,8 @@ class LocalSession(_PatternReaderTransport, ShellSession):
 
         A shell that reads a terminal is the relay's child, in a session of
         its own: the ``TERM`` reaches the relay, which sends ``TERM`` to the
-        shell's whole session, gives it the grace, then hangs the terminal
+        shell's whole session, gives it the grace (what is left of it lets
+        the shell run its ``EXIT`` handler), then hangs the terminal
         up and kills what is left: every job the shell started is in it,
         whatever process group job control gave the job. A relay that has to
         be killed outright stops nothing itself; the close's ``KILL`` leg

@@ -20,9 +20,16 @@ session's is), so an application that prompts only on a terminal prompts.
 - On ``TERM`` (or ``HUP``/``INT``), or once its stdout is gone, the relay
   stops the command's session: ``TERM`` to every process of it, then up to
   *GRACE* seconds for every process but the command itself to go (an
-  interactive shell ignores ``TERM``), then it hangs the terminal up, gives
-  the command what is left of *GRACE* to exit (its ``EXIT`` handler runs),
-  and ``KILL``s what is left, sweep after sweep until none is found. A
+  interactive shell ignores ``TERM``). Then the command is asked to exit with
+  the terminal still open: one ``HUP`` (and ``CONT``, for a stopped one), and
+  the line-kill and end-of-file characters for a shell that ignores or
+  handles ``HUP``. It
+  has what is left of *GRACE* to exit, so a shell's ``EXIT`` handler runs to
+  its end within that; what the terminal prints meanwhile is dropped. Only
+  then is the terminal hung up, and what is left ``KILL``ed, sweep after
+  sweep until none is found. The terminal stays open that long because
+  closing it both ends the shell's input and signals it, in no fixed order,
+  and a shell signalled inside its ``EXIT`` handler ends without finishing it. A
   process that shows as a zombie is signalled with the rest (Linux shows one
   whose main thread exited, while its other threads run on, as a zombie) but
   is neither waited for nor counted as found. The command
@@ -49,17 +56,29 @@ import signal
 import sys
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # The terminal's end-of-file character (VEOF), typed when the relay's stdin ends.
 _EOF_BYTE = b"\x04"
 # How often the end-of-file character is typed again after stdin ended.
 _EOF_REPEAT = 0.25
+# What a stop types to a shell that did not end on ``HUP``: the line-kill
+# character (VKILL) first, since end-of-file ends a shell only on an empty line
+# and a line typed but not entered would otherwise keep it; nothing of that
+# line is run.
+_EXIT_KEYS = b"\x15" + _EOF_BYTE
 _READ_SIZE = 65536
 PID_MARK = "__OTTO_PTY_RELAY_PID__ "
 """What starts the relay's first line, before the command's process id."""
 # KILL sweeps at most, each repeated while the one before found a process.
 _KILL_SWEEPS = 10
 _STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+# Reads one :func:`_discard` makes at most, so output that never stops cannot
+# keep a stop's wait from looking at its deadline.
+_DISCARD_READS = 16
 # One poll step while the stop waits for the session to empty.
 _POLL = 0.02
 # How long one ``ps`` call may take (macOS, which has no /proc) before its
@@ -101,16 +120,25 @@ def _drain(master: int, out: int) -> None:
 
 
 def _discard(master: int) -> None:
-    """Read and drop what the terminal holds, so no writer to it blocks while the stop runs."""
+    """Read and drop what the terminal holds, so no writer to it blocks while the stop runs.
+
+    At most ``_DISCARD_READS`` reads: the caller polls, and comes back for the rest.
+    """
     with contextlib.suppress(OSError):
-        while select.select([master], [], [], 0)[0] and os.read(master, _READ_SIZE):
-            pass
+        for _ in range(_DISCARD_READS):
+            if not (select.select([master], [], [], 0)[0] and os.read(master, _READ_SIZE)):
+                return
 
 
-def _reap(pid: int, within: float) -> int | None:
-    """Wait up to *within* seconds for *pid* to end; its wait status, or ``None``."""
+def _reap(pid: int, within: float, *, each_poll: "Callable[[], None] | None" = None) -> int | None:
+    """Wait up to *within* seconds for *pid* to end; its wait status, or ``None``.
+
+    *each_poll* runs before every look at the process, the first included.
+    """
     deadline = time.monotonic() + within
     while True:
+        if each_poll is not None:
+            each_poll()
         try:
             done, status = os.waitpid(pid, os.WNOHANG)
         except ChildProcessError:  # reaped already
@@ -259,12 +287,44 @@ def _ignore_stops() -> None:
         signal.signal(sig, signal.SIG_IGN)
 
 
-def _stop(pid: int, master: int, grace: float) -> int:
-    """Stop the command's whole session: ``TERM``, the grace, hang-up, ``KILL``; the exit code.
+def _ask_to_exit(pid: int, master: int) -> "Callable[[], None]":
+    """Ask the command to exit, its terminal still open; return what each poll of the wait does.
 
-    The grace is one budget: what the session's other processes leave of it
-    after ``TERM`` is the shell's after the hangup, so its ``EXIT`` handler
-    runs; an idle shell ends on the hangup at once.
+    One ``HUP``, on which a shell runs its ``EXIT`` handler and ends, then
+    ``CONT`` so a stopped one sees it. Exactly one: a second ``HUP`` inside
+    the handler ends the shell at once, which is why the terminal is not
+    closed yet. A shell that ignores ``HUP``, or handles it and stays, exits
+    on the end of its input instead, so ``_EXIT_KEYS`` are typed too, and
+    typed again as the end-of-file character is when stdin ends (see the
+    module docstring). A shell that does neither (``ignoreeof`` on top of an
+    ignored ``HUP``) is hung up and killed when the grace is over.
+    Each poll also drops what the terminal printed, so a handler that prints
+    is never blocked.
+    """
+    with contextlib.suppress(OSError):
+        os.kill(pid, signal.SIGHUP)
+        os.kill(pid, signal.SIGCONT)
+    typed_at: list[float] = []
+
+    def poll() -> None:
+        _discard(master)
+        now = time.monotonic()
+        if not typed_at or now - typed_at[0] >= _EOF_REPEAT:
+            typed_at[:] = [now]
+            with contextlib.suppress(OSError):
+                os.write(master, _EXIT_KEYS)
+
+    return poll
+
+
+def _stop(pid: int, master: int, grace: float) -> int:
+    """Stop the command's whole session; the exit code.
+
+    ``TERM``, the grace, the ask to exit (:func:`_ask_to_exit`), and only once
+    the command has gone or the grace is over the hang-up and ``KILL``. The
+    grace is one budget: what the session's other processes leave of it after
+    ``TERM`` is the shell's after the ask, so its ``EXIT`` handler runs; an
+    idle shell ends on the ask at once.
     """
     _ignore_stops()
     deadline = time.monotonic() + grace
@@ -275,9 +335,9 @@ def _stop(pid: int, master: int, grace: float) -> int:
     while time.monotonic() < deadline and any(p != pid for p in _live(_members(pid))):
         _discard(master)
         time.sleep(_POLL)
+    status = _reap(pid, max(deadline - time.monotonic(), 0.0), each_poll=_ask_to_exit(pid, master))
     with contextlib.suppress(OSError):
-        os.close(master)  # the hangup: HUP to the shell and its foreground job
-    status = _reap(pid, max(deadline - time.monotonic(), 0.0))
+        os.close(master)  # the hangup, for what is left: HUP to the foreground job
     kill_session(pid)
     if status is None:
         status = _reap(pid, grace)
