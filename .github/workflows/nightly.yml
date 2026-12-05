@@ -339,7 +339,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: .nvmrc
       - uses: astral-sh/setup-uv@v10.3.3
@@ -401,7 +401,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
 
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -718,7 +718,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
 
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -875,7 +875,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
 
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -989,7 +989,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
 
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: .nvmrc
 
