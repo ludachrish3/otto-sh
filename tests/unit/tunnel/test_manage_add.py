@@ -19,6 +19,7 @@ from otto.tunnel.manage import (
     _require_tools,
     _verify_chain,
     add_tunnel,
+    add_tunnels,
     probe_port_budget,
 )
 from otto.tunnel.model import Direction, ProcKey, Role, Tunnel, TunnelHop, TunnelSetup
@@ -256,8 +257,9 @@ class TestAddDirectPair:
 
 
 _AB = [("a", None), ("b", None)]
-_SOCAT = TunnelSetup(carrier="socat")
-"""What a plain ``add_tunnel(lab, hosts=_AB, port=8080)`` records: socat, never idle out."""
+_SOCAT = TunnelSetup(carrier="socat", delivery="127.0.0.1")
+"""What a plain ``add_tunnel(lab, hosts=_AB, port=8080)`` records: socat, never idle
+out, delivered to the last hop's loopback."""
 
 
 def _up(tunnel: Tunnel, setup: TunnelSetup | None = _SOCAT, fwd: int = 50001) -> list[str]:
@@ -331,21 +333,141 @@ class TestExistOk:
 
     def test_every_differing_setting_is_named(self) -> None:
         path = (TunnelHop("a"), TunnelHop("b"))
-        wanted = Tunnel("tcp", 8080, path, dest="c", setup=TunnelSetup("socat", 30))
-        live = Tunnel("tcp", 8080, path, setup=TunnelSetup("other"))
+        wanted = Tunnel("tcp", 8080, path, dest="c", setup=TunnelSetup("socat", 30, "10.0.0.3"))
+        live = Tunnel("tcp", 8080, path, setup=TunnelSetup("other", None, "127.0.0.1"))
         assert manage._differences(wanted, live) == [
             "dest: wanted c, live loopback on the last hop",
             "carrier: wanted socat, live other",
             "idle timeout: wanted 30 s, live never",
+            "delivery address: wanted 10.0.0.3, live 127.0.0.1",
         ]
+
+    def test_the_same_dest_on_another_address_differs(self) -> None:
+        """The dest host's other interface, or a container dest back on a new address."""
+        path = (TunnelHop("a"), TunnelHop("b"))
+        wanted = Tunnel("tcp", 8080, path, dest="c", setup=TunnelSetup("socat", None, "10.0.1.3"))
+        live = Tunnel("tcp", 8080, path, dest="c", setup=TunnelSetup("socat", None, "10.0.0.3"))
+        assert manage._differences(wanted, live) == [
+            "delivery address: wanted 10.0.1.3, live 10.0.0.3"
+        ]
+
+    def test_ensure_touches_nothing_when_a_later_step_refuses(self) -> None:
+        """The degraded tunnel is cleared only once the whole add is known to go ahead."""
+        lab, calls, tunnel = _pair()
+        lab.hosts["a"].ps_texts = [_up(tunnel)[0]]
+        lab.hosts["a"].tools_ok = False
+        with pytest.raises(HostCommandError, match="missing"):
+            asyncio.run(add_tunnel(lab, hosts=_AB, port=8080, ensure=True))
+        assert not any(cmd.startswith("kill ") for _h, cmd in calls)
+        assert _launches(calls) == []
+
+    def test_ensure_says_so_when_the_degraded_tunnel_cannot_be_cleared(self) -> None:
+        lab, calls, tunnel = _pair()
+        a = lab.hosts["a"]
+        a.ps_texts = [_up(tunnel)[0]]
+        a.kill_fail = True
+        with pytest.raises(HostUnreachableError, match="could not clear degraded tunnel"):
+            asyncio.run(add_tunnel(lab, hosts=_AB, port=8080, ensure=True))
+        assert _launches(calls) == []
 
     def test_launched_processes_record_the_carrier_and_idle_timeout(self) -> None:
         lab, calls, tunnel = _pair()
-        live = replace(tunnel, setup=TunnelSetup("socat", 30))
+        live = replace(tunnel, setup=TunnelSetup("socat", 30, "127.0.0.1"))
         lab.hosts["a"].ps_texts = ["", _full_ps(live, "a", _LO, _LO + 1)]
         lab.hosts["b"].ps_texts = ["", _full_ps(live, "b", _LO, _LO + 1)]
         asyncio.run(add_tunnel(lab, hosts=_AB, port=8080, idle_timeout=30))
         assert {parsed.tunnel.setup for _host, parsed in _launches(calls)} == {live.setup}
+
+
+def _burst_ps(ports: list[int], host: str, setup: TunnelSetup = _SOCAT) -> str:
+    """*host*'s ``ps`` reply with a burst's tunnels up, carrier pairs lowest-first from _LO."""
+    lines = []
+    for i, port in enumerate(ports):
+        tunnel = Tunnel("tcp", port, (TunnelHop("a"), TunnelHop("b")), setup=setup)
+        fwd = _LO + 2 * i
+        lines.append(_full_ps(tunnel, host, fwd, fwd + 1, pid_start=100 + 10 * i))
+    return "\n".join(lines)
+
+
+class TestAddTunnels:
+    """``add_tunnels`` (#1619): one tunnel per port, the shared steps run once."""
+
+    def test_a_range_builds_every_tunnel_and_runs_each_shared_step_once(self) -> None:
+        lab, calls, _tunnel = _pair()
+        ports = [9001, 9002, 9003]
+        for host in ("a", "b"):
+            lab.hosts[host].ps_texts = ["", _burst_ps(ports, host)]
+        added = asyncio.run(add_tunnels(lab, hosts=_AB, ports=ports))
+        assert [a.tunnel.service_port for a in added] == ports
+        assert all(a.created for a in added)
+        pairs = {(a.carrier_fwd, a.carrier_rev) for a in added}
+        assert pairs == {(_LO, _LO + 1), (_LO + 2, _LO + 3), (_LO + 4, _LO + 5)}
+        assert len(_launches(calls)) == 12
+        for host in ("a", "b"):
+            sent = lab.hosts[host].commands
+            assert sum("command -v socat" in cmd for cmd in sent) == 1
+            assert sent.count(FREE_PORT_PROBE_COMMAND) == 1
+            assert sent.count(DISCOVERY_PS_COMMAND) == 2  # the conflict scan and one verify
+
+    def test_a_port_named_twice_is_refused_before_any_host(self) -> None:
+        lab, calls, _tunnel = _pair()
+        with pytest.raises(ValueError, match="9001 named more than once"):
+            asyncio.run(add_tunnels(lab, hosts=_AB, ports=[9001, 9002, 9001]))
+        assert calls == []
+
+    def test_exist_ok_returns_a_tunnel_already_up_and_builds_the_rest(self) -> None:
+        lab, calls, _tunnel = _pair()
+        up = Tunnel("tcp", 9001, (TunnelHop("a"), TunnelHop("b")), setup=_SOCAT)
+        for host in ("a", "b"):
+            old = _full_ps(up, host, 50001, 50002, pid_start=900)
+            lab.hosts[host].ps_texts = [old, old + "\n" + _burst_ps([9002], host)]
+        added = asyncio.run(add_tunnels(lab, hosts=_AB, ports=[9001, 9002], exist_ok=True))
+        assert [(a.tunnel.service_port, a.created) for a in added] == [(9001, False), (9002, True)]
+        assert {host for host, parsed in _launches(calls)} == {"a", "b"}
+        assert {parsed.tunnel.service_port for _h, parsed in _launches(calls)} == {9002}
+
+    def test_more_ports_than_one_add_takes_are_refused_before_any_host(self) -> None:
+        lab, calls, _tunnel = _pair()
+        with pytest.raises(ValueError, match="more than one add takes"):
+            asyncio.run(add_tunnels(lab, hosts=_AB, ports=range(1, manage.MAX_BURST + 2)))
+        assert calls == []
+
+    def test_an_ensure_burst_clears_nothing_when_another_port_is_refused(self) -> None:
+        """9001 is degraded (ensure would rebuild it), but 9002 differs: nothing changes."""
+        lab, calls, _tunnel = _pair()
+        path = (TunnelHop("a"), TunnelHop("b"))
+        degraded = Tunnel("tcp", 9001, path, setup=_SOCAT)
+        differs = Tunnel("tcp", 9002, path, setup=TunnelSetup("socat", 60, "127.0.0.1"))
+        lab.hosts["a"].ps_texts = [
+            _full_ps(degraded, "a", 50001, 50002) + "\n" + _full_ps(differs, "a", 50003, 50004)
+        ]
+        lab.hosts["b"].ps_texts = [_full_ps(differs, "b", 50003, 50004, pid_start=300)]
+        with pytest.raises(ValueError, match="idle timeout: wanted never, live 60 s"):
+            asyncio.run(add_tunnels(lab, hosts=_AB, ports=[9001, 9002], ensure=True))
+        assert not any(cmd.startswith("kill ") for _h, cmd in calls)
+        assert _launches(calls) == []
+
+    def test_a_failed_verify_rolls_back_every_tunnel_of_the_burst(self, monkeypatch) -> None:
+        monkeypatch.setattr(manage, "_VERIFY_RETRY_DELAY", 0.0)
+        lab, _calls, _tunnel = _pair()
+        a, b = lab.hosts["a"], lab.hosts["b"]
+        # Only 9001 ever shows up: 9002's processes never come up.
+        a.ps_texts, b.ps_texts = ["", _burst_ps([9001], "a")], ["", _burst_ps([9001], "b")]
+        with pytest.raises(RuntimeError, match="9002"):
+            asyncio.run(add_tunnels(lab, hosts=_AB, ports=[9001, 9002]))
+        assert any(cmd.startswith("kill ") for cmd in a.commands)
+        assert any(cmd.startswith("kill ") for cmd in b.commands)
+
+    def test_a_failed_launch_rolls_back_every_tunnel_of_the_burst(self) -> None:
+        lab, _calls, _tunnel = _pair()
+        a, b = lab.hosts["a"], lab.hosts["b"]
+        a.launch_fail_at = 2  # a's third launch: the second tunnel's first process there
+        first_up = [_burst_ps([9001], "a"), _burst_ps([9001], "b")]
+        a.ps_texts, b.ps_texts = ["", first_up[0]], ["", first_up[1]]
+        with pytest.raises(RuntimeError):
+            asyncio.run(add_tunnels(lab, hosts=_AB, ports=[9001, 9002]))
+        assert any(cmd.startswith("kill ") for cmd in a.commands)
+        assert any(cmd.startswith("kill ") for cmd in b.commands)
 
 
 class TestProtocolCase:
@@ -625,7 +747,7 @@ class TestRollback:
         verify_calls: list = []
         original = manage._verify_chain
 
-        async def counting_verify_chain(resolved: Any, t: Tunnel) -> Any:
+        async def counting_verify_chain(resolved: Any, t: list[Tunnel]) -> Any:
             verify_calls.append(1)
             return await original(resolved, t)
 
@@ -760,7 +882,7 @@ class TestRollback:
         verify_calls: list = []
         original = manage._verify_chain
 
-        async def counting_verify_chain(resolved: Any, t: Tunnel) -> Any:
+        async def counting_verify_chain(resolved: Any, t: list[Tunnel]) -> Any:
             verify_calls.append(1)
             return await original(resolved, t)
 
@@ -967,10 +1089,10 @@ class TestInternals:
             ResolvedHop(hop=TunnelHop("a"), ip="10.0.0.1", host=a),
             ResolvedHop(hop=TunnelHop("b"), ip="10.0.0.2", host=b),
         ]
-        present, unreachable = asyncio.run(_verify_chain(resolved, tunnel))
+        present, unreachable = asyncio.run(_verify_chain(resolved, [tunnel]))
         assert unreachable == ["b"]
-        assert ("a", Direction.FWD, Role.INGRESS) in present
-        assert ("b", Direction.FWD, Role.EGRESS) not in present
+        assert ("a", Direction.FWD, Role.INGRESS) in present[tunnel.id]
+        assert ("b", Direction.FWD, Role.EGRESS) not in present[tunnel.id]
 
     def test_raise_verify_failure_includes_unreachable_note(self) -> None:
         tunnel = Tunnel(protocol="tcp", service_port=8080, path=(TunnelHop("a"), TunnelHop("b")))
@@ -1116,6 +1238,14 @@ class TestAddDryRunPlansInsteadOfAccusing:
         first = added.plan.would[0]
         assert first.startswith(f"first look for a live {tunnel.id}: return it as it is")
         assert f"{degraded} when it is degraded" in first
+
+    def test_a_range_previews_each_tunnel_with_its_own_carrier_ports(self) -> None:
+        lab, calls, _tunnel = _pair()
+        with active_context(dry_run=True):
+            planned = asyncio.run(add_tunnels(lab, hosts=_AB, ports=[9001, 9002]))
+        assert calls == []
+        carried = [next(w for w in p.plan.would if w.startswith("carry")) for p in planned]
+        assert carried[0] != carried[1]
 
     def test_without_exist_ok_the_preview_does_not_look_first(self) -> None:
         lab, _calls, _tunnel = _pair()

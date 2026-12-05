@@ -5,9 +5,12 @@ The CLI is a thin consumer of ``add_tunnel`` / ``remove_tunnel`` /
 """
 
 import asyncio
+import contextlib
 import logging
 import random
-from dataclasses import dataclass
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from dataclasses import field as dc_field
 from typing import TYPE_CHECKING, Any, TypeGuard
 
@@ -468,10 +471,12 @@ class AddedTunnel:
     """A successfully added + verified tunnel — or, under ``--dry-run``, a plan."""
 
     tunnel: Tunnel
-    """The tunnel that WAS built, or (with :attr:`plan` set) the one that would
-    be. Honest in both cases: :func:`~otto.tunnel.model.make_tunnel_id` hashes
-    the ordered path, the protocol and the service port, none of which is read
-    off a device, so a preview names the id a real run would produce."""
+    """The tunnel that WAS built, the live one ``exist_ok`` found already up
+    (:attr:`created` ``False``; its carrier ports read off its processes), or,
+    with :attr:`plan` set, the one that would be. The id is honest in every
+    case: :func:`~otto.tunnel.model.make_tunnel_id` hashes the ordered path,
+    the protocol and the service port, none of which is read off a device, so
+    a preview names the id a real run would produce."""
 
     carrier_fwd: int | None
     carrier_rev: int | None
@@ -494,6 +499,8 @@ class AddedTunnel:
 
     created: bool = True
     """``False`` when ``exist_ok`` found this tunnel already up and launched nothing.
+
+    Meaningless when :attr:`plan` is set: a dry run creates nothing either way.
 
     Appended, per the rule :attr:`plan` states."""
 
@@ -580,15 +587,15 @@ async def probe_port_budget(resolved: list[ResolvedHop]) -> PortBudget:
     )
 
 
-async def _kill_tunnel_on(hosts: list[Any], tunnel_id: str) -> None:
-    """Best-effort reap of *tunnel_id*'s processes on *hosts* (rollback path)."""
+async def _kill_tunnel_on(hosts: list[Any], *tunnel_ids: str) -> None:
+    """Best-effort reap of the *tunnel_ids*' processes on *hosts* (rollback path)."""
     from ..check.hosts import on_every_host
 
     observations, _unreachable = await _scan_hosts(hosts)
     by_host: dict[str, list[int]] = {}
     host_by_id = {h.id: h for h in hosts}
     for origin, obs in observations:
-        if obs.parsed.tunnel.id == tunnel_id:
+        if obs.parsed.tunnel.id in tunnel_ids:
             by_host.setdefault(origin, []).append(obs.pid)
 
     async def rollback_kill(host_id: str, pids: list[int]) -> None:
@@ -606,15 +613,14 @@ async def _kill_tunnel_on(hosts: list[Any], tunnel_id: str) -> None:
 
 
 async def _verify_chain(
-    resolved: list[ResolvedHop], tunnel: Tunnel
-) -> tuple[set[ProcKey], list[str]]:
-    """Scan just the chain hosts; return (present, unreachable)."""
+    resolved: list[ResolvedHop], tunnels: list[Tunnel]
+) -> tuple[dict[str, set[ProcKey]], list[str]]:
+    """Scan just the chain hosts, once; return each tunnel's present processes, and unreachable."""
     observations, unreachable = await _scan_hosts([r.host for r in resolved])
-    present = {
-        (origin, obs.parsed.direction, obs.parsed.role)
-        for origin, obs in observations
-        if obs.parsed.tunnel.id == tunnel.id
-    }
+    present: dict[str, set[ProcKey]] = {t.id: set() for t in tunnels}
+    for origin, obs in observations:
+        if obs.parsed.tunnel.id in present:
+            present[obs.parsed.tunnel.id].add((origin, obs.parsed.direction, obs.parsed.role))
     return present, unreachable
 
 
@@ -869,7 +875,7 @@ def _unchecked_tools(carrier_obj: TunnelCarrier) -> str:
 _WOULD_LAUNCH_SHAPE = (
     f"start each process below detached, with its argv[0] replaced by an "
     f"`otto-tunnel:{SENTINEL_VERSION}` sentinel naming this tunnel's id, direction, role, hop "
-    "index, carrier port, carrier and idle timeout — that tag "
+    "index, carrier port, carrier, idle timeout and delivery address — that tag "
     "is the whole record, and it is how `tunnel list` and `tunnel remove` find the process "
     'again. `otto.host.daemon.launch_command` wraps each one in `bash -c \'exec -a "$1" '
     '"${@:2}"\'`, run under `systemd-run --user --collect` where that works and `setsid` '
@@ -902,8 +908,9 @@ def _would_reuse(tunnel_id: str, *, ensure: bool) -> str:
     degraded = "remove it and build it again" if ensure else "refuse it"
     return (
         f"first look for a live {tunnel_id}: return it as it is, launching nothing, when its "
-        f"dest, carrier and idle timeout match and it is healthy; {degraded} when it is "
-        "degraded; refuse it when anything differs. Otherwise"
+        f"dest, carrier, idle timeout and delivery address match and it is healthy; "
+        f"{degraded} when it is degraded; refuse it when anything differs or a hop does "
+        "not answer. Otherwise"
     )
 
 
@@ -918,8 +925,12 @@ def _plan_add(
     setup: TunnelSetup,
     exist_ok: bool = False,
     ensure: bool = False,
+    used: set[int] | None = None,
 ) -> AddedTunnel:
     """Preview :func:`add_tunnel` without contacting anything.
+
+    *used* holds the ports a burst's earlier previews took; this one's
+    carrier ports are added to it, so a range previews distinct pairs.
 
     Everything reachable here is pure — the chain's four structural refusals
     (:func:`validate_path`), per-hop address resolution for normal
@@ -952,9 +963,11 @@ def _plan_add(
         dest=dest_hop.hop.host if dest_hop else None,
         setup=setup,
     )
-    used = {port}
+    used = used if used is not None else set()
+    used.add(port)
     carrier_fwd = pick_free_port(used)
     carrier_rev = pick_free_port(used | {carrier_fwd})
+    used |= {carrier_fwd, carrier_rev}
 
     chain = " -> ".join(
         f"{p.hop.host}@{p.hop.interface}" if p.hop.interface else p.hop.host for p in planned
@@ -1034,6 +1047,10 @@ def ensure_dest_outside_chain(dest_host: str, chain_host_ids: set[str]) -> None:
         )
 
 
+MAX_BURST = 1000
+"""The most ports one :func:`add_tunnels` (``--port``) takes: each is a tunnel to launch."""
+
+
 def _differences(wanted: Tunnel, live: Tunnel) -> list[str]:
     """Each attribute *live* differs from *wanted* in, as ``<name>: wanted X, live Y``.
 
@@ -1053,6 +1070,7 @@ def _differences(wanted: Tunnel, live: Tunnel) -> list[str]:
         rows += [
             ("carrier", want.carrier, have.carrier),
             ("idle timeout", idle(want.idle_timeout), idle(have.idle_timeout)),
+            ("delivery address", want.delivery or "unknown", have.delivery or "unknown"),
         ]
     return [f"{name}: wanted {a}, live {b}" for name, a, b in rows if a != b]
 
@@ -1061,16 +1079,17 @@ def _reusable(wanted: Tunnel, live: DiscoveredTunnel, *, ensure: bool) -> bool:
     """Whether ``exist_ok`` returns *live* as it is; ``False`` when *ensure* rebuilds it.
 
     Raises:
-        ValueError: *live* differs from *wanted*, did not record its carrier
-            and idle timeout, has a hop that did not answer, or is degraded
-            without *ensure*.
+        ValueError: *live* differs from *wanted*, did not record its carrier,
+            idle timeout and delivery address, has a hop that did not answer,
+            or is degraded without *ensure*.
     """
     tid = live.tunnel.id
     remove = f"remove it first (otto tunnel remove {tid})"
     if live.tunnel.setup is None:
         raise ValueError(
-            f"tunnel {tid!r} already exists, but an otto before 0.22 launched it and did not "
-            f"record its carrier or idle timeout, so it cannot be confirmed to match; {remove}"
+            f"tunnel {tid!r} already exists, but its processes do not record their carrier, "
+            "idle timeout and delivery address (an otto before 0.22 launched it, or the record "
+            f"is unreadable), so it cannot be confirmed to match; {remove}"
         )
     diffs = _differences(wanted, live.tunnel)
     if diffs:
@@ -1091,24 +1110,30 @@ def _reusable(wanted: Tunnel, live: DiscoveredTunnel, *, ensure: bool) -> bool:
     return live.health == "ok"
 
 
-async def _clear(lab: "LabView", live: DiscoveredTunnel) -> None:
-    """Remove the degraded *live* tunnel, so ``ensure`` can build it again.
+async def _clear(lab: "LabView", degraded: list[DiscoveredTunnel]) -> None:
+    """Remove the *degraded* tunnels, in one reap, so ``ensure`` can build them again.
 
     Raises:
-        HostUnreachableError: a hop did not answer the reap.
-        HostCommandError: every hop answered, but a process of it survived the kill.
+        HostUnreachableError: the kill did not complete on a hop of one. The
+            reap does not yet tell a hop that did not answer from one whose
+            kill exited non-zero (#1645), so this covers both.
+        HostCommandError: the kill completed on every hop, but a process of
+            one survived it.
     """
     from ..lab_view import whole_lab
 
-    tid = live.tunnel.id
-    removed = await _reap(whole_lab(lab), lambda t: t.id == tid)
-    chain = {hop.host for hop in live.tunnel.path}
+    ids = {live.tunnel.id for live in degraded}
+    removed = await _reap(whole_lab(lab), lambda t: t.id in ids)
+    chain = {hop.host for live in degraded for hop in live.tunnel.path}
     lost = [host for host in removed.unreachable if host in chain]
     if removed.survivors or lost:
         left = [f"pid {pid} on {host}" for host, pid in removed.survivors]
-        left += [f"{host} did not answer" for host in lost]
+        left += [f"the kill did not complete on {host}" for host in lost]
         error = HostUnreachableError if lost else HostCommandError
-        raise error(f"could not clear degraded tunnel {tid!r} to rebuild it: {', '.join(left)}")
+        raise error(
+            f"could not clear degraded tunnel(s) {', '.join(sorted(ids))} to rebuild them: "
+            f"{', '.join(left)}"
+        )
 
 
 async def add_tunnel(
@@ -1141,10 +1166,10 @@ async def add_tunnel(
     A tunnel already up with this one's id (the same path, protocol and port)
     is refused by default. With *exist_ok*, it is returned instead, with
     :attr:`AddedTunnel.created` ``False`` and nothing launched, when every
-    other attribute matches too (dest, carrier, idle timeout) and it is
-    healthy. Any difference is refused, naming each one, and so is a tunnel
-    an otto before 0.22 launched, which did not record its carrier and idle
-    timeout. A degraded one (processes missing) is refused naming its health,
+    other attribute matches too (dest, carrier, idle timeout, delivery
+    address) and it is healthy. Any difference is refused, naming each one, and so is a tunnel
+    an otto before 0.22 launched, which did not record its carrier, idle
+    timeout and delivery address. A degraded one (processes missing) is refused naming its health,
     unless *ensure* is set: *ensure* implies *exist_ok*, and removes a
     degraded match and builds it again. A match whose health is unknown,
     because a hop did not answer, is always refused.
@@ -1157,10 +1182,66 @@ async def add_tunnel(
     command string does not carry it. It sits BELOW the carrier lookup and the
     protocol check, which are pure and refuse identically either way.
     """
+    (added,) = await add_tunnels(
+        lab,
+        hosts=hosts,
+        ports=[port],
+        protocol=protocol,
+        dest=dest,
+        carrier=carrier,
+        idle_timeout=idle_timeout,
+        exist_ok=exist_ok,
+        ensure=ensure,
+    )
+    return added
+
+
+async def add_tunnels(
+    lab: "LabView",
+    *,
+    hosts: list[EndpointSpec],
+    ports: Sequence[int],
+    protocol: str = "tcp",
+    dest: EndpointSpec | None = None,
+    carrier: str = DEFAULT_CARRIER,
+    idle_timeout: int | None = None,
+    exist_ok: bool = False,
+    ensure: bool = False,
+) -> list[AddedTunnel]:
+    """Build one tunnel per port in *ports*, all along the same path, as one burst (#1619).
+
+    Each tunnel is what :func:`add_tunnel` builds for its port, and every
+    argument means what it means there. The steps the tunnels share run once
+    for the whole burst: resolving the path, the conflict scan, the tool
+    check, the free-port probe and the post-add verify. The launches run in
+    order, each tunnel downstream-first, since every tunnel's processes sit on
+    the same hosts. Every tunnel gets carrier ports of its own.
+
+    The burst is all or nothing: a refusal is raised before anything is
+    launched, and a failed launch or verify removes every tunnel the burst
+    started. A tunnel *exist_ok* found already up is returned as it is, and
+    never removed by that rollback. One exception is *ensure*: the degraded
+    tunnels it clears are removed before the launches, so a failed launch
+    leaves them removed, not as they were. The pre-launch
+    refusals see only live otto tunnels; a port another program holds is
+    found by the verify, after the launches, and rolled back.
+
+    The result is in the order of *ports*.
+
+    Raises:
+        ValueError: *ports* is empty, names a port twice or holds more than
+            :data:`MAX_BURST`, or any refusal :func:`add_tunnel` makes, for
+            any of the ports.
+    """
     from ..check.hosts import alongside, on_every_host
 
     protocol = protocol.lower()
     carrier_obj = build_carrier(name=carrier)()
+    if not ports:
+        raise ValueError("no port given: name at least one")
+    twice = sorted(p for p, n in Counter(ports).items() if n > 1)
+    if twice:
+        raise ValueError(f"port(s) {', '.join(map(str, twice))} named more than once")
     if protocol not in carrier_obj.supported_protocols:
         supported = ", ".join(sorted(carrier_obj.supported_protocols))
         raise ValueError(
@@ -1173,20 +1254,30 @@ async def add_tunnel(
             f"idle timeout must be a whole number of seconds, at least 1 (got {idle_timeout!r});"
             " leave it unset for a tunnel that never times out"
         )
+    if len(ports) > MAX_BURST:
+        raise ValueError(
+            f"{len(ports)} ports is more than one add takes ({MAX_BURST}); add them in parts"
+        )
     exist_ok = exist_ok or ensure
     setup = TunnelSetup(carrier=carrier, idle_timeout=idle_timeout)
     if is_dry_run():
-        return _plan_add(
-            lab,
-            hosts,
-            port=port,
-            protocol=protocol,
-            dest=dest,
-            carrier_obj=carrier_obj,
-            setup=setup,
-            exist_ok=exist_ok,
-            ensure=ensure,
-        )
+        planned: list[AddedTunnel] = []
+        provisional: set[int] = set(ports)
+        for port in ports:
+            preview = _plan_add(
+                lab,
+                hosts,
+                port=port,
+                protocol=protocol,
+                dest=dest,
+                carrier_obj=carrier_obj,
+                setup=setup,
+                exist_ok=exist_ok,
+                ensure=ensure,
+                used=provisional,
+            )
+            planned.append(preview)
+        return planned
     # Every refusal lab data can make, the destination's scope included,
     # before a container hop's resolution contacts its parent.
     planned_path(lab, hosts, dest=dest)
@@ -1196,52 +1287,91 @@ async def add_tunnel(
         # The dest is never one of the chain's hosts, so it resolves alongside.
         both = await alongside(resolve_chain(lab, hosts), resolve_endpoint(lab, dest))
         resolved, dest_hop = both.first, both.second
-    tunnel = Tunnel(
-        protocol=protocol,
-        service_port=port,
-        path=tuple(r.hop for r in resolved),
-        dest=dest_hop.hop.host if dest_hop else None,
-        setup=setup,
-    )
+    setup = replace(setup, delivery=dest_hop.ip if dest_hop else _LOOPBACK)
+    tunnels = [
+        Tunnel(
+            protocol=protocol,
+            service_port=port,
+            path=tuple(r.hop for r in resolved),
+            dest=dest_hop.hop.host if dest_hop else None,
+            setup=setup,
+        )
+        for port in ports
+    ]
     from ..lab_view import whole_lab
 
-    async with _add_lock(tunnel.id):
+    async with contextlib.AsyncExitStack() as locks:
+        # In id order, so two bursts that share tunnels never wait on each other.
+        for tunnel in sorted(tunnels, key=lambda t: t.id):
+            await locks.enter_async_context(_add_lock(tunnel.id))
         # The whole lab, past any project scope: a live tunnel on a host no
         # project targets still holds its id and its service port.
         discovery = await discover_tunnels(whole_lab(lab))
-        live = next((t for t in discovery.tunnels if t.tunnel.id == tunnel.id), None)
-        if live is not None and exist_ok:
+        # Every port is judged, and every refusal made, before anything changes:
+        # a degraded tunnel --ensure would rebuild is cleared only once the
+        # whole burst is known to go ahead.
+        found: dict[str, AddedTunnel] = {}
+        degraded: list[DiscoveredTunnel] = []
+        for tunnel in tunnels:
+            live = next((t for t in discovery.tunnels if t.tunnel.id == tunnel.id), None)
+            if live is None or not exist_ok:
+                continue
             if _reusable(tunnel, live, ensure=ensure):
-                return AddedTunnel(
+                found[tunnel.id] = AddedTunnel(
                     tunnel=live.tunnel,
                     carrier_fwd=live.carrier_ports.get(Direction.FWD),
                     carrier_rev=live.carrier_ports.get(Direction.REV),
                     created=False,
                 )
-            await _clear(lab, live)
-            discovery = await discover_tunnels(whole_lab(lab))
-        _check_conflicts(discovery, tunnel)
-        await on_every_host(_require_tools(r.host, carrier_obj) for r in resolved)
+            else:
+                degraded.append(live)
+        clearing = {live.tunnel.id for live in degraded}
+        others = TunnelDiscovery(
+            [t for t in discovery.tunnels if t.tunnel.id not in clearing], discovery.unreachable
+        )
+        build = [t for t in tunnels if t.id not in found]
+        for tunnel in build:
+            _check_conflicts(others, tunnel)
+        built: dict[str, AddedTunnel] = {}
+        if build:
+            await on_every_host(_require_tools(r.host, carrier_obj) for r in resolved)
+            if degraded:
+                await _clear(lab, degraded)
+            built = await _build(resolved, dest_hop, build, carrier_obj, ports)
+    return [found.get(t.id) or built[t.id] for t in tunnels]
 
-        budget = await probe_port_budget(resolved)
-        used = budget.used | {port}
+
+async def _build(
+    resolved: list[ResolvedHop],
+    dest_hop: ResolvedHop | None,
+    tunnels: list[Tunnel],
+    carrier_obj: TunnelCarrier,
+    ports: Sequence[int],
+) -> dict[str, AddedTunnel]:
+    """Launch and verify *tunnels*, all on *resolved*; remove them all if any fails."""
+    budget = await probe_port_budget(resolved)
+    used = budget.used | set(ports)
+    carriers: dict[str, tuple[int, int]] = {}
+    for tunnel in tunnels:
         carrier_fwd = pick_random_free_port(used, _carrier_rng, lo=budget.floor)
         carrier_rev = pick_random_free_port(used | {carrier_fwd}, _carrier_rng, lo=budget.floor)
+        used |= {carrier_fwd, carrier_rev}
+        carriers[tunnel.id] = (carrier_fwd, carrier_rev)
 
-        ips = [r.ip for r in resolved]
-        deliver_fwd = dest_hop.ip if dest_hop else _LOOPBACK
-        plan = _process_plan(
-            tunnel,
-            ips,
-            carrier_fwd,
-            carrier_rev,
-            deliver_fwd,
-            carrier_obj,
-            idle_timeout=idle_timeout,
-        )
-
-        launched = False
-        try:
+    ips = [r.ip for r in resolved]
+    deliver_fwd = dest_hop.ip if dest_hop else _LOOPBACK
+    idle_timeout = tunnels[0].setup.idle_timeout if tunnels[0].setup is not None else None
+    launched = False
+    try:
+        for tunnel in tunnels:
+            plan = _process_plan(
+                tunnel,
+                ips,
+                *carriers[tunnel.id],
+                deliver_fwd,
+                carrier_obj,
+                idle_timeout=idle_timeout,
+            )
             for proc in plan:
                 sentinel = _sentinel_for(tunnel, proc)
                 host = resolved[proc.hop_index].host
@@ -1260,39 +1390,41 @@ async def add_tunnel(
                 if not result.is_ok:
                     _raise_launch_failure(resolved, proc, result)
 
-            present, unreachable = await _verify_chain(resolved, tunnel)
-            expected = tunnel.expected_processes()
-            if expected - present:
-                await asyncio.sleep(_VERIFY_RETRY_DELAY)
-                present, unreachable = await _verify_chain(resolved, tunnel)
-            missing = expected - present
+        present, unreachable = await _verify_chain(resolved, tunnels)
+        if any(t.expected_processes() - present[t.id] for t in tunnels):
+            await asyncio.sleep(_VERIFY_RETRY_DELAY)
+            present, unreachable = await _verify_chain(resolved, tunnels)
+        for tunnel in tunnels:
+            missing = tunnel.expected_processes() - present[tunnel.id]
             if missing:
                 # Before the rollback below reaps everything: the thief's
                 # socket is still there to be named, and will not be after.
-                diagnosis = await _diagnose_missing(
-                    resolved, missing, tunnel, carrier_fwd, carrier_rev
-                )
+                diagnosis = await _diagnose_missing(resolved, missing, tunnel, *carriers[tunnel.id])
                 _raise_verify_failure(tunnel, missing, unreachable, diagnosis)
-        except BaseException as exc:
-            if launched:
-                # Shielded: a Ctrl+C landing during the rollback itself must
-                # not tear it — the reap runs to completion (bounded by the
-                # teardown deadline) before the cancellation continues
-                # (chaos spec: shielded compensating actions). The caught
-                # cancellation is held, so a failing reap cannot replace it.
-                # Imported here, not at module scope: otto.lifecycle is only
-                # needed once a compensating action actually runs, and a
-                # top-level import drags it onto every CLI --help path
-                # (import-budget guard).
-                from ..lifecycle import compensate, held_cancellation
+    except BaseException as exc:
+        if launched:
+            # Shielded: a Ctrl+C landing during the rollback itself must
+            # not tear it — the reap runs to completion (bounded by the
+            # teardown deadline) before the cancellation continues
+            # (chaos spec: shielded compensating actions). The caught
+            # cancellation is held, so a failing reap cannot replace it.
+            # Imported here, not at module scope: otto.lifecycle is only
+            # needed once a compensating action actually runs, and a
+            # top-level import drags it onto every CLI --help path
+            # (import-budget guard).
+            from ..lifecycle import compensate, held_cancellation
 
-                await compensate(
-                    _kill_tunnel_on([r.host for r in resolved], tunnel.id),
-                    what=f"tunnel {tunnel.id} rollback",
-                    held=held_cancellation(exc),
-                )
-            raise
-    return AddedTunnel(tunnel=tunnel, carrier_fwd=carrier_fwd, carrier_rev=carrier_rev)
+            ids = [t.id for t in tunnels]
+            await compensate(
+                _kill_tunnel_on([r.host for r in resolved], *ids),
+                what=f"tunnel {', '.join(ids)} rollback",
+                held=held_cancellation(exc),
+            )
+        raise
+    return {
+        t.id: AddedTunnel(tunnel=t, carrier_fwd=carriers[t.id][0], carrier_rev=carriers[t.id][1])
+        for t in tunnels
+    }
 
 
 @final

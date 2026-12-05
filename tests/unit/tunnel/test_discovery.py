@@ -436,18 +436,18 @@ class TestEveryDeviceTouchInThePackageIsDeclared:
             "`getattr(host, 'is_running', None) is not None` asks whether this host HAS a "
             "probe; it never calls it, and hands the call itself to _device_running."
         ),
-        ("add_tunnel", "exec"): (
+        ("_build", "exec"): (
             "MUTATION (the launch loop). The reply is read only for is_ok/timed_out and for "
             "the failure message, never parsed for device state, and a dry run never reaches "
-            "it: add_tunnel short-circuits into _plan_add above."
+            "it: add_tunnels short-circuits into _plan_add above."
         ),
         ("rollback_kill", "exec"): (
-            "MUTATION (rollback reap). Reached only from add_tunnel's failure path, which a "
-            "dry run never enters."
+            "MUTATION (rollback reap, inside _kill_tunnel_on). Reached only from _build's "
+            "failure path, which a dry run never enters."
         ),
         ("reap_on", "exec"): (
-            "MUTATION (the kill). remove_tunnel/remove_all_tunnels short-circuit into "
-            "_plan_remove above it."
+            "MUTATION (the kill, inside _reap). remove_tunnel/remove_all_tunnels "
+            "short-circuit into _plan_remove above it."
         ),
     }
 

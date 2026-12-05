@@ -4032,6 +4032,9 @@ subclass = false
 [symbols."otto.tunnel:add_tunnel"]
 positional = ["lab"]
 
+[symbols."otto.tunnel:add_tunnels"]
+positional = ["lab"]
+
 [symbols."otto.tunnel:discover_tunnels"]
 positional = ["lab"]
 

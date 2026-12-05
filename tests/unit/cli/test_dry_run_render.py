@@ -59,7 +59,7 @@ def _invoke_tunnel_add(header: str, would: list[str], unchecked: list[str]) -> s
     with (
         active_context(dry_run=True),
         patch("otto.fleet.get_lab", return_value=object()),
-        patch("otto.cli.tunnel.add_tunnel", AsyncMock(return_value=added)),
+        patch("otto.cli.tunnel.add_tunnels", AsyncMock(return_value=[added])),
     ):
         result = runner.invoke(
             tunnel_cli.tunnel_app, ["add", "--hosts", "test1,test2", "--port", "161"]

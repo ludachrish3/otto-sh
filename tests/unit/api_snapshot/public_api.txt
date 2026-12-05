@@ -6673,6 +6673,8 @@ member	otto.tunnel:TunnelSetup.idle_timeout	field
 abstract	otto.tunnel:TunnelSetup	@final @manifest:subclass=false
 name	otto.tunnel:add_tunnel	function
 call	otto.tunnel:add_tunnel	coroutine	PK:lab:- KO:hosts:- KO:port:- KO:protocol:S:"tcp" KO:dest:N KO:carrier:S:"socat" KO:idle_timeout:N KO:exist_ok:B:false KO:ensure:B:false
+name	otto.tunnel:add_tunnels	function
+call	otto.tunnel:add_tunnels	coroutine	PK:lab:- KO:hosts:- KO:ports:- KO:protocol:S:"tcp" KO:dest:N KO:carrier:S:"socat" KO:idle_timeout:N KO:exist_ok:B:false KO:ensure:B:false
 name	otto.tunnel:build_carrier	function
 call	otto.tunnel:build_carrier	sync	KO:name:-
 name	otto.tunnel:check_tunnel	function
