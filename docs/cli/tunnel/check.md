@@ -35,8 +35,12 @@ payloads through it and checks every byte that comes back. Then it removes
 the tunnel and the echoes. Your service port is looked at, never used, so
 nothing already running on it is disturbed.
 
-It's a setup-time proof of one path, not a CI gate. Probes run one at a time,
-and every command otto sends costs a round trip to the host. The payloads
+It's a setup-time proof of one path, not a CI gate. Probes that send traffic
+run one at a time, since two UDP flows that start together through a socat
+listener can cross ([UDP limitations](add.md#udp-limitations)).
+The reads that send none (fingerprints, the sweep, the clean-up) run on every
+hop at once, one command at a time on each host. Every command otto sends
+costs a round trip to the host. The payloads
 themselves are quick: a round trip through the tunnel takes about a
 millisecond on otto's own bed, and the TCP bulk transfer takes milliseconds.
 Each UDP bulk row waits about 3 seconds by design, because UDP has no end of

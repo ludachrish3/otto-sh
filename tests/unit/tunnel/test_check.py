@@ -86,11 +86,28 @@ class TestProtocols:
         assert report.proven == "hop chain: payload-verified (tcp)"
 
     @pytest.mark.asyncio
-    async def test_no_two_host_commands_ever_overlap(self, monkeypatch) -> None:
-        """socat's UDP fork listeners cross-deliver two new flows' first datagrams (#471)."""
+    async def test_traffic_probes_run_alone(self, monkeypatch) -> None:
+        """socat's UDP fork listeners cross-deliver two new flows' first datagrams (#471).
+
+        So no echo launch or client send ever shares the bed with another command.
+        """
         the_bed = bed().install(monkeypatch)
         await check_tunnel(lab=the_bed, hosts=ABC, port=PORT)
-        assert the_bed.peak == 1
+        assert the_bed.overlapped == []
+
+    @pytest.mark.asyncio
+    async def test_every_hop_is_read_at_once_and_each_host_one_command_at_a_time(
+        self, monkeypatch
+    ) -> None:
+        """The reads that send no traffic run on every hop together (#1618).
+
+        A host's shared session is not safe for two commands at once, so no host
+        ever runs two.
+        """
+        the_bed = bed().install(monkeypatch)
+        await check_tunnel(lab=the_bed, hosts=ABC, port=PORT)
+        assert the_bed.peak == len(ABC)
+        assert the_bed.host_peak == 1
 
 
 @pytest.fixture
