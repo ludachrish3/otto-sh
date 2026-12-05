@@ -1,17 +1,29 @@
 name: Owner approval
 
-# A pull request merges on the maintainer's approval (#1631). The maintainer's
-# own pull request passes at once; anyone else's passes only while the
-# maintainer's latest deciding review approves the head commit
-# (scripts/owner_approval.py decides; main's ruleset requires this job).
+# A pull request merges on the maintainer's approval (#1631). This workflow
+# posts the `owner-approval` commit status (scripts/owner_approval.py decides):
+# - success at once on the maintainer's own pull request;
+# - pending on anyone else's (Dependabot's included) until the maintainer's
+#   latest deciding review approves the head commit;
+# - failure only on the maintainer's "Request changes".
+# A status, not this job's own result, because a job can only end green or red,
+# and "not approved yet" is waiting, not failing. This job goes red only when
+# it could not read the pull request or post the status.
 #
 # It runs on every event that can change the answer: the pull request opened,
-# pushed or reopened, and a review submitted, edited or dismissed. Every run
-# uses the pull request's own copy of this file and the script, so this guards
-# against an accident, not intent: a change to either is read closely in review
-# (docs/contributing.md, "Gating a branch before it lands").
+# pushed or reopened, and a review submitted, edited or dismissed. The pull
+# request events use `pull_request_target`, so they run main's copy of this
+# file with a token that may write a status, also for Dependabot and fork pull
+# requests. Every run checks out main and runs main's script, which judges and
+# stamps the pull request's live head; no run checks out or runs the pull
+# request's code. A review event still runs the copy of this file in the pull
+# request's merge commit (GitHub has no review event that runs main's), and on a
+# fork's pull request its token cannot write a status: there the review's run
+# fails, and the maintainer re-runs the latest `pull_request_target` run of this
+# workflow (or closes and reopens the pull request) after approving. A push does
+# not help: it makes a new head, which waits for a new approval.
 on:
-  pull_request:
+  pull_request_target:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
   pull_request_review:
@@ -24,18 +36,23 @@ concurrency:
 permissions: {}
 
 jobs:
-  owner-approval:
-    name: owner-approval
+  post:
+    name: post owner-approval status
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
+      statuses: write
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
       - name: The maintainer opened it, or approved its head
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/owner_approval.py --repo-slug "$GITHUB_REPOSITORY" --pr "${{ github.event.pull_request.number }}" --owner "${{ github.repository_owner }}" --head-sha "${{ github.event.pull_request.head.sha }}"
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          OWNER: ${{ github.repository_owner }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 scripts/owner_approval.py --repo-slug "$GITHUB_REPOSITORY" --pr "$PR_NUMBER" --owner "$OWNER" --target-url "$RUN_URL"

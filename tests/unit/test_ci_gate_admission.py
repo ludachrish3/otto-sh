@@ -99,7 +99,7 @@ def test_report_failure_waits_for_the_admission_job():
 
 
 def test_every_required_context_but_the_status_and_the_approval_is_a_declared_job():
-    """``owner-approval`` is its own workflow's job (``test_owner_approval.py`` pins it)."""
+    """``owner-approval`` is a status its own workflow posts (``test_owner_approval.py``)."""
     declared = {name for job_id, job in CI["jobs"].items() for name in _expand(job_id, job)}
     required = _required()
     elsewhere = {"local-gate", local_gate_status.OWNER_APPROVAL}
