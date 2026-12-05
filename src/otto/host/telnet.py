@@ -201,7 +201,8 @@ async def open_telnet_connection(
     Every telnet stream otto opens comes through here, so this is where the
     NVT decoding is installed (:mod:`otto.host.nvt`): the client class is the
     one ``open_connection`` would have picked (or the one a host's
-    ``telnet_options.extra`` names), with a reader that decodes ``CR NUL``
+    ``telnet_options.extra`` names), with a reader that decodes ``CR NUL`` to
+    a bare CR, and drops the NUL a server pads its own sub-negotiation with,
     before anything reads it.
 
     It is also where the stream's life begins. With *single_client* (the
@@ -232,7 +233,8 @@ async def open_telnet_connection(
     else:
         logger.warning(
             f"telnet client_factory {base!r} is not a class, so otto cannot add NVT "
-            f"decoding: a bare CR from this server will arrive as CR NUL"
+            f"decoding: a bare CR from this server will arrive as CR NUL, and the NUL it may "
+            f"send after its own sub-negotiation will reach the output"
         )
         factory = base
     record = _OpenRecord()

@@ -1,5 +1,8 @@
 """Telnet NVT decoding (RFC 854): ``CR NUL`` is a bare CR, decoded before any pattern sees it.
 
+A server's padding NUL right after its own sub-negotiation is dropped there
+too; any other NUL is data.
+
 A telnet server sends a bare carriage return as ``CR NUL``; nothing in
 telnetlib3 decodes it, so the NUL used to reach ``CommandResult.output``
 (``printf 'a\\rb'`` came back as ``'a\\x00b'`` once the CR was deleted, #713).
@@ -112,6 +115,74 @@ class TestTheTelnetReaderDecodes:
         )
         await asyncio.sleep(0)
         assert await client.reader.read(64) == b"a\rb\r\x00c\r"
+        client.connection_lost(None)
+
+
+class TestTheNulAfterASubnegotiation:
+    """A server's padding NUL right after its own ``IAC SB ... IAC SE`` never reaches a read.
+
+    Any other NUL is data, as before.
+    """
+
+    # The bytes the lab bed's telnet daemon sent when sudo ran a command on
+    # a pseudo-terminal: LFLOW RESTART_ANY, its padding NUL, then the output.
+    CAPTURED = b"\xff\xfa!\x01\xff\xf0\x00PRESENT\r\n"
+
+    @pytest.mark.asyncio
+    async def test_the_captured_bytes_read_without_the_nul(self):
+        client = _client()
+        _receive(client, self.CAPTURED + b"END")
+        got = await client.reader.readuntil_pattern(re.compile(b"END"))
+        assert got == b"PRESENT\r\nEND"
+        client.connection_lost(None)
+
+    @pytest.mark.asyncio
+    async def test_se_ending_one_chunk_and_the_nul_opening_the_next(self):
+        client = _client()
+        _receive(client, b"\xff\xfa!\x01\xff\xf0")
+        _receive(client, b"\x00PRESENT")
+        assert await client.reader.read(64) == b"PRESENT"
+        client.connection_lost(None)
+
+    @pytest.mark.asyncio
+    async def test_back_to_back_subnegotiations_each_with_its_nul(self):
+        client = _client()
+        # LFLOW RESTART_XON then LINEMODE MODE, as captured, each padded.
+        _receive(client, b'\xff\xfa!\x03\xff\xf0\x00\xff\xfa"\x01\x03\xff\xf0\x00ok')
+        assert await client.reader.read(64) == b"ok"
+        client.connection_lost(None)
+
+    @pytest.mark.asyncio
+    async def test_only_the_first_nul_after_the_se_is_padding(self):
+        client = _client()
+        _receive(client, b"\xff\xfa!\x01\xff\xf0\x00\x00a")
+        assert await client.reader.read(64) == b"\x00a"
+        client.connection_lost(None)
+
+    @pytest.mark.asyncio
+    async def test_a_nul_after_ordinary_data_is_kept(self):
+        client = _client()
+        _receive(client, b"\xff\xfa!\x01\xff\xf0a")
+        _receive(client, b"\x00b")
+        assert await client.reader.read(64) == b"a\x00b"
+        client.connection_lost(None)
+
+    @pytest.mark.asyncio
+    async def test_a_nul_after_a_three_byte_command_is_kept(self):
+        from telnetlib3.telopt import ECHO, IAC, WILL
+
+        client = _client()
+        _receive(client, IAC + WILL + ECHO + b"\x00a")
+        await asyncio.sleep(0)
+        assert await client.reader.read(64) == b"\x00a"
+        client.connection_lost(None)
+
+    @pytest.mark.asyncio
+    async def test_binary_on_keeps_the_nul_after_a_subnegotiation(self):
+        client = _client()
+        client.reader.inbinary = lambda: True
+        _receive(client, b"\xff\xfa!\x01\xff\xf0\x00a")
+        assert await client.reader.read(64) == b"\x00a"
         client.connection_lost(None)
 
 
