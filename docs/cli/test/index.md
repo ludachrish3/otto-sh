@@ -410,7 +410,9 @@ pytest, otto and the plugins otto runs with provide these markers in every
 run:
 
 `@pytest.mark.timeout(seconds)`
-: Fail the test if it runs longer than *seconds*.
+: Fail the test if it runs longer than *seconds*. In a repeated run each
+  iteration gets the whole *seconds*: setup counts toward the first
+  iteration and teardown toward the last.
 
 `@pytest.mark.retry(n)`
 : Re-run a failed test body until it passes, *n* total attempts

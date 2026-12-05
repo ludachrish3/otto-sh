@@ -1132,6 +1132,35 @@ class OttoPlugin:
         path.mkdir(parents=True, exist_ok=True)
         cast("Any", item).funcargs["test_dir"] = path
 
+    @staticmethod
+    def _restart_timeout(item: pytest.Item) -> None:
+        """Give the iteration about to run *item*'s whole ``timeout``, from now.
+
+        pytest-timeout's default timer (``func_only`` off) is armed once, in its
+        own ``pytest_runtest_protocol`` wrapper, around this hook: without a
+        restart one budget would span setup and every iteration, and once it
+        fired it would never be set again. So before each iteration after the
+        first, the timer is cancelled and set afresh through pytest-timeout's
+        own hooks and its own reading of the marker and ini, which keeps its
+        message and its method. Setup counts toward the first iteration's
+        budget and teardown toward the last one's, as in a run that does not
+        repeat. With ``func_only`` on, pytest-timeout already times each call
+        on its own, and nothing is done here; nor without pytest-timeout or a
+        timeout.
+        """
+        if not item.config.pluginmanager.has_plugin("timeout"):
+            return
+        # pytest-timeout's one reading of the marker and the ini (private, but
+        # pinned in pyproject; the stability tests break if it moves).
+        from pytest_timeout import _get_item_settings
+
+        settings = _get_item_settings(item)
+        if settings.timeout is None or settings.timeout <= 0 or settings.func_only is not False:
+            return
+        hooks = item.config.pluginmanager.hook
+        hooks.pytest_timeout_cancel_timer(item=item)
+        hooks.pytest_timeout_set_timer(item=item, settings=settings)
+
     @pytest.hookimpl(tryfirst=True)
     def pytest_runtest_protocol(
         self, item: pytest.Item, nextitem: pytest.Item | None
@@ -1201,8 +1230,9 @@ class OttoPlugin:
                     f"[bold cyan]--- {escape(item.name)} iteration {iteration + 1} ---[/bold cyan]",
                     extra={"markup": True, "emoji": False},
                 )
-            if iteration > 0:  # iteration 1's dir came from the fixture at setup
+            if iteration > 0:  # iteration 1's dir and timer came with setup
                 self._advance_test_dir(item, iteration + 1)
+                self._restart_timeout(item)
             call_and_report(item, "call", log=True)
             iteration += 1
 
