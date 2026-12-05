@@ -809,10 +809,13 @@ _MAIN_THREAD_EXITS = (
 
 def _threads_running(pid: int) -> bool:
     """Whether any thread of *pid* runs; its state alone says Z once its main thread exited."""
-    tasks = Path(f"/proc/{pid}/task")
-    if not tasks.is_dir():
+    # The listing itself answers whether the process is there: one that is reaped
+    # between a check and the listing would fail the listing.
+    try:
+        tasks = list(Path(f"/proc/{pid}/task").iterdir())
+    except OSError:
         return _running(pid) if not Path("/proc").is_dir() else False
-    for task in tasks.iterdir():
+    for task in tasks:
         with contextlib.suppress(OSError):
             stat = (task / "stat").read_text()
             if stat[stat.rfind(")") + 2] != "Z":
