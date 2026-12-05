@@ -87,4 +87,10 @@ async def test_every_root_decision_follows_the_one_rule(user, root, tmp_path):
     ko.write_bytes(b"\x00")
     await unix.load(ko)
     await unix.unload("m")
-    assert [c.kwargs["sudo"] for c in unix.run.await_args_list] == [not root, not root]
+    await unix.insmod(ko)
+    assert [c.kwargs["sudo"] for c in unix.run.await_args_list] == [not root] * 3
+
+
+@pytest.mark.parametrize(("user", "root"), [(_RULED_ROOT, True), ("root", False)])
+def test_root_work_needs_no_sudo_when_acting_as_root(user, root):
+    assert _unix_host(user).root_work_needs_sudo() is not root

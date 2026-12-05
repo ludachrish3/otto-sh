@@ -40,6 +40,7 @@ from ..declared import DeclaredEntry
 from ..result import Result
 from ..utils import Status, anchor_path
 from .kmod_tool_kind import (
+    MODULE_VERBS,
     SUDO_ASSUMED,
     elevates,
     kmodcov_tool_for,
@@ -91,7 +92,6 @@ _VALID = (
     "artifact, stage_dir, module_name, params, coverage, gcov_path, cov_dir, instrumented, "
     "debug_log_globs"
 )
-_MODULE_VERBS = ("load", "unload", "lsmod")
 _PARAMS_HINTS = {
     "gcov_prefix_strip": "a kmod's counters keep their full path: otto_kmodcov writes "
     "cov_dir plus the path the build baked in, and no strip applies"
@@ -139,11 +139,11 @@ class KmodProduct(ArtifactProduct):
         fields a subclass adds with ``@dataclass`` are already read here.
         """
         who = entry_label(entry)
-        missing = [v for v in _MODULE_VERBS if not callable(getattr(host, v, None))]
+        missing = [v for v in MODULE_VERBS if not callable(getattr(host, v, None))]
         if missing:
             raise ValueError(
                 f"[[products]] {entry.name!r}: {who} matched host {getattr(host, 'id', '?')}, "
-                "which has no load/unload/lsmod — only Unix hosts can carry a kernel module"
+                f"which has no {'/'.join(MODULE_VERBS)} — only Unix hosts can carry a kernel module"
             )
         params = dict(entry.params)
         artifact = str_param(entry, params, "artifact", required=True)
@@ -247,6 +247,7 @@ class KmodProduct(ArtifactProduct):
             name=self.module_name,
             params=params,
             dest_dir=directory,
+            delete=True,  # until Task 3 moves the staged file instead of removing it
         )
         if self.coverage == "module" and not result.is_ok and result.status is not Status.NotRun:
             # The library is in (or was already): this is the CONSUMER's own

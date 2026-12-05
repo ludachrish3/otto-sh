@@ -2595,6 +2595,10 @@ implementer = true
 [symbols."otto.host:UnixHost.glob"]
 positional = ["pattern"]
 
+[symbols."otto.host:UnixHost.insmod"]
+positional = ["path"]
+why = "implementer-facing"
+
 [symbols."otto.host:UnixHost.load"]
 positional = ["file"]
 

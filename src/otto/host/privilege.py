@@ -267,6 +267,14 @@ class PosixPrivilege(UserlandHost):
         """
         return is_root(self._acting_user(user))
 
+    def root_work_needs_sudo(self) -> bool:
+        """Whether root-only work (``insmod``, ``rmmod``, a root-owned move) needs ``sudo``.
+
+        The one answer every such site asks: ``sudo`` unless the session is
+        already root (:meth:`_acts_as_root`).
+        """
+        return not self._acts_as_root()
+
     def _su_cred(self) -> Cred | None:
         """Return the cred whose password answers ``su``, or None when none is declared.
 

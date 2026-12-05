@@ -322,6 +322,7 @@ class _AnyHost:
         self.loader = LlextHexLoader()
         self.load = AsyncMock(return_value=Result(status=Status.Success))
         self.unload = AsyncMock(return_value=Result(status=Status.Success))
+        self.insmod = AsyncMock(return_value=Result(status=Status.Success))
         self.lsmod = AsyncMock(return_value=Result(status=Status.Success, value=[]))
         self.dev_tools: list = []
         self.products: list = []

@@ -68,6 +68,7 @@ def _kmod_product() -> kmod_kind.KmodProduct:
         load=AsyncMock(),
         unload=AsyncMock(),
         lsmod=AsyncMock(),
+        insmod=AsyncMock(),
         dev_tools=[],
         products=[],
     )

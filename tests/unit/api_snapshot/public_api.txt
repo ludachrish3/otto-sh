@@ -2103,6 +2103,7 @@ member	otto.host:DockerContainerHost.remove_staged_files	method	coroutine	KO:own
 member	otto.host:DockerContainerHost.remove_toolchain_tools	method	coroutine	-
 member	otto.host:DockerContainerHost.resources	field
 member	otto.host:DockerContainerHost.rm	method	coroutine	PK:path:- KO:recursive:B:false KO:force:B:false
+member	otto.host:DockerContainerHost.root_work_needs_sudo	method	sync	-
 member	otto.host:DockerContainerHost.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:DockerContainerHost.run_login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:DockerContainerHost.run_logout	method	coroutine	-
@@ -2859,6 +2860,7 @@ member	otto.host:LocalHost.remove_staged_files	method	coroutine	KO:owner:N
 member	otto.host:LocalHost.remove_toolchain_tools	method	coroutine	-
 member	otto.host:LocalHost.resources	field
 member	otto.host:LocalHost.rm	method	coroutine	PK:path:- KO:recursive:B:false KO:force:B:false
+member	otto.host:LocalHost.root_work_needs_sudo	method	sync	-
 member	otto.host:LocalHost.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:LocalHost.run_login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:LocalHost.run_logout	method	coroutine	-
@@ -2971,6 +2973,7 @@ mro	otto.host:PosixPrivilege	-
 call	otto.host:PosixPrivilege	sync	@manifest:construct=false
 member	otto.host:PosixPrivilege.as_user	method	asyncgen	KO:user:S:"root" KO:password:N
 member	otto.host:PosixPrivilege.probe	method	coroutine	KO:user:N KO:scan_ports:N
+member	otto.host:PosixPrivilege.root_work_needs_sudo	method	sync	-
 member	otto.host:PosixPrivilege.switch_user	method	coroutine	KO:user:S:"" KO:password:N
 member	otto.host:PosixPrivilege.userland	method	sync	-
 abstract	otto.host:PosixPrivilege	@manifest:subclass=false
@@ -3568,6 +3571,7 @@ member	otto.host:UnixHost.hw_version	field
 member	otto.host:UnixHost.id	field
 member	otto.host:UnixHost.impairer	field
 member	otto.host:UnixHost.init_timeout	field
+member	otto.host:UnixHost.insmod	method	coroutine	PK:path:- KO:params:S:"" KO:name:N
 member	otto.host:UnixHost.install	method	coroutine	KO:stage_only:B:false KO:owner:N
 member	otto.host:UnixHost.install_dev_tools	method	coroutine	KO:owner:N
 member	otto.host:UnixHost.install_product	method	coroutine	PK:product:-
@@ -3584,7 +3588,7 @@ member	otto.host:UnixHost.is_virtual	field
 member	otto.host:UnixHost.lab_entry	field
 member	otto.host:UnixHost.lab_info	field
 member	otto.host:UnixHost.landing_frame	field
-member	otto.host:UnixHost.load	method	coroutine	PK:file:- KO:name:N KO:params:S:"" KO:dest_dir:N KO:show_progress:B:false
+member	otto.host:UnixHost.load	method	coroutine	PK:file:- KO:name:N KO:params:S:"" KO:delete:B:false KO:dest_dir:N KO:show_progress:B:false
 member	otto.host:UnixHost.log	field
 member	otto.host:UnixHost.log_dest	method	sync	KO:dest:N
 member	otto.host:UnixHost.login	method	coroutine	KO:user:N KO:force:B:false
@@ -3618,6 +3622,7 @@ member	otto.host:UnixHost.remove_staged_files	method	coroutine	KO:owner:N
 member	otto.host:UnixHost.remove_toolchain_tools	method	coroutine	-
 member	otto.host:UnixHost.resources	field
 member	otto.host:UnixHost.rm	method	coroutine	PK:path:- KO:recursive:B:false KO:force:B:false
+member	otto.host:UnixHost.root_work_needs_sudo	method	sync	-
 member	otto.host:UnixHost.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:UnixHost.run_login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:UnixHost.run_logout	method	coroutine	-
