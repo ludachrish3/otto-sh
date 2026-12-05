@@ -29,6 +29,7 @@ from ..registry import Ref, resolved
 from ..utils import anchor_path
 from .dev_tool import ShellTool
 from .product import (
+    PRODUCT_KINDS,
     Product,
     ShellProduct,
     cov_dir_of_name,
@@ -663,6 +664,30 @@ def resolve_product_class(entry: DeclaredEntry) -> "BuildsFromEntry[Product]":
     The registry runs this before any match, so a typo'd path fails every ingest.
     """
     return _resolve_kind_class(entry, "products")
+
+
+def declared_install_order(entry: DeclaredEntry) -> int:
+    """Return the install wave a ``[[products]]`` entry declares, without building it.
+
+    The entry's own ``install_order``, else the class default of the class it
+    names: its ``class =``, or its kind's registered class (only that kind is
+    looked up, as the build does), else 0. The build stamps the same entry
+    value over the same class default (``otto.declared``'s kind builder), so the
+    two agree unless a kind's factory sets ``install_order`` itself; the lab
+    view of ``otto --list-products`` reads the built product instead.
+
+    Raises:
+        ValueError: If the entry's kind is unknown or its ``class =`` does not resolve.
+        ImportError: If the kind's registered class does not import.
+    """
+    if entry.install_order is not None:
+        return entry.install_order
+    if entry.cls is not None:
+        cls = cast("type[Product]", resolve_product_class(entry))
+    else:
+        kind_class = PRODUCT_KINDS.get(entry.kind or "").kind_class
+        cls = cast("type[Product]", resolved(kind_class)) if kind_class is not None else Product
+    return cls.install_order
 
 
 def resolve_dev_tool_class(entry: DeclaredEntry) -> "BuildsFromEntry[DevTool]":

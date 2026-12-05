@@ -168,3 +168,9 @@ id = "tunnel-add-port-range"
 ask = "I need tunnels on ports 10000 through 10010 along the same hosts. Do I have to run the add command eleven times?"
 answers = ["cli/tunnel/add"]
 source = "a task for #1619: one otto tunnel add for a list or range of ports"
+
+[[task]]
+id = "see-product-waves"
+ask = "Before installing anything, how can I check which install wave each of my products is in?"
+answers = ["cli/selecting-a-lab", "cli/dry-run"]
+source = "a task for #1612: the wave column of --list-products"

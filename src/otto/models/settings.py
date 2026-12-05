@@ -1319,6 +1319,16 @@ class ProjectScopeSpec(OttoModel):
         return v
 
 
+def _install_order_refusal(name: object, seam: str) -> str:
+    """Return the one refusal of ``install_order`` outside ``[[products]]``."""
+    return f"entry {name!r}: install_order is for [[products]] only, not [[{seam}]]"
+
+
+def _forbid_install_order(schema: dict[str, Any]) -> None:
+    """Mark ``install_order`` as forbidden in a ``[[dev_tools]]`` entry's JSON Schema."""
+    schema.setdefault("properties", {})["install_order"] = False
+
+
 class DeclaredEntrySpec(OttoModel):
     """Boundary spec for one ``[[products]]``/``[[dev_tools]]`` entry.
 
@@ -1378,9 +1388,7 @@ class DeclaredEntrySpec(OttoModel):
     def to_runtime(self, *, owner: str, base_dir: Path, seam: str) -> DeclaredEntry:
         """Build the runtime entry; extras become the kind's params, verbatim."""
         if self.install_order is not None and seam != "products":
-            raise ValueError(
-                f"entry {self.name!r}: install_order is for [[products]] only, not [[{seam}]]"
-            )
+            raise ValueError(_install_order_refusal(self.name, seam))
         return DeclaredEntry(
             name=self.name,
             kind=self.kind,
@@ -1393,6 +1401,24 @@ class DeclaredEntrySpec(OttoModel):
             match=dict(self.match),
             params=dict(self.model_extra or {}),
         )
+
+
+class DevToolEntrySpec(DeclaredEntrySpec):
+    """Boundary spec for one ``[[dev_tools]]`` entry: the products spec without ``install_order``.
+
+    Dev tools install one after another, with no waves, so the key is refused
+    at parse and marked forbidden in the exported JSON Schema, where an editor
+    flags it as typed.
+    """
+
+    model_config = ConfigDict(extra="allow", json_schema_extra=_forbid_install_order)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_install_order(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("install_order") is not None:
+            raise ValueError(_install_order_refusal(data.get("name"), "dev_tools"))
+        return data
 
 
 @final
@@ -1454,7 +1480,7 @@ class SettingsModel(OttoModel):
     products: list[DeclaredEntrySpec] = Field(default_factory=list)
     """``[[products]]`` — settings-declared products (spec 2026-09-01
     declared-products-tools §2); converted per-project by ``Project.parse_settings``."""
-    dev_tools: list[DeclaredEntrySpec] = Field(default_factory=list)
+    dev_tools: list[DevToolEntrySpec] = Field(default_factory=list)
     """``[[dev_tools]]`` — the identical schema feeding the dev-tool seam."""
 
     @model_validator(mode="before")

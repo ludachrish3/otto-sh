@@ -209,10 +209,10 @@ def listed_products(stdout: str) -> dict[str, list[str]]:
     products: dict[str, list[str]] = {}
     for line in table.splitlines():
         cells = [cell.strip() for cell in line.split("│")[1:-1]]
-        if len(cells) != 8 or cells[0] in ("", "name"):
+        if len(cells) != 9 or cells[0] in ("", "name"):
             continue
         assert not any(cell.endswith("…") for cell in cells), f"an elided cell: {line}"
-        products[cells[0]] = cells[5].split(", ")
+        products[cells[0]] = cells[6].split(", ")
     return products
 
 

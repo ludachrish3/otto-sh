@@ -80,17 +80,39 @@ class ArtifactProduct(ShellProduct):
         return True
 
 
-def _entry(project, name, kind="shell", *, seam="products", match=None, variant=None, **params):
+class WaveThreeProduct(ArtifactProduct):
+    """A product class whose own default puts it in wave 3."""
+
+    install_order = 3
+
+
+MOD = "tests.unit.host.test_listing"
+
+
+def _entry(
+    project,
+    name,
+    kind="shell",
+    *,
+    seam="products",
+    match=None,
+    variant=None,
+    install_order=None,
+    cls=None,
+    **params,
+):
     root = ROOT1 if project == "project1" else ROOT2
     return DeclaredEntry(
         name=name,
-        kind=kind,
+        kind=None if cls else kind,
         seam=seam,
         owner=project,
         base_dir=root,
         match=match or {},
         params=params,
         variant=variant,
+        install_order=install_order,
+        cls=cls,
     )
 
 
@@ -201,6 +223,32 @@ def test_dev_tools_seam_reads_the_dev_tool_entries():
     ]
     assert [r.name for r in listing.declared_rows(projects, "dev_tools")] == ["t"]
     assert [r.name for r in listing.declared_rows(projects, "products")] == ["p"]
+
+
+def test_a_declared_products_wave_is_the_one_the_dry_run_prints():
+    """The entry's install_order, else its class's default, else 0; dev tools have none."""
+    projects = [
+        _project(
+            "project1",
+            products=[
+                _entry("project1", "plain", artifact="p"),
+                _entry("project1", "set", artifact="s", install_order=-1),
+                _entry("project1", "classed", cls=f"{MOD}:WaveThreeProduct", artifact="c"),
+                _entry(
+                    "project1", "both", cls=f"{MOD}:WaveThreeProduct", artifact="b", install_order=7
+                ),
+            ],
+            dev_tools=[_entry("project1", "t", seam="dev_tools", artifact="tools/t.sh")],
+        )
+    ]
+    rows = listing.declared_rows(projects, "products")
+    assert [(r.name, r.wave) for r in rows] == [
+        ("plain", "0"),
+        ("set", "-1"),
+        ("classed", "3"),
+        ("both", "7"),
+    ]
+    assert [r.wave for r in listing.declared_rows(projects, "dev_tools")] == [""]
 
 
 def test_provider_note_names_module_and_qualname_per_registering_project():
@@ -394,6 +442,67 @@ def test_dev_tools_seam_lists_the_dev_tool_rows(ingest):
     ]
     lab = ingest(projects, [_host("test1")])
     assert [r.name for r in listing.lab_rows(lab, projects, "dev_tools").rows] == ["t"]
+    assert [r.wave for r in listing.lab_rows(lab, projects, "dev_tools").rows] == [""]
+
+
+WAVE_CASES = [
+    {},
+    {"install_order": 2},
+    {"install_order": -1},
+    {"cls": f"{MOD}:WaveThreeProduct"},
+    {"cls": f"{MOD}:WaveThreeProduct", "install_order": 7},
+]
+
+
+@pytest.mark.parametrize("keys", WAVE_CASES)
+def test_both_views_print_the_same_wave_for_one_entry(ingest, keys):
+    """The settings view predicts the wave the lab view reads off the built product."""
+    projects = [_project("project1", products=[_entry("project1", "p", artifact="p", **keys)])]
+    [declared] = listing.declared_rows(projects, "products")
+    [built] = listing.lab_rows(ingest(projects, [_host("test1")]), projects, "products").rows
+    assert declared.wave == built.wave
+
+
+@pytest.mark.parametrize(
+    "keys", [{"cls": f"{MOD}:NoSuchClass"}, {"kind": "no_such_kind"}], ids=["class", "kind"]
+)
+def test_an_entry_whose_class_or_kind_does_not_resolve_reads_unknown(keys):
+    projects = [_project("project1", products=[_entry("project1", "p", artifact="p", **keys)])]
+    assert [r.wave for r in listing.declared_rows(projects, "products")] == [listing.UNKNOWN_WAVE]
+
+
+def test_the_settings_view_imports_no_kind_an_entry_does_not_name(monkeypatch):
+    import sys
+
+    from otto.host.product import register_product_kind
+    from otto.registry import Ref
+
+    unimported = "tests._fixtures.class_products_unimported"
+    monkeypatch.delitem(sys.modules, unimported, raising=False)
+    register_product_kind(
+        "unimported",
+        Ref(target=f"{unimported}:unimported_kind"),
+        kind_class=Ref(target=f"{unimported}:UnimportedProduct"),
+    )
+    projects = [_project("project1", products=[_entry("project1", "p", artifact="p")])]
+    assert [r.wave for r in listing.declared_rows(projects, "products")] == ["0"]
+    assert unimported not in sys.modules
+
+
+def test_a_built_products_wave_is_its_install_order(ingest):
+    projects = [
+        _project(
+            "project1",
+            products=[
+                _entry("project1", "plain", artifact="p"),
+                _entry("project1", "late", artifact="l", install_order=2),
+                _entry("project1", "classed", cls=f"{MOD}:WaveThreeProduct", artifact="c"),
+            ],
+        )
+    ]
+    lab = ingest(projects, [_host("test1")])
+    rows = listing.lab_rows(lab, projects, "products").rows
+    assert [(r.name, r.wave) for r in rows] == [("plain", "0"), ("late", "2"), ("classed", "3")]
 
 
 # ── The three "not used" reasons, and the shadowed provider ───────────────────

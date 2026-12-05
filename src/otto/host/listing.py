@@ -86,6 +86,11 @@ class DeclaredRow:
     artifact: str
     """The entry's artifact path (or image) as declared; empty when the kind has none."""
 
+    wave: str = ""
+    """The entry's declared install wave (:func:`~otto.host.shell_kind.declared_install_order`),
+    the ``wave <n>`` of the install preview; empty for a dev tool, and
+    :data:`UNKNOWN_WAVE` when the entry's kind or class does not resolve."""
+
 
 @dataclass
 class LabRow:
@@ -109,6 +114,10 @@ class LabRow:
     stage_dir: str
     """Declared dir, else the host's ``default_dest_dir``, else :data:`LOGIN_HOME_CELL`;
     empty for a kind that stages nothing."""
+
+    wave: str = ""
+    """The built product's ``install_order``, the ``wave <n>`` of the install preview;
+    empty for a dev tool."""
 
 
 @dataclass
@@ -218,6 +227,37 @@ def _declared_instrumented(entry: DeclaredEntry) -> str:
     return _VERDICT.get(scan_for_instrumentation(path), "unknown")  # type: ignore[arg-type]
 
 
+UNKNOWN_WAVE = "unknown"
+"""The wave cell of an entry whose kind or class does not resolve (the lab load says why)."""
+
+
+def has_waves(seam: str) -> bool:
+    """Report whether *seam*'s items install in waves: products do, dev tools do not."""
+    return seam == "products"
+
+
+def _declared_wave(entry: DeclaredEntry, seam: str) -> str:
+    """Return the wave cell of a declared entry: empty without waves, else its declared wave.
+
+    :data:`UNKNOWN_WAVE` when the entry's kind or class does not resolve, the
+    failures :func:`~otto.host.shell_kind.declared_install_order` raises and a
+    lab load reports in full.
+    """
+    if not has_waves(seam):
+        return ""
+    from .shell_kind import declared_install_order
+
+    try:
+        return str(declared_install_order(entry))
+    except (ValueError, ImportError, AttributeError, TypeError):
+        return UNKNOWN_WAVE
+
+
+def _built_wave(item: Any, seam: str) -> str:
+    """Return the wave cell of a built product; empty without waves."""
+    return str(item.install_order) if has_waves(seam) else ""
+
+
 def declared_rows(projects: list[Any], seam: str) -> list[DeclaredRow]:
     """One row per *seam* entry across *projects*: project order, then declaration order."""
     return [
@@ -229,6 +269,7 @@ def declared_rows(projects: list[Any], seam: str) -> list[DeclaredRow]:
             project=project.name,
             match=_match_cell(entry.match),
             artifact=_declared_artifact(entry),
+            wave=_declared_wave(entry, seam),
         )
         for project in projects
         for entry in _entries(project, seam)
@@ -375,7 +416,7 @@ def lab_rows(lab: Any, projects: list[Any], seam: str) -> LabListing:
     gets no row and no ``unused`` line.
 
     One row per distinct (project, name, kind, variant, instrumented, artifact,
-    stage dir), rows in order of first appearance walking the lab's hosts,
+    stage dir, wave), rows in order of first appearance walking the lab's hosts,
     each carrying the ids of the hosts that have it. ``unused`` lists declared
     entries that built on no host (with the reason), then provider instances
     dropped for a taken name that no host carried. Reads recorded state only:
@@ -384,7 +425,7 @@ def lab_rows(lab: Any, projects: list[Any], seam: str) -> LabListing:
     hosts = list(lab.hosts.values())
     names = {p.name for p in projects}
     roots = {r.name: Path(r.root) for r in projects if getattr(r, "root", None) is not None}
-    by_key: dict[tuple[str, str, str, str, str, str, str], LabRow] = {}
+    by_key: dict[tuple[str, str, str, str, str, str, str, str], LabRow] = {}
     # Each host builds its own instance of a shared definition; scan an artifact
     # once per listing, not once per host that carries it. A definition is the
     # entry that built it, or — for a provider instance — its class, name and
@@ -408,11 +449,20 @@ def lab_rows(lab: Any, projects: list[Any], seam: str) -> LabListing:
             if memo_key not in instrumented_memo:
                 instrumented_memo[memo_key] = instrumented_cell(item)
             instrumented = instrumented_memo[memo_key]
-            key = (project, item.name, kind, variant, instrumented, artifact, stage)
+            wave = _built_wave(item, seam)
+            key = (project, item.name, kind, variant, instrumented, artifact, stage, wave)
             row = by_key.get(key)
             if row is None:
                 by_key[key] = LabRow(
-                    item.name, kind, variant, instrumented, project, [host.id], artifact, stage
+                    item.name,
+                    kind,
+                    variant,
+                    instrumented,
+                    project,
+                    [host.id],
+                    artifact,
+                    stage,
+                    wave=wave,
                 )
             elif host.id not in row.hosts:
                 row.hosts.append(host.id)
