@@ -42,6 +42,7 @@ class _Host(SimpleNamespace):
         self.login_home = _login_home
         self.load = AsyncMock(return_value=Result(status=Status.Success))
         self.unload = AsyncMock(return_value=Result(status=Status.Success))
+        self.insmod = AsyncMock(return_value=Result(status=Status.Success))
         self.lsmod = AsyncMock(return_value=Result(status=Status.Success, value=list(loaded)))
         self.dev_tools = []
         self.products = []
@@ -106,6 +107,7 @@ async def test_kmod_tool_stage_is_a_noop_and_install_loads_with_params():
         name="tracer",
         params="debug=1",
         dest_dir=Path("/home/tester"),
+        delete=True,
     )
 
 
@@ -253,7 +255,11 @@ async def test_kmodcov_install_checks_the_interface_before_loading(tmp_path: Pat
     _fake_ko(tmp_path).rename(tmp_path / "later.ko")
     assert (await tool.install(host)).is_ok
     host.load.assert_awaited_once_with(
-        tmp_path / "later.ko", name="otto_kmodcov", params="", dest_dir=Path("/home/tester")
+        tmp_path / "later.ko",
+        name="otto_kmodcov",
+        params="",
+        dest_dir=Path("/home/tester"),
+        delete=True,
     )
 
 

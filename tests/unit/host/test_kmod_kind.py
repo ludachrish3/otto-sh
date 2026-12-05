@@ -46,6 +46,7 @@ class _KmodHost(SimpleNamespace):
         self.login_home = _login_home
         self.load = AsyncMock(return_value=Result(status=Status.Success))
         self.unload = AsyncMock(return_value=Result(status=Status.Success))
+        self.insmod = AsyncMock(return_value=Result(status=Status.Success))
         self.lsmod = AsyncMock(return_value=Result(status=Status.Success, value=list(loaded)))
         self.run_calls: list[tuple[str, dict]] = []
         self.exec_calls: list[tuple[str, dict]] = []
@@ -230,9 +231,20 @@ def test_the_cov_dir_refusal_names_the_new_parameter_only():
 
 def test_kmod_refuses_a_host_without_the_module_verbs():
     host = SimpleNamespace(id="board1", products=[])
-    match = r"'demo': kind 'kmod' matched host board1, which has no load/unload/lsmod"
+    match = r"'demo': kind 'kmod' matched host board1, which has no load/unload/lsmod/insmod"
     with pytest.raises(ValueError, match=match):
         resolved(product_mod.PRODUCT_KINDS.get("kmod").factory)(_entry(), host)
+
+
+def test_a_host_without_insmod_cannot_carry_a_kmod_product_or_tool():
+    from otto.host.kmod_tool_kind import MODULE_VERBS, _require_module_verbs
+
+    verbs = {v: (lambda: None) for v in MODULE_VERBS if v != "insmod"}
+    host = SimpleNamespace(id="board1", products=[], **verbs)
+    with pytest.raises(ValueError, match=r"board1.*no load/unload/lsmod/insmod"):
+        resolved(product_mod.PRODUCT_KINDS.get("kmod").factory)(_entry(), host)
+    with pytest.raises(ValueError, match=r"board1.*no load/unload/lsmod/insmod"):
+        _require_module_verbs(_entry(), host)
 
 
 # ── verbs ────────────────────────────────────────────────────────────────────
@@ -249,6 +261,7 @@ async def test_kmod_stage_is_a_noop_and_install_loads_with_params():
         name="otto_kmod_demo",
         params="debug=1",
         dest_dir=Path("/home/tester"),  # no host default: the login home
+        delete=True,
     )
 
 
@@ -368,7 +381,7 @@ async def test_kmod_module_install_failure_after_the_library_loaded_is_the_consu
     host = _KmodHost(loaded=["ext4"])
     _attach_kmodcov(host, tmp_path)
 
-    async def _load(file, *, name, params="", dest_dir=None):
+    async def _load(file, *, name, params="", dest_dir=None, delete=False):
         if name == "otto_kmodcov":
             host.lsmod.return_value = Result(status=Status.Success, value=["ext4", "otto_kmodcov"])
             return Result(status=Status.Success)

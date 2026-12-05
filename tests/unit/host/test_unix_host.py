@@ -2984,13 +2984,102 @@ async def test_load_stages_then_insmod_sudo_for_nonroot(tmp_path):
     host.put = AsyncMock(return_value=Result(status=Status.Success, value={}))
     host.run = AsyncMock(return_value=_run_result("insmod /tmp/my-mod.ko", "", Status.Success, 0))
     host.rm = AsyncMock(return_value=Result(status=Status.Success))
-    result = await host.load(ko)
+    result = await host.load(ko, delete=True)
     assert result.status is Status.Success
     assert result.msg == ""
     host.put.assert_awaited_once()
     assert host.run.await_args.args[0] == "insmod /tmp/my-mod.ko"
     assert host.run.await_args.kwargs["sudo"] is True
     host.rm.assert_awaited_once()  # staged file cleaned up
+
+
+def _loading_host(tmp_path, *, user="admin"):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from otto.utils import Status
+
+    host = _unix_host()
+    host.default_dest_dir = Path("/tmp")
+    host._session_mgr = MagicMock()
+    host._session_mgr.current_user = user
+    ko = tmp_path / "my-mod.ko"
+    ko.write_bytes(b"\x00")
+    host.put = AsyncMock(return_value=Result(status=Status.Success, value={}))
+    host.run = AsyncMock(return_value=_run_result("insmod", "", Status.Success, 0))
+    host.rm = AsyncMock(return_value=Result(status=Status.Success))
+    return host, ko
+
+
+@pytest.mark.asyncio
+async def test_load_keeps_the_ko_by_default(tmp_path):
+    host, ko = _loading_host(tmp_path)
+    assert (await host.load(ko)).is_ok
+    host.rm.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_load_delete_removes_the_ko(tmp_path):
+    host, ko = _loading_host(tmp_path)
+    assert (await host.load(ko, delete=True)).is_ok
+    host.rm.assert_awaited_once()
+    assert host.rm.await_args.args[0] == Path("/tmp/my-mod.ko")
+
+
+@pytest.mark.asyncio
+async def test_insmod_runs_on_the_given_path(tmp_path):
+    host, _ = _loading_host(tmp_path)
+    assert (await host.insmod(Path("/opt/a b/x.ko"), params=" debug=1 ")).is_ok
+    assert host.run.await_args.args[0] == "insmod '/opt/a b/x.ko' debug=1"
+    assert host.run.await_args.kwargs["sudo"] is True
+    host.put.assert_not_awaited()
+    host.rm.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_insmod_declines_under_a_dry_run(tmp_path):
+    from unittest.mock import AsyncMock
+
+    from otto.result import NotRunResult, Results
+    from otto.utils import Status
+    from tests.conftest import active_context
+
+    host, _ = _loading_host(tmp_path)
+    host.run = AsyncMock(
+        return_value=Results.collect(
+            items=[
+                NotRunResult(
+                    status=Status.NotRun, command="insmod /x.ko", retcode=-1, host_name=host.name
+                )
+            ]
+        )
+    )
+    with active_context(dry_run=True):
+        result = await host.insmod(Path("/x.ko"))
+    assert result.status is Status.NotRun
+
+
+@pytest.mark.asyncio
+async def test_load_under_a_dry_run_returns_not_run_and_removes_nothing(tmp_path):
+    from unittest.mock import AsyncMock
+
+    from otto.result import NotRunResult, Results
+    from otto.utils import Status
+    from tests.conftest import active_context
+
+    host, ko = _loading_host(tmp_path)
+    host.run = AsyncMock(
+        return_value=Results.collect(
+            items=[
+                NotRunResult(
+                    status=Status.NotRun, command="insmod x", retcode=-1, host_name=host.name
+                )
+            ]
+        )
+    )
+    with active_context(dry_run=True):
+        result = await host.load(ko)
+    assert result.status is Status.NotRun
+    host.rm.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -3051,7 +3140,7 @@ async def test_load_stages_and_insmods_under_the_hosts_transfer_default(tmp_path
     host.put = AsyncMock(return_value=Result(status=Status.Success, value={}))
     host.run = AsyncMock(return_value=_run_result("insmod", "", Status.Success, 0))
     host.rm = AsyncMock(return_value=Result(status=Status.Success))
-    assert (await host.load(ko)).status is Status.Success
+    assert (await host.load(ko, delete=True)).status is Status.Success
     assert host.put.await_args.args[1] == Path("/srv/stage")
     assert host.run.await_args.args[0] == "insmod /srv/stage/my-mod.ko"
     assert host.rm.await_args.args[0] == Path("/srv/stage/my-mod.ko")
@@ -3073,7 +3162,7 @@ async def test_load_dest_dir_override_moves_put_insmod_and_cleanup_together(tmp_
     host.put = AsyncMock(return_value=Result(status=Status.Success, value={}))
     host.run = AsyncMock(return_value=_run_result("insmod", "", Status.Success, 0))
     host.rm = AsyncMock(return_value=Result(status=Status.Success))
-    assert (await host.load(ko, dest_dir=Path("/opt/mods"))).status is Status.Success
+    assert (await host.load(ko, dest_dir=Path("/opt/mods"), delete=True)).status is Status.Success
     assert host.put.await_args.args[1] == Path("/opt/mods")
     assert host.run.await_args.args[0] == "insmod /opt/mods/my-mod.ko"
     assert host.rm.await_args.args[0] == Path("/opt/mods/my-mod.ko")

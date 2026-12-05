@@ -27,7 +27,7 @@ library, and how it is loaded on demand, is the product kind's side
 
 import shlex
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from typing_extensions import Self, override
@@ -67,7 +67,8 @@ KMODCOV_MODULE_NAME = "otto_kmodcov"
 
 _VALID = "artifact, stage_dir, module_name, params"
 _VALID_KMODCOV = "artifact, stage_dir, params, source"
-_MODULE_VERBS = ("load", "unload", "lsmod")
+MODULE_VERBS = ("load", "unload", "lsmod", "insmod")
+"""The verbs a host must carry to hold a kernel module (the kmod product and tool check them)."""
 
 SUDO_ASSUMED = (
     "sudo is assumed because the login user is not root; a real run measures how {host} elevates"
@@ -91,6 +92,18 @@ def _elevate(command: str, elevated: bool) -> str:
     return sudo_line(command=command) if elevated else command
 
 
+def insmod_command(path: PurePosixPath | Path | str, params: str) -> str:
+    """Return the ``insmod`` line for the staged module at *path*, *params* appended verbatim.
+
+    The one place the line is spelled: :meth:`~otto.host.unix_host.UnixHost.insmod`
+    runs it and :func:`load_lines` prints it.
+    """
+    from .shell_quote import path_operand  # function-local: off the host import path
+
+    params = params.strip()
+    return f"insmod {path_operand(path)}{f' {params}' if params else ''}"
+
+
 def load_lines(artifact: Path, where: str, params: str, *, elevated: bool) -> list[str]:
     """Return the lines staging and loading a module make: ``mkdir -p``, then ``load``'s three.
 
@@ -99,15 +112,13 @@ def load_lines(artifact: Path, where: str, params: str, *, elevated: bool) -> li
     directory first (:func:`~otto.host.product.ensure_stage_dir`).
     *elevated* is whether the ``insmod`` runs under ``sudo`` (:func:`elevates`).
     """
-    from .shell_quote import path_operand, rm_f_command  # function-local: off the host import path
+    from .shell_quote import rm_f_command  # function-local: off the host import path
 
     staged_at = staged_file(where, artifact)
-    staged = path_operand(staged_at)
-    extra = f" {params.strip()}" if params.strip() else ""
     return [
         mkdir_line(directory=where),
         put_line(local=artifact, remote_dir=where),
-        _elevate(f"insmod {staged}{extra}", elevated),
+        _elevate(insmod_command(staged_at, params), elevated),
         rm_f_command(staged_at),
     ]
 
@@ -293,6 +304,7 @@ class KmodTool(DevTool):
             name=self.module_name,
             params=self.params,
             dest_dir=directory,
+            delete=True,  # until Task 3 moves the staged file instead of removing it
         )
 
     @override
@@ -336,12 +348,12 @@ class KmodTool(DevTool):
 
 
 def _require_module_verbs(entry: DeclaredEntry, host: Any) -> None:
-    missing = [v for v in _MODULE_VERBS if not callable(getattr(host, v, None))]
+    missing = [v for v in MODULE_VERBS if not callable(getattr(host, v, None))]
     if missing:
         raise ValueError(
             f"[[dev_tools]] {entry.name!r}: {entry_label(entry)} matched host "
-            f"{getattr(host, 'id', '?')}, which has no load/unload/lsmod — only Unix hosts can "
-            "carry a kernel module"
+            f"{getattr(host, 'id', '?')}, which has no {'/'.join(MODULE_VERBS)} — only Unix "
+            "hosts can carry a kernel module"
         )
 
 

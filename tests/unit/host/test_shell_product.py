@@ -375,7 +375,7 @@ def _kmod_host():
     async def _verb(*args, **kwargs):
         return Result(status=Status.Success)
 
-    return SimpleNamespace(id="h1", load=_verb, unload=_verb, lsmod=_verb)
+    return SimpleNamespace(id="h1", load=_verb, unload=_verb, lsmod=_verb, insmod=_verb)
 
 
 def test_kmod_and_embedded_refuse_build_root():

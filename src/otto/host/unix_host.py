@@ -1391,6 +1391,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         params: Annotated[
             str, Opt(help="insmod parameters (`key=value` tokens), appended verbatim.")
         ] = "",
+        delete: Annotated[bool, Opt(help="Remove the .ko after insmod.")] = False,
         dest_dir: Annotated[Path | None, Exclude] = None,
         show_progress: Annotated[bool, Exclude] = False,
     ) -> Result:
@@ -1398,8 +1399,9 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
 
         ``put`` lands the .ko on the target (as the login/transfer user); the
         ``insmod`` runs in the shell session — under ``sudo`` unless the session
-        is already root (Spec A's ``current_user``). The staged file is removed
-        afterward (the module lives in kernel memory once inserted). ``name``
+        is already root (Spec A's ``current_user``). The staged file STAYS, unless
+        *delete* removes it after the ``insmod`` (the module lives in kernel
+        memory once inserted). ``name``
         defaults to the file stem (``-``→``_``) and is used in error text.
         *params* is appended to the ``insmod`` line as given (stripped of surrounding
         whitespace) — ``"cov_dir=/tmp/demo debug=1"`` becomes ``insmod
@@ -1416,7 +1418,6 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
             staged_file,
         )  # local: keeps the product graph off the host import path
 
-        resolved = (name or file.stem).replace("-", "_")
         if dest_dir is None:
             # Nobody upstream owns the answer (the CLI verb, a direct call),
             # so this call resolves it — ONCE. A caller that passes a
@@ -1428,11 +1429,28 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         put_result = await self.put(file, dest_dir, show_progress=show_progress)
         if not put_result.is_ok:
             return Result(status=put_result.status, msg=f"staging {file} failed: {put_result.msg}")
-        need_sudo = not self._acts_as_root()
-        params = params.strip()
-        extra = f" {params}" if params else ""
-        result = await run_own(self, f"insmod {self._q(dest)}{extra}", sudo=need_sudo)
-        await self.rm(dest, force=True)  # best-effort cleanup
+        inserted = await self.insmod(dest, params=params, name=name)
+        if delete:
+            await self.rm(dest, force=True)  # best-effort cleanup
+        return inserted
+
+    async def insmod(self, path: Path, *, params: str = "", name: str | None = None) -> Result:
+        """Run ``insmod`` on the module already on the host at *path*, under ``sudo`` unless root.
+
+        The insertion step of :meth:`load`, alone: nothing is staged and
+        nothing is removed. *params* is appended as given
+        (:func:`~otto.host.kmod_tool_kind.insmod_command`). *name* only words
+        the error text and defaults to the file stem (``-`` to ``_``). A dry
+        run's decline comes back as ``NotRun``.
+        """
+        from .kmod_tool_kind import (
+            insmod_command,
+        )  # local: keeps the product graph off the host import path
+
+        resolved = (name or path.stem).replace("-", "_")
+        result = await run_own(self, insmod_command(path, params), sudo=self.root_work_needs_sudo())
+        if result.status is Status.NotRun:
+            return Result(status=Status.NotRun)
         if result.status.is_ok:
             return Result(status=Status.Success)
         return Result(
@@ -1464,7 +1482,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         # without ever naming an `rmmod`.
         if not is_dry_run() and resolved not in (await self._loaded_modules()).value:
             return Result(status=Status.Success)
-        need_sudo = not self._acts_as_root()
+        need_sudo = self.root_work_needs_sudo()
         result = await run_own(self, f"rmmod {self._q(resolved)}", sudo=need_sudo)
         if result.status.is_ok:
             return Result(status=Status.Success)

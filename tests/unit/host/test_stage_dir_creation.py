@@ -53,6 +53,7 @@ class _ScpLikeHost(LocalHost):
         super().__init__()
         self.load = AsyncMock(return_value=Result(status=Status.Success))
         self.unload = AsyncMock(return_value=Result(status=Status.Success))
+        self.insmod = AsyncMock(return_value=Result(status=Status.Success))
         self.lsmod = AsyncMock(return_value=Result(status=Status.Success, value=[]))
 
     async def put(self, src_files, dest_dir, *args, **kwargs):
