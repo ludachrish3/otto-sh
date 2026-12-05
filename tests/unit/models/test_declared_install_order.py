@@ -73,3 +73,31 @@ def test_schema_export_has_key():
 def test_explicit_none_is_the_unset_value():
     spec = DeclaredEntrySpec(name="a", kind="shell", install_order=None)
     assert spec.install_order is None
+
+
+def _item_def(settings: dict, array: str) -> dict:
+    ref = settings["properties"][array]["items"]["$ref"].rsplit("/", 1)[-1]
+    return settings["$defs"][ref]
+
+
+def test_the_schema_refuses_install_order_on_a_dev_tool():
+    """An editor flags the key as typed: the dev_tools entry schema forbids it."""
+    settings = build_schemas()["settings"]
+    assert _item_def(settings, "dev_tools")["properties"]["install_order"] is False
+    assert "integer" in str(_item_def(settings, "products")["properties"]["install_order"])
+
+
+def test_a_dev_tools_entry_with_install_order_fails_at_parse():
+    from otto.models.settings import DevToolEntrySpec
+
+    with pytest.raises(ValidationError, match=r"entry 't'.*\[\[products\]\] only"):
+        DevToolEntrySpec.model_validate({"name": "t", "kind": "shell", "install_order": 1})
+
+
+def test_a_dev_tools_entry_without_it_parses_as_before():
+    from otto.models.settings import DevToolEntrySpec
+
+    spec = DevToolEntrySpec.model_validate({"name": "t", "kind": "shell", "artifact": "x"})
+    entry = spec.to_runtime(owner="r1", base_dir=Path("/sut"), seam="dev_tools")
+    assert entry.install_order is None
+    assert entry.params == {"artifact": "x"}

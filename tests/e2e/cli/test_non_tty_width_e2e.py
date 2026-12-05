@@ -105,10 +105,11 @@ def test_an_explicit_columns_is_kept_and_ids_fold(wide_project: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     assert all(len(line.rstrip()) <= 60 for line in out.splitlines()), out
     # The identifier columns (name, variant, project, hosts, artifact, stage dir)
-    # fold; the two prose columns keep Rich's default and may still end in "…".
-    for index in (0, 2, 4, 5, 6, 7):
+    # fold; the prose columns (kind, instrumented) keep Rich's default and may
+    # still end in "…"; wave is a short number.
+    for index in (0, 3, 5, 6, 7, 8):
         assert "…" not in rejoin_column(out, index), out
-    assert LONG_ARTIFACT in rejoin_column(out, 6)
+    assert LONG_ARTIFACT in rejoin_column(out, 7)
 
 
 # ── the width default (D1) ───────────────────────────────────────────────────
@@ -251,7 +252,7 @@ def test_list_products_fits_at_200_with_no_terminal(wide_project: Path) -> None:
     assert "build/telemetry/agent-release-candidate.tar.gz" in row, out
     assert "/opt/telemetry/stage/agent-release-candidate" in row, out
     assert 80 < len(row.rstrip()) <= 200
-    assert LONG_ARTIFACT in rejoin_column(out, 6)
+    assert LONG_ARTIFACT in rejoin_column(out, 7)
 
 
 def test_root_help_names_every_option_whole() -> None:

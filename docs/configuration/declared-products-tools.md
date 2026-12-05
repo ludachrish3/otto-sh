@@ -637,8 +637,9 @@ The rules:
   explicit setting in the entry overrides it. A provider's product has no
   entry: it sets the attribute in code, or takes the class default.
 
-What a wave means across hosts, in what order uninstall runs, and how a
-failure stops the walk is in {ref}`install-waves`.
+`otto --list-products` shows each product's wave in its `wave` column
+({ref}`list-products-flag`). What a wave means across hosts, in what order
+uninstall runs, and how a failure stops the walk is in {ref}`install-waves`.
 
 ## The `embedded` kind
 

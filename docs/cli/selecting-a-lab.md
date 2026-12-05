@@ -150,14 +150,14 @@ otto --lab my_lab --list-products
 ```
 
 ```text
-                                               products in lab my_lab
-╭───────┬─────────────────────┬─────────┬──────────────┬──────────┬──────────────┬────────────────────┬────────────╮
-│ name  │ kind                │ variant │ instrumented │ project  │ hosts        │ artifact           │ stage dir  │
-├───────┼─────────────────────┼─────────┼──────────────┼──────────┼──────────────┼────────────────────┼────────────┤
-│ agent │ shell               │ any     │ unknown      │ project1 │ test1, test2 │ build/agent.tar.gz │ /opt/stage │
-│ kcov  │ kmod                │ any     │ yes          │ project1 │ test1        │ build/kcov.ko      │ login home │
-│ probe │ code (ProbeProduct) │ any     │ unknown      │ project2 │ test3        │                    │            │
-╰───────┴─────────────────────┴─────────┴──────────────┴──────────┴──────────────┴────────────────────┴────────────╯
+                                                   products in lab my_lab
+╭───────┬─────────────────────┬──────┬─────────┬──────────────┬──────────┬──────────────┬────────────────────┬────────────╮
+│ name  │ kind                │ wave │ variant │ instrumented │ project  │ hosts        │ artifact           │ stage dir  │
+├───────┼─────────────────────┼──────┼─────────┼──────────────┼──────────┼──────────────┼────────────────────┼────────────┤
+│ agent │ shell               │    1 │ any     │ unknown      │ project1 │ test1, test2 │ build/agent.tar.gz │ /opt/stage │
+│ kcov  │ kmod                │    0 │ any     │ yes          │ project1 │ test1        │ build/kcov.ko      │ login home │
+│ probe │ code (ProbeProduct) │    0 │ any     │ unknown      │ project2 │ test3        │                    │            │
+╰───────┴─────────────────────┴──────┴─────────┴──────────────┴──────────┴──────────────┴────────────────────┴────────────╯
 not used in this lab:
   fw (embedded, project2): no host matches
 ```
@@ -170,6 +170,14 @@ below), and `shadowed by an earlier entry named '<name>'` — the first entry
 with a name wins on a host. A provider product whose name a declared entry
 holds is not listed at all: the lab refuses to load, naming both
 ({ref}`one-definition`).
+
+`wave` (products only, in both tables) is the install wave each product takes:
+the `wave <n>` that `otto -n run install` prints for it. Without `--lab` it is
+what the entry declares: its `install_order`, else its class's default, else 0
+({ref}`install-order-key`), and `unknown` when its kind or class does not load
+(loading the lab says why). With `--lab` it is the built product's own value,
+which differs only when a kind's code sets the order itself. `--list-tools` has
+no `wave` column: dev tools install one after another.
 
 Two more columns answer, from the otto machine alone, what a debug build is
 for: `variant` is the entry's `variant` (`any` when it has none, and for

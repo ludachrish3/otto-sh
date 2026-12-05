@@ -27,7 +27,9 @@ runner = CliRunner()
 WIDE = {"COLUMNS": "240", "OTTO_LAB": ""}
 
 
-def _entry(project, name, kind="shell", *, seam="products", match=None, **params):
+def _entry(
+    project, name, kind="shell", *, seam="products", match=None, install_order=None, **params
+):
     return DeclaredEntry(
         name=name,
         kind=kind,
@@ -36,6 +38,7 @@ def _entry(project, name, kind="shell", *, seam="products", match=None, **params
         base_dir=project.root,
         match=match or {},
         params=params,
+        install_order=install_order,
     )
 
 
@@ -69,7 +72,7 @@ def _invoke(*args, env=None):
 def _declare_two(project):
     project.declared_products = [
         _entry(project, "agent", artifact="build/agent.tar.gz", stage_dir="/opt/stage"),
-        _entry(project, "kcov", artifact="build/kcov.ko", match={"id": "host2"}),
+        _entry(project, "kcov", artifact="build/kcov.ko", match={"id": "host2"}, install_order=2),
     ]
     project.declared_dev_tools = [
         _entry(project, "trace", seam="dev_tools", artifact="tools/trace.sh"),
@@ -87,6 +90,7 @@ def test_list_products_without_lab_exits_zero_and_prints_the_declared_table(list
     assert [c.strip() for c in header.strip("│").split("│")] == [
         "name",
         "kind",
+        "wave",
         "variant",
         "instrumented",
         "project",
@@ -99,6 +103,7 @@ def test_list_products_without_lab_exits_zero_and_prints_the_declared_table(list
     assert [c.strip() for c in agent.strip("│").split("│")] == [
         "agent",
         "shell",
+        "0",
         "any",
         "missing",
         "test_project",
@@ -106,6 +111,8 @@ def test_list_products_without_lab_exits_zero_and_prints_the_declared_table(list
         "build/agent.tar.gz",
     ]
     assert "id=host2" in result.output
+    kcov = next(line for line in result.output.splitlines() if "kcov" in line)
+    assert kcov.strip("│").split("│")[2].strip() == "2"
 
 
 def test_list_tools_without_lab_lists_the_dev_tool_entries(listing_world):
@@ -115,6 +122,7 @@ def test_list_tools_without_lab_lists_the_dev_tool_entries(listing_world):
     assert "dev tools" in result.output.splitlines()[1]  # [0] is the no-lab cue
     assert "trace" in result.output
     assert "agent" not in result.output
+    assert "wave" not in result.output  # dev tools install one after another, no waves
 
 
 def test_both_flags_print_both_tables(listing_world):
@@ -155,7 +163,14 @@ def test_list_products_with_lab_shows_hosts_stage_dir_and_not_used(listing_world
     project = listing_world
     project.declared_products = [
         _entry(project, "agent", artifact="build/agent.tar.gz", stage_dir="/opt/stage"),
-        _entry(project, "kcov", "kmod", artifact="build/kcov.ko", match={"id": "host2"}),
+        _entry(
+            project,
+            "kcov",
+            "kmod",
+            artifact="build/kcov.ko",
+            match={"id": "host2"},
+            install_order=1,
+        ),
         _entry(project, "fw", "embedded", artifact="out/fw.o", match={"id": "nope"}),
     ]
     project.project_scope = ProjectScopeConfig([re.compile("test_lab")], [re.compile("host.*")])
@@ -167,6 +182,7 @@ def test_list_products_with_lab_shows_hosts_stage_dir_and_not_used(listing_world
     assert [c.strip() for c in header.strip("│").split("│")] == [
         "name",
         "kind",
+        "wave",
         "variant",
         "instrumented",
         "project",
@@ -178,6 +194,7 @@ def test_list_products_with_lab_shows_hosts_stage_dir_and_not_used(listing_world
     assert [c.strip() for c in agent.strip("│").split("│")] == [
         "agent",
         "shell",
+        "0",
         "any",
         "missing",
         "test_project",
@@ -187,6 +204,7 @@ def test_list_products_with_lab_shows_hosts_stage_dir_and_not_used(listing_world
     ]
     kcov = next(line for line in lines if "kcov" in line)
     assert kcov.strip("│").split("│")[-1].strip() == "login home"
+    assert kcov.strip("│").split("│")[2].strip() == "1"
     assert "not used in this lab:" in lines
     assert "  fw (embedded, test_project): no host matches" in lines
 
@@ -236,9 +254,10 @@ def test_a_provider_product_row_reads_code_and_its_class(listing_world):
     result = _invoke("--lab", "test_lab", "--list-products")
     assert result.exit_code == 0, result.output
     probe = next(line for line in result.output.splitlines() if "probe" in line)
-    assert [c.strip() for c in probe.strip("│").split("│")][:6] == [
+    assert [c.strip() for c in probe.strip("│").split("│")][:7] == [
         "probe",
         "code (ProbeProduct)",
+        "0",
         "any",
         "unknown",
         "test_project",
@@ -252,6 +271,7 @@ def test_list_tools_with_lab_lists_dev_tools(listing_world):
     assert result.exit_code == 0, result.output
     assert "dev tools in lab test_lab" in result.output
     assert "trace" in result.output
+    assert "wave" not in result.output
 
 
 def test_neither_view_contacts_a_host(listing_world):
@@ -316,7 +336,7 @@ def test_the_new_columns_render_under_ci_width(listing_world):
     words = " ".join(plain.split())
     assert "variant" in words
     assert "instrumented" in words
-    assert "agent shell any missing" in words
+    assert "agent shell 0 any missing" in words
 
 
 def test_help_describes_both_flags_in_plain_language():
@@ -400,7 +420,7 @@ def test_identifier_cells_are_literal_and_fold_whole_at_60_columns(listing_world
     result = _invoke("--list-products", env={"COLUMNS": "60"})
     assert result.exit_code == 0, result.output
     assert rejoin_column(result.output, 0) == "[red]n:smile:"
-    assert rejoin_column(result.output, 6) == artifact
+    assert rejoin_column(result.output, 7) == artifact
 
 
 # ── Only the participating projects ──────────────────────────────────────────────

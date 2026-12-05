@@ -299,7 +299,9 @@ match = { id = "host-c" }
 
 `db` installs alone. Then `web` and `cache` install, on their two hosts at
 the same time. A project that sets no `install_order` has one wave, order 0.
-`otto -n run install` previews it ({ref}`dry-run-lab-verbs`).
+`otto -n run install` previews it ({ref}`dry-run-lab-verbs`), and the `wave`
+column of `otto --list-products` shows each product's wave
+({ref}`list-products-flag`).
 
 **The layers.** Every install path (`otto run install`, `otto host <id>
 install`, `await host.install()`, `--ensure` and an `ensure("installed")`

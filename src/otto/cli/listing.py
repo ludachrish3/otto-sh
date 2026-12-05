@@ -58,6 +58,8 @@ def show_listing(ctx: "typer.Context", seam: str) -> None:
     )
 
     title = _TITLES[seam]
+    # The install wave, as the install preview prints it.
+    waved = listing.has_waves(seam)
     # The preamble gates the switches and the bootstrap world first.
     participation = listing_participation(ctx, get_projects())
     projects = participation.kept
@@ -69,6 +71,8 @@ def show_listing(ctx: "typer.Context", seam: str) -> None:
         table = Table(title=f"{title} in lab {escape(lab.name)}", box=box.ROUNDED)
         id_column(table, "name")
         table.add_column("kind")
+        if waved:
+            table.add_column("wave", justify="right")
         id_column(table, "variant")
         table.add_column("instrumented")
         for column in ("project", "hosts", "artifact", "stage dir"):
@@ -77,6 +81,7 @@ def show_listing(ctx: "typer.Context", seam: str) -> None:
             table.add_row(
                 literal_cell(row.name),
                 escape(row.kind),
+                *([row.wave] if waved else []),
                 literal_cell(row.variant),
                 escape(row.instrumented),
                 literal_cell(row.project),
@@ -95,6 +100,8 @@ def show_listing(ctx: "typer.Context", seam: str) -> None:
     table = Table(title=title, box=box.ROUNDED)
     id_column(table, "name")
     table.add_column("kind")
+    if waved:
+        table.add_column("wave", justify="right")
     id_column(table, "variant")
     table.add_column("instrumented")
     for column in ("project", "match", "artifact"):
@@ -103,6 +110,7 @@ def show_listing(ctx: "typer.Context", seam: str) -> None:
         table.add_row(
             literal_cell(declared.name),
             escape(declared.kind),
+            *([declared.wave] if waved else []),
             literal_cell(declared.variant),
             escape(declared.instrumented),
             literal_cell(declared.project),
