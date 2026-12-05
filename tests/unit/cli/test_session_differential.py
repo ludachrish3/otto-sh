@@ -84,7 +84,8 @@ Moving that echo to after the frame failed the same case on the order
 normalises to ``sibling-project`` and no longer matched ``Sibling_Project``.
 
 (vi) assigning instead of updating an option table in
-``merge_host_preferences`` (``dest[key] = dict(val)``): lab parity's
+``merge_host_preferences`` (``dest[key] = dict(val)``; that merge is now
+``otto.host.capability.merge_preference_tables`` and the cascades): lab parity's
 ``preferences`` layout failed on its witness (``port=2222`` gone from
 alpha's ``ssh_options``: Beta's ``connect_timeout`` table replaced Acme's).
 
