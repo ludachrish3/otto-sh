@@ -1185,6 +1185,11 @@ def _pytest_session(
         "--no-header",
         "--override-ini",
         "log_cli=false",
+        # No captured-output section under a failed test's report: otto's
+        # console printed every log line live, rich, at the run's level and
+        # with a quiet host held back, and `-s` leaves no stdout to capture,
+        # so the section only re-printed lines plainly, ignoring both (#1622).
+        "--show-capture=no",
         "--override-ini",
         "addopts=",
         # `addopts=` above drops the dev tree's `-p no:tach` guard along with

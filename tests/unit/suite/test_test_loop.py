@@ -169,15 +169,32 @@ class _DyingCollector:
 
 _DYING_BODY = """
 import asyncio
+import logging
+
+import pytest
+
+SAID = []
+
+
+class _Keep(logging.Handler):
+    def emit(self, record):
+        SAID.append(record.getMessage())
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _otto_records():
+    # caplog holds none of otto's records under otto test; read them off the
+    # otto logger directly, from before class setup (where the task may die).
+    keep = _Keep()
+    logging.getLogger("otto").addHandler(keep)
+    yield
+    logging.getLogger("otto").removeHandler(keep)
 
 
 class TestMonitored:
-    async def test_x(self, caplog):
+    async def test_x(self):
         await asyncio.sleep(0.05)
-        # The task dies on its first tick, which may land in class setup.
-        records = caplog.get_records("setup") + caplog.get_records("call")
-        said = [r.getMessage() for r in records]
-        assert any("collection stopped" in m and "collector died" in m for m in said)
+        assert any("collection stopped" in m and "collector died" in m for m in SAID)
 """
 
 
