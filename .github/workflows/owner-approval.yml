@@ -6,31 +6,27 @@ name: Owner approval
 # - pending on anyone else's (Dependabot's included) until the maintainer's
 #   latest deciding review approves the head commit;
 # - failure only on the maintainer's "Request changes".
-# A status, not this job's own result, because a job can only end green or red,
+# A status, not a job's own result, because a job can only end green or red,
 # and "not approved yet" is waiting, not failing. This job goes red only when
-# it could not read the pull request or post the status.
+# it could not read a pull request or post its status.
 #
-# It runs on every event that can change the answer: the pull request opened,
-# pushed or reopened, and a review submitted, edited or dismissed. The pull
-# request events use `pull_request_target`, so they run main's copy of this
-# file with a token that may write a status, also for Dependabot and fork pull
-# requests. Every run checks out main and runs main's script, which judges and
-# stamps the pull request's live head; no run checks out or runs the pull
-# request's code. A review event still runs the copy of this file in the pull
-# request's merge commit (GitHub has no review event that runs main's), and on a
-# fork's pull request its token cannot write a status: there the review's run
-# fails, and the maintainer re-runs the latest `pull_request_target` run of this
-# workflow (or closes and reopens the pull request) after approving. A push does
-# not help: it makes a new head, which waits for a new approval.
+# It is the second of two steps. `owner-approval-trigger.yml` runs, with no
+# rights, on every pull request event and review that can change the answer;
+# when it completes, this `workflow_run` workflow runs main's copy of this file
+# with a token that may write a status, Dependabot's and forks' pull requests
+# included (their own runs get a read-only token, and GitHub blocks
+# `pull_request_target` by default in public repositories). It never checks out
+# or runs the pull request's code: it checks out main, keeps no credentials in
+# the checkout, passes every event field through env, and only reads the pull
+# request's metadata. The script judges and stamps each pull request's live
+# head, so the last run of a branch's group leaves the newest head stamped.
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
-  pull_request_review:
-    types: [submitted, edited, dismissed]
+  workflow_run:
+    workflows: [Owner approval trigger]
+    types: [completed]
 
 concurrency:
-  group: owner-approval-${{ github.event.pull_request.number }}
+  group: owner-approval-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: true
 
 permissions: {}
@@ -38,6 +34,7 @@ permissions: {}
 jobs:
   post:
     name: post owner-approval status
+    if: github.event.workflow_run.path == '.github/workflows/owner-approval-trigger.yml'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -52,7 +49,8 @@ jobs:
       - name: The maintainer opened it, or approved its head
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_NUMBERS: ${{ join(github.event.workflow_run.pull_requests.*.number, ' ') }}
+          HEAD_LABEL: ${{ github.event.workflow_run.head_repository.owner.login }}:${{ github.event.workflow_run.head_branch }}
           OWNER: ${{ github.repository_owner }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: python3 scripts/owner_approval.py --repo-slug "$GITHUB_REPOSITORY" --pr "$PR_NUMBER" --owner "$OWNER" --target-url "$RUN_URL"
+        run: python3 scripts/owner_approval.py --repo-slug "$GITHUB_REPOSITORY" --pr "$PR_NUMBERS" --head "$HEAD_LABEL" --owner "$OWNER" --target-url "$RUN_URL"

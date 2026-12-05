@@ -638,13 +638,8 @@ The flow, from a branch whose commits are ready:
    request. A pull request opened before the status landed may carry a
    failed `owner-approval` check from the old workflow, and a check and a
    status of the same name must both pass, so rebase it onto `main` before
-   approving (`@dependabot rebase` for a bump): the rebased head gets the
-   status alone. On a pull request from a fork, the review's own run cannot
-   post the status; after approving, re-run the pull request's latest
-   **Owner approval** run that a push or reopen started (not the review's
-   own run), or close and reopen the pull request. A push
-   does not help there: it makes a new head, which waits for a new
-   approval.
+   approving (`@dependabot rebase` for a bump): the
+   rebased head gets the status alone.
 
 `make land` runs steps 2 to 5 in one command from a feature branch: it gates,
 pushes, opens the pull request as a draft (an existing one is left alone) and
@@ -712,13 +707,19 @@ writer is not a local gate: the `dependabot-local-gate` workflow posts the
 status on a Dependabot-only head whose CI passed (see
 [Dependency updates](#dependency-updates)).
 
-The `owner-approval` status guards against an accident, not intent. Every
-run checks out `main` and runs `main`'s `scripts/owner_approval.py`, and a
-push or reopen runs `main`'s copy of `.github/workflows/owner-approval.yml`
-(`pull_request_target`). A review still runs the copy of the workflow in
-the pull request's merge commit, since GitHub has no review event that runs
-`main`'s, so an edit to that file gets a close read in review. Like `local-gate`, it is a
-commit status, which anyone with write access can post by hand.
+The `owner-approval` status is posted in two steps. On every pull request
+event and review, `.github/workflows/owner-approval-trigger.yml` runs with no
+rights and does nothing but complete. Its completion starts
+`.github/workflows/owner-approval.yml`, a `workflow_run` workflow, which runs
+`main`'s copy with a token that may write a status. That holds for
+Dependabot's and forks' pull requests too, whose own runs get a read-only
+token. It checks out `main`, runs `main`'s `scripts/owner_approval.py` and
+never runs the pull request's code. The status guards against an accident,
+not intent: a pull request can edit its copy of the trigger so that no status
+is posted, and then it cannot merge. A pull request with a conflict with
+`main` gets no status either, since GitHub runs no pull request workflow on
+it, until it is rebased. Like `local-gate`, it is a commit
+status, which anyone with write access can post by hand.
 
 `main` takes no direct push, from anyone: the pre-push hook refuses it, and
 `main`'s ruleset refuses it too through its `pull_request` rule, which no

@@ -414,6 +414,7 @@ WORKFLOW_ROWS = {
     ".github/workflows/dependabot-local-gate.yml": WORKFLOW_READERS,
     ".github/workflows/nightly.yml": WORKFLOW_READERS,
     ".github/workflows/owner-approval.yml": WORKFLOW_READERS,
+    ".github/workflows/owner-approval-trigger.yml": WORKFLOW_READERS,
     ".github/workflows/release.yml": WORKFLOW_READERS,
     ".github/workflows/release-testpypi.yml": WORKFLOW_READERS,
     ".github/workflows/untitledui-drift.yml": WORKFLOW_READERS,

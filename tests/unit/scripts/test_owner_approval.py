@@ -125,7 +125,7 @@ def test_main_posts_an_approved_head_as_success(capsys):
     assert "state=success" in post
     assert f"context={lgs.OWNER_APPROVAL}" in post
     assert f"description={OWNER} approved {HEAD[:12]}" in post
-    assert capsys.readouterr().out == f"owner-approval: success: {OWNER} approved {HEAD[:12]}\n"
+    assert capsys.readouterr().out == f"owner-approval: #7 success: {OWNER} approved {HEAD[:12]}\n"
 
 
 def test_main_posts_a_waiting_head_as_pending_and_the_job_stays_green():
@@ -155,7 +155,6 @@ def test_main_links_the_status_to_the_run():
 
 
 def test_main_fails_the_job_when_it_cannot_post(capsys):
-    """A review on a fork's pull request runs with a token that cannot write a status."""
     assert oa.main(ARGS, gh=_gh(author="contributor", reviews=[], post_status=1)) == 2
     assert (
         capsys.readouterr().err
@@ -185,6 +184,81 @@ def test_main_judges_and_stamps_the_live_head_not_an_older_one():
     assert "state=pending" in post
 
 
+def _open_pulls(*numbers: int, status: int = 0) -> fg.GhReply:
+    lines = "\n".join(json.dumps({"number": n}) for n in numbers)
+    return fg.GhReply(
+        ["--paginate", "-X GET repos/o/r/pulls", "state=open", "head=fork:feature"],
+        stdout=lines,
+        status=status,
+        stderr="HTTP 502",
+    )
+
+
+def test_a_run_that_names_no_pull_request_finds_it_by_its_branch():
+    """A fork's triggering run carries no pull request numbers."""
+    pull = {"user": {"login": "contributor"}, "head": {"sha": HEAD}}
+    gh = fg.scripted_gh(
+        [
+            _open_pulls(7),
+            fg.GhReply(["--paginate", "repos/o/r/pulls/7/reviews"], stdout=""),
+            fg.GhReply(["api repos/o/r/pulls/7"], stdout=json.dumps(pull)),
+            fg.GhReply(["api -X POST repos/o/r/statuses/"]),
+        ]
+    )
+    args = ["--repo-slug", "o/r", "--pr", "", "--head", "fork:feature", "--owner", OWNER]
+    assert oa.main(args, gh=gh) == 0
+    post = _posted(gh)
+    assert f"repos/o/r/statuses/{HEAD}" in post  # the live head, whatever the run named
+    assert "state=pending" in post
+
+
+def test_a_branch_with_no_open_pull_request_posts_nothing(capsys):
+    gh = fg.scripted_gh([_open_pulls()])
+    args = ["--repo-slug", "o/r", "--head", "fork:feature", "--owner", OWNER]
+    assert oa.main(args, gh=gh) == 0
+    assert capsys.readouterr().out == "owner-approval: no open pull request from fork:feature\n"
+    assert not [argv for argv in gh.calls if "POST" in argv]  # type: ignore[attr-defined]
+
+
+def test_a_listing_that_fails_fails_the_job(capsys):
+    gh = fg.scripted_gh([_open_pulls(status=1)])
+    args = ["--repo-slug", "o/r", "--head", "fork:feature", "--owner", OWNER]
+    assert oa.main(args, gh=gh) == 2
+    assert capsys.readouterr().err == (
+        "owner-approval: cannot list the open pull requests: HTTP 502\n"
+    )
+
+
+def test_every_pull_request_the_run_names_is_judged_and_one_failure_fails_the_job(capsys):
+    """A branch can head two pull requests; the job is red if either was not posted."""
+    pull = {"user": {"login": "contributor"}, "head": {"sha": HEAD}}
+    gh = fg.scripted_gh(
+        [
+            fg.GhReply(["--paginate", "repos/o/r/pulls/7/reviews"], stdout=""),
+            fg.GhReply(["api repos/o/r/pulls/7"], stdout=json.dumps(pull)),
+            fg.GhReply(["api repos/o/r/pulls/8"], status=1, stderr="HTTP 404"),
+            fg.GhReply(["api -X POST repos/o/r/statuses/"]),
+        ]
+    )
+    args = ["--repo-slug", "o/r", "--pr", "7 8", "--owner", OWNER]
+    assert oa.main(args, gh=gh) == 2
+    said = capsys.readouterr()
+    assert said.out == f"owner-approval: #7 pending: waiting for {OWNER} to approve\n"
+    assert said.err.startswith("owner-approval: cannot read pull request 8")
+
+
+def test_a_pull_request_number_that_is_not_a_number_is_a_usage_error():
+    with pytest.raises(SystemExit) as exited:
+        oa.main(["--repo-slug", "o/r", "--pr", "7;rm", "--owner", OWNER], gh=fg.scripted_gh([]))
+    assert exited.value.code == 2
+
+
+def test_neither_a_pull_request_nor_a_head_is_a_usage_error():
+    with pytest.raises(SystemExit) as exited:
+        oa.main(["--repo-slug", "o/r", "--owner", OWNER], gh=fg.scripted_gh([]))
+    assert exited.value.code == 2
+
+
 def test_the_script_runs_by_path_on_the_stdlib():
     """CI runs ``python3 scripts/owner_approval.py``: only ``scripts/`` is on ``sys.path``."""
     done = subprocess.run(
@@ -198,32 +272,54 @@ def test_the_script_runs_by_path_on_the_stdlib():
     assert "owner-approval" in done.stdout
 
 
-WORKFLOW = yaml.safe_load((CHECKOUT_ROOT / ".github/workflows/owner-approval.yml").read_text())
+WORKFLOWS = CHECKOUT_ROOT / ".github/workflows"
+TRIGGER = yaml.safe_load((WORKFLOWS / "owner-approval-trigger.yml").read_text())
+POSTER = yaml.safe_load((WORKFLOWS / "owner-approval.yml").read_text())
 
 
-def test_the_workflow_reruns_on_every_event_that_changes_the_answer():
+def test_the_trigger_fires_on_every_event_that_changes_the_answer_and_holds_no_rights():
     # PyYAML reads the bare `on:` key as True
-    assert WORKFLOW[True] == {
-        "pull_request_target": {
+    assert TRIGGER[True] == {
+        "pull_request": {
             "branches": ["main"],
             "types": ["opened", "synchronize", "reopened", "ready_for_review"],
         },
         "pull_request_review": {"types": ["submitted", "edited", "dismissed"]},
     }
-    assert WORKFLOW["permissions"] == {}
+    assert TRIGGER["permissions"] == {}
+    [(_job_id, job)] = TRIGGER["jobs"].items()
+    assert "permissions" not in job
+    assert not [s for s in job["steps"] if "uses" in s]  # no checkout, no action
+    assert job["name"] != lgs.OWNER_APPROVAL
+    [step] = job["steps"]
+    assert "${{" not in step["run"]
 
 
-def test_runs_share_one_group_per_pull_request_and_the_last_one_wins():
+def test_the_poster_runs_on_the_triggers_completion_from_main():
+    """``workflow_run`` runs main's copy with a writing token; ``pull_request_target`` is
+    blocked by default in public repositories, so it is not used."""
+    assert POSTER[True] == {
+        "workflow_run": {"workflows": [TRIGGER["name"]], "types": ["completed"]}
+    }
+    assert POSTER["permissions"] == {}
+    [(_job_id, job)] = POSTER["jobs"].items()
+    assert job["if"] == (
+        "github.event.workflow_run.path == '.github/workflows/owner-approval-trigger.yml'"
+    )
+
+
+def test_runs_share_one_group_per_branch_and_the_last_one_wins():
     """Safe because every run re-reads the live head and reviews before posting."""
-    assert WORKFLOW["concurrency"] == {
-        "group": "owner-approval-${{ github.event.pull_request.number }}",
+    assert POSTER["concurrency"] == {
+        "group": "owner-approval-${{ github.event.workflow_run.head_repository.full_name }}"
+        "-${{ github.event.workflow_run.head_branch }}",
         "cancel-in-progress": True,
     }
 
 
-def test_the_job_posts_the_status_from_mains_script_and_never_checks_out_the_pull_request():
-    """``pull_request_target`` holds a writing token: only main's code may run under it."""
-    [(_job_id, job)] = WORKFLOW["jobs"].items()
+def test_the_poster_runs_mains_script_and_never_checks_out_the_pull_request():
+    """The writing token must never meet the pull request's code."""
+    [(_job_id, job)] = POSTER["jobs"].items()
     # The job's own check run must not claim the context the status uses.
     assert job["name"] != lgs.OWNER_APPROVAL
     assert job["permissions"] == {"contents": "read", "pull-requests": "read", "statuses": "write"}
@@ -236,9 +332,15 @@ def test_the_job_posts_the_status_from_mains_script_and_never_checks_out_the_pul
     assert run.startswith("python3 scripts/owner_approval.py ")
     assert "${{" not in run  # event fields reach the shell through env only
     assert step["env"]["OWNER"] == "${{ github.repository_owner }}"
-    assert step["env"]["PR_NUMBER"] == "${{ github.event.pull_request.number }}"
-    assert '--pr "$PR_NUMBER"' in run
-    assert "--head-sha" not in run  # the script stamps the live head
+    assert step["env"]["PR_NUMBERS"] == (
+        "${{ join(github.event.workflow_run.pull_requests.*.number, ' ') }}"
+    )
+    assert step["env"]["HEAD_LABEL"] == (
+        "${{ github.event.workflow_run.head_repository.owner.login }}"
+        ":${{ github.event.workflow_run.head_branch }}"
+    )
+    assert '--pr "$PR_NUMBERS"' in run
+    assert '--head "$HEAD_LABEL"' in run
     assert "|| true" not in run
     required = lgs.required_contexts(CHECKOUT_ROOT / lgs.REQUIRED_CONTEXTS_FILE)
     assert lgs.OWNER_APPROVAL in required
