@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from .manage import DryRunPlan as DryRunPlan
     from .manage import RemovedReport as RemovedReport
     from .manage import add_tunnel as add_tunnel
+    from .manage import add_tunnels as add_tunnels
     from .manage import remove_all_tunnels as remove_all_tunnels
     from .manage import remove_tunnel as remove_tunnel
     from .model import Direction as Direction
@@ -59,6 +60,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "DryRunPlan": "otto.tunnel.manage",
     "RemovedReport": "otto.tunnel.manage",
     "add_tunnel": "otto.tunnel.manage",
+    "add_tunnels": "otto.tunnel.manage",
     "remove_all_tunnels": "otto.tunnel.manage",
     "remove_tunnel": "otto.tunnel.manage",
     "Direction": "otto.tunnel.model",
@@ -111,6 +113,7 @@ __all__ = [
     "TunnelNotMeasuredError",
     "TunnelSetup",
     "add_tunnel",
+    "add_tunnels",
     "build_carrier",
     "check_tunnel",
     "discover_tunnels",

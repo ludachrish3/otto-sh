@@ -15,7 +15,7 @@ from rich import print as rprint
 from ..config.completion_cache import read_tunnel_ids, record_tunnel_ids
 from ..tunnel.carrier import DEFAULT_CARRIER
 from ..tunnel.discovery import discover_tunnels
-from ..tunnel.manage import add_tunnel, remove_all_tunnels, remove_tunnel
+from ..tunnel.manage import add_tunnels, remove_all_tunnels, remove_tunnel
 from ..utils import complete_separated_list
 from .completers import completion_source
 from .invoke import EMPTY_SCOPE_ATTR, fail, print_check_dry_run, print_dry_run_plan, print_error
@@ -49,6 +49,37 @@ def _parse_endpoint(token: str) -> tuple[str, str | None]:
     if not host:
         raise ValueError(f"empty host in {token!r}")
     return (host, iface if sep else None)
+
+
+_MAX_PORT = 65535
+"""The highest TCP or UDP port."""
+
+
+def _parse_ports(value: str) -> list[int]:
+    """Read ``--port``: ports and inclusive ``LO-HI`` ranges, comma-separated, in order.
+
+    ``8080`` -> ``[8080]``; ``8080,10000-10002`` -> ``[8080, 10000, 10001, 10002]``.
+    The same list ``add_tunnels(ports=...)`` takes; a port named twice (two
+    ranges that overlap, say) is refused there.
+    """
+    ports: list[int] = []
+    for item in value.split(","):
+        first, sep, last = item.strip().partition("-")
+        try:
+            lo = int(first)
+            hi = int(last) if sep else lo
+        except ValueError:
+            raise ValueError(
+                f"--port {value!r}: {item.strip()!r} is not a port or a LO-HI range "
+                "(e.g. 8080, 10000-10010 or 8080,10000-10010)"
+            ) from None
+        if not 1 <= lo <= hi <= _MAX_PORT:
+            raise ValueError(
+                f"--port {value!r}: ports run from 1 to {_MAX_PORT}, and a range from low to "
+                f"high ({item.strip()!r})"
+            )
+        ports += range(lo, hi + 1)
+    return ports
 
 
 def _parse_hosts(value: str) -> list[tuple[str, str | None]]:
@@ -194,7 +225,12 @@ async def add(
         help="Ordered host path h1\\[@if],h2\\[@if],...",
         autocompletion=_hosts_completer,
     ),
-    port: int = typer.Option(..., "--port", help="Service port (both ends)."),
+    port: str = typer.Option(
+        ...,
+        "--port",
+        help="Service port (both ends). Several ports or inclusive LO-HI ranges, "
+        "comma-separated (8080,10000-10010), add one tunnel per port.",
+    ),
     protocol: str = typer.Option("tcp", "--protocol", help="tcp or udp."),
     dest: str | None = typer.Option(None, "--dest", help="Far-end delivery target host\\[@if]."),
     carrier: str = typer.Option(
@@ -223,11 +259,12 @@ async def add(
 
     lab = get_lab()
     try:
+        ports = _parse_ports(port)
         dest_spec = _parse_endpoint(dest) if dest else None
-        added = await add_tunnel(
+        added = await add_tunnels(
             lab,
             hosts=_parse_hosts(hosts),
-            port=port,
+            ports=ports,
             protocol=protocol,
             dest=dest_spec,
             carrier=carrier,
@@ -240,26 +277,27 @@ async def add(
         # an "already exists" conflict, missing carrier tools, a bad protocol):
         # a normal user outcome, never a traceback.
         fail(e)
-    t = added.tunnel
-    if added.plan is not None:
-        # A dry run launched nothing, so the `added …` line below would be
-        # three claims — that it exists, that it came up, and which two ports
-        # it holds — none of them measured. `carrier_fwd`/`carrier_rev` are
-        # None here by construction; the provisional pair is in the plan,
-        # marked as provisional.
-        print_dry_run_plan(
-            f"{t.path[0].host} <-> {t.path[-1].host}", added.plan.would, added.plan.unchecked
-        )
-        return
     from rich.text import Text
 
-    _row(
-        Text.assemble(
-            ("added", "green") if added.created else ("already up", "green"),
-            f" {t.id} ({t.path[0].host} <-> {t.path[-1].host}, via {_fmt_via(t)}, "
-            f"carriers {added.carrier_fwd}/{added.carrier_rev})",
+    for one in added:
+        t = one.tunnel
+        if one.plan is not None:
+            # A dry run launched nothing, so the `added …` line below would be
+            # three claims — that it exists, that it came up, and which two ports
+            # it holds — none of them measured. `carrier_fwd`/`carrier_rev` are
+            # None here by construction; the provisional pair is in the plan,
+            # marked as provisional.
+            print_dry_run_plan(
+                f"{t.path[0].host} <-> {t.path[-1].host}", one.plan.would, one.plan.unchecked
+            )
+            continue
+        _row(
+            Text.assemble(
+                ("added", "green") if one.created else ("already up", "green"),
+                f" {t.id} ({t.path[0].host} <-> {t.path[-1].host}, via {_fmt_via(t)}, "
+                f"carriers {one.carrier_fwd}/{one.carrier_rev})",
+            )
         )
-    )
 
 
 @tunnel_app.command()

@@ -263,9 +263,9 @@ async def _boom_runtime_error(*_a, **_k):
 @pytest.mark.asyncio
 async def test_add_command_renders_value_error_and_exits_1_not_traceback(monkeypatch, capsys):
     monkeypatch.setattr("otto.fleet.get_lab", object)
-    monkeypatch.setattr(tunnel_cli, "add_tunnel", _boom_value_error)
+    monkeypatch.setattr(tunnel_cli, "add_tunnels", _boom_value_error)
     with pytest.raises(typer.Exit) as exc:
-        await tunnel_cli.add(hosts="test1,test2", port=161, protocol="udp", dest=None)
+        await tunnel_cli.add(hosts="test1,test2", port="161", protocol="udp", dest=None)
     assert exc.value.exit_code == 1
     assert "already exists" in capsys.readouterr().out
 
@@ -273,9 +273,9 @@ async def test_add_command_renders_value_error_and_exits_1_not_traceback(monkeyp
 @pytest.mark.asyncio
 async def test_add_command_renders_runtime_error_and_exits_1(monkeypatch, capsys):
     monkeypatch.setattr("otto.fleet.get_lab", object)
-    monkeypatch.setattr(tunnel_cli, "add_tunnel", _boom_runtime_error)
+    monkeypatch.setattr(tunnel_cli, "add_tunnels", _boom_runtime_error)
     with pytest.raises(typer.Exit) as exc:
-        await tunnel_cli.add(hosts="test1,test2", port=161, protocol="udp", dest=None)
+        await tunnel_cli.add(hosts="test1,test2", port="161", protocol="udp", dest=None)
     assert exc.value.exit_code == 1
     assert "missing socat" in capsys.readouterr().out
 
@@ -292,7 +292,7 @@ def test_add_command_happy_path_prints_id_endpoints_and_carriers():
     added = AddedTunnel(tunnel=tunnel, carrier_fwd=49200, carrier_rev=49201)
     with (
         patch("otto.fleet.get_lab", return_value=object()),
-        patch("otto.cli.tunnel.add_tunnel", AsyncMock(return_value=added)),
+        patch("otto.cli.tunnel.add_tunnels", AsyncMock(return_value=[added])),
     ):
         result = runner.invoke(tunnel_app, ["add", "--hosts", "test1,test2", "--port", "161"])
     assert result.exit_code == 0, result.output
@@ -309,10 +309,10 @@ def test_add_says_already_up_when_exist_ok_found_it():
         path=(TunnelHop(host="test1"), TunnelHop(host="test2")),
     )
     added = AddedTunnel(tunnel=tunnel, carrier_fwd=49200, carrier_rev=49201, created=False)
-    fake_add = AsyncMock(return_value=added)
+    fake_add = AsyncMock(return_value=[added])
     with (
         patch("otto.fleet.get_lab", return_value=object()),
-        patch("otto.cli.tunnel.add_tunnel", fake_add),
+        patch("otto.cli.tunnel.add_tunnels", fake_add),
     ):
         result = runner.invoke(
             tunnel_app, ["add", "--hosts", "test1,test2", "--port", "161", "--exist-ok"]
@@ -330,16 +330,54 @@ def test_add_passes_ensure_through():
         service_port=161,
         path=(TunnelHop(host="test1"), TunnelHop(host="test2")),
     )
-    fake_add = AsyncMock(return_value=AddedTunnel(tunnel=tunnel, carrier_fwd=1, carrier_rev=2))
+    fake_add = AsyncMock(return_value=[AddedTunnel(tunnel=tunnel, carrier_fwd=1, carrier_rev=2)])
     with (
         patch("otto.fleet.get_lab", return_value=object()),
-        patch("otto.cli.tunnel.add_tunnel", fake_add),
+        patch("otto.cli.tunnel.add_tunnels", fake_add),
     ):
         result = runner.invoke(
             tunnel_app, ["add", "--hosts", "test1,test2", "--port", "161", "--ensure"]
         )
     assert result.exit_code == 0, result.output
     assert fake_add.await_args.kwargs["ensure"] is True
+
+
+@pytest.mark.parametrize(
+    ("given", "ports"),
+    [
+        ("8080", [8080]),
+        ("10000-10002", [10000, 10001, 10002]),
+        ("7-7", [7]),
+        ("8443,8080", [8443, 8080]),
+        ("8080, 10000-10001,9000", [8080, 10000, 10001, 9000]),
+    ],
+)
+def test_add_reads_a_port_or_a_range(given, ports):
+    tunnel = Tunnel(protocol="tcp", service_port=7, path=(TunnelHop("test1"), TunnelHop("test2")))
+    fake_add = AsyncMock(
+        return_value=[AddedTunnel(tunnel=tunnel, carrier_fwd=1, carrier_rev=2)] * len(ports)
+    )
+    with (
+        patch("otto.fleet.get_lab", return_value=object()),
+        patch("otto.cli.tunnel.add_tunnels", fake_add),
+    ):
+        result = runner.invoke(tunnel_app, ["add", "--hosts", "test1,test2", "--port", given])
+    assert result.exit_code == 0, result.output
+    assert fake_add.await_args.kwargs["ports"] == ports
+    assert result.output.count("added") == len(ports)
+
+
+@pytest.mark.parametrize("given", ["x", "12-10", "0", "70000", "1-x", "8080,", "8080,,9000"])
+def test_add_refuses_a_port_that_is_not_one(given):
+    fake_add = AsyncMock()
+    with (
+        patch("otto.fleet.get_lab", return_value=object()),
+        patch("otto.cli.tunnel.add_tunnels", fake_add),
+    ):
+        result = runner.invoke(tunnel_app, ["add", "--hosts", "test1,test2", "--port", given])
+    assert result.exit_code == 1, result.output
+    assert "--port" in result.output
+    fake_add.assert_not_awaited()
 
 
 def test_add_passes_carrier_through():
@@ -349,10 +387,10 @@ def test_add_passes_carrier_through():
         path=(TunnelHop(host="test1"), TunnelHop(host="test2")),
     )
     added = AddedTunnel(tunnel=tunnel, carrier_fwd=49200, carrier_rev=49201)
-    fake_add = AsyncMock(return_value=added)
+    fake_add = AsyncMock(return_value=[added])
     with (
         patch("otto.fleet.get_lab", return_value=object()),
-        patch("otto.cli.tunnel.add_tunnel", fake_add),
+        patch("otto.cli.tunnel.add_tunnels", fake_add),
     ):
         result = runner.invoke(
             tunnel_app,
@@ -372,10 +410,10 @@ def test_add_passes_idle_timeout_through():
         path=(TunnelHop(host="test1"), TunnelHop(host="test2")),
     )
     added = AddedTunnel(tunnel=tunnel, carrier_fwd=49200, carrier_rev=49201)
-    fake_add = AsyncMock(return_value=added)
+    fake_add = AsyncMock(return_value=[added])
     with (
         patch("otto.fleet.get_lab", return_value=object()),
-        patch("otto.cli.tunnel.add_tunnel", fake_add),
+        patch("otto.cli.tunnel.add_tunnels", fake_add),
     ):
         result = runner.invoke(
             tunnel_app,
@@ -392,10 +430,10 @@ def test_add_has_no_idle_timeout_by_default():
         path=(TunnelHop(host="test1"), TunnelHop(host="test2")),
     )
     added = AddedTunnel(tunnel=tunnel, carrier_fwd=49200, carrier_rev=49201)
-    fake_add = AsyncMock(return_value=added)
+    fake_add = AsyncMock(return_value=[added])
     with (
         patch("otto.fleet.get_lab", return_value=object()),
-        patch("otto.cli.tunnel.add_tunnel", fake_add),
+        patch("otto.cli.tunnel.add_tunnels", fake_add),
     ):
         result = runner.invoke(tunnel_app, ["add", "--hosts", "test1,test2", "--port", "161"])
     assert result.exit_code == 0, result.output
@@ -406,7 +444,7 @@ def test_add_idle_timeout_below_one_is_a_usage_error():
     fake_add = AsyncMock()
     with (
         patch("otto.fleet.get_lab", return_value=object()),
-        patch("otto.cli.tunnel.add_tunnel", fake_add),
+        patch("otto.cli.tunnel.add_tunnels", fake_add),
     ):
         result = runner.invoke(
             tunnel_app,
@@ -832,7 +870,7 @@ def test_add_dry_run_prints_the_plan_and_never_the_added_line():
     with (
         active_context(dry_run=True),
         patch("otto.fleet.get_lab", return_value=object()),
-        patch("otto.cli.tunnel.add_tunnel", AsyncMock(return_value=_planned_add())),
+        patch("otto.cli.tunnel.add_tunnels", AsyncMock(return_value=[_planned_add()])),
     ):
         result = runner.invoke(tunnel_app, ["add", "--hosts", "test1,test2", "--port", "161"])
     assert result.exit_code == 0, result.output
@@ -1269,7 +1307,7 @@ def test_the_added_line_names_hostile_hosts_verbatim(monkeypatch):
     added = AddedTunnel(tunnel=tunnel, carrier_fwd=49200, carrier_rev=49201)
     with (
         patch("otto.fleet.get_lab", return_value=object()),
-        patch("otto.cli.tunnel.add_tunnel", AsyncMock(return_value=added)),
+        patch("otto.cli.tunnel.add_tunnels", AsyncMock(return_value=[added])),
     ):
         result = runner.invoke(tunnel_app, ["add", "--hosts", "test1,test2", "--port", "161"])
     assert result.exit_code == 0, result.output

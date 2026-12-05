@@ -13,13 +13,14 @@ one or more hops. A tunnel rides one or more **links**: the topology edges
 declared in `lab.json`, or derived from each host's management `hop` (see
 {ref}`lab-links`). Links document routes that exist;
 `otto tunnel add` is what actually stands traffic up over them — one `add`
-builds exactly one tunnel, so a second `add` on the same route with a
-different port is a second, coexisting tunnel. Links are the static
+builds one tunnel per port it is given
+([Several ports at once](add.md#several-ports-at-once)), and tunnels on the
+same route with different ports coexist. Links are the static
 underlay, tunnels the dynamic overlay riding it (see
 {doc}`../../architecture/subsystems/network` for the model).
 
 Every capability is a plain callable first — `otto tunnel` is a thin CLI
-wrapper over `otto.tunnel.add_tunnel` / `remove_tunnel` /
+wrapper over `otto.tunnel.add_tunnel` / `add_tunnels` / `remove_tunnel` /
 `remove_all_tunnels` / `discover_tunnels` / `check_tunnel`. See the
 {doc}`API reference <../../api/tunnel>` to call them directly from an
 instruction, a test, or your own script.
@@ -41,7 +42,7 @@ tunnel on it, run {doc}`check`; the versions otto has been proven on are
 listed on {doc}`../known-good`.
 
 ```text
-otto tunnel add    --hosts <h0[@if],h1[@if],...,hn-1[@if]> --port <P> [--protocol tcp|udp] [--dest <host[@if]>] [--carrier <name>] [--idle-timeout <seconds>]
+otto tunnel add    --hosts <h0[@if],h1[@if],...,hn-1[@if]> --port <P[,P | LO-HI]...> [--protocol tcp|udp] [--dest <host[@if]>] [--carrier <name>] [--idle-timeout <seconds>] [--exist-ok | --ensure]
 otto tunnel list
 otto tunnel remove [<id>] [--all] [-y]
 otto tunnel check  --hosts <h0[@if],h1[@if],...,hn-1[@if]> --port <P> [--protocol tcp|udp|both] [--dest <host[@if]>] [--carrier <name>] [--report <path>] [-v]
@@ -61,11 +62,13 @@ otto tunnel check  --hosts <h0[@if],h1[@if],...,hn-1[@if]> --port <P> [--protoco
 | Option | Applies to | Description |
 | ------ | ---------- | ----------- |
 | `--hosts` | `add`, `check` | Ordered `host[@iface]` path, two or more entries; `@iface` only needed when a host has more than one interface |
-| `--port` | `add`, `check` | Service port, used at both endpoints; `check` only looks at it, and builds on a scratch port |
+| `--port` | `add`, `check` | Service port, used at both endpoints; `check` only looks at it, and builds on a scratch port. `add` also takes a list and `LO-HI` ranges, one tunnel per port; see [Several ports at once](add.md#several-ports-at-once) |
 | `--protocol` | `add`, `check` | `tcp` (default for `add`) or `udp`; `check` also takes `both`, its default |
 | `--dest` | `add`, `check` | Far-end delivery override; defaults to loopback on the last `--hosts` entry |
 | `--carrier` | `add`, `check` | Tunnel transport — a registered `TunnelCarrier` name, applied chain-wide; default `socat`. See [Custom carriers](../../extend/network-api.md#custom-tunnel-carriers) |
 | `--idle-timeout` | `add` | Drop a TCP connection or UDP flow idle this many seconds; default never. See [Idle timeout](add.md#idle-timeout) |
+| `--exist-ok` | `add` | Succeed with a tunnel already up when it matches in every setting. See [When the tunnel is already up](add.md#when-the-tunnel-is-already-up) |
+| `--ensure` | `add` | Like `--exist-ok`, and rebuild a degraded match. See [When the tunnel is already up](add.md#when-the-tunnel-is-already-up) |
 | `--report` | `check` | Also write the full result as JSON to this path |
 | `-v, --verbose` | `check` | Also print every probe's raw output |
 | `--all` | `remove` | Reap every otto tunnel |
@@ -141,7 +144,10 @@ What each command shows:
   made: an unknown host, an ambiguous or unknown `@iface`, a chain shorter
   than two hops, a repeated host, a container in an illegal position, a
   `--dest` inside the path, an unsupported protocol, and the
-  [`has_bash=False` refusal](endpoints.md#host-requirements).
+  [`has_bash=False` refusal](endpoints.md#host-requirements). A list or
+  range of ports prints one plan per port, each with its own provisional
+  pair. With `--exist-ok` or `--ensure`, each plan first says what `add`
+  would look for among the live tunnels.
 - **`remove`** — the *scope* of the reap: which `has_bash` hosts would be
   scanned, and what the kill would match. It never prints
   `removed (none found)`; that line is a claim about live processes.

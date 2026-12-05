@@ -162,3 +162,9 @@ id = "tunnel-add-when-already-up"
 ask = "My setup script adds the same tunnel every time it runs, and the second run fails because the tunnel already exists. How do I make it reuse the tunnel that is up, or rebuild it if it is broken?"
 answers = ["cli/tunnel/add"]
 source = "a task for #1621: exist_ok and ensure on otto tunnel add"
+
+[[task]]
+id = "tunnel-add-port-range"
+ask = "I need tunnels on ports 10000 through 10010 along the same hosts. Do I have to run the add command eleven times?"
+answers = ["cli/tunnel/add"]
+source = "a task for #1619: one otto tunnel add for a list or range of ports"
