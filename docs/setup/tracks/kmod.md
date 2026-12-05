@@ -87,7 +87,10 @@ the host whose id is `dut`
 `stage_dir` is optional: it is the directory on the host the `.ko` is copied
 to before the `insmod`. With
 those, `otto run install` loads the module with `insmod`, `otto run uninstall`
-unloads it with `rmmod`, and tests run against it.
+unloads it with `rmmod`, and tests run against it. The uninstall reads
+`/proc/modules` first and skips the `rmmod` for a module that is not loaded;
+when that read fails, the uninstall fails too, because the module may still
+be loaded.
 {doc}`../../configuration/declared-products-tools` documents every field. A
 module whose install needs one more step (a file copied beside it, say)
 subclasses `KmodProduct`: {ref}`customize-kmod-product` is a worked example.
