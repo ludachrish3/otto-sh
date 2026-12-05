@@ -7,7 +7,7 @@ stateless apart from the field name it carries for error messages.
 """
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -273,6 +273,51 @@ def settle_selections(host: object, *, family: str) -> None:
         setattr(host, field, value)
 
 
+_REPEAT_MARK = "(?:)"
+"""What :func:`merge_preference_tables` appends to a selector a later table repeats.
+
+An empty group matches the empty string wherever it stands, so ``S(?:)``
+full-matches exactly the host ids ``S`` does, inline flags and alternation
+included, and is still a distinct key."""
+
+
+def merge_preference_tables(
+    tables: "Iterable[Mapping[str, Mapping[str, Any]]]",
+) -> dict[str, dict[str, Any]]:
+    """Join selector-keyed preference *tables* into one, each applied after the last.
+
+    The cascades (:func:`select_preferences`, :func:`select_option_defaults`)
+    apply a table's selectors in key order, so a later table's blocks must
+    come after every earlier table's. A selector an earlier table already
+    used would land in that table's slot instead, before its narrower
+    selectors, and lose to them: it gets a key of its own, the selector with
+    ``_REPEAT_MARK`` appended, which matches the same hosts.
+    :func:`selector_label` gives the selector back as it was written.
+    Entries are copied.
+    """
+    merged: dict[str, dict[str, Any]] = {}
+    for table in tables:
+        for selector, entries in table.items():
+            key = selector
+            while key in merged:
+                key += _REPEAT_MARK
+            merged[key] = {
+                k: list(v) if isinstance(v, list) else dict(v) for k, v in entries.items()
+            }
+    return merged
+
+
+def selector_label(key: str) -> str:
+    """Return the selector a :func:`merge_preference_tables` key was written as.
+
+    Every trailing ``(?:)`` is stripped, so a selector a user wrote ending in
+    an empty group is shown without it. It matches the same hosts either way.
+    """
+    while key.endswith(_REPEAT_MARK):
+        key = key[: -len(_REPEAT_MARK)]
+    return key
+
+
 def select_preferences(
     table: dict[str, dict[str, list[str] | dict[str, Any]]], host_id: str
 ) -> dict[str, list[str]]:
@@ -312,7 +357,7 @@ def _selection_cascade(
                 if isinstance(val, list):
                     effective[key] = list(val)
                     if selectors is not None:
-                        selectors[key] = selector
+                        selectors[key] = selector_label(selector)
     return effective
 
 
@@ -356,7 +401,8 @@ def _option_cascade(
                 if isinstance(val, dict):
                     effective.setdefault(key, {}).update(val)
                     if selectors is not None:
-                        selectors.setdefault(key, {}).update(dict.fromkeys(val, selector))
+                        label = selector_label(selector)
+                        selectors.setdefault(key, {}).update(dict.fromkeys(val, label))
     return effective
 
 

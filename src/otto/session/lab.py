@@ -17,20 +17,25 @@ if TYPE_CHECKING:
 def merge_host_preferences(*, projects: "list[Project]") -> dict[str, dict[str, Any]]:
     """Merge every project's ``[host_preferences]`` in ``OTTOPATH`` order.
 
-    Later projects overlay earlier ones. A selection (a list) is atomic: the last
-    project to set a ``(selector, capability)`` wins it. An option table (a dict)
-    merges per key.
+    Later projects overlay earlier ones: every block of a later project
+    applies after every block of an earlier one, so it wins a key both set,
+    whatever selectors either used. A selection (a list) is atomic: the last
+    block to set a capability wins it. An option table (a dict) merges per key.
+
+    A selector an earlier project already used is keyed with an empty group
+    appended (``".*(?:)"``, ``".*(?:)(?:)"`` for a third project), which
+    matches the same hosts (``otto.host.capability.merge_preference_tables``).
+    Its key order is the order the blocks apply: iterate it in that order,
+    and strip trailing ``(?:)`` groups from a key only to show the selector
+    as written. Re-keying the table by the stripped selector would put a
+    later block back in an earlier one's slot and undo the order. A table
+    built by hand and passed to
+    ``load_lab`` or ``create_host_from_dict`` follows the same rule: its
+    blocks apply in key order.
     """
-    merged: dict[str, dict[str, Any]] = {}
-    for project in projects:
-        for selector, entries in project.host_preferences.items():
-            dest = merged.setdefault(selector, {})
-            for key, val in entries.items():
-                if isinstance(val, list):
-                    dest[key] = list(val)
-                else:
-                    dest.setdefault(key, {}).update(val)
-    return merged
+    from ..host.capability import merge_preference_tables
+
+    return merge_preference_tables(project.host_preferences for project in projects)
 
 
 @final

@@ -62,7 +62,12 @@ instead of silently no-opping.
 and transfer choice yields to the command line's `--term` / `--transfer`;
 {ref}`precedence` gives every layer. Projects are applied in `OTTOPATH` order (later project wins); within a
 project, selectors are applied in definition order (later selector wins on the
-same key).
+same key). Every selector of a later project applies after every selector of
+an earlier one, so a later project's `".*"` wins over an earlier project's
+narrower `"dev.*"`, whether or not the earlier project also wrote `".*"`.
+Across projects as within one, a later selection list (`term`, `transfer`,
+`impairer`) replaces an earlier one, and option tables merge key by key.
+`otto lab explain <host>` names the selector each value came from.
 
 (selection-rule)=
 **Which term, transfer and impairer a host gets.** The selection is the
