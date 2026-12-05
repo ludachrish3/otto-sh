@@ -622,10 +622,18 @@ The flow, from a branch whose commits are ready:
    script at its head, so `gate-admission` fails with a Python error until
    the branch is rebased onto `main`.
 6. The maintainer reviews the pull request and presses **Rebase and merge**
-   once CI and the `local-gate` status are green. `main`'s ruleset requires
-   both, keeps the history linear and allows rebase-merge alone (squash and
-   merge commits are off), so the landing commits keep their messages and
-   the breaking marks the changelog reads.
+   once CI, the `local-gate` status and the `owner-approval` check are
+   green. `main`'s ruleset requires all three, keeps the history linear and
+   allows rebase-merge alone (squash and merge commits are off), so the
+   landing commits keep their messages and the breaking marks the changelog
+   reads. `owner-approval` passes at once on the maintainer's own pull
+   request. On anyone else's it passes only while the maintainer's latest
+   review approves the head commit: a push after the approval needs a new
+   one, and an approval from anyone else does not count. The maintainer
+   merges; a contributor with write access does not press the button, even
+   on an approved pull request. A pull request opened before the check
+   landed gets it on its next push or review; only one with a conflict
+   with `main` needs a rebase first (`@dependabot rebase` for a bump).
 
 `make land` runs steps 2 to 5 in one command from a feature branch: it gates,
 pushes, opens the pull request as a draft (an existing one is left alone) and
@@ -682,16 +690,22 @@ that rebase only under [the carry rule](#the-landings-gate-is-stamped).
 post a `local-gate` status with `gh api`, as `git push --no-verify` skips the
 hook. The trust model is author honesty plus CI: the status makes the honest
 path checkable, it does not prove a bed run. Posting needs write access to
-the repository. The author posts it from the dev VM, where every contributor
-works today under the maintainer's `gh` login; for a pull request from a
-fork, the maintainer fetches the head, runs `make gate-tip` and `make
-gate-status` on it, and the status lands on the head's sha whoever posts it.
-CI's `gate-admission` runs the admission script from the pull request's own
-head, so a fork can edit that script; what it cannot do is post the status,
-which the ruleset requires on its own, so the edit buys a fork nothing but a
-CI run. One writer is not a local gate: the `dependabot-local-gate` workflow
-posts the status on a Dependabot-only head whose CI passed (see
+the repository. A contributor with write access posts it from the dev VM
+under their own `gh` login; for a pull request from a fork, the maintainer
+fetches the head, runs `make gate-tip` and `make gate-status` on it, and
+the status lands on the head's sha whoever posts it. CI's `gate-admission`
+runs the admission script from the pull request's own head, so a fork can
+edit that script; what it cannot do is post the status, which the ruleset
+requires on its own, so the edit buys a fork nothing but a CI run. One
+writer is not a local gate: the `dependabot-local-gate` workflow posts the
+status on a Dependabot-only head whose CI passed (see
 [Dependency updates](#dependency-updates)).
+
+The `owner-approval` check guards against an accident, not intent. Every
+run, on a push or a review, uses the pull request's own copy of
+`.github/workflows/owner-approval.yml` and `scripts/owner_approval.py`, so
+an edit to either can turn the check green; such a change gets a close
+read in review.
 
 `main` takes no direct push, from anyone: the pre-push hook refuses it, and
 `main`'s ruleset refuses it too through its `pull_request` rule, which no
@@ -703,13 +717,15 @@ request, [the release](release_process.md)'s included. The one escape is
 
 #### Dependency updates
 
-A Dependabot pull request lands on green CI alone: nobody runs a local
-gate on it. `gate-admission` admits a pull request whose author is
-`dependabot[bot]` without waiting for the `local-gate` status, and CI runs
-every hostless lane on the bump. When that run passes, the
-`dependabot-local-gate` workflow posts the `local-gate` status on the head
-the ruleset requires (`scripts/local_gate_status.py stamp-dependabot`), and
-the pull request is ready for **Rebase and merge**. The status says
+A Dependabot pull request lands on green CI and the maintainer's approval:
+nobody runs a local gate on it. `gate-admission` admits a pull request
+whose author is `dependabot[bot]` without waiting for the `local-gate`
+status, and CI runs every hostless lane on the bump. When that run passes,
+the `dependabot-local-gate` workflow posts the `local-gate` status on the
+head the ruleset requires (`scripts/local_gate_status.py
+stamp-dependabot`), and the pull request is ready for **Rebase and merge**
+once the maintainer approves its head (`owner-approval`; each Dependabot
+rebase is a new head and needs a new approval). The status says
 `dependabot: CI-only, no local gate`, never a gate's `v1` description. The
 cost is accepted: a bump reaches the lab hosts first in nightly and the
 next `make release`, not before it merges.

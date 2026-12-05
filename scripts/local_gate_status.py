@@ -38,8 +38,11 @@ DESCRIPTION_LEN = 113
 
 ADMISSION_JOB = "gate-admission"
 WORKFLOW = "ci.yml"
-EXCLUDED_FROM_VERDICT = [CONTEXT, ADMISSION_JOB]
-"""Required contexts the CI verdict does not read from the run: the status and its verifier."""
+OWNER_APPROVAL = "owner-approval"
+"""The job of ``owner-approval.yml`` (``scripts/owner_approval.py``): a pull-request check."""
+EXCLUDED_FROM_VERDICT = [CONTEXT, ADMISSION_JOB, OWNER_APPROVAL]
+"""Required contexts the CI verdict does not read from the run: the status, its verifier,
+and the maintainer's approval, which no ``ci.yml`` push run has."""
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 

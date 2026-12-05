@@ -1,9 +1,10 @@
 name: Dependabot local-gate
 
-# A Dependabot pull request merges on green CI alone ("Dependency updates" in
-# docs/contributing.md). The ruleset requires the `local-gate` status on every
-# pull request, and nobody runs a local gate on a bump, so once CI passes on a
-# Dependabot head this workflow posts that status itself.
+# A Dependabot pull request merges on green CI and the maintainer's approval,
+# with no local gate ("Dependency updates" in docs/contributing.md). The
+# ruleset requires the `local-gate` status on every pull request, and nobody
+# runs a local gate on a bump, so once CI passes on a Dependabot head this
+# workflow posts that status itself.
 #
 # It runs on `workflow_run`, not as a CI job: CI runs the bump's code (new
 # third-party packages), and that code must never hold a token that can write
