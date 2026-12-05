@@ -44,12 +44,15 @@ from .product import (
     cov_dir_absent_test,
     failure_detail,
     has_stage_destination,
-    hook_owner,
     is_top_level_dir,
+    live_root_work,
     marker_cmd,
+    moves_to_install_dir,
     places_staged_file,
+    run_root_work,
     staged_file,
     staged_path,
+    sudo_line_when,
 )
 from .shell_quote import path_operand, rm_f_command, rmdir_if_empty
 
@@ -121,18 +124,16 @@ def staged_entries(host: "Host", items: "Iterable[Product | DevTool]") -> list[S
 def _stage_replaced(item: object) -> bool:
     """Whether *item* came from a ``class =`` entry whose class replaced its kind's ``stage``.
 
-    Asked against the kind class the entry's class subclasses
-    (:func:`~otto.host.shell_kind.kind_class_of`), through the one hook lookup
-    (:func:`~otto.host.product.hook_owner`). An item with no entry, or one
+    Asked against the kind class the entry's class subclasses, through the
+    one rule (:func:`~otto.host.shell_kind.replaces_kind_stage`). An item with no entry, or one
     built by a ``kind =`` entry, is never "replaced".
     """
     entry = getattr(item, "source_entry", None)
     if entry is None or entry.cls is None:
         return False
-    from .shell_kind import kind_class_of  # function-local: off the host import path
+    from .shell_kind import replaces_kind_stage  # function-local: off the host import path
 
-    kind = kind_class_of(type(item))
-    return kind is not None and hook_owner(item, "stage") not in kind.__mro__
+    return replaces_kind_stage(item)
 
 
 def _is_its_own_artifact(entry: StagedEntry, host: "Host") -> bool:
@@ -153,7 +154,7 @@ def _is_its_own_artifact(entry: StagedEntry, host: "Host") -> bool:
     return staged_file(directory, entry.artifact).resolve() == entry.artifact.resolve()
 
 
-def declared_stage_dirs(items: "Iterable[StagedEntry]") -> list[str]:
+def declared_stage_dirs(items: "Iterable[StagedEntry]", *, host: "Host") -> list[str]:
     """Return the DECLARED stage directories of *items*, distinct, deepest first.
 
     Never the host's ``default_dest_dir`` and never the login home: an entry
@@ -161,13 +162,26 @@ def declared_stage_dirs(items: "Iterable[StagedEntry]") -> list[str]:
     directory (:func:`~otto.host.product.is_top_level_dir`: ``/tmp``, ``/opt``):
     it is shared by the system, and a root ``rmdir`` of an empty one would
     recreate it plain on the next staging. Deepest first so a child is tried
-    before its parent; ties break by name so the order is stable. The sticky
+    before its parent; ties break by name so the order is stable. Never a
+    directory that is any entry's on *host* ``install_dir`` either: otto moved a
+    file into it, it did not make it. The sticky
     guard is the command's (:func:`~otto.host.shell_quote.rmdir_if_empty`).
     """
+    covered = list(items)
+    # An install_dir is the user's own directory: never tried, even when it is
+    # also another entry's stage_dir, whichever entry (on the host, covered or
+    # not) declares it.
+    installs = {
+        str(PurePosixPath(install))
+        for item in (*covered, *host.products, *host.dev_tools)
+        if (install := getattr(item, "install_dir", None))
+    }
     declared = {
         str(PurePosixPath(item.stage_dir))
-        for item in items
-        if str(item.stage_dir) not in ("", ".") and not is_top_level_dir(str(item.stage_dir))
+        for item in covered
+        if str(item.stage_dir) not in ("", ".")
+        and not is_top_level_dir(str(item.stage_dir))
+        and str(PurePosixPath(item.stage_dir)) not in installs
     }
     return sorted(declared, key=lambda d: (-len(PurePosixPath(d).parts), d))
 
@@ -198,6 +212,26 @@ async def staged_paths(host: "Host", items: "Iterable[StagedEntry]") -> list[Pat
 
 
 # ── the commands ─────────────────────────────────────────────────────────────
+
+
+def removal_elevations(moved: Iterable[bool], *, elevates: bool) -> list[bool]:
+    """Per entry: removed under ``sudo`` (its file was *moved* into an ``install_dir``; *elevates*).
+
+    *moved* is ``moves_to_install_dir`` per entry; *elevates* is
+    ``RootWork``'s ``sudo`` (live, or the plan's
+    ``elevates``). On a container nothing is elevated:
+    every removal there already runs as root (``_exec``).
+    """
+    return [was_moved and elevates for was_moved in moved]
+
+
+def removal_command(path: "Path | str", *, elevated: bool) -> str:
+    """Return the preview's line removing *path*: ``rm -f``, ``sudo``-prefixed when *elevated*.
+
+    Preview only: the live removal of a moved file is ``run_root_work``
+    of the same ``rm -f``, which never types a ``sudo`` itself.
+    """
+    return sudo_line_when(rm_f_command(path), elevated=elevated)
 
 
 def removal_script(paths: Sequence[Path], dirs: Sequence[str]) -> str:
@@ -301,37 +335,84 @@ def _parse_probe(output: str, count: int) -> "list[str] | None":
 
 
 async def _exec(host: "Host", script: str) -> "CommandResult":
-    """Run *script* on *host*: unelevated, and as root on a container.
+    """Run *script* on *host*: unelevated, and as root where root work runs as root.
 
-    A container's transfer lands the file as root (its own ``mkdir``,
-    ``chmod`` and ``chown`` run with ``user=ROOT_LOGIN``), so the removal and
-    the probe run as root there too; otherwise a root-owned stage directory
-    would refuse the ``rm`` on every cleanup and the host would never read
-    clean. Staging is a plain ``put`` as the login user on every other host.
+    :func:`~otto.host.product.live_root_work` names the user: a container's
+    transfer lands the file as root (its own ``mkdir``, ``chmod`` and
+    ``chown`` run with ``user=ROOT_LOGIN``), so the removal and the probe run
+    as root there too; otherwise a root-owned stage directory would refuse the
+    ``rm`` on every cleanup and the host would never read clean. Staging is a
+    plain ``put`` as the login user on every other host.
     """
-    from .docker_host import DockerContainerHost  # function-local: off the host import path
     from .host import exec_own  # function-local: off the host import path
-    from .identity import ROOT_LOGIN
 
-    if isinstance(host, DockerContainerHost):
-        return await exec_own(host, script, timeout=_COMMAND_TIMEOUT, user=ROOT_LOGIN)
+    user = live_root_work(host).user
+    if user is not None:
+        return await exec_own(host, script, timeout=_COMMAND_TIMEOUT, user=user)
     return await exec_own(host, script, timeout=_COMMAND_TIMEOUT)
 
 
 # ── the removal and the question ─────────────────────────────────────────────
 
 
+async def _moved(host: "Host", covered: "Sequence[StagedEntry]") -> list[bool]:
+    """Per entry: whether its file was moved into an ``install_dir``."""
+    from .errors import HostCommandError
+
+    try:
+        return [
+            moves_to_install_dir(i.install_dir, await i.resolved_stage_dir(host)) for i in covered
+        ]
+    except (HostCommandError, ValueError) as error:
+        raise HostCommandError(
+            f"{host.id}: cannot tell where the staged files are: {error}"
+        ) from error
+
+
+async def _remove_moved(host: "Host", path: Path) -> "Result | str | None":
+    """Remove one moved file as root work: ``None`` removed, else why not.
+
+    ``run_root_work`` of one ``rm -f``, as the move
+    ran, and the command's own status. A dry run's decline is the
+    :class:`Result` to return.
+    """
+    ran = await run_root_work(host, rm_f_command(path), timeout=_COMMAND_TIMEOUT)
+    if ran.status is Status.NotRun:
+        return ran
+    return None if ran.is_ok else ran.msg
+
+
+async def _run_removal(
+    host: "Host", paths: Sequence[Path], dirs: Sequence[str]
+) -> "Result | tuple[list[str | None], list[int]]":
+    """Send one removal batch: each path's error and the dirs kept, or a Result to return."""
+    cmd = await _exec(host, removal_script(paths, dirs))
+    if cmd.status is Status.NotRun:
+        return Result(status=Status.NotRun)
+    parsed = None if gave_no_exit_status(cmd) else _parse_removal(cmd.output, len(paths), len(dirs))
+    if parsed is None:
+        detail = "timed out" if cmd.timed_out else failure_detail(cmd.output, cmd.retcode)
+        return Result(
+            status=Status.Error,
+            msg=f"{host.id}: staged-file removal output was incomplete: {detail}",
+        )
+    return parsed
+
+
 async def remove_staged(host: "Host", items: "Iterable[Product | DevTool]") -> Result:
     """Remove each covered entry's staged file on *host*, then its declared dirs that are empty.
 
-    One command (:func:`removal_script`), nothing sent when no entry is
-    covered (:func:`staged_entries`). A file that exists and cannot be removed
-    is an Error naming its path and the shell's reason; a path that is absent
-    is success. A declared directory that is absent, not empty, or that the
-    session cannot remove is kept, logged at INFO once, and never a failure.
-    A login home that could not be discovered is an Error, never "nothing was
-    staged". A dry run declines with :attr:`~otto.utils.Status.NotRun`, sending
-    nothing.
+    One command (:func:`removal_script`) for the files staged in place, and
+    first, one elevated command per file moved into an ``install_dir``
+    (``_remove_moved``: ``run_root_work``, a failure
+    never stops the rest; on a container the batch already runs as root).
+    Nothing is sent when no entry is covered (:func:`staged_entries`). A
+    file that exists and cannot be removed is an Error naming its path and
+    the shell's reason; a path that is absent is success. A declared
+    directory that is absent, not empty, or that the session cannot remove
+    is kept, logged at INFO once, and never a failure. A login home that
+    could not be discovered is an Error, never "nothing was staged". A dry
+    run declines with :attr:`~otto.utils.Status.NotRun`, sending nothing.
     """
     from .errors import HostCommandError
     from .host import is_dry_run  # function-local: off the host import path
@@ -343,23 +424,30 @@ async def remove_staged(host: "Host", items: "Iterable[Product | DevTool]") -> R
         return Result(status=Status.NotRun)
     try:
         paths = await staged_paths(host, covered)
+        moved = await _moved(host, covered)
     except HostCommandError as error:
         return Result(status=Status.Error, msg=str(error))
-    dirs = declared_stage_dirs(covered)
-    cmd = await _exec(host, removal_script(paths, dirs))
-    if cmd.status is Status.NotRun:
-        return Result(status=Status.NotRun)
-    output, retcode = cmd.output, cmd.retcode
-    parsed = None if gave_no_exit_status(cmd) else _parse_removal(output, len(paths), len(dirs))
-    if parsed is None:
-        detail = "timed out" if cmd.timed_out else failure_detail(output, retcode)
-        return Result(
-            status=Status.Error,
-            msg=f"{host.id}: staged-file removal output was incomplete: {detail}",
-        )
-    errors, kept = parsed
-    for index in kept:
-        logger.info("stage directory %s kept: %s", dirs[index], _KEPT)
+    dirs = declared_stage_dirs(covered, host=host)
+    elevated = removal_elevations(moved, elevates=live_root_work(host).sudo)
+    errors: list[str | None] = [None] * len(paths)
+    # The files a move put in a root-owned place go first, each as its own
+    # command through the host's own elevation; a failure is recorded and the
+    # rest, then the stage directories, still run.
+    for i in (i for i, e in enumerate(elevated) if e):
+        answered = await _remove_moved(host, paths[i])
+        if isinstance(answered, Result):
+            return answered
+        errors[i] = answered
+    plain = [i for i, e in enumerate(elevated) if not e]
+    if plain or dirs:
+        batch = await _run_removal(host, [paths[i] for i in plain], dirs)
+        if isinstance(batch, Result):
+            return batch
+        batch_errors, kept = batch
+        for i, error in zip(plain, batch_errors, strict=True):
+            errors[i] = error
+        for index in kept:
+            logger.info("stage directory %s kept: %s", dirs[index], _KEPT)
     problems = [f"{p}: {e}" for p, e in zip(paths, errors, strict=True) if e is not None]
     if not problems:
         return Result(status=Status.Success)

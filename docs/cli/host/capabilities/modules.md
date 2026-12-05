@@ -13,7 +13,7 @@ Unix hosts manage kernel modules with three verbs:
 | Method | Behavior |
 |--------|----------|
 | `await host.lsmod()` | List loaded module names (`Result` whose `value` is `list[str]`). |
-| `await host.load(file, name=None, params="")` | Stage the `.ko` on the host, `insmod` it with *params* (`key=value` tokens) appended verbatim, then remove the staged file. `name` defaults to the file stem. |
+| `await host.load(file, name=None, params="", delete=False)` | Stage the `.ko` on the host and `insmod` it with *params* (`key=value` tokens) appended verbatim. The `.ko` stays where it was copied; `delete=True` removes it after the `insmod`. `name` defaults to the file stem. |
 | `await host.unload(name)` | `rmmod` the module. Idempotent: unloading a module that is not resident succeeds. |
 
 `load` and `unload` elevate automatically — the `insmod`/`rmmod` runs under
@@ -24,8 +24,14 @@ As `otto host` verbs:
 otto host <id> lsmod
 otto host <id> load ./build/my_driver.ko
 otto host <id> load ./build/my_driver.ko --params "debug=1"
+otto host <id> load ./build/my_driver.ko --delete
 otto host <id> unload my_driver
 ```
+
+`load` keeps the `.ko` it copied, as a declared `kmod` entry's does, and
+`otto run cleanup` never removes it: a hand-loaded file has no declaration to
+name it. `--delete` removes it after the `insmod`, so the host is left with
+nothing but the loaded module.
 
 (`EmbeddedHost` has its own `load`/`unload` pair for loading binaries into the
 device runtime via the host's binary loader — same verb names, different

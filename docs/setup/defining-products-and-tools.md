@@ -41,6 +41,10 @@ check = "test -x /opt/agent/agent"
 match = { os_type = ["unix", "busybox"] }
 ```
 
+To have the file end up somewhere other than `stage_dir`, add
+`install_dir = "/usr/local/bin"`: otto moves the staged file there
+({ref}`install-dir-key`).
+
 `match` picks the hosts; `install`/`uninstall`/`check` run on each. Leave a
 string out and otto assumes the least: no `install` means staging was the
 install, and no `check` means otto assumes the product is not installed, so

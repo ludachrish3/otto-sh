@@ -852,6 +852,7 @@ class _Staged(_Planned):
     """A shell-class entry: stages ``artifact`` into ``stage_dir`` (``Path()`` = not declared)."""
 
     stages_artifact = True
+    install_dir = None
 
     def __init__(self, name, owner, artifact, stage_dir):
         from pathlib import Path
@@ -891,6 +892,20 @@ def test_cleanup_lists_the_staged_files_and_the_declared_dirs_it_would_try(monke
             "done; true; }"
         )
     ]
+
+
+def test_cleanup_preview_names_the_install_dir_path(monkeypatch):
+    from pathlib import Path
+
+    staged = _Staged("app", "r1", "build/app.bin", "/srv/stage")
+    staged.install_dir = Path("/opt/otto/app")
+    host = _posix_host_cls()("h1", products=[staged])
+    ctx = _Ctx([host])
+    _wire(monkeypatch, ["r1"], ctx)
+    [project] = plan_instruction(name="cleanup", ctx=ctx, kwargs={"product_logs": False})
+    [line] = project.hosts[0].gaps
+    assert "rm -f /opt/otto/app/app.bin" in line
+    assert "/srv/stage/app.bin" not in line
 
 
 def test_the_staged_files_step_is_built_by_the_runs_own_builders(monkeypatch):
@@ -1276,3 +1291,56 @@ def test_a_refusal_in_a_later_phase_still_runs_nothing(monkeypatch):
     assert "refused (phase 2" in text
     assert "rm app" not in text
     assert "rmmod" not in text
+
+
+def _install_dir_preview(monkeypatch, host_cls, *, install_dir="/opt/otto/app"):
+    from pathlib import Path
+
+    staged = _Staged("app", "r1", "build/app.bin", "/srv/stage")
+    staged.install_dir = Path(install_dir)
+    host = host_cls("h1", products=[staged])
+    ctx = _Ctx([host])
+    _wire(monkeypatch, ["r1"], ctx)
+    [project] = plan_instruction(name="cleanup", ctx=ctx, kwargs={"product_logs": False})
+    [line] = project.hosts[0].gaps
+    return line
+
+
+def test_the_cleanup_preview_shows_sudo_rm_for_an_install_dir_path(monkeypatch):
+    host_cls = _posix_host_cls(configured_login_user=lambda s: "admin")
+    assert "sudo rm -f /opt/otto/app/app.bin" in _install_dir_preview(monkeypatch, host_cls)
+
+
+def test_the_cleanup_preview_has_no_sudo_for_a_root_login(monkeypatch):
+    host_cls = _posix_host_cls(configured_login_user=lambda s: "root")
+    line = _install_dir_preview(monkeypatch, host_cls)
+    assert "sudo" not in line
+    assert "rm -f /opt/otto/app/app.bin" in line
+
+
+def test_the_cleanup_preview_never_reads_the_live_session(monkeypatch):
+    def _live(self, user=None):  # pragma: no cover — a preview must not call it
+        raise AssertionError("a preview read the live session")
+
+    host_cls = _posix_host_cls(configured_login_user=lambda s: "admin", root_work_needs_sudo=_live)
+    assert "sudo rm -f" in _install_dir_preview(monkeypatch, host_cls)
+
+
+def test_the_cleanup_preview_has_no_sudo_for_a_stage_only_entry(monkeypatch):
+    from pathlib import Path
+
+    host = _posix_host_cls(configured_login_user=lambda s: "admin")(
+        "h1", products=[_Staged("app", "r1", "b/app.bin", "/opt/otto/app")]
+    )
+    host.default_dest_dir = Path("/srv/stage")
+    ctx = _Ctx([host])
+    _wire(monkeypatch, ["r1"], ctx)
+    [project] = plan_instruction(name="cleanup", ctx=ctx, kwargs={"product_logs": False})
+    assert "sudo" not in project.hosts[0].gaps[0]
+
+
+def test_the_cleanup_preview_has_no_sudo_when_install_dir_is_the_stage_dir(monkeypatch):
+    host_cls = _posix_host_cls(configured_login_user=lambda s: "admin")
+    line = _install_dir_preview(monkeypatch, host_cls, install_dir="/srv/stage")
+    assert "sudo" not in line
+    assert "rm -f /srv/stage/app.bin" in line

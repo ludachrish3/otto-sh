@@ -162,6 +162,15 @@ class DeclaredEntry:
         return self.kind if self.kind is not None else (self.cls or "")
 
 
+def install_dir_is_set(value: object) -> bool:
+    """Whether an ``install_dir`` *value* is set: an empty one (or none) is unset.
+
+    The one answer for the entry's raw param, the kinds' parse
+    (:func:`~otto.host.shell_kind.install_dir_param`) and the listing's cell.
+    """
+    return bool(value)
+
+
 def _is_metadata_path(key: str) -> bool:
     """Report whether *key* is a dotted ``metadata.``/``element.metadata.`` path."""
     return any(key.startswith(root + ".") and len(key) > len(root) + 1 for root in _METADATA_ROOTS)
@@ -464,6 +473,47 @@ class KindBuilder(Generic[T]):
         """
         return self._class_hook("resolver")
 
+    @staticmethod
+    def _names_install_dir(entry: DeclaredEntry) -> bool:
+        """Whether *entry* sets ``install_dir`` (:func:`install_dir_is_set`), as the parse does."""
+        return install_dir_is_set(entry.params.get("install_dir"))
+
+    @classmethod
+    def _admit_install_dir(cls, entry: DeclaredEntry, builds: object) -> None:
+        """Refuse ``install_dir`` unless the class *entry* builds takes it.
+
+        The one admission check, before any factory runs and on the entry's own
+        keys, for every kind: *builds* is the entry's resolved ``class =``, else
+        its kind's registered kind class (``None`` for a factory-only kind, which
+        refuses). It never infers anything from what a factory consumed.
+        """
+        if not cls._names_install_dir(entry) or getattr(builds, "takes_install_dir", False):
+            return
+        raise ValueError(
+            f"[[{entry.seam}]] '{entry.name}': install_dir is taken by kinds 'shell' and 'kmod' "
+            f"only, not {entry.kind_label!r}"
+        )
+
+    @staticmethod
+    def _require_file_commands(entry: DeclaredEntry, host: Any, builds: object) -> None:
+        """Refuse ``install_dir`` on a *host* that cannot run the ``mkdir``/``mv`` that moves it.
+
+        *builds* (the class :meth:`_admit_install_dir` admitted) answers, through
+        its ``_moves_on``: this layer never imports the host layer.
+        """
+        moves_on = getattr(builds, "_moves_on", None)
+        if moves_on is None:
+            raise ValueError(
+                f"[[{entry.seam}]] '{entry.name}': class {getattr(builds, '__name__', builds)!r} "
+                "sets takes_install_dir but is not a Product or DevTool subclass, so it cannot "
+                "say whether a host can move the file"
+            )
+        if not moves_on(host):
+            raise ValueError(
+                f"[[{entry.seam}]] '{entry.name}': install_dir needs a host that runs "
+                f"`mkdir` and `mv`, and host {getattr(host, 'id', '?')!r} cannot"
+            )
+
     def build(self, entries: Iterable[DeclaredEntry], host: Any) -> list[T]:
         """Build the instances *entries* declare for *host*.
 
@@ -499,7 +549,9 @@ class KindBuilder(Generic[T]):
             if entry.kind is not None and entry.kind in _RETIRED_KINDS:
                 raise ValueError(f"[[{entry.seam}]] {entry.name!r}: {_RETIRED_KINDS[entry.kind]}")
             if entry.kind is not None:
-                factory = resolved(self._kinds.get(entry.kind).factory)
+                kind_entry = self._kinds.get(entry.kind)
+                factory = resolved(kind_entry.factory)
+                builds: object = resolved(kind_entry.kind_class)
             elif self._class_refs["factory"] is None:
                 raise ValueError(
                     f"[[{entry.seam}]] {entry.name!r}: {self._kinds.kind} registry builds no "
@@ -507,13 +559,16 @@ class KindBuilder(Generic[T]):
                 )
             else:
                 factory = self.class_factory()
-                self.class_resolver()(entry)
+                builds = self.class_resolver()(entry)
+            self._admit_install_dir(entry, builds)
             if entry.name in taken:
                 continue
             if entry.variant is not None and entry.variant != run:
                 continue
             if not host_matches(entry.match, host):
                 continue
+            if self._names_install_dir(entry):
+                self._require_file_commands(entry, host, builds)
             obj = factory(entry, host)
             if getattr(obj, "owner", None) is None:
                 # Product/DevTool contract: built instances carry a mutable owner attribute.

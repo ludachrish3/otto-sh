@@ -298,12 +298,11 @@ project1
     stage (every wave)
       test1  agent  mkdir -p /opt/stage
                     PUT /work/project1/build/agent.tar.gz -> /opt/stage
-    wave 0 (the only wave)
-      test1  agent  tar -xzf /opt/stage/agent.tar.gz -C /opt/agent && /opt/agent/install.sh
       test1  kcov   mkdir -p <login home>
                     PUT /work/project1/build/kcov.ko -> <login home>
-                    sudo insmod '<login home>/kcov.ko'
-                    rm -f '<login home>/kcov.ko'
+    wave 0 (the only wave)
+      test1  agent  tar -xzf /opt/stage/agent.tar.gz -C /opt/agent && /opt/agent/install.sh
+      test1  kcov   sudo insmod '<login home>/kcov.ko'
   not checked:
     test1: kcov: the login home — product 'kcov' declares no stage_dir and test1 no default_dest_dir
     test1: kcov: whether kcov is resident on test1 (cat /proc/modules): uninstall runs rmmod only then
@@ -315,6 +314,21 @@ dry run: no command body was run and no device was contacted
     InstallOptions: ensure=False, recover_partial=True
   lab: bench (3 hosts)
 ```
+
+An entry with an `install_dir` ({ref}`install-dir-key`) shows the move after its
+`PUT`, each command under `sudo` unless the session is root or the host is a
+container:
+
+```text
+    stage (every wave)
+      test1  agentctl  mkdir -p /opt/stage
+                       PUT /work/project1/build/agentctl -> /opt/stage
+                       sudo mkdir -p /usr/local/bin
+                       sudo mv -f /opt/stage/agentctl /usr/local/bin/
+```
+
+A `kmod` product shows its `PUT` under the stage step and `sudo insmod` of the
+final path under its wave, with no `rm -f`: the `.ko` stays.
 
 `install` groups each project's hosts into phases, as the real run does
 ({ref}`stacks-that-are-products`), and lists a phase's `stage (every wave)`

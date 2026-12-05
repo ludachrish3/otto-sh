@@ -121,6 +121,7 @@ if TYPE_CHECKING:
     from .product import ProductPlan as ProductPlan
     from .product import ProductProvider as ProductProvider
     from .product import ShellProduct as ShellProduct
+    from .product import planned_final_path as planned_final_path
     from .product import register_product_provider as register_product_provider
     from .product import registered_product_providers as registered_product_providers
     from .product import staged_file as staged_file
@@ -256,6 +257,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "staged_file": "otto.host.product",
     "staged_path": "otto.host.product",
     "ReadMatch": "otto.host.output_codec",
+    "planned_final_path": "otto.host.product",
     "OsType": "otto.host.remote_host",
     "RemoteHost": "otto.host.remote_host",
     "Expect": "otto.host.session",
@@ -423,6 +425,7 @@ __all__ = [
     "make_rich_progress_handler",
     "make_transfer_progress",
     "mount_for",
+    "planned_final_path",
     "power_control_from_spec",
     "register_command_frame",
     "register_dev_tool_provider",

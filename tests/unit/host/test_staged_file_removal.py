@@ -331,7 +331,7 @@ async def test_a_single_component_directory_is_never_tried(recording_host):
         ShellProduct(artifact=Path("b.bin"), name="b", stage_dir=Path("/opt")),
         ShellProduct(artifact=Path("c.bin"), name="c", stage_dir=Path("/opt/otto/app")),
     ]
-    assert declared_stage_dirs(entries) == ["/opt/otto/app"]
+    assert declared_stage_dirs(entries, host=recording_host) == ["/opt/otto/app"]
     recording_host.products = entries[:2]
     recording_host.script_exec("otto-staged-removal\notto-staged-rm 0 0\notto-staged-rm 1 0")
     assert (await recording_host.remove_staged_files()).is_ok
@@ -634,3 +634,317 @@ async def test_every_staging_and_cleanup_entry_point_refuses_the_colliding_pair_
                 await staged_files_left(recording_host, [fallback, declared])
     # the removal never ran: nothing was sent to the host
     assert recording_host.exec_calls == []
+
+
+# ── a file moved to install_dir (#1647) ──────────────────────────────────────
+
+
+def _moved(host, *, install_dir="/opt/bin", stage_dir="/srv/stage"):
+    from otto.host.product import ShellProduct
+
+    app = ShellProduct(
+        artifact=Path("x/app.bin"),
+        name="app",
+        stage_dir=Path(stage_dir),
+        install_dir=Path(install_dir) if install_dir else None,
+    )
+    host.products = [app]
+    return app
+
+
+def _posix_privileged(session_root: bool):
+    from otto.host.privilege import PosixPrivilege
+    from tests._fixtures.recording_hosts import PosixRecordingHost
+
+    class _Box(PosixPrivilege, PosixRecordingHost):
+        def _ambient_user(self):
+            return None
+
+        def root_work_needs_sudo(self):
+            return not session_root
+
+    return _Box()
+
+
+@pytest.fixture
+def removal_calls(monkeypatch):
+    """Record cleanup's ``exec_own`` scripts and ``run_own`` commands, answering success.
+
+    ``.execs`` and ``.runs`` hold ``(command, options)``; a ``run_own`` command
+    whose text contains an entry of ``.failing`` fails with status 1.
+    """
+    from types import SimpleNamespace
+
+    from otto.result import CommandResult, Results
+
+    calls = SimpleNamespace(execs=[], runs=[], failing=[])
+
+    async def fake_exec(host, cmd, **options):
+        calls.execs.append((cmd, options))
+        count = cmd.count('echo "otto-staged-rm ')
+        body = "\n".join(["otto-staged-removal"] + [f"otto-staged-rm {i} 0" for i in range(count)])
+        return CommandResult(status=Status.Success, output=body, command=cmd, retcode=0)
+
+    async def fake_run(host, cmd, **options):
+        calls.runs.append((cmd, options))
+        bad = any(mark in cmd for mark in calls.failing)
+        item = CommandResult(
+            command=cmd,
+            output="rm: cannot remove: denied" if bad else "",
+            status=Status.Failed if bad else Status.Success,
+            retcode=1 if bad else 0,
+        )
+        return Results.collect(items=[item])
+
+    monkeypatch.setattr("otto.host.host.exec_own", fake_exec)
+    monkeypatch.setattr("otto.host.host.run_own", fake_run)
+    return calls
+
+
+@pytest.fixture
+def own_calls(removal_calls):
+    """The ``exec_own`` calls cleanup made, as ``(script, options)``."""
+    return removal_calls.execs
+
+
+@pytest.mark.asyncio
+async def test_cleanup_removes_the_file_from_install_dir_with_sudo(removal_calls):
+    host = _posix_privileged(False)
+    _moved(host)
+    assert (await host.remove_staged_files()).is_ok
+    # The moved file goes through the host's own elevation, as one simple command.
+    [(command, options)] = removal_calls.runs
+    assert command == "rm -f /opt/bin/app.bin"
+    assert options["sudo"] is True
+    [(plain_script, plain_options)] = removal_calls.execs
+    assert "sudo" not in plain_options
+    assert "sudo" not in plain_script
+    assert "/opt/bin/app.bin" not in plain_script
+    assert "for d in /srv/stage;" in plain_script
+
+
+@pytest.mark.asyncio
+async def test_every_elevated_command_is_whole_under_the_validate_form(removal_calls):
+    """Under a sudoers that refuses ``$SHELL`` only a script's first line is sudo'd.
+
+    So each moved file is its own simple command: the validate form's
+    ``sudo -n <cmd>`` then carries the whole of it.
+    """
+    from otto.host.command_frame import ExecInput
+    from otto.host.product import ShellProduct
+    from tests.unit.host.test_privilege import _ADMIN, _host_with_userland, _v_parts
+
+    host = _posix_privileged(False)
+    first = _moved(host)
+    second = ShellProduct(
+        artifact=Path("x/b.bin"),
+        name="b",
+        stage_dir=Path("/srv/stage"),
+        install_dir=Path("/opt/bin"),
+    )
+    host.products = [first, second]
+    assert (await host.remove_staged_files()).is_ok
+    assert [cmd for cmd, _ in removal_calls.runs] == [
+        "rm -f /opt/bin/app.bin",
+        "rm -f /opt/bin/b.bin",
+    ]
+    validating = await _host_with_userland("sudo", _ADMIN, "validate")
+    for cmd, options in removal_calls.runs:
+        assert options["sudo"] is True
+        assert "\n" not in cmd
+        elevated = validating._elevate(cmd, exec_input=ExecInput(stdin_eof=True))
+        assert _v_parts(elevated.command)[1] == cmd
+
+
+@pytest.mark.asyncio
+async def test_a_failed_elevated_removal_never_stops_the_rest(removal_calls):
+    from otto.host.product import ShellProduct
+
+    host = _posix_privileged(False)
+    first = _moved(host)
+    second = ShellProduct(
+        artifact=Path("x/b.bin"),
+        name="b",
+        stage_dir=Path("/srv/stage"),
+        install_dir=Path("/opt/bin"),
+    )
+    plain = ShellProduct(artifact=Path("x/c.bin"), name="c", stage_dir=Path("/srv/other"))
+    host.products = [first, second, plain]
+    removal_calls.failing.append("app.bin")
+    result = await host.remove_staged_files()
+    assert result.status is Status.Error
+    assert "/opt/bin/app.bin" in result.msg
+    assert "/opt/bin/b.bin" not in result.msg
+    # the second moved file, the unelevated one and the stage directories still ran
+    assert [cmd for cmd, _ in removal_calls.runs] == [
+        "rm -f /opt/bin/app.bin",
+        "rm -f /opt/bin/b.bin",
+    ]
+    [(script, _options)] = removal_calls.execs
+    assert "rm -f /srv/other/c.bin" in script
+    assert "rmdir" in script
+
+
+@pytest.mark.asyncio
+async def test_nothing_elevated_means_no_elevated_call(removal_calls):
+    host = _posix_privileged(True)
+    _moved(host)
+    assert (await host.remove_staged_files()).is_ok
+    assert removal_calls.runs == []
+
+
+@pytest.mark.asyncio
+async def test_install_dir_removal_has_no_sudo_on_a_root_session(own_calls):
+    host = _posix_privileged(True)
+    _moved(host)
+    assert (await host.remove_staged_files()).is_ok
+    [(script, options)] = own_calls
+    assert "sudo" not in options
+    assert "sudo" not in script
+    assert 'rm -f /opt/bin/app.bin 2>&1; echo "otto-staged-rm 0 $?"' in script
+
+
+@pytest.mark.asyncio
+async def test_a_host_without_a_privilege_model_asks_for_no_sudo(recording_host, own_calls):
+    _moved(recording_host)
+    assert (await recording_host.remove_staged_files()).is_ok
+    [(script, options)] = own_calls
+    assert "sudo" not in options
+    assert "rm -f /opt/bin/app.bin" in script
+
+
+@pytest.mark.asyncio
+async def test_an_install_dir_that_is_the_stage_dir_is_not_elevated(own_calls):
+    """Nothing was moved, so the file is login-owned: removed as the login."""
+    host = _posix_privileged(False)
+    _moved(host, install_dir="/srv/stage")
+    assert (await host.remove_staged_files()).is_ok
+    [(script, options)] = own_calls
+    assert "sudo" not in options
+    assert "rm -f /srv/stage/app.bin" in script
+
+
+def _container():
+    from unittest.mock import MagicMock
+
+    from otto.host.docker_host import DockerContainerHost
+
+    parent = MagicMock()
+    parent.id = "parent"
+    return DockerContainerHost(
+        parent=parent,
+        container_id="abc123def456",
+        project="p",
+        service="api",
+        compose_project="otto-p",
+    )
+
+
+def test_root_work_on_a_container_runs_as_root_without_sudo():
+    from otto.host.identity import ROOT_LOGIN
+    from otto.host.product import RootWork, elevates, live_root_work, root_work
+
+    box = _container()
+    as_root = RootWork(sudo=False, user=ROOT_LOGIN)
+    assert root_work(box, session_is_root=False) == as_root
+    assert live_root_work(box) == as_root  # its session has no creds: "" is not root
+    assert elevates(box) is False
+
+
+def test_root_work_is_the_one_decision(recording_host):
+    from otto.host.product import RootWork, root_work
+
+    assert root_work(recording_host, session_is_root=False) == RootWork(sudo=True)
+    assert root_work(recording_host, session_is_root=True) == RootWork(sudo=False)
+
+
+@pytest.mark.asyncio
+async def test_container_cleanup_removes_a_moved_file_as_root_without_sudo(removal_calls):
+    """The move ran as root, so the removal runs as root too: never through ``sudo``."""
+    from otto.host.identity import ROOT_LOGIN
+
+    box = _container()
+    _moved(box)
+    assert (await box.remove_staged_files()).is_ok
+    assert removal_calls.runs == []
+    [(script, options)] = removal_calls.execs
+    assert options["user"] == ROOT_LOGIN
+    assert "sudo" not in options
+    assert "sudo" not in script
+    assert "rm -f /opt/bin/app.bin" in script
+
+
+def test_the_container_cleanup_preview_shows_no_sudo():
+    from otto.project.plan import _staged_files_gap
+
+    box = _container()
+    app = _moved(box)
+    app.owner = "r1"
+    line = _staged_files_gap(box, "r1")
+    assert line is not None
+    assert "rm -f /opt/bin/app.bin" in line
+    assert "sudo" not in line
+
+
+@pytest.mark.asyncio
+async def test_a_stage_only_entry_is_removed_unelevated_as_today(own_calls):
+    host = _posix_privileged(False)
+    _moved(host, install_dir="")
+    assert (await host.remove_staged_files()).is_ok
+    [(script, options)] = own_calls
+    assert "sudo" not in options
+    assert 'rm -f /srv/stage/app.bin 2>&1; echo "otto-staged-rm 0 $?"' in script
+
+
+@pytest.mark.asyncio
+async def test_cleanup_never_removes_the_install_dir_directory(own_calls):
+    host = _posix_privileged(False)
+    _moved(host, install_dir="/opt/otto/bin")
+    assert (await host.remove_staged_files()).is_ok
+    scripts = "\n".join(script for script, _options in own_calls)
+    assert "for d in /srv/stage;" in scripts  # the stage dir is tried, the install_dir never
+    assert "/opt/otto/bin" not in scripts.replace("/opt/otto/bin/app.bin", "")
+
+
+def test_a_stage_dir_that_is_also_an_install_dir_is_never_removed(recording_host):
+    from otto.host.product import ShellProduct
+    from otto.host.staged_files import declared_stage_dirs
+
+    same = ShellProduct(
+        artifact=Path("x/a.bin"),
+        name="a",
+        stage_dir=Path("/opt/otto/a"),
+        install_dir=Path("/opt/otto/a"),
+    )
+    other = ShellProduct(artifact=Path("x/b.bin"), name="b", stage_dir=Path("/opt/otto/b"))
+    mover = ShellProduct(
+        artifact=Path("x/c.bin"),
+        name="c",
+        stage_dir=Path("/opt/otto/c"),
+        install_dir=Path("/opt/otto/b"),
+    )
+    assert declared_stage_dirs([same], host=recording_host) == []
+    assert declared_stage_dirs([other], host=recording_host) == ["/opt/otto/b"]
+    assert declared_stage_dirs([other, mover], host=recording_host) == ["/opt/otto/c"]
+
+
+def test_an_out_of_scope_entrys_install_dir_is_never_removed(recording_host):
+    """An entry cleanup does not cover (another owner's, a dev tool) still owns its install_dir."""
+    from otto.host.kmod_tool_kind import KmodTool
+    from otto.host.product import ShellProduct
+    from otto.host.staged_files import declared_stage_dirs
+
+    covered = ShellProduct(artifact=Path("x/a.bin"), name="a", stage_dir=Path("/opt/otto/shared"))
+    product = ShellProduct(
+        artifact=Path("x/b.bin"),
+        name="b",
+        stage_dir=Path("/opt/otto/b"),
+        install_dir=Path("/opt/otto/shared"),
+    )
+    recording_host.products = [covered, product]
+    assert declared_stage_dirs([covered], host=recording_host) == []
+
+    tool = KmodTool(name="probe", artifact=Path("p.ko"), install_dir=Path("/opt/otto/shared"))
+    recording_host.products = [covered]
+    recording_host.dev_tools = [tool]
+    assert declared_stage_dirs([covered], host=recording_host) == []

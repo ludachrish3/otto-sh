@@ -28,7 +28,7 @@ library, and how it is loaded on demand, is the product kind's side
 import shlex
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
 
 from typing_extensions import Self, override
 
@@ -36,23 +36,26 @@ from ..declared import DeclaredEntry
 from ..result import Result
 from ..utils import Status, anchor_path
 from .dev_tool import DevTool
-from .identity import is_root
 from .product import (
+    SUDO_ASSUMED,
     ProductPlan,
-    ensure_stage_dir,
-    mkdir_line,
+    elevates,
     override_note,
+    planned_final_path,
     planned_stage_dir,
-    put_line,
     resolve_entry_stage_dir,
+    stage_artifact,
     stage_dir_key,
     stage_dir_of_plan,
-    staged_file,
-    sudo_line,
+    stage_lines,
+    staged_path,
+    sudo_line_when,
 )
 from .shell_kind import (
     entry_label,
+    install_dir_param,
     refuse_unknown_params,
+    replaces_kind_stage,
     stage_dir_param,
     str_param,
     subclass_field_names,
@@ -65,38 +68,17 @@ if TYPE_CHECKING:
 KMODCOV_MODULE_NAME = "otto_kmodcov"
 """What ``/proc/modules`` shows for the library; the ``kmodcov`` kind fixes it."""
 
-_VALID = "artifact, stage_dir, module_name, params"
-_VALID_KMODCOV = "artifact, stage_dir, params, source"
+_VALID = "artifact, stage_dir, install_dir, module_name, params"
+_VALID_KMODCOV = "artifact, stage_dir, install_dir, params, source"
 MODULE_VERBS = ("load", "unload", "lsmod", "insmod")
 """The verbs a host must carry to hold a kernel module (the kmod product and tool check them)."""
-
-SUDO_ASSUMED = (
-    "sudo is assumed because the login user is not root; a real run measures how {host} elevates"
-)
-"""The plan's gap line for the elevation a real ``insmod``/``rmmod`` measures."""
-
-
-def elevates(host: Any) -> bool:
-    """Whether :meth:`~otto.host.unix_host.UnixHost.load`/``unload`` will elevate on *host*.
-
-    They run ``insmod``/``rmmod`` under ``sudo`` unless the session user is
-    root, and a session starts as the login the lab data configures — which
-    is all a plan may read (:meth:`~otto.host.host.BaseHost.configured_login_user`,
-    no host contact). A host that names no login is treated as not root.
-    """
-    configured = getattr(host, "configured_login_user", None)
-    return not is_root(configured() if callable(configured) else "")
-
-
-def _elevate(command: str, elevated: bool) -> str:
-    return sudo_line(command=command) if elevated else command
 
 
 def insmod_command(path: PurePosixPath | Path | str, params: str) -> str:
     """Return the ``insmod`` line for the staged module at *path*, *params* appended verbatim.
 
     The one place the line is spelled: :meth:`~otto.host.unix_host.UnixHost.insmod`
-    runs it and :func:`load_lines` prints it.
+    runs it and :func:`insmod_plan_line` prints it.
     """
     from .shell_quote import path_operand  # function-local: off the host import path
 
@@ -104,23 +86,58 @@ def insmod_command(path: PurePosixPath | Path | str, params: str) -> str:
     return f"insmod {path_operand(path)}{f' {params}' if params else ''}"
 
 
-def load_lines(artifact: Path, where: str, params: str, *, elevated: bool) -> list[str]:
-    """Return the lines staging and loading a module make: ``mkdir -p``, then ``load``'s three.
+def insmod_plan_line(path: str, params: str, *, elevated: bool) -> str:
+    """Return the plan's line for ``host.insmod(path, params=...)``.
 
-    The three are :meth:`~otto.host.unix_host.UnixHost.load`'s, in its quoting. A
-    kernel module only rides a Unix host, which always makes a missing staging
-    directory first (:func:`~otto.host.product.ensure_stage_dir`).
-    *elevated* is whether the ``insmod`` runs under ``sudo`` (:func:`elevates`).
+    *elevated* is whether it runs under ``sudo`` (``elevates``).
     """
-    from .shell_quote import rm_f_command  # function-local: off the host import path
+    return sudo_line_when(insmod_command(path, params), elevated=elevated)
 
-    staged_at = staged_file(where, artifact)
-    return [
-        mkdir_line(directory=where),
-        put_line(local=artifact, remote_dir=where),
-        _elevate(insmod_command(staged_at, params), elevated),
-        rm_f_command(staged_at),
-    ]
+
+async def insmod_staged(item: Any, host: Any, params: str) -> Result:
+    """Run ``insmod`` on *item*'s file at its final path (:func:`staged_path`), keeping it there.
+
+    The one install of the kmod product and the kmod dev tool: staging
+    (``stage_artifact``) already put the ``.ko`` in
+    its ``install_dir`` or ``stage_dir``, and nothing is removed afterwards.
+    """
+    return await host.insmod(await staged_path(item, host), params=params, name=item.module_name)
+
+
+class StagingAndInsmod(NamedTuple):
+    """The kmod plan's staging lines and its ``insmod`` line (:func:`staging_and_insmod_lines`)."""
+
+    stage: list[str]
+    """The stage lines; empty when the item's class replaced ``stage``."""
+    insmod: str
+    """The ``insmod`` line, naming the file's final path."""
+
+
+def staging_and_insmod_lines(
+    item: Any, host: Any, *, directory: str, params: str, elevated: bool
+) -> StagingAndInsmod:
+    """Return the plan's stage lines and its ``insmod`` line for *item*'s ``.ko`` on *host*.
+
+    :func:`insmod_staged`'s preview: *directory* is the planned stage directory, and the
+    ``insmod`` names ``planned_final_path``. A ``stage`` the item's class
+    replaced over its kind's (:func:`~otto.host.shell_kind.replaces_kind_stage`)
+    is not previewed, as ``shell_plan`` drops it: no
+    stage lines.
+    """
+    stage = (
+        []
+        if replaces_kind_stage(item)
+        else stage_lines(
+            host=host,
+            local=item.artifact,
+            directory=directory,
+            install_dir=item.install_dir,
+            elevated=elevated,
+        )
+    )
+    return StagingAndInsmod(
+        stage, insmod_plan_line(planned_final_path(item, host), params, elevated=elevated)
+    )
 
 
 async def module_resident(host: Any, module_name: str) -> bool:
@@ -153,8 +170,10 @@ def library_plan(tool: "KmodTool", plan: ProductPlan, host: Any) -> ProductPlan:
     ``plan`` are embedded too. As a library the tool is loaded only when it is
     not already resident and is never unloaded by the product: the uninstall
     lines go with their override note, the residency gap says so, and the
-    sudo gap is left to the product's own line. Its install lines and refusal
-    are the tool's. The residency and sudo gaps are matched as these exact
+    sudo gap is left to the product's own line. Its install lines are the
+    tool's stage lines (the library's ``PUT`` and any move into its
+    ``install_dir``) then its own install lines, and its refusal is the
+    tool's. The residency and sudo gaps are matched as these exact
     lines, so a subclass that rewords them keeps its own wording.
     """
     host_id = getattr(host, "id", "?")
@@ -162,7 +181,7 @@ def library_plan(tool: "KmodTool", plan: ProductPlan, host: Any) -> ProductPlan:
     library = _residency_gap(tool.module_name, host_id, as_library=True)
     dropped = {SUDO_ASSUMED.format(host=host_id), override_note(tool, "uninstall", plan)}
     return ProductPlan(
-        install=list(plan.install),
+        install=[*plan.stage, *plan.install],
         unchecked=[
             library if line == standalone else line
             for line in plan.unchecked
@@ -177,15 +196,21 @@ def unload_line(module_name: str, *, elevated: bool) -> str:
 
     ``unload`` normalises ``-`` to ``_`` before it quotes the name, and so does this.
     """
-    return _elevate(f"rmmod {shlex.quote(module_name.replace('-', '_'))}", elevated)
+    command = f"rmmod {shlex.quote(module_name.replace('-', '_'))}"
+    return sudo_line_when(command, elevated=elevated)
 
 
 @dataclass(kw_only=True)
 class KmodTool(DevTool):
     """A ``kind = "kmod"`` dev tool's runtime form."""
 
+    takes_install_dir: ClassVar[bool] = True
+
     name: str
     artifact: Path
+    install_dir: Path | None = None
+    """Absolute directory the staged ``.ko`` is moved into; ``None`` leaves it in ``stage_dir``."""
+
     module_name: str = ""
     """What ``/proc/modules`` shows: the artifact stem with ``-`` → ``_`` unless declared."""
 
@@ -198,13 +223,13 @@ class KmodTool(DevTool):
     """Directory the ``.ko`` is staged into before ``insmod``, in the host's
     path domain; empty means the host's ``default_dest_dir``. The same field,
     the same rule and the same resolution as a product's
-    :attr:`~otto.host.product.Product.stage_dir` -- ``load`` removes the
-    staged file once the module is resident."""
+    :attr:`~otto.host.product.Product.stage_dir`; the file stays where
+    ``insmod`` ran it."""
 
     @property
     @override
     def stages_artifact(self) -> bool:
-        """``load`` puts the ``.ko`` at ``<stage_dir>/<basename>`` before the ``insmod``, so True.
+        """``stage`` puts the ``.ko`` at ``<stage_dir>/<basename>`` before the ``insmod``, so True.
 
         Inherited by :class:`KmodcovTool`, which stages the identical way.
         Without it the per-host collision check would skip every kernel-module
@@ -256,6 +281,7 @@ class KmodTool(DevTool):
         params = dict(entry.params)
         artifact = _artifact_param(entry, params)
         stage_dir = stage_dir_param(entry, params)
+        install_dir = install_dir_param(entry, params)
         module_name = str_param(entry, params, "module_name") or ""
         insmod_params = _params_param(entry, params)
         extra = subclass_fields(entry, cls, KmodTool, params)
@@ -271,6 +297,7 @@ class KmodTool(DevTool):
             module_name=module_name,
             params=insmod_params,
             stage_dir=stage_dir,
+            install_dir=install_dir,
             **extra,
         )
 
@@ -280,13 +307,14 @@ class KmodTool(DevTool):
 
     @override
     async def stage(self, host: "Host") -> Result:
-        """No-op success: ``load`` stages the ``.ko`` itself and removes it after ``insmod``."""
-        return Result(status=Status.Success)
+        """Put the ``.ko`` in its stage directory, then move it to ``install_dir`` if set."""
+        return await stage_artifact(self, host, who=f"dev tool {self.name!r}")
 
     @override
     async def install(self, host: "Host") -> Result:
         """Load the module; a module of this name already resident is left in place.
 
+        The ``.ko`` was staged by :meth:`stage` and is never removed.
         Idempotent, mirroring :meth:`~otto.host.unix_host.UnixHost.unload`:
         ``install-tools`` asked for twice, or a run whose ``cleanup`` never
         got to unload it, would otherwise reach an ``insmod`` that fails with
@@ -295,17 +323,7 @@ class KmodTool(DevTool):
         """
         if await self.is_installed(host):
             return Result(status=Status.Success)
-        directory = await self.resolved_stage_dir(host)
-        made = await ensure_stage_dir(host=host, directory=directory, who=f"dev tool {self.name!r}")
-        if not made.is_ok:
-            return made
-        return await host.load(  # ty: ignore[missing-attribute]
-            self.artifact,
-            name=self.module_name,
-            params=self.params,
-            dest_dir=directory,
-            delete=True,  # until Task 3 moves the staged file instead of removing it
-        )
+        return await insmod_staged(self, host, self.params)
 
     @override
     async def uninstall(self, host: "Host") -> Result:
@@ -337,8 +355,12 @@ class KmodTool(DevTool):
             return ProductPlan(
                 uninstall=unload, unchecked=[where.refusal, *unchecked], install_refused=True
             )
+        stage, insmod = staging_and_insmod_lines(
+            self, host, directory=where.directory, params=self.params, elevated=elevated
+        )
         plan = ProductPlan(
-            install=load_lines(self.artifact, where.directory, self.params, elevated=elevated),
+            stage=stage,
+            install=[insmod],
             uninstall=unload,
             unchecked=unchecked,
         )
@@ -410,6 +432,7 @@ class KmodcovTool(KmodTool):
         params = dict(entry.params)
         artifact = _artifact_param(entry, params)
         stage_dir = stage_dir_param(entry, params)
+        install_dir = install_dir_param(entry, params)
         insmod_params = _params_param(entry, params)
         if "cov_dir=" in insmod_params:
             raise ValueError(
@@ -429,6 +452,7 @@ class KmodcovTool(KmodTool):
             artifact=artifact,
             params=insmod_params,
             stage_dir=stage_dir,
+            install_dir=install_dir,
             source=anchor_path(Path(source), entry.base_dir) if source else None,
             **extra,
         )
@@ -437,6 +461,14 @@ class KmodcovTool(KmodTool):
             if problem is not None:
                 raise ValueError(f"[[dev_tools]] {problem}")
         return tool
+
+    @override
+    async def stage(self, host: "Host") -> Result:
+        """Refuse a wrong-interface artifact before anything is sent, then stage it."""
+        problem = interface_problem(self)
+        if problem is not None:
+            return Result(status=Status.Error, msg=problem)
+        return await super().stage(host)
 
     @override
     async def install(self, host: "Host") -> Result:

@@ -671,6 +671,8 @@ redact = [
     ["otto-fetch-<id>\\.(?!XXXXXX)[A-Za-z0-9]{6}", "otto-fetch-<id>.<tmp>"],
     ["otto-fetch\\n( +)-<id>\\.(?!XXXXXX)[A-Za-z0-9]{6}", "otto-fetch\\n\\1-<id>.<tmp>"],
     ["=+ (\\d+ passed[^=\\n]*?) in [\\d.]+s =+", "=== \\1 in <t>s ==="],
+    # The transfer bar's rate and elapsed time vary, and so does its width.
+    ["━+ ([\\d.]+/[\\d.]+ [kMG]?B) [\\d.]+ [kMG]?B/s \\d+:\\d{2}:\\d{2}", "━━━━ \\1 <rate>"],
 ]
 
 # The teardown unloaded the one product: the lab reads uninstalled (exit 1).

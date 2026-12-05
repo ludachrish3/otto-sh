@@ -11,6 +11,7 @@ from otto.host.dev_tool import DEV_TOOL_KIND_BUILDER, DevTool
 from otto.host.product import (
     LOGIN_HOME_PLACEHOLDER,
     PRODUCT_KIND_BUILDER,
+    SUDO_ASSUMED,
     Product,
     ProductPlan,
 )
@@ -211,4 +212,47 @@ def test_the_default_tool_plan_names_the_class_and_guesses_nothing(plan_recorder
             f"`{path}`: stage, install and uninstall are Python code and "
             "are not previewed; implement plan() to describe them"
         )
+    ]
+
+
+def test_shell_plan_shows_the_move_after_the_put(plan_recorder):
+    host = plan_recorder  # logged in as admin: the move elevates
+    host.default_dest_dir = Path("/opt/stage")
+    product = _shell(host, install_dir="/opt/agent")
+    assert product.plan(host).stage == [
+        "mkdir -p /opt/stage",
+        "PUT /sut/build/agent.tar.gz -> /opt/stage",
+        "sudo mkdir -p /opt/agent",
+        "sudo mv -f /opt/stage/agent.tar.gz /opt/agent/",
+    ]
+
+
+def test_shell_plan_move_is_not_elevated_for_root(root_plan_recorder):
+    host = root_plan_recorder
+    host.default_dest_dir = Path("/opt/stage")
+    product = _shell(host, install_dir="/opt/agent")
+    assert product.plan(host).stage[-2:] == [
+        "mkdir -p /opt/agent",
+        "mv -f /opt/stage/agent.tar.gz /opt/agent/",
+    ]
+    assert SUDO_ASSUMED.format(host=host.id) not in product.plan(host).unchecked
+
+
+def test_an_elevated_move_carries_the_kmod_plans_sudo_note(plan_recorder):
+    """The ``sudo`` a plan shows is assumed, not measured: the same gap line as insmod's."""
+    host = plan_recorder
+    host.default_dest_dir = Path("/opt/stage")
+    plan = _shell(host, install_dir="/opt/agent").plan(host)
+    assert plan.unchecked.count(SUDO_ASSUMED.format(host=host.id)) == 1
+    # No move, no sudo, no note.
+    assert SUDO_ASSUMED.format(host=host.id) not in _shell(host).plan(host).unchecked
+
+
+def test_plan_shows_no_move_when_dirs_are_equal(plan_recorder):
+    host = plan_recorder
+    host.default_dest_dir = Path("/opt/stage")
+    product = _shell(host, install_dir="/opt/stage")
+    assert product.plan(host).stage == [
+        "mkdir -p /opt/stage",
+        "PUT /sut/build/agent.tar.gz -> /opt/stage",
     ]

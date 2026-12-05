@@ -38,7 +38,7 @@ class _Seam:
         monkeypatch.setattr(host, "put", self._put)
         monkeypatch.setattr(host, "mkdir", self._mkdir)
         monkeypatch.setattr(host, "lsmod", self._lsmod_read, raising=False)
-        monkeypatch.setattr(host, "load", self._load, raising=False)
+        monkeypatch.setattr(host, "insmod", self._insmod, raising=False)
 
     async def _run(self, cmd, *args, **kwargs):
         self.ran.append(cmd)
@@ -60,10 +60,10 @@ class _Seam:
             raise self._lsmod
         return self._lsmod
 
-    async def _load(self, artifact, *, name, **kwargs):
+    async def _insmod(self, path, *, name, **kwargs):
         module_name = name
         self.loads.append(module_name)
-        self.probes.append("load")
+        self.probes.append("insmod")
         return Result(status=Status.Success)
 
 
@@ -131,8 +131,8 @@ async def test_a_kmod_probe_that_cannot_read_lsmod_installs(tmp_path, monkeypatc
     seam = _Seam(host, monkeypatch, lsmod=Result(status=Status.Failed, msg="lsmod: not found"))
     result = await host.install()
     assert result.is_ok, result.msg
-    assert seam.loads == [product.module_name]  # host.load was reached
-    assert seam.probes == ["lsmod", "load"]  # the failed probe came first
+    assert seam.loads == [product.module_name]  # host.insmod was reached
+    assert seam.probes == ["lsmod", "insmod"]  # the failed probe came first
 
 
 @pytest.mark.asyncio

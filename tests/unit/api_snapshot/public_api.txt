@@ -542,6 +542,7 @@ member	otto.docker:DockerComposeProduct.gcov_prefix_strip	property:g--
 member	otto.docker:DockerComposeProduct.get_debug_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.docker:DockerComposeProduct.get_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.docker:DockerComposeProduct.install	method	coroutine	PK:host:-
+member	otto.docker:DockerComposeProduct.install_dir	attribute
 member	otto.docker:DockerComposeProduct.install_order	attribute
 member	otto.docker:DockerComposeProduct.instrumented	method	sync	-
 member	otto.docker:DockerComposeProduct.is_current	method	coroutine	PK:host:-
@@ -559,6 +560,7 @@ member	otto.docker:DockerComposeProduct.stage	method	coroutine	PK:host:-
 member	otto.docker:DockerComposeProduct.stage_dir	attribute
 member	otto.docker:DockerComposeProduct.stage_key	method	sync	KO:host:-
 member	otto.docker:DockerComposeProduct.stages_artifact	property:g--
+member	otto.docker:DockerComposeProduct.takes_install_dir	attribute
 member	otto.docker:DockerComposeProduct.uninstall	method	coroutine	PK:host:-
 member	otto.docker:DockerComposeProduct.use_case	field
 member	otto.docker:DockerComposeProduct.uses_cov_dir	attribute
@@ -1122,6 +1124,7 @@ name	otto.host.dev_tool:DevTool	class
 mro	otto.host.dev_tool:DevTool	-
 call	otto.host.dev_tool:DevTool	sync	-
 member	otto.host.dev_tool:DevTool.install	method	coroutine	PK:host:-
+member	otto.host.dev_tool:DevTool.install_dir	attribute
 member	otto.host.dev_tool:DevTool.is_installed	method	coroutine	PK:host:-
 member	otto.host.dev_tool:DevTool.kind	attribute
 member	otto.host.dev_tool:DevTool.origin	attribute
@@ -1130,17 +1133,19 @@ member	otto.host.dev_tool:DevTool.plan	method	sync	PK:host:-
 member	otto.host.dev_tool:DevTool.source_entry	attribute
 member	otto.host.dev_tool:DevTool.stage	method	coroutine	PK:host:-
 member	otto.host.dev_tool:DevTool.stages_artifact	property:g--
+member	otto.host.dev_tool:DevTool.takes_install_dir	attribute
 member	otto.host.dev_tool:DevTool.uninstall	method	coroutine	PK:host:-
 abstract	otto.host.dev_tool:DevTool	install is_installed stage uninstall
 name	otto.host.dev_tool:ShellTool	class
 mro	otto.host.dev_tool:ShellTool	{otto.host.dev_tool:DevTool,otto.host:DevTool}
-call	otto.host.dev_tool:ShellTool	sync	KO:artifact:- KO:name:S:"" KO:stage_dir:O KO:install_cmd:N KO:uninstall_cmd:N KO:check_cmd:N
+call	otto.host.dev_tool:ShellTool	sync	KO:artifact:- KO:name:S:"" KO:install_dir:N KO:stage_dir:O KO:install_cmd:N KO:uninstall_cmd:N KO:check_cmd:N
 member	otto.host.dev_tool:ShellTool.__eq__	method	sync	PK:other:-
 member	otto.host.dev_tool:ShellTool.artifact	field
 member	otto.host.dev_tool:ShellTool.check_cmd	field
 member	otto.host.dev_tool:ShellTool.from_entry	classmethod	sync	PK:entry:- PK:host:-
 member	otto.host.dev_tool:ShellTool.install	method	coroutine	PK:host:-
 member	otto.host.dev_tool:ShellTool.install_cmd	field
+member	otto.host.dev_tool:ShellTool.install_dir	field
 member	otto.host.dev_tool:ShellTool.is_installed	method	coroutine	PK:host:-
 member	otto.host.dev_tool:ShellTool.kind	attribute
 member	otto.host.dev_tool:ShellTool.name	field
@@ -1154,6 +1159,7 @@ member	otto.host.dev_tool:ShellTool.stage	method	coroutine	PK:host:-
 member	otto.host.dev_tool:ShellTool.stage_dir	field
 member	otto.host.dev_tool:ShellTool.stage_key	method	sync	KO:host:-
 member	otto.host.dev_tool:ShellTool.stages_artifact	property:g--
+member	otto.host.dev_tool:ShellTool.takes_install_dir	attribute
 member	otto.host.dev_tool:ShellTool.uninstall	method	coroutine	PK:host:-
 member	otto.host.dev_tool:ShellTool.uninstall_cmd	field
 abstract	otto.host.dev_tool:ShellTool	-
@@ -1341,7 +1347,7 @@ member	otto.host.options:TelnetOptions.write_chunk_size	field
 abstract	otto.host.options:TelnetOptions	@final @manifest:subclass=false
 name	otto.host.product:ArtifactProduct	class
 mro	otto.host.product:ArtifactProduct	{otto.host.product:Product,otto.host:Product}
-call	otto.host.product:ArtifactProduct	sync	KO:artifact:- KO:name:S:"" KO:stage_dir:O KO:cov_dir:N KO:build_root:N KO:debug_log_globs:O KO:instrumented_override:N
+call	otto.host.product:ArtifactProduct	sync	KO:artifact:- KO:name:S:"" KO:stage_dir:O KO:install_dir:N KO:cov_dir:N KO:build_root:N KO:debug_log_globs:O KO:instrumented_override:N
 member	otto.host.product:ArtifactProduct.__eq__	method	sync	PK:other:-
 member	otto.host.product:ArtifactProduct.artifact	field
 member	otto.host.product:ArtifactProduct.build_root	field
@@ -1354,6 +1360,7 @@ member	otto.host.product:ArtifactProduct.gcov_prefix_strip	property:g--
 member	otto.host.product:ArtifactProduct.get_debug_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host.product:ArtifactProduct.get_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host.product:ArtifactProduct.install	method	coroutine	PK:host:-
+member	otto.host.product:ArtifactProduct.install_dir	field
 member	otto.host.product:ArtifactProduct.install_order	attribute
 member	otto.host.product:ArtifactProduct.instrumented	method	sync	-
 member	otto.host.product:ArtifactProduct.instrumented_override	field
@@ -1373,6 +1380,7 @@ member	otto.host.product:ArtifactProduct.stage	method	coroutine	PK:host:-
 member	otto.host.product:ArtifactProduct.stage_dir	field
 member	otto.host.product:ArtifactProduct.stage_key	method	sync	KO:host:-
 member	otto.host.product:ArtifactProduct.stages_artifact	property:g--
+member	otto.host.product:ArtifactProduct.takes_install_dir	attribute
 member	otto.host.product:ArtifactProduct.uninstall	method	coroutine	PK:host:-
 member	otto.host.product:ArtifactProduct.uses_cov_dir	attribute
 abstract	otto.host.product:ArtifactProduct	install is_installed uninstall
@@ -1406,6 +1414,7 @@ member	otto.host.product:Product.gcov_prefix_strip	property:g--
 member	otto.host.product:Product.get_debug_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host.product:Product.get_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host.product:Product.install	method	coroutine	PK:host:-
+member	otto.host.product:Product.install_dir	attribute
 member	otto.host.product:Product.install_order	attribute
 member	otto.host.product:Product.instrumented	method	sync	-
 member	otto.host.product:Product.is_current	method	coroutine	PK:host:-
@@ -1422,6 +1431,7 @@ member	otto.host.product:Product.stage	method	coroutine	PK:host:-
 member	otto.host.product:Product.stage_dir	attribute
 member	otto.host.product:Product.stage_key	method	sync	KO:host:-
 member	otto.host.product:Product.stages_artifact	property:g--
+member	otto.host.product:Product.takes_install_dir	attribute
 member	otto.host.product:Product.uninstall	method	coroutine	PK:host:-
 member	otto.host.product:Product.uses_cov_dir	attribute
 abstract	otto.host.product:Product	install is_installed stage uninstall
@@ -1437,7 +1447,7 @@ member	otto.host.product:ProductPlan.uninstall	field
 abstract	otto.host.product:ProductPlan	@final @manifest:subclass=false
 name	otto.host.product:ShellProduct	class
 mro	otto.host.product:ShellProduct	{otto.host.product:ArtifactProduct,otto.host:ArtifactProduct} {otto.host.product:Product,otto.host:Product}
-call	otto.host.product:ShellProduct	sync	KO:artifact:- KO:name:S:"" KO:stage_dir:O KO:cov_dir:N KO:build_root:N KO:debug_log_globs:O KO:instrumented_override:N KO:install_cmd:N KO:uninstall_cmd:N KO:check_cmd:N
+call	otto.host.product:ShellProduct	sync	KO:artifact:- KO:name:S:"" KO:stage_dir:O KO:install_dir:N KO:cov_dir:N KO:build_root:N KO:debug_log_globs:O KO:instrumented_override:N KO:install_cmd:N KO:uninstall_cmd:N KO:check_cmd:N
 member	otto.host.product:ShellProduct.__eq__	method	sync	PK:other:-
 member	otto.host.product:ShellProduct.artifact	field
 member	otto.host.product:ShellProduct.build_root	field
@@ -1453,6 +1463,7 @@ member	otto.host.product:ShellProduct.get_debug_logs	method	coroutine	PK:host:- 
 member	otto.host.product:ShellProduct.get_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host.product:ShellProduct.install	method	coroutine	PK:host:-
 member	otto.host.product:ShellProduct.install_cmd	field
+member	otto.host.product:ShellProduct.install_dir	field
 member	otto.host.product:ShellProduct.install_order	attribute
 member	otto.host.product:ShellProduct.instrumented	method	sync	-
 member	otto.host.product:ShellProduct.instrumented_override	field
@@ -1472,6 +1483,7 @@ member	otto.host.product:ShellProduct.stage	method	coroutine	PK:host:-
 member	otto.host.product:ShellProduct.stage_dir	field
 member	otto.host.product:ShellProduct.stage_key	method	sync	KO:host:-
 member	otto.host.product:ShellProduct.stages_artifact	property:g--
+member	otto.host.product:ShellProduct.takes_install_dir	attribute
 member	otto.host.product:ShellProduct.uninstall	method	coroutine	PK:host:-
 member	otto.host.product:ShellProduct.uninstall_cmd	field
 member	otto.host.product:ShellProduct.uses_cov_dir	attribute
@@ -1482,6 +1494,8 @@ name	otto.host.product:gcov_prefix_strip	function
 call	otto.host.product:gcov_prefix_strip	sync	KO:build_root:-
 name	otto.host.product:mkdir_line	function
 call	otto.host.product:mkdir_line	sync	KO:directory:-
+name	otto.host.product:planned_final_path	function
+call	otto.host.product:planned_final_path	sync	PK:item:- PK:host:-
 name	otto.host.product:planned_stage_dir	function
 call	otto.host.product:planned_stage_dir	sync	KO:stage_dir:- KO:host:- KO:who:-
 name	otto.host.product:put_line	function
@@ -1491,7 +1505,7 @@ call	otto.host.product:register_product_kind	sync	PK:name:- PK:factory:- KO:over
 name	otto.host.product:register_product_provider	function
 call	otto.host.product:register_product_provider	sync	PK:provider:-
 name	otto.host.product:stage_lines	function
-call	otto.host.product:stage_lines	sync	KO:host:- KO:local:- KO:directory:-
+call	otto.host.product:stage_lines	sync	KO:host:- KO:local:- KO:directory:- KO:install_dir:N KO:elevated:B:false
 name	otto.host.product:staged_file	function
 call	otto.host.product:staged_file	sync	PK:directory:- PK:artifact:-
 name	otto.host.product:staged_path	function
@@ -1732,7 +1746,7 @@ name	otto.host.transfer:validate_filename_lengths	function
 call	otto.host.transfer:validate_filename_lengths	sync	KO:files:- KO:limit:- KO:host_name:-
 name	otto.host:ArtifactProduct	class
 mro	otto.host:ArtifactProduct	{otto.host.product:Product,otto.host:Product}
-call	otto.host:ArtifactProduct	sync	KO:artifact:- KO:name:S:"" KO:stage_dir:O KO:cov_dir:N KO:build_root:N KO:debug_log_globs:O KO:instrumented_override:N
+call	otto.host:ArtifactProduct	sync	KO:artifact:- KO:name:S:"" KO:stage_dir:O KO:install_dir:N KO:cov_dir:N KO:build_root:N KO:debug_log_globs:O KO:instrumented_override:N
 member	otto.host:ArtifactProduct.__eq__	method	sync	PK:other:-
 member	otto.host:ArtifactProduct.artifact	field
 member	otto.host:ArtifactProduct.build_root	field
@@ -1745,6 +1759,7 @@ member	otto.host:ArtifactProduct.gcov_prefix_strip	property:g--
 member	otto.host:ArtifactProduct.get_debug_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host:ArtifactProduct.get_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host:ArtifactProduct.install	method	coroutine	PK:host:-
+member	otto.host:ArtifactProduct.install_dir	field
 member	otto.host:ArtifactProduct.install_order	attribute
 member	otto.host:ArtifactProduct.instrumented	method	sync	-
 member	otto.host:ArtifactProduct.instrumented_override	field
@@ -1764,6 +1779,7 @@ member	otto.host:ArtifactProduct.stage	method	coroutine	PK:host:-
 member	otto.host:ArtifactProduct.stage_dir	field
 member	otto.host:ArtifactProduct.stage_key	method	sync	KO:host:-
 member	otto.host:ArtifactProduct.stages_artifact	property:g--
+member	otto.host:ArtifactProduct.takes_install_dir	attribute
 member	otto.host:ArtifactProduct.uninstall	method	coroutine	PK:host:-
 member	otto.host:ArtifactProduct.uses_cov_dir	attribute
 abstract	otto.host:ArtifactProduct	install is_installed uninstall
@@ -2020,6 +2036,7 @@ name	otto.host:DevTool	class
 mro	otto.host:DevTool	-
 call	otto.host:DevTool	sync	-
 member	otto.host:DevTool.install	method	coroutine	PK:host:-
+member	otto.host:DevTool.install_dir	attribute
 member	otto.host:DevTool.is_installed	method	coroutine	PK:host:-
 member	otto.host:DevTool.kind	attribute
 member	otto.host:DevTool.origin	attribute
@@ -2028,6 +2045,7 @@ member	otto.host:DevTool.plan	method	sync	PK:host:-
 member	otto.host:DevTool.source_entry	attribute
 member	otto.host:DevTool.stage	method	coroutine	PK:host:-
 member	otto.host:DevTool.stages_artifact	property:g--
+member	otto.host:DevTool.takes_install_dir	attribute
 member	otto.host:DevTool.uninstall	method	coroutine	PK:host:-
 abstract	otto.host:DevTool	install is_installed stage uninstall
 name	otto.host:DevToolProvider	alias
@@ -2130,7 +2148,7 @@ member	otto.host:DockerContainerHost.write_file	method	coroutine	PK:path:- KO:da
 abstract	otto.host:DockerContainerHost	@final @manifest:subclass=false
 name	otto.host:DockerImageProduct	class
 mro	otto.host:DockerImageProduct	{otto.host.product:ArtifactProduct,otto.host:ArtifactProduct} {otto.host.product:Product,otto.host:Product}
-call	otto.host:DockerImageProduct	sync	KO:artifact:- KO:name:S:"" KO:stage_dir:O KO:cov_dir:N KO:build_root:N KO:debug_log_globs:O KO:instrumented_override:N KO:image:S:"" KO:is_tarball:B:false KO:pull:B:false KO:run_args:S:"" KO:container_name:S:""
+call	otto.host:DockerImageProduct	sync	KO:artifact:- KO:name:S:"" KO:stage_dir:O KO:install_dir:N KO:cov_dir:N KO:build_root:N KO:debug_log_globs:O KO:instrumented_override:N KO:image:S:"" KO:is_tarball:B:false KO:pull:B:false KO:run_args:S:"" KO:container_name:S:""
 member	otto.host:DockerImageProduct.__eq__	method	sync	PK:other:-
 member	otto.host:DockerImageProduct.artifact	field
 member	otto.host:DockerImageProduct.build_root	field
@@ -2146,6 +2164,7 @@ member	otto.host:DockerImageProduct.get_debug_logs	method	coroutine	PK:host:- KO
 member	otto.host:DockerImageProduct.get_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host:DockerImageProduct.image	field
 member	otto.host:DockerImageProduct.install	method	coroutine	PK:host:-
+member	otto.host:DockerImageProduct.install_dir	field
 member	otto.host:DockerImageProduct.install_order	attribute
 member	otto.host:DockerImageProduct.instrumented	method	sync	-
 member	otto.host:DockerImageProduct.instrumented_override	field
@@ -2168,6 +2187,7 @@ member	otto.host:DockerImageProduct.stage	method	coroutine	PK:host:-
 member	otto.host:DockerImageProduct.stage_dir	field
 member	otto.host:DockerImageProduct.stage_key	method	sync	KO:host:-
 member	otto.host:DockerImageProduct.stages_artifact	property:g--
+member	otto.host:DockerImageProduct.takes_install_dir	attribute
 member	otto.host:DockerImageProduct.uninstall	method	coroutine	PK:host:-
 member	otto.host:DockerImageProduct.uses_cov_dir	attribute
 abstract	otto.host:DockerImageProduct	-
@@ -2407,7 +2427,7 @@ member	otto.host:EmbeddedHostSpec.validate_in	method	sync	PK:ctx:-
 abstract	otto.host:EmbeddedHostSpec	-
 name	otto.host:EmbeddedProduct	class
 mro	otto.host:EmbeddedProduct	{otto.host.product:ArtifactProduct,otto.host:ArtifactProduct} {otto.host.product:Product,otto.host:Product}
-call	otto.host:EmbeddedProduct	sync	KO:artifact:- KO:name:S:"" KO:stage_dir:O KO:cov_dir:N KO:build_root:N KO:debug_log_globs:O KO:instrumented_override:N KO:call_after_load:O KO:dump_fn:S:"cov_dump" KO:reset_fn:S:"cov_reset"
+call	otto.host:EmbeddedProduct	sync	KO:artifact:- KO:name:S:"" KO:stage_dir:O KO:install_dir:N KO:cov_dir:N KO:build_root:N KO:debug_log_globs:O KO:instrumented_override:N KO:call_after_load:O KO:dump_fn:S:"cov_dump" KO:reset_fn:S:"cov_reset"
 member	otto.host:EmbeddedProduct.__eq__	method	sync	PK:other:-
 member	otto.host:EmbeddedProduct.artifact	field
 member	otto.host:EmbeddedProduct.build_root	field
@@ -2425,6 +2445,7 @@ member	otto.host:EmbeddedProduct.gcov_prefix_strip	property:g--
 member	otto.host:EmbeddedProduct.get_debug_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host:EmbeddedProduct.get_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host:EmbeddedProduct.install	method	coroutine	PK:host:-
+member	otto.host:EmbeddedProduct.install_dir	field
 member	otto.host:EmbeddedProduct.install_order	attribute
 member	otto.host:EmbeddedProduct.instrumented	method	sync	-
 member	otto.host:EmbeddedProduct.instrumented_override	field
@@ -2445,6 +2466,7 @@ member	otto.host:EmbeddedProduct.stage	method	coroutine	PK:host:-
 member	otto.host:EmbeddedProduct.stage_dir	field
 member	otto.host:EmbeddedProduct.stage_key	method	sync	KO:host:-
 member	otto.host:EmbeddedProduct.stages_artifact	property:g--
+member	otto.host:EmbeddedProduct.takes_install_dir	attribute
 member	otto.host:EmbeddedProduct.uninstall	method	coroutine	PK:host:-
 member	otto.host:EmbeddedProduct.uses_cov_dir	attribute
 abstract	otto.host:EmbeddedProduct	-
@@ -2708,7 +2730,7 @@ call	otto.host:HostValidationError	sync	@builtin:builtins.ValueError
 abstract	otto.host:HostValidationError	-
 name	otto.host:KmodProduct	class
 mro	otto.host:KmodProduct	{otto.host.product:ArtifactProduct,otto.host:ArtifactProduct} {otto.host.product:Product,otto.host:Product}
-call	otto.host:KmodProduct	sync	KO:artifact:- KO:name:S:"" KO:stage_dir:O KO:cov_dir:N KO:build_root:N KO:debug_log_globs:O KO:instrumented_override:N KO:module_name:S:"" KO:params:S:"" KO:coverage:S:"none" KO:gcov_path:N
+call	otto.host:KmodProduct	sync	KO:artifact:- KO:name:S:"" KO:stage_dir:O KO:install_dir:N KO:cov_dir:N KO:build_root:N KO:debug_log_globs:O KO:instrumented_override:N KO:module_name:S:"" KO:params:S:"" KO:coverage:S:"none" KO:gcov_path:N
 member	otto.host:KmodProduct.__eq__	method	sync	PK:other:-
 member	otto.host:KmodProduct.artifact	field
 member	otto.host:KmodProduct.build_root	field
@@ -2724,6 +2746,7 @@ member	otto.host:KmodProduct.gcov_prefix_strip	property:g--
 member	otto.host:KmodProduct.get_debug_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host:KmodProduct.get_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host:KmodProduct.install	method	coroutine	PK:host:-
+member	otto.host:KmodProduct.install_dir	field
 member	otto.host:KmodProduct.install_order	attribute
 member	otto.host:KmodProduct.instrumented	method	sync	-
 member	otto.host:KmodProduct.instrumented_override	field
@@ -2745,16 +2768,18 @@ member	otto.host:KmodProduct.stage	method	coroutine	PK:host:-
 member	otto.host:KmodProduct.stage_dir	field
 member	otto.host:KmodProduct.stage_key	method	sync	KO:host:-
 member	otto.host:KmodProduct.stages_artifact	property:g--
+member	otto.host:KmodProduct.takes_install_dir	attribute
 member	otto.host:KmodProduct.uninstall	method	coroutine	PK:host:-
 member	otto.host:KmodProduct.uses_cov_dir	attribute
 abstract	otto.host:KmodProduct	-
 name	otto.host:KmodTool	class
 mro	otto.host:KmodTool	{otto.host.dev_tool:DevTool,otto.host:DevTool}
-call	otto.host:KmodTool	sync	KO:name:- KO:artifact:- KO:module_name:S:"" KO:params:S:"" KO:owner:N KO:stage_dir:O
+call	otto.host:KmodTool	sync	KO:name:- KO:artifact:- KO:install_dir:N KO:module_name:S:"" KO:params:S:"" KO:owner:N KO:stage_dir:O
 member	otto.host:KmodTool.__eq__	method	sync	PK:other:-
 member	otto.host:KmodTool.artifact	field
 member	otto.host:KmodTool.from_entry	classmethod	sync	PK:entry:- PK:host:-
 member	otto.host:KmodTool.install	method	coroutine	PK:host:-
+member	otto.host:KmodTool.install_dir	field
 member	otto.host:KmodTool.is_installed	method	coroutine	PK:host:-
 member	otto.host:KmodTool.kind	attribute
 member	otto.host:KmodTool.module_name	field
@@ -2770,15 +2795,17 @@ member	otto.host:KmodTool.stage	method	coroutine	PK:host:-
 member	otto.host:KmodTool.stage_dir	field
 member	otto.host:KmodTool.stage_key	method	sync	KO:host:-
 member	otto.host:KmodTool.stages_artifact	property:g--
+member	otto.host:KmodTool.takes_install_dir	attribute
 member	otto.host:KmodTool.uninstall	method	coroutine	PK:host:-
 abstract	otto.host:KmodTool	-
 name	otto.host:KmodcovTool	class
 mro	otto.host:KmodcovTool	{otto.host:KmodTool} {otto.host.dev_tool:DevTool,otto.host:DevTool}
-call	otto.host:KmodcovTool	sync	KO:name:- KO:artifact:- KO:module_name:S:"" KO:params:S:"" KO:owner:N KO:stage_dir:O KO:source:N
+call	otto.host:KmodcovTool	sync	KO:name:- KO:artifact:- KO:install_dir:N KO:module_name:S:"" KO:params:S:"" KO:owner:N KO:stage_dir:O KO:source:N
 member	otto.host:KmodcovTool.__eq__	method	sync	PK:other:-
 member	otto.host:KmodcovTool.artifact	field
 member	otto.host:KmodcovTool.from_entry	classmethod	sync	PK:entry:- PK:host:-
 member	otto.host:KmodcovTool.install	method	coroutine	PK:host:-
+member	otto.host:KmodcovTool.install_dir	field
 member	otto.host:KmodcovTool.is_installed	method	coroutine	PK:host:-
 member	otto.host:KmodcovTool.kind	attribute
 member	otto.host:KmodcovTool.module_name	field
@@ -2795,6 +2822,7 @@ member	otto.host:KmodcovTool.stage	method	coroutine	PK:host:-
 member	otto.host:KmodcovTool.stage_dir	field
 member	otto.host:KmodcovTool.stage_key	method	sync	KO:host:-
 member	otto.host:KmodcovTool.stages_artifact	property:g--
+member	otto.host:KmodcovTool.takes_install_dir	attribute
 member	otto.host:KmodcovTool.uninstall	method	coroutine	PK:host:-
 abstract	otto.host:KmodcovTool	-
 name	otto.host:LocalHost	class
@@ -3023,6 +3051,7 @@ member	otto.host:Product.gcov_prefix_strip	property:g--
 member	otto.host:Product.get_debug_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host:Product.get_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host:Product.install	method	coroutine	PK:host:-
+member	otto.host:Product.install_dir	attribute
 member	otto.host:Product.install_order	attribute
 member	otto.host:Product.instrumented	method	sync	-
 member	otto.host:Product.is_current	method	coroutine	PK:host:-
@@ -3039,6 +3068,7 @@ member	otto.host:Product.stage	method	coroutine	PK:host:-
 member	otto.host:Product.stage_dir	attribute
 member	otto.host:Product.stage_key	method	sync	KO:host:-
 member	otto.host:Product.stages_artifact	property:g--
+member	otto.host:Product.takes_install_dir	attribute
 member	otto.host:Product.uninstall	method	coroutine	PK:host:-
 member	otto.host:Product.uses_cov_dir	attribute
 abstract	otto.host:Product	install is_installed stage uninstall
@@ -3324,7 +3354,7 @@ member	otto.host:ShellCommand.timeout	field
 abstract	otto.host:ShellCommand	@final @manifest:subclass=false
 name	otto.host:ShellProduct	class
 mro	otto.host:ShellProduct	{otto.host.product:ArtifactProduct,otto.host:ArtifactProduct} {otto.host.product:Product,otto.host:Product}
-call	otto.host:ShellProduct	sync	KO:artifact:- KO:name:S:"" KO:stage_dir:O KO:cov_dir:N KO:build_root:N KO:debug_log_globs:O KO:instrumented_override:N KO:install_cmd:N KO:uninstall_cmd:N KO:check_cmd:N
+call	otto.host:ShellProduct	sync	KO:artifact:- KO:name:S:"" KO:stage_dir:O KO:install_dir:N KO:cov_dir:N KO:build_root:N KO:debug_log_globs:O KO:instrumented_override:N KO:install_cmd:N KO:uninstall_cmd:N KO:check_cmd:N
 member	otto.host:ShellProduct.__eq__	method	sync	PK:other:-
 member	otto.host:ShellProduct.artifact	field
 member	otto.host:ShellProduct.build_root	field
@@ -3340,6 +3370,7 @@ member	otto.host:ShellProduct.get_debug_logs	method	coroutine	PK:host:- KO:dest:
 member	otto.host:ShellProduct.get_logs	method	coroutine	PK:host:- KO:dest:-
 member	otto.host:ShellProduct.install	method	coroutine	PK:host:-
 member	otto.host:ShellProduct.install_cmd	field
+member	otto.host:ShellProduct.install_dir	field
 member	otto.host:ShellProduct.install_order	attribute
 member	otto.host:ShellProduct.instrumented	method	sync	-
 member	otto.host:ShellProduct.instrumented_override	field
@@ -3359,6 +3390,7 @@ member	otto.host:ShellProduct.stage	method	coroutine	PK:host:-
 member	otto.host:ShellProduct.stage_dir	field
 member	otto.host:ShellProduct.stage_key	method	sync	KO:host:-
 member	otto.host:ShellProduct.stages_artifact	property:g--
+member	otto.host:ShellProduct.takes_install_dir	attribute
 member	otto.host:ShellProduct.uninstall	method	coroutine	PK:host:-
 member	otto.host:ShellProduct.uninstall_cmd	field
 member	otto.host:ShellProduct.uses_cov_dir	attribute
@@ -3391,13 +3423,14 @@ member	otto.host:ShellSession.write_transport	method	coroutine	KO:data:-
 abstract	otto.host:ShellSession	@manifest:subclass=false
 name	otto.host:ShellTool	class
 mro	otto.host:ShellTool	{otto.host.dev_tool:DevTool,otto.host:DevTool}
-call	otto.host:ShellTool	sync	KO:artifact:- KO:name:S:"" KO:stage_dir:O KO:install_cmd:N KO:uninstall_cmd:N KO:check_cmd:N
+call	otto.host:ShellTool	sync	KO:artifact:- KO:name:S:"" KO:install_dir:N KO:stage_dir:O KO:install_cmd:N KO:uninstall_cmd:N KO:check_cmd:N
 member	otto.host:ShellTool.__eq__	method	sync	PK:other:-
 member	otto.host:ShellTool.artifact	field
 member	otto.host:ShellTool.check_cmd	field
 member	otto.host:ShellTool.from_entry	classmethod	sync	PK:entry:- PK:host:-
 member	otto.host:ShellTool.install	method	coroutine	PK:host:-
 member	otto.host:ShellTool.install_cmd	field
+member	otto.host:ShellTool.install_dir	field
 member	otto.host:ShellTool.is_installed	method	coroutine	PK:host:-
 member	otto.host:ShellTool.kind	attribute
 member	otto.host:ShellTool.name	field
@@ -3411,6 +3444,7 @@ member	otto.host:ShellTool.stage	method	coroutine	PK:host:-
 member	otto.host:ShellTool.stage_dir	field
 member	otto.host:ShellTool.stage_key	method	sync	KO:host:-
 member	otto.host:ShellTool.stages_artifact	property:g--
+member	otto.host:ShellTool.takes_install_dir	attribute
 member	otto.host:ShellTool.uninstall	method	coroutine	PK:host:-
 member	otto.host:ShellTool.uninstall_cmd	field
 abstract	otto.host:ShellTool	-
@@ -4011,6 +4045,8 @@ name	otto.host:make_transfer_progress	function
 call	otto.host:make_transfer_progress	sync	-
 name	otto.host:mount_for	function
 call	otto.host:mount_for	sync	KO:mounts:- KO:container_path:-
+name	otto.host:planned_final_path	function
+call	otto.host:planned_final_path	sync	PK:item:- PK:host:-
 name	otto.host:power_control_from_spec	function
 call	otto.host:power_control_from_spec	sync	KO:value:- KO:host_id:-
 name	otto.host:register_command_frame	function

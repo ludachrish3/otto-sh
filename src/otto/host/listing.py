@@ -32,6 +32,7 @@ from ..declared import (
     MatchValue,
     declared_for_host,
     host_matches,
+    install_dir_is_set,
 )
 from ..utils import anchor_path
 from .dev_tool import registered_dev_tool_providers
@@ -86,6 +87,9 @@ class DeclaredRow:
     artifact: str
     """The entry's artifact path (or image) as declared; empty when the kind has none."""
 
+    install_dir: str = ""
+    """The entry's declared ``install_dir`` (:func:`_install_dir_cell`); empty when unset."""
+
     wave: str = ""
     """The entry's declared install wave (:func:`~otto.host.shell_kind.declared_install_order`),
     the ``wave <n>`` of the install preview; empty for a dev tool, and
@@ -114,6 +118,10 @@ class LabRow:
     stage_dir: str
     """Declared dir, else the host's ``default_dest_dir``, else :data:`LOGIN_HOME_CELL`;
     empty for a kind that stages nothing."""
+
+    install_dir: str = ""
+    """The built item's ``install_dir`` (:func:`_install_dir_cell`); empty when unset or
+    for a kind that takes none."""
 
     wave: str = ""
     """The built product's ``install_order``, the ``wave <n>`` of the install preview;
@@ -236,6 +244,15 @@ def has_waves(seam: str) -> bool:
     return seam == "products"
 
 
+def has_install_dirs(rows: "list[DeclaredRow] | list[LabRow]") -> bool:
+    """Report whether any of *rows* sets an install dir: the ``install dir`` column shows then.
+
+    One decision for both views and both seams: a listing no entry of which
+    sets an ``install_dir`` prints the table it always did.
+    """
+    return any(row.install_dir for row in rows)
+
+
 def _declared_wave(entry: DeclaredEntry, seam: str) -> str:
     """Return the wave cell of a declared entry: empty without waves, else its declared wave.
 
@@ -258,6 +275,15 @@ def _built_wave(item: Any, seam: str) -> str:
     return str(item.install_order) if has_waves(seam) else ""
 
 
+def _install_dir_cell(value: Any) -> str:
+    """Return the install-dir cell for a declared string or a built ``Path``; empty when unset.
+
+    Both views read through here, from entry params and built objects only:
+    the listing never imports project code.
+    """
+    return str(value) if install_dir_is_set(value) else ""
+
+
 def declared_rows(projects: list[Any], seam: str) -> list[DeclaredRow]:
     """One row per *seam* entry across *projects*: project order, then declaration order."""
     return [
@@ -269,6 +295,7 @@ def declared_rows(projects: list[Any], seam: str) -> list[DeclaredRow]:
             project=project.name,
             match=_match_cell(entry.match),
             artifact=_declared_artifact(entry),
+            install_dir=_install_dir_cell(entry.params.get("install_dir")),
             wave=_declared_wave(entry, seam),
         )
         for project in projects
@@ -416,7 +443,7 @@ def lab_rows(lab: Any, projects: list[Any], seam: str) -> LabListing:
     gets no row and no ``unused`` line.
 
     One row per distinct (project, name, kind, variant, instrumented, artifact,
-    stage dir, wave), rows in order of first appearance walking the lab's hosts,
+    stage dir, install dir, wave), rows in order of first appearance walking the lab's hosts,
     each carrying the ids of the hosts that have it. ``unused`` lists declared
     entries that built on no host (with the reason), then provider instances
     dropped for a taken name that no host carried. Reads recorded state only:
@@ -425,7 +452,7 @@ def lab_rows(lab: Any, projects: list[Any], seam: str) -> LabListing:
     hosts = list(lab.hosts.values())
     names = {p.name for p in projects}
     roots = {r.name: Path(r.root) for r in projects if getattr(r, "root", None) is not None}
-    by_key: dict[tuple[str, str, str, str, str, str, str, str], LabRow] = {}
+    by_key: dict[tuple[str, ...], LabRow] = {}
     # Each host builds its own instance of a shared definition; scan an artifact
     # once per listing, not once per host that carries it. A definition is the
     # entry that built it, or — for a provider instance — its class, name and
@@ -449,8 +476,19 @@ def lab_rows(lab: Any, projects: list[Any], seam: str) -> LabListing:
             if memo_key not in instrumented_memo:
                 instrumented_memo[memo_key] = instrumented_cell(item)
             instrumented = instrumented_memo[memo_key]
+            install_dir = _install_dir_cell(getattr(item, "install_dir", None))
             wave = _built_wave(item, seam)
-            key = (project, item.name, kind, variant, instrumented, artifact, stage, wave)
+            key = (
+                project,
+                item.name,
+                kind,
+                variant,
+                instrumented,
+                artifact,
+                stage,
+                install_dir,
+                wave,
+            )
             row = by_key.get(key)
             if row is None:
                 by_key[key] = LabRow(
@@ -462,6 +500,7 @@ def lab_rows(lab: Any, projects: list[Any], seam: str) -> LabListing:
                     [host.id],
                     artifact,
                     stage,
+                    install_dir=install_dir,
                     wave=wave,
                 )
             elif host.id not in row.hosts:

@@ -174,3 +174,9 @@ id = "see-product-waves"
 ask = "Before installing anything, how can I check which install wave each of my products is in?"
 answers = ["cli/selecting-a-lab", "cli/dry-run"]
 source = "a task for #1612: the wave column of --list-products"
+
+[[task]]
+id = "load-keeps-the-ko"
+ask = "I loaded a kernel module onto a board with otto. Is the .ko file still on the board afterwards, and how do I have it removed?"
+answers = ["cli/host/capabilities/modules"]
+source = "a task for #1647: otto host load keeps the .ko unless --delete"

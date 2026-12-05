@@ -126,7 +126,8 @@ A narrow terminal folds long cells onto more lines rather than cutting them
 
 Without `--lab` the table is what the projects **declare** — one row per
 `[[products]]` (or `[[dev_tools]]`) entry, in project then declaration order, with
-the entry's host selector under `match` (`any host` when it has none):
+the entry's host selector under `match` (`any host` when it has none) and its
+`install_dir` last when some entry sets one:
 
 ```bash
 otto --list-products
@@ -141,7 +142,9 @@ With `--lab` the table is what each host **gets**: one row per distinct
 product, the hosts that carry it, and where its artifact is staged. The
 `stage dir` is the entry's declared `stage_dir`, else the host's
 `default_dest_dir`, else `login home` (the directory the login user lands in,
-which otto does not look up for a listing). A product a provider built shows
+which otto does not look up for a listing). The `install dir` is the entry's
+`install_dir`, empty when it sets none ({ref}`install-dir-key`); the column
+appears only when some entry in the table sets one. A product a provider built shows
 `code (<ClassName>)` as its kind. Whatever was left out is listed after the
 table with its reason:
 
@@ -150,14 +153,14 @@ otto --lab my_lab --list-products
 ```
 
 ```text
-                                                   products in lab my_lab
-╭───────┬─────────────────────┬──────┬─────────┬──────────────┬──────────┬──────────────┬────────────────────┬────────────╮
-│ name  │ kind                │ wave │ variant │ instrumented │ project  │ hosts        │ artifact           │ stage dir  │
-├───────┼─────────────────────┼──────┼─────────┼──────────────┼──────────┼──────────────┼────────────────────┼────────────┤
-│ agent │ shell               │    1 │ any     │ unknown      │ project1 │ test1, test2 │ build/agent.tar.gz │ /opt/stage │
-│ kcov  │ kmod                │    0 │ any     │ yes          │ project1 │ test1        │ build/kcov.ko      │ login home │
-│ probe │ code (ProbeProduct) │    0 │ any     │ unknown      │ project2 │ test3        │                    │            │
-╰───────┴─────────────────────┴──────┴─────────┴──────────────┴──────────┴──────────────┴────────────────────┴────────────╯
+                                                          products in lab my_lab
+╭──────────┬─────────────────────┬──────┬─────────┬──────────────┬──────────┬──────────────┬────────────────┬────────────┬────────────────╮
+│ name     │ kind                │ wave │ variant │ instrumented │ project  │ hosts        │ artifact       │ stage dir  │ install dir    │
+├──────────┼─────────────────────┼──────┼─────────┼──────────────┼──────────┼──────────────┼────────────────┼────────────┼────────────────┤
+│ agentctl │ shell               │    1 │ any     │ missing      │ project1 │ test1, test2 │ build/agentctl │ /opt/stage │ /usr/local/bin │
+│ kcov     │ kmod                │    0 │ any     │ no           │ project1 │ test1        │ build/kcov.ko  │ login home │                │
+│ probe    │ code (ProbeProduct) │    0 │ any     │ unknown      │ project2 │ test3        │                │            │                │
+╰──────────┴─────────────────────┴──────┴─────────┴──────────────┴──────────┴──────────────┴────────────────┴────────────┴────────────────╯
 not used in this lab:
   fw (embedded, project2): no host matches
 ```

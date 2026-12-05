@@ -77,7 +77,8 @@ replaces only `install`. Its `artifact` and `stage_dir` keys become the fields
 `self.artifact` and `self.stage_dir`, both `Path`s. `install` gets the
 staged file's path on the host from `await staged_path(self, host)`
 ({func}`~otto.host.staged_path`), which is right even when the entry omits
-`stage_dir` and the file lands in the host's login home. Staging the artifact, `check` and
+`stage_dir` and the file lands in the host's login home, and names the file's
+final place when the entry sets {ref}`install_dir <install-dir-key>`. Staging the artifact, `check` and
 `uninstall` come from the entry ({ref}`class-entries`; {doc}`defining-products-and-tools`
 walks through a whole product). Put the class in a module of your own,
 `pylib/my_lab_instructions/products.py` here, with these imports:

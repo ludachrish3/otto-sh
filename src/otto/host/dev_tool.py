@@ -33,7 +33,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 from typing_extensions import Self, override
 
@@ -49,6 +49,7 @@ from ..registry import Ref, Registry, Subscription, registration_boundary
 from ..result import Result
 from .product import (
     ProductPlan,
+    _creates_stage_dir,
     declared_check,
     defined_twice,
     resolve_entry_stage_dir,
@@ -78,6 +79,23 @@ class DevTool(ABC):
     ``install_tools(dev=True)`` and removed by ``cleanup()`` — never part
     of ``is_installed()``'s product answer.
     """
+
+    takes_install_dir: ClassVar[bool] = False
+    """Whether a declared entry may name an ``install_dir``; ``True`` on the ``shell``
+    and ``kmod`` tool classes (a ``class =`` subclass inherits it)."""
+
+    @staticmethod
+    def _moves_on(host: object) -> bool:
+        """Whether *host* runs the ``mkdir``/``mv`` that moves the file into ``install_dir``.
+
+        ``Product._moves_on``'s twin, which the declared build asks;
+        ``_creates_stage_dir`` decides.
+        """
+        return _creates_stage_dir(host)
+
+    install_dir: Path | None = None
+    """Absolute directory the staged file is moved into, in the HOST's path domain;
+    ``None`` leaves it in the stage directory."""
 
     name: str
     """Logical identity — used for logging, ``is_installed`` lookups, and dedup.
@@ -170,11 +188,16 @@ class ShellTool(DevTool):
     from the same keys (:meth:`from_entry`).
     """
 
+    takes_install_dir: ClassVar[bool] = True
+
     artifact: Path
     """Local path to the artifact file to stage onto the host."""
 
     name: str = ""
     """Logical name; defaults to ``artifact.name`` when left empty."""
+
+    install_dir: Path | None = None
+    """Absolute directory the staged file is moved into; ``None`` leaves it in ``stage_dir``."""
 
     stage_dir: Path = field(default_factory=Path)
     """Directory on the host the artifact is staged into; empty means the host's

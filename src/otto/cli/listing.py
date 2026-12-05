@@ -75,8 +75,11 @@ def show_listing(ctx: "typer.Context", seam: str) -> None:
             table.add_column("wave", justify="right")
         id_column(table, "variant")
         table.add_column("instrumented")
+        install_dirs = listing.has_install_dirs(result.rows)
         for column in ("project", "hosts", "artifact", "stage dir"):
             id_column(table, column)
+        if install_dirs:
+            id_column(table, "install dir")
         for row in result.rows:
             table.add_row(
                 literal_cell(row.name),
@@ -88,6 +91,7 @@ def show_listing(ctx: "typer.Context", seam: str) -> None:
                 literal_cell(", ".join(row.hosts)),
                 literal_cell(row.artifact),
                 literal_cell(row.stage_dir),
+                *([literal_cell(row.install_dir)] if install_dirs else []),
             )
         rprint(table)
         if result.unused:
@@ -104,9 +108,13 @@ def show_listing(ctx: "typer.Context", seam: str) -> None:
         table.add_column("wave", justify="right")
     id_column(table, "variant")
     table.add_column("instrumented")
+    declared_rows = listing.declared_rows(projects, seam)
+    install_dirs = listing.has_install_dirs(declared_rows)
     for column in ("project", "match", "artifact"):
         id_column(table, column)
-    for declared in listing.declared_rows(projects, seam):
+    if install_dirs:
+        id_column(table, "install dir")
+    for declared in declared_rows:
         table.add_row(
             literal_cell(declared.name),
             escape(declared.kind),
@@ -116,6 +124,7 @@ def show_listing(ctx: "typer.Context", seam: str) -> None:
             literal_cell(declared.project),
             literal_cell(declared.match),
             literal_cell(declared.artifact),
+            *([literal_cell(declared.install_dir)] if install_dirs else []),
         )
     rprint(table)
     for note in listing.provider_notes(projects, seam):

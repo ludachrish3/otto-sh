@@ -453,14 +453,14 @@ def _discovering_host(home: str = "/home/u", **attrs):
     return host
 
 
-def _entry(kind: str, name: str, stage_dir: Path):
+def _entry(kind: str, name: str, stage_dir: Path, install_dir: Path | None = None):
     """A product or a kmod dev tool staging ``app.bin`` into *stage_dir* (empty: the fallback)."""
     from otto.host.kmod_tool_kind import KmodTool
 
     artifact = Path(f"/builds/{name}/app.bin")
     if kind == "tool":
-        return KmodTool(name=name, artifact=artifact, stage_dir=stage_dir)
-    return _P(artifact=artifact, name=name, stage_dir=stage_dir)
+        return KmodTool(name=name, artifact=artifact, stage_dir=stage_dir, install_dir=install_dir)
+    return _P(artifact=artifact, name=name, stage_dir=stage_dir, install_dir=install_dir)
 
 
 def _load(host, *entries):
@@ -635,3 +635,83 @@ def test_a_product_that_uses_no_cov_dir_is_neither_stamped_nor_checked_for_overl
     factory.apply_providers(host)
     assert stack.cov_dir is None
     assert [p.name for p in host.products] == ["app", "stack"]
+
+
+# ── two entries ending at one final path (#1647) ─────────────────────────────
+
+
+def test_two_entries_moving_one_file_into_one_install_dir_are_refused():
+    host = _staging_host()
+    with pytest.raises(StageCollisionError) as excinfo:
+        _load(
+            host,
+            _entry("product", "alpha", Path("/srv/a"), Path("/opt/bin")),
+            _entry("product", "beta", Path("/srv/b"), Path("/opt/bin")),
+        )
+    assert str(excinfo.value) == (
+        "host h1: product 'alpha' and product 'beta' both end at '/opt/bin/app.bin' "
+        "\u2014 one would overwrite the other; give one of them its own 'install_dir'"
+    )
+
+
+def test_a_move_onto_another_entrys_staged_file_is_refused():
+    host = _staging_host()
+    with pytest.raises(StageCollisionError) as excinfo:
+        _load(
+            host,
+            _entry("product", "alpha", Path("/srv/a")),
+            _entry("product", "beta", Path("/srv/b"), Path("/srv/a")),
+        )
+    assert "both end at '/srv/a/app.bin'" in str(excinfo.value)
+    assert "give one of them its own 'install_dir'" in str(excinfo.value)
+
+
+def test_one_stage_dir_two_install_dirs_still_refused_by_the_stage_check():
+    host = _staging_host()
+    with pytest.raises(StageCollisionError) as excinfo:
+        _load(
+            host,
+            _entry("product", "alpha", Path("/srv/a"), Path("/opt/one")),
+            _entry("product", "beta", Path("/srv/a"), Path("/opt/two")),
+        )
+    assert "both stage 'app.bin' into /srv/a" in str(excinfo.value)
+    assert "both end at" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize("order", ["mover first", "stager first"])
+def test_staging_into_where_another_entrys_file_was_moved_is_refused(order):
+    """B's put lands on A's final file, though each has its own install_dir."""
+    host = _staging_host()
+    mover = _entry("product", "alpha", Path("/srv/a"), Path("/opt/bin"))
+    stager = _entry("product", "beta", Path("/opt/bin"), Path("/opt/other"))
+    entries = (mover, stager) if order == "mover first" else (stager, mover)
+    with pytest.raises(StageCollisionError) as excinfo:
+        _load(host, *entries)
+    assert str(excinfo.value) == (
+        "host h1: product 'beta' stages 'app.bin' into /opt/bin, where product 'alpha''s "
+        "file ends \u2014 its put would overwrite that file; give one of them its own "
+        "'stage_dir' or 'install_dir'"
+    )
+
+
+def test_a_product_and_a_tool_ending_at_one_path_are_refused_naming_both_seams():
+    host = _staging_host()
+    with pytest.raises(StageCollisionError) as excinfo:
+        _load(
+            host,
+            _entry("product", "alpha", Path("/srv/a"), Path("/opt/bin")),
+            _entry("tool", "beta", Path("/srv/b"), Path("/opt/bin")),
+        )
+    msg = str(excinfo.value)
+    assert "product 'alpha'" in msg
+    assert "'beta'" in msg
+    assert "both end at '/opt/bin/app.bin'" in msg
+
+
+def test_distinct_install_dirs_are_fine():
+    host = _staging_host()
+    _load(
+        host,
+        _entry("product", "alpha", Path("/srv/a"), Path("/opt/one")),
+        _entry("product", "beta", Path("/srv/b"), Path("/opt/two")),
+    )

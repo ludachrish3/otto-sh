@@ -24,7 +24,7 @@ from collections.abc import Collection, Mapping
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, cast
 
-from ..declared import DeclaredEntry
+from ..declared import DeclaredEntry, install_dir_is_set
 from ..registry import Ref, resolved
 from ..utils import anchor_path
 from .dev_tool import ShellTool
@@ -32,8 +32,10 @@ from .product import (
     PRODUCT_KINDS,
     Product,
     ShellProduct,
+    _refuse_relative,
     cov_dir_of_name,
     gcov_prefix_strip,
+    stage_replaced,
     validate_stage_dir,
 )
 
@@ -85,8 +87,8 @@ _UNINSTALL_HINTS = {
 }
 """Why a placeholder legal elsewhere is refused in ``uninstall``, keyed by its name."""
 _VALID = (
-    "artifact, stage_dir, install, uninstall, check, cov_dir, debug_log_globs, instrumented, "
-    "build_root"
+    "artifact, stage_dir, install_dir, install, uninstall, check, cov_dir, debug_log_globs, "
+    "instrumented, build_root"
 )
 
 RETIRED_PARAMS = {"dest_dir": "stage_dir"}
@@ -128,6 +130,30 @@ def stage_dir_param(entry: DeclaredEntry, params: dict[str, Any]) -> Path:
     reject_retired_params(entry, params)
     value = str_param(entry, params, "stage_dir")
     return validate_stage_dir(Path(value) if value else Path(), f"[[{entry.seam}]] {entry.name!r}")
+
+
+_INSTALL_DIR_REMEDY = "Give an absolute install_dir, e.g. /usr/local/bin."
+
+
+def install_dir_param(entry: DeclaredEntry, params: dict[str, Any]) -> Path | None:
+    """Pop ``install_dir`` off *params*: ``None`` when absent or empty, else an absolute path.
+
+    The one parse of the key, shared by every kind that takes it (``shell``
+    and ``kmod``, products and dev tools). A relative value is refused,
+    naming the entry and the field.
+    """
+    value = str_param(entry, params, "install_dir")
+    if value is None or not install_dir_is_set(value):
+        return None
+    path = Path(value)
+    if not path.is_absolute():
+        _refuse_relative(
+            path,
+            f"[[{entry.seam}]] {entry.name!r}",
+            field="install_dir",
+            remedy=_INSTALL_DIR_REMEDY,
+        )
+    return path
 
 
 _FORMATTER = string.Formatter()
@@ -465,6 +491,7 @@ def shell_args(entry: DeclaredEntry, cls: type, kind_cls: type) -> dict[str, Any
     artifact = str_param(entry, params, "artifact", required=True)
     assert artifact is not None  # noqa: S101 — internal invariant: required=True makes str_param raise above when missing
     stage_dir = stage_dir_param(entry, params)
+    install_dir = install_dir_param(entry, params)
     install = str_param(entry, params, "install")
     uninstall = str_param(entry, params, "uninstall")
     check = str_param(entry, params, "check")
@@ -481,6 +508,7 @@ def shell_args(entry: DeclaredEntry, cls: type, kind_cls: type) -> dict[str, Any
         "artifact": anchor_path(Path(artifact), entry.base_dir),
         "name": entry.name,
         "stage_dir": stage_dir,
+        "install_dir": install_dir,
     }
     if is_product:
         values = placeholder_values(entry, cov.cov_dir, build_root)
@@ -612,6 +640,17 @@ def kind_class_of(cls: type) -> type | None:
     """
     found = _kind_of(cls, "products") or _kind_of(cls, "dev_tools")
     return found[1] if found is not None else None
+
+
+def replaces_kind_stage(item: object) -> bool:
+    """Whether *item*'s class replaced the ``stage`` of the kind class it is or subclasses.
+
+    ``stage_replaced`` against :func:`kind_class_of`:
+    the kmod plans drop their staging lines on it, and staged-file cleanup
+    leaves a ``class =`` entry's file alone. A class of no kind replaces nothing.
+    """
+    kind = kind_class_of(type(item))
+    return kind is not None and stage_replaced(item, kind)
 
 
 _SEAM_NOUNS = {"products": "product", "dev_tools": "dev-tool"}

@@ -47,6 +47,8 @@ class _KmodHost(SimpleNamespace):
         self.load = AsyncMock(return_value=Result(status=Status.Success))
         self.unload = AsyncMock(return_value=Result(status=Status.Success))
         self.insmod = AsyncMock(return_value=Result(status=Status.Success))
+        self.put = AsyncMock(return_value=Result(status=Status.Success))
+        self.mkdir = AsyncMock(return_value=Result(status=Status.Success))
         self.lsmod = AsyncMock(return_value=Result(status=Status.Success, value=list(loaded)))
         self.run_calls: list[tuple[str, dict]] = []
         self.exec_calls: list[tuple[str, dict]] = []
@@ -206,7 +208,8 @@ def test_kmod_reads_module_name_params_coverage_and_gcov_path():
         (
             {"bogus": 1},
             (
-                "kind 'kmod' got unknown param(s): ['bogus']; valid: artifact, stage_dir, "
+                "kind 'kmod' got unknown param(s): ['bogus']; valid: artifact, "
+                "stage_dir, install_dir, "
                 "module_name, params, coverage, gcov_path, cov_dir, instrumented, "
                 "debug_log_globs"
             ),
@@ -251,18 +254,34 @@ def test_a_host_without_insmod_cannot_carry_a_kmod_product_or_tool():
 
 
 @pytest.mark.asyncio
-async def test_kmod_stage_is_a_noop_and_install_loads_with_params():
+async def test_kmod_stage_puts_the_ko_in_stage_dir():
     host = _KmodHost()
-    p = _build(host, params="debug=1")
+    p = _build(host, stage_dir="/opt/mods")
     assert (await p.stage(host)).is_ok
-    assert (await p.install(host)).is_ok
-    host.load.assert_awaited_once_with(
-        Path("/project/build/demo/otto_kmod_demo.ko"),
-        name="otto_kmod_demo",
-        params="debug=1",
-        dest_dir=Path("/home/tester"),  # no host default: the login home
-        delete=True,
+    host.put.assert_awaited_once_with(
+        Path("/project/build/demo/otto_kmod_demo.ko"), Path("/opt/mods")
     )
+    host.insmod.assert_not_awaited()
+    host.load.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("extra", "final"),
+    [
+        ({}, "/home/tester/otto_kmod_demo.ko"),
+        ({"stage_dir": "/opt/mods"}, "/opt/mods/otto_kmod_demo.ko"),
+        ({"install_dir": "/lib/modules/x"}, "/lib/modules/x/otto_kmod_demo.ko"),
+    ],
+)
+async def test_kmod_install_insmods_the_final_path_and_removes_nothing(extra, final):
+    host = _KmodHost()
+    p = _build(host, params="debug=1", **extra)
+    assert (await p.install(host)).is_ok
+    host.insmod.assert_awaited_once_with(Path(final), params="debug=1", name="otto_kmod_demo")
+    host.load.assert_not_awaited()
+    assert not any("rm" in cmd.split() for cmd, _ in host.run_calls)
+    host.put.assert_not_awaited()  # install no longer stages: stage did
 
 
 @pytest.mark.asyncio
@@ -271,10 +290,10 @@ async def test_kmod_module_method_appends_cov_dir_to_the_params(tmp_path):
     _attach_kmodcov(host, tmp_path)
     p = _build(host, coverage="module", cov_dir="/var/cov/demo", params="debug=1")
     await p.install(host)
-    assert host.load.await_args.kwargs["params"] == "debug=1 cov_dir=/var/cov/demo"
+    assert host.insmod.await_args.kwargs["params"] == "debug=1 cov_dir=/var/cov/demo"
     p2 = _build(host, coverage="module")  # default cov_dir
     await p2.install(host)
-    assert host.load.await_args.kwargs["params"] == "cov_dir=/tmp/demo"
+    assert host.insmod.await_args.kwargs["params"] == "cov_dir=/tmp/demo"
 
 
 @pytest.mark.asyncio
@@ -286,7 +305,7 @@ async def test_kmod_module_method_quotes_a_cov_dir_containing_whitespace(tmp_pat
     _attach_kmodcov(host, tmp_path)
     p = _build(host, coverage="module", cov_dir="/var/cov/my demo", params="debug=1")
     await p.install(host)
-    assert host.load.await_args.kwargs["params"] == "debug=1 'cov_dir=/var/cov/my demo'"
+    assert host.insmod.await_args.kwargs["params"] == "debug=1 'cov_dir=/var/cov/my demo'"
 
 
 @pytest.mark.asyncio
@@ -307,10 +326,10 @@ async def test_kmod_module_install_loads_the_library_first_when_absent(tmp_path)
     tool = _attach_kmodcov(host, tmp_path)
     p = _build(host, coverage="module", cov_dir="/var/cov/demo")
     assert (await p.install(host)).is_ok
-    calls = host.load.await_args_list
-    assert calls[0].args == (tool.artifact,)
+    calls = host.insmod.await_args_list
+    assert calls[0].args == (Path("/home/tester") / tool.artifact.name,)
     assert calls[0].kwargs["name"] == "otto_kmodcov"
-    assert calls[1].args == (Path("/project/build/demo/otto_kmod_demo.ko"),)
+    assert calls[1].args == (Path("/home/tester/otto_kmod_demo.ko"),)
     assert calls[1].kwargs["name"] == "otto_kmod_demo"
     assert calls[1].kwargs["params"] == "cov_dir=/var/cov/demo"
 
@@ -344,8 +363,8 @@ async def test_kmod_module_install_skips_the_library_when_resident(tmp_path):
     _attach_kmodcov(host, tmp_path)
     p = _build(host, coverage="module")
     assert (await p.install(host)).is_ok
-    assert host.load.await_count == 1
-    assert host.load.await_args.kwargs["name"] == "otto_kmod_demo"
+    assert host.insmod.await_count == 1
+    assert host.insmod.await_args.kwargs["name"] == "otto_kmod_demo"
 
 
 @pytest.mark.asyncio
@@ -357,20 +376,22 @@ async def test_kmod_module_install_fails_naming_the_missing_kmodcov_tool():
     assert "demo" in result.msg
     assert "test1" in result.msg
     assert "kind 'kmodcov'" in result.msg
-    host.load.assert_not_awaited()
+    host.insmod.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_kmod_module_install_reports_a_library_load_failure_as_the_tools(tmp_path):
     host = _KmodHost(loaded=[])
     tool = _attach_kmodcov(host, tmp_path)
-    host.load.return_value = Result(status=Status.Error, msg="insmod otto_kmodcov failed: vermagic")
+    host.insmod.return_value = Result(
+        status=Status.Error, msg="insmod otto_kmodcov failed: vermagic"
+    )
     p = _build(host, coverage="module")
     result = await p.install(host)
     assert result.status is Status.Error
     assert tool.name in result.msg
     assert "vermagic" in result.msg
-    assert host.load.await_count == 1  # the consumer's own insmod never ran
+    assert host.insmod.await_count == 1  # the consumer's own insmod never ran
 
 
 @pytest.mark.asyncio
@@ -381,7 +402,7 @@ async def test_kmod_module_install_failure_after_the_library_loaded_is_the_consu
     host = _KmodHost(loaded=["ext4"])
     _attach_kmodcov(host, tmp_path)
 
-    async def _load(file, *, name, params="", dest_dir=None, delete=False):
+    async def _insmod(path, *, params="", name=None):
         if name == "otto_kmodcov":
             host.lsmod.return_value = Result(status=Status.Success, value=["ext4", "otto_kmodcov"])
             return Result(status=Status.Success)
@@ -389,7 +410,7 @@ async def test_kmod_module_install_failure_after_the_library_loaded_is_the_consu
             status=Status.Error, msg="insmod otto_kmod_demo failed: Unknown symbol in module"
         )
 
-    host.load = AsyncMock(side_effect=_load)
+    host.insmod = AsyncMock(side_effect=_insmod)
     p = _build(host, coverage="module", cov_dir="/var/cov/demo")
     result = await p.install(host)
     assert result.status is Status.Error
@@ -408,16 +429,16 @@ async def test_kmod_module_install_propagates_a_dry_run_decline_from_the_library
     host.lsmod.return_value = NotRunResult(
         status=Status.NotRun, command="lsmod", retcode=-1, host_name=host.id
     )
-    host.load.return_value = NotRunResult(
+    host.insmod.return_value = NotRunResult(
         status=Status.NotRun, command="insmod", retcode=-1, host_name=host.id
     )
     p = _build(host, coverage="module", cov_dir="/var/cov/demo")
     result = await p.install(host)
     assert result.status is Status.NotRun
-    assert host.load.await_count == 2
-    assert host.load.await_args.args == (Path("/project/build/demo/otto_kmod_demo.ko"),)
-    assert host.load.await_args.kwargs["name"] == "otto_kmod_demo"
-    assert host.load.await_args.kwargs["params"] == "cov_dir=/var/cov/demo"
+    assert host.insmod.await_count == 2
+    assert host.insmod.await_args.args == (Path("/home/tester/otto_kmod_demo.ko"),)
+    assert host.insmod.await_args.kwargs["name"] == "otto_kmod_demo"
+    assert host.insmod.await_args.kwargs["params"] == "cov_dir=/var/cov/demo"
 
 
 @pytest.mark.asyncio
@@ -426,7 +447,7 @@ async def test_kmod_none_and_kernel_methods_never_touch_the_library():
         host = _KmodHost()
         p = _build(host, coverage=coverage, **extra)
         assert (await p.install(host)).is_ok
-        assert host.load.await_count == 1
+        assert host.insmod.await_count == 1
 
 
 # ── hooks ────────────────────────────────────────────────────────────────────
@@ -800,26 +821,26 @@ async def test_kmod_kernel_reset_error_names_gcov_path():
 
 
 @pytest.mark.asyncio
-async def test_kmod_install_hands_load_the_resolved_stage_dir():
+async def test_kmod_stage_hands_put_the_resolved_stage_dir():
     host = _KmodHost(default_dest_dir=Path("/srv/stage"))
     p = _build(host, stage_dir="/opt/mods")
     assert p.stage_dir == Path("/opt/mods")
-    assert (await p.install(host)).is_ok
-    assert host.load.await_args.kwargs["dest_dir"] == Path("/opt/mods")
+    assert (await p.stage(host)).is_ok
+    assert host.put.await_args.args[1] == Path("/opt/mods")
 
 
 @pytest.mark.asyncio
-async def test_kmod_install_falls_back_to_the_hosts_transfer_default():
+async def test_kmod_stage_falls_back_to_the_hosts_transfer_default():
     host = _KmodHost(default_dest_dir=Path("/srv/stage"))
-    assert (await _build(host).install(host)).is_ok
-    assert host.load.await_args.kwargs["dest_dir"] == Path("/srv/stage")
+    assert (await _build(host).stage(host)).is_ok
+    assert host.put.await_args.args[1] == Path("/srv/stage")
 
 
 @pytest.mark.asyncio
-async def test_kmod_install_falls_back_to_the_login_home():
+async def test_kmod_stage_falls_back_to_the_login_home():
     host = _KmodHost()  # the project-wide case: no default_dest_dir at all
-    assert (await _build(host).install(host)).is_ok
-    assert host.load.await_args.kwargs["dest_dir"] == Path("/home/tester")
+    assert (await _build(host).stage(host)).is_ok
+    assert host.put.await_args.args[1] == Path("/home/tester")
 
 
 def test_kmod_kind_refuses_the_retired_dest_dir_key():
@@ -830,3 +851,49 @@ def test_kmod_kind_refuses_the_retired_dest_dir_key():
 def test_kmod_kind_refuses_a_relative_stage_dir():
     with pytest.raises(ValueError, match=r"(?s)'demo'.*absolute"):
         _build(stage_dir="mods")
+
+
+@pytest.mark.asyncio
+async def test_coverage_module_stages_the_library_before_loading_it(tmp_path):
+    host = _KmodHost(loaded=["ext4"])
+    tool = _attach_kmodcov(host, tmp_path)
+    events: list[str] = []
+
+    async def _put(src, dest):
+        events.append(f"put {Path(src).name}")
+        return Result(status=Status.Success)
+
+    async def _insmod(path, *, params="", name=None):
+        events.append(f"insmod {path.name}")
+        return Result(status=Status.Success)
+
+    host.put = AsyncMock(side_effect=_put)
+    host.insmod = AsyncMock(side_effect=_insmod)
+    p = _build(host, coverage="module", cov_dir="/var/cov/demo")
+    assert (await p.install(host)).is_ok
+    assert events == [
+        f"put {tool.artifact.name}",
+        f"insmod {tool.artifact.name}",
+        "insmod otto_kmod_demo.ko",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_resident_library_is_neither_staged_nor_loaded(tmp_path):
+    host = _KmodHost(loaded=["otto_kmodcov"])
+    _attach_kmodcov(host, tmp_path)
+    p = _build(host, coverage="module")
+    assert (await p.install(host)).is_ok
+    host.put.assert_not_awaited()
+
+
+def test_a_kmod_entry_takes_install_dir():
+    p = _build(install_dir="/lib/modules/x")
+    assert p.install_dir == Path("/lib/modules/x")
+    assert _build().install_dir is None
+    assert _build(install_dir="").install_dir is None
+
+
+def test_a_kmod_entry_refuses_a_relative_install_dir():
+    with pytest.raises(ValueError, match="install_dir"):
+        _build(install_dir="mods")

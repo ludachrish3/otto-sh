@@ -23,8 +23,7 @@ from ..host.product import (
     gcda_remove_dirs,
     gcda_remove_files,
     plan_of,
-    planned_stage_dir,
-    staged_file,
+    planned_final_path,
 )
 from ..host.toolchain import toolchain_removal_command
 from ..instruction_catalog import PREVIEWABLE_INSTRUCTIONS
@@ -305,6 +304,14 @@ def _coverage_sweep_gap(host: "Host", owner: str) -> str | None:
     return f"coverage data: {'; '.join(sweeps)}"
 
 
+def _moves_in_plan(item: Any, host: "Host") -> bool:
+    """Whether *item*'s file moves into its ``install_dir``, by the plan's stage directory."""
+    from ..host.product import moves_to_install_dir, stage_dir_of_plan
+
+    where = stage_dir_of_plan(stage_dir=item.stage_dir, host=host, who=f"entry {item.name!r}")
+    return moves_to_install_dir(item.install_dir, where)
+
+
 def _staged_files_gap(host: "Host", owner: str) -> str | None:
     """Say what cleanup's staged-file step runs on *host* for *owner*'s entries, or None.
 
@@ -316,8 +323,14 @@ def _staged_files_gap(host: "Host", owner: str) -> str | None:
     that replaces :meth:`~otto.host.host.BaseHost.remove_staged_files` is named instead.
     """
     # Lazy: only a previewed cleanup needs the staged-file step's modules.
-    from ..host.shell_quote import rm_f_command, rmdir_if_empty
-    from ..host.staged_files import declared_stage_dirs, staged_entries
+    from ..host.product import elevates
+    from ..host.shell_quote import rmdir_if_empty
+    from ..host.staged_files import (
+        declared_stage_dirs,
+        removal_command,
+        removal_elevations,
+        staged_entries,
+    )
 
     replaced = _replaced(host, "remove_staged_files")
     if replaced is not None:
@@ -327,15 +340,16 @@ def _staged_files_gap(host: "Host", owner: str) -> str | None:
     )
     if not covered:
         return None
-    removals = []
-    for item in covered:
-        where = planned_stage_dir(
-            stage_dir=item.stage_dir,
-            host=host,
-            who=f"entry {item.name!r}",
-        )
-        removals.append(rm_f_command(staged_file(where.directory, item.artifact)))
-    dirs = declared_stage_dirs(covered)
+    # The configured login stands for the live session: a plan never contacts the host.
+    elevated = removal_elevations(
+        (_moves_in_plan(item, host) for item in covered),
+        elevates=elevates(host),
+    )
+    removals = [
+        removal_command(planned_final_path(item, host), elevated=e)
+        for item, e in zip(covered, elevated, strict=True)
+    ]
+    dirs = declared_stage_dirs(covered, host=host)
     then = f", then {rmdir_if_empty(*dirs, skip_sticky=True)}" if dirs else ""
     return f"staged files: {'; '.join(removals)}{then}"
 

@@ -68,6 +68,7 @@ __all__ = [
     "ensure_stage_dir",
     "gcov_prefix_strip",
     "mkdir_line",
+    "planned_final_path",
     "planned_stage_dir",
     "put_line",
     "register_product_kind",
@@ -157,19 +158,57 @@ def mkdir_line(*, directory: str) -> str:
     return f"mkdir -p {shown}"
 
 
-def stage_lines(*, host: "Host", local: Path, directory: str) -> list[str]:
+def move_commands(*, staged: str, install_dir: str) -> list[str]:
+    """Return the two commands that move a staged file into *install_dir*.
+
+    ``mkdir -p`` the directory, then ``mv -f`` the file into it: two separate
+    commands, so a ``sudo`` prefix elevates each (never ``sudo a && b``, which
+    would elevate only the first). The one source of both the live move
+    (``move_to_install_dir``) and the preview (:func:`stage_lines`).
+    """
+    from .shell_quote import path_operand  # function-local: off the host import path
+
+    target = path_operand(install_dir)
+    return [mkdir_line(directory=install_dir), f"mv -f {path_operand(staged)} {target}/"]
+
+
+def stage_lines(
+    *,
+    host: "Host",
+    local: Path,
+    directory: str,
+    install_dir: Path | None = None,
+    elevated: bool = False,
+) -> list[str]:
     """Return the plan's lines for staging *local* into *directory* on *host*.
 
     The ``mkdir -p`` :func:`ensure_stage_dir` runs first, on a host that has a
-    shell ``mkdir``, then the transfer.
+    shell ``mkdir``, then the transfer. When the file moves
+    (``moves_to_install_dir``), the ``move_commands`` follow, each
+    ``sudo_line_when``-prefixed by *elevated* (``move_to_install_dir``
+    runs them the way ``live_root_work`` says).
     """
     made = [mkdir_line(directory=directory)] if _creates_stage_dir(host) else []
-    return [*made, put_line(local=local, remote_dir=directory)]
+    lines = [*made, put_line(local=local, remote_dir=directory)]
+    if install_dir is not None and moves_to_install_dir(install_dir, directory):
+        staged = str(staged_file(directory, local))
+        moves = move_commands(staged=staged, install_dir=str(install_dir))
+        lines.extend(sudo_line_when(m, elevated=elevated) for m in moves)
+    return lines
 
 
 def sudo_line(*, command: str) -> str:
     """Return the plan's line for ``host.run(command, sudo=True)``."""
     return f"sudo {command}"
+
+
+def sudo_line_when(command: str, *, elevated: bool) -> str:
+    """Return the plan's line for *command*: :func:`sudo_line` when *elevated*, else as is.
+
+    The one "prefix ``sudo`` when the work elevates" a preview spells, for
+    ``insmod``/``rmmod``, the move into ``install_dir`` and cleanup's removal.
+    """
+    return sudo_line(command=command) if elevated else command
 
 
 def planned_stage_dir(*, stage_dir: Path, host: "Host", who: str) -> StageDirPlan:
@@ -356,6 +395,7 @@ class StagedEntry(Protocol):
     name: str
     artifact: Path
     stage_dir: Path
+    install_dir: Path | None
 
     async def resolved_stage_dir(self, host: "Host") -> Path:
         """Return :attr:`stage_dir` resolved against *host* (:func:`resolve_stage_dir`)."""
@@ -379,19 +419,38 @@ def staged_file(directory: "Path | str", artifact: "Path | str") -> Path:
 
 
 async def staged_path(item: StagedEntry, host: "Host") -> Path:
-    """Return where *item*'s staged file is on *host*: its resolved stage directory, then the file.
+    """Return where *item*'s staged file ends up on *host*: its ``install_dir``, else its stage dir.
 
     The path a product's or dev tool's own ``install`` names, in a class that
-    subclasses a staging kind (``await staged_path(self, host)``): the
-    directory the kind staged the artifact into, then the artifact's file
-    name, the same path otto's own staging, install and cleanup use. It is
-    right when the entry omits ``stage_dir``, since the directory is then
-    asked of the host (its login home).
+    subclasses a staging kind (``await staged_path(self, host)``): the file's
+    FINAL place, the same path otto's own staging, install and cleanup use.
+    With ``install_dir`` set it is ``<install_dir>/<artifact basename>`` (the
+    file moves there after staging, ``move_to_install_dir``); otherwise it
+    is the resolved stage directory, then the file name. The latter is right
+    when the entry omits ``stage_dir``, since the directory is then asked of
+    the host (its login home).
 
     :func:`staged_file` over :meth:`Product.resolved_stage_dir` (a dev tool
     has the same method), so it raises what :func:`resolve_stage_dir` raises.
     """
+    if item.install_dir is not None:
+        return staged_file(item.install_dir, item.artifact)
     return staged_file(await item.resolved_stage_dir(host), item.artifact)
+
+
+def planned_final_path(item: StagedEntry, host: "Host") -> str:
+    """Return the final path of *item*'s file as a plan names it, never contacting *host*.
+
+    :func:`staged_path`'s preview twin, for a class's own ``plan`` (which may
+    not read the host): ``plan.install.append(f"{planned_final_path(self, host)} --version")``.
+    ``<install_dir>/<basename>`` when set, else the planned stage directory
+    (:func:`planned_stage_dir`, whose undiscovered login home is
+    :data:`LOGIN_HOME_PLACEHOLDER`) and the name.
+    """
+    if item.install_dir is not None:
+        return str(staged_file(item.install_dir, item.artifact))
+    where = planned_stage_dir(stage_dir=item.stage_dir, host=host, who=f"entry {item.name!r}")
+    return str(staged_file(where.directory, item.artifact))
 
 
 def places_staged_file(item: object) -> "TypeIs[StagedEntry]":
@@ -409,13 +468,30 @@ def places_staged_file(item: object) -> "TypeIs[StagedEntry]":
     )
 
 
-def check_stage_collisions(host: "Host | Any") -> None:
-    """Refuse two things on THIS host that stage one basename into one directory.
+def final_dir_key(item: StagedEntry, *, host: "Host") -> str:
+    """Return the lab-load key of the directory *item*'s file ends in, never contacting *host*.
 
-    The second ``put`` would land on the first's file, and whichever
-    installed later would silently get the other's build — two ``demo.ko``
-    from different trees, two ``app.tar`` images. The key is the RESOLVED
-    staging directory plus the artifact's basename
+    :func:`staged_path`'s lab-load twin: ``install_dir`` when set, else the
+    stage key (:meth:`StagedEntry.stage_key`). What
+    :func:`check_stage_collisions` compares for two entries that END at one path.
+    """
+    if item.install_dir is not None:
+        return str(item.install_dir)
+    return item.stage_key(host=host)
+
+
+def check_stage_collisions(host: "Host | Any") -> None:
+    """Refuse two things on THIS host whose files would land on one path.
+
+    Three checks, each over the artifact's basename: two entries that STAGE
+    into one directory (the second ``put`` lands on the first's file); two
+    that END in one directory (``final_dir_key``: ``install_dir`` when
+    set, so two moves, or one move onto another's staged file, meet there);
+    and one that stages into the directory another's file was moved to (its
+    ``put`` overwrites that file, though each has its own ``install_dir``).
+    Whichever installed later would silently get the other's build — two
+    ``demo.ko`` from different trees, two ``app.tar`` images. The stage key
+    is the RESOLVED staging directory plus the artifact's basename
     (:meth:`~otto.host.product.Product.resolved_stage_dir`), so the same
     basename under different directories is fine, and so is the same product
     on two hosts: a per-board build of one name is the normal shape, not a
@@ -438,8 +514,10 @@ def check_stage_collisions(host: "Host | Any") -> None:
     """
     from .errors import StageCollisionError  # function-local: off the product import path
 
+    entries = _staged_file_entries(host)
     seen: dict[tuple[str, str], str] = {}
-    for item, seam in _staged_file_entries(host):
+    ended: dict[tuple[str, str], tuple[int, str]] = {}
+    for item, seam in entries:
         key = (item.stage_key(host=host), Path(item.artifact).name)
         first = seen.get(key)
         if first is not None:
@@ -449,6 +527,29 @@ def check_stage_collisions(host: "Host | Any") -> None:
                 "its own 'stage_dir'"
             )
         seen[key] = f"{seam} {item.name!r}"
+        # The same collision one step later: install_dir moves the staged file
+        # to <install_dir>/<basename>, so two entries can end at one path
+        # though they staged apart (or one's move lands on the other's file).
+        final = (final_dir_key(item, host=host), key[1])
+        other = ended.get(final)
+        if other is not None:
+            raise StageCollisionError(
+                f"host {host.id}: {other[1]} and {seam} {item.name!r} both end at "
+                f"'{final[0]}/{final[1]}' — one would overwrite the other; give one of them "
+                "its own 'install_dir'"
+            )
+        ended[final] = (id(item), f"{seam} {item.name!r}")
+    # One entry's put onto the path another's file was moved to: neither
+    # check above meets it when each has its own install_dir.
+    for item, seam in entries:
+        staged = (item.stage_key(host=host), Path(item.artifact).name)
+        owner = ended.get(staged)
+        if owner is not None and owner[0] != id(item):
+            raise StageCollisionError(
+                f"host {host.id}: {seam} {item.name!r} stages {staged[1]!r} into "
+                f"{staged[0]}, where {owner[1]}'s file ends — its put would overwrite that "
+                "file; give one of them its own 'stage_dir' or 'install_dir'"
+            )
 
 
 def _staged_file_entries(host: "Host | Any") -> "list[tuple[StagedEntry, str]]":
@@ -567,6 +668,25 @@ async def ensure_stage_dir(*, host: "Host", directory: Path, who: str) -> Result
 
 class Product(ABC):
     """A unit of software-under-test deployed to a host (behavior contract)."""
+
+    takes_install_dir: ClassVar[bool] = False
+    """Whether a declared entry may name an ``install_dir``: the file moves there after
+    staging. ``True`` on the ``shell`` and ``kmod`` kind classes (a ``class =``
+    subclass inherits it); every other kind refuses the key at build."""
+
+    @staticmethod
+    def _moves_on(host: object) -> bool:
+        """Whether *host* runs the ``mkdir``/``mv`` that moves the file into ``install_dir``.
+
+        Asked by the declared build on the class an entry builds, so the
+        foundation layer never imports this module; ``_creates_stage_dir``
+        decides.
+        """
+        return _creates_stage_dir(host)
+
+    install_dir: Path | None = None
+    """Absolute directory the staged file is moved into, in the HOST's path domain;
+    ``None`` leaves it in :attr:`stage_dir`. See ``move_to_install_dir``."""
 
     stage_dir: Path = Path()
     """Directory on the host this product's artifact is staged into, in the
@@ -1525,6 +1645,17 @@ def hook_owner(obj: object, hook: str) -> type:
     return next(c for c in type(obj).__mro__ if hook in vars(c))
 
 
+def stage_replaced(item: object, kind: type) -> bool:
+    """Whether *item*'s class replaced the ``stage`` of *kind*, the kind class it subclasses.
+
+    The one rule (over :func:`hook_owner`) by which a plan drops the kind's
+    staging lines (:func:`shell_plan`, the kmod plans) and staged-file
+    cleanup leaves a ``class =`` entry's file alone: a ``stage`` defined
+    below every class of *kind*'s MRO is the subclass's own code.
+    """
+    return hook_owner(item, "stage") not in kind.__mro__
+
+
 async def run_declared_command(host: "Host", command: str | None) -> Result:
     """Run a declared ``install``/``uninstall`` string on *host*; no string is a success.
 
@@ -1561,7 +1692,159 @@ async def stage_artifact(item: "StagedEntry", host: "Host", *, who: str) -> Resu
     made = await ensure_stage_dir(host=host, directory=directory, who=who)
     if not made.is_ok:
         return made
-    return await host.put(item.artifact, directory)
+    put = await host.put(item.artifact, directory)
+    if not put.is_ok:
+        return put
+    moved = await move_to_install_dir(item, host, who=who, directory=directory)
+    return put if moved.status is Status.Success else moved
+
+
+def moves_to_install_dir(install_dir: Path | None, directory: "Path | str | None") -> bool:
+    """Whether a file staged in *directory* is moved: there is an *install_dir*, and it differs.
+
+    THE "is the file moved" answer: ``move_to_install_dir`` skips on it,
+    cleanup's elevation and the cleanup preview ask it, and so does
+    :func:`stage_lines`. *directory* ``None`` is a stage directory a plan
+    could not name: moved. A plan's ``<login home>`` placeholder never equals
+    an absolute ``install_dir``, so it is moved too.
+    """
+    if install_dir is None:
+        return False
+    return directory is None or Path(install_dir) != Path(directory)
+
+
+@dataclass(frozen=True)
+class RootWork:
+    """How root-only file work runs on a host: :func:`root_work`'s answer.
+
+    *user* is the account a one-shot ``exec`` runs it as (``ROOT_LOGIN`` on a
+    container, where staging and cleanup already run as root that way), else
+    ``None``: the session's own user, ``sudo``-elevated when *sudo*.
+    """
+
+    sudo: bool
+    user: str | None = None
+
+
+def root_work(host: object, *, session_is_root: bool) -> RootWork:
+    """Return how root-only file work runs on *host*: THE decision.
+
+    The move into ``install_dir``, cleanup's removals (the elevated ones and,
+    on a container, the batch) and both previews ask it. A container runs it
+    as ``ROOT_LOGIN`` through a one-shot ``exec`` (the way its transfer's
+    ``mkdir``, ``chmod`` and ``chown`` run), never ``sudo``: a root-only
+    image need not carry ``sudo``. Every other host runs it in the session,
+    under ``sudo`` unless *session_is_root*. A live run passes the live
+    session's answer (``live_root_work``), a plan the configured login's
+    (:func:`elevates`).
+    """
+    from .docker_host import DockerContainerHost  # function-local: off the host import path
+    from .identity import ROOT_LOGIN
+
+    if isinstance(host, DockerContainerHost):
+        return RootWork(sudo=False, user=ROOT_LOGIN)
+    return RootWork(sudo=not session_is_root)
+
+
+def live_root_work(host: "Host") -> RootWork:
+    """Return :func:`root_work` for *host*'s live session (``host.root_work_needs_sudo()``).
+
+    A host with file commands but no privilege model has no sudo to ask for,
+    so its session counts as root.
+    """
+    from .privilege import PosixPrivilege  # function-local: off the host import path
+
+    needs_sudo = isinstance(host, PosixPrivilege) and host.root_work_needs_sudo()
+    return root_work(host, session_is_root=not needs_sudo)
+
+
+SUDO_ASSUMED = (
+    "sudo is assumed because the login user is not root; a real run measures how {host} elevates"
+)
+"""The plan's gap line for the ``sudo`` :func:`elevates` assumes: ``insmod``, ``rmmod``, a move."""
+
+
+def elevates(host: Any) -> bool:
+    """Whether a plan shows ``sudo`` on root-only work on *host*: the preview's rule, every kind.
+
+    :func:`root_work`'s ``sudo`` for the login the lab data configures, which
+    is all a plan may read (:meth:`~otto.host.host.BaseHost.configured_login_user`,
+    no host contact): the ``insmod``/``rmmod`` lines, the move into
+    ``install_dir`` and cleanup's removal. A host that names no login is
+    treated as not root; a container shows no ``sudo``.
+    """
+    from .identity import is_root
+
+    configured = getattr(host, "configured_login_user", None)
+    login = configured() if callable(configured) else ""
+    return root_work(host, session_is_root=is_root(login)).sudo
+
+
+async def run_root_work(host: "Host", command: str, *, timeout: float | None = None) -> Result:
+    """Run *command*, ONE simple root-only command otto wrote, as ``live_root_work`` says.
+
+    On a container, ``exec_own(..., user=ROOT_LOGIN)``; elsewhere
+    ``run_own(..., sudo=...)``, whose elevation prefixes the one command (the
+    sudo or su choice, the prompt, the password), so it must stay a single
+    simple command. Success; ``NotRun`` for a dry run's decline; else an
+    Error whose ``msg`` is :func:`failure_detail` of what the command said.
+    """
+    from .host import exec_own, run_own  # function-local: off the host import path
+
+    work = live_root_work(host)
+    if work.user is not None:
+        if timeout is None:
+            one = await exec_own(host, command, user=work.user)
+        else:
+            one = await exec_own(host, command, user=work.user, timeout=timeout)
+        status, first = one.status, one
+    else:
+        if timeout is None:
+            results = await run_own(host, command, sudo=work.sudo)
+        else:
+            results = await run_own(host, command, sudo=work.sudo, timeout=timeout)
+        status, first = results.status, (results[0] if len(results) else None)
+    # A declined command has no output to read: answer before touching it.
+    if status is Status.NotRun or status.is_ok:
+        return Result(status=status)
+    output, retcode = (first.output, first.retcode) if first is not None else ("", -1)
+    return Result(status=status, msg=failure_detail(output, retcode))
+
+
+async def move_to_install_dir(
+    item: "StagedEntry", host: "Host", *, who: str, directory: Path | None = None
+) -> Result:
+    """Move *item*'s staged file from its stage directory into its ``install_dir``.
+
+    Nothing is sent, and the answer is success, when ``install_dir`` is unset
+    or is the resolved stage directory. Otherwise each of
+    ``move_commands`` runs in order through :func:`run_root_work` (``sudo``
+    unless the session is root; as root, no ``sudo``, on a container), and
+    the first failure stops the rest. A dry run's decline passes through as
+    ``NotRun``; a failure is an Error naming *who*, both paths and the output.
+    *directory* is the stage directory the caller already resolved
+    (``stage_artifact``'s); left out, it is resolved here.
+    """
+    if item.install_dir is None:
+        return Result(status=Status.Success)
+    if directory is None:
+        directory = await item.resolved_stage_dir(host)
+    if not moves_to_install_dir(item.install_dir, directory):
+        return Result(status=Status.Success)
+    staged = staged_file(directory, item.artifact)
+    for command in move_commands(staged=str(staged), install_dir=str(item.install_dir)):
+        ran = await run_root_work(host, command)
+        if ran.status is Status.NotRun:
+            return ran
+        if not ran.is_ok:
+            return Result(
+                status=ran.status,
+                msg=(
+                    f"{who}: cannot move {str(staged)!r} into install_dir "
+                    f"{str(item.install_dir)!r}: {ran.msg}"
+                ),
+            )
+    return Result(status=Status.Success)
 
 
 def stage_dir_of_plan(*, stage_dir: Path, host: "Host", who: str) -> str | None:
@@ -1656,14 +1939,22 @@ def shell_plan(item: Any, host: "Host", *, kind_cls: type, noun: str) -> Product
     """
     unchecked: list[str] = []
     staging: list[str] = []
-    stage_owner = hook_owner(item, "stage")
-    if stage_owner in kind_cls.__mro__:
+    if not stage_replaced(item, kind_cls):
         where = planned_stage_dir(stage_dir=item.stage_dir, host=host, who=f"{noun} {item.name!r}")
         if where.refusal is not None:
             return ProductPlan(unchecked=[where.refusal], install_refused=True)
         if where.unchecked is not None:
             unchecked.append(where.unchecked)
-        staging = stage_lines(host=host, local=item.artifact, directory=where.directory)
+        elevated = elevates(host)
+        staging = stage_lines(
+            host=host,
+            local=item.artifact,
+            directory=where.directory,
+            install_dir=item.install_dir,
+            elevated=elevated,
+        )
+        if elevated and moves_to_install_dir(item.install_dir, where.directory):
+            unchecked.append(SUDO_ASSUMED.format(host=getattr(host, "id", "?")))
     return ProductPlan(
         stage=staging,
         install=[] if item.install_cmd is None else [item.install_cmd],
@@ -1693,6 +1984,10 @@ class ArtifactProduct(Product):
     dataclass field so kinds can pass it. Empty is resolved against the host's
     ``default_dest_dir`` by :meth:`~otto.host.host.Host.put` and, identically,
     by :meth:`~otto.host.product.Product.resolved_stage_dir`."""
+
+    install_dir: Path | None = None
+    """See :attr:`Product.install_dir <otto.host.product.Product.install_dir>`; a
+    dataclass field so kinds can pass it."""
 
     cov_dir: str | None = None
     """See :attr:`Product.cov_dir <otto.host.product.Product.cov_dir>`; a dataclass
@@ -1769,6 +2064,8 @@ class ShellProduct(ArtifactProduct):
     from the same keys (:meth:`from_entry`), and the subclass overrides any
     hook.
     """
+
+    takes_install_dir: ClassVar[bool] = True
 
     install_cmd: str | None = None
     """The ``install`` command string, placeholders filled; ``None`` = nothing to run."""
