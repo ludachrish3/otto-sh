@@ -1,10 +1,9 @@
 $ otto -n run install-tools
 quickstart-kmod
   dut
-    install  otto_kmodcov  mkdir -p /tmp
+    stage    otto_kmodcov  mkdir -p /tmp
                            PUT /home/you/quickstart-kmod/build/kmodcov/lib/otto_kmodcov.ko -> /tmp
-                           sudo insmod /tmp/otto_kmodcov.ko
-                           rm -f /tmp/otto_kmodcov.ko
+    install  otto_kmodcov  sudo insmod /tmp/otto_kmodcov.ko
                            cat /sys/module/otto_kmodcov/version
   not checked:
     dut: otto_kmodcov: whether otto_kmodcov is already resident on dut (cat /proc/modules): install skips a resident module, uninstall runs rmmod only for one

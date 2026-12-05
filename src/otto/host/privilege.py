@@ -271,7 +271,7 @@ class PosixPrivilege(UserlandHost):
         """Whether root-only work (``insmod``, ``rmmod``, a root-owned move) needs ``sudo``.
 
         The one answer every such site asks: ``sudo`` unless the session is
-        already root (:meth:`_acts_as_root`).
+        already root (``_acts_as_root``).
         """
         return not self._acts_as_root()
 

@@ -1294,6 +1294,10 @@ why = "implementer-facing"
 positional = ["item", "host"]
 why = "implementer-facing"
 
+[symbols."otto.host.product:planned_final_path"]
+positional = ["item", "host"]
+why = "implementer-facing"
+
 [symbols."otto.host.product:register_product_provider"]
 positional = ["provider"]
 
@@ -2878,6 +2882,10 @@ positional = ["directory", "artifact"]
 why = "implementer-facing"
 
 [symbols."otto.host:staged_path"]
+positional = ["item", "host"]
+why = "implementer-facing"
+
+[symbols."otto.host:planned_final_path"]
 positional = ["item", "host"]
 why = "implementer-facing"
 

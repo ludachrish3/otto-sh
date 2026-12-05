@@ -126,7 +126,7 @@ vocabulary, and a new kind uses it rather than inventing one:
 - a command verbatim, as `host.run(cmd)` or `host.exec(cmd)` receives it
 - `sudo <cmd>` for `host.run(cmd, sudo=True)`
 - the same command lines the host verbs run for composite steps, such as a
-  module load's `insmod` and the `rm -f` that follows it
+  staged file's `mkdir -p` and `mv -f` into its `install_dir`
 - `<login home>` (`LOGIN_HOME_PLACEHOLDER`) for a staging directory that only
   a connected host can answer, with one `unchecked` line saying so
 

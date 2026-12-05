@@ -615,7 +615,7 @@ def test_shell_kind_unknown_param_message_lists_the_new_names():
         ValueError,
         match=(
             r"kind 'shell' got unknown param\(s\).*"
-            r"valid: artifact, stage_dir, install, uninstall, check, "
+            r"valid: artifact, stage_dir, install_dir, install, uninstall, check, "
             r"cov_dir, debug_log_globs, instrumented"
         ),
     ):

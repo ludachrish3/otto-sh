@@ -164,7 +164,8 @@ param; everything else is optional:
 | Param | Meaning |
 |---|---|
 | `artifact` | **Required.** Local file, forward slashes, anchored to the project root |
-| `stage_dir` | Staging directory on the *host*, accepted by **every kind that places a file**. Must be an **absolute** path — a relative one (or a `~`, which no transfer backend expands) would mean a different directory to the transfer that puts the artifact and to the command that names it afterwards, so it is refused at lab load. Leave it empty and otto resolves it: the host's `default_dest_dir` when the host record declares one, otherwise the login user's home, read from the host once per host object. A missing directory is created (`mkdir -p`) before the artifact is transferred; only a creation that fails (no permission, a file in the way) fails staging, with the host's reason. The artifact lands at `<stage_dir>/<artifact basename>`; a `shell` product's stays there after `install` (it is the product), while the transient kinds (`kmod`, `docker_image`, the kernel-module dev tools) delete their copy once it is consumed. otto's own `uninstall` step never deletes the staged file of any kind (a `shell` product's `uninstall` is your command and may); `cleanup` removes whatever is left, and then a declared `stage_dir` that is empty ({ref}`the staged-file lifecycle <staged-file-lifecycle>`). Two entries on ONE host — products and dev tools together — that would stage the same basename into the same directory are refused at lab load, naming both. Where an entry falls back to the login home, which is only known once otto has read it from the host, the check runs again once it is known: before an entry that could collide through that home (the same basename, one entry falling back and one declaring the home's path) is staged or cleaned up. Only then is the home read, so an ordinary install costs no extra host command. An `embedded` entry has no `stage_dir`: the load is the transfer, so there is no directory to name |
+| `stage_dir` | Staging directory on the *host*, accepted by **every kind that places a file**. Must be an **absolute** path — a relative one (or a `~`, which no transfer backend expands) would mean a different directory to the transfer that puts the artifact and to the command that names it afterwards, so it is refused at lab load. Leave it empty and otto resolves it: the host's `default_dest_dir` when the host record declares one, otherwise the login user's home, read from the host once per host object. A missing directory is created (`mkdir -p`) before the artifact is transferred; only a creation that fails (no permission, a file in the way) fails staging, with the host's reason. The artifact lands at `<stage_dir>/<artifact basename>`; a `shell` product's stays there after `install` (it is the product), while a `docker_image` tarball is deleted once `docker load` has run, and a `kmod` or kernel-module dev tool's `.ko` stays. otto's own `uninstall` step never deletes the staged file of any kind (a `shell` product's `uninstall` is your command and may); `cleanup` removes whatever is left, and then a declared `stage_dir` that is empty ({ref}`the staged-file lifecycle <staged-file-lifecycle>` has each kind). Two entries on ONE host — products and dev tools together — that would stage the same basename into the same directory are refused at lab load, naming both. Where an entry falls back to the login home, which is only known once otto has read it from the host, the check runs again once it is known: before an entry that could collide through that home (the same basename, one entry falling back and one declaring the home's path) is staged or cleaned up. Only then is the home read, so an ordinary install costs no extra host command. An `embedded` entry has no `stage_dir`: the load is the transfer, so there is no directory to name |
+| `install_dir` | Optional absolute directory the staged file is moved to; the file ends at `<install_dir>/<artifact basename>`. Unset leaves it in `stage_dir` ({ref}`install-dir-key`) |
 | `install` / `uninstall` / `check` | optional command strings run on the host |
 | `cov_dir` | host directory the product writes its coverage counters under (its `GCOV_PREFIX`); default `/tmp/<name>`. It must be an absolute, normalized path of at least two components (`/tmp/x`, never `/`, `/tmp`, a `..`, a `//` or a trailing slash), and unique and un-nested per host: two products on one host whose `cov_dir`s are equal or one inside the other are refused at lab load, naming both. The empty string is refused too |
 | `debug_log_globs` | host paths or globs of the product's own debug logs, hauled into `logs/<host_id>/<product>/debug/` ({ref}`the run tree <run-tree>`) |
@@ -240,13 +241,14 @@ A process that is still running keeps its counts through a clear
 staged. A `shell` product's `uninstall` is your command and may remove it, as the
 examples' `rm -f` does. `cleanup` removes it either way, after the dev tools are
 uninstalled, by its declared path
-(`<stage_dir>/<artifact basename>`), then tries one `rmdir` on each `stage_dir`
+(`<stage_dir>/<artifact basename>`, or `<install_dir>/<artifact basename>` when
+the entry sets an `install_dir`: {ref}`install-dir-key`), then tries one `rmdir` on each `stage_dir`
 an entry declared:
 
 | Kind | Staged file after `install` | `uninstall` | `cleanup` |
 |---|---|---|---|
 | `shell` product or dev tool, and a provider's product built on the `shell` class | stays: it is the product | runs your `uninstall` command | removes the file |
-| `kmod` product, `kmod` and `kmodcov` dev tools | deleted once the module is loaded | `rmmod` | removes a `.ko` a killed load left, or one `otto host stage` put with no install after it |
+| `kmod` product, `kmod` and `kmodcov` dev tools | stays, in `stage_dir` or its `install_dir`: `insmod` runs on it there | `rmmod` | removes the `.ko` |
 | `docker_image`, tarball form | deleted once `docker load` has run | `docker rm -f -v` of the container, nothing else | removes a tarball a failed `docker load` left |
 | `docker_image`, reference form; `embedded` | nothing is staged | | nothing |
 
@@ -352,7 +354,7 @@ host. A literal brace is doubled, `{{` and `}}`, which is what an `awk
 and then runs the installed binary's self-test, so an install that leaves a
 binary that cannot start fails. Its `plan` adds that line after the kind's:
 `install_refused` is true when the kind found the install will not run, and
-`planned_stage_dir(host)` is the directory the kind's plan stages into
+`planned_final_path(self, host)` is where the kind's plan puts the file
 ({ref}`the ground rules <class-entries>` explain both). The class goes in the
 project's `libs` (here `libs/gs_example/custom_shell_product.py`) and the
 entry in `.otto/settings.toml`.
@@ -511,14 +513,18 @@ fails.
    uninstall list is then empty), so an added uninstall line is tested only
    there; every other kind always shows its uninstall lines. A
    step that runs before the kind's goes in with `insert(0, ...)`. A plan
-   must not read the host: for the directory the kind stages its file into,
-   call `self.planned_stage_dir(host)`, which returns the directory the
+   must not read the host: for the file the kind stages, call
+   `planned_final_path(self, host)` ({func}`~otto.host.planned_final_path`),
+   the path the kind's plan names for it. For the directory alone, call
+   `self.planned_stage_dir(host)`, which returns the directory the
    kind's plan names (`None` when it refuses, or when the kind stages nothing: an embedded
-   product, or a docker image pulled by reference), and name the file in it
-   with `staged_file(where, self.artifact)` ({func}`~otto.host.staged_file`). A hook, which may read the
+   product, or a docker image pulled by reference). A hook, which may read the
    host, gets the staged file's real path from `await staged_path(self, host)`
    ({func}`~otto.host.staged_path`), and the directory alone from
-   `await self.resolved_stage_dir(host)`.
+   `await self.resolved_stage_dir(host)`. `staged_path` and
+   `planned_final_path` name the file's final place, `install_dir` when the
+   entry sets one, so a class that replaces `stage` must put the file there
+   ({ref}`install-dir-key`).
 
 **Without a `plan` override** otto still shows the kind's lines and adds a
 noted step ({ref}`noted step <noted-step>`) for each hook your class replaces, under
@@ -601,6 +607,56 @@ used* by `otto --lab X --list-products` as `variant 'field' (run is debug)`,
 and the listing's `instrumented` column says whether each artifact carries
 coverage instrumentation — the question a debug variant exists to answer
 ({ref}`list-products-flag`).
+
+(install-dir-key)=
+
+## `install_dir` — where the file ends up
+
+`install_dir = "<absolute path>"` on a `shell` or `kmod` entry puts the file
+in the directory the system expects, without a `mv` in your install command.
+otto delivers the artifact to `stage_dir` as always, then moves it:
+
+```toml
+[[products]]
+name = "agentctl"
+kind = "shell"
+artifact = "build/agentctl"
+stage_dir = "/tmp/stage"
+install_dir = "/usr/local/bin"         # agentctl ends up at /usr/local/bin/agentctl
+```
+
+With no `install_dir` the file stays in `stage_dir`. The rules:
+
+- **Absolute.** A relative `install_dir` fails the lab load, naming the entry.
+  An empty string means unset.
+- **Kinds.** `shell` and `kmod` products, and `shell`, `kmod` and `kmodcov`
+  dev tools, and a `class =` entry whose class subclasses one of those kind
+  classes. Every other kind refuses it at lab load, naming the kind.
+- **Privilege.** The move, and the `mkdir -p` that makes a missing
+  `install_dir`, run under `sudo` unless the session is already root, as
+  `insmod` does; on a container they run as root, without `sudo`, as its
+  transfers do. The host must run `mkdir` and `mv`; one that cannot refuses
+  the key at lab load.
+- **Same directory.** When `install_dir` is the same directory as `stage_dir`
+  the move is skipped.
+- **No collisions.** Two entries on one host whose files would end at the same
+  path, `stage_dir` or `install_dir` alike, fail the lab load, naming both. So
+  does an entry that stages into another's `install_dir` a file of the same
+  name, since its transfer would overwrite the file moved there.
+- **A replaced `stage`.** The move is part of the kind's `stage`. A `class =`
+  subclass that replaces `stage` without calling `super().stage()` gets no
+  move, and must put the file where `staged_path` says
+  ({ref}`customize-shell-product`).
+- **Previewed.** `otto -n run install` shows the move after the transfer
+  ({ref}`dry-run-lab-verbs`).
+
+```{warning}
+otto keeps no record of what was in `install_dir` before it ran. A file
+already at `<install_dir>/<artifact basename>`, such as a system copy of
+`agentctl`, is **replaced** by install (`mv -f`) and **removed** by
+`otto run cleanup`. Choose a directory and a file name otto may own.
+`cleanup` removes only the file, never the `install_dir` directory itself.
+```
 
 (install-order-key)=
 
@@ -757,8 +813,9 @@ says when to use each value and what each needs.
 
 | Param | Meaning |
 |---|---|
-| `artifact` | **Required.** The local `.ko`; `load` transfers it, `insmod`s it, and removes it — no staged copy is left on the host |
-| `stage_dir` | Where that transfer lands before the `insmod`, as the `shell` kind |
+| `artifact` | **Required.** The local `.ko`. The stage step puts it on the host (before any install wave), `insmod` loads it from there, and otto never deletes it afterwards: `rmmod` unloads the module and the file stays until `otto run cleanup` |
+| `stage_dir` | Where the stage step puts the `.ko`, as the `shell` kind |
+| `install_dir` | Optional absolute directory the `.ko` is moved to, and where `insmod` loads it from ({ref}`install-dir-key`) |
 | `module_name` | Defaults to the artifact stem with `-` → `_` (what `/proc/modules` shows) |
 | `params` | Appended to `insmod` **unquoted**, apart from the `cov_dir=` token otto itself adds for `coverage = "module"` — a value with whitespace is the user's to quote. `{cov_dir}`/`{name}` placeholders, as the `shell` kind; `{gcov_prefix_strip}` is refused |
 | `coverage` | `"none"` (default), `"module"`, or `"kernel"` |
@@ -828,6 +885,7 @@ and it is never part of a product's `is_installed` answer.
 |---|---|
 | `artifact` | **Required.** The local `.ko`, as the product form |
 | `stage_dir` | Where the `.ko` is staged before the `insmod`, as the product form |
+| `install_dir` | Where the `.ko` is moved to and loaded from, as the product form ({ref}`install-dir-key`) |
 | `module_name` | Defaults to the artifact stem with `-` → `_`, as the product form |
 | `params` | Appended to `insmod` verbatim — **no placeholders**: a dev tool has no `cov_dir` to substitute |
 
@@ -876,6 +934,7 @@ dev tool. Declare it only for a host that carries a `kmod` product with
 |---|---|
 | `artifact` | **Required.** The built `.ko`, as the `kmod` form |
 | `stage_dir` | Where the `.ko` is staged before the `insmod`, as the `kmod` form |
+| `install_dir` | Where the `.ko` is moved to and loaded from, as the `kmod` form ({ref}`install-dir-key`) |
 | `params` | Appended to `insmod` verbatim, as the `kmod` form — must not set `cov_dir=`, which is the consumer's own parameter (see below) |
 | `source` | Optional: the vendored directory (`otto init --kmodcov` / `otto cov kmodcov export`) this build came from, project-anchored — named in the interface-mismatch remedy below |
 

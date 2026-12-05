@@ -3723,7 +3723,7 @@ async def test_a_refused_login_home_quotes_what_the_probe_answered(status, answe
 
 
 def _assert_staged_at(host, directory, basename):
-    """The put, the sudo'd insmod and the cleanup all name one absolute file."""
+    """The put and the sudo'd insmod name one absolute file, and nothing removes it."""
     assert host.put.await_args.args[1] == Path(directory)
     line = host.run.await_args.args[0]
     assert line == f"insmod {directory}/{basename}"
@@ -3734,7 +3734,7 @@ def _assert_staged_at(host, directory, basename):
     # failing form was `sudo -S insmod ~/'~/otto_kmodcov.ko'`:
     # the staging rule had been applied at BOTH hops, and `insmod` read the
     # result as a literal `~` directory under the login home.
-    assert host.rm.await_args.args[0] == Path(f"{directory}/{basename}")
+    host.rm.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -3746,6 +3746,7 @@ async def test_kmod_dev_tool_install_stages_once_in_the_login_home(tmp_path):
     ko = tmp_path / "otto_kmodcov.ko"
     ko.write_bytes(b"\x00")
     tool = KmodTool(name="kmodcov-6.8", artifact=ko, module_name="otto_kmodcov")
+    assert (await tool.stage(host)).is_ok
     assert (await tool.install(host)).is_ok
     _assert_staged_at(host, "/home/vagrant", "otto_kmodcov.ko")
 
@@ -3765,6 +3766,7 @@ async def test_kmodcov_dev_tool_install_stages_once_in_the_login_home(tmp_path):
     )
     ko.write_bytes(b"\x7fELF\x00" + b"\x00".join(s.encode() for s in strings) + b"\x00")
     tool = KmodcovTool(name="kmodcov-6.8", artifact=ko)
+    assert (await tool.stage(host)).is_ok
     assert (await tool.install(host)).is_ok
     _assert_staged_at(host, "/home/vagrant", "otto_kmodcov.ko")
 
@@ -3777,6 +3779,7 @@ async def test_kmod_product_install_stages_once_in_the_login_home(tmp_path):
     ko = tmp_path / "otto_kmod_demo.ko"
     ko.write_bytes(b"\x00")
     product = KmodProduct(artifact=ko, name="demo", module_name="otto_kmod_demo")
+    assert (await product.stage(host)).is_ok
     assert (await product.install(host)).is_ok
     _assert_staged_at(host, "/home/vagrant", "otto_kmod_demo.ko")
 
@@ -3789,6 +3792,7 @@ async def test_a_declared_stage_dir_is_used_as_given_and_never_re_resolved(tmp_p
     ko = tmp_path / "tracer.ko"
     ko.write_bytes(b"\x00")
     tool = KmodTool(name="tracer", artifact=ko, stage_dir=Path("/opt/mods"))
+    assert (await tool.stage(host)).is_ok
     assert (await tool.install(host)).is_ok
     _assert_staged_at(host, "/opt/mods", "tracer.ko")
     # No home probe: nothing needed it. The one exec is the staging mkdir.

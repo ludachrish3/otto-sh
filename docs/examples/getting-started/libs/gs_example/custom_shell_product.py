@@ -6,7 +6,7 @@ project's own ``settings.toml``. The docs page that teaches it
 """
 
 # doc: begin example
-from otto.host import Host, ProductPlan, ShellProduct, staged_file, staged_path
+from otto.host import Host, ProductPlan, ShellProduct, planned_final_path, staged_path
 from otto.result import Result
 
 
@@ -24,7 +24,6 @@ class SelfTestedAgent(ShellProduct):
     def plan(self, host: Host) -> ProductPlan:
         """Preview the kind's lines and the self-test, so ``otto -n`` shows every step."""
         plan = super().plan(host)  # the kind's staging and `install` command lines
-        where = self.planned_stage_dir(host)  # None when the kind refused the install
-        if where is not None and not plan.install_refused:
-            plan.install.append(f"{staged_file(where, self.artifact)} --self-test")
+        if not plan.install_refused:  # unless the kind found the install will not run
+            plan.install.append(f"{planned_final_path(self, host)} --self-test")
         return plan

@@ -1,0 +1,345 @@
+"""End-to-end: ``install_dir`` and the kept ``.ko`` on the unix bed (#1647).
+
+Three scenarios, each through the real ``otto run`` verbs against one leased
+bed host, each asserting host state read back by a host command:
+
+- a ``shell`` product with ``install_dir`` lands there, not in ``stage_dir``;
+  ``otto run cleanup`` removes the file and keeps the directory;
+- a ``kmod`` product with ``install_dir`` loads (``/proc/modules``), its
+  ``.ko`` stays after ``insmod`` and after ``uninstall``'s ``rmmod``, and
+  ``otto run cleanup`` removes it;
+- a ``coverage = "module"`` kmod product stages and keeps ``otto_kmodcov.ko``
+  (the library, a ``kmodcov`` dev tool with its own ``install_dir``).
+
+Each test drives a throwaway project (the scaffold of ``make_project``) that
+points at project5's built modules and the shared ``tech1`` lab data. The
+kernel half is built by ``ensure_kmod_artifacts`` when stale.
+
+Every test cleans up after itself through ``otto host exec --sudo``, not
+through the verbs under test: a failed run leaves no module loaded and no
+file behind. The ONE thing left on the host is the ``install_dir`` directory
+(``/opt/otto-e2e-install``), on purpose: ``otto run cleanup`` never removes an
+``install_dir`` (``/usr/local/bin`` is not otto's), so the test asserts that
+the directory survives cleanup and then removes it itself.
+
+Prerequisites: test1/test2 up with a kernel the dev VM has headers for, as the
+kmod coverage e2e. Pinned to one xdist group with the other kernel-module
+e2es: modules loaded on a bed host are shared state.
+"""
+
+import re
+import shlex
+import subprocess
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from tests._fixtures._host_pool import lease_unix_host
+from tests._fixtures.paths import CHECKOUT_ROOT
+from tests._fixtures.project_scaffold import make_project
+from tests.e2e._otto_subprocess import run_otto
+from tests.e2e.cov._project5_build import BUILD, DEMO_SRC, KMODCOV, ensure_kmod_artifacts
+
+pytestmark = [pytest.mark.integration, pytest.mark.xdist_group("coverage_e2e")]
+
+_LAB = "unix"
+_HOSTS = ("test1", "test2")
+"""The bed hosts project5's kernel modules are built for (see its settings.toml)."""
+
+INSTALL_DIR = "/opt/otto-e2e-install"
+"""Unique to this module; kept by ``otto run cleanup`` by design, removed here."""
+STAGE_DIR = "/tmp/otto-e2e-install-stage"
+KMOD = "otto_kmod_demo"
+LIBRARY = "otto_kmodcov"
+SHELL_FILE = "otto-e2e-install-tool.sh"
+
+_TECH1 = CHECKOUT_ROOT / "tests" / "_fixtures" / "lab_data" / "tech1"
+_SHELL_PRODUCT = """\
+[[products]]
+name = "e2e_install_tool"
+kind = "shell"
+artifact = "{artifact}"
+stage_dir = "{stage}"
+install_dir = "{install}"
+check = "test -x {install}/{file}"
+uninstall = "true"
+match = {{ id = "{host}" }}
+"""
+_KMOD_PRODUCT = """\
+[[products]]
+name = "{kmod}"
+kind = "kmod"
+artifact = "{artifact}"
+stage_dir = "{stage}"
+install_dir = "{install}"
+coverage = "module"
+cov_dir = "/var/cov/{kmod}"
+match = {{ id = "{host}" }}
+
+[[dev_tools]]
+name = "{library}"
+kind = "kmodcov"
+artifact = "{library_artifact}"
+source = "{source}"
+stage_dir = "{stage}"
+{library_install_line}
+match = {{ id = "{host}" }}
+
+[coverage]
+hosts = "{host}"
+"""
+"""The demo is built instrumented (project5's build.sh has no plain build), so it only loads
+with ``otto_kmodcov`` resident: ``coverage = "module"`` plus the library tool. Whether the
+library has an ``install_dir`` of its own is the one thing the two kmod tests vary."""
+
+
+@pytest.fixture(scope="module")
+def built_modules(tmp_path_factory) -> None:
+    """Build the kernel-module half when stale, as the kmod coverage e2e does."""
+    ensure_kmod_artifacts(tmp_path_factory)
+
+
+@pytest.fixture
+def host_id() -> Iterator[str]:
+    """Lease one of project5's kernel-module hosts for the test."""
+    with lease_unix_host(_HOSTS) as element:
+        yield element
+
+
+def _otto(
+    project: Path, xdir: Path, *argv: str, timeout: int = 300
+) -> subprocess.CompletedProcess[str]:
+    """Run ``otto -R --lab unix <argv>`` against *project*; the result is the caller's to judge."""
+    return run_otto(
+        list(argv),
+        xdir=xdir,
+        roots=project,
+        lab=_LAB,
+        extra_argv_prefix=["-R"],
+        timeout=timeout,
+    )
+
+
+def _otto_ok(project: Path, xdir: Path, *argv: str) -> None:
+    result = _otto(project, xdir, *argv)
+    assert result.returncode == 0, (
+        f"otto --lab {_LAB} {' '.join(argv)} exited {result.returncode}\n"
+        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    )
+
+
+def _on_host(
+    project: Path, xdir: Path, host: str, command: str
+) -> subprocess.CompletedProcess[str]:
+    """Run *command* as root on *host* through ``otto host <id> exec --sudo``."""
+    return _otto(project, xdir, "host", host, "exec", command, "--sudo", timeout=120)
+
+
+_OUTPUT_LINE = re.compile(r"@\S+\s+>\s\|\s?(?P<text>.*)$")
+
+
+def _host_output(stdout: str) -> list[str]:
+    """The lines the *command* printed, from otto's console log of a ``host exec``.
+
+    The log prefixes each output line with ``INFO     @<host> > | `` (continuations with
+    spaces instead of ``INFO``) and pads it; the echo of the command itself is ``@<host>   |``
+    with no ``>``, so it never reads as output. Same shape ``tests/e2e/docker/_honesty.py``
+    reads for the daemon's rows.
+    """
+    return [m["text"].strip() for line in stdout.splitlines() if (m := _OUTPUT_LINE.search(line))]
+
+
+def _exists(project: Path, xdir: Path, host: str, path: str) -> bool:
+    """Whether *path* exists on *host*; a failure of the probe itself is an error, not "absent"."""
+    result = _on_host(
+        project,
+        xdir,
+        host,
+        f"if test -e {shlex.quote(path)}; then printf '%s%s\\n' PRE SENT; "
+        "else printf '%s%s\\n' AB SENT; fi",
+    )
+    assert result.returncode == 0, (
+        f"probe of {path} on {host} failed:\n{result.stdout}\n{result.stderr}"
+    )
+    # Exact lines, and sentinels the command text does not spell whole, so an echo of the
+    # command can never read as an answer.
+    lines = _host_output(result.stdout)
+    assert ("PRESENT" in lines) != ("ABSENT" in lines), result.stdout
+    return "PRESENT" in lines
+
+
+def _loaded(project: Path, xdir: Path, host: str, module: str) -> bool:
+    """Whether *module* is in ``/proc/modules`` on *host*."""
+    result = _on_host(project, xdir, host, "cat /proc/modules")
+    assert result.returncode == 0, f"/proc/modules on {host}:\n{result.stdout}\n{result.stderr}"
+    return any(line.split(" ", 1)[0] == module for line in _host_output(result.stdout))
+
+
+def _kmod_entries(host: str, *, library_in_install_dir: bool) -> str:
+    """The kmod product and the library tool it loads, for *host*; see :data:`_KMOD_PRODUCT`."""
+    return _KMOD_PRODUCT.format(
+        kmod=KMOD,
+        artifact=DEMO_SRC / f"{KMOD}.ko",
+        library=LIBRARY,
+        library_artifact=BUILD / "lib" / f"{LIBRARY}.ko",
+        source=KMODCOV,
+        stage=STAGE_DIR,
+        install=INSTALL_DIR,
+        library_install_line=f'install_dir = "{INSTALL_DIR}"' if library_in_install_dir else "",
+        host=host,
+    )
+
+
+def _scaffold(tmp_path: Path, extra: str, files: dict[str, str] | None = None) -> Path:
+    """The throwaway project: the shared ``tech1`` lab plus the entries in *extra*."""
+    return make_project(
+        tmp_path / "project",
+        name="install_dir_e2e",
+        known_hosts=tmp_path / "known_hosts",
+        extra=(
+            f'[[lab.sources]]\nbackend = "jsonnet"\npaths = ["{_TECH1}"]\n\n'
+            f'[project]\nlab_patterns = [".*"]\n\n{extra}'
+        ),
+        files=files,
+    )
+
+
+@pytest.fixture
+def swept(tmp_path: Path, host_id: str) -> Iterator[tuple[Path, Path]]:
+    """Yield ``(sweeper project, xdir)``; on the way out, leave the host as it was found.
+
+    Teardown runs through ``host exec --sudo`` (never the verbs under test) and
+    does not assert: it must run to the end whether the test passed or not.
+    It uses a minimal project (no products) so it cannot depend on the one the
+    test wrote.
+    """
+    xdir = tmp_path / "xdir"
+    xdir.mkdir()
+    sweeper = make_project(
+        tmp_path / "sweeper",
+        name="install_dir_sweeper",
+        known_hosts=tmp_path / "known_hosts",
+        extra=(
+            f'[[lab.sources]]\nbackend = "jsonnet"\npaths = ["{_TECH1}"]\n\n'
+            '[project]\nlab_patterns = [".*"]\n'
+        ),
+    )
+    yield sweeper, xdir
+    # Every sweep command runs, whatever an earlier one did; failures are reported at the end.
+    sweep = [
+        *(f"rmmod {module}" for module in (KMOD, LIBRARY)),  # an absent module is fine
+        f"rm -rf {INSTALL_DIR} {STAGE_DIR} /var/cov/{KMOD}",
+    ]
+    errors: list[str] = []
+    for command in sweep:
+        try:
+            result = _on_host(sweeper, xdir, host_id, command)
+        except Exception as exc:  # noqa: BLE001 - the sweep must reach its last command
+            errors.append(f"{command!r} raised {exc!r}")
+            continue
+        if command.startswith("rm ") and result.returncode != 0:
+            errors.append(f"{command!r} exited {result.returncode}: {result.stderr}")
+    if errors:
+        pytest.fail("bed sweep left state behind on " + host_id + ":\n" + "\n".join(errors))
+
+
+def test_shell_product_installs_into_install_dir_and_cleanup_keeps_the_directory(
+    tmp_path: Path, host_id: str, swept: tuple[Path, Path]
+) -> None:
+    """The file lands in ``install_dir``, not ``stage_dir``; cleanup removes the file only."""
+    sweeper, xdir = swept
+    project = _scaffold(
+        tmp_path,
+        _SHELL_PRODUCT.format(
+            artifact=f"src/{SHELL_FILE}",
+            stage=STAGE_DIR,
+            install=INSTALL_DIR,
+            file=SHELL_FILE,
+            host=host_id,
+        ),
+        files={f"src/{SHELL_FILE}": "#!/bin/sh\necho otto-e2e-install\n"},
+    )
+    (project / "src" / SHELL_FILE).chmod(0o755)
+    final = f"{INSTALL_DIR}/{SHELL_FILE}"
+
+    _otto_ok(project, xdir, "run", "install")
+
+    assert _exists(sweeper, xdir, host_id, final), f"{final} missing after install"
+    assert not _exists(sweeper, xdir, host_id, f"{STAGE_DIR}/{SHELL_FILE}"), (
+        "the file is still in stage_dir: staging copies, the move must take it"
+    )
+
+    _otto_ok(project, xdir, "run", "cleanup")
+
+    assert not _exists(sweeper, xdir, host_id, final), f"cleanup left {final}"
+    assert _exists(sweeper, xdir, host_id, INSTALL_DIR), (
+        "cleanup removed the install_dir directory: it is the user's, never otto's"
+    )
+
+
+def test_kmod_product_loads_from_install_dir_and_keeps_its_ko(
+    built_modules: None, tmp_path: Path, host_id: str, swept: tuple[Path, Path]
+) -> None:
+    """``insmod`` runs on the file in ``install_dir``; the ``.ko`` outlives load and uninstall.
+
+    The demo needs ``otto_kmodcov`` (it is built instrumented), declared without an
+    ``install_dir`` so this test isolates the product's own.
+    """
+    sweeper, xdir = swept
+    project = _scaffold(
+        tmp_path,
+        _kmod_entries(host_id, library_in_install_dir=False),
+    )
+    final = f"{INSTALL_DIR}/{KMOD}.ko"
+    library_stage = f"{STAGE_DIR}/{LIBRARY}.ko"  # the library has no install_dir here
+
+    _otto_ok(project, xdir, "run", "install")
+
+    assert _loaded(sweeper, xdir, host_id, KMOD), f"{KMOD} not in /proc/modules after install"
+    assert _exists(sweeper, xdir, host_id, final), "the .ko was deleted after insmod"
+
+    _otto_ok(project, xdir, "run", "uninstall")
+
+    assert not _loaded(sweeper, xdir, host_id, KMOD), f"{KMOD} still loaded after uninstall"
+    assert _exists(sweeper, xdir, host_id, final), "uninstall removed the .ko: it only unloads"
+
+    _otto_ok(project, xdir, "run", "cleanup")
+
+    assert not _exists(sweeper, xdir, host_id, final), f"cleanup left {final}"
+    assert not _exists(sweeper, xdir, host_id, library_stage), f"cleanup left {library_stage}"
+    assert _exists(sweeper, xdir, host_id, INSTALL_DIR), "cleanup removed the install_dir directory"
+
+
+def test_module_coverage_stages_and_keeps_the_library(
+    built_modules: None, tmp_path: Path, host_id: str, swept: tuple[Path, Path]
+) -> None:
+    """``coverage = "module"`` loads ``otto_kmodcov.ko`` from its install and does not delete it."""
+    sweeper, xdir = swept
+    project = _scaffold(
+        tmp_path,
+        _kmod_entries(host_id, library_in_install_dir=True),
+    )
+    demo_ko = f"{INSTALL_DIR}/{KMOD}.ko"
+    library_ko = f"{INSTALL_DIR}/{LIBRARY}.ko"
+
+    _otto_ok(project, xdir, "run", "install")
+
+    assert _loaded(sweeper, xdir, host_id, LIBRARY), f"{LIBRARY} not loaded: the demo needs it"
+    assert _loaded(sweeper, xdir, host_id, KMOD), f"{KMOD} not in /proc/modules after install"
+    assert _exists(sweeper, xdir, host_id, library_ko), "the library's .ko was deleted after insmod"
+    assert _exists(sweeper, xdir, host_id, demo_ko), "the demo's .ko was deleted after insmod"
+
+    _otto_ok(project, xdir, "run", "uninstall")
+    _otto_ok(project, xdir, "run", "uninstall-tools")
+
+    assert not _loaded(sweeper, xdir, host_id, LIBRARY), (
+        f"{LIBRARY} still loaded after uninstall-tools"
+    )
+    assert _exists(sweeper, xdir, host_id, library_ko), "uninstall-tools removed the library's .ko"
+    assert _exists(sweeper, xdir, host_id, demo_ko), "uninstall removed the demo's .ko"
+
+    _otto_ok(project, xdir, "run", "cleanup")
+
+    for ko in (library_ko, demo_ko):
+        assert not _exists(sweeper, xdir, host_id, ko), f"cleanup left {ko}"

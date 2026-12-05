@@ -20,7 +20,7 @@ import pytest
 from otto.check.fingerprint import _elevated, parse_fingerprint
 from otto.host import identity
 from otto.host.element import Element
-from otto.host.kmod_tool_kind import elevates
+from otto.host.product import elevates
 from otto.host.unix_host import UnixHost
 from otto.link.check import _privilege
 from otto.link.manage import _root_run

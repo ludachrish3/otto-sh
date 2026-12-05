@@ -2,7 +2,7 @@
 The built-in ``kmod`` kind — a Linux kernel module as a product.
 
 The kernel's module loader drives the verbs: ``install`` is
-:meth:`~otto.host.unix_host.UnixHost.load` (stage + ``insmod``), ``is_installed``
+:meth:`~otto.host.unix_host.UnixHost.insmod` on the file ``stage`` put there, ``is_installed``
 reads :meth:`~otto.host.unix_host.UnixHost.lsmod`, ``uninstall`` is
 :meth:`~otto.host.unix_host.UnixHost.unload`. Coverage comes one of three ways,
 chosen per entry by ``coverage``:
@@ -41,26 +41,28 @@ from ..result import Result
 from ..utils import Status, anchor_path
 from .kmod_tool_kind import (
     MODULE_VERBS,
-    SUDO_ASSUMED,
-    elevates,
+    insmod_staged,
     kmodcov_tool_for,
     library_plan,
-    load_lines,
     module_resident,
+    staging_and_insmod_lines,
     unload_line,
     unload_module,
 )
 from .product import (
+    SUDO_ASSUMED,
     ArtifactProduct,
     ProductPlan,
     cov_dir_of,
-    ensure_stage_dir,
+    elevates,
     plan_of,
     planned_stage_dir,
+    stage_artifact,
 )
 from .shell_kind import (
     coverage_params,
     entry_label,
+    install_dir_param,
     placeholder_values,
     refuse_unknown_params,
     stage_dir_param,
@@ -89,8 +91,8 @@ COVERAGE_METHODS = ("none", "module", "kernel")
 """The three ``coverage`` values a ``kmod`` product accepts."""
 
 _VALID = (
-    "artifact, stage_dir, module_name, params, coverage, gcov_path, cov_dir, instrumented, "
-    "debug_log_globs"
+    "artifact, stage_dir, install_dir, module_name, params, coverage, gcov_path, cov_dir, "
+    "instrumented, debug_log_globs"
 )
 _PARAMS_HINTS = {
     "gcov_prefix_strip": "a kmod's counters keep their full path: otto_kmodcov writes "
@@ -105,6 +107,9 @@ gives ``{gcov_prefix_strip}`` no value and ``params`` refuses it with this hint.
 @dataclass(kw_only=True)
 class KmodProduct(ArtifactProduct):
     """A ``kind = "kmod"`` entry's runtime form."""
+
+    takes_install_dir: ClassVar[bool] = True
+    """A kmod entry may name an ``install_dir``; its staging move is wired with the kind."""
 
     cov_dir_root_owned: ClassVar[bool] = True
     """The kernel writes the counters as root, whatever the ``coverage`` method."""
@@ -153,6 +158,7 @@ class KmodProduct(ArtifactProduct):
                 f"[[products]] {entry.name!r}: 'artifact' must be a .ko, got {artifact!r}"
             )
         stage_dir = stage_dir_param(entry, params)
+        install_dir = install_dir_param(entry, params)
         module_name = str_param(entry, params, "module_name")
         insmod_params = str_param(entry, params, "params") or ""
         coverage = str_param(entry, params, "coverage") or "none"
@@ -196,6 +202,7 @@ class KmodProduct(ArtifactProduct):
             artifact=anchor_path(Path(artifact), entry.base_dir),
             name=entry.name,
             stage_dir=stage_dir,
+            install_dir=install_dir,
             cov_dir=cov.cov_dir,
             debug_log_globs=cov.debug_log_globs,
             instrumented_override=cov.instrumented,
@@ -218,8 +225,8 @@ class KmodProduct(ArtifactProduct):
 
     @override
     async def stage(self, host: "Host") -> Result:
-        """No-op success: ``load`` stages the ``.ko`` itself and removes it after ``insmod``."""
-        return Result(status=Status.Success)
+        """Put the ``.ko`` in its stage directory, then move it to ``install_dir`` if set."""
+        return await stage_artifact(self, host, who=f"product {self.name!r}")
 
     @override
     async def install(self, host: "Host") -> Result:
@@ -233,22 +240,12 @@ class KmodProduct(ArtifactProduct):
             library = await self._ensure_library(host)
             if not library.is_ok and library.status is not Status.NotRun:
                 return library
-            # UnixHost.load appends `params` to the insmod line UNQUOTED, so
+            # UnixHost.insmod appends `params` to the insmod line UNQUOTED, so
             # the cov_dir=<cov_dir> token is quoted as ONE argument here — a
             # cov_dir containing whitespace would otherwise split in two.
             gcov_dir_arg = shlex.quote(f"cov_dir={cov_dir_of(self)}")
             params = f"{params} {gcov_dir_arg}".strip()
-        directory = await self.resolved_stage_dir(host)
-        made = await ensure_stage_dir(host=host, directory=directory, who=f"product {self.name!r}")
-        if not made.is_ok:
-            return made
-        result = await host.load(  # ty: ignore[missing-attribute]
-            self.artifact,
-            name=self.module_name,
-            params=params,
-            dest_dir=directory,
-            delete=True,  # until Task 3 moves the staged file instead of removing it
-        )
+        result = await insmod_staged(self, host, params)
         if self.coverage == "module" and not result.is_ok and result.status is not Status.NotRun:
             # The library is in (or was already): this is the CONSUMER's own
             # insmod failing, so the message says so and names the library's
@@ -291,7 +288,10 @@ class KmodProduct(ArtifactProduct):
         if await tool.is_installed(host):
             return Result(status=Status.Success)
         logger.info(f"{getattr(host, 'id', '?')}: {self.name}: loading otto_kmodcov ({tool.name})")
-        result = await tool.install(host)
+        # The library is staged here, in the consumer's install, not in the stage layer.
+        result = await tool.stage(host)
+        if result.is_ok:
+            result = await tool.install(host)
         if result.status is Status.NotRun or result.is_ok:
             return result
         return Result(
@@ -347,7 +347,14 @@ class KmodProduct(ArtifactProduct):
             return ProductPlan(
                 uninstall=unload, unchecked=[where.refusal, *unload_gaps], install_refused=True
             )
-        plan = ProductPlan()
+        if self.coverage == "module":
+            # The same one-argument quoting install() applies.
+            params = f"{params} {shlex.quote(f'cov_dir={cov_dir_of(self)}')}".strip()
+        # stage() runs whatever the library does, so the preview shows it on every path.
+        stage, insmod = staging_and_insmod_lines(
+            self, host, directory=where.directory, params=params, elevated=elevated
+        )
+        plan = ProductPlan(stage=stage)
         if self.coverage == "module":
             tool = kmodcov_tool_for(host)
             if tool is None:
@@ -357,17 +364,18 @@ class KmodProduct(ArtifactProduct):
                     "the install is refused"
                 )
                 return ProductPlan(
-                    uninstall=unload, unchecked=[refused, *unload_gaps], install_refused=True
+                    stage=stage,
+                    uninstall=unload,
+                    unchecked=[refused, *unload_gaps],
+                    install_refused=True,
                 )
             library = library_plan(tool, plan_of(tool, host), host)
             plan.install_refused = library.install_refused
             plan.install += library.install
             plan.unchecked += library.unchecked
-            # The same one-argument quoting install() applies.
-            params = f"{params} {shlex.quote(f'cov_dir={cov_dir_of(self)}')}".strip()
         if not plan.install_refused:
             # install() stops at a refused library: the consumer's own load never runs.
-            plan.install += load_lines(self.artifact, where.directory, params, elevated=elevated)
+            plan.install.append(insmod)
         plan.uninstall = unload
         plan.unchecked += unload_gaps
         if where.unchecked is not None:

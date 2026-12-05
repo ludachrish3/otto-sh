@@ -496,3 +496,35 @@ def test_list_products_unused_judged_over_targetable_hosts(monkeypatch, tmp_path
     lines = result.stdout.splitlines()
     assert "not used in this lab:" in lines, result.stdout
     assert "  fw (shell, plain): no host matches" in lines, result.stdout
+
+
+def test_install_dir_is_a_column_for_products_and_tools(listing_world):
+    project = listing_world
+    project.declared_products = [
+        _entry(project, "agent", artifact="build/agent.tar.gz", install_dir="/usr/local/bin"),
+    ]
+    project.declared_dev_tools = [
+        _entry(project, "trace", seam="dev_tools", artifact="tools/trace.sh", install_dir="/opt/t"),
+    ]
+    for flag, name, path in (
+        ("--list-products", "agent", "/usr/local/bin"),
+        ("--list-tools", "trace", "/opt/t"),
+    ):
+        for lab in ((), ("--lab", "test_lab")):
+            result = _invoke(*lab, flag)
+            assert result.exit_code == 0, result.output
+            lines = result.output.splitlines()
+            header = next(line for line in lines if "install dir" in line)
+            cells = [c.strip() for c in header.strip("│").split("│")]
+            row = next(line for line in lines if name in line and "│" in line)
+            row_cells = [c.strip() for c in row.strip("│").split("│")]
+            assert row_cells[cells.index("install dir")] == path, result.output
+
+
+def test_no_install_dir_column_when_no_entry_sets_one(listing_world):
+    _declare_two(listing_world)
+    for flag in ("--list-products", "--list-tools"):
+        for lab in ((), ("--lab", "test_lab")):
+            result = _invoke(*lab, flag)
+            assert result.exit_code == 0, result.output
+            assert "install dir" not in result.output

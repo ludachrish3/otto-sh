@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from otto.declared import DeclaredEntry
+from otto.declared import DeclaredEntry, KindBuilder
 from otto.host import shell_kind
 from otto.host.dev_tool import DEV_TOOL_KIND_BUILDER, DEV_TOOL_KINDS, ShellTool
 from otto.host.product import PRODUCT_KIND_BUILDER, PRODUCT_KINDS, ShellProduct
@@ -19,11 +19,11 @@ class _Host:
     cached_login_home = None
 
 
-def _entry(cls, *, seam="products", match=None, **params):
+def _entry(cls, *, seam="products", match=None, kind=None, **params):
     params.setdefault("artifact", "build/fw.bin")
     return DeclaredEntry(
         name="fw",
-        kind=None,
+        kind=kind,
         seam=seam,
         owner="r1",
         base_dir=Path("/sut"),
@@ -169,8 +169,8 @@ def test_an_unknown_key_is_refused_listing_the_classs_valid_keys():
         f"[[products]] 'fw': class '{MOD}:WithFields' got unknown param(s): ['bogus']; valid: "
     )
     assert (
-        "artifact, stage_dir, install, uninstall, check, cov_dir, debug_log_globs, instrumented"
-        in text
+        "artifact, stage_dir, install_dir, install, uninstall, check, cov_dir, "
+        "debug_log_globs, instrumented" in text
     )
     assert text.endswith(", slot, label, strict, extra_dir, tags, whatever")
 
@@ -528,7 +528,7 @@ def test_a_consuming_kmod_plan_carries_the_lines_a_kmodcov_subclass_adds():
     product = _build_one(_kind_entry("Kmod", coverage="module", params=""), host)
     plan = product.plan(host)
     assert "echo extra-kmodcov-step" in plan.install
-    assert plan.install.index("echo extra-kmodcov-step") < len(plan.install) - 4
+    assert plan.install.index("echo extra-kmodcov-step") < len(plan.install) - 1
 
 
 class _NoStageHost:
@@ -716,3 +716,93 @@ def test_the_built_in_kinds_carry_their_classes_on_the_registry():
     for registry in (PRODUCT_KINDS, DEV_TOOL_KINDS):
         for _name, entry in registry.raw_items():
             assert isinstance(entry.kind_class, (type, Ref))
+
+
+# ── install_dir: taken by the shell and kmod kind classes only (#1647) ────────
+
+
+def _file_host():
+    from otto.host.local_host import LocalHost
+
+    return LocalHost()
+
+
+def test_install_dir_must_be_absolute():
+    with pytest.raises(ValueError, match=r"'install_dir' must be an absolute path.*got 'bin'"):
+        PRODUCT_KIND_BUILDER.build(
+            [_entry(f"{MOD}:OverridesInstall", install_dir="bin")], _file_host()
+        )
+
+
+def test_a_class_subclassing_shell_product_takes_install_dir():
+    built = PRODUCT_KIND_BUILDER.build(
+        [_entry(f"{MOD}:OverridesInstall", install_dir="/usr/local/bin")], _file_host()
+    )[0]
+    assert built.install_dir == Path("/usr/local/bin")
+
+
+def test_a_shell_dev_tool_takes_install_dir():
+    built = DEV_TOOL_KIND_BUILDER.build(
+        [_entry(None, seam="dev_tools", kind="shell", install_dir="/opt/bin")], _file_host()
+    )[0]
+    assert built.install_dir == Path("/opt/bin")
+
+
+def test_install_dir_on_a_docker_image_entry_is_refused_naming_shell_and_kmod():
+    entry = _entry(None, kind="docker_image", image="app:1", install_dir="/opt/x")
+    with pytest.raises(
+        ValueError,
+        match=r"\[\[products\]\] 'fw': install_dir is taken by kinds 'shell' and 'kmod' only, "
+        r"not 'docker_image'",
+    ):
+        PRODUCT_KIND_BUILDER.build([entry], _file_host())
+
+
+def test_install_dir_on_a_factory_only_kind_is_refused():
+    _register_external(None)
+    with pytest.raises(ValueError, match="install_dir is taken by kinds 'shell' and 'kmod' only"):
+        PRODUCT_KIND_BUILDER.build(
+            [_entry(None, kind="external", install_dir="/opt/x")], _file_host()
+        )
+
+
+def test_install_dir_on_a_host_without_file_commands_is_refused():
+    with pytest.raises(
+        ValueError, match=r"install_dir needs a host that runs `mkdir` and `mv`.*h1"
+    ):
+        PRODUCT_KIND_BUILDER.build(
+            [_entry(f"{MOD}:OverridesInstall", install_dir="/usr/local/bin")], _Host()
+        )
+
+
+def test_a_duck_typed_kind_class_taking_install_dir_is_refused_clearly():
+    """A plugin kind class taking install_dir but no Product/DevTool gets a ValueError."""
+
+    class _Duck:
+        takes_install_dir = True
+
+    entry = _entry(f"{MOD}:OverridesInstall", install_dir="/usr/local/bin")
+    with pytest.raises(ValueError, match=r"'_Duck' sets takes_install_dir but is not a Product"):
+        KindBuilder._require_file_commands(entry, _file_host(), _Duck)
+
+
+def test_an_empty_install_dir_is_unset_on_a_kind_that_takes_it():
+    built = PRODUCT_KIND_BUILDER.build(
+        [_entry(f"{MOD}:OverridesInstall", install_dir="")], _file_host()
+    )[0]
+    assert built.install_dir is None
+
+
+def test_an_empty_install_dir_passes_admission_on_a_docker_image_entry():
+    # Admission lets it through; the kind's own unknown-key refusal is what answers.
+    entry = _entry(None, kind="docker_image", image="app:1", install_dir="")
+    with pytest.raises(ValueError, match="unknown param") as caught:
+        PRODUCT_KIND_BUILDER.build([entry], _file_host())
+    assert "taken by kinds" not in str(caught.value)
+
+
+def test_an_empty_install_dir_is_not_refused_on_a_host_without_file_commands():
+    built = PRODUCT_KIND_BUILDER.build(
+        [_entry(f"{MOD}:OverridesInstall", install_dir="")], _Host()
+    )[0]
+    assert built.install_dir is None

@@ -1,10 +1,9 @@
 $ otto -n run install-tools
 quickstart-kmod
   dut
-    install  test_driver  mkdir -p /tmp
+    stage    test_driver  mkdir -p /tmp
                           PUT /home/you/quickstart-kmod/build/test_driver.ko -> /tmp
-                          sudo insmod /tmp/test_driver.ko
-                          rm -f /tmp/test_driver.ko
+    install  test_driver  sudo insmod /tmp/test_driver.ko
                           sudo chmod 0666 /dev/test_driver
   not checked:
     dut: test_driver: whether test_driver is already resident on dut (cat /proc/modules): install skips a resident module, uninstall runs rmmod only for one

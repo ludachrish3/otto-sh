@@ -141,35 +141,41 @@ async def test_a_docker_image_tarball_stage_creates_its_stage_dir(tmp_path):
     assert (stage / "app.tar").is_file()
 
 
-async def test_a_kmod_product_install_creates_its_stage_dir_before_loading(tmp_path, artifact):
+async def test_a_kmod_product_stage_creates_its_stage_dir_and_insmod_names_the_staged_file(
+    tmp_path, artifact
+):
     stage = tmp_path / "mods"
     host = _ScpLikeHost()
     product = resolved(product_mod.PRODUCT_KINDS.get("kmod").factory)(
         _entry("kmod", "products", artifact=str(artifact), stage_dir=str(stage)), host
     )
 
+    assert (await product.stage(host)).is_ok
     result = await product.install(host)
 
     assert result.is_ok, result
-    assert stage.is_dir()
-    assert host.load.await_args.kwargs["dest_dir"] == stage
+    assert (stage / artifact.name).is_file()
+    assert host.insmod.await_args.args == (stage / artifact.name,)
 
 
-async def test_a_kmod_dev_tool_install_creates_its_stage_dir_before_loading(tmp_path, artifact):
+async def test_a_kmod_dev_tool_stage_creates_its_stage_dir_and_insmod_names_the_staged_file(
+    tmp_path, artifact
+):
     stage = tmp_path / "tools"
     host = _ScpLikeHost()
     tool = resolved(DEV_TOOL_KINDS.get("kmod").factory)(
         _entry("kmod", "dev_tools", artifact=str(artifact), stage_dir=str(stage)), host
     )
 
+    assert (await tool.stage(host)).is_ok
     result = await tool.install(host)
 
     assert result.is_ok, result
-    assert stage.is_dir()
-    assert host.load.await_args.kwargs["dest_dir"] == stage
+    assert (stage / artifact.name).is_file()
+    assert host.insmod.await_args.args == (stage / artifact.name,)
 
 
-async def test_a_kmod_install_whose_stage_dir_cannot_be_made_never_loads(tmp_path, artifact):
+async def test_a_kmod_stage_whose_stage_dir_cannot_be_made_never_loads(tmp_path, artifact):
     blocker = tmp_path / "a-file"
     blocker.write_text("x")
     host = _ScpLikeHost()
@@ -177,11 +183,11 @@ async def test_a_kmod_install_whose_stage_dir_cannot_be_made_never_loads(tmp_pat
         _entry("kmod", "products", artifact=str(artifact), stage_dir=str(blocker / "mods")), host
     )
 
-    result = await product.install(host)
+    result = await product.stage(host)
 
     assert not result.is_ok, result
     assert str(blocker / "mods") in result.msg
-    host.load.assert_not_awaited()
+    host.insmod.assert_not_awaited()
 
 
 async def test_only_a_host_with_a_shell_mkdir_makes_its_stage_dir() -> None:
@@ -192,3 +198,238 @@ async def test_only_a_host_with_a_shell_mkdir_makes_its_stage_dir() -> None:
     assert "creates_stage_dir" not in product_mod.__all__
     assert product_mod._creates_stage_dir(LocalHost()) is True
     assert product_mod._creates_stage_dir(object()) is False
+
+
+# ── install_dir: the staged file moves there (#1647) ──────────────────────────
+
+
+class _MoveHost(LocalHost):
+    """A LocalHost that records ``put`` and every ``run`` instead of touching a disk."""
+
+    def __init__(self, *, sudo: bool = True, status: Status = Status.Success) -> None:
+        super().__init__()
+        self.sudo = sudo
+        self.runs: list[tuple[str, bool]] = []
+        self.puts: list[tuple[Path, Path]] = []
+        self.order: list[str] = []
+        self.status = status
+        self.fail_on: str | None = None
+        self.default_dest_dir = Path("/stage")
+
+    def root_work_needs_sudo(self) -> bool:
+        return self.sudo
+
+    async def mkdir(self, directory, *args, **kwargs):
+        return Result(status=Status.Success)
+
+    async def put(self, src_files, dest_dir, *args, **kwargs):
+        self.order.append("put")
+        self.puts.append((src_files, dest_dir))
+        return Result(status=Status.Success)
+
+    async def run(self, cmds, *, sudo=False, **kwargs):
+        from otto.result import CommandResult, NotRunResult, Results
+
+        self.order.append("run")
+        self.runs.append((cmds, sudo))
+        if self.status is Status.NotRun:
+            entry = NotRunResult(status=Status.NotRun, command=cmds, retcode=-1)
+        elif self.fail_on is not None and self.fail_on in cmds:
+            entry = CommandResult(
+                command=cmds, output="Permission denied", retcode=1, status=Status.Failed
+            )
+        else:
+            entry = CommandResult(command=cmds, output="", retcode=0, status=Status.Success)
+        return Results.collect(items=[entry])
+
+
+def _moving(artifact: Path, **kwargs) -> _Shell:
+    return _Shell(artifact=artifact, stage_dir=Path("/stage"), **kwargs)
+
+
+async def test_stage_moves_the_file_to_install_dir(artifact):
+    host = _MoveHost()
+    result = await _moving(artifact, install_dir=Path("/usr/local/bin")).stage(host)
+
+    assert result.is_ok, result
+    assert host.puts == [(artifact, Path("/stage"))]  # the put came first
+    assert host.order == ["put", "run", "run"]
+    assert host.runs == [
+        ("mkdir -p /usr/local/bin", True),
+        ("mv -f /stage/demo.ko /usr/local/bin/", True),
+    ]
+
+
+async def test_the_move_is_not_elevated_for_root(artifact):
+    host = _MoveHost(sudo=False)
+    await _moving(artifact, install_dir=Path("/usr/local/bin")).stage(host)
+
+    assert [sudo for _, sudo in host.runs] == [False, False]
+
+
+async def test_no_move_when_install_dir_is_the_stage_dir(artifact):
+    host = _MoveHost()
+    result = await _moving(artifact, install_dir=Path("/stage")).stage(host)
+
+    assert result.is_ok, result
+    assert host.runs == []
+
+
+async def test_no_move_without_install_dir(artifact):
+    host = _MoveHost()
+    assert (await _moving(artifact).stage(host)).is_ok
+    assert host.runs == []
+
+
+async def test_a_second_stage_replaces_the_file_in_install_dir(artifact):
+    host = _MoveHost()
+    product = _moving(artifact, install_dir=Path("/usr/local/bin"))
+    await product.stage(host)
+    await product.stage(host)
+
+    # `mv -f` overwrites, and the mkdir -p is idempotent: the same two commands each time.
+    assert [c for c, _ in host.runs] == [
+        "mkdir -p /usr/local/bin",
+        "mv -f /stage/demo.ko /usr/local/bin/",
+    ] * 2
+
+
+async def test_the_move_reads_the_resolved_stage_dir(artifact):
+    host = _MoveHost()
+    host.default_dest_dir = Path("/from/host")
+    product = _Shell(artifact=artifact, install_dir=Path("/usr/local/bin"))
+    await product.stage(host)
+
+    assert host.runs[1][0] == "mv -f /from/host/demo.ko /usr/local/bin/"
+    # install_dir equal to the RESOLVED directory (declared nowhere on the entry) moves nothing.
+    again = _MoveHost()
+    again.default_dest_dir = Path("/usr/local/bin")
+    await product.stage(again)
+    assert again.runs == []
+
+
+async def test_the_move_declines_under_a_dry_run(artifact):
+    host = _MoveHost(status=Status.NotRun)
+    result = await _moving(artifact, install_dir=Path("/usr/local/bin")).stage(host)
+
+    assert result.status is Status.NotRun
+    assert len(host.runs) == 1  # stopped at the first declined command
+
+
+async def test_a_failed_move_stops_at_the_first_failure_naming_both_paths(artifact):
+    host = _MoveHost()
+    host.fail_on = "mkdir"
+    result = await _moving(artifact, name="app", install_dir=Path("/usr/local/bin")).stage(host)
+
+    assert not result.is_ok
+    assert "app" in result.msg
+    assert "/stage/demo.ko" in result.msg
+    assert "/usr/local/bin" in result.msg
+    assert "Permission denied" in result.msg
+    assert len(host.runs) == 1
+
+
+async def test_the_move_for_a_shell_tool(artifact):
+    from otto.host.dev_tool import ShellTool
+
+    host = _MoveHost()
+    tool = ShellTool(artifact=artifact, stage_dir=Path("/stage"), install_dir=Path("/opt/bin"))
+    assert (await tool.stage(host)).is_ok
+    assert [c for c, _ in host.runs] == ["mkdir -p /opt/bin", "mv -f /stage/demo.ko /opt/bin/"]
+
+
+async def test_staged_path_names_install_dir_when_set(artifact):
+    from otto.host.product import planned_final_path, staged_path
+
+    host = _MoveHost()
+    moved = _moving(artifact, install_dir=Path("/usr/local/bin"))
+    plain = _moving(artifact)
+    assert await staged_path(moved, host) == Path("/usr/local/bin/demo.ko")
+    assert await staged_path(plain, host) == Path("/stage/demo.ko")
+    assert planned_final_path(moved, host) == "/usr/local/bin/demo.ko"
+    assert planned_final_path(plain, host) == "/stage/demo.ko"
+
+
+async def test_stage_lines_preview_the_move_with_the_same_commands():
+    from otto.host.product import move_commands, stage_lines
+
+    host = _MoveHost()
+    local = Path("/b/demo.ko")
+    plain = stage_lines(host=host, local=local, directory="/stage")
+    moved = stage_lines(
+        host=host,
+        local=local,
+        directory="/stage",
+        install_dir=Path("/usr/local/bin"),
+        elevated=True,
+    )
+    assert moved[: len(plain)] == plain
+    assert moved[len(plain) :] == [
+        f"sudo {c}" for c in move_commands(staged="/stage/demo.ko", install_dir="/usr/local/bin")
+    ]
+    same = stage_lines(host=host, local=local, directory="/stage", install_dir=Path("/stage/"))
+    assert same == plain
+
+
+def _container():
+    from unittest.mock import MagicMock
+
+    from otto.host.docker_host import DockerContainerHost
+
+    parent = MagicMock()
+    parent.id = "parent"
+    return DockerContainerHost(
+        parent=parent,
+        container_id="abc123def456",
+        project="p",
+        service="api",
+        compose_project="otto-p",
+    )
+
+
+async def test_the_move_on_a_container_runs_as_root_without_sudo(artifact, monkeypatch):
+    """A root-only image need not carry sudo: the move runs as root, as staging and cleanup do."""
+    from otto.host.identity import ROOT_LOGIN
+    from otto.host.product import move_to_install_dir
+    from otto.result import CommandResult
+
+    execs: list[tuple[str, dict]] = []
+    runs: list[tuple[str, dict]] = []
+
+    async def fake_exec(host, cmd, **options):
+        execs.append((cmd, options))
+        return CommandResult(command=cmd, output="", retcode=0, status=Status.Success)
+
+    async def fake_run(host, cmd, **options):  # pragma: no cover — must not be reached
+        runs.append((cmd, options))
+        raise AssertionError("the move on a container went through run(sudo=...)")
+
+    monkeypatch.setattr("otto.host.host.exec_own", fake_exec)
+    monkeypatch.setattr("otto.host.host.run_own", fake_run)
+    item = _moving(artifact, install_dir=Path("/usr/local/bin"))
+    result = await move_to_install_dir(
+        item, _container(), who="product 'x'", directory=Path("/stage")
+    )
+
+    assert result.is_ok, result
+    assert runs == []
+    assert [cmd for cmd, _ in execs] == [
+        "mkdir -p /usr/local/bin",
+        "mv -f /stage/demo.ko /usr/local/bin/",
+    ]
+    for _cmd, options in execs:
+        assert options["user"] == ROOT_LOGIN
+        assert "sudo" not in options
+
+
+async def test_the_move_preview_on_a_container_shows_no_sudo(artifact):
+    """The preview asks the same decision: no ``sudo`` lines and no sudo note on a container."""
+    from otto.host.product import SUDO_ASSUMED, elevates, shell_plan
+
+    box = _container()
+    assert elevates(box) is False  # a non-root configured login, yet no sudo
+    item = _moving(artifact, install_dir=Path("/usr/local/bin"))
+    plan = shell_plan(item, box, kind_cls=ShellProduct, noun="product")
+    assert plan.stage[-2:] == ["mkdir -p /usr/local/bin", "mv -f /stage/demo.ko /usr/local/bin/"]
+    assert not any("sudo" in line for line in plan.stage)
+    assert SUDO_ASSUMED.format(host=box.id) not in plan.unchecked

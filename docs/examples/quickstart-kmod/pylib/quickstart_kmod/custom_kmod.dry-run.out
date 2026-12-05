@@ -1,10 +1,9 @@
 $ otto -n run install
 quickstart-kmod
   dut
-    install  qs_wordcount  mkdir -p /tmp
+    stage    qs_wordcount  mkdir -p /tmp
                            PUT /home/you/quickstart-kmod/module/qs_wordcount.ko -> /tmp
-                           sudo insmod /tmp/qs_wordcount.ko
-                           rm -f /tmp/qs_wordcount.ko
+    install  qs_wordcount  sudo insmod /tmp/qs_wordcount.ko
                            sudo mkdir -p /opt/qs_wordcount
                            sudo cp /lib/firmware/qs_wordcount.bin /opt/qs_wordcount/qs_wordcount.bin
   not checked:

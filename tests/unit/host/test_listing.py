@@ -1029,3 +1029,64 @@ def test_unused_declared_and_providers_over_targetable(ingest):
     assert listing.lab_rows(view, projects, "products").unused == [
         listing.UnusedEntry("fw", "shell", "project1", "no host matches")
     ]
+
+
+def test_lab_rows_show_the_install_dir(ingest, monkeypatch):
+    monkeypatch.setattr(product_mod, "_creates_stage_dir", lambda host: True)
+    projects = [
+        _project(
+            "project1",
+            products=[
+                _entry("project1", "placed", artifact="a", install_dir="/usr/local/bin"),
+                _entry("project1", "plain", artifact="b"),
+            ],
+        )
+    ]
+    lab = ingest(projects, [_host("test1")])
+    rows = {r.name: r for r in listing.lab_rows(lab, projects, "products").rows}
+    assert rows["placed"].install_dir == "/usr/local/bin"
+    assert rows["plain"].install_dir == ""
+
+
+def test_declared_rows_show_the_install_dir():
+    projects = [
+        _project(
+            "project1",
+            products=[
+                _entry("project1", "placed", artifact="a", install_dir="/usr/local/bin"),
+                _entry("project1", "plain", artifact="b"),
+            ],
+        )
+    ]
+    rows = listing.declared_rows(projects, "products")
+    assert [(r.name, r.install_dir) for r in rows] == [("placed", "/usr/local/bin"), ("plain", "")]
+
+
+def test_both_views_print_the_same_install_dir_for_one_entry(ingest, monkeypatch):
+    monkeypatch.setattr(product_mod, "_creates_stage_dir", lambda host: True)
+    projects = [
+        _project(
+            "project1",
+            products=[_entry("project1", "placed", artifact="a", install_dir="/opt/bin")],
+        )
+    ]
+    lab = ingest(projects, [_host("test1")])
+    declared = listing.declared_rows(projects, "products")[0]
+    built = listing.lab_rows(lab, projects, "products").rows[0]
+    assert declared.install_dir == built.install_dir == "/opt/bin"
+
+
+def test_the_install_dir_column_shows_only_when_a_row_sets_one():
+    plain = [_project("project1", products=[_entry("project1", "plain", artifact="b")])]
+    placed = [
+        _project(
+            "project1",
+            products=[
+                _entry("project1", "plain", artifact="b"),
+                _entry("project1", "placed", artifact="a", install_dir="/opt/bin"),
+            ],
+        )
+    ]
+    assert not listing.has_install_dirs(listing.declared_rows(plain, "products"))
+    assert listing.has_install_dirs(listing.declared_rows(placed, "products"))
+    assert not listing.has_install_dirs([])

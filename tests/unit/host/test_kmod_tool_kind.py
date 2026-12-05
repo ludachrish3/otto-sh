@@ -43,6 +43,8 @@ class _Host(SimpleNamespace):
         self.load = AsyncMock(return_value=Result(status=Status.Success))
         self.unload = AsyncMock(return_value=Result(status=Status.Success))
         self.insmod = AsyncMock(return_value=Result(status=Status.Success))
+        self.put = AsyncMock(return_value=Result(status=Status.Success))
+        self.mkdir = AsyncMock(return_value=Result(status=Status.Success))
         self.lsmod = AsyncMock(return_value=Result(status=Status.Success, value=list(loaded)))
         self.dev_tools = []
         self.products = []
@@ -78,7 +80,8 @@ def test_kmod_tool_reads_module_name_and_params():
         (
             {"bogus": 1},
             (
-                "kind 'kmod' got unknown param(s): ['bogus']; valid: artifact, stage_dir, "
+                "kind 'kmod' got unknown param(s): ['bogus']; valid: artifact, "
+                "stage_dir, install_dir, "
                 "module_name, params"
             ),
         ),
@@ -97,18 +100,24 @@ def test_kmod_tool_refuses_a_host_without_the_module_verbs():
 
 
 @pytest.mark.asyncio
-async def test_kmod_tool_stage_is_a_noop_and_install_loads_with_params():
+async def test_kmod_tool_stages_and_keeps_its_ko():
     host = _Host()
     tool = _build(host, params="debug=1")
     assert (await tool.stage(host)).is_ok
+    host.put.assert_awaited_once_with(Path("/project/build/tracer.ko"), Path("/home/tester"))
     assert (await tool.install(host)).is_ok
-    host.load.assert_awaited_once_with(
-        Path("/project/build/tracer.ko"),
-        name="tracer",
-        params="debug=1",
-        dest_dir=Path("/home/tester"),
-        delete=True,
+    host.insmod.assert_awaited_once_with(
+        Path("/home/tester/tracer.ko"), params="debug=1", name="tracer"
     )
+    host.load.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_kmod_tool_insmods_the_install_dir_path():
+    host = _Host()
+    tool = _build(host, install_dir="/lib/modules/x")
+    assert (await tool.install(host)).is_ok
+    host.insmod.assert_awaited_once_with(Path("/lib/modules/x/tracer.ko"), params="", name="tracer")
 
 
 @pytest.mark.asyncio
@@ -119,7 +128,7 @@ async def test_kmod_tool_install_is_a_noop_success_when_the_module_is_resident()
     host = _Host(loaded=["ext4", "tracer"])
     tool = _build(host)
     assert (await tool.install(host)).is_ok
-    host.load.assert_not_awaited()
+    host.insmod.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -179,7 +188,7 @@ def test_kmodcov_reads_source_anchored_to_the_project():
     [
         ({"module_name": "x"}, "kind 'kmodcov' got unknown param(s): ['module_name']"),
         ({"params": "cov_dir=/x"}, "'params' must not set cov_dir"),
-        ({"bogus": 1}, "valid: artifact, stage_dir, params, source"),
+        ({"bogus": 1}, "valid: artifact, stage_dir, install_dir, params, source"),
     ],
 )
 def test_kmodcov_rejects_bad_params_naming_the_entry(params, fragment):
@@ -246,20 +255,16 @@ async def test_kmodcov_install_checks_the_interface_before_loading(tmp_path: Pat
     result = await tool.install(host)
     assert result.status is Status.Error
     assert "later.ko" in result.msg and "not built" in result.msg  # noqa: PT018
-    host.load.assert_not_awaited()
+    host.insmod.assert_not_awaited()
     _fake_ko(tmp_path, version=f"1.0+kmodcov{kmodcov.INTERFACE + 5}").rename(tmp_path / "later.ko")
     result = await tool.install(host)
     assert result.status is Status.Error
     assert f"kmodcov{kmodcov.INTERFACE + 5}" in result.msg
-    host.load.assert_not_awaited()
+    host.insmod.assert_not_awaited()
     _fake_ko(tmp_path).rename(tmp_path / "later.ko")
     assert (await tool.install(host)).is_ok
-    host.load.assert_awaited_once_with(
-        tmp_path / "later.ko",
-        name="otto_kmodcov",
-        params="",
-        dest_dir=Path("/home/tester"),
-        delete=True,
+    host.insmod.assert_awaited_once_with(
+        Path("/home/tester/later.ko"), params="", name="otto_kmodcov"
     )
 
 
@@ -270,7 +275,7 @@ async def test_kmodcov_install_is_a_noop_success_when_the_library_is_resident(tm
     host = _Host(loaded=["otto_kmodcov"])
     tool = _kmodcov(host, tmp_path=tmp_path)
     assert (await tool.install(host)).is_ok
-    host.load.assert_not_awaited()
+    host.insmod.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -283,7 +288,7 @@ async def test_kmodcov_install_checks_the_interface_before_the_residency_shortcu
     result = await tool.install(host)
     assert result.status is Status.Error
     assert f"kmodcov{kmodcov.INTERFACE + 5}" in result.msg
-    host.load.assert_not_awaited()
+    host.insmod.assert_not_awaited()
 
 
 def test_kmodcov_tool_for_finds_the_one_kmodcov_tool_among_dev_tools():
@@ -349,28 +354,46 @@ def _tool(kind, host, tmp_path, **params):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["kmod", "kmodcov"])
-async def test_dev_tool_install_hands_load_the_resolved_stage_dir(kind, tmp_path: Path):
+async def test_dev_tool_stage_hands_put_the_resolved_stage_dir(kind, tmp_path: Path):
     host = _Host(default_dest_dir=Path("/srv/stage"))
     tool = _tool(kind, host, tmp_path, stage_dir="/opt/mods")
     assert tool.stage_dir == Path("/opt/mods")
-    assert (await tool.install(host)).is_ok
-    assert host.load.await_args.kwargs["dest_dir"] == Path("/opt/mods")
+    assert (await tool.stage(host)).is_ok
+    assert host.put.await_args.args[1] == Path("/opt/mods")
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["kmod", "kmodcov"])
-async def test_dev_tool_install_falls_back_to_the_hosts_transfer_default(kind, tmp_path: Path):
+async def test_dev_tool_stage_falls_back_to_the_hosts_transfer_default(kind, tmp_path: Path):
     host = _Host(default_dest_dir=Path("/srv/stage"))
-    assert (await _tool(kind, host, tmp_path).install(host)).is_ok
-    assert host.load.await_args.kwargs["dest_dir"] == Path("/srv/stage")
+    assert (await _tool(kind, host, tmp_path).stage(host)).is_ok
+    assert host.put.await_args.args[1] == Path("/srv/stage")
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["kmod", "kmodcov"])
-async def test_dev_tool_install_falls_back_to_the_login_home(kind, tmp_path: Path):
+async def test_dev_tool_stage_falls_back_to_the_login_home(kind, tmp_path: Path):
     host = _Host()  # the project-wide case: no default_dest_dir at all
-    assert (await _tool(kind, host, tmp_path).install(host)).is_ok
-    assert host.load.await_args.kwargs["dest_dir"] == Path("/home/tester")
+    assert (await _tool(kind, host, tmp_path).stage(host)).is_ok
+    assert host.put.await_args.args[1] == Path("/home/tester")
+
+
+@pytest.mark.asyncio
+async def test_kmodcov_tool_takes_install_dir(tmp_path: Path):
+    host = _Host()
+    tool = _kmodcov(host, tmp_path=tmp_path, install_dir="/lib/modules/x")
+    assert tool.install_dir == Path("/lib/modules/x")
+    assert (await tool.install(host)).is_ok
+    assert host.insmod.await_args.args == (Path("/lib/modules/x") / tool.artifact.name,)
+    assert host.insmod.await_args.kwargs["name"] == "otto_kmodcov"
+
+
+def test_kmod_tool_install_dir_is_validated_like_a_products():
+    assert _build(install_dir="").install_dir is None
+    with pytest.raises(ValueError, match="install_dir"):
+        _build(install_dir="mods")
+    with pytest.raises(ValueError, match="install_dir"):
+        _build(kind="kmodcov", install_dir="mods")
 
 
 @pytest.mark.parametrize("kind", ["kmod", "kmodcov"])
