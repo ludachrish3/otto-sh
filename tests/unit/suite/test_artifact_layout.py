@@ -107,8 +107,7 @@ def test_a_single_iteration_is_still_iteration_1(pytester, otto_plugins, otto_ou
     ("name", "expected"),
     [
         ("test_foo[router-True]", "test_foo_router-True_"),
-        ("test/foo", "test_foo"),
-        ('a[b]<c>d:e"f|g?h*i\\j/k', "a_b__c_d_e_f_g_h_i_j_k"),
+        ("test_foo[a]", "test_foo_a_"),
         ("test_simple_name", "test_simple_name"),
         ("", ""),
         ("test_foo-bar_baz", "test_foo-bar_baz"),
@@ -118,6 +117,59 @@ def test_sanitize_node_name_replaces_only_filesystem_unsafe_characters(name, exp
     from otto.suite.layout import sanitize_node_name
 
     assert sanitize_node_name(name) == expected
+
+
+def test_ids_that_sanitize_alike_get_their_own_directories(pytester, otto_plugins, otto_output_dir):
+    """``a/b``, ``a:b`` and ``a_b`` each keep their file (#1673).
+
+    Red when the three share ``test_collide_a_b_`` and only the last
+    writer's file is left.
+    """
+    body = """
+import pytest
+
+@pytest.mark.parametrize("v", ["a/b", "a:b", "a_b"])
+def test_collide(v, test_dir):
+    (test_dir / "out.txt").write_text(v)
+"""
+    run_inner(pytester, otto_plugins, test_alike=body).assert_outcomes(passed=3)
+    written = sorted(p.read_text() for p in (otto_output_dir / "test_alike").rglob("out.txt"))
+    assert written == ["a/b", "a:b", "a_b"]
+    # The id that needed no lossy replacement keeps its documented name.
+    assert (otto_output_dir / "test_alike" / "test_collide_a_b_" / "out.txt").read_text() == "a_b"
+
+
+def test_a_long_id_gets_a_shortened_directory(pytester, otto_plugins, otto_output_dir):
+    """A 300-character id no longer fails setup with ENAMETOOLONG (#1673)."""
+    body = """
+import pytest
+
+@pytest.mark.parametrize("v", ["x" * 300, "x" * 299 + "y"])
+def test_long(v, test_dir):
+    (test_dir / "out.txt").write_text(v[-1])
+"""
+    run_inner(pytester, otto_plugins, test_long_id=body).assert_outcomes(passed=2)
+    dirs = sorted((otto_output_dir / "test_long_id").iterdir())
+    assert len(dirs) == 2
+    assert all(len(d.name.encode()) <= 128 and d.name.startswith("test_long_x") for d in dirs)
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ["test_x[a/b]", "test_x[a:b]", "test_x[a_b]", "test_x[a[b]", "test_x[a]b]"],
+        ["test_x[" + "x" * 300 + "]", "test_x[" + "x" * 299 + "y]"],
+    ],
+    ids=["lossy-characters", "long-ids"],
+)
+def test_sanitize_node_name_keeps_distinct_names_distinct(names):
+    from otto.suite.layout import sanitize_node_name
+
+    sanitized = [sanitize_node_name(name) for name in names]
+    assert len(set(sanitized)) == len(names), sanitized
+    assert all(len(name.encode()) <= 128 for name in sanitized)
+    # The same name maps to the same directory in every run.
+    assert sanitized == [sanitize_node_name(name) for name in names]
 
 
 def test_module_dir_falls_back_to_the_stem_with_no_test_roots(tmp_path):
