@@ -622,18 +622,29 @@ The flow, from a branch whose commits are ready:
    script at its head, so `gate-admission` fails with a Python error until
    the branch is rebased onto `main`.
 6. The maintainer reviews the pull request and presses **Rebase and merge**
-   once CI, the `local-gate` status and the `owner-approval` check are
+   once CI, the `local-gate` status and the `owner-approval` status are
    green. `main`'s ruleset requires all three, keeps the history linear and
    allows rebase-merge alone (squash and merge commits are off), so the
    landing commits keep their messages and the breaking marks the changelog
-   reads. `owner-approval` passes at once on the maintainer's own pull
-   request. On anyone else's it passes only while the maintainer's latest
-   review approves the head commit: a push after the approval needs a new
-   one, and an approval from anyone else does not count. The maintainer
-   merges; a contributor with write access does not press the button, even
-   on an approved pull request. A pull request opened before the check
-   landed gets it on its next push or review; only one with a conflict
-   with `main` needs a rebase first (`@dependabot rebase` for a bump).
+   reads. `owner-approval` is green at once on the maintainer's own pull
+   request. On anyone else's it waits (pending, yellow) until the
+   maintainer's latest review approves the head commit: a push after the
+   approval waits for a new one, and an approval from anyone else does not
+   count. Only the maintainer's **Request changes** turns it red. To
+   approve, open the pull request's **Files changed** tab, press **Review
+   changes**, choose **Approve** and submit, or run
+   `gh pr review <number> --approve`. The maintainer merges; a contributor
+   with write access does not press the button, even on an approved pull
+   request. A pull request opened before the status landed may carry a
+   failed `owner-approval` check from the old workflow, and a check and a
+   status of the same name must both pass, so rebase it onto `main` before
+   approving (`@dependabot rebase` for a bump): the rebased head gets the
+   status alone. On a pull request from a fork, the review's own run cannot
+   post the status; after approving, re-run the pull request's latest
+   **Owner approval** run that a push or reopen started (not the review's
+   own run), or close and reopen the pull request. A push
+   does not help there: it makes a new head, which waits for a new
+   approval.
 
 `make land` runs steps 2 to 5 in one command from a feature branch: it gates,
 pushes, opens the pull request as a draft (an existing one is left alone) and
@@ -701,11 +712,13 @@ writer is not a local gate: the `dependabot-local-gate` workflow posts the
 status on a Dependabot-only head whose CI passed (see
 [Dependency updates](#dependency-updates)).
 
-The `owner-approval` check guards against an accident, not intent. Every
-run, on a push or a review, uses the pull request's own copy of
-`.github/workflows/owner-approval.yml` and `scripts/owner_approval.py`, so
-an edit to either can turn the check green; such a change gets a close
-read in review.
+The `owner-approval` status guards against an accident, not intent. Every
+run checks out `main` and runs `main`'s `scripts/owner_approval.py`, and a
+push or reopen runs `main`'s copy of `.github/workflows/owner-approval.yml`
+(`pull_request_target`). A review still runs the copy of the workflow in
+the pull request's merge commit, since GitHub has no review event that runs
+`main`'s, so an edit to that file gets a close read in review. Like `local-gate`, it is a
+commit status, which anyone with write access can post by hand.
 
 `main` takes no direct push, from anyone: the pre-push hook refuses it, and
 `main`'s ruleset refuses it too through its `pull_request` rule, which no
@@ -724,8 +737,9 @@ status, and CI runs every hostless lane on the bump. When that run passes,
 the `dependabot-local-gate` workflow posts the `local-gate` status on the
 head the ruleset requires (`scripts/local_gate_status.py
 stamp-dependabot`), and the pull request is ready for **Rebase and merge**
-once the maintainer approves its head (`owner-approval`; each Dependabot
-rebase is a new head and needs a new approval). The status says
+once the maintainer approves its head. Until then `owner-approval` waits,
+pending, and it does not fail; each Dependabot rebase is a new head and
+waits for a new approval. The status says
 `dependabot: CI-only, no local gate`, never a gate's `v1` description. The
 cost is accepted: a bump reaches the lab hosts first in nightly and the
 next `make release`, not before it merges.
