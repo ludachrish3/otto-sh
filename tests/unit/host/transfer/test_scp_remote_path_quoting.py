@@ -3,9 +3,9 @@
 asyncssh builds the remote command as ``b"scp -f " + path`` / ``b"scp -t " +
 path`` without quoting, and sshd runs that through the login shell. A space
 split the path in two and a ``;`` ran the rest as a command. The remote side is
-now quoted by ``otto.host.transfer.scp._scp_remote_operand``, as nc, shell
-and the chmod step already quote theirs, except for a leading ``~`` /
-``~name``, which the shell still expands to a home directory.
+now quoted whole, as nc, shell and the chmod step already quote theirs. A
+leading ``~`` is quoted too: :mod:`otto.host.remote_path` expands it before the
+path reaches a backend (#1722), so one still here was sent as written.
 """
 
 import shlex
@@ -19,7 +19,7 @@ import asyncssh
 import pytest
 
 from otto.host.options import ScpOptions
-from otto.host.transfer.scp import ScpFileTransfer, _scp_remote_operand
+from otto.host.transfer.scp import ScpFileTransfer
 from otto.utils import Status
 
 AWKWARD = [
@@ -102,70 +102,53 @@ async def test_put_quotes_the_remote_destination(monkeypatch, tmp_path: Path, re
 HOSTILE_TAILS = ["a b.txt", "x;touch INJECTED", "$(id)", "-rf", "*.log", "$HOME", "{a,b}", "it's"]
 
 
-@pytest.mark.parametrize(
-    ("remote", "expected"),
-    [
-        ("~", "~"),
-        ("~/", "~"),
-        ("~/core", "~/core"),
-        ("~/drop/sub dir", "~/'drop/sub dir'"),
-        ("~root/x;y", "~root/'x;y'"),
-        ("~my.user-1", "~my.user-1"),
-        ("~/-rf", "~/-rf"),
-    ],
-)
-def test_a_leading_tilde_stays_outside_the_quotes(remote: str, expected: str):
-    assert _scp_remote_operand(remote) == expected
+@pytest.mark.asyncio
+@pytest.mark.parametrize("remote", ["~", "~/core", "~/drop/sub dir", "~root/x;y", "~/-rf"])
+async def test_a_leading_tilde_reaches_scp_quoted_as_written(
+    monkeypatch, tmp_path: Path, remote: str
+):
+    """The backend leaves no ``~`` to the login shell: remote_path already expanded it (#1722).
 
+    A path still holding a leading ``~`` here was sent with ``expand=False``,
+    so it names a directory literally called ``~``, as it does over sftp.
+    """
+    calls: list[tuple[Any, ...]] = []
+    backend = _backend(monkeypatch, calls)
+    src = tmp_path / "up.txt"
+    src.write_text("up\n")
 
-@pytest.mark.parametrize(
-    "remote",
-    ["~$(id)/x", "~;touch x", "~-x/y", "~a b/c", "x/~/y", "-~/x", "~`id`", "~\n", "~root\n"],
-)
-def test_a_tilde_that_is_not_a_plain_user_prefix_is_quoted_whole(remote: str):
-    """Only ``~`` or ``~name`` followed by ``/`` or the end is left to the shell."""
-    sent = _scp_remote_operand(remote)
-    words = shlex.split(sent)
-    assert len(words) == 1
-    assert words[0] in (remote, f"./{remote}")
+    put = await backend.put_files(src_files=[src], dest_dir=Path(remote), show_progress=False)
+    got = await backend.get_files(src_files=[Path(remote)], dest_dir=tmp_path, show_progress=False)
+
+    assert put.status == Status.Success
+    assert got.status == Status.Success
+    _assert_one_quoted_word(calls[0][1][1], str(Path(remote) / "up.txt"))
+    _assert_one_quoted_word(calls[1][0][1], str(Path(remote)))
 
 
 @pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX sh")
 @pytest.mark.parametrize("tail", HOSTILE_TAILS)
 @pytest.mark.parametrize("prefix", ["~/", "/x/"])
-def test_the_login_shell_reads_one_path_with_only_the_tilde_expanded(
-    tmp_path: Path, prefix: str, tail: str
+def test_the_login_shell_reads_one_path_and_expands_nothing(
+    monkeypatch, tmp_path: Path, prefix: str, tail: str
 ):
-    """What sshd's login shell makes of the operand: one word, home expanded, nothing else run."""
+    """What sshd's login shell makes of the operand scp sends: the path as written, nothing run."""
+    import asyncio
+
+    calls: list[tuple[Any, ...]] = []
+    backend = _backend(monkeypatch, calls)
+    asyncio.run(
+        backend.get_files(src_files=[Path(prefix + tail)], dest_dir=tmp_path, show_progress=False)
+    )
+    (_conn, sent), _local = calls[0]
     home = tmp_path / "home"
-    sent = _scp_remote_operand(prefix + tail)
     out = subprocess.run(
-        ["sh", "-c", f"printf '%s\n' {sent}"],
+        ["sh", "-c", f"printf '%s\\n' {sent}"],
         cwd=tmp_path,
         env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
         capture_output=True,
         text=True,
         check=True,
     ).stdout
-    expected = (f"{home}/" if prefix == "~/" else prefix) + tail
-    assert out.splitlines() == [expected]
+    assert out.splitlines() in ([prefix + tail], [f"./{prefix}{tail}"])
     assert not (tmp_path / "INJECTED").exists()
-
-
-@pytest.mark.asyncio
-async def test_a_tilde_destination_and_source_reach_scp_unquoted(monkeypatch, tmp_path: Path):
-    """``default_dest_dir = "~/drop"`` and ``get('~/core')`` still name the home directory."""
-    calls: list[tuple[Any, ...]] = []
-    backend = _backend(monkeypatch, calls)
-    src = tmp_path / "up.txt"
-    src.write_text("up\n")
-
-    put = await backend.put_files(src_files=[src], dest_dir=Path("~/drop"), show_progress=False)
-    got = await backend.get_files(
-        src_files=[Path("~/core")], dest_dir=tmp_path, show_progress=False
-    )
-
-    assert put.status == Status.Success
-    assert got.status == Status.Success
-    assert calls[0][1][1] == "~/drop/up.txt"
-    assert calls[1][0][1] == "~/core"

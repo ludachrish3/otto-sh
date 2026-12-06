@@ -116,6 +116,7 @@ from otto.host.login_proxy import LoginProxyError
 from otto.host.loop_owner import HostLoopError, HostLoopForcedError
 from otto.host.power import PowerConstructionError, PowerControlError
 from otto.host.recursive_transfer import ListingError
+from otto.host.remote_path import UnportablePatternError
 from otto.host.targeting import UnknownHostError
 from otto.host.telnet import ReadGateClosed
 from otto.host.transfer.nc import (
@@ -270,6 +271,7 @@ CASES: list[tuple[type[BaseException], type[BaseException]]] = [
     (DockerImageConfigError, ValueError),
     (ParseMismatch, ValueError),
     (HostValidationError, ValueError),
+    (UnportablePatternError, ValueError),
     (HostUnreachableError, RuntimeError),
     (HostCommandError, RuntimeError),
     (PasswordRefusedError, RuntimeError),

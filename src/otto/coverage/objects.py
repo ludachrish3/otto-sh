@@ -912,7 +912,9 @@ class ObjectListCache:
                 )
             staged.append(Path(dest))
         with tempfile.TemporaryDirectory(prefix="otto-objlist-") as local:
-            got = await host.get(staged, Path(local), show_progress=False)
+            from ..host.remote_path import literally  # function-local: off the start-up graph
+
+            got = await literally(host.get(staged, Path(local), show_progress=False))
             if got.status is Status.NotRun:
                 return self._unavailable(product, _DRY_RUN, kind="dry-run")
             per_file = got.value if isinstance(got.value, dict) else {}

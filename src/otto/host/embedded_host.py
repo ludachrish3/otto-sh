@@ -66,6 +66,7 @@ from .embedded_filesystem import EmbeddedFileSystem, NoFileSystem
 from .host import (
     CONCURRENT_HELP,
     DEFAULT_COMMAND_TIMEOUT,
+    EXPAND_HELP,
     Host,
     SuppressCommandOutput,
     is_dry_run,
@@ -76,6 +77,7 @@ from .host import (
 from .limitation import Limitation
 from .power import power_control_from_spec
 from .remote_host import OsType, RemoteHost
+from .remote_path import EMBEDDED_HAS_NO_SHELL, refuse_expansion
 from .session import (
     SessionManager,
 )
@@ -505,6 +507,7 @@ class EmbeddedHost(UserlandHost, RemoteHost):
         show_progress: Annotated[bool, Exclude] = True,
         recursive: Annotated[bool, Opt(short="-r", help="Recurse into directory sources.")] = False,
         concurrent: Annotated[bool, Opt(help=CONCURRENT_HELP)] = True,
+        expand: Annotated[bool, Opt(help=EXPAND_HELP)] = True,
     ) -> Result:
         """Transfer files from the embedded host to the local machine.
 
@@ -528,6 +531,7 @@ class EmbeddedHost(UserlandHost, RemoteHost):
             ) from None
         if not isinstance(src_files, list):
             src_files = [src_files]
+        refuse_expansion(self.name, "get", src_files, why=EMBEDDED_HAS_NO_SHELL, expand=expand)
         if is_dry_run():
             return self._dry_run_transfer("GET", src_files, dest_dir)
         with SuppressCommandOutput(host=cast("Host", self)):
@@ -561,6 +565,7 @@ class EmbeddedHost(UserlandHost, RemoteHost):
         show_progress: Annotated[bool, Exclude] = True,
         recursive: Annotated[bool, Opt(short="-r", help="Recurse into directory sources.")] = False,
         concurrent: Annotated[bool, Opt(help=CONCURRENT_HELP)] = True,
+        expand: Annotated[bool, Opt(help=EXPAND_HELP)] = True,
     ) -> Result:
         """Transfer files from the local machine to the embedded host.
 
@@ -596,6 +601,7 @@ class EmbeddedHost(UserlandHost, RemoteHost):
             ) from None
         if not isinstance(src_files, list):
             src_files = [src_files]
+        refuse_expansion(self.name, "put", [dest_dir], why=EMBEDDED_HAS_NO_SHELL, expand=expand)
         dest_dir = self._resolve_dest(dest_dir)
         if is_dry_run():
             return self._dry_run_transfer("PUT", src_files, dest_dir, mode)

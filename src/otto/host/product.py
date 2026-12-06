@@ -1692,7 +1692,9 @@ async def stage_artifact(item: "StagedEntry", host: "Host", *, who: str) -> Resu
     made = await ensure_stage_dir(host=host, directory=directory, who=who)
     if not made.is_ok:
         return made
-    put = await host.put(item.artifact, directory)
+    from .remote_path import literally  # function-local: off the start-up graph
+
+    put = await literally(host.put(item.artifact, directory))
     if not put.is_ok:
         return put
     moved = await move_to_install_dir(item, host, who=who, directory=directory)
