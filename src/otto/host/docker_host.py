@@ -56,6 +56,7 @@ from .host import (
     _TERMINAL_HELP,
     CONCURRENT_HELP,
     DEFAULT_COMMAND_TIMEOUT,
+    EXPAND_HELP,
     BaseHost,
     CredentialExpect,
     Host,
@@ -69,6 +70,7 @@ from .host import (
 from .identity import ROOT_LOGIN
 from .mount import Mount, mount_for, mount_for_parent, translate
 from .privilege import PosixPrivilege
+from .remote_path import dest_refused, expand_dest, expand_sources, resolved
 from .session import (
     Expect,
     SessionManager,
@@ -1427,6 +1429,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         show_progress: Annotated[bool, Exclude] = True,
         recursive: Annotated[bool, Opt(short="-r", help="Recurse into directory sources.")] = False,
         concurrent: Annotated[bool, Opt(help=CONCURRENT_HELP)] = True,
+        expand: Annotated[bool, Opt(help=EXPAND_HELP)] = True,
     ) -> Result:
         """Upload local files into the container.
 
@@ -1477,6 +1480,14 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         files = self._as_sources(src_files)
         if user is not None:
             _validate_user(user)
+        # A relative path in a container starts at `/`, as `docker cp` reads it,
+        # and `~` is the home of the user the landed files are chowned to.
+        expanded = await expand_dest(
+            self, dest_dir, expand=expand, user=self._effective_user(user), base="/"
+        )
+        if isinstance(expanded, Result):
+            return dest_refused(files, expanded)
+        dest_dir = expanded
         if recursive:
             return await self._put_tree(
                 files,
@@ -1509,8 +1520,8 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
                     per_file={f: Result(status=Status.Error, msg=msg) for f in files}
                 )
 
-            stage_result = await self.parent.put(
-                files, stage, show_progress=show_progress, concurrent=concurrent
+            stage_result = await resolved(
+                self.parent.put(files, stage, show_progress=show_progress, concurrent=concurrent)
             )
             staged_entries = stage_result.value if isinstance(stage_result.value, dict) else {}
             per_file: dict[Path, Result] = {}
@@ -1636,6 +1647,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         show_progress: Annotated[bool, Exclude] = True,
         recursive: Annotated[bool, Opt(short="-r", help="Recurse into directory sources.")] = False,
         concurrent: Annotated[bool, Opt(help=CONCURRENT_HELP)] = True,
+        expand: Annotated[bool, Opt(help=EXPAND_HELP)] = True,
     ) -> Result:
         """Download files from the container to the local machine.
 
@@ -1660,18 +1672,35 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         staging leg; the ``docker cp`` leg runs one command per file --
         see :ref:`concurrent-transfers`.
         """
-        from .transfer import aggregate_transfer
-        from .transfer.base import refuse_basename_collisions
-
-        files = self._as_sources(src_files)
         if user is not None:
             _validate_user(user)
+        expansion = await expand_sources(
+            self,
+            self._as_sources(src_files),
+            expand=expand,
+            user=self._effective_user(user),
+            base="/",
+        )
+        if expansion.nothing_to_transfer:
+            return expansion.refused()
+        files = expansion.sources
         if recursive:
-            return await self._get_tree(
-                files, dest_dir, user=user, show_progress=show_progress, concurrent=concurrent
+            return expansion.fold(
+                await self._get_tree(
+                    files, dest_dir, user=user, show_progress=show_progress, concurrent=concurrent
+                )
             )
         if is_dry_run():
             return self._dry_run_transfer("GET", files, dest_dir)
+        return expansion.fold(await self._get_files(files, dest_dir, show_progress, concurrent))
+
+    async def _get_files(
+        self, files: list[Path], dest_dir: Path, show_progress: bool, concurrent: bool
+    ) -> Result:
+        """Move each of *files*, concrete container paths, to *dest_dir* through the parent."""
+        from .transfer import aggregate_transfer
+        from .transfer.base import refuse_basename_collisions
+
         # Checked here, not left to parent.get: every source stages to
         # ``stage / f.name``, so two that share a basename would already have
         # overwritten each other on the parent before parent.get could see them.
@@ -1715,8 +1744,10 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
             # back to the container source paths (as passed) so the caller sees
             # the keys it handed in.
             if staged_paths:
-                parent_result = await self.parent.get(
-                    staged_paths, dest_dir, show_progress=show_progress, concurrent=concurrent
+                parent_result = await resolved(
+                    self.parent.get(
+                        staged_paths, dest_dir, show_progress=show_progress, concurrent=concurrent
+                    )
                 )
                 staged_map = parent_result.value if isinstance(parent_result.value, dict) else {}
                 fallback = Result(status=parent_result.status, msg=parent_result.msg)

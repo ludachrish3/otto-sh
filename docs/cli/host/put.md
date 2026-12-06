@@ -30,10 +30,27 @@ destination directory.  For `put`, sources are local paths; for `get`, sources
 are remote paths.  The remote side of each — `get`'s sources and `put`'s
 destination — completes against the host itself
 ([Remote path completion](../shell-completion.md#remote-path-completion)).
-The remote side is a literal path on every transfer protocol: a space or a
-shell metacharacter (`;`, `$`, `*`) is part of the name, and the host's shell
-does not expand `~` or globs in it. Quote such a path for your own shell
-(`get "/tmp/a b.txt" ./out`); otto quotes it for the host's.
+The remote side is read the way the host's shell reads one word, on every
+transfer protocol: a leading `~` or `~name` is a home directory, `*`, `?` and
+`[...]` match names on the host, and a backslash makes the next character
+literal. A space, `;` or `$` is part of the name and never runs anything. Quote
+the path for your own shell so it reaches otto unexpanded:
+
+```console
+$ otto host web1 get '~/core' ./out
+$ otto host web1 get '/var/log/app/*.log' ./logs
+$ otto host web1 put ./app.conf '~deploy/etc'
+```
+
+Each match of a glob is its own entry in the result, and a glob that matches
+nothing fails that source while the others still transfer. In `put`'s `DEST`
+a glob must match exactly one path, and one that matches nothing is used as
+written. A host's `default_dest_dir` of `~/drop` is still your home's `drop`.
+Embedded hosts and the `ftp` transfer have
+no shell that sees the transfer's files, so they refuse a path that needs
+expanding. `--no-expand` sends the path as
+written, for a file whose name holds one of these characters. The full rules:
+{ref}`remote-path-expansion`.
 
 Without `-r`, create `DEST` before the transfer: do not rely on it being
 created. What a transfer to a missing `DEST` does depends on the protocol. Over
@@ -57,6 +74,7 @@ other.
 | `--user NAME` | none | Transfer as this owner. What each host family does with it — elevate and chown, authenticate as them, ignore it, or refuse — is declared per family in {doc}`families` |
 | `-r`, `--recursive` | off | Transfer each directory among `SRC...` as a tree, landing under `DEST` with its own name. Without it a directory source is refused. Semantics (layout, result shape, symlinks, dry run): {ref}`recursive-transfers` |
 | `--concurrent` / `--no-concurrent` | on | Move several files at once, up to the transfer protocol's `max_concurrent_transfers`; `--no-concurrent` moves one file at a time. Every file is attempted either way: {ref}`concurrent-transfers` |
+| `--expand` / `--no-expand` | on | Expand a leading `~`, globs and backslash escapes in the remote path on the host, as its shell would; `--no-expand` sends the path as written: {ref}`remote-path-expansion` |
 
 (put-user-elevation)=
 ### `--user` on a unix host

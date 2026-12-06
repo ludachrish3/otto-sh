@@ -129,6 +129,18 @@ def _keyword_names(func: object) -> list[str]:
     return names
 
 
+_OPTIONAL_KEYWORDS: "dict[str, frozenset[str]]" = {
+    "Host.get": frozenset({"expand"}),
+    "Host.put": frozenset({"expand"}),
+}
+"""Keywords a family may leave out, per verb: production never passes them unasked.
+
+``expand`` (:ref:`remote-path-expansion`) is the caller's choice; otto's own
+transfers mark their paths with a context instead
+(``otto.host.remote_path.literally``), so a family written before the
+keyword, which never expands, is called exactly as it always was."""
+
+
 def _check_signature(
     c: ExpectCollector, label: str, expected_on: object, actual_on: object
 ) -> None:
@@ -137,7 +149,7 @@ def _check_signature(
     The expected set is READ OFF the reference implementation rather than
     retyped here, so this rule cannot drift from the interface it guards: add a
     parameter to the protocol and every conforming class is asked for it on the
-    next run.
+    next run, unless it is one of the verb's ``_OPTIONAL_KEYWORDS``.
     """
     try:
         expected = _keyword_names(expected_on)
@@ -147,7 +159,8 @@ def _check_signature(
         return
     if "**" in actual:
         return
-    missing = [name for name in expected if name not in actual]
+    optional = _OPTIONAL_KEYWORDS.get(label, frozenset())
+    missing = [name for name in expected if name not in actual and name not in optional]
     c.expect(
         not missing,
         msg=f"{label}: does not accept {', '.join(missing)} by keyword; "

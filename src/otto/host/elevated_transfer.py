@@ -596,8 +596,11 @@ async def put(
     root_dir = _new_root_dir()
     try:
         await _make_root_dir(host, how, root_dir, inbox_owner=login_uid)
-        staged = await host.put(
-            sending, root_dir / _INBOX, show_progress=show_progress, concurrent=concurrent
+        from .remote_path import resolved  # function-local: off the start-up graph
+
+        # The stage is otto's own path, already absolute: sent as written.
+        staged = await resolved(
+            host.put(sending, root_dir / _INBOX, show_progress=show_progress, concurrent=concurrent)
         )
         entries = staged.value if isinstance(staged.value, dict) else {}
         for f in sending:
@@ -838,8 +841,11 @@ async def get(
                     )
                 staged = []
         if staged:
-            fetched = await host.get(
-                staged, dest_dir, show_progress=show_progress, concurrent=concurrent
+            from .remote_path import resolved  # function-local: off the start-up graph
+
+            # Staged copies are otto's own paths: sent as written.
+            fetched = await resolved(
+                host.get(staged, dest_dir, show_progress=show_progress, concurrent=concurrent)
             )
             by_copy = fetched.value if isinstance(fetched.value, dict) else {}
             fallback = Result(status=fetched.status, msg=fetched.msg)
