@@ -201,6 +201,38 @@ def test_fixed_facts_match(match, attrs, expected):
     assert host_matches(match, _host(**attrs)) is expected
 
 
+@pytest.mark.parametrize(
+    ("match", "attrs"),
+    [
+        # #1665: a quoted string is a regex, and it never matches a boolean,
+        # however it is cased ("True" is what str(True) prints).
+        ({"is_virtual": "True"}, {"is_virtual": True}),
+        ({"is_virtual": "true"}, {"is_virtual": True}),
+        ({"docker_capable": "F.*"}, {"docker_capable": False}),
+        ({"metadata.flag": ".*"}, {"metadata": {"flag": True}}),
+        # nor is a version specifier ever compared against one
+        ({"is_virtual": ">=1"}, {"is_virtual": True}),
+        # a number never equals a boolean, and a boolean never equals a
+        # number, though Python's True == 1
+        ({"is_virtual": 1}, {"is_virtual": True}),
+        ({"is_virtual": 0}, {"is_virtual": False}),
+        ({"slot": True}, {"slot": 1}),
+        ({"slot": False}, {"slot": 0}),
+        ({"slot": [True, 7]}, {"slot": 1}),
+    ],
+)
+def test_booleans_and_numbers_never_cross_match(match, attrs):
+    validate_match_table(match)
+    assert host_matches(match, _host(**attrs)) is False
+
+
+def test_numbers_still_compare_across_int_and_float():
+    """Only booleans are kept apart: 3 and 3.0 are the same number."""
+    assert host_matches({"slot": 3.0}, _host(slot=3))
+    # a regex still reads an integer's digits
+    assert host_matches({"rack": "1"}, _host(rack=1))
+
+
 def test_object_keys_read_the_registered_name():
     """``filesystem`` and ``loader`` are host objects; a table names them as a lab file does."""
     host = _host(filesystem=SimpleNamespace(type_name="littlefs"), loader=None)
