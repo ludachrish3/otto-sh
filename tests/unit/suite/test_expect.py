@@ -576,3 +576,92 @@ async def test_flaky_soft(expect):
     assert (pytester.path / "attempts").read_text() == "2"
     result.assert_outcomes(passed=1)
     assert ("call", "passed") in reports
+
+
+# ── expect from a fixture (issue #1657) ──────────────────────────────────────
+
+
+def test_a_failure_recorded_in_fixture_setup_fails_the_call_phase(pytester, otto_plugins) -> None:
+    """A fixture's setup-time soft failure survives the per-attempt reset; the body still runs."""
+    body = """\
+import pathlib
+
+import pytest
+
+@pytest.fixture
+def checked(expect):
+    expect(False, msg="from fixture setup")
+
+async def test_uses_fixture(checked, expect):
+    pathlib.Path(__file__).with_name("reached").write_text("yes")
+"""
+    result, reports = _run_recording(pytester, otto_plugins, test_fixture_setup=body)
+    result.assert_outcomes(failed=1)
+    assert ("call", "failed") in reports, reports
+    assert (pytester.path / "reached").read_text() == "yes"
+    result.stdout.fnmatch_lines(["*1 expectation(s) failed*", "*from fixture setup*"])
+
+
+def test_a_failure_recorded_in_fixture_teardown_fails_the_teardown(pytester, otto_plugins) -> None:
+    """Nothing judged the collector after teardown, so this used to pass silently."""
+    body = """\
+import pytest
+
+@pytest.fixture
+def checked(expect):
+    yield
+    expect(False, msg="from fixture teardown")
+
+def test_uses_fixture(checked):
+    pass
+"""
+    result, reports = _run_recording(pytester, otto_plugins, test_fixture_teardown=body)
+    result.assert_outcomes(passed=1, errors=1)
+    assert ("call", "passed") in reports, reports
+    assert ("teardown", "failed") in reports, reports
+    result.stdout.fnmatch_lines(["*1 expectation(s) failed*", "*from fixture teardown*"])
+
+
+def test_setup_and_teardown_failures_are_each_reported_once(pytester, otto_plugins) -> None:
+    """The issue's reproducer: the call lists the setup failure, teardown only its own."""
+    body = """\
+import pytest
+
+@pytest.fixture
+def checked(expect):
+    expect(False, msg="from fixture setup")
+    yield
+    expect(False, msg="from fixture teardown")
+
+class TestExpFixture:
+    def test_fixture_expect(self, checked):
+        pass
+"""
+    result, reports = _run_recording(pytester, otto_plugins, test_fixture_both=body)
+    result.assert_outcomes(failed=1, errors=1)
+    assert ("call", "failed") in reports, reports
+    assert ("teardown", "failed") in reports, reports
+    assert result.stdout.str().count("1 expectation(s) failed") == 2
+
+
+def test_a_setup_failure_fails_every_retry_attempt(pytester, otto_plugins) -> None:
+    """Setup runs once, so its soft failure is part of every attempt's verdict."""
+    body = """\
+import pathlib
+
+import pytest
+
+COUNTER = pathlib.Path(__file__).with_name("attempts")
+
+@pytest.fixture
+def checked(expect):
+    expect(False, msg="from fixture setup")
+
+@pytest.mark.retry(2)
+def test_retried(checked, expect):
+    attempts = int(COUNTER.read_text()) if COUNTER.exists() else 0
+    COUNTER.write_text(str(attempts + 1))
+"""
+    result = run_inner(pytester, otto_plugins, test_fixture_retry=body)
+    result.assert_outcomes(failed=1)
+    assert (pytester.path / "attempts").read_text() == "2"
