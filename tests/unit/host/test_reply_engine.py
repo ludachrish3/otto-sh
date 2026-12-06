@@ -8,6 +8,7 @@ from pydantic import SecretStr
 from telnetlib3.stream_reader import TelnetReader
 
 from otto.host.host import CredentialExpect
+from otto.host.output_codec import ReadMatch
 from otto.host.session import (
     _PROMPT,
     ExecOutput,
@@ -606,3 +607,215 @@ async def test_a_coloured_prompt_s_leading_sequence_is_not_logged_as_a_line():
     assert reply.record is None
     assert reply.tail == ""
     assert sink == ["out"]
+
+
+# --- A caller's expect never splits otto's marker lines ---
+
+# A session id whose hex holds letters and digits a caller's pattern may match.
+_FIXED_ID = "a0a0a0a0a0a0"
+
+_ON_EACH_SESSION = pytest.mark.parametrize("terminal", [False, True], ids=["pipe", "terminal"])
+
+
+async def _fixed_session(terminal: bool) -> DialectStreamSession:
+    s = await opened_stream_session(session_id=_FIXED_ID, terminal=terminal)
+    assert s.markers.begin == f"__OTTO_{_FIXED_ID}_BEGIN__"
+    return s
+
+
+def _eol(terminal: bool) -> str:
+    return "\r\n" if terminal else "\n"
+
+
+def _on_answer(s: DialectStreamSession, answer: str, *chunks: str) -> None:
+    """Make the console print *chunks* once *answer* is typed: a command that waits for it.
+
+    Unanswered, the read finds nothing more and the silent fake ends it
+    with :exc:`asyncio.TimeoutError`, as a real command's budget would.
+    """
+
+    async def on_write(text: str) -> None:
+        if text == answer:
+            for chunk in chunks:
+                s.feed(chunk)
+
+    s.on_write = on_write
+
+
+@pytest.mark.asyncio
+@_ON_EACH_SESSION
+async def test_an_expect_matching_inside_the_begin_marker_is_still_answered(terminal):
+    s = await _fixed_session(terminal)
+    eol = _eol(terminal)
+    s.feed(s.markers.begin + eol)
+    s.feed("q-a: ")
+    _on_answer(s, "zzz\n", f"got-zzz{eol}", end_record(s.markers, 0) + eol)
+    reply = await _read(s, [], expects=[("a", "zzz\n")])  # no timeout
+    assert reply.began
+    assert reply.record is not None
+    assert s.shell.writes.count("zzz\n") == 1
+
+
+@pytest.mark.asyncio
+@_ON_EACH_SESSION
+async def test_an_expect_matching_the_fixed_part_of_a_marker_is_still_answered(terminal):
+    s = await _fixed_session(terminal)
+    eol = _eol(terminal)
+    s.feed(s.markers.begin + eol)
+    s.feed("q-N: ")
+    _on_answer(s, "y\n", f"done{eol}", end_record(s.markers, 0) + eol)
+    # Unescaped: a class that matches the N of BEGIN (and of END).
+    reply = await _read(s, [], expects=[("[y/N]", "y\n")])  # no timeout
+    assert reply.began
+    assert reply.record is not None
+    assert s.shell.writes.count("y\n") == 1
+
+
+async def _read_finished(
+    s: DialectStreamSession, chunks: list[str], expects=None
+) -> tuple[Reply, list[str]]:
+    """Read *chunks* as one command's reply, its log finished; return the reply and the log."""
+    for chunk in chunks:
+        s.feed(chunk)
+    sink: list[str] = []
+    line_log = s._line_log(sink.append)
+    reply = await s._read_reply(
+        PAYLOAD, ReplyEnd(), expects=expects, read=ExecOutput(), line_log=line_log
+    )
+    buffer = s._undo_terminal_mapping(reply.read.raw())
+    output = s._frame.parse_output(buffer, cmd="x", m=s.markers)
+    s._log_rest(line_log, sink.append, ended=reply.final_lines, tail=reply.tail, value=output)
+    return reply, sink
+
+
+@pytest.mark.asyncio
+@_ON_EACH_SESSION
+@pytest.mark.parametrize(
+    ("split", "pattern"),
+    [
+        (split, pattern)
+        for split in ("begin line", "end record")
+        for pattern in ("a", "_", "E", r"\d")
+        # An END record against "_" is the one residual, pinned on its own below.
+        if (split, pattern) != ("end record", "_")
+    ],
+)
+async def test_no_answer_is_written_for_text_inside_a_marker(split, pattern, terminal):
+    eol = _eol(terminal)
+    plain = await _fixed_session(terminal)
+    begin, out, record = plain.markers.begin + eol, f"out{eol}", end_record(plain.markers, 3) + eol
+    want, want_log = await _read_finished(plain, [begin, out, record])
+    cut_in = begin if split == "begin line" else record
+    for cut in range(1, len(cut_in)):
+        s = await _fixed_session(terminal)
+        halves = [cut_in[:cut], cut_in[cut:]]
+        chunks = [*halves, out, record] if split == "begin line" else [begin, out, *halves]
+        reply, log = await _read_finished(s, chunks, expects=[(pattern, "zzz\n")])
+        # Nothing of the BEGIN line is ever answered. The whole END record that
+        # follows it is the one residual for "_": its first two characters
+        # are answered (test_a_marker_cut_after_its_first_underscores_is_the_one_residual).
+        assert s.shell.writes.count("zzz\n") == (2 if pattern == "_" else 0), cut
+        assert reply.began, cut
+        assert reply.record is not None, cut
+        buffer = s._undo_terminal_mapping(reply.read.raw())
+        assert s._frame.extract_retcode(buffer, m=s.markers) == 3, cut
+        assert (reply.final_lines, reply.tail, log) == (want.final_lines, want.tail, want_log), cut
+
+
+@pytest.mark.asyncio
+@_ON_EACH_SESSION
+@pytest.mark.parametrize(
+    ("text", "pattern", "answers"),
+    [("sure? ", r"sure\? ", 1), ("sure__O", "sure__O", 0)],
+    ids=["question", "ends like a marker"],
+)
+async def test_an_expect_on_the_text_before_the_end_record_on_one_line_is_answered(
+    text, pattern, answers, terminal
+):
+    # A question is answered as its text arrives, before the record. Text
+    # held back as a marker that might be arriving, which the END record then
+    # follows, is never answered: the command has ended, and the shell would
+    # read the answer as a command.
+    s = await _fixed_session(terminal)
+    s.feed(s.markers.begin + _eol(terminal))
+    # No line end after the output: the END record follows it on its line.
+    s.feed(text + end_record(s.markers, 0) + _eol(terminal))
+    reply = await _read(s, [], expects=[(pattern, "y\n")])
+    assert reply.record is not None
+    assert reply.tail == text
+    assert s.shell.writes.count("y\n") == answers
+    buffer = s._undo_terminal_mapping(reply.read.raw())
+    assert s._frame.extract_retcode(buffer, m=s.markers) == 0
+    assert s._frame.parse_output(buffer, cmd="x", m=s.markers) == text
+
+
+@pytest.mark.asyncio
+@_ON_EACH_SESSION
+async def test_a_marker_cut_after_its_first_underscores_is_the_one_residual(terminal):
+    # An expect matching "_" ends a read at the END record's first and second
+    # characters, wherever the record was split on arrival (the expect comes
+    # before the record in the read's pattern, so it wins at the same start):
+    # those two are too short to be told from a question ending in "__" and
+    # are answered. The rest of the record is never answered, and the record
+    # and its return code are still read.
+    eol = _eol(terminal)
+    probe = await _fixed_session(terminal)
+    record = end_record(probe.markers, 3) + eol
+    for cut in range(1, len(record)):
+        s = await _fixed_session(terminal)
+        for chunk in (probe.markers.begin + eol, f"out{eol}", record[:cut], record[cut:]):
+            s.feed(chunk)
+        reply = await _read(s, [], expects=[("_", "zzz\n")])
+        assert s.shell.writes.count("zzz\n") == 2, cut
+        assert reply.began, cut
+        assert reply.record is not None, cut
+        buffer = s._undo_terminal_mapping(reply.read.raw())
+        assert s._frame.extract_retcode(buffer, m=s.markers) == 3, cut
+        assert reply.tail == "", cut
+
+
+@pytest.mark.asyncio
+@_ON_EACH_SESSION
+@pytest.mark.parametrize("question", ["name_", "name__"])
+async def test_a_question_ending_in_an_underscore_is_answered_at_once(question, terminal):
+    s = await _fixed_session(terminal)
+    eol = _eol(terminal)
+    s.feed(s.markers.begin + eol)
+    s.feed(question)
+    # The answer differs from the typed line (PAYLOAD), so only the answer feeds the rest.
+    _on_answer(s, "nm\n", eol, end_record(s.markers, 0) + eol)
+    reply = await _read(s, [], expects=[("name_", "nm\n")])  # no timeout
+    assert reply.record is not None
+    assert s.shell.writes.count("nm\n") == 1
+
+
+@pytest.mark.asyncio
+@_ON_EACH_SESSION
+async def test_a_lookahead_expect_is_answered_on_a_piece_that_also_holds_the_begin_line(
+    monkeypatch, terminal
+):
+    # A transport whose read hands the BEGIN line and the question back as one
+    # piece, ended by the expect: the lookahead's match is all in the text
+    # offered, so the expect that ended the read answers, though a search of
+    # that text alone (which lacks " more") finds no match.
+    s = await _fixed_session(terminal)
+    eol = _eol(terminal)
+    head = s.markers.begin + eol
+    rest = f" more{eol}"
+    record = end_record(s.markers, 0)
+    reads = [
+        ReadMatch(data=f"{head}ask", start=len(head), names=frozenset({"expect_0"})),
+        ReadMatch(data=rest, start=len(rest) - 1, names=frozenset({"newline"})),
+        ReadMatch(data=record, start=0, names=frozenset({"sentinel"})),
+    ]
+
+    async def read_transport_match(*, pattern):
+        if not reads:
+            raise asyncio.TimeoutError("nothing scripted")
+        return reads.pop(0)
+
+    monkeypatch.setattr(s, "read_transport_match", read_transport_match)
+    reply = await _read(s, [], expects=[("ask(?= more)", "y\n")])
+    assert reply.began
+    assert reply.record is not None
+    assert s.shell.writes.count("y\n") == 1

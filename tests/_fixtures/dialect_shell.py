@@ -51,10 +51,13 @@ import asyncio
 import re
 from collections import deque
 from collections.abc import Awaitable, Callable
+from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 from pydantic import SecretStr
 
+from otto.host import session as session_module
 from otto.host.command_frame import _PROBE_VAR, READY_SUFFIX, RECOVER_SUFFIX
 from otto.host.output_codec import PatternReader, ReadMatch
 from otto.host.secret_wire import reveal
@@ -445,12 +448,19 @@ class DialectStreamSession(_PatternReaderTransport, DialectSession):
 
 
 async def opened_stream_session(
-    shell: DialectShell | None = None, **session_kw: Any
+    shell: DialectShell | None = None, *, session_id: str | None = None, **session_kw: Any
 ) -> DialectStreamSession:
     """A :class:`DialectStreamSession` over *shell*, opened and handshaken.
 
     *session_kw* reaches ``ShellSession.__init__`` (``terminal=``, ``command_frame=``).
+    *session_id* fixes the id the session mints its markers from (hex, as a
+    minted one is), for a test whose input must hit chosen characters of them.
     """
-    session = DialectStreamSession(shell or DialectShell(), **session_kw)
+    if session_id is None:
+        session = DialectStreamSession(shell or DialectShell(), **session_kw)
+    else:
+        minted = SimpleNamespace(uuid4=lambda: SimpleNamespace(hex=session_id))
+        with mock.patch.object(session_module, "uuid", minted):
+            session = DialectStreamSession(shell or DialectShell(), **session_kw)
     await session._ensure_initialized()
     return session

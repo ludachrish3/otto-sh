@@ -61,7 +61,7 @@ DEBUG    TelnetSession@<session>: framed write cmd='kernel uptime'              
          payload='__OTTO_<session>_BEGIN__\rkernel
          uptime\rretval\r__OTTO_<session>_END__\r'
 DEBUG    TelnetSession@<session>: begin marker matched on                             session.py:<n>
-         chunk='\x1b[1;31m__OTTO_<session>_BEGIN__: command not found\r\n'
+         line='\x1b[1;31m__OTTO_<session>_BEGIN__: command not found\r\n'
 INFO     @zephyr37_fat > | Uptime: <n> ms                                                host.py:<n>
 DEBUG    TelnetSession@<session>: run_cmd done cmd='kernel uptime' retcode=0          session.py:<n>
          output_len=<n> buffer=': command not found\r\n\x1b[m\x1b[1;32m~$
