@@ -1851,6 +1851,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         see :ref:`concurrent-transfers`.
         """
         from .transfer import aggregate_transfer
+        from .transfer.base import refuse_basename_collisions
 
         files = self._as_sources(src_files)
         if user is not None:
@@ -1861,6 +1862,12 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
             )
         if is_dry_run():
             return self._dry_run_transfer("GET", files, dest_dir)
+        # Checked here, not left to parent.get: every source stages to
+        # ``stage / f.name``, so two that share a basename would already have
+        # overwritten each other on the parent before parent.get could see them.
+        refused = refuse_basename_collisions(files)
+        if refused is not None:
+            return refused
         await self._ensure_running()
 
         stage = self._stage_dir(await ensure_private_root(self.parent), self.container_id)
