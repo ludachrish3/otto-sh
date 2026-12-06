@@ -490,17 +490,16 @@ async def test_attach_launches_yields_and_cleans_up():
         # The lock is held: the underlying session names this shell.
         assert inner._app_shell is shell
 
-    # Launch framed, then quit, then the recovery probe, in order.
+    # Launch framed, then quit, and nothing after it: the leave read the
+    # application's END record instead of probing the shell.
     writes = _writes(inner)
     frame = BashFrame().frame("mysql", m=inner.markers)
     launch_at, quit_at = writes.index(frame), writes.index("quit\n")
     assert launch_at < quit_at
     assert writes.count(frame) == writes.count("quit\n") == 1
     assert len(_launch_writes(writes)) == 1
-    assert any(_is_recovery_probe(w) for w in writes[quit_at + 1 :])
-    # The graceful path confirmed the POSIX shell is back (confirm-only, no
-    # interrupt — sending Ctrl+C/SIGINT here can race the app's own exit).
-    assert "\x03" not in writes
+    assert writes[quit_at + 1 :] == []
+    assert shell.exit_status == 0
     assert inner.alive
     assert not inner._needs_recovery
     # Lock always released on exit.
@@ -763,15 +762,31 @@ def _no_record_left(inner: DialectStreamSession) -> bool:
 # leaving the app — every exit confirms the shell, or leaves it flagged or dead
 # --------------------------------------------------------------------------- #
 @pytest.mark.asyncio
-@pytest.mark.parametrize("end_with_probe", [False, True], ids=["end_first", "end_with_probe"])
-async def test_a_clean_exit_reads_the_end_record_and_two_runs_are_exact(end_with_probe):
-    session, inner = await _demo(end_with_probe=end_with_probe)
-    async with DemoShell(session):
+async def test_a_clean_exit_reads_the_end_record_and_two_runs_are_exact():
+    session, inner = await _demo()
+    async with DemoShell(session) as shell:
         pass
     assert inner.alive
     assert not inner._needs_recovery
     assert inner._reader.unmatched == "\n"
     assert "\x03" not in _writes(inner)
+    assert shell.exit_status == 0
+    await _two_exact_runs(session)
+
+
+@pytest.mark.asyncio
+async def test_an_end_record_that_comes_only_with_a_probe_is_not_waited_for_past_the_leave():
+    # The record is held until a probe is written: the leave's read of it
+    # times out, and the leave interrupts the application and confirms the
+    # shell, whose probe reply carries the record.
+    session, inner = await _demo(end_with_probe=True)
+    async with DemoShell(session) as shell:
+        pass
+    assert inner.alive
+    assert not inner._needs_recovery
+    assert inner._reader.unmatched == "\n"
+    assert "\x03" in _writes(inner)
+    assert shell.exit_status is None
     await _two_exact_runs(session)
 
 
@@ -802,7 +817,8 @@ class _StayShell(DemoShell):
 @pytest.mark.asyncio
 async def test_a_confirm_that_fails_leaves_the_session_dead_and_refused(monkeypatch):
     confirms_fail_fast(monkeypatch)
-    session, inner = await _demo()
+    # The application ignores the quit line and survives the interrupt that follows.
+    session, inner = await _demo(app_dies_on_interrupt=False)
     async with _StayShell(session):
         pass
     assert not inner.alive
@@ -930,9 +946,45 @@ async def test_an_exit_cancelled_in_its_quit_write_leaves_the_session_flagged():
 
 
 @pytest.mark.asyncio
-async def test_an_exit_cancelled_in_its_confirm_leaves_the_session_flagged():
+async def _silent_leave(session, inner: DialectStreamSession) -> asyncio.Task:
+    """Leave a ``_StayShell`` whose application never answers: every read of the leave waits."""
+
+    async def attach() -> None:
+        async with _StayShell(session):
+            inner.block_when_silent = True
+
+    return asyncio.create_task(attach())
+
+
+@pytest.mark.asyncio
+async def test_an_exit_cancelled_while_it_waits_for_the_end_leaves_the_session_flagged():
     session, inner = await _demo()
-    await _cancel_exit_at(inner, session, lambda text: probe_marker(text) is not None)
+    task = await _silent_leave(session, inner)
+    # The first read that waits is the look at what is pending; the cancel
+    # lands in the wait that follows the quit line.
+    while "stay\n" not in _writes(inner):
+        await inner.blocked.wait()
+        inner.blocked.clear()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert _writes(inner).count("stay\n") == 1
+    assert inner._needs_recovery
+    assert inner._app_shell is None
+
+
+@pytest.mark.asyncio
+async def test_an_exit_cancelled_while_it_looks_at_what_is_pending_types_nothing_and_is_flagged():
+    session, inner = await _demo()
+    task = await _silent_leave(session, inner)
+    await inner.blocked.wait()
+    assert "stay\n" not in _writes(inner)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert "stay\n" not in _writes(inner)
+    assert inner._needs_recovery
+    assert inner._app_shell is None
 
 
 @pytest.mark.asyncio
@@ -1128,6 +1180,8 @@ async def test_per_session_override_is_not_clobbered_by_the_default():
     session._app_cmd = AsyncMock(return_value=AppReply(text="", status=None))
     session._app_output = lambda text, *, line_ending: text
     sh = _Shell(session, timeout=120.0)
+    # cmd() runs only for the application that holds the session.
+    session._session._app_shell = sh
     await sh.cmd("1+1")
     # cmd() passed no timeout, so it must use the session's 120.0 — not the class default.
     assert session._app_cmd.await_args.kwargs["timeout"] == 120.0
@@ -1355,13 +1409,11 @@ async def _exiting_demo(**shell_kw) -> tuple[RecordingHostSession, DialectStream
 
 
 def _typed_nothing_at_exit(inner: DialectStreamSession, last_line: str) -> None:
-    """The exit typed neither the quit line nor an interrupt: only recovery probes."""
+    """The exit typed nothing at all: *last_line*, the application's, is the last write."""
     writes = _writes(inner)
     assert "quit\n" not in writes
     assert "\x03" not in writes
-    after = writes[len(writes) - writes[::-1].index(last_line) :]
-    assert after
-    assert all(_is_recovery_probe(w) for w in after)
+    assert writes[-1] == last_line
 
 
 @pytest.mark.asyncio
@@ -1412,33 +1464,36 @@ async def test_app_written_crlf_under_onlcr_is_logged_once_and_reduced_once():
 
 
 @pytest.mark.asyncio
-async def test_an_end_record_already_unread_is_seen_by_the_first_cmd_and_the_exit_confirms():
+async def test_an_end_record_already_unread_is_seen_by_the_first_cmd_and_the_exit_types_nothing():
     session, inner = await _exiting_demo()
     async with DemoShell(session) as shell:
         inner.feed(inner.shell.app_exits(2))
         with pytest.raises(AppShellExitedError) as caught:
             await shell.cmd("SELECT 1")
-    assert "SELECT 1\n" in _writes(inner)
+    # The record had arrived: the line is not typed, and neither is the quit.
+    assert "SELECT 1\n" not in _writes(inner)
     error = caught.value
     assert (error.command, error.retcode, error.output) == ("SELECT 1", 2, "")
-    _typed_nothing_at_exit(inner, "SELECT 1\n")
+    (launch_at,) = _launch_writes(_writes(inner))
+    _typed_nothing_at_exit(inner, _writes(inner)[launch_at])
     assert inner.alive
     assert not inner._needs_recovery
     await _two_exact_runs(session)
 
 
 @pytest.mark.asyncio
-async def test_a_stray_line_that_blocks_the_shell_leaves_the_session_dead_and_refused(
-    monkeypatch,
-):
-    confirms_fail_fast(monkeypatch)
+async def test_a_line_that_would_block_the_shell_is_not_typed_once_the_end_has_arrived():
+    # Before the pending END record was looked at, "cat" reached the shell,
+    # blocked it, and the session was found dead; now it is never typed.
     session, inner = await _exiting_demo(stray_blocks=frozenset({"cat\n"}))
     async with DemoShell(session) as shell:
         inner.feed(inner.shell.app_exits(2))
-        with pytest.raises(AppShellExitedError):
+        with pytest.raises(AppShellExitedError) as caught:
             await shell.cmd("cat")
-    assert not inner.alive
-    await _refused(session)
+    assert caught.value.retcode == 2
+    assert "cat\n" not in _writes(inner)
+    assert inner.alive
+    await _two_exact_runs(session)
 
 
 class _UnanchoredShell(DemoShell):
@@ -1474,7 +1529,7 @@ async def test_a_later_cmd_raises_a_new_error_and_types_nothing():
 
 
 @pytest.mark.asyncio
-async def test_the_exit_of_an_exited_shell_types_only_the_probe_and_two_runs_are_exact():
+async def test_the_exit_of_an_exited_shell_types_nothing_and_two_runs_are_exact():
     session, inner = await _exiting_demo()
     async with DemoShell(session) as shell:
         with pytest.raises(AppShellExitedError):
@@ -1482,51 +1537,6 @@ async def test_the_exit_of_an_exited_shell_types_only_the_probe_and_two_runs_are
     _typed_nothing_at_exit(inner, "bye\n")
     assert _no_record_left(inner)
     await _two_exact_runs(session)
-
-
-@pytest.mark.asyncio
-async def test_a_failure_in_that_exit_leaves_the_session_flagged_and_the_error_surfaces():
-    session, inner = await _exiting_demo()
-
-    async def on_write(text: str) -> None:
-        if _is_recovery_probe(text):
-            raise OSError("write failed")
-
-    async def attach() -> None:
-        async with DemoShell(session) as shell:
-            with pytest.raises(AppShellExitedError):
-                await shell.cmd("bye")
-            inner.on_write = on_write
-
-    with pytest.raises(OSError, match="write failed"):
-        await attach()
-    assert inner._needs_recovery
-    assert inner._app_shell is None
-
-
-@pytest.mark.asyncio
-async def test_a_cancellation_in_that_exit_leaves_the_session_flagged():
-    session, inner = await _exiting_demo()
-    held = asyncio.Event()
-
-    async def on_write(text: str) -> None:
-        if _is_recovery_probe(text):
-            held.set()
-            await asyncio.Event().wait()
-
-    async def attach() -> None:
-        async with DemoShell(session) as shell:
-            with pytest.raises(AppShellExitedError):
-                await shell.cmd("bye")
-            inner.on_write = on_write
-
-    task = asyncio.create_task(attach())
-    await held.wait()
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    assert inner._needs_recovery
-    assert inner._app_shell is None
 
 
 @pytest.mark.asyncio
@@ -1730,7 +1740,11 @@ async def _cancelled_cmd(inner: DialectStreamSession, shell: DemoShell) -> None:
     """Cancel ``cmd("show")`` while its read waits for the application."""
     inner.block_when_silent = True
     task = asyncio.create_task(shell.cmd("show"))
-    await inner.blocked.wait()
+    # The first read that waits is the look at what is pending; the cancel
+    # lands in the read that follows the line.
+    while "show\n" not in _writes(inner):
+        await inner.blocked.wait()
+        inner.blocked.clear()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -2140,15 +2154,20 @@ def _unread_once(monkeypatch, inner: DialectStreamSession, text: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_bracketed_cmd_timeout_logs_nothing_from_its_end_record_on(demo, monkeypatch):
+async def test_a_bracketed_cmd_timeout_whose_take_holds_the_end_record_reports_the_exit(
+    demo, monkeypatch
+):
     session, inner, _commands, outputs = demo
     async with DemoShell(session) as shell:
         record = end_record(inner.markers, 4)
+        # The look before the line consumes nothing: the one take is the timeout's.
         _unread_once(monkeypatch, inner, f"a\n{record}\nb\n")
         before = len(outputs)
-        with pytest.raises(AppShellTimeoutError):
+        with pytest.raises(AppShellExitedError) as caught:
             await shell.cmd("show")
+        # Nothing from the record on is logged.
         assert _texts(outputs[before:]) == ["a"]
+    assert (caught.value.retcode, caught.value.output) == (4, "a")
 
 
 @pytest.mark.asyncio

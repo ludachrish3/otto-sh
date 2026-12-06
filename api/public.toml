@@ -673,6 +673,9 @@ positional = ["message"]
 [symbols."otto.host.app_shell:AppShellLaunchError"]
 positional = ["message"]
 
+[symbols."otto.host.app_shell:AppShellStatusError"]
+positional = ["message"]
+
 [symbols."otto.host.app_shell:AppShell.cmd"]
 positional = ["text"]
 

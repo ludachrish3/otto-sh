@@ -572,10 +572,13 @@ class CommandFrame(ABC):
     def clean_output(self, text: str) -> str:
         """Return *text*, raw output with the terminal mapping undone, less what the shell adds.
 
-        The one per-line cleaning of a streaming dialect: the session applies
-        it to each line before logging it, so a dialect whose ``parse_output``
-        removes bytes the shell adds to the output removes them through this
-        too. The default removes nothing.
+        The one cleaning of a streaming dialect: the session applies it to
+        each line before logging it, and :meth:`output_of` applies it to a
+        whole body of output and to a bare line ending, so a dialect whose
+        ``parse_output`` removes bytes the shell adds to the output removes
+        them through this too. A custom frame's ``clean_output`` must be
+        safe on any of those: one line, many lines, or a line ending alone.
+        The default removes nothing.
         """
         return text
 

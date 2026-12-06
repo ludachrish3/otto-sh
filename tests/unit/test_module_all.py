@@ -63,6 +63,7 @@ FIRST_ALL = {
         "AppShellActiveError",
         "AppShellExitedError",
         "AppShellLaunchError",
+        "AppShellStatusError",
         "AppShellTimeoutError",
         "Parsed",
         "apply_parse",

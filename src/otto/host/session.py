@@ -90,6 +90,7 @@ from .output_codec import (
     _otto_groups_in,
     bounded_pattern,
     finish_character,
+    held_bytes,
     is_bounded,
     match_ending_at_end,
     match_names,
@@ -127,6 +128,7 @@ from .userland import (
 if TYPE_CHECKING:
     from asyncssh import SSHClientConnection
 
+    from .app_shell import AppShell
     from .connections import ConnectionManager
     from .console import ConsoleClient
     from .host import Host
@@ -459,6 +461,17 @@ class ExecLog:
             self.context.log_command(self.context.command, self.context.mode)
 
 
+def _echo_length(line: str, echo: str | None) -> int:
+    """Return the length of *line*, a complete raw line, when it is the echo of *echo*; else 0.
+
+    The line's ANSI sequences, its line end and trailing CRs are ignored.
+    The one test of an echo, for a read and for a timed-out read's text.
+    """
+    if echo is None or not line:
+        return 0
+    return len(line) if _ANSI_RE.sub("", line.removesuffix("\n")).rstrip("\r") == echo else 0
+
+
 def resolve_exec_log(
     *,
     cmd: str,
@@ -494,7 +507,8 @@ def begin_exec_log(
 
     The one opening of an attempt's log, so no attempt resolves without
     announcing or announces what it did not resolve. The arguments are
-    :func:`resolve_exec_log`'s.
+    :func:`resolve_exec_log`'s. An application's ``cmd()`` is the one caller
+    that resolves on its own: its line is announced only when it is typed.
     """
     xl = resolve_exec_log(
         cmd=cmd, mode=mode, log_command=log_command, log_output=log_output, exec_input=exec_input
@@ -711,7 +725,11 @@ async def _log_and_ask(  # noqa: PLR0913 — each keyword is one thing the handl
     """
     refuse_if_local_terminal_would_cut(session, text + "\n", host=host)
     _refuse_answers_cut(session, expects, host=host)
-    xl = begin_exec_log(text, mode, log_command, log_output, exec_input=None)
+    # Resolved now, announced only when the line is typed (not for an
+    # application whose end had already arrived).
+    xl = resolve_exec_log(
+        cmd=text, mode=mode, log_command=log_command, log_output=log_output, exec_input=None
+    )
     return await session._app_cmd(  # noqa: SLF001 -- this module's own session
         text=text,
         prompt=prompt,
@@ -721,6 +739,7 @@ async def _log_and_ask(  # noqa: PLR0913 — each keyword is one thing the handl
         ended=ended,
         on_output=_sink_for(xl.context.log_output, xl.context.mode),
         redact=xl.redact,
+        announce=xl.announce,
     )
 
 
@@ -1277,13 +1296,13 @@ class _WorkShell(enum.Enum):
 
 
 class AppLeave(enum.Enum):
-    """What ``ShellSession._leave_app`` types, other than a quit line, before it confirms."""
+    """How ``ShellSession._leave_app`` leaves an application, when not by its quit line."""
 
     INTERRUPT = "interrupt"
     """The application is in an unknown state, so it is interrupted and the shell confirmed."""
 
     NOTHING = "nothing"
-    """The application is known to have exited, so nothing is typed and the shell confirmed."""
+    """A read already consumed the application's END record, so nothing is typed or read."""
 
 
 class _ReadHookGuard:
@@ -1459,11 +1478,15 @@ class ShellSession(ABC, _ReadHookGuard):
         # warns once, never re-snapshots, and the exec pool closes it.
         self._exec_baseline_lost = False
         # App-shell lock: the AppShell instance currently attached to this
-        # session, or None. Typed `object` (not AppShell) to avoid an import
-        # cycle — session.py must not import app_shell at module load. While
+        # session, or None. AppShell is imported only for type checking:
+        # session.py must not import app_shell at module load. While
         # set, run_cmd refuses to type its sentinel command frame into the app
         # (see the guard at the top of run_cmd); raw send/expect stay usable.
-        self._app_shell: object | None = None
+        self._app_shell: "AppShell | None" = None
+        # The application most recently launched here (HostSession.last_app):
+        # kept on the shell session so every handle of it reads one value;
+        # set when a launch succeeds, never cleared.
+        self._last_app: "AppShell | None" = None
         # Whether the open reached this shell by a switch (a login-proxy hop
         # or a switch to the user), so another shell sits underneath it; the
         # shell-local mark a pooled such session carries (the frame's
@@ -1789,6 +1812,18 @@ class ShellSession(ABC, _ReadHookGuard):
         in :ref:`session-transport-hooks`.
         """
         ...
+
+    async def _arrived_unread(self) -> str:
+        """Return what has already arrived and no read has returned yet, consuming nothing.
+
+        An optional hook, called before a line is typed to an application
+        on a frame that reports its end: an END record in what this returns
+        means the application has already ended, so the line is not typed
+        (it would reach the shell). It never waits, and the next read still
+        returns all of it, in order. This default returns ``""``: otto
+        cannot look, and the line is typed as it always was.
+        """
+        return ""
 
     async def _refused_login(self) -> Exception | None:
         """Name a refused login from the output the failed handshake left behind, or ``None``.
@@ -2678,6 +2713,7 @@ class ShellSession(ABC, _ReadHookGuard):
         ended: Callable[[int], None],
         on_output: Callable[[str], None] | None = None,
         redact: bool = False,
+        announce: Callable[[], None] | None = None,
     ) -> "AppReply":
         """Type *text* to the attached application.
 
@@ -2709,33 +2745,127 @@ class ShellSession(ABC, _ReadHookGuard):
             gated=False,
             echo=text if self.reads_a_terminal else None,
         )
+        return await self._app_exchange(
+            text + "\n",
+            end,
+            expects=expects,
+            timeout=timeout,
+            ended=ended,
+            on_output=on_output,
+            redact=redact,
+            announce=announce,
+        )
+
+    async def _app_exchange(
+        self,
+        line: str,
+        end: "ReplyEnd",
+        *,
+        expects: list[Expect] | None,
+        timeout: float,
+        ended: Callable[[int], None],
+        on_output: Callable[[str], None] | None,
+        redact: bool = False,
+        announce: Callable[[], None] | None = None,
+    ) -> "AppReply":
+        """Type *line* to the attached application and read its reply, unless it has ended.
+
+        The one exchange with an application, for a line (:meth:`_app_cmd`)
+        and for its quit line (:meth:`_read_app_end`). When *end* reads the
+        END record, what has already arrived is looked at first
+        (:meth:`_app_end_pending`): an END record there means the
+        application has ended, so nothing is typed, *announce* does not run,
+        and the read takes the application's last text and its record from
+        what arrived, whatever prompt is in it. Otherwise *announce* (the
+        line's log) runs and one read (:meth:`_read_reply`) writes *line*
+        and reads to *end*. Either way :meth:`_app_reply_of` finishes it,
+        and the read is bounded by *timeout* through :meth:`_run_bounded`
+        without a stop. A timeout whose take already holds the END record
+        is the application's end after all, and is returned as one.
+
+        Raises:
+            asyncio.TimeoutError: neither the prompt nor the END record came
+                within *timeout*.
+            asyncio.IncompleteReadError: or another lost-transport error; the
+                session is marked dead.
+        """
         answers: list[Expect | CredentialExpect] | None = None if expects is None else [*expects]
+        reads: list[ExecOutput] = []
 
         async def step(
             sink: Callable[[str], None], output: "ExecOutput", line_log: "OutputLog"
         ) -> "AppReply":
-            reply = await self._read_reply(
-                text + "\n", end, expects=answers, read=output, line_log=line_log, redact=redact
-            )
-            status: int | None = None
-            if reply.record is not None:
-                status = self._end_record_status(reply.read.raw())
-                ended(status)
-            self._log_rest(line_log, sink, ended=reply.final_lines, tail=reply.tail, value=None)
-            return AppReply(text=reply.body, status=status)
+            reads.append(output)
+            if end.record and await self._app_end_pending():
+                # Nothing is typed: an answer or the line would reach the shell.
+                reply = await self._read_reply(
+                    "",
+                    dataclasses.replace(end, prompt=None, echo=None),
+                    expects=None,
+                    read=output,
+                    line_log=line_log,
+                    redact=redact,
+                )
+            else:
+                if announce is not None:
+                    announce()
+                reply = await self._read_reply(
+                    line, end, expects=answers, read=output, line_log=line_log, redact=redact
+                )
+            return self._app_reply_of(reply, line_log, sink, ended)
 
-        result = await self._run_bounded(
-            step,
-            cmd=text,
-            timeout=timeout,
-            on_output=on_output,
-            lost=self._lost_dead,
-            framed=False,
-            stops=False,
-            record=end.record,
-        )
+        try:
+            result = await self._run_bounded(
+                step,
+                cmd=line.removesuffix("\n"),
+                timeout=timeout,
+                on_output=on_output,
+                lost=self._lost_dead,
+                framed=False,
+                stops=False,
+                record=end.record,
+            )
+        except asyncio.TimeoutError:
+            raw = reads[0].raw() if reads else ""
+            at = self._end_match_in(raw) if end.record else None
+            if at is None:
+                raise
+            # The take after the budget ran out holds the END record: the
+            # application had ended. Its complete lines before the record
+            # were logged with the timeout's.
+            status = self._end_record_status(raw)
+            ended(status)
+            # The echo is dropped as the read drops it: the first complete line.
+            first = raw[: raw.find("\n") + 1] if "\n" in raw[: at.start()] else ""
+            return AppReply(text=raw[_echo_length(first, end.echo) : at.start()], status=status)
         # Without stops nothing renders a result: every abnormal end raises.
         return cast("AppReply", result)
+
+    async def _app_end_pending(self) -> bool:
+        """Whether the application's END record has arrived and is unread (:meth:`_arrived_unread`).
+
+        Nothing is consumed: the read that follows sees all of it.
+        """
+        return self._end_match_in(await self._arrived_unread()) is not None
+
+    def _app_reply_of(
+        self,
+        reply: "Reply",
+        line_log: "OutputLog",
+        sink: Callable[[str], None],
+        ended: Callable[[int], None],
+    ) -> "AppReply":
+        """Finish an application's read: record its end, then log the rest, then the reply.
+
+        The status is given to *ended* BEFORE anything is logged, so a log
+        sink that raises costs log lines, never the recorded end.
+        """
+        status: int | None = None
+        if reply.record is not None:
+            status = self._end_record_status(reply.read.raw())
+            ended(status)
+        self._log_rest(line_log, sink, ended=reply.final_lines, tail=reply.tail, value=None)
+        return AppReply(text=reply.body, status=status)
 
     async def _leave_app(
         self,
@@ -2744,53 +2874,161 @@ class ShellSession(ABC, _ReadHookGuard):
         deadline: float,
         announce: Callable[[], None] | None = None,
         written: bool = True,
-    ) -> None:
-        """Leave the application this session runs, then confirm the shell is back.
+        wait: float | None = None,
+        on_output: Callable[[str], None] | None = None,
+        ended: Callable[[int], None] | None = None,
+    ) -> "AppReply | None":
+        """Leave the application this session runs, so that the shell is back.
 
         *typing* picks what is typed first. A ``str`` is the application's
-        quit line: *announce* (its log delivery) runs, then, when *written*
-        (false under a dry run, which writes and reads nothing), the session
-        must be alive, the line is written and the shell is confirmed
-        within *deadline*. No interrupt is sent on this path: a SIGINT
-        racing the application's own exit can interrupt its stdin read and
-        discard the quit line, wedging it at its prompt (every recovery
-        probe then reads as its input), so only the confirm runs, with a
-        load-tolerant *deadline*. The line is written past ``send``'s
-        readiness check, which would see the flag below and interrupt the
-        application before the quit was typed.
+        quit line. Under a dry run (*written* false) *announce*, its log
+        delivery, runs and nothing is written or read.
+
+        With *wait* (the frame reports the application's end) the leave reads
+        the application's END record instead of probing the shell
+        (:meth:`_read_app_end`): nothing is typed when the record has
+        already arrived, else the quit line is typed once and read to the
+        record within *wait*; *ended* is given the status, and the status
+        and the text read before the record come back as an
+        :class:`AppReply`. An application that does not end within *wait*
+        is interrupted (:meth:`_interrupt_app`, within *deadline*), and
+        ``None`` comes back.
+
+        Without *wait*, *announce* runs, the session must be alive, the line
+        is written and the shell is confirmed within *deadline*. No
+        interrupt is sent on this path: a SIGINT racing the application's
+        own exit can interrupt its stdin read and discard the quit line,
+        wedging it at its prompt (every recovery probe then reads as its
+        input), so only the confirm runs, with a load-tolerant *deadline*.
+        The line is written past ``send``'s readiness check, which would see
+        the flag below and interrupt the application before the quit was
+        typed.
 
         ``AppLeave.INTERRUPT`` is for an application in an unknown state
-        (a prompt wait timed out): it is interrupted and the shell
-        confirmed (``_recover_session``), with no graceful quit.
-        ``AppLeave.NOTHING`` is for an application known to have exited (its
-        END record was read): nothing is typed, the shell is only confirmed.
+        (a prompt wait timed out): :meth:`_interrupt_app`, with no graceful
+        quit. ``AppLeave.NOTHING`` is for an application whose END record a
+        read already consumed: the shell is where a finished framed command
+        leaves it, so nothing is typed at all, and a flag a cancelled read
+        left stays for the next use.
 
         The session is flagged for recovery before anything that can raise
-        or await, and the flag is cleared only once the confirm returned
-        with the session alive: an exception or a cancellation anywhere in
-        here (the announcement's included) leaves it flagged, so its next
-        use recovers first, and an unread END record never reaches a
-        command.
+        or await, and the flag is cleared only once the leave ended with the
+        session alive: an exception or a cancellation anywhere in here (the
+        announcement's included) leaves it flagged, so its next use recovers
+        first, and an unread END record never reaches a command. The one
+        exception is a failure after the END record was read and recorded:
+        the shell is then known to be back.
         """
         if isinstance(typing, AppLeave):
             # A dead session is typed nothing at all: not the interrupt, not
             # the probe.
             self._require_alive()
-        self._needs_recovery = True
         if typing is AppLeave.NOTHING:
-            await self._confirm_recovered(deadline=deadline)
-        elif typing is AppLeave.INTERRUPT:
-            await self._recover_session(deadline=deadline)
-        else:
-            if announce is not None:
-                announce()
-            if not written:
-                return
+            return None
+        if typing is AppLeave.INTERRUPT:
+            await self._interrupt_app(deadline)
+            return None
+        self._needs_recovery = True
+        if written and wait is not None:
             self._require_alive()
-            await self.write_transport(data=typing)
-            await self._confirm_recovered(deadline=deadline)
+            return await self._read_app_end(
+                typing,
+                announce=announce,
+                wait=wait,
+                deadline=deadline,
+                on_output=on_output,
+                ended=ended,
+            )
+        if announce is not None:
+            announce()
+        if not written:
+            return None
+        self._require_alive()
+        await self.write_transport(data=typing)
+        await self._confirm_recovered(deadline=deadline)
         if self._alive:
             self._needs_recovery = False
+        return None
+
+    async def _interrupt_app(self, deadline: float) -> None:
+        """Interrupt the application and confirm the shell within *deadline*, or leave it dead.
+
+        Flagged first, and the flag cleared only once the shell confirmed
+        (:meth:`_recover_session`): a cancellation or a failure in it leaves
+        the session to be recovered by its next use.
+        """
+        self._needs_recovery = True
+        await self._recover_session(deadline=deadline)
+        if self._alive:
+            self._needs_recovery = False
+
+    async def _read_app_end(
+        self,
+        quit_line: str,
+        *,
+        announce: Callable[[], None] | None,
+        wait: float,
+        deadline: float,
+        on_output: Callable[[str], None] | None,
+        ended: Callable[[int], None] | None,
+    ) -> "AppReply | None":
+        """Read the application's END record, typing *quit_line* only when it has not arrived.
+
+        The normal leave on a frame that reports an application's end
+        (:meth:`_leave_app` with *wait*), entered with the session flagged.
+        The flag is cleared (the read's readiness would otherwise interrupt
+        the application) and :meth:`_app_exchange` types the quit line, or
+        nothing when the END record has already arrived, and reads to the
+        record within *wait*; what follows the record stays unread. A read
+        that does not end within *wait* logs a warning and interrupts the
+        application (:meth:`_interrupt_app`, within *deadline*); a lost
+        transport leaves the session dead; either way ``None`` comes back.
+        Anything else raised leaves a live session flagged, unless the END
+        record was already read.
+        """
+        recorded: list[int] = []
+
+        def record(status: int) -> None:
+            recorded.append(status)
+            if ended is not None:
+                ended(status)
+
+        end = ReplyEnd(
+            record=True,
+            prompt=None,
+            gated=False,
+            echo=quit_line.removesuffix("\n") if self.reads_a_terminal else None,
+        )
+        self._needs_recovery = False
+        try:
+            return await self._app_exchange(
+                quit_line,
+                end,
+                expects=None,
+                timeout=wait,
+                ended=record,
+                on_output=on_output,
+                announce=announce,
+            )
+        except (TimeoutError, asyncio.TimeoutError):
+            logger.warning(
+                f"{self._log_tag}: the application did not end within {wait}s of its quit "
+                f"line {quit_line.removesuffix(chr(10))!r}; interrupting it"
+            )
+            await self._interrupt_app(deadline)
+            return None
+        except tuple(self._connection_lost_errors()):
+            # _lost_dead marked the session dead: nothing more is typed.
+            app = type(self._app_shell).__name__ if self._app_shell is not None else "app"
+            logger.warning(
+                f"{self._log_tag}: {app}: the connection was lost while the application was "
+                f"quitting; its exit status is unknown"
+            )
+            return None
+        except BaseException:
+            if self._alive and not recorded:
+                self._needs_recovery = True
+            raise
 
     async def _run_bounded(
         self,
@@ -2850,7 +3088,13 @@ class ShellSession(ABC, _ReadHookGuard):
             # command needs no separate branch.
             return await result_within(step(sink, output, line_log), timeout=timeout)
         except asyncio.TimeoutError:
-            unread = await self._feed_unread(output, record=record)
+            try:
+                unread = await self._feed_unread(output, record=record)
+            except asyncio.CancelledError as exc:
+                # Cancelled while taking what the reader held: the stop a
+                # cancel gets, never deferred.
+                await self._stop_cancelled(exc, restore=restore, disposable=disposable)
+                raise
             await self._stop_under_bound(restore=restore, disposable=disposable)
             result = timed_out_result(cmd=cmd, timeout=timeout, output=output)
             if line_log.holds:
@@ -2875,15 +3119,7 @@ class ShellSession(ABC, _ReadHookGuard):
                 f"on {refused.expect.host or 'this host'}"
             ) from None
         except asyncio.CancelledError as exc:
-            # The command is stopped before the cancel returns, by the stop a
-            # timeout gets, with this cancellation held: it is the one the
-            # stop re-raises, whatever else lands while the stop runs, and the
-            # stop is cut by its bound and the teardown deadline.
-            from ..lifecycle import held_cancellation
-
-            await self._stop_under_bound(
-                restore=restore, held=held_cancellation(exc), disposable=disposable
-            )
+            await self._stop_cancelled(exc, restore=restore, disposable=disposable)
             raise
         except tuple(self._connection_lost_errors()) as exc:
             # Same class of event either way — the transport is gone: EOF on
@@ -2896,6 +3132,26 @@ class ShellSession(ABC, _ReadHookGuard):
             # write). Give the caller the same truthful, already-rendered
             # CommandResult shape rather than letting a raw traceback escape.
             return lost(exc)
+
+    async def _stop_cancelled(
+        self,
+        exc: asyncio.CancelledError,
+        *,
+        restore: ExecRestore | None,
+        disposable: bool,
+    ) -> None:
+        """Stop a command whose run was cancelled (*exc*), before the cancel returns.
+
+        The stop a timeout gets (:meth:`_stop_under_bound`), with this
+        cancellation held: it is the one the stop re-raises, whatever else
+        lands while the stop runs, and the stop is cut by its bound and the
+        teardown deadline.
+        """
+        from ..lifecycle import held_cancellation
+
+        await self._stop_under_bound(
+            restore=restore, held=held_cancellation(exc), disposable=disposable
+        )
 
     async def _feed_unread(self, output: "ExecOutput", *, record: bool) -> list[str]:
         """Feed *output* what the reader still held when the budget ran out; return its lines.
@@ -2939,7 +3195,11 @@ class ShellSession(ABC, _ReadHookGuard):
         try:
             return await result_within(run, timeout=timeout)
         except asyncio.TimeoutError:
+            # Flagged while the take runs: a cancel landing in it leaves the
+            # session to be recovered first, as a cancelled read does.
+            self._needs_recovery = True
             line_log.stop(await self._feed_unread(output, record=record))
+            self._needs_recovery = False
             raise
         except asyncio.CancelledError:
             self._needs_recovery = True
@@ -3266,9 +3526,9 @@ class ShellSession(ABC, _ReadHookGuard):
     def _end_record_status(self, data: str) -> int:
         """Return the status the END record in *data* carries, as the frame reads it.
 
-        Called only where a read consumed an application's END record
-        (``_app_cmd``); a command's status is read from its whole
-        buffer instead.
+        Called only where a read found an application's END record
+        (:meth:`_app_reply_of`, and a timed-out application read whose take
+        holds it); a command's status is read from its whole buffer instead.
         """
         return self._frame.extract_retcode(data, m=self._markers)
 
@@ -3571,11 +3831,13 @@ class ShellSession(ABC, _ReadHookGuard):
         # (scoped_source) sends nothing.
         combined = self._build_combined_pattern(expects, end)
         self._write_progress = write_progress
-        # From here part of the payload may be with the shell or the
-        # application, even if the write is cancelled before it returns.
-        self._line_started = True
+        # An empty payload writes nothing: the read takes what already arrived.
         try:
-            await self.write_transport(data=payload)
+            if payload:
+                # From here part of the payload may be with the shell or the
+                # application, even if the write is cancelled before it returns.
+                self._line_started = True
+                await self.write_transport(data=payload)
         finally:
             self._write_progress = None
         if typed is not None:
@@ -3606,8 +3868,9 @@ class ShellSession(ABC, _ReadHookGuard):
         # length, once dropped, is where the body begins.
         echo_open = end.echo is not None
         echo_len = 0
-        # How much has been fed to *read*, and where the body ends in it.
-        fed = 0
+        # How much has been fed to *read* (a caller may have fed the start of
+        # the reply already), and where the body ends in it.
+        fed = len(read.raw())
         body_end = 0
         # The end of the line in progress the expects have not been offered:
         # otto's marker text, or what may begin a marker still arriving
@@ -3621,11 +3884,8 @@ class ShellSession(ABC, _ReadHookGuard):
             if not echo_open or not lines:
                 return lines
             echo_open = False
-            first = lines[0]
-            if _ANSI_RE.sub("", first.removesuffix("\n")).rstrip("\r") != end.echo:
-                return lines
-            echo_len = len(first)
-            return lines[1:]
+            echo_len = _echo_length(lines[0], end.echo)
+            return lines[1:] if echo_len else lines
 
         try:
             over = False
@@ -4029,8 +4289,16 @@ class _PatternReaderTransport:
     _reader: "PatternReader | None"
 
     async def _take_unread(self) -> str:
-        """Return :meth:`PatternReader.take_unmatched`, or ``""`` before the transport opened."""
-        return self._reader.take_unmatched() if self._reader is not None else ""
+        """Return :meth:`PatternReader.take_buffered`, or ``""`` before the transport opened.
+
+        What the reader holds and what the stream has already received,
+        without waiting for more.
+        """
+        return await self._reader.take_buffered() if self._reader is not None else ""
+
+    async def _arrived_unread(self) -> str:
+        """Return :meth:`PatternReader.peek_buffered`, or ``""`` before the transport opened."""
+        return await self._reader.peek_buffered() if self._reader is not None else ""
 
 
 class SshSession(_PatternReaderTransport, ShellSession):
@@ -4506,6 +4774,20 @@ class TelnetSession(ShellSession):
         taken = bytes(self._taken) + buffered
         self._taken.clear()
         return held + self._decoder.decode(taken)
+
+    @override
+    async def _arrived_unread(self) -> str:
+        """Return what the cancelled read held, then what telnetlib3 buffered, consuming nothing.
+
+        The same pieces as :meth:`_take_unread`, in its order: the read's
+        held text, the bytes the session's decoder holds of a split
+        character, the bytes taken past the reader's limit, then a copy of
+        the reader's buffer. They are decoded with a decoder of their own,
+        so the session's decoder and the buffer are left as they were.
+        """
+        pending = held_bytes(self._decoder) + bytes(self._taken)
+        pending += bytes(self._reader._buffer)  # noqa: SLF001 — telnetlib3 exposes no buffered bytes; _buffer is pinned by test_telnet_long_line.py
+        return self._unreturned + output_decoder().decode(pending)
 
     @override
     def _connection_lost_errors(self) -> list[type[BaseException]]:
@@ -5153,6 +5435,18 @@ class HostSession:
         return self._session.exec_baseline_lost
 
     @property
+    def last_app(self) -> "AppShell | None":
+        """The application most recently started on this session, or ``None``.
+
+        ``None`` until an :class:`~otto.host.app_shell.AppShell` launch
+        succeeds here; then that application, during its block and after
+        it, until another one starts. A failed launch does not change it.
+        Every handle of the session (a setup hook's and the one returned
+        after it) reads the same value.
+        """
+        return self._session._last_app  # noqa: SLF001 -- this module's own session
+
+    @property
     def name(self) -> str:
         """The name this session was opened under (``open_session``'s argument)."""
         return self._name
@@ -5702,20 +5996,34 @@ class HostSession:
             )
         return timeout
 
-    async def _leave_app(self, typing: "str | AppLeave", *, deadline: float) -> None:
-        """Leave this session's application through ``ShellSession._leave_app``.
+    async def _leave_app(
+        self,
+        typing: "str | AppLeave",
+        *,
+        deadline: float,
+        wait: float | None = None,
+        ended: Callable[[int], None] | None = None,
+    ) -> "AppReply | None":
+        """Leave this session's application (``ShellSession._leave_app``); return what it read.
 
         A quit line is logged as a ``send``'s is, under this session's folded
-        mode; under a dry run it is announced and nothing is written or read.
+        mode, when it is typed; under a dry run it is announced and nothing is
+        written or read. What the leave reads of the application (with
+        *wait*) is logged as a command's output is, under the same mode.
         """
         if isinstance(typing, AppLeave):
-            await self._session._leave_app(  # noqa: SLF001 -- this module's own session
+            return await self._session._leave_app(  # noqa: SLF001 -- this module's own session
                 typing=typing, deadline=deadline
             )
-            return
         announce, written = self._sent_line(typing)
-        await self._session._leave_app(  # noqa: SLF001 -- this module's own session
-            typing=typing, deadline=deadline, announce=announce, written=written
+        return await self._session._leave_app(  # noqa: SLF001 -- this module's own session
+            typing=typing,
+            deadline=deadline,
+            announce=announce,
+            written=written,
+            wait=wait,
+            on_output=_sink_for(self._log_output, self._fold_log(LogMode.NORMAL)),
+            ended=ended,
         )
 
     def _decline_line(self, line: str, prompt: re.Pattern[str]) -> Never:

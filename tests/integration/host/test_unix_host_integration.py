@@ -428,6 +428,51 @@ class TestAppShellLaunchLine:
             assert (await session.run("echo ${OTTO_T-unset}")).only.output == "unset"
 
 
+class _ExitsSeven(PyRepl):
+    """A ``PyRepl`` whose quit line makes python exit with status 7."""
+
+    quit_cmd = "raise SystemExit(7)"
+
+
+@_REMOTE_ONLY
+@pytest.mark.timeout(120)
+class TestAppShellExitStatus:
+    @pytest.mark.asyncio
+    async def test_an_app_killed_from_another_session_is_left_without_typing(self, host1: Host):
+        typed = f"/tmp/otto-quit-reached-the-shell-{uuid.uuid4().hex[:8]}"
+
+        class Marking(PyRepl):
+            # Typed into the shell, this line leaves a file behind.
+            quit_cmd = f"touch {typed}"
+
+        async with await host1.open_session("appshell_killed") as session:
+            async with Marking(session) as py:
+                pid = (await py.cmd("import os; os.getpid()")).output
+                await host1.run(f"kill -9 {pid}")
+                # Wait, without consuming it, for the shell's END record of the launch.
+                end_prefix = session._session.markers.end_prefix
+                await session.expect(re.compile(rf"(?={re.escape(end_prefix)}\d+__)"), timeout=30.0)
+            assert py.exit_status == 137
+            assert (await session.run("echo ok")).only.output == "ok"
+        assert (await host1.run(f"test -e {typed}")).only.retcode != 0
+
+    @pytest.mark.asyncio
+    async def test_an_app_s_exit_status_is_read_after_the_block(self, host1: Host):
+        async with await host1.open_session("appshell_exit_status") as session:
+            async with _ExitsSeven(session) as seven:
+                pass
+            assert seven.exit_status == 7
+            async with PyRepl(session) as plain:
+                pass
+            assert plain.exit_status == 0
+            async with PyRepl(session) as dying:
+                with pytest.raises(AppShellExitedError) as caught:
+                    await dying.cmd("import os; os._exit(4)")
+                assert caught.value.retcode == 4
+            assert dying.exit_status == 4
+            assert (await session.run("echo ok")).only.output == "ok"
+
+
 # ---------------------------------------------------------------------------
 # Incremental output logging
 # ---------------------------------------------------------------------------

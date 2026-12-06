@@ -745,3 +745,72 @@ async def test_a_dry_run_announces_the_built_line():
         async with DemoShell(_declined(commands), args=["a b"]):
             pytest.fail("the body must not run")
     assert "[DRY RUN] send(\"mysql 'a b'\\n\")" in _texts(commands)
+
+
+# --------------------------------------------------------------------------- #
+# cmd() outside the block
+# --------------------------------------------------------------------------- #
+_OUTSIDE = r"^DemoShell is not inside its async with block"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["session", "host"])
+async def test_a_cmd_before_entry_is_refused_and_types_nothing(kind):
+    session, inner, _commands, _outputs = await _user_session()
+    target = session if kind == "session" else AppShellHost(session)
+    app = DemoShell(target)
+    before = list(_writes(inner))
+    with pytest.raises(RuntimeError, match=_OUTSIDE):
+        await app.cmd("SELECT 1")
+    assert _writes(inner) == before
+    assert inner._app_shell is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["session", "host"])
+async def test_a_cmd_after_a_block_whose_end_is_unknown_is_refused_and_types_nothing(kind):
+    # No reply is scripted for the line: the cmd times out, the leave
+    # interrupts, and the application's status stays unknown.
+    session, inner, _commands, _outputs = await _user_session()
+    target = session if kind == "session" else AppShellHost(session)
+    app = DemoShell(target)
+    with pytest.raises(AppShellTimeoutError):
+        async with app:
+            await app.cmd("SELECT 1")
+    assert app.exit_status is None
+    before = list(_writes(inner))
+    with pytest.raises(RuntimeError, match=_OUTSIDE):
+        await app.cmd("SELECT 2")
+    assert _writes(inner) == before
+
+
+@pytest.mark.asyncio
+async def test_a_cmd_while_another_application_holds_the_session_is_refused():
+    session, inner, _commands, _outputs = await _user_session()
+    first = DemoShell(session)  # never entered: the session is another's
+    async with DemoShell(session) as second:
+        before = list(_writes(inner))
+        with pytest.raises(RuntimeError, match=_OUTSIDE):
+            await first.cmd("SELECT 1")
+        assert _writes(inner) == before
+        assert inner._app_shell is second
+
+
+class _StrEnvShell(DemoShell):
+    env = "prod"  # a name collision: not a mapping
+
+
+@pytest.mark.asyncio
+async def test_a_class_env_that_is_not_a_mapping_is_refused_by_name():
+    session, inner, _commands, _outputs = await _user_session()
+    before = list(_writes(inner))
+    with pytest.raises(
+        TypeError, match=r"^_StrEnvShell\.env is a str; env must be a mapping of names to values"
+    ):
+        _StrEnvShell(session)
+    with pytest.raises(
+        TypeError,
+        match=r"^DemoShell\(env=\.\.\.\) is a list; env must be a mapping of names to values",
+    ):
+        DemoShell(session, env=["A=1"])  # type: ignore[arg-type]
+    assert _writes(inner) == before

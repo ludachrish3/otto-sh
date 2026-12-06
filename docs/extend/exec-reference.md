@@ -303,6 +303,7 @@ required is implemented:
 | `write_transport(data=...)` | Required. Write raw text; a `SecretStr` is revealed inside the transport call itself. |
 | `read_transport_match(pattern=...)` or `read_transport_until(pattern=...)` | One of the two. Read until `pattern` matches. |
 | `_take_unread()` | Required. Return what has arrived and no read has returned yet, and consume it. |
+| `_arrived_unread()` | Optional. Return what has arrived and no read has returned yet, without consuming it. |
 | `close()` | Required. Close the transport. |
 
 `read_transport_until` returns the text read, the match included.
@@ -342,7 +343,8 @@ implements neither cannot be constructed.
 
 `_take_unread()` is called once a command's budget has run out, before
 anything is written to interrupt it, so the timed-out result carries what the
-command had printed ({ref}`what a timed-out output holds <timed-out-command-result>`). It must:
+command had printed ({ref}`what a timed-out output holds <timed-out-command-result>`).
+It must:
 
 - **never wait**: return only what has already arrived, `""` when nothing has;
 - **consume**: a piece it returns is never returned again, by it or by
@@ -352,7 +354,18 @@ command had printed ({ref}`what a timed-out output holds <timed-out-command-resu
   whole) is part of what it returns.
 
 A wrong implementation shows up in the timed-out result and in the next
-command: one that waits holds the timeout past its budget; one that returns
+command: one that waits holds the timeout
+past its budget; one that returns
 nothing drops the command's last lines from the result; one that does not
 consume hands the same text to the next read, where it is taken for that
 command's output or makes it miss its BEGIN marker.
+
+`_arrived_unread()` is optional. It is called before a line is typed to an
+application shell (a `cmd()` line, or the quit line when its block is left)
+on a frame that reports an application's end. An application that has
+already ended has printed the frame's end record; when the record is in what
+this hook returns, the line is not typed, since it would reach the shell
+instead. It must never wait, and must consume nothing: the next read still
+returns all of it, in order. What the transport has received but not yet
+handed to a reader counts as arrived. Without it, the default returns `""`
+and the line is typed as before.

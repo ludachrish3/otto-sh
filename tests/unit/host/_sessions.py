@@ -157,7 +157,7 @@ async def app_session(
     return handle, inner, commands, outputs
 
 
-def confirms_fail_fast(monkeypatch) -> None:
+def confirms_fail_fast(monkeypatch, *, leave: bool = True) -> None:
     """Shorten the confirm's resend deadline, for a test whose stop must NOT confirm.
 
     The fake's silent read fails at once, so a confirm that cannot succeed
@@ -165,8 +165,11 @@ def confirms_fail_fast(monkeypatch) -> None:
     sooner. A test whose stop must confirm never calls this: there the
     product's own bounds stand, so a loaded worker cannot run a tiny
     wall-clock bound out before the probe's reply is read. An application
-    exit's own deadline is shortened with them.
+    exit's own deadline, which is also how long the leave waits for the
+    application to end after its quit line, is shortened with them unless
+    *leave* is false: pass it for a test whose leave must succeed.
     """
-    monkeypatch.setattr(app_shell_mod, "_EXIT_RECOVERY_TIMEOUT", 0.01)
+    if leave:
+        monkeypatch.setattr(app_shell_mod, "_EXIT_RECOVERY_TIMEOUT", 0.01)
     monkeypatch.setattr(session_mod, "_RECOVERY_TIMEOUT", 0.01)
     monkeypatch.setattr(session_mod, "_RECOVERY_PROBE_TIMEOUT", 0.01)

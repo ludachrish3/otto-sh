@@ -52,6 +52,7 @@ __all__ = [
     "AppShellActiveError",
     "AppShellExitedError",
     "AppShellLaunchError",
+    "AppShellStatusError",
     "AppShellTimeoutError",
     "Parsed",
     "apply_parse",
@@ -102,6 +103,22 @@ class AppShellExitedError(OttoError, RuntimeError):
     def __init__(self, message: str, *, command: str, retcode: int, output: str) -> None:
         super().__init__(message)
         self.command = command
+        self.retcode = retcode
+        self.output = output
+
+
+class AppShellStatusError(OttoError, RuntimeError):
+    """The application of an :class:`AppShell` ended with a non-zero status.
+
+    Raised only by :meth:`AppShell.raise_for_status`, never by leaving the
+    block. ``retcode`` is the status (:attr:`AppShell.exit_status`) and
+    ``output`` the last text the application printed before it ended, as
+    the read that saw its end made it (a :meth:`AppShell.cmd`, or the
+    leave); the message quotes only the last lines of that output.
+    """
+
+    def __init__(self, message: str, *, retcode: int, output: str) -> None:
+        super().__init__(message)
         self.retcode = retcode
         self.output = output
 
@@ -170,14 +187,14 @@ class AppShellTimeoutError(OttoError, TimeoutError):
     """
 
 
-# Give-up ceiling for the app-shell teardown confirm in ``_exit`` — NOT an
-# expected wait. Once the graceful path stopped SIGINT-racing the app's own exit
-# (the wedge bug), a responsive shell confirms on the first probe and pays
-# nothing here; this is only the point at which a genuinely-stuck shell is
-# declared dead. A little larger than ``session._RECOVERY_TIMEOUT`` (5s) so a
-# REPL that is merely CPU-starved (not wedged) still returns the POSIX shell
-# under realistic ``-n auto`` contention, without the fast-fail post-timeout
-# path inheriting the looser budget. See the app-shell recovery e2e.
+# Give-up ceiling for leaving an application in ``_exit`` — NOT an expected
+# wait: how long the application has to end after its quit line, and, when it
+# has not, how long the interrupt's confirm then has. A responsive application
+# ends at once and pays nothing here. A little larger than
+# ``session._RECOVERY_TIMEOUT`` (5s) so a REPL that is merely CPU-starved (not
+# wedged) still returns the POSIX shell under realistic ``-n auto`` contention,
+# without the fast-fail post-timeout path inheriting the looser budget. See the
+# app-shell recovery e2e.
 _EXIT_RECOVERY_TIMEOUT = 10.0
 
 
@@ -246,8 +263,7 @@ class AppShell:
     """Line sent on a clean context exit to leave the REPL."""
 
     user: ClassVar[str | None] = None
-    """Cred login to become before launching (Part-1 proxy machinery); ``None``
-    keeps the session's current user."""
+    """Cred login to become before launching; ``None`` keeps the session's current user."""
 
     cmd_timeout: ClassVar[float] = DEFAULT_COMMAND_TIMEOUT
     """Class-level default seconds to wait for the prompt on launch and
@@ -317,6 +333,13 @@ class AppShell:
             self._args = args if isinstance(args, str) else self.args
         else:
             self._args = (*self.args, *(args or ()))
+        for where, given in ((f"{name}.env", self.env), (f"{name}(env=...)", env or {})):
+            if not isinstance(given, Mapping):
+                # Merged below: refused here by name, before the merge fails as a bare TypeError.
+                raise TypeError(
+                    f"{where} is a {type(given).__name__}; env must be a mapping of "
+                    f"names to values, such as {{'NAME': 'value'}}"
+                )
         self._env: dict[str, str] = {**self.env, **(env or {})}
         for key, value in self._env.items():
             if isinstance(value, SecretStr):
@@ -345,13 +368,16 @@ class AppShell:
         # The status the application ended with, once a read saw its end:
         # every later cmd() is refused, and the exit types nothing.
         self._exited: int | None = None
+        # What the application printed before it ended, as the read that saw
+        # its end (a cmd() or the leave) made its output.
+        self._exit_output = ""
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Reject a subclass missing ``launch``/``prompt``; compile a ``str`` prompt.
 
         Runs at class-definition time (the plain-class analogue of
         :meth:`Parsed.__pydantic_init_subclass__`) so a misdeclared shell fails
-        on import, never at attach time.
+        on import, never at entry.
         """
         super().__init_subclass__(**kwargs)
         missing = [name for name in ("launch", "prompt") if not hasattr(cls, name)]
@@ -484,11 +510,14 @@ class AppShell:
             )
         inner._app_shell = self  # noqa: SLF001 — intra-package write taking the ShellSession app-shell lock
 
+    def _holds_lock(self, session: "HostSession") -> bool:
+        """Whether this object holds *session*'s application lock."""
+        return session._session._app_shell is self  # noqa: SLF001 — intra-package read of the ShellSession app-shell lock
+
     def _release_lock(self, session: "HostSession") -> None:
         """Release the session's lock if this object still holds it."""
-        inner = session._session  # noqa: SLF001 — intra-package access to the HostSession's ShellSession for the lock release
-        if inner._app_shell is self:  # noqa: SLF001 — intra-package read of the ShellSession app-shell lock
-            inner._app_shell = None  # noqa: SLF001 — release the app-shell lock
+        if self._holds_lock(session):
+            session._session._app_shell = None  # noqa: SLF001 — release the app-shell lock
 
     def _launch_line(self, session: "HostSession") -> str:
         """Return the line that starts the application, refused here if *session* would not type it.
@@ -581,12 +610,13 @@ class AppShell:
             # cancellation, a refused line): release the lock and let the real
             # error surface instead of a misleading AppShellActiveError on the
             # next run().
-            inner._app_shell = None  # noqa: SLF001 — release the lock: launch failed before the shell attached
+            self._release_lock(session)
             raise
         if isinstance(result, LaunchStarted):
             self._line_ending = result.line_ending
+            inner._last_app = self  # noqa: SLF001 — intra-package write of the session's last application
             return
-        inner._app_shell = None  # noqa: SLF001 — release the lock: the app never reached its prompt
+        self._release_lock(session)
         name = type(self).__name__
         if result.timed_out:
             read = result.output.removeprefix(result.msg).removeprefix("\n")
@@ -639,8 +669,9 @@ class AppShell:
 
         - :class:`AppShellExitedError`: the application has exited (the line
           quit it, status 0 included, or it had already ended). Raised at once,
-          on a session whose command frame can tell a launch that ended; the
-          shell is not marked broken, every later call raises it too without
+          on a session whose command frame can tell a launch that ended; when
+          the application's end had already arrived, the line is not typed.
+          The shell is not marked broken, every later call raises it too without
           typing its line, and leaving the block types no quit line.
         - :class:`AppShellTimeoutError`: the prompt did not come back in time
           while the application may still be running (or on a session that
@@ -680,8 +711,15 @@ class AppShell:
                 retcode=self._exited,
                 output="",
             )
+        session = self._session
+        if session is None or not self._holds_lock(session):
+            # One refusal for both targets, before anything is typed: outside
+            # its block the session's shell, or another application, has the line.
+            raise RuntimeError(
+                f"{name} is not inside its async with block; cmd() runs only while "
+                f"the block holds the application"
+            )
         wait = timeout if timeout is not None else self._timeout
-        session = self.session
         inner = session._session  # noqa: SLF001 — intra-package read of whether the line was typed
         try:
             reply = await session._app_cmd(  # noqa: SLF001 — intra-package: the line, read to the prompt or the launch's end
@@ -710,43 +748,89 @@ class AppShell:
         # output through the frame, as a run's body does.
         output = session._app_output(reply.text, line_ending=self._line_ending)  # noqa: SLF001 — intra-package: the command output contract
         if (status := reply.status) is not None:
-            message = (
-                f"{name}: the application had exited with status {status} "
-                f"when {text!r} was sent or answered"
-            )
+            self._exit_output = output
+            if inner._line_started:  # noqa: SLF001 — intra-package read of whether the line was typed
+                message = (
+                    f"{name}: the application had exited with status {status} "
+                    f"when {text!r} was sent or answered"
+                )
+            else:
+                # Its end had already arrived: the look found it and typed nothing.
+                message = (
+                    f"{name}: the application had already exited with status {status}; "
+                    f"{text!r} was not sent"
+                )
             if output:
                 message += f": {_last_lines(output)}"
             raise AppShellExitedError(message, command=text, retcode=status, output=output)
         return parsed_result(ShellResult(status=Status.Success, command=text, output=output), parse)
+
+    @property
+    def exit_status(self) -> int | None:
+        """The status the application ended with, or ``None`` while it is not known.
+
+        ``None`` while the application runs, and after a launch that failed.
+        Set by the read that saw the application's end: a :meth:`cmd`
+        during which it exited (before :class:`AppShellExitedError` is
+        raised), or the leave, which on a session whose command frame can
+        tell a launch that ended reads the status the quit line ended it
+        with. It stays ``None`` after a leave that had to interrupt the
+        application, and on a frame that cannot report an application's
+        end.
+        """
+        return self._exited
+
+    def raise_for_status(self) -> Self:
+        """Raise :class:`AppShellStatusError` for a known non-zero :attr:`exit_status`.
+
+        Returns this application when the status is ``0`` or ``None`` (not
+        known), so a call can be chained. Leaving the block never raises for
+        the status: only this does.
+        """
+        status = self._exited
+        if status is None or status == 0:
+            return self
+        name = type(self).__name__
+        message = f"{name}: the application ended with status {status}"
+        if self._exit_output:
+            message += f": {_last_lines(self._exit_output)}"
+        raise AppShellStatusError(message, retcode=status, output=self._exit_output)
 
     def _record_exit(self, status: int) -> None:
         """Record that the application ended with *status*, before its text is logged."""
         self._exited = status
 
     async def _exit(self) -> None:
-        """Leave the REPL and confirm the POSIX shell, always releasing the lock.
+        """Leave the REPL so that the POSIX shell is back, always releasing the lock.
 
-        Sends :attr:`quit_cmd`, interrupts a broken shell, or types nothing
-        for an application that has exited, and confirms the
-        underlying POSIX shell is responsive again
-        (``ShellSession._leave_app``); one that does not confirm leaves the
-        session dead, and one that raises or is cancelled leaves it flagged
-        for recovery. The lock is cleared in a ``finally`` so the
-        session is always unlocked, even if quit or recovery raises.
+        Types nothing for an application that has exited, interrupts a
+        broken shell, or sends :attr:`quit_cmd` (``ShellSession._leave_app``).
+        On a frame that reports the application's end the quit line is read
+        to that end within ``_EXIT_RECOVERY_TIMEOUT``, and its status and text are
+        recorded (:attr:`exit_status`); elsewhere the shell is confirmed. A
+        shell that does not confirm leaves the session dead, and a leave
+        that raises or is cancelled leaves it flagged for recovery. The lock
+        is cleared in a ``finally`` so the session is always unlocked, even
+        if quit or recovery raises.
         """
         # Imported here, not at module scope: session.py imports this module lazily.
         from .session import AppLeave
 
         session = self.session
-        inner = session._session  # noqa: SLF001 — intra-package access to the HostSession's ShellSession for the lock release
         try:
-            await session._leave_app(  # noqa: SLF001 — intra-package: the handle leaves the app it launched
+            reply = await session._leave_app(  # noqa: SLF001 — intra-package: the handle leaves the app it launched
                 AppLeave.NOTHING
                 if self._exited is not None
                 else AppLeave.INTERRUPT
                 if self._broken
                 else self.quit_cmd + "\n",
                 deadline=_EXIT_RECOVERY_TIMEOUT,
+                # As long as release 0.21.0 gave the application to hand the
+                # shell back, whatever this run's own timeout.
+                wait=_EXIT_RECOVERY_TIMEOUT if self._bracketed else None,
+                ended=self._record_exit,
             )
+            if reply is not None and reply.status is not None:
+                self._exit_output = session._app_output(reply.text, line_ending=self._line_ending)  # noqa: SLF001 — intra-package: the command output contract
         finally:
-            inner._app_shell = None  # noqa: SLF001 — always release the app-shell lock
+            self._release_lock(session)

@@ -571,7 +571,7 @@ async def test_a_hook_that_raises_inside_an_app_shell_unlocks_and_closes_the_ses
 
 @pytest.mark.asyncio
 async def test_frame_entry_after_an_app_shell_exit_sends_exactly_one_handshake():
-    """The exit's recovery confirmation, then ONE target handshake — not two."""
+    """The exit's quit line, read to the app's end, then ONE target handshake — not two."""
 
     async def hook(session, ctx):
         async with _App(session):
@@ -586,11 +586,33 @@ async def test_frame_entry_after_an_app_shell_exit_sends_exactly_one_handshake()
             (framed := parse_bash_frame(w)) is not None and framed.cmd == _App.launch
             for w in writes
         )
-        recover = next(i for i, w in enumerate(writes) if "RECOVER__" in w)
+        quit_at = writes.index(_App.quit_cmd + "\n")
         readies = [i for i, w in enumerate(writes) if "READY__" in w]
         assert len(readies) == 2, writes  # landing handshake + frame entry
-        assert readies[1] > recover  # the app's exit confirmed first
+        assert readies[1] > quit_at  # the app's exit ended first
+        # The leave read the app's END record: it probed nothing.
+        assert not any("RECOVER__" in w for w in writes), writes
         assert h.sessions[0].opens == 1
+    finally:
+        h.unregister()
+
+
+@pytest.mark.asyncio
+async def test_last_app_is_shared_by_every_handle_of_the_session():
+    """The app a setup hook ran is the returned session's ``last_app``."""
+    apps: list[_App] = []
+
+    async def hook(session, ctx):
+        async with _App(session) as app:
+            apps.append(app)
+
+    h = _Harness(hook, app=True)
+    try:
+        await h.mgr._ensure_session()
+        aux = await h.mgr.open_session(name="aux")
+        assert len(apps) == 2  # the default session's hook, then the named one's
+        assert aux.last_app is apps[-1]
+        assert apps[-1].exit_status == 0
     finally:
         h.unregister()
 

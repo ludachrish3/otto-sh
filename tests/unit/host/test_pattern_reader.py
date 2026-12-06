@@ -88,6 +88,98 @@ def _fed(chunks: list[bytes]) -> PatternReader:
     return PatternReader(read_chunk)
 
 
+@pytest.mark.asyncio
+async def test_a_take_sees_what_the_stream_already_holds() -> None:
+    stream = asyncio.StreamReader()
+    stream.feed_data(b"first\nsec")
+    reader = PatternReader(lambda: stream.read(READ_CHUNK))
+    assert await reader.read_until(re.compile("\n")) == "first\n"
+    # "sec" is the reader's; "ond" is still the stream's.
+    stream.feed_data(b"ond")
+    assert await reader.take_buffered() == "second"
+    assert reader.unmatched == ""
+
+
+@pytest.mark.asyncio
+async def test_a_take_with_nothing_buffered_returns_at_once_and_loses_nothing() -> None:
+    stream = asyncio.StreamReader()
+    reader = PatternReader(lambda: stream.read(READ_CHUNK))
+    # Bounded only so a take that waited fails the test instead of hanging it.
+    assert await asyncio.wait_for(reader.take_buffered(), 10.0) == ""
+    stream.feed_data(b"later\nmore\n")
+    assert await reader.read_until(re.compile("\n")) == "later\n"
+    assert await reader.read_until(re.compile("\n")) == "more\n"
+
+
+@pytest.mark.asyncio
+async def test_a_take_cancelled_by_its_caller_loses_nothing() -> None:
+    stream = asyncio.StreamReader()
+    stream.feed_data(b"first\nheld")
+    started = asyncio.Event()
+
+    async def read_remote() -> bytes:
+        started.set()
+        return await stream.read(READ_CHUNK)
+
+    reader = PatternReader(read_remote)
+    assert await reader.read_until(re.compile("\n")) == "first\n"
+    started.clear()
+    take = asyncio.ensure_future(reader.take_buffered())
+    # The take has taken "held" and its read of the empty stream has begun.
+    await started.wait()
+    take.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await take
+    stream.feed_data(b"more\n")
+    assert await reader.read_until(re.compile("\n")) == "heldmore\n"
+
+
+@pytest.mark.asyncio
+async def test_a_peek_consumes_nothing_and_the_next_read_returns_it_all_in_order() -> None:
+    stream = asyncio.StreamReader()
+    stream.feed_data(b"first\nheld")
+    reader = PatternReader(lambda: stream.read(READ_CHUNK))
+    assert await reader.read_until(re.compile("\n")) == "first\n"
+    # "held" is the reader's; " more\n" is still the stream's, and the peek pulls it.
+    stream.feed_data(b" more\n")
+    assert await reader.peek_buffered() == "held more\n"
+    assert await reader.peek_buffered() == "held more\n"
+    assert await reader.read_until(re.compile("\n")) == "held more\n"
+
+
+@pytest.mark.asyncio
+async def test_a_peek_cancelled_by_its_caller_loses_nothing() -> None:
+    stream = asyncio.StreamReader()
+    stream.feed_data(b"first\nheld")
+    started = asyncio.Event()
+
+    async def read_remote() -> bytes:
+        started.set()
+        return await stream.read(READ_CHUNK)
+
+    reader = PatternReader(read_remote)
+    assert await reader.read_until(re.compile("\n")) == "first\n"
+    started.clear()
+    peek = asyncio.ensure_future(reader.peek_buffered())
+    # The peek's read of the empty stream has begun.
+    await started.wait()
+    peek.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await peek
+    stream.feed_data(b"more\n")
+    assert await reader.read_until(re.compile("\n")) == "heldmore\n"
+
+
+@pytest.mark.asyncio
+async def test_a_take_keeps_a_character_split_across_it_for_the_next_read() -> None:
+    stream = asyncio.StreamReader()
+    stream.feed_data(b"caf\xc3")
+    reader = PatternReader(lambda: stream.read(READ_CHUNK))
+    assert await reader.take_buffered() == "caf"
+    stream.feed_data(b"\xa9!")
+    assert await reader.read_until(re.compile("!")) == "\N{LATIN SMALL LETTER E WITH ACUTE}!"
+
+
 async def _read_through_reader(chunks: list[bytes], pattern: re.Pattern[str]) -> "str | None":
     return await _fed(chunks).read_until(pattern)
 
@@ -608,3 +700,26 @@ def test_a_read_match_is_built_from_its_match() -> None:
 def test_a_read_match_takes_keywords_only() -> None:
     with pytest.raises(TypeError):
         ReadMatch("ab> ", 2, frozenset())  # type: ignore[misc]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pull", ["take", "peek"])
+async def test_a_pull_whose_read_fails_loses_nothing_and_the_next_read_raises_it(pull) -> None:
+    steps: list[bytes | BaseException] = [b"first\nheld", ConnectionResetError("dropped")]
+
+    async def read_remote() -> bytes:
+        step = steps.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        return step
+
+    reader = PatternReader(read_remote)
+    assert await reader.read_until(re.compile("\n")) == "first\n"
+    if pull == "take":
+        assert await reader.take_buffered() == "held"
+    else:
+        assert await reader.peek_buffered() == "held"
+    # The failure is not lost: the next read that needs the stream raises it.
+    with pytest.raises(ConnectionResetError, match="dropped"):
+        await reader.read_until(re.compile("never"))
+    assert steps == []
