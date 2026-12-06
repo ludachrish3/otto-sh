@@ -168,7 +168,12 @@ def _fake_lab(links=()):
     never have been impaired); everything else about the lab is
     ``otto.link``'s / ``otto.tunnel``'s business, and those are doubles here.
     """
-    return SimpleNamespace(name="fake-lab", hosts={}, static_links=lambda: list(links))
+    hosts = {
+        end.host: SimpleNamespace(id=end.host, netem_capable=True)
+        for link in links
+        for end in (link.a, link.b)
+    }
+    return SimpleNamespace(name="fake-lab", hosts=hosts, static_links=lambda: list(links))
 
 
 def _link(link_id="core", *, impairable=True):
@@ -889,6 +894,23 @@ async def test_cleanup_says_nothing_about_a_link_that_could_never_be_impaired(mo
     result = await project.cleanup()
     assert result.status is Status.Success  # kills: reporting structural refusals
     assert result.msg == ""
+
+
+def test_live_refusals_keeps_a_decline_on_the_named_end_of_a_half_named_link():
+    # #1569: the sweep clears a half-named link at its named end, so a decline
+    # filed against it is live. Refused-for-both-directions is not "no site".
+    from otto.project.orchestrator import _live_refusals
+
+    half = Link(a=LinkEndpoint("h0", "eth1"), b=LinkEndpoint("h1"), id="half")
+    skipped = ["half: h0/eth1 has a foreign qdisc otto did not create"]
+    assert _live_refusals(_fake_lab([half]), skipped) == skipped
+
+
+def test_live_refusals_drops_a_link_with_no_named_end():
+    from otto.project.orchestrator import _live_refusals
+
+    bare = _link("bare", impairable=False)
+    assert _live_refusals(_fake_lab([bare]), ["bare: no named interface"]) == []
 
 
 @pytest.mark.asyncio
@@ -4362,3 +4384,13 @@ def test_applicable_dependency_refusal_without_announce(caplog):
             ctx, [provider, dependent], "install", require_dependencies=True, announce=False
         )
     assert not [r for r in caplog.records if r.levelno == logging.WARNING]
+
+
+def test_live_refusals_keeps_an_in_path_link_whose_middlebox_is_not_in_the_lab():
+    # #1569: a host the lab cannot resolve is "otto could not look", not "no site".
+    from otto.project.orchestrator import _live_refusals
+
+    ends = {"a": LinkEndpoint("h0", "eth1"), "b": LinkEndpoint("h1", "eth1")}
+    inpath = Link(**ends, id="mid", impair="mb")
+    skipped = ["mid: link references host 'mb' not in the loaded lab"]
+    assert _live_refusals(_fake_lab([inpath]), skipped) == skipped

@@ -843,15 +843,12 @@ def _live_refusals(lab: "Lab", skipped: "list[str]") -> "list[str]":
     has just declined to take it off.
 
     "COULD NEVER HAVE REPAIRED" IS NOT "COULD NEVER HAVE BEEN IMPAIRED", and
-    the difference is one real shape: a link with a named interface on ONE end
-    is refused by ``impairment_refusal(link, BOTH_DIRECTIONS)`` while ``otto
-    link impair --from <that end>`` places netem on it happily. The filter is
-    right anyway, because it is asked in the directions the sweep it filters
-    actually works in -- ``repair_all`` goes through ``repair_link``, which
-    takes ``resolve_directions(link, None)``, both of them -- so a half-named link is
-    one the sweep can never clear either. Only the CLAIM has to stay the
-    narrower one: this drops links a cleanup could not have acted on, not links
-    that could not be impaired.
+    the line is drawn where the sweep draws it. ``repair_all`` clears through
+    the clearing resolution, which drops a direction whose origin names no
+    interface or lacks the flag and keeps the rest, so a link with a named
+    interface on ONE end is acted on at that end. A decline there (a foreign
+    root qdisc on the named end) is a live one and is reported. A skip is
+    dropped only when that same resolution leaves no site at all.
 
     Reporting both would make ``cleanup`` unable to return Success on any real
     lab -- an N-host lab resolves at least N implicit ids -- which would drain
@@ -860,32 +857,17 @@ def _live_refusals(lab: "Lab", skipped: "list[str]") -> "list[str]":
     noise, and every message would carry N lines nobody can act on.
 
     The split is asked, not parsed:
-    :func:`~otto.link.placement.impairment_refusal` is the same pure predicate
-    ``otto link list`` prints its refusals from, so this cannot drift from the
-    placement layer's own answer. THE DROP IS BY LINK ID, NOT BY REASON: the
-    match is on ``repair_all``'s own ``"<link id>: <why>"`` prefix, so every
-    skip filed against a structurally-refused link goes, whatever text it
-    carries. That discards nothing today, because such a link cannot also
-    produce a live refusal: every structural cause -- the local-host rule, a
-    placement host without ``netem_capable`` and an endpoint with no named
-    interface -- is decided from lab data before any device is contacted
-    (``ensure_not_local_link``, the flag gate in ``lab_placements``, then
-    ``endpoint_placements``, on the dry-run path as well as the real one), so
-    the link's one skip entry IS the structural one, and the live refusals a scan finds
-    (management interface, hop transit) are only reachable past a check it
-    never passes.
+    :func:`~otto.link.resolve.clears_no_site` asks the very resolution the
+    sweep places through, so this cannot drift from what the sweep did. THE
+    DROP IS BY LINK ID, NOT BY REASON: the match is on ``repair_all``'s own
+    ``"<link id>: <why>"`` prefix, so every skip filed against a link with no
+    site goes, whatever text it carries. That discards nothing, because such
+    a link is refused from lab data before any device is contacted, so its
+    one skip entry IS the structural one.
     """
-    from ..link.placement import BOTH_DIRECTIONS, structural_refusal
-    from ..link.resolve import has_no_flagged_host
+    from ..link.resolve import clears_no_site
 
-    # A link with one flagged host is NOT structural on the flag's account:
-    # the sweep acted on that host, so a decline there must still be named.
-    structural = tuple(
-        f"{link.id}: "
-        for link in lab.static_links()
-        if has_no_flagged_host(lab, link)
-        or structural_refusal(link=link, directions=BOTH_DIRECTIONS) is not None
-    )
+    structural = tuple(f"{link.id}: " for link in lab.static_links() if clears_no_site(lab, link))
     if not structural:
         return list(skipped)
     return [entry for entry in skipped if not entry.startswith(structural)]
