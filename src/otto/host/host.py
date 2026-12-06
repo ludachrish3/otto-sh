@@ -1036,6 +1036,11 @@ CONCURRENT_HELP = (
     "max_concurrent_transfers; --no-concurrent moves one file at a time."
 )
 
+EXPAND_HELP = (
+    "Expand a leading ~, globs (* ? [...]) and backslash escapes in the remote path "
+    "on the host, as its shell would; --no-expand sends the path as written."
+)
+
 
 class Host(Protocol):
     """Structural protocol defining the public interface every otto host must satisfy.
@@ -1383,6 +1388,7 @@ class Host(Protocol):
         show_progress: bool = True,
         recursive: bool = False,
         concurrent: bool = True,
+        expand: bool = True,
     ) -> Result:
         """Download one or more files from the host to a local directory.
 
@@ -1426,6 +1432,22 @@ class Host(Protocol):
         transfer carries one file at a time (shell, console, ftp, tftp, the
         local copy) accept ``True`` and run one at a time. Documented once, in
         :ref:`concurrent-transfers`.
+
+        ``expand`` reads each source the way the host's shell reads one word:
+        a leading ``~`` or ``~name`` is a home directory, ``*``, ``?`` and
+        ``[...]`` match names on the host, and a backslash makes the next
+        character literal. Nothing else is expanded, so a space or ``;`` is part
+        of the name. A source without a glob is keyed as passed; a glob is keyed
+        by each absolute path it matched, and one that matched nothing is an
+        error entry keyed by the pattern. A host that never answers an
+        expansion raises :class:`~otto.host.errors.HostUnreachableError`.
+        ``expand=False`` sends every path as written: pass it for names that
+        came from the host (a listing, a ``glob``), which are real names, not
+        patterns. Where no shell sees the transfer's files (embedded hosts, the
+        ``ftp`` transfer) a path that needs expanding is refused. The keyword
+        is optional for a custom family: one without it never expands, and
+        otto never passes it unasked. Documented once, in
+        :ref:`remote-path-expansion`.
         """
         ...
 
@@ -1439,6 +1461,7 @@ class Host(Protocol):
         show_progress: bool = True,
         recursive: bool = False,
         concurrent: bool = True,
+        expand: bool = True,
     ) -> Result:
         """Upload one or more local files to a directory on the host.
 
@@ -1494,6 +1517,14 @@ class Host(Protocol):
         transfer carries one file at a time (shell, console, ftp, tftp, the
         local copy) accept ``True`` and run one at a time. Documented once, in
         :ref:`concurrent-transfers`.
+
+        ``expand`` reads ``dest_dir`` as :meth:`get` reads a source; a glob
+        must match exactly one path, or every source is an error entry, and
+        one that matches nothing is the path as written. On a unix host a
+        leading ``~`` is expanded before ``default_dest_dir`` is applied, and
+        any other relative ``dest_dir`` is joined to it first; the default's
+        own leading ``~`` is the home, and the rest of it is never a pattern.
+        Documented once, in :ref:`remote-path-expansion`.
         """
         ...
 
@@ -3785,6 +3816,7 @@ class BaseHost(ABC):
         show_progress: bool = True,
         recursive: bool = False,
         concurrent: bool = True,
+        expand: bool = True,
     ) -> Result:
         """Download files from the host to a local directory. Subclasses must override."""
         raise NotImplementedError from None
@@ -3800,6 +3832,7 @@ class BaseHost(ABC):
         show_progress: bool = True,
         recursive: bool = False,
         concurrent: bool = True,
+        expand: bool = True,
     ) -> Result:
         """Upload local files to a directory on the host. Subclasses must override."""
         raise NotImplementedError from None
@@ -4740,6 +4773,7 @@ class BaseHost(ABC):
         """
         # Function-local: every host imports this module, and only the
         # toolchain verbs need the quoting module.
+        from .remote_path import literally
         from .shell_quote import path_operand
 
         # Every declared user first, as put/get do: a bad one never leaves the
@@ -4747,7 +4781,7 @@ class BaseHost(ABC):
         for tool in self.toolchain.tools:
             _validate_user(tool.user)
         for tool in self.toolchain.tools:
-            result = await self.put(tool.source, tool.dest, mode=tool.mode)
+            result = await literally(self.put(tool.source, tool.dest, mode=tool.mode))
             if not result.is_ok:
                 return result
             # ``put`` lands every file under its SOURCE basename — no transfer

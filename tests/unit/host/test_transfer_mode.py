@@ -464,6 +464,7 @@ async def test_docker_put_rejects_bad_octal_before_running(monkeypatch):
     from otto.host.docker_host import DockerContainerHost
 
     host = DockerContainerHost.__new__(DockerContainerHost)
+    object.__setattr__(host, "user", None)  # put reads the declared user for `~`
     ensure_running = AsyncMock()
     monkeypatch.setattr(host, "_ensure_running", ensure_running, raising=False)
 

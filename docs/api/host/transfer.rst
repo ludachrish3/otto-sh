@@ -53,6 +53,89 @@ ordinary per-level gets. Every unix backend (``scp``, ``sftp``, ``ftp``,
 ``nc``, ``shell``) and every POSIX family carries it with its own progress
 bars, ``mode`` batching and ``user`` handling unchanged.
 
+.. _remote-path-expansion:
+
+Remote path expansion
+---------------------
+
+The remote side of a transfer -- each ``get`` source and the ``put``
+destination -- is read the way the host's shell reads one word, on the
+``scp``, ``sftp``, ``nc`` and ``shell`` transfers, in containers and on the
+local host:
+
+* **Home directories.** A leading ``~`` or ``~/...`` is the home directory
+  of the user the transfer runs as (``user=``/``--user`` included; in a
+  container, the user the landed files are chowned to); ``~name`` and
+  ``~name/...`` are *name*'s. A ``~name`` for no such user stays as written,
+  and so does an all-digit one (``~0``), which bash would read as its
+  directory stack. A ``~`` anywhere but the start is an ordinary character.
+* **Globs.** ``*``, ``?`` and ``[...]`` in a ``get`` source match names on the
+  host, as the shell matches them: ``*`` skips names starting with ``.``, and
+  a pattern that matches nothing but is itself the name of a file (``app[1].log``
+  with no ``app1.log``) names that file. Each match is its own entry in the
+  result, keyed by the absolute path matched; a pattern that matches nothing
+  is an error entry keyed by the pattern, and the other sources still
+  transfer. In a ``put`` destination a glob must match exactly one path; one
+  that matches nothing is the path as written, as the shell leaves it, so a
+  directory the transfer is about to create may hold ``*``, ``?`` or ``[``.
+* **Backslash.** A backslash makes the next character literal:
+  ``get(Path(r"logs/a\*b"), ...)`` (``get 'logs/a\*b'`` on the CLI) fetches
+  the file named ``a*b``, and ``\~x`` is a file named ``~x``.
+* **Nothing else.** A space, ``;``, ``$`` or ``$(...)`` is part of the name.
+  The match runs in a fixed ``sh -c`` script that receives the pattern as an
+  argument, never as script text, so no path can run a command, and neither
+  the login shell (zsh does not glob a parameter) nor a session's own
+  options (``set -f``) changes what matches.
+* **Keys.** A source without a glob is keyed as passed (``~/core``, not the
+  home it expanded to), as every transfer result is. Two sources that would
+  report under one key but name different files are an error entry for that
+  key; transfer them in separate calls.
+* **Relative paths** match where the transfer reads them: the login
+  directory on a unix host, ``/`` in a container, and otto's own working
+  directory on the local host (not a session's, which a ``cd`` may have
+  moved). Only a relative pattern enters that directory, so a home that is
+  missing or unreadable never blocks ``/var/log/*.log``. On a unix ``put``, a
+  ``dest_dir`` that starts with ``~`` is expanded before ``default_dest_dir``
+  would be joined to it; any other relative ``dest_dir`` is joined under
+  ``default_dest_dir`` first. The default is configuration: its leading
+  ``~`` (``default_dest_dir = "~/drop"``) is the home, as it always was, and
+  the rest is a name, never a pattern.
+* **Any name.** The host reports each match NUL-terminated, as octal bytes
+  (through ``od -bv``, which POSIX and every BusyBox build carry), so a
+  name may hold a newline, a carriage return or any other byte and is still
+  read back whole. A ``Path`` drops a trailing ``/`` and a leading ``./``, so
+  ``logs*/`` matches files as well as directories, and ``./~x`` is read as
+  ``~x``: write ``\~x``.
+* **expand=False** (``--no-expand``) sends every path as written. Pass it for
+  names that came from the host, such as a listing or a ``glob`` result:
+  those are real names, and one holding ``[`` or ``*`` must not be read as a
+  pattern. ``default_dest_dir``'s leading ``~`` is still the home.
+* **otto's own paths** (tree walks, log hauls, ``debug_log_globs`` entries,
+  staging and install directories) are real names too. otto awaits those
+  calls through ``otto.host.remote_path.literally``, which marks them with a
+  context rather than a keyword: a leading ``~`` is the home, as it always
+  was, and nothing else expands. Being a context, it reaches the inherited
+  ``get``/``put`` through any override in between, including a custom
+  family's that forwards to ``super().get(...)`` without knowing ``expand``.
+  A custom family need not declare ``expand`` at all; one that does not
+  never expands, and :func:`~otto.testing.assert_host_conforms` does not ask
+  for it.
+* **Cost.** A path with a ``~`` or a glob character costs one command on the
+  host before the transfer. A path without one -- backslashes included,
+  which are removed locally -- costs nothing.
+* **No answer.** If the host never answers an expansion (a timeout, a dead
+  session), ``get``/``put`` raise
+  :class:`~otto.host.errors.HostUnreachableError` rather than report a
+  missing file.
+* **Dry run** previews the paths as passed: finding what a pattern matches is
+  a command.
+* **No shell to expand on.** An embedded host has no POSIX shell, and the
+  ``ftp`` transfer logs in with its own credentials and may see another
+  filesystem than the shell would: a caller's path that needs expanding is
+  refused there with ``NotImplementedError`` naming the host, unless
+  ``expand=False``. otto's own paths go there as written, as they always
+  did.
+
 .. _concurrent-transfers:
 
 Concurrent transfers

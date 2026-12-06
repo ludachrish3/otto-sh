@@ -8,7 +8,7 @@
         "fd": 14,
         "other": 22,
         "otto:cli": 4,
-        "otto:host": 38,
+        "otto:host": 42,
         "site:*": 7,
         "site:aioftp": 4,
         "site:asyncssh": 6,
@@ -20,7 +20,7 @@
         "stdlib": 50,
         "workspace": 3
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20."
+      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_ssh_exec",
@@ -29,7 +29,7 @@
         "fd": 14,
         "other": 27,
         "otto:cli": 4,
-        "otto:host": 38,
+        "otto:host": 42,
         "site:*": 6,
         "site:aioftp": 4,
         "site:asyncssh": 6,
@@ -41,7 +41,7 @@
         "stdlib": 47,
         "workspace": 2
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20."
+      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_ssh_exec",
@@ -50,7 +50,7 @@
         "fd": 14,
         "other": 27,
         "otto:cli": 4,
-        "otto:host": 38,
+        "otto:host": 42,
         "site:*": 6,
         "site:aioftp": 4,
         "site:asyncssh": 6,
@@ -59,10 +59,10 @@
         "site:pynetbox": 4,
         "site:rich": 36,
         "site:telnetlib3": 4,
-        "stdlib": 47,
+        "stdlib": 53,
         "workspace": 2
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20."
+      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_ssh_exec",
@@ -71,7 +71,7 @@
         "fd": 14,
         "other": 31,
         "otto:cli": 4,
-        "otto:host": 38,
+        "otto:host": 42,
         "site:*": 6,
         "site:aioftp": 4,
         "site:asyncssh": 6,
@@ -83,7 +83,7 @@
         "stdlib": 43,
         "workspace": 2
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20."
+      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_ssh_exec",
@@ -92,7 +92,7 @@
         "fd": 14,
         "other": 25,
         "otto:cli": 4,
-        "otto:host": 38,
+        "otto:host": 42,
         "site:*": 6,
         "site:aioftp": 4,
         "site:asyncssh": 6,
@@ -104,7 +104,7 @@
         "stdlib": 53,
         "workspace": 2
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20."
+      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_ssh_login",
@@ -113,7 +113,7 @@
         "fd": 14,
         "other": 22,
         "otto:cli": 4,
-        "otto:host": 16,
+        "otto:host": 20,
         "site:*": 7,
         "site:aioftp": 4,
         "site:asyncssh": 6,
@@ -125,7 +125,7 @@
         "stdlib": 50,
         "workspace": 3
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20."
+      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_ssh_login",
@@ -134,7 +134,7 @@
         "fd": 14,
         "other": 27,
         "otto:cli": 4,
-        "otto:host": 16,
+        "otto:host": 20,
         "site:*": 6,
         "site:aioftp": 4,
         "site:asyncssh": 6,
@@ -146,7 +146,7 @@
         "stdlib": 47,
         "workspace": 2
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20."
+      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_ssh_login",
@@ -155,49 +155,7 @@
         "fd": 14,
         "other": 27,
         "otto:cli": 4,
-        "otto:host": 16,
-        "site:*": 6,
-        "site:aioftp": 4,
-        "site:asyncssh": 6,
-        "site:click": 4,
-        "site:pygments": 84,
-        "site:pynetbox": 4,
-        "site:rich": 36,
-        "site:telnetlib3": 4,
-        "stdlib": 47,
-        "workspace": 2
-      },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20."
-    },
-    {
-      "surface": "host_ssh_login",
-      "minor": "3.13",
-      "buckets": {
-        "fd": 14,
-        "other": 30,
-        "otto:cli": 4,
-        "otto:host": 16,
-        "site:*": 6,
-        "site:aioftp": 4,
-        "site:asyncssh": 6,
-        "site:click": 4,
-        "site:pygments": 84,
-        "site:pynetbox": 4,
-        "site:rich": 36,
-        "site:telnetlib3": 4,
-        "stdlib": 43,
-        "workspace": 2
-      },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20."
-    },
-    {
-      "surface": "host_ssh_login",
-      "minor": "3.14",
-      "buckets": {
-        "fd": 14,
-        "other": 24,
-        "otto:cli": 4,
-        "otto:host": 16,
+        "otto:host": 20,
         "site:*": 6,
         "site:aioftp": 4,
         "site:asyncssh": 6,
@@ -209,247 +167,1184 @@
         "stdlib": 53,
         "workspace": 2
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20."
+      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
+    },
+    {
+      "surface": "host_ssh_login",
+      "minor": "3.13",
+      "buckets": {
+        "fd": 14,
+        "other": 30,
+        "otto:cli": 4,
+        "otto:host": 20,
+        "site:*": 6,
+        "site:aioftp": 4,
+        "site:asyncssh": 6,
+        "site:click": 4,
+        "site:pygments": 84,
+        "site:pynetbox": 4,
+        "site:rich": 36,
+        "site:telnetlib3": 4,
+        "stdlib": 43,
+        "workspace": 2
+      },
+      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
+    },
+    {
+      "surface": "host_ssh_login",
+      "minor": "3.14",
+      "buckets": {
+        "fd": 14,
+        "other": 24,
+        "otto:cli": 4,
+        "otto:host": 20,
+        "site:*": 6,
+        "site:aioftp": 4,
+        "site:asyncssh": 6,
+        "site:click": 4,
+        "site:pygments": 84,
+        "site:pynetbox": 4,
+        "site:rich": 36,
+        "site:telnetlib3": 4,
+        "stdlib": 53,
+        "workspace": 2
+      },
+      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "dispatch_local_warm",
       "minor": "3.10",
       "buckets": {
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "dispatch_local_warm",
       "minor": "3.11",
       "buckets": {
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "dispatch_local_warm",
       "minor": "3.12",
       "buckets": {
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "dispatch_local_warm",
       "minor": "3.13",
       "buckets": {
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "dispatch_local_warm",
       "minor": "3.14",
       "buckets": {
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "dispatch_project_warm",
       "minor": "3.10",
       "buckets": {
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "dispatch_project_warm",
       "minor": "3.11",
       "buckets": {
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "dispatch_project_warm",
       "minor": "3.12",
       "buckets": {
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "dispatch_project_warm",
       "minor": "3.13",
       "buckets": {
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "dispatch_project_warm",
       "minor": "3.14",
       "buckets": {
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_local_exec",
       "minor": "3.10",
       "buckets": {
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_local_exec",
       "minor": "3.11",
       "buckets": {
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_local_exec",
       "minor": "3.12",
       "buckets": {
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_local_exec",
       "minor": "3.13",
       "buckets": {
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_local_exec",
       "minor": "3.14",
       "buckets": {
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_local_get",
       "minor": "3.10",
       "buckets": {
+        "other": 1,
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_local_get",
       "minor": "3.11",
       "buckets": {
+        "other": 1,
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_local_get",
       "minor": "3.12",
       "buckets": {
+        "other": 1,
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_local_get",
       "minor": "3.13",
       "buckets": {
+        "other": 1,
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_local_get",
       "minor": "3.14",
       "buckets": {
+        "other": 1,
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_local_put",
       "minor": "3.10",
       "buckets": {
+        "other": 1,
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_local_put",
       "minor": "3.11",
       "buckets": {
+        "other": 1,
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_local_put",
       "minor": "3.12",
       "buckets": {
+        "other": 1,
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_local_put",
       "minor": "3.13",
       "buckets": {
+        "other": 1,
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "host_local_put",
       "minor": "3.14",
       "buckets": {
+        "other": 1,
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "test_project",
       "minor": "3.10",
       "buckets": {
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "test_project",
       "minor": "3.11",
       "buckets": {
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "test_project",
       "minor": "3.12",
       "buckets": {
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "test_project",
       "minor": "3.13",
       "buckets": {
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
     },
     {
       "surface": "test_project",
       "minor": "3.14",
       "buckets": {
+        "otto:host": 4,
         "workspace": 1
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run. `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs import: one more module to stat, open and read (otto:host +4)."
+    },
+    {
+      "surface": "bootstrap_project",
+      "minor": "3.10",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "bootstrap_project",
+      "minor": "3.11",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "bootstrap_project",
+      "minor": "3.12",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "bootstrap_project",
+      "minor": "3.13",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "bootstrap_project",
+      "minor": "3.14",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "completion_hosts_past_sep_handover",
+      "minor": "3.10",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "completion_hosts_past_sep_handover",
+      "minor": "3.11",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "completion_hosts_past_sep_handover",
+      "minor": "3.12",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "completion_hosts_past_sep_handover",
+      "minor": "3.13",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "completion_hosts_past_sep_handover",
+      "minor": "3.14",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "completion_project_handover",
+      "minor": "3.10",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "completion_project_handover",
+      "minor": "3.11",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "completion_project_handover",
+      "minor": "3.12",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "completion_project_handover",
+      "minor": "3.13",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "completion_project_handover",
+      "minor": "3.14",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "completion_remote_path_hit",
+      "minor": "3.10",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "completion_remote_path_hit",
+      "minor": "3.11",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "completion_remote_path_hit",
+      "minor": "3.12",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "completion_remote_path_hit",
+      "minor": "3.13",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "completion_remote_path_hit",
+      "minor": "3.14",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "completion_remote_path_hit_reserved",
+      "minor": "3.10",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "completion_remote_path_hit_reserved",
+      "minor": "3.11",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "completion_remote_path_hit_reserved",
+      "minor": "3.12",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "completion_remote_path_hit_reserved",
+      "minor": "3.13",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "completion_remote_path_hit_reserved",
+      "minor": "3.14",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "help_project_warm",
+      "minor": "3.10",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "help_project_warm",
+      "minor": "3.11",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "help_project_warm",
+      "minor": "3.12",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "help_project_warm",
+      "minor": "3.13",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "help_project_warm",
+      "minor": "3.14",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "run_bootstrapped",
+      "minor": "3.10",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "run_bootstrapped",
+      "minor": "3.11",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "run_bootstrapped",
+      "minor": "3.12",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "run_bootstrapped",
+      "minor": "3.13",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "run_bootstrapped",
+      "minor": "3.14",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_cache",
+      "minor": "3.10",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_cache",
+      "minor": "3.11",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_cache",
+      "minor": "3.12",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_cache",
+      "minor": "3.13",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_cache",
+      "minor": "3.14",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_cov",
+      "minor": "3.10",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_cov",
+      "minor": "3.11",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_cov",
+      "minor": "3.12",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_cov",
+      "minor": "3.13",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_cov",
+      "minor": "3.14",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_docker",
+      "minor": "3.10",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_docker",
+      "minor": "3.11",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_docker",
+      "minor": "3.12",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_docker",
+      "minor": "3.13",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_docker",
+      "minor": "3.14",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_env",
+      "minor": "3.10",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_env",
+      "minor": "3.11",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_env",
+      "minor": "3.12",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_env",
+      "minor": "3.13",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_env",
+      "minor": "3.14",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_host_power",
+      "minor": "3.10",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "tracked_host_power",
+      "minor": "3.11",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "tracked_host_power",
+      "minor": "3.12",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "tracked_host_power",
+      "minor": "3.13",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "tracked_host_power",
+      "minor": "3.14",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "tracked_host_probe",
+      "minor": "3.10",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "tracked_host_probe",
+      "minor": "3.11",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "tracked_host_probe",
+      "minor": "3.12",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "tracked_host_probe",
+      "minor": "3.13",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "tracked_host_probe",
+      "minor": "3.14",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "tracked_init",
+      "minor": "3.10",
+      "buckets": {
+        "otto:host": 8
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, imported with log_haul's HostUnreachableError from otto/host/errors.py (#1669): two more modules, each a stat, an open and a read (otto:host +8)."
+    },
+    {
+      "surface": "tracked_init",
+      "minor": "3.11",
+      "buckets": {
+        "otto:host": 8
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, imported with log_haul's HostUnreachableError from otto/host/errors.py (#1669): two more modules, each a stat, an open and a read (otto:host +8)."
+    },
+    {
+      "surface": "tracked_init",
+      "minor": "3.12",
+      "buckets": {
+        "otto:host": 8
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, imported with log_haul's HostUnreachableError from otto/host/errors.py (#1669): two more modules, each a stat, an open and a read (otto:host +8)."
+    },
+    {
+      "surface": "tracked_init",
+      "minor": "3.13",
+      "buckets": {
+        "otto:host": 8
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, imported with log_haul's HostUnreachableError from otto/host/errors.py (#1669): two more modules, each a stat, an open and a read (otto:host +8)."
+    },
+    {
+      "surface": "tracked_init",
+      "minor": "3.14",
+      "buckets": {
+        "otto:host": 8
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, imported with log_haul's HostUnreachableError from otto/host/errors.py (#1669): two more modules, each a stat, an open and a read (otto:host +8)."
+    },
+    {
+      "surface": "tracked_inventory",
+      "minor": "3.10",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_inventory",
+      "minor": "3.11",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_inventory",
+      "minor": "3.12",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_inventory",
+      "minor": "3.13",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_inventory",
+      "minor": "3.14",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_lab",
+      "minor": "3.10",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_lab",
+      "minor": "3.11",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_lab",
+      "minor": "3.12",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_lab",
+      "minor": "3.13",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_lab",
+      "minor": "3.14",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_monitor",
+      "minor": "3.10",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_monitor",
+      "minor": "3.11",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_monitor",
+      "minor": "3.12",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_monitor",
+      "minor": "3.13",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_monitor",
+      "minor": "3.14",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_reservation",
+      "minor": "3.10",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_reservation",
+      "minor": "3.11",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_reservation",
+      "minor": "3.12",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_reservation",
+      "minor": "3.13",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_reservation",
+      "minor": "3.14",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_schema",
+      "minor": "3.10",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_schema",
+      "minor": "3.11",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_schema",
+      "minor": "3.12",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_schema",
+      "minor": "3.13",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_schema",
+      "minor": "3.14",
+      "buckets": {
+        "otto:host": 12,
+        "otto:logger": 4
+      },
+      "why": "Bootstrap imports otto.host.product, and product imports otto.host.log_haul. log_haul now imports HostUnreachableError from otto/host/errors.py, which brings otto/host/identity.py and otto/logger/mode.py with it (#1669: a haul from a host that stopped answering fails instead of passing as \"no logs\"), and `literally` from otto/host/remote_path.py: `get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, and every transfer otto makes itself passes `literally` so a real file name is never read as a pattern. remote_path imports host.py only inside the functions that run a command, so the host chain itself is not loaded here. Each module is a stat, an open and a read (otto:host +12, otto:logger +4)."
+    },
+    {
+      "surface": "tracked_tunnel",
+      "minor": "3.10",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "tracked_tunnel",
+      "minor": "3.11",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "tracked_tunnel",
+      "minor": "3.12",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "tracked_tunnel",
+      "minor": "3.13",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
+    },
+    {
+      "surface": "tracked_tunnel",
+      "minor": "3.14",
+      "buckets": {
+        "otto:host": 4
+      },
+      "why": "`get` and `put` now expand `~` and globs in a remote path as the host's shell does (#1722), in the new module otto/host/remote_path.py, which host.py's transfer verbs, product.py and log_haul import: one more module wherever a host family loads, a stat, an open and a read, and one more entry in the host directory's listing (otto:host +4). A workspace or other bucket moving by one is the run's own files (settings.toml, the result file) shifting between the two measurements."
     }
   ]
 }

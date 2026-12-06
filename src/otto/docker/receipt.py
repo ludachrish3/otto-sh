@@ -294,7 +294,9 @@ async def write_receipt(parent: Host, compose_project: str, receipt: Receipt) ->
     with tempfile.TemporaryDirectory(prefix="otto-receipt-") as tmp:
         local = Path(tmp) / RECEIPT_NAME
         local.write_text(json.dumps(dataclasses.asdict(receipt), sort_keys=True))
-        result = await parent.put([local], remote.parent)
+        from ..host.remote_path import literally  # function-local: off the start-up graph
+
+        result = await literally(parent.put([local], remote.parent))
     if not result.is_ok:
         raise HostCommandError(f"failed to write the deploy receipt {remote}: {result.msg}")
 

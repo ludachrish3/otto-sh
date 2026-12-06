@@ -67,7 +67,9 @@ async def haul_globs(host: Any, globs: Sequence[str], dest: Path, *, who: str) -
             literals.append(Path(entry))
     if not paths:
         return Result(status=Status.Success)
-    fetched = await host.get(paths, dest)
+    from .remote_path import literally  # function-local: off the start-up graph
+
+    fetched = await literally(host.get(paths, dest))
     exists = getattr(host, "exists", None)
     if fetched.is_ok or fetched.status is Status.NotRun or exists is None or not literals:
         return fetched
@@ -79,7 +81,7 @@ async def haul_globs(host: Any, globs: Sequence[str], dest: Path, *, who: str) -
     remaining = [path for path in paths if path not in missing]
     if not remaining:
         return Result(status=Status.Success)
-    return await host.get(remaining, dest)
+    return await literally(host.get(remaining, dest))
 
 
 async def _absent(host: Any, path: Path) -> bool:

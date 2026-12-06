@@ -268,6 +268,8 @@ async def _put_one_tree(
             msg=f"[DRY RUN] PUT {root} -> {dest_root}: directories only",
         )
     per_file: dict[Path, Result] = {}
+    from .remote_path import literal_paths  # function-local: off the start-up graph
+
     coros = [
         host.put(
             level.files,
@@ -280,7 +282,11 @@ async def _put_one_tree(
         for level in tree.levels
         if level.files
     ]
-    for landed in await _run_levels(coros, concurrent=concurrent):
+    # The context, not a wrapper per level: a level never started is closed
+    # by _run_levels, and a wrapper would leave its inner call unawaited.
+    with literal_paths(resolved=True):
+        levels = await _run_levels(coros, concurrent=concurrent)
+    for landed in levels:
         for src, outcome in (landed.value or {}).items():
             per_file[src.relative_to(root)] = outcome
     return aggregate_transfer(per_file=per_file)
@@ -336,13 +342,17 @@ async def put_tree(
         # plain, non-recursive put does, so every plain source is attempted
         # and this single call exists only so the batch shares one dispatch
         # under the cap, exactly as it would without recursion.
-        flat = await host.put(
-            plain,
-            dest_dir,
-            mode=mode,
-            user=user,
-            show_progress=show_progress,
-            concurrent=concurrent,
+        from .remote_path import resolved  # function-local: off the start-up graph
+
+        flat = await resolved(
+            host.put(
+                plain,
+                dest_dir,
+                mode=mode,
+                user=user,
+                show_progress=show_progress,
+                concurrent=concurrent,
+            )
         )
         per_source.update(flat.value or {})
     for src in src_files:
@@ -384,13 +394,23 @@ async def _get_one_tree(
     for f in listing.files:
         by_level.setdefault(f.parent.relative_to(root), []).append(f)
     per_file: dict[Path, Result] = {}
+    from .remote_path import literal_paths  # function-local: off the start-up graph
+
     coros = [
         host.get(
-            files, dest_root / rel, user=user, show_progress=show_progress, concurrent=concurrent
+            files,
+            dest_root / rel,
+            user=user,
+            show_progress=show_progress,
+            concurrent=concurrent,
         )
         for rel, files in by_level.items()
     ]
-    for landed in await _run_levels(coros, concurrent=concurrent):
+    # The context, not a wrapper per level: a level never started is closed
+    # by _run_levels, and a wrapper would leave its inner call unawaited.
+    with literal_paths(resolved=True):
+        levels = await _run_levels(coros, concurrent=concurrent)
+    for landed in levels:
         for src, outcome in (landed.value or {}).items():
             per_file[src.relative_to(root)] = outcome
     return aggregate_transfer(per_file=per_file)
@@ -453,8 +473,16 @@ async def get_tree(
                 concurrent=concurrent,
             )
     if plain:
-        flat = await host.get(
-            plain, dest_dir, user=user, show_progress=show_progress, concurrent=concurrent
+        from .remote_path import resolved  # function-local: off the start-up graph
+
+        flat = await resolved(
+            host.get(
+                plain,
+                dest_dir,
+                user=user,
+                show_progress=show_progress,
+                concurrent=concurrent,
+            )
         )
         per_source.update(flat.value or {})
     return aggregate_transfer(per_file={src: per_source[src] for src in src_files})
