@@ -156,7 +156,7 @@ command that never ran, so it is not parsed. The full rule is in
 
 ## Related
 
-- {doc}`sessions`: named sessions and app shells, whose `run` and `cmd` take
-  the same `parse=`.
+- {doc}`sessions` and {doc}`drive-an-application`: named sessions and
+  application shells, whose `run` and `cmd` take the same `parse=`.
 - {ref}`command-result-fields`: `output`, `parsed` and `raise_for_status()`
   on every result.
