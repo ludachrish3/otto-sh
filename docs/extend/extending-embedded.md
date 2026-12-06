@@ -353,7 +353,10 @@ truth for:
 - the **mount path** (`/RAM:`, `/lfs`, …) — used as the default destination
   directory and the target of `fs statvfs` in the disk metric;
 - the optional **`mount_cmd`** that must run once before the first transfer
-  (for filesystems Zephyr can't auto-mount via `zephyr,fstab`);
+  (for filesystems Zephyr can't auto-mount via `zephyr,fstab`). Before running
+  it, the transfer checks whether the filesystem is already mounted, with
+  `mount_probe_command` (`fs ls /`) read by `lists_mount`. A device logs no error
+  for that listing, even when nothing is mounted yet;
 - the **command-formation hooks** (`read_command`, `write_command`,
   `rm_command`, `trunc_command`, `ls_command`, `statvfs_command`) that
   {class}`~otto.host.transfer.EmbeddedFileTransfer` and the embedded

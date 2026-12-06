@@ -106,7 +106,13 @@ class FakeZephyrFs:
         if sub == "statvfs":
             if self.mounted:
                 return _cs(cmd, "bsize 512, frsize 512, blocks 64, bfree 60", Status.Success, 0)
+            # The device also logs `<err> fs: mount point not found!!` (#1684).
             return _cs(cmd, f"statvfs failed ({parts[2]})", Status.Failed, -2)
+
+        if sub == "ls" and parts[2] == "/":
+            # Zephyr lists the VFS root from its mount table and logs nothing
+            # for an unmounted filesystem: an empty listing, still a success.
+            return _cs(cmd, "RAM:/" if self.mounted else "", Status.Success, 0)
 
         if sub == "mount":
             if self.mounted:
@@ -262,8 +268,10 @@ class TestMountBehavior:
     The old always-mount-and-ignore-errors approach bled the 16 KB system
     heap dry one host object at a time on long-lived FAT beds (live-diagnosed
     on `zephyr37_fat`: 12,228 bytes consumed while the fstab-auto-mounted LittleFS
-    twins sat at zero). The probe order pinned here: read-only ``fs statvfs``
-    first; ``fs mount`` only when the probe says unmounted.
+    twins sat at zero). The probe order pinned here: the read-only root
+    listing (``fs ls /``) first; ``fs mount`` only when it does not name the
+    mount. Never ``fs statvfs``: on an unmounted filesystem it makes the
+    device log an error for a put that succeeds (#1684).
     """
 
     @pytest.mark.asyncio
@@ -278,7 +286,7 @@ class TestMountBehavior:
         assert not [c for c in fake.calls if " mount " in c or c.endswith(" mount")], (
             f"a mount command was issued against a mounted FS: {fake.calls}"
         )
-        assert any("statvfs" in c for c in fake.calls), "expected a read-only statvfs probe"
+        assert "fs ls /" in fake.calls, "expected the read-only root-listing probe"
 
     @pytest.mark.asyncio
     async def test_unmounted_fs_gets_mounted_once(self, tmp_path):
@@ -294,6 +302,24 @@ class TestMountBehavior:
         assert fake.mounted
 
     @pytest.mark.asyncio
+    async def test_a_put_onto_an_unmounted_fs_runs_no_failing_command(self, tmp_path):
+        """A freshly booted device: the put mounts the FS and fails nothing on the way (#1684).
+
+        Each failing ``fs`` command is logged by the device as an error; the old
+        ``fs statvfs`` probe was one, on every put onto a not-yet-mounted FS.
+        """
+        fake = FakeZephyrFs(mounted=False)
+        transfer = _console_transfer(fake)
+        src = tmp_path / "f.bin"
+        src.write_bytes(b"hi")
+
+        result = await transfer.put_files(src_files=[src], dest_dir=RAM)
+
+        assert result.status == Status.Success, result.msg
+        assert fake.failed == []
+        assert not [c for c in fake.calls if "statvfs" in c]
+
+    @pytest.mark.asyncio
     async def test_mount_state_probed_at_most_once_per_transfer(self, tmp_path):
         fake = FakeZephyrFs(mounted=True)
         transfer = _console_transfer(fake)
@@ -303,10 +329,12 @@ class TestMountBehavior:
         await transfer.put_files(src_files=[src], dest_dir=RAM)
         await transfer.put_files(src_files=[src], dest_dir=RAM)
 
-        assert len([c for c in fake.calls if "statvfs" in c]) == 1
+        assert fake.calls.count("fs ls /") == 1
 
     @pytest.mark.asyncio
-    async def test_fs_without_statvfs_falls_back_to_blind_mount(self, tmp_path):
+    async def test_fs_without_statvfs_still_probes_and_never_remounts(self, tmp_path):
+        """The probe is the root listing, so a FS without ``fs statvfs`` keeps it."""
+
         class _NoStatvfsFat(FatRamFileSystem):
             @property
             def supports_disk_metric(self) -> bool:
@@ -319,9 +347,25 @@ class TestMountBehavior:
 
         await transfer.put_files(src_files=[src], dest_dir=RAM)
 
-        # No statvfs to probe with: the pre-fix behavior (mount, accept the
-        # expected already-mounted failure) is the only option left.
-        assert not [c for c in fake.calls if "statvfs" in c]
+        assert "fs ls /" in fake.calls
+        assert not [c for c in fake.calls if c.startswith("fs mount")]
+
+    @pytest.mark.asyncio
+    async def test_fs_without_a_probe_falls_back_to_blind_mount(self, tmp_path):
+        class _NoProbeFat(FatRamFileSystem):
+            def mount_probe_command(self) -> str | None:
+                return None
+
+        fake = FakeZephyrFs(mounted=True)
+        transfer = _console_transfer(fake, filesystem=_NoProbeFat())
+        src = tmp_path / "f.bin"
+        src.write_bytes(b"hi")
+
+        await transfer.put_files(src_files=[src], dest_dir=RAM)
+
+        # No probe: the pre-fix behavior (mount, accept the expected
+        # already-mounted failure) is the only option left.
+        assert "fs ls /" not in fake.calls
         assert [c for c in fake.calls if c.startswith("fs mount")] == ["fs mount fat /RAM:"]
 
 

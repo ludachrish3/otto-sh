@@ -102,6 +102,38 @@ class TestCommandHooks:
         """
         assert NoFileSystem().statvfs_command() is None
 
+    def test_mount_probe_command_lists_the_vfs_root(self):
+        assert FatRamFileSystem().mount_probe_command() == "fs ls /"
+        assert LittleFsFileSystem().mount_probe_command() == "fs ls /"
+        assert NoFileSystem().mount_probe_command() is None
+
+    # The listings below are what `fs ls /` printed on the dev bed's guests
+    # (Zephyr 2.7 and 3.7 FAT, 3.7 LittleFS, 4.4 LittleFS with its size column).
+    @pytest.mark.parametrize(
+        ("filesystem", "listing"),
+        [
+            (FatRamFileSystem(), "RAM:/"),
+            (LittleFsFileSystem(), "lfs/"),
+            (LittleFsFileSystem(), "       0 lfs/"),
+            (FatRamFileSystem(), "lfs/\nRAM:/\n"),
+        ],
+    )
+    def test_lists_mount_finds_the_mount_point(self, filesystem, listing):
+        assert filesystem.lists_mount(listing)
+
+    @pytest.mark.parametrize(
+        ("filesystem", "listing"),
+        [
+            (FatRamFileSystem(), ""),
+            (FatRamFileSystem(), "lfs/"),
+            (LittleFsFileSystem(), "RAM:/"),
+            (LittleFsFileSystem(), "lfsx/"),
+            (NoFileSystem(), "RAM:/"),
+        ],
+    )
+    def test_lists_mount_is_false_when_the_mount_is_absent(self, filesystem, listing):
+        assert not filesystem.lists_mount(listing)
+
 
 # ---------------------------------------------------------------------------
 # Registry + extensibility
