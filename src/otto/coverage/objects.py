@@ -44,6 +44,7 @@ from ..host import process_stop
 from ..host.docker_cli import image_rm_command, missing, rm_container_command, said
 from ..host.host import EXEC_CANCEL_REAP_BOUND, exec_own
 from ..host.product import ARCHIVE_SUFFIXES
+from ..host.remote_path import literally
 from ..host.shell_quote import path_operand, shell_operand
 
 if TYPE_CHECKING:
@@ -912,7 +913,7 @@ class ObjectListCache:
                 )
             staged.append(Path(dest))
         with tempfile.TemporaryDirectory(prefix="otto-objlist-") as local:
-            got = await host.get(staged, Path(local), show_progress=False)
+            got = await host.get(staged, Path(local), show_progress=False, **literally(host.get))
             if got.status is Status.NotRun:
                 return self._unavailable(product, _DRY_RUN, kind="dry-run")
             per_file = got.value if isinstance(got.value, dict) else {}

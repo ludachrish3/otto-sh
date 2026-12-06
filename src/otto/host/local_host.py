@@ -28,11 +28,13 @@ from .capability_grid import HostCapabilities, OptionSupport, SessionIdentity, U
 from .file_ops import PosixFileOps
 from .host import (
     CONCURRENT_HELP,
+    EXPAND_HELP,
     PROBE_TIMEOUT_S,
     BaseHost,
     is_dry_run,
 )
 from .privilege import PosixPrivilege
+from .remote_path import dest_refused, expand_dest, expand_sources
 from .session import (
     LocalSession,
     SessionManager,
@@ -288,6 +290,7 @@ class LocalHost(PosixPrivilege, PosixFileOps, BaseHost):
         show_progress: Annotated[bool, Exclude] = True,
         recursive: Annotated[bool, Opt(short="-r", help="Recurse into directory sources.")] = False,
         concurrent: Annotated[bool, Opt(help=CONCURRENT_HELP)] = True,
+        expand: Annotated[bool, Opt(help=EXPAND_HELP)] = True,
     ) -> Result:
         """Copy files to dest_dir on the local filesystem.
 
@@ -304,18 +307,32 @@ class LocalHost(PosixPrivilege, PosixFileOps, BaseHost):
                 f"{self.name}: get(user=...) is not supported on LocalHost — "
                 f"local transfers keep the invoking user's ownership"
             ) from None
-        src_files = self._as_sources(src_files)
+        # A relative path starts where the copy reads it: this process's cwd.
+        expansion = await expand_sources(
+            self, self._as_sources(src_files), expand=expand, base=None
+        )
+        if expansion.nothing_to_transfer:
+            return expansion.refused()
+        src_files = expansion.sources
         if recursive:
-            return await self._get_tree(
-                src_files, dest_dir, user=user, show_progress=show_progress, concurrent=concurrent
+            return expansion.fold(
+                await self._get_tree(
+                    src_files,
+                    dest_dir,
+                    user=user,
+                    show_progress=show_progress,
+                    concurrent=concurrent,
+                )
             )
         if is_dry_run():
             return self._dry_run_transfer("GET", src_files, dest_dir)
-        return await self._live_file_transfer().get_files(
-            src_files=src_files,
-            dest_dir=dest_dir,
-            show_progress=show_progress,
-            concurrent=concurrent,
+        return expansion.fold(
+            await self._live_file_transfer().get_files(
+                src_files=src_files,
+                dest_dir=dest_dir,
+                show_progress=show_progress,
+                concurrent=concurrent,
+            )
         )
 
     @override
@@ -341,6 +358,7 @@ class LocalHost(PosixPrivilege, PosixFileOps, BaseHost):
         show_progress: Annotated[bool, Exclude] = True,
         recursive: Annotated[bool, Opt(short="-r", help="Recurse into directory sources.")] = False,
         concurrent: Annotated[bool, Opt(help=CONCURRENT_HELP)] = True,
+        expand: Annotated[bool, Opt(help=EXPAND_HELP)] = True,
     ) -> Result:
         """Copy files to dest_dir on the local filesystem.
 
@@ -360,6 +378,10 @@ class LocalHost(PosixPrivilege, PosixFileOps, BaseHost):
                 f"local transfers keep the invoking user's ownership"
             ) from None
         src_files = self._as_sources(src_files)
+        expanded = await expand_dest(self, dest_dir, expand=expand, base=None)
+        if isinstance(expanded, Result):
+            return dest_refused(src_files, expanded)
+        dest_dir = expanded
         if recursive:
             return await self._put_tree(
                 src_files,

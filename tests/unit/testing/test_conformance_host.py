@@ -170,11 +170,30 @@ class TestTheStructuralRules:
                 show_progress=True,
                 recursive=False,
                 concurrent=True,
+                expand=True,
             ):
                 return None
 
         with pytest.raises(AssertionError, match=r"Host\.put: does not accept user by keyword"):
             assert_host_conforms(NoUserOnPut)
+
+    def test_a_family_without_expand_is_asked_for_it(self):
+        """The keyword the protocol gained last is asked of every family, like the rest."""
+
+        class NoExpandOnGet(UnixHost):
+            async def get(
+                self,
+                src_files,
+                dest_dir,
+                user=None,
+                show_progress=True,
+                recursive=False,
+                concurrent=True,
+            ):
+                return None
+
+        with pytest.raises(AssertionError, match=r"Host\.get: does not accept expand by keyword"):
+            assert_host_conforms(NoExpandOnGet)
 
     def test_a_verb_that_is_not_async_is_refused(self):
         class SyncLogin(UnixHost):
@@ -860,6 +879,7 @@ class _RecordsItsProbe(LocalHost):
         show_progress=True,
         recursive=False,
         concurrent=True,
+        expand=True,
     ):
         _PROBED_UNDER.append(is_dry_run())
 

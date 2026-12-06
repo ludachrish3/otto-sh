@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 from typing_extensions import final
 
 from ... import layout
+from ...host.remote_path import literally
 from ...host.shell_quote import path_operand
 from ...utils import Status
 from ..tree import ProductKey
@@ -238,7 +239,7 @@ async def _take_archive(
         # real cause surfaces (the host-side archive is removed by the caller
         # whatever happens here).
         _reset_leaf(dest)
-        got = await host.get([Path(remote_tar)], dest, show_progress=False)
+        got = await host.get([Path(remote_tar)], dest, show_progress=False, **literally(host.get))
         if not got.is_ok:
             failure = str(got.msg) or "transfer failed"
         elif not local_tar.is_file():

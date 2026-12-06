@@ -53,6 +53,53 @@ ordinary per-level gets. Every unix backend (``scp``, ``sftp``, ``ftp``,
 ``nc``, ``shell``) and every POSIX family carries it with its own progress
 bars, ``mode`` batching and ``user`` handling unchanged.
 
+.. _remote-path-expansion:
+
+Remote path expansion
+---------------------
+
+The remote side of a transfer -- each ``get`` source and the ``put``
+destination -- is read the way the host's shell reads one word, on every
+protocol (``scp``, ``sftp``, ``ftp``, ``nc``, ``shell``) and on containers
+and the local host alike:
+
+* **Home directories.** A leading ``~`` or ``~/...`` is the home directory
+  of the user the transfer runs as (``user=``/``--user`` included);
+  ``~name`` and ``~name/...`` are *name*'s. A ``~name`` for no such user stays
+  as written, and a ``~`` anywhere but the start is an ordinary character.
+* **Globs.** ``*``, ``?`` and ``[...]`` in a ``get`` source match names on the
+  host, as the shell matches them (``*`` skips names starting with ``.``).
+  Each match is its own entry in the result, keyed by the matched path; a
+  pattern that matches nothing is an error entry keyed by the pattern, and
+  the other sources still transfer. In a ``put`` destination a glob must
+  match exactly one path.
+* **Backslash.** A backslash makes the next character literal:
+  ``get(Path(r"logs/a\*b"), ...)`` (``get 'logs/a\*b'`` on the CLI) fetches
+  the file named ``a*b``.
+* **Nothing else.** A space, ``;``, ``$`` or ``$(...)`` is part of the name:
+  the host's shell receives the pattern as data and never runs it, so no
+  path can run a command.
+* **Keys.** A source without a glob is keyed as passed (``~/core``, not the
+  home it expanded to), as every transfer result is.
+* **Relative paths** match where the transfer reads them: the login
+  directory on a unix host, ``/`` in a container, and otto's own working
+  directory on the local host. On a unix ``put``, a ``dest_dir`` that starts
+  with ``~`` is expanded before ``default_dest_dir`` would be joined to it.
+* **expand=False** (``--no-expand``) sends every path as written. Pass it for
+  names that came from the host, such as a listing or a ``glob`` result:
+  those are real names, and one holding ``[`` or ``*`` must not be read as a
+  pattern. otto sends every path it computes itself that way, through
+  ``otto.host.remote_path.literally``, which passes ``expand=False`` only
+  to a ``get``/``put`` that declares it: a custom host family without the
+  keyword never expands, and is called exactly as before.
+* **Cost.** A path with no ``~``, glob character or backslash is transferred
+  as it stands. A path with one costs one command on the host first.
+* **Dry run** previews the paths as passed: finding what a pattern matches is
+  a command.
+* **Embedded hosts** have no POSIX shell to expand on: a path that needs
+  expanding is refused with ``NotImplementedError`` naming the host, unless
+  ``expand=False``.
+
 .. _concurrent-transfers:
 
 Concurrent transfers

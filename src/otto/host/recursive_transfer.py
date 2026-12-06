@@ -29,6 +29,7 @@ from typing import Any
 from ..errors import OttoError
 from ..result import Result
 from ..utils import Status
+from .remote_path import literally
 from .transfer.base import aggregate_transfer, parse_file_mode
 
 _CANNOT_TELL = "cannot tell whether it exists: a directory above it cannot be searched"
@@ -276,6 +277,7 @@ async def _put_one_tree(
             user=user,
             show_progress=show_progress,
             concurrent=concurrent,
+            **literally(host.put),
         )
         for level in tree.levels
         if level.files
@@ -343,6 +345,7 @@ async def put_tree(
             user=user,
             show_progress=show_progress,
             concurrent=concurrent,
+            **literally(host.put),
         )
         per_source.update(flat.value or {})
     for src in src_files:
@@ -386,7 +389,12 @@ async def _get_one_tree(
     per_file: dict[Path, Result] = {}
     coros = [
         host.get(
-            files, dest_root / rel, user=user, show_progress=show_progress, concurrent=concurrent
+            files,
+            dest_root / rel,
+            user=user,
+            show_progress=show_progress,
+            concurrent=concurrent,
+            **literally(host.get),
         )
         for rel, files in by_level.items()
     ]
@@ -454,7 +462,12 @@ async def get_tree(
             )
     if plain:
         flat = await host.get(
-            plain, dest_dir, user=user, show_progress=show_progress, concurrent=concurrent
+            plain,
+            dest_dir,
+            user=user,
+            show_progress=show_progress,
+            concurrent=concurrent,
+            **literally(host.get),
         )
         per_source.update(flat.value or {})
     return aggregate_transfer(per_file={src: per_source[src] for src in src_files})

@@ -38,6 +38,9 @@ async def haul_globs(host: Any, globs: Sequence[str], dest: Path, *, who: str) -
     (the session died, retcode -1) proves nothing, so the failed fetch stands:
     a host that went away must fail the haul, not pass it as "no logs".
     """
+    # Here, not at the top: host.py imports this module, and remote_path imports host.py.
+    from .remote_path import literally
+
     paths: list[Path] = []
     literals: list[Path] = []
     for entry in globs:
@@ -67,7 +70,7 @@ async def haul_globs(host: Any, globs: Sequence[str], dest: Path, *, who: str) -
             literals.append(Path(entry))
     if not paths:
         return Result(status=Status.Success)
-    fetched = await host.get(paths, dest)
+    fetched = await host.get(paths, dest, **literally(host.get))
     exists = getattr(host, "exists", None)
     if fetched.is_ok or fetched.status is Status.NotRun or exists is None or not literals:
         return fetched
@@ -79,7 +82,7 @@ async def haul_globs(host: Any, globs: Sequence[str], dest: Path, *, who: str) -
     remaining = [path for path in paths if path not in missing]
     if not remaining:
         return Result(status=Status.Success)
-    return await host.get(remaining, dest)
+    return await host.get(remaining, dest, **literally(host.get))
 
 
 async def _absent(host: Any, path: Path) -> bool:

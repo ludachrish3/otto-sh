@@ -60,6 +60,7 @@ from typing import TYPE_CHECKING
 from ..host.docker_host import parent_staging_root
 from ..host.errors import HostCommandError
 from ..host.host import Host, exec_own, is_dry_run
+from ..host.remote_path import literally
 from ..host.shell_quote import path_operand
 from ..result import CommandNotRunError
 from .staging import compose_dir, context_members, env_file_sidecars
@@ -294,7 +295,7 @@ async def write_receipt(parent: Host, compose_project: str, receipt: Receipt) ->
     with tempfile.TemporaryDirectory(prefix="otto-receipt-") as tmp:
         local = Path(tmp) / RECEIPT_NAME
         local.write_text(json.dumps(dataclasses.asdict(receipt), sort_keys=True))
-        result = await parent.put([local], remote.parent)
+        result = await parent.put([local], remote.parent, **literally(parent.put))
     if not result.is_ok:
         raise HostCommandError(f"failed to write the deploy receipt {remote}: {result.msg}")
 

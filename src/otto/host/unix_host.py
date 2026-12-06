@@ -91,6 +91,7 @@ from .errors import (
 from .file_ops import PosixFileOps
 from .host import (
     CONCURRENT_HELP,
+    EXPAND_HELP,
     CredentialExpect,
     Expect,
     Host,
@@ -117,6 +118,7 @@ from .os_profile import ProfileFields, construction_fields, resolve_console_prom
 from .power import power_control_from_spec
 from .privilege import PosixPrivilege
 from .remote_host import RemoteHost
+from .remote_path import dest_refused, expand_dest, expand_sources, leads_with_tilde
 from .session import (
     BridgeSetup,
     SessionManager,
@@ -1166,6 +1168,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         show_progress: Annotated[bool, Exclude] = True,
         recursive: Annotated[bool, Opt(short="-r", help="Recurse into directory sources.")] = False,
         concurrent: Annotated[bool, Opt(help=CONCURRENT_HELP)] = True,
+        expand: Annotated[bool, Opt(help=EXPAND_HELP)] = True,
     ) -> Result:
         """Transfer files from remote host to the local machine.
 
@@ -1184,24 +1187,33 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                     f"{self.name}: get(user=...) over ftp — the ftp backend "
                     f"authenticates separately with its own creds"
                 ) from None
-        src_files = self._as_sources(src_files)
+        expansion = await expand_sources(
+            self, self._as_sources(src_files), expand=expand, user=user
+        )
+        if expansion.nothing_to_transfer:
+            return expansion.refused()
+        src_files = expansion.sources
         if recursive:
             with SuppressCommandOutput(host=cast("Host", self)):
-                return await self._get_tree(
-                    src_files,
-                    dest_dir,
-                    user=user,
-                    show_progress=show_progress,
-                    concurrent=concurrent,
+                return expansion.fold(
+                    await self._get_tree(
+                        src_files,
+                        dest_dir,
+                        user=user,
+                        show_progress=show_progress,
+                        concurrent=concurrent,
+                    )
                 )
         if is_dry_run():
             return self._dry_run_transfer("GET", src_files, dest_dir)
         with SuppressCommandOutput(host=cast("Host", self)):
-            return await self._transfer_for(user).get_files(
-                src_files=src_files,
-                dest_dir=dest_dir,
-                show_progress=show_progress,
-                concurrent=concurrent,
+            return expansion.fold(
+                await self._transfer_for(user).get_files(
+                    src_files=src_files,
+                    dest_dir=dest_dir,
+                    show_progress=show_progress,
+                    concurrent=concurrent,
+                )
             )
 
     # TODO: Look into a way to batch a single list of files that goes to different hosts
@@ -1232,6 +1244,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         show_progress: Annotated[bool, Exclude] = True,
         recursive: Annotated[bool, Opt(short="-r", help="Recurse into directory sources.")] = False,
         concurrent: Annotated[bool, Opt(help=CONCURRENT_HELP)] = True,
+        expand: Annotated[bool, Opt(help=EXPAND_HELP)] = True,
     ) -> Result:
         """Transfer files from local machine to remote host.
 
@@ -1257,7 +1270,16 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                     f"authenticates separately with its own creds"
                 ) from None
         src_files = self._as_sources(src_files)
-        dest_dir = self._resolve_dest(dest_dir)
+        # A leading `~` names a home, so it is expanded before default_dest_dir
+        # could be joined in front of it; any other relative path joins first,
+        # and a glob in it then matches under default_dest_dir.
+        home_first = expand and leads_with_tilde(dest_dir)
+        if not home_first:
+            dest_dir = self._resolve_dest(dest_dir)
+        expanded = await expand_dest(self, dest_dir, expand=expand, user=user)
+        if isinstance(expanded, Result):
+            return dest_refused(src_files, expanded)
+        dest_dir = self._resolve_dest(expanded) if home_first else expanded
         if recursive:
             with SuppressCommandOutput(host=cast("Host", self)):
                 return await self._put_tree(
@@ -1449,7 +1471,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
             # `<home>/<home>/x.ko` on a real board.
             dest_dir = await resolve_stage_dir(Path(), self, who=f"host {self.id}")
         dest = staged_file(dest_dir, file)
-        put_result = await self.put(file, dest_dir, show_progress=show_progress)
+        put_result = await self.put(file, dest_dir, show_progress=show_progress, expand=False)
         if not put_result.is_ok:
             return Result(status=put_result.status, msg=f"staging {file} failed: {put_result.msg}")
         inserted = await self.insmod(dest, params=params, name=name)

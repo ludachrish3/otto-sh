@@ -1036,6 +1036,11 @@ CONCURRENT_HELP = (
     "max_concurrent_transfers; --no-concurrent moves one file at a time."
 )
 
+EXPAND_HELP = (
+    "Expand a leading ~, globs (* ? [...]) and backslash escapes in the remote path "
+    "on the host, as its shell would; --no-expand sends the path as written."
+)
+
 
 class Host(Protocol):
     """Structural protocol defining the public interface every otto host must satisfy.
@@ -1383,6 +1388,7 @@ class Host(Protocol):
         show_progress: bool = True,
         recursive: bool = False,
         concurrent: bool = True,
+        expand: bool = True,
     ) -> Result:
         """Download one or more files from the host to a local directory.
 
@@ -1426,6 +1432,18 @@ class Host(Protocol):
         transfer carries one file at a time (shell, console, ftp, tftp, the
         local copy) accept ``True`` and run one at a time. Documented once, in
         :ref:`concurrent-transfers`.
+
+        ``expand`` reads each source the way the host's shell reads one word:
+        a leading ``~`` or ``~name`` is a home directory, ``*``, ``?`` and
+        ``[...]`` match names on the host, and a backslash makes the next
+        character literal. Nothing else is expanded, so a space or ``;`` is part
+        of the name. A source without a glob is keyed as passed; a glob is keyed
+        by each path it matched, and one that matched nothing is an error entry
+        keyed by the pattern. ``expand=False`` sends every path as written: pass
+        it for names that came from the host (a listing, a ``glob``), which are
+        real names, not patterns. Families with no POSIX shell (embedded)
+        refuse a path that needs expanding. Documented once, in
+        :ref:`remote-path-expansion`.
         """
         ...
 
@@ -1439,6 +1457,7 @@ class Host(Protocol):
         show_progress: bool = True,
         recursive: bool = False,
         concurrent: bool = True,
+        expand: bool = True,
     ) -> Result:
         """Upload one or more local files to a directory on the host.
 
@@ -1494,6 +1513,12 @@ class Host(Protocol):
         transfer carries one file at a time (shell, console, ftp, tftp, the
         local copy) accept ``True`` and run one at a time. Documented once, in
         :ref:`concurrent-transfers`.
+
+        ``expand`` reads ``dest_dir`` as :meth:`get` reads a source; a glob
+        must match exactly one path, or every source is an error entry. On a
+        unix host a leading ``~`` is expanded before ``default_dest_dir`` is
+        applied, and any other relative ``dest_dir`` is joined to it first.
+        Documented once, in :ref:`remote-path-expansion`.
         """
         ...
 
@@ -3782,6 +3807,7 @@ class BaseHost(ABC):
         show_progress: bool = True,
         recursive: bool = False,
         concurrent: bool = True,
+        expand: bool = True,
     ) -> Result:
         """Download files from the host to a local directory. Subclasses must override."""
         raise NotImplementedError from None
@@ -3797,6 +3823,7 @@ class BaseHost(ABC):
         show_progress: bool = True,
         recursive: bool = False,
         concurrent: bool = True,
+        expand: bool = True,
     ) -> Result:
         """Upload local files to a directory on the host. Subclasses must override."""
         raise NotImplementedError from None
