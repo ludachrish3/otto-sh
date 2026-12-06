@@ -28,7 +28,7 @@ from otto.host.command_frame import ZephyrFrame
 from otto.host.daemon import detached_command, launch_command
 from otto.host.element import Element
 from otto.host.embedded_host import EmbeddedHost
-from otto.host.errors import UnsupportedOptionError
+from otto.host.errors import SessionNameInUseError, UnsupportedOptionError
 from otto.host.local_host import LocalHost
 from otto.host.login_proxy import Cred
 from otto.host.process_stop import SESSION_MARK
@@ -534,21 +534,21 @@ async def test_a_named_session_without_a_terminal_keeps_its_mode(piped):
     assert plain.reads_a_terminal is False
     assert conn.asked[0].get("request_pty") is False
     assert (await plain.run("echo hi")).only.output == "hi"
-    assert await host.open_session("aux") is plain
-    assert await host.open_session("aux", terminal=False) is plain
-    with pytest.raises(ValueError, match="session 'aux' is open without a terminal") as refused:
-        await host.open_session("aux", terminal=True)
-    assert "open it under another name to have it with one" in str(refused.value)
+    for terminal in (None, False, True):
+        with pytest.raises(SessionNameInUseError, match="session 'aux' is already open"):
+            await host.open_session("aux", terminal=terminal)
+    assert len(conn.asked) == 1, "a refused open asked for no channel"
     assert plain.alive
+    assert plain.reads_a_terminal is False
 
 
 @pytest.mark.asyncio
 async def test_a_named_session_with_a_terminal_refuses_the_other_mode_by_name(piped):
     host, _conn = piped
     session = await host.open_session("mon")
-    with pytest.raises(ValueError, match="session 'mon' is open with a terminal") as refused:
+    with pytest.raises(SessionNameInUseError, match="session 'mon' is already open") as refused:
         await host.open_session("mon", terminal=False)
-    assert "to have it without one" in str(refused.value)
+    assert "another name" in str(refused.value)
     assert session.alive
 
 

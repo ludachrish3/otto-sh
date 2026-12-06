@@ -12,6 +12,7 @@ from pydantic import SecretStr
 
 from otto.host import process_stop
 from otto.host.command_frame import BashFrame, ExecInput
+from otto.host.errors import SessionNameInUseError
 from otto.host.host import DEFAULT_COMMAND_TIMEOUT
 from otto.host.local_host import LocalHost
 from otto.host.login_proxy import Cred, LoginProxyError
@@ -512,19 +513,24 @@ class TestConsoleTermExecRunsOnTheDefaultSession:
 class TestOpenSessionAsUser:
     @pytest.mark.asyncio
     @pytest.mark.usefixtures("_fast_resync_settle")
-    async def test_an_existing_session_is_returned_to_the_user_it_is(self):
-        mgr = _mgr(creds=[Cred(login="alice", password="pw")])
-        first = await mgr.open_session(name="aux", as_user="alice")
-        assert await mgr.open_session(name="aux", as_user="alice") is first
-        assert await mgr.open_session(name="aux") is first
-
-    @pytest.mark.asyncio
-    @pytest.mark.usefixtures("_fast_resync_settle")
-    async def test_an_existing_session_asked_for_as_another_user_is_refused_by_name(self):
+    async def test_a_live_name_is_refused_for_the_user_it_is(self):
         mgr = _mgr(creds=[Cred(login="alice", password="pw")])
         first = await mgr.open_session(name="aux", as_user="alice")
         typed = list(first._session.writes)
-        with pytest.raises(ValueError, match=r"'aux' is open as 'alice', not 'admin'"):
+        for as_user in ("alice", None):
+            with pytest.raises(SessionNameInUseError, match=r"'aux' is already open"):
+                await mgr.open_session(name="aux", as_user=as_user)
+        assert first._session.writes == typed, "nothing was typed"
+        assert mgr._named_sessions["aux"] is first
+        assert first.alive
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("_fast_resync_settle")
+    async def test_a_live_name_asked_for_as_another_user_is_refused_by_name(self):
+        mgr = _mgr(creds=[Cred(login="alice", password="pw")])
+        first = await mgr.open_session(name="aux", as_user="alice")
+        typed = list(first._session.writes)
+        with pytest.raises(SessionNameInUseError, match=r"'aux' is already open"):
             await mgr.open_session(name="aux", as_user="admin")
         assert first._session.writes == typed, "nothing was typed"
         assert mgr._named_sessions["aux"] is first

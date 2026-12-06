@@ -480,11 +480,11 @@ class AppShell:
         """Return the borrowed session, or open one on the host and schedule its close."""
         if self._host is None:
             return self.session
-        from .session import HostSession
+        from .session import _APP_SHELL_PREFIX, HostSession
 
         host = self._host
         host_name = str(getattr(host, "name", type(host).__name__))
-        name = f"__appshell_{type(self).__name__.lower()}_{uuid.uuid4().hex[:6]}__"
+        name = f"{_APP_SHELL_PREFIX}{type(self).__name__.lower()}_{uuid.uuid4().hex[:6]}__"
         opened = await host.open_session(name)
         if not isinstance(opened, HostSession):
             close = getattr(opened, "close", None)

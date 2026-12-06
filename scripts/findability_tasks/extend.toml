@@ -38,6 +38,12 @@ answers = ["extend/sessions"]
 source = "a task for #1539: async with host.open_session(...)"
 
 [[task]]
+id = "session-already-open"
+ask = "My second test fails because the extra shell session it opens on the device is \"already open\". The first test opened one with the same name. What is wrong, and how do I fix it?"
+answers = ["extend/sessions"]
+source = "a task for #1589: a session name is one session at a time"
+
+[[task]]
 id = "parse-command-output"
 ask = "A command on my device prints a table. I want its rows back as objects with typed fields, not text I split myself."
 answers = ["extend/parse-command-output"]

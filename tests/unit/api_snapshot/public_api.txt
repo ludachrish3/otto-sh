@@ -3338,6 +3338,10 @@ member	otto.host:SessionMarkers.recover	field
 member	otto.host:SessionMarkers.restored	field
 member	otto.host:SessionMarkers.saved	field
 abstract	otto.host:SessionMarkers	@final @manifest:subclass=false
+name	otto.host:SessionNameInUseError	class
+mro	otto.host:SessionNameInUseError	{otto.errors:OttoError} @builtin:builtins.ValueError @builtin:builtins.Exception @builtin:builtins.BaseException
+call	otto.host:SessionNameInUseError	sync	@builtin:builtins.ValueError
+abstract	otto.host:SessionNameInUseError	-
 name	otto.host:SessionSetupError	class
 mro	otto.host:SessionSetupError	{otto.errors:OttoError} @builtin:builtins.ConnectionError @builtin:builtins.OSError @builtin:builtins.Exception @builtin:builtins.BaseException
 call	otto.host:SessionSetupError	sync	@builtin:builtins.ConnectionError
