@@ -27,6 +27,18 @@
           "project": null
         },
         {
+          "name": "all_tests",
+          "spellings": [
+            "--all"
+          ],
+          "help": "Run every test of every project taking part. Takes no names and no --markers; a bare otto test runs nothing.",
+          "show_default": true,
+          "default": false,
+          "takes_value": false,
+          "origin": "own_parameter",
+          "project": null
+        },
+        {
           "name": "markers",
           "spellings": [
             "--markers",
@@ -343,6 +355,7 @@
           "--": [
             "--list-markers",
             "--list-tests",
+            "--all",
             "--markers",
             "--random",
             "--no-random",
@@ -401,6 +414,7 @@
           "--": [
             "--list-markers",
             "--list-tests",
+            "--all",
             "--markers",
             "--random",
             "--no-random",
@@ -974,6 +988,18 @@
           "project": null
         },
         {
+          "name": "all_tests",
+          "spellings": [
+            "--all"
+          ],
+          "help": "Run every test of every project taking part. Takes no names and no --markers; a bare otto test runs nothing.",
+          "show_default": true,
+          "default": false,
+          "takes_value": false,
+          "origin": "own_parameter",
+          "project": null
+        },
+        {
           "name": "markers",
           "spellings": [
             "--markers",
@@ -1278,6 +1304,7 @@
           "--": [
             "--list-markers",
             "--list-tests",
+            "--all",
             "--markers",
             "--random",
             "--no-random",
@@ -1337,6 +1364,7 @@
           "--": [
             "--list-markers",
             "--list-tests",
+            "--all",
             "--markers",
             "--random",
             "--no-random",
@@ -1849,6 +1877,18 @@
           "project": null
         },
         {
+          "name": "all_tests",
+          "spellings": [
+            "--all"
+          ],
+          "help": "Run every test of every project taking part. Takes no names and no --markers; a bare otto test runs nothing.",
+          "show_default": true,
+          "default": false,
+          "takes_value": false,
+          "origin": "own_parameter",
+          "project": null
+        },
+        {
           "name": "markers",
           "spellings": [
             "--markers",
@@ -2165,6 +2205,7 @@
           "--": [
             "--list-markers",
             "--list-tests",
+            "--all",
             "--markers",
             "--random",
             "--no-random",
@@ -2223,6 +2264,7 @@
           "--": [
             "--list-markers",
             "--list-tests",
+            "--all",
             "--markers",
             "--random",
             "--no-random",
@@ -2796,6 +2838,18 @@
           "project": null
         },
         {
+          "name": "all_tests",
+          "spellings": [
+            "--all"
+          ],
+          "help": "Run every test of every project taking part. Takes no names and no --markers; a bare otto test runs nothing.",
+          "show_default": true,
+          "default": false,
+          "takes_value": false,
+          "origin": "own_parameter",
+          "project": null
+        },
+        {
           "name": "markers",
           "spellings": [
             "--markers",
@@ -3100,6 +3154,7 @@
           "--": [
             "--list-markers",
             "--list-tests",
+            "--all",
             "--markers",
             "--random",
             "--no-random",
@@ -3159,6 +3214,7 @@
           "--": [
             "--list-markers",
             "--list-tests",
+            "--all",
             "--markers",
             "--random",
             "--no-random",

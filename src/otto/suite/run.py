@@ -89,7 +89,7 @@ class RunOptions:
     directly to :func:`run_tests`. This class is the ``otto test`` options: the
     CLI constructs it from parsed flags, and its rules (``__post_init__``) hold
     for every constructor. Which tests run is not a run option: :func:`run_tests`
-    takes the names itself.
+    takes the names, and ``all_tests``, itself.
     """
 
     markers: str = ""
@@ -1845,11 +1845,12 @@ def _not_searched(participation: "Participation") -> list[str]:
 def run_tests(
     *,
     names: list[str] | None = None,
+    all_tests: bool = False,
     run_options: RunOptions = _DEFAULT_RUN_OPTIONS,
     options: list[object] | None = None,
     output_dir: Path | None = None,
 ) -> SuiteRunResult:
-    """Run the named tests, and/or those a marker expression selects, in the projects taking part.
+    """Run named tests, marker-selected tests, or every test, in the projects taking part.
 
     A project that does not take part (switched off with ``-E``, outside the loaded
     lab's scope, or host-starved) is not searched; a run announces each skip with one
@@ -1860,6 +1861,11 @@ def run_tests(
     test in a class of that name, and ``TestDevice::test_reboot`` that test
     in every such class. ``run_options.markers`` narrows the named tests, or,
     with no names, selects on its own.
+
+    *all_tests* runs every test of every project taking part, and is the only
+    way to ask for all of them: with no names, no marker expression and no
+    *all_tests*, nothing was asked for, and the call is refused rather than
+    starting a whole run by accident.
 
     Each project runs in one pytest session over its test directories, and
     that session both finds the names and runs what they select, in
@@ -1908,8 +1914,9 @@ def run_tests(
     start a new process to see the change.
 
     Raises:
-        ValueError: neither *names* nor ``run_options.markers`` was given —
-            with both empty a run would match every test in every project.
+        ValueError: none of *names*, ``run_options.markers`` and *all_tests*
+            was given, or *all_tests* was given with names or a marker
+            expression, which it would override.
         ValueError: two instances in *options* give one field name two
             values.
         otto.params.OptionsRegistrationError: an entry of *options* is a
@@ -1936,8 +1943,14 @@ def run_tests(
             set with no ``[coverage.tickets]`` table configured.
     """
     names = [n.strip() for n in names or [] if n.strip()]
-    if not (names or run_options.markers):
-        raise ValueError("run_tests needs at least one test name or run_options.markers")
+    if all_tests and (names or run_options.markers):
+        raise ValueError(
+            "run_tests: all_tests runs every test, so it takes no names and no run_options.markers"
+        )
+    if not (names or run_options.markers or all_tests):
+        raise ValueError(
+            "run_tests needs at least one test name, run_options.markers, or all_tests=True"
+        )
 
     import pytest
 

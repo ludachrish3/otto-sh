@@ -82,10 +82,76 @@ def test_markers_alone_select(otto_test_cli, captured_run):
 
 
 def test_no_names_and_no_marker_is_a_usage_error(otto_test_cli, captured_run):
+    """A bare ``otto test`` runs nothing, and the error names the way to run everything."""
     result = otto_test_cli(["test"])
     assert result.exit_code == 2
-    assert "at least one test name or -m" in result.output
+    assert "needs a test name, -m EXPR, or --all to run every test" in result.output
     assert captured_run == []
+
+
+def test_all_alone_asks_run_tests_for_every_test(otto_test_cli, captured_run):
+    result = otto_test_cli(["test", "--all", "--iterations", "2"])
+    assert result.exit_code == 0, result.output
+    (call,) = captured_run
+    assert call["names"] == []
+    assert call["all_tests"] is True
+    assert call["run_options"].markers == ""
+    assert call["run_options"].iterations == 2
+
+
+def test_all_runs_every_test(otto_test_cli, one_project):
+    """``--all`` through the real ``run_tests``: every test of every file runs."""
+    one_project(
+        files={
+            "tests/test_a.py": "def test_one(): pass\n",
+            "tests/test_b.py": "def test_two(): assert False\n",
+        }
+    )
+    result = otto_test_cli(["test", "--all"])
+    # test_two fails: a run that reached it, so every file ran. The run's own
+    # exit, not an exception that also exits 1.
+    assert result.exit_code == 1, result.output
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert "1 failed, 1 passed" in result.output
+
+
+def test_a_named_run_does_not_ask_for_every_test(otto_test_cli, captured_run):
+    assert otto_test_cli(["test", "test_one"]).exit_code == 0
+    assert captured_run[0]["all_tests"] is False
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--all", "test_one"],
+        ["--all", "-m", "slow"],
+        ["--list-tests", "--all", "test_one"],
+        ["--list-tests", "--all", "-m", "slow"],
+    ],
+    ids=["names", "marker", "list-names", "list-marker"],
+)
+def test_all_beside_a_selection_is_a_usage_error(otto_test_cli, captured_run, args):
+    """``--all`` with names or ``-m`` would ignore them: refused, listing or running."""
+    result = otto_test_cli(["test", *args])
+    assert result.exit_code == 2, result.output
+    assert "--all runs every test: give it no test names and no -m" in result.output
+    assert captured_run == []
+
+
+def test_all_lists_every_test(otto_test_cli, one_project):
+    one_project(files={"tests/test_a.py": "def test_one(): pass\ndef test_two(): pass\n"})
+    result = otto_test_cli(["test", "--list-tests", "--all"])
+    assert result.exit_code == 0, result.output
+    lines = _lines(result.output)
+    assert "test_one" in lines
+    assert "test_two" in lines
+
+
+def test_help_shows_all(otto_test_cli):
+    result = otto_test_cli(["test", "--help"])
+    assert result.exit_code == 0, result.output
+    assert "--all" in result.output
+    assert "Run every test" in result.output
 
 
 @pytest.fixture
@@ -120,7 +186,7 @@ def test_the_usage_error_needs_no_lab(otto_test_cli, preamble_calls):
     """Checked at parse time, before the preamble could load a lab or make a run dir."""
     result = otto_test_cli(["test"], lab=None)
     assert result.exit_code == 2
-    assert "at least one test name or -m" in result.output
+    assert "needs a test name, -m EXPR, or --all" in result.output
     assert preamble_calls == []
 
 
@@ -333,6 +399,18 @@ def test_a_verb_option_spelled_like_a_run_flag_fails_before_any_test(otto_test_c
     assert re.search(r"flag --random of field 'shuffle'.*collides with otto test's --random", said)
 
 
+def test_a_verb_option_flagged_all_collides_with_otto_test_s_all(otto_test_cli):
+    """A field ``all`` is typed ``--all``, the flag that runs every test."""
+
+    @options
+    class Clash:
+        all: bool = False
+
+    register_options(Clash, verbs=["test"])
+    said = _collision(otto_test_cli)
+    assert re.search(r"flag --all of field 'all'.*collides with otto test's --all", said)
+
+
 def test_a_verb_option_named_names_collides(otto_test_cli):
     @options
     class Clash:
@@ -425,6 +503,17 @@ def test_dry_run_never_reaches_run_tests(otto_test_cli, one_project, captured_ru
     assert result.exit_code == 0, result.output
     assert captured_run == []
     assert "would run: otto test test_d" in result.output
+
+
+def test_a_dry_run_of_all_shows_every_test(otto_test_cli, one_project, captured_run):
+    one_project(files={"tests/test_d.py": "def test_d(): pass\ndef test_e(): pass\n"})
+    result = otto_test_cli(["-n", "test", "--all"])
+    assert result.exit_code == 0, result.output
+    assert captured_run == []
+    assert "would run: otto test --all" in result.output
+    lines = _lines(result.output)
+    assert "test_d" in lines
+    assert "test_e" in lines
 
 
 @pytest.mark.parametrize("flag", ["--cov-dir", "--cov-report-dir"])
@@ -615,7 +704,7 @@ def test_the_command_is_one_leaf_with_the_documented_help():
     register_builtin_commands()
     spec = CLI_COMMANDS.get("test")
     assert spec.loader == "otto.cli.test:test_app"
-    assert spec.help == "Run tests by name or marker expression."
+    assert spec.help == "Run tests by name, by marker expression, or all of them."
     assert not spec.async_leaves
     command = typer.main.get_command(cli_test.test_app)
     assert isinstance(command, cli_test._OttoTestCommand)

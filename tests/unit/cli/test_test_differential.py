@@ -31,7 +31,7 @@ from otto.suite.run import RunOptions, prepare_run
 from tests._fixtures.bootstrap_seam import patch_bootstrap
 from tests.unit.cli.conftest import _flat, _project_with_tickets_configured, _squashed
 
-_SKIP = {"list_markers", "list_tests"}  # not RunOptions fields
+_SKIP = {"list_markers", "list_tests", "all_tests"}  # not RunOptions fields
 
 
 def _real_type(annotation: object) -> object:

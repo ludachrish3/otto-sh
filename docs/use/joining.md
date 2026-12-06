@@ -97,12 +97,12 @@ under `[[docker.images]]`, is built on the product's host with
 otto test --list-tests                   # every pytest test the project collects
 otto --lab my_lab test TestDevice       # a class or a test, by name — not a file
 otto --lab my_lab test -m smoke          # every test with a marker
-otto --lab my_lab test -m "otto_all or not otto_all"   # every test
+otto --lab my_lab test --all            # every test
 ```
 
 Names are the class and test names `--list-tests` prints, not file paths.
-`otto test` needs a name or a marker expression; the always-true expression
-in the last line runs every test ({ref}`run-every-test`).
+`otto test` needs a name, a marker expression or `--all`, which runs every
+test ({ref}`run-every-test`).
 
 Unit tests (GoogleTest and the like) are the project's own build binaries:
 otto neither lists nor runs them, and only harvests their coverage counters

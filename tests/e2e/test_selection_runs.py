@@ -132,7 +132,7 @@ def test_bare_otto_test_is_a_usage_error(tmp_path: Path) -> None:
         lab="unix",
     )
     assert r.returncode == 2, r.stdout + r.stderr
-    assert "at least one test name or -m" in " ".join((r.stdout + r.stderr).split())
+    assert "needs a test name, -m EXPR, or --all" in " ".join((r.stdout + r.stderr).split())
     test_root = layout.command_output_dir(xdir, "test")
     assert not test_root.is_dir() or not list(test_root.iterdir())
 

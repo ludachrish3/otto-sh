@@ -273,7 +273,7 @@ class TestListTests:
     def test_no_names_and_no_flags_is_a_usage_error(self) -> None:
         result = runner.invoke(_test_app(), [])
         assert result.exit_code == 2
-        assert "at least one test name or -m" in result.output
+        assert "needs a test name, -m EXPR, or --all" in result.output
 
 
 # ---------------------------------------------------------------------------

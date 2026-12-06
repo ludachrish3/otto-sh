@@ -72,8 +72,10 @@ def test_unknown_names_suggest(one_project, tmp_path):
         run_tests(names=["test_rebot"], output_dir=tmp_path / "out")
 
 
-def test_names_or_markers_are_required(tmp_path):
-    with pytest.raises(ValueError, match=r"at least one test name or run_options\.markers"):
+def test_names_markers_or_all_tests_are_required(tmp_path):
+    with pytest.raises(
+        ValueError, match=r"at least one test name, run_options\.markers, or all_tests=True"
+    ):
         run_tests(output_dir=tmp_path / "out")
 
 
