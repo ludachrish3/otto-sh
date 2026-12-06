@@ -28,8 +28,13 @@ _ALLOWED_ROOTS = frozenset({"metadata", "inventory"})
 
 
 def _is_schema(tp: object) -> bool:
-    return isinstance(tp, type) and (
-        issubclass(tp, pydantic.BaseModel) or dataclasses.is_dataclass(tp)
+    # A parametrized generic is never a schema class. Python 3.10 reports
+    # ``isinstance(list[str], type)`` as True, and at the declared pydantic
+    # floor the ``issubclass`` that follows raises on it (abc's own check).
+    return (
+        isinstance(tp, type)
+        and get_origin(tp) is None
+        and (issubclass(tp, pydantic.BaseModel) or dataclasses.is_dataclass(tp))
     )
 
 
