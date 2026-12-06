@@ -138,10 +138,18 @@ def _make_host_with_session(
 
 
 class TestHostHelp:
-    def test_no_args_shows_help(self):
+    def test_no_args_shows_help_and_exits_2(self):
+        """Bare ``otto host`` exits 2, as ``otto run`` and ``otto cache`` do (#1662)."""
         result = runner.invoke(host_app, [])
-        assert result.exit_code == 0
+        assert result.exit_code == 2, result.output
         assert "Usage" in result.output or "usage" in result.output.lower()
+
+    def test_no_args_help_goes_to_stdout(self):
+        """The help of bare ``otto host`` goes to stdout, as ``otto cache``'s does (#1662)."""
+        result = root_runner.invoke(host_app, [])
+        assert result.exit_code == 2, result.output
+        assert "usage" in result.stdout.lower()
+        assert "usage" not in result.stderr.lower()
 
     def test_help_flag(self):
         result = runner.invoke(host_app, ["--help"])
@@ -213,11 +221,92 @@ class TestHostHelp:
         assert "--concurrent --no-concurrent" in flat
         assert "[default: concurrent]" in flat
 
-    def test_host_id_only_no_subcommand_shows_help(self):
-        """otto host router1 (no verb) should show help."""
-        result = runner.invoke(host_app, ["router1"])
-        assert result.exit_code == 0
+    def test_host_id_only_no_subcommand_shows_help_and_exits_2(self):
+        """otto host router1 (no verb) shows help and is a usage error (#1662)."""
+        from otto.session.errors import LabBuildError
+
+        no_lab = LabBuildError("no lab", field="labs", kind="no_labs")
+        with patch("otto.cli.invoke.ensure_lab_context", side_effect=no_lab):
+            result = runner.invoke(host_app, ["router1"])
+        assert result.exit_code == 2, result.output
         assert "Usage" in result.output or "usage" in result.output.lower()
+
+    def test_unknown_host_id_with_no_verb_is_named_and_exits_2(self):
+        """``otto host nosuchhost`` names the id as unknown, not just the help (#1662)."""
+        from otto.host.targeting import unknown_host_error
+
+        def get_host(host_id: str):
+            raise unknown_host_error(host_id, lab_name="rig", available=["router1"])
+
+        context = SimpleNamespace(get_host=get_host)
+        with patch("otto.cli.invoke.ensure_lab_context", return_value=context):
+            result = runner.invoke(host_app, ["nosuchhost"])
+        assert result.exit_code == 2, result.output
+        assert "No host with ID 'nosuchhost'" in result.output
+        assert "router1" in result.output
+
+    def test_out_of_scope_host_id_with_no_verb_shows_help_and_exits_2(self):
+        """A known id the scope leaves out is not the problem: help, exit 2 (#1662)."""
+        from otto.config.scope import HostOutOfScopeError
+
+        def get_host(host_id: str):
+            raise HostOutOfScopeError(f"host {host_id!r} is outside this run's scope")
+
+        context = SimpleNamespace(get_host=get_host)
+        with patch("otto.cli.invoke.ensure_lab_context", return_value=context):
+            result = runner.invoke(host_app, ["router1"])
+        assert result.exit_code == 2, result.output
+        assert "Usage" in result.output or "usage" in result.output.lower()
+        assert "No host with ID" not in result.output
+
+    def test_other_lookup_error_with_no_verb_surfaces(self):
+        """A lookup failure other than an unknown or out-of-scope id is not hidden (#1662)."""
+
+        class _BrokenLookupError(RuntimeError):
+            pass
+
+        def get_host(host_id: str):
+            raise _BrokenLookupError("project failed to load")
+
+        context = SimpleNamespace(get_host=get_host)
+        with patch("otto.cli.invoke.ensure_lab_context", return_value=context):
+            result = runner.invoke(host_app, ["router1"])
+        assert isinstance(result.exception, _BrokenLookupError), result.output
+
+    @pytest.mark.parametrize("kind", ["no_labs", "no_project"])
+    def test_no_lab_configured_with_no_verb_shows_help_and_exits_2(self, kind):
+        """With no lab configured or selected there is no id to check: the help alone."""
+        from otto.session.errors import LabBuildError
+
+        missing = LabBuildError("no lab", field=None, kind=kind)
+        with patch("otto.cli.invoke.ensure_lab_context", side_effect=missing):
+            result = runner.invoke(host_app, ["router1"])
+        assert result.exit_code == 2, result.output
+        assert "usage" in result.output.lower()
+
+    @pytest.mark.parametrize(
+        ("kind", "shown"),
+        [("sources", "Host source unavailable"), ("inventory", "inventory")],
+    )
+    def test_a_lab_that_fails_to_load_with_no_verb_is_reported(self, kind, shown):
+        """A broken lab or project is reported as for a verb, not hidden behind the help (#1662)."""
+        from otto.session.errors import LabBuildError
+
+        broken = LabBuildError("lab broke", field=None, kind=kind, detail="bad entry")
+        with patch("otto.cli.invoke.ensure_lab_context", side_effect=broken):
+            result = runner.invoke(host_app, ["router1"])
+        assert result.exit_code == 1, result.output
+        assert shown.lower() in result.output.lower()
+        assert "usage" not in result.output.lower()
+
+    def test_an_unknown_lab_with_no_verb_surfaces(self):
+        """An unknown lab goes to the boundary frame, as it does for a verb."""
+        from otto.session.errors import LabBuildError
+
+        unknown = LabBuildError("no lab 'x'", field="labs", kind="unknown_lab")
+        with patch("otto.cli.invoke.ensure_lab_context", side_effect=unknown):
+            result = runner.invoke(host_app, ["router1"])
+        assert result.exception is unknown
 
 
 # ── Callback behaviour ───────────────────────────────────────────────────────

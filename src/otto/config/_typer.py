@@ -68,7 +68,9 @@ from typer._click.core import Command, Context, Parameter, ParameterSource
 # ``TyperException``, the base of every click exception (not of ``Exit`` or
 # ``Abort``, which subclass ``RuntimeError``); discussion fastapi/typer#1832 asks
 # for the subclasses, and upstream asks for one discussion per use case.
-from typer._click.exceptions import NoSuchOption, UsageError
+# ``NoArgsIsHelpError`` is the help-screen usage error (exit 2) a group raises
+# for a missing subcommand (``otto host``, ``otto host <id>``).
+from typer._click.exceptions import NoArgsIsHelpError, NoSuchOption, UsageError
 
 # The running command's context, for code that is not handed one (a leaf whose
 # signature is the user's). Typer has no public accessor; ``typer.main`` binds
@@ -97,6 +99,7 @@ __all__ = [
     "Carrier",
     "Command",
     "Context",
+    "NoArgsIsHelpError",
     "NoSuchOption",
     "Parameter",
     "QuietCompletionGroup",
