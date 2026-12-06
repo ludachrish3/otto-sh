@@ -70,6 +70,7 @@ from .resolve import (
 from .staging import (
     ComposeFileToStage,
     TrustedRefs,
+    claim_compose_dir,
     image_archive_path,
     image_build_dir,
     stage_use_case,
@@ -1061,6 +1062,9 @@ async def deploy(
             if build:
                 # A build is minutes: only the projects still starting a service.
                 await _build_for(_built_units(acting), parent_host)
+            # Claimed before anything is staged, so the rollback removes these
+            # files only while no later start of the same stack has claimed them.
+            claim = await claim_compose_dir(parent_host, proj)
             staged = await stage_use_case(
                 parent_host,
                 proj,
@@ -1081,6 +1085,7 @@ async def deploy(
                         [str(p) for p in staged.compose_paths],
                         launcher=str(staged.launcher),
                         services=named,
+                        claim=claim,
                     )
                 )
             logger.info(f"[docker] deploying {use_case} as {proj} on {parent_host.id}")

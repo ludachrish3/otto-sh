@@ -38,7 +38,9 @@ Who removes what, under the private root:
   ``docker build`` has run, and the dirs that leaves empty. Best-effort: a
   failed removal is a warning, and the next stage recovers from it.
 - ``compose/`` of a stack — emptied and re-created by each staging of the
-  stack's compose files (:func:`stage_compose_files`, :func:`stage_use_case`).
+  stack's compose files (:func:`stage_compose_files`, :func:`stage_use_case`),
+  and removed by the rollback of a failed start, only while that start's claim
+  (``compose.start``, :func:`claim_compose_dir`) is still the last one.
 - the whole ``<key>/`` tree of a compose stack — never ``down``: it is the
   record a later ``down`` reads back to scope what it removes.
 - every tree a project owns — ``otto run cleanup``, through
@@ -545,8 +547,12 @@ def direct_names_command(path: Path) -> str:
     )
 
 
-def stack_cleanup_command(root: Path, project: str) -> str:
+def stack_cleanup_command(root: Path, project: str, *, path: "Path | None" = None) -> str:
     """Return :func:`cleanup_command` guarded by the stack's own container check, as one command.
+
+    *path* narrows the removal to one directory of *project*'s tree, such as
+    its compose directory (:func:`compose_dir`), under the same check; by
+    default the whole tree goes.
 
     The survey (:func:`~otto.docker.compose.staging_to_remove`) decides which
     trees to remove, but runs before the removal, as separate commands. A
@@ -560,10 +566,63 @@ def stack_cleanup_command(root: Path, project: str) -> str:
     """
     from ..host.docker_host import stack_containers_command  # lazy: only cleanup needs it
 
+    removal = f"rm -rf {path_operand(path)}" if path is not None else cleanup_command(root, project)
     return (
         f"if c=$({stack_containers_command(project, all=True)}); then "
-        f'if [ -z "$c" ]; then {cleanup_command(root, project)}; else echo {STAGING_KEPT}; fi; '
+        f'if [ -z "$c" ]; then {removal}; else echo {STAGING_KEPT}; fi; '
         f"else echo {STAGING_UNREADABLE}; fi"
+    )
+
+
+def start_claim_path(root: Path, project: str) -> Path:
+    """Where the start that last claimed *project*'s compose directory left its token."""
+    return compose_staging_root(root, project) / "compose.start"
+
+
+async def claim_compose_dir(parent: Host, project: str) -> str:
+    """Record a fresh token for a start of *project* that is about to stage; return it.
+
+    Every start of a stack writes its own token here BEFORE it stages
+    anything, so the compose directory's last claimant is always the start
+    whose files it holds, or one about to replace them. A rollback removes
+    the compose directory only while its own token is still there
+    (:func:`rolled_back_staging_command`): a concurrent start of the same
+    stack that has claimed (and so maybe staged) but not yet run ``up`` has
+    no containers for the container check to see, and its files must not go
+    (#1659).
+
+    Raises:
+        HostCommandError: the token could not be written; staging would
+            not have fared better.
+    """
+    root = await ensure_private_root(parent)
+    token = secrets.token_hex(8)
+    claim = start_claim_path(root, project)
+    written = await exec_own(
+        parent,
+        f"{make_dir_command(claim.parent)} && printf %s {token} > {path_operand(claim)}",
+    )
+    if not written.status.is_ok:
+        raise _staging_failure(
+            written, f"failed to claim the compose staging of {project}: {written.output}"
+        )
+    return token
+
+
+def rolled_back_staging_command(root: Path, project: str, token: str) -> str:
+    """Return the removal of *project*'s compose directory by the start that claimed it as *token*.
+
+    :func:`stack_cleanup_command` narrowed to :func:`compose_dir`, run only
+    while :func:`start_claim_path` still holds *token*, in the same shell.
+    Another start's token means a concurrent start of the same stack claimed
+    the directory since: its files stay, and the command prints
+    :data:`STAGING_KEPT`.
+    """
+    claim = path_operand(start_claim_path(root, project))
+    removal = stack_cleanup_command(root, project, path=compose_dir(root, project))
+    return (
+        f'if [ "$(cat {claim} 2>/dev/null)" = {shell_operand(token)} ]; then {removal}; '
+        f"else echo {STAGING_KEPT}; fi"
     )
 
 

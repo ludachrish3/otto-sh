@@ -126,8 +126,11 @@ def get_user_compose_project(*, project_name: str, suffix: str | None = None) ->
     """Return a compose project name unique enough to coexist with other runs.
 
     Format: ``otto-<project>-<suffix>``. *suffix* defaults to the OS username,
-    or ``OTTO_COMPOSE_SUFFIX`` if set in the environment. Lowercase only —
-    compose project names must be lowercase.
+    or ``OTTO_COMPOSE_SUFFIX`` if set in the environment. Both segments are
+    slugged by :func:`use_case_project`'s rule (``_slug_segment``): docker
+    requires ``-p`` to match ``[a-z0-9][a-z0-9_-]*``, so a login of
+    ``"first.last"`` gives ``otto-<project>-first-last``. The fixed ``otto-``
+    prefix keeps the leading character legal.
     """
     # Deferred import: otto.models.settings pulls pydantic_settings + dotenv (26
     # modules) and `otto docker --help` never resolves a project name (import
@@ -137,7 +140,7 @@ def get_user_compose_project(*, project_name: str, suffix: str | None = None) ->
     # Fresh OttoEnvSettings() (not the get_env() singleton) so OTTO_COMPOSE_SUFFIX
     # is re-read each call — callers/tests set it per-invocation.
     raw_suffix = suffix or OttoEnvSettings().compose_suffix or invoking_user_label()
-    return f"otto-{project_name}-{raw_suffix}".lower()
+    return "-".join(_slug_segment(part) for part in ("otto", project_name, raw_suffix))
 
 
 def _slug_segment(name: str) -> str:
@@ -517,6 +520,11 @@ async def compose_up(
     # ``OTTO_COMPOSE_SUFFIX``-suffixed variant) rather than ``project.name`` so
     # concurrent ``otto docker compose up`` invocations with different suffixes
     # don't ``rm -rf`` each other's compose dir mid-stage.
+    # Claimed before anything is staged, so a rollback removes these files
+    # only while no later start of the same stack has claimed them (#1659).
+    from .staging import claim_compose_dir
+
+    claim = await claim_compose_dir(parent_host, proj)
     remote_files = await stage_compose_files(
         parent_host, proj, list(settings.composes), trusted_refs=trusted
     )
@@ -539,7 +547,11 @@ async def compose_up(
         # failing loud without this would be strictly worse than the bug.
         # Only what WE started; a stack that was already up is someone else's.
         if brought_up_here:
-            await roll_back(lab, [StartedStack(parent_host, proj, remote_file_strs)], unwinding=exc)
+            await roll_back(
+                lab,
+                [StartedStack(parent_host, proj, remote_file_strs, claim=claim)],
+                unwinding=exc,
+            )
         raise
 
 
@@ -555,6 +567,10 @@ class StartedStack:
     """The staged env launcher, when ``up`` ran under one."""
     services: "list[str]" = field(default_factory=list)
     """The services ``up`` named, when it named any; empty means all the files declare."""
+    claim: "str | None" = None
+    """The token the start claimed the compose directory with
+    (:func:`~otto.docker.staging.claim_compose_dir`); without one the rollback
+    leaves the staging alone."""
 
 
 async def roll_back(
@@ -616,6 +632,8 @@ async def roll_back(
                 continue
             if not result.is_ok:
                 logger.error(f"[docker] {what}: {result.output}")
+                continue
+            await _remove_rolled_back_staging(stack)
 
     names = ", ".join(f"{stack.project} on {stack.parent.id}" for stack in started)
     await compensate(
@@ -623,6 +641,41 @@ async def roll_back(
         what=f"rolling back {names}",
         held=held_cancellation(unwinding) if unwinding is not None else None,
     )
+
+
+async def _remove_rolled_back_staging(stack: StartedStack) -> None:
+    """Remove the compose files a rolled-back stack was started from.
+
+    The start staged them, so undoing the start removes them too; otherwise a
+    failed ``up`` leaves its files on the parent (#1659). Only the stack's
+    compose directory goes, which staging rewrote for this start: the rest of
+    the key's tree (a build's inputs, which a concurrent build of the same
+    key may be using) is not the start's to remove. It runs only after the
+    stack's ``down`` succeeded, and the one shell command
+    (:func:`~otto.docker.staging.rolled_back_staging_command`) removes the
+    directory only while the start's own claim is still on it and the stack
+    has no container. A concurrent start of the same stack claims the
+    directory before it stages, so its files stay even before its ``up`` has
+    made a container; a peer's stack that still has containers keeps its
+    files too, because that stack's next ``down`` reads them back. A stack
+    with no claim is left alone. Never raises: a rollback may not mask the
+    error being propagated.
+    """
+    if stack.claim is None:
+        return
+    from ..host.docker_host import ensure_private_root
+    from .staging import rolled_back_staging_command
+
+    where = f"{stack.project}'s compose staging on {stack.parent.id}"
+    try:
+        root = await ensure_private_root(stack.parent)
+        command = rolled_back_staging_command(root, stack.project, stack.claim)
+        result = await exec_own(stack.parent, command)
+    except Exception as e:  # noqa: BLE001 — a rollback may not mask the real error
+        logger.warning(f"[docker] {where} could not be removed: {e}")
+        return
+    if not result.is_ok:
+        logger.warning(f"[docker] {where} could not be removed: {result.output.strip()}")
 
 
 def merge_declared_users(composes: "Iterable[DockerCompose]") -> "dict[str, str]":
