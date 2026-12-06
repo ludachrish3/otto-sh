@@ -1028,7 +1028,7 @@ class TestDryRunRendering:
         assert dry.exit_code == 0, dry.output
         assert "dry run" in dry.output
         assert "repaired 0 link(s)" not in dry.output
-        assert "no named interface" in dry.output, (
+        assert "no endpoint names an interface" in dry.output, (
             "the skip itself is lab data and must still be reported"
         )
 

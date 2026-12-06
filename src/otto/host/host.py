@@ -1961,6 +1961,12 @@ class BaseHost(ABC):
     that capability must declare concrete paths or override the method.
     """
 
+    netem_capable: bool = False
+    """Whether otto may impair links through this host. False unless the lab
+    entry, its profile or the host class sets it. otto sends no link
+    impairment command (no ``tc``, no ``ip``, no probe) to a host without it;
+    the ``impairer`` field only chooses the backend on a host that has it."""
+
     source_lab: str = field(default="", init=False, repr=False)
     """Name of the lab this host came from — assigned by the LOADER, not lab data.
 

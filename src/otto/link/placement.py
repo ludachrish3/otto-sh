@@ -10,6 +10,7 @@ import enum
 from collections.abc import Collection
 from dataclasses import dataclass
 from ipaddress import IPv4Interface, ip_address, ip_interface
+from typing import Any
 
 from typing_extensions import final
 
@@ -61,6 +62,75 @@ def origin_end(link: Link, direction: FlowDirection) -> LinkEndpoint:
 def far_end(link: Link, direction: FlowDirection) -> LinkEndpoint:
     """Return the endpoint *direction*'s traffic travels toward."""
     return link.b if direction is FlowDirection.A_TO_B else link.a
+
+
+def lab_host(lab: Any, host_id: str) -> Any:
+    """Look up *host_id* in *lab*; a miss is a rich :class:`ValueError`.
+
+    A host that is in the lab and outside the run's scope keeps its refusal's
+    text, which names the fix; any other miss says the lab does not hold it.
+    Endpoints, the in-path middlebox and ``otto link check`` all look their
+    hosts up here.
+    """
+    from ..host.targeting import host_or_value_error
+
+    return host_or_value_error(
+        lab, host_id, unknown_message=f"link references host {host_id!r} not in the loaded lab"
+    )
+
+
+def is_netem_capable(host: object) -> bool:
+    """Whether otto may impair links through *host*: its ``netem_capable`` field is true.
+
+    The one answer to "may otto send this host an impairment command", asked
+    from lab data alone before any command. A host without the field (one
+    built outside otto's host classes) is not capable.
+    """
+    return getattr(host, "netem_capable", False) is True
+
+
+def not_netem_capable(host: object, *, lab: object) -> str:
+    """Return the sentence that refuses to impair *host*, which lacks ``netem_capable``.
+
+    It names the lab the entry is in: the host's own ``source_lab`` when it has
+    one, otherwise *lab*'s name. A host with neither was built in Python, so
+    the sentence says what to pass instead.
+    """
+    host_id = getattr(host, "id", "")
+    lab_name = getattr(host, "source_lab", "") or getattr(lab, "name", "") or ""
+    head = f"host '{host_id}' is not marked netem_capable"
+    if lab_name:
+        return f"{head}; add \"netem_capable\": true to its entry in lab '{lab_name}'"
+    return f"{head}; pass netem_capable=True when building it"
+
+
+def placement_host_ids(link: Link, directions: Collection[FlowDirection]) -> list[str]:
+    """Return the hosts that would carry *link*'s impairment in *directions*, from lab data.
+
+    An in-path link is impaired on its middlebox alone, whatever the
+    directions. An endpoint link places each direction on its origin's host,
+    ``a->b`` first. Each host is named once.
+    """
+    if link.impair:
+        return [link.impair]
+    ids = [
+        origin_end(link, d).host
+        for d in (FlowDirection.A_TO_B, FlowDirection.B_TO_A)
+        if d in directions
+    ]
+    return list(dict.fromkeys(ids))
+
+
+def first_unflagged_host(lab: Any, link: Link, directions: Collection[FlowDirection]) -> Any | None:
+    """Return the first placement host of *link* without ``netem_capable``, else ``None``.
+
+    Every placement host is looked up first (:func:`lab_host`), so a host the
+    lab does not hold, or one outside the run's scope, raises its own
+    :class:`ValueError` before any flag is judged: that reason wins, the same
+    way from every entry point.
+    """
+    hosts = [lab_host(lab, host_id) for host_id in placement_host_ids(link, directions)]
+    return next((h for h in hosts if not is_netem_capable(h)), None)
 
 
 class LocalRole(enum.Enum):
@@ -162,16 +232,35 @@ def ensure_not_hop_transit(
             )
 
 
+def flag_refusal(
+    lab: Any, link: Link, directions: Collection[FlowDirection] = BOTH_DIRECTIONS
+) -> str | None:
+    """Return the sentence refusing *link* for a placement host without ``netem_capable``.
+
+    The flag rule of :func:`impairment_refusal` on its own, so a caller can
+    tell that refusal by its kind. ``None`` for a local link (that refusal
+    comes first) and when a placement host *lab* cannot resolve (the lab's
+    own reason wins, at the read).
+    """
+    if local_role(link) is not LocalRole.NONE:
+        return None
+    try:
+        unflagged = first_unflagged_host(lab, link, directions)
+    except ValueError:
+        return None
+    return None if unflagged is None else not_netem_capable(unflagged, lab=lab)
+
+
 def impairment_refusal(
-    *, link: Link, directions: Collection[FlowDirection] = BOTH_DIRECTIONS
+    *, lab: Any, link: Link, directions: Collection[FlowDirection] = BOTH_DIRECTIONS
 ) -> str | None:
     """Why *link* cannot be impaired in *directions*, or ``None`` if it can.
 
     It words the same predicates the placement resolvers raise on
-    (:func:`local_role` and :func:`unnamed_origins`), so the rule can be ASKED
-    rather than only discovered by catching the ValueError — no lab, no
-    await, no live address fetch, so it is callable from a completer or a
-    table renderer.
+    (:func:`local_role`, :func:`first_unflagged_host` and
+    :func:`unnamed_origins`), so the rule can be ASKED rather than only
+    discovered by catching the ValueError — lab data only, no await, no
+    host command, so it is callable from a table renderer.
 
     It exists because "``find_link`` resolves it" and "a command can act on
     it" are different questions, and the gap is not small: EVERY implicit link
@@ -190,18 +279,52 @@ def impairment_refusal(
     Dropping the parameter would make this predicate say "never" about a link
     ``impair`` accepts.
 
-    In-path links (``link.impair`` set) are judged only on the local-host
-    rule. Their placements come from the middlebox's live address table, so
-    every other refusal they face — including the empty-``ip`` endpoint that
+    After the local-host rule, every placement host must be marked
+    ``netem_capable`` in *lab* (:func:`first_unflagged_host`): the origin of
+    each direction asked for, or an in-path link's middlebox alone. The
+    reason is then :func:`not_netem_capable`'s sentence. When a placement
+    host is one *lab* cannot resolve, the flag gives no verdict here: the
+    read that follows raises the lab's own reason for it, which wins over
+    the flag.
+
+    In-path links (``link.impair`` set) are judged only on those two rules.
+    Their placements come from the middlebox's live address table, so every
+    other refusal they face — including the empty-``ip`` endpoint that
     :func:`~otto.link.placement.inpath_placements` rejects — needs data this
     function does not have.
     """
+    local = _local_reason(link)
+    if local is not None:
+        return local
+    flagged = flag_refusal(lab, link, directions)
+    if flagged is not None:
+        return flagged
+    return structural_refusal(link=link, directions=directions)
+
+
+def _local_reason(link: Link) -> str | None:
+    """Why *link* is otto's own path to the bed, or ``None``."""
     role = local_role(link)
     if role is LocalRole.ENDPOINT:
         end = link.a if link.a.host == BUILTIN_LOCAL_HOST_ID else link.b
         return f"{end.host!r} is otto's own path to the bed"
     if role is LocalRole.MIDDLEBOX:
         return f"the middlebox {link.impair!r} is otto's own path to the bed"
+    return None
+
+
+def structural_refusal(
+    *, link: Link, directions: Collection[FlowDirection] = BOTH_DIRECTIONS
+) -> str | None:
+    """Return the link-shape half of :func:`impairment_refusal`: local host, unnamed origin.
+
+    Decided from the link alone, with no lab: what makes a link one no
+    command can act on whatever its hosts declare. :func:`impairment_refusal`
+    asks it after the ``netem_capable`` rule.
+    """
+    local = _local_reason(link)
+    if local is not None:
+        return local
     if link.impair:
         return None
     unnamed = unnamed_origins(link, directions)

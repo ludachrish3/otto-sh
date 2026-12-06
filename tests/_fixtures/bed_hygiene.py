@@ -285,8 +285,12 @@ def netdevs_listed(qdisc_show: str) -> list[str]:
     return seen
 
 
-async def snapshot_host(host) -> HygieneSnapshot:
+async def snapshot_host(host, *, link_state: bool = True) -> HygieneSnapshot:
     """Probe one host over its (fresh) connection; never mutates anything.
+
+    *link_state* false skips the impairment reads (the timer scan and every
+    ``tc`` read): otto sends those only to a host marked ``netem_capable``, so
+    an unflagged host's snapshot carries no timers and no qdiscs.
 
     Raises :class:`ProbeFailedError` (host- and probe-named) when any probe
     comes back non-ok — a snapshot built from failed probes is not a
@@ -301,11 +305,12 @@ async def snapshot_host(host) -> HygieneSnapshot:
 
     echoes = check_echo_procs(await _out(SWEEP_COMMAND), getattr(host, "id", "<unknown host>"))
     tunnel_raw = await _out(DISCOVERY_PS_COMMAND)
-    impair_raw = await _out(IMPAIR_PS_COMMAND)
+    impair_raw = await _out(IMPAIR_PS_COMMAND) if link_state else ""
     qdiscs = {}
-    for dev in netdevs_listed(await _out(_NETDEV_PROBE)):
-        qdisc_cmd, filter_cmd = _IMPAIRER.scoped_read_commands(netdev=dev)
-        qdiscs[dev] = QdiscReads(await _out(qdisc_cmd), await _out(filter_cmd))
+    if link_state:
+        for dev in netdevs_listed(await _out(_NETDEV_PROBE)):
+            qdisc_cmd, filter_cmd = _IMPAIRER.scoped_read_commands(netdev=dev)
+            qdiscs[dev] = QdiscReads(await _out(qdisc_cmd), await _out(filter_cmd))
     return HygieneSnapshot(
         tunnel_procs=frozenset(
             f"{o.pid} {o.parsed.tunnel.id}" for o in parse_process_discovery(tunnel_raw)

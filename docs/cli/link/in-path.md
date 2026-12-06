@@ -23,7 +23,8 @@ impairment instead:
 ```
 
 With `impair` set, both directions place on `test3` instead of the
-endpoints, and the facing interface toward each endpoint is auto-resolved — you
+endpoints, so only `test3` needs `"netem_capable": true` in its host entry
+(see {doc}`index`), and the facing interface toward each endpoint is auto-resolved — you
 never declare it. See {doc}`../../architecture/subsystems/network` for how that
 resolution works and why a middlebox that isn't actually in the path fails
 loud.

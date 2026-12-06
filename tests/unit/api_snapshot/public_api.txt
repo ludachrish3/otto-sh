@@ -1785,7 +1785,7 @@ member	otto.host:ArtifactProduct.uses_cov_dir	attribute
 abstract	otto.host:ArtifactProduct	install is_installed uninstall
 name	otto.host:BaseHost	class
 mro	otto.host:BaseHost	-
-call	otto.host:BaseHost	sync	KO:name:S:"" KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:reboot_options:O KO:lab_info:O KO:resources:O KO:element:N KO:inventory_ref:O KO:products:O KO:dev_tools:O KO:shadowed_products:O KO:shadowed_dev_tools:O KO:toolchain:O KO:power_control:N KO:debug_log_globs:O KO:has_bash:B:true
+call	otto.host:BaseHost	sync	KO:name:S:"" KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:reboot_options:O KO:lab_info:O KO:resources:O KO:element:N KO:inventory_ref:O KO:products:O KO:dev_tools:O KO:shadowed_products:O KO:shadowed_dev_tools:O KO:toolchain:O KO:power_control:N KO:debug_log_globs:O KO:netem_capable:B:false KO:has_bash:B:true
 member	otto.host:BaseHost.__aenter__	method	coroutine	-
 member	otto.host:BaseHost.__aexit__	method	coroutine	PK:exc_type:- PK:exc:- PK:tb:-
 member	otto.host:BaseHost.__eq__	method	sync	PK:other:-
@@ -1822,6 +1822,7 @@ member	otto.host:BaseHost.log_dest	method	sync	KO:dest:N
 member	otto.host:BaseHost.login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:BaseHost.logout	method	coroutine	-
 member	otto.host:BaseHost.name	field
+member	otto.host:BaseHost.netem_capable	field
 member	otto.host:BaseHost.open_session	method	sync	PK:name:- KO:terminal:N
 member	otto.host:BaseHost.power	method	coroutine	PK:state:N
 member	otto.host:BaseHost.power_control	field
@@ -2102,6 +2103,7 @@ member	otto.host:DockerContainerHost.mount_for	method	sync	KO:container_path:-
 member	otto.host:DockerContainerHost.mounts	field
 member	otto.host:DockerContainerHost.mv	method	coroutine	PK:src:- PK:dst:-
 member	otto.host:DockerContainerHost.name	field
+member	otto.host:DockerContainerHost.netem_capable	field
 member	otto.host:DockerContainerHost.open_session	method	sync	PK:name:- KO:terminal:N
 member	otto.host:DockerContainerHost.parent	field
 member	otto.host:DockerContainerHost.parent_path	method	sync	PK:container_path:-
@@ -2220,7 +2222,7 @@ member	otto.host:EmbeddedFileTransfer.supports_mode	attribute
 abstract	otto.host:EmbeddedFileTransfer	@manifest:subclass=false
 name	otto.host:EmbeddedHost	class
 mro	otto.host:EmbeddedHost	{otto.host:RemoteHost} {otto.host:BaseHost}
-call	otto.host:EmbeddedHost	sync	KO:name:S:"" KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:reboot_options:O KO:lab_info:O KO:resources:O KO:element:- KO:inventory_ref:O KO:products:O KO:dev_tools:O KO:shadowed_products:O KO:shadowed_dev_tools:O KO:toolchain:O KO:power_control:N KO:debug_log_globs:O KO:has_bash:B:false KO:ip:- KO:lab_entry:N KO:creds:O KO:board:N KO:slot:N KO:site:N KO:rack:N KO:shelf:N KO:hop:N KO:os_type:S:"embedded" KO:os_name:N KO:os_version:N KO:hw_version:N KO:sw_version:N KO:term:S:"telnet" KO:transfer:S:"console" KO:valid_terms:O KO:valid_transfers:O KO:is_virtual:B:false KO:command_frame:N KO:landing_frame:N KO:session_setup:N KO:default_dest_dir:O KO:max_filename_len:I:255 KO:telnet_options:O KO:console_options:O KO:snmp:N KO:metadata:O KO:interfaces:O KO:_lab:N KO:filesystem:O KO:loader:N
+call	otto.host:EmbeddedHost	sync	KO:name:S:"" KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:reboot_options:O KO:lab_info:O KO:resources:O KO:element:- KO:inventory_ref:O KO:products:O KO:dev_tools:O KO:shadowed_products:O KO:shadowed_dev_tools:O KO:toolchain:O KO:power_control:N KO:debug_log_globs:O KO:netem_capable:B:false KO:has_bash:B:false KO:ip:- KO:lab_entry:N KO:creds:O KO:board:N KO:slot:N KO:site:N KO:rack:N KO:shelf:N KO:hop:N KO:os_type:S:"embedded" KO:os_name:N KO:os_version:N KO:hw_version:N KO:sw_version:N KO:term:S:"telnet" KO:transfer:S:"console" KO:valid_terms:O KO:valid_transfers:O KO:is_virtual:B:false KO:command_frame:N KO:landing_frame:N KO:session_setup:N KO:default_dest_dir:O KO:max_filename_len:I:255 KO:telnet_options:O KO:console_options:O KO:snmp:N KO:metadata:O KO:interfaces:O KO:_lab:N KO:filesystem:O KO:loader:N
 member	otto.host:EmbeddedHost.__aenter__	method	coroutine	-
 member	otto.host:EmbeddedHost.__aexit__	method	coroutine	PK:exc_type:- PK:exc:- PK:tb:-
 member	otto.host:EmbeddedHost.__eq__	method	sync	PK:other:-
@@ -2284,6 +2286,7 @@ member	otto.host:EmbeddedHost.metadata	field
 member	otto.host:EmbeddedHost.mkdir	method	coroutine	PK:path:- KO:parents:B:true
 member	otto.host:EmbeddedHost.mv	method	coroutine	PK:src:- PK:dst:-
 member	otto.host:EmbeddedHost.name	field
+member	otto.host:EmbeddedHost.netem_capable	field
 member	otto.host:EmbeddedHost.open_session	method	sync	PK:name:- KO:terminal:N
 member	otto.host:EmbeddedHost.os_name	field
 member	otto.host:EmbeddedHost.os_type	field
@@ -2361,6 +2364,7 @@ input	otto.host:EmbeddedHostSpec	S:"log"	optional	E:{otto.logger:LogMode}:NORMAL
 input	otto.host:EmbeddedHostSpec	S:"max_filename_len"	optional	I:255	S:"max_filename_len"
 input	otto.host:EmbeddedHostSpec	S:"metadata"	optional	O	S:"metadata"
 input	otto.host:EmbeddedHostSpec	S:"name"	optional	N	S:"name"
+input	otto.host:EmbeddedHostSpec	S:"netem_capable"	optional	B:false	S:"netem_capable"
 input	otto.host:EmbeddedHostSpec	S:"os_name"	optional	N	S:"os_name"
 input	otto.host:EmbeddedHostSpec	S:"os_type"	optional	S:"embedded"	S:"os_type"
 input	otto.host:EmbeddedHostSpec	S:"os_version"	optional	N	S:"os_version"
@@ -2403,6 +2407,7 @@ member	otto.host:EmbeddedHostSpec.max_filename_len	field
 member	otto.host:EmbeddedHostSpec.metadata	field
 member	otto.host:EmbeddedHostSpec.model_config	attribute
 member	otto.host:EmbeddedHostSpec.name	field
+member	otto.host:EmbeddedHostSpec.netem_capable	field
 member	otto.host:EmbeddedHostSpec.os_name	field
 member	otto.host:EmbeddedHostSpec.os_type	field
 member	otto.host:EmbeddedHostSpec.os_version	field
@@ -2662,6 +2667,7 @@ input	otto.host:HostSpec	S:"log"	optional	E:{otto.logger:LogMode}:NORMAL=S:"norm
 input	otto.host:HostSpec	S:"max_filename_len"	optional	I:255	S:"max_filename_len"
 input	otto.host:HostSpec	S:"metadata"	optional	O	S:"metadata"
 input	otto.host:HostSpec	S:"name"	optional	N	S:"name"
+input	otto.host:HostSpec	S:"netem_capable"	optional	B:false	S:"netem_capable"
 input	otto.host:HostSpec	S:"os_name"	optional	N	S:"os_name"
 input	otto.host:HostSpec	S:"os_type"	optional	S:"unix"	S:"os_type"
 input	otto.host:HostSpec	S:"os_version"	optional	N	S:"os_version"
@@ -2698,6 +2704,7 @@ member	otto.host:HostSpec.max_filename_len	field
 member	otto.host:HostSpec.metadata	field
 member	otto.host:HostSpec.model_config	attribute
 member	otto.host:HostSpec.name	field
+member	otto.host:HostSpec.netem_capable	field
 member	otto.host:HostSpec.os_name	field
 member	otto.host:HostSpec.os_type	field
 member	otto.host:HostSpec.os_version	field
@@ -2827,7 +2834,7 @@ member	otto.host:KmodcovTool.uninstall	method	coroutine	PK:host:-
 abstract	otto.host:KmodcovTool	-
 name	otto.host:LocalHost	class
 mro	otto.host:LocalHost	{otto.host:PosixPrivilege} {otto.host:PosixFileOps} {otto.host:BaseHost}
-call	otto.host:LocalHost	sync	KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:reboot_options:O KO:lab_info:O KO:resources:O KO:element:N KO:inventory_ref:O KO:products:O KO:dev_tools:O KO:shadowed_products:O KO:shadowed_dev_tools:O KO:toolchain:O KO:power_control:N KO:debug_log_globs:O KO:has_bash:B:true KO:creds:N
+call	otto.host:LocalHost	sync	KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:reboot_options:O KO:lab_info:O KO:resources:O KO:element:N KO:inventory_ref:O KO:products:O KO:dev_tools:O KO:shadowed_products:O KO:shadowed_dev_tools:O KO:toolchain:O KO:power_control:N KO:debug_log_globs:O KO:netem_capable:B:false KO:has_bash:B:true KO:creds:N
 member	otto.host:LocalHost.__aenter__	method	coroutine	-
 member	otto.host:LocalHost.__aexit__	method	coroutine	PK:exc_type:- PK:exc:- PK:tb:-
 member	otto.host:LocalHost.__eq__	method	sync	PK:other:-
@@ -2872,6 +2879,7 @@ member	otto.host:LocalHost.ls	method	coroutine	PK:path:S:"." KO:all:B:false
 member	otto.host:LocalHost.mkdir	method	coroutine	PK:path:- KO:parents:B:true
 member	otto.host:LocalHost.mv	method	coroutine	PK:src:- PK:dst:-
 member	otto.host:LocalHost.name	field
+member	otto.host:LocalHost.netem_capable	field
 member	otto.host:LocalHost.open_session	method	sync	PK:name:- KO:terminal:N
 member	otto.host:LocalHost.power	method	coroutine	PK:state:N
 member	otto.host:LocalHost.power_control	field
@@ -3161,7 +3169,7 @@ member	otto.host:ReadMatch.start	field
 abstract	otto.host:ReadMatch	@final @manifest:subclass=false
 name	otto.host:RemoteHost	class
 mro	otto.host:RemoteHost	{otto.host:BaseHost}
-call	otto.host:RemoteHost	sync	KO:name:S:"" KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:reboot_options:O KO:lab_info:O KO:resources:O KO:element:- KO:inventory_ref:O KO:products:O KO:dev_tools:O KO:shadowed_products:O KO:shadowed_dev_tools:O KO:toolchain:O KO:power_control:N KO:debug_log_globs:O KO:has_bash:B:true KO:ip:- KO:lab_entry:N KO:creds:O KO:board:N KO:slot:N KO:site:N KO:rack:N KO:shelf:N KO:hop:N KO:os_type:S:"unix" KO:os_name:N KO:os_version:N KO:hw_version:N KO:sw_version:N KO:term:S:"ssh" KO:transfer:S:"scp" KO:valid_terms:O KO:valid_transfers:O KO:is_virtual:B:false KO:command_frame:N KO:landing_frame:N KO:session_setup:N KO:default_dest_dir:O KO:max_filename_len:I:255 KO:telnet_options:O KO:console_options:O KO:snmp:N KO:metadata:O KO:interfaces:O KO:_lab:N
+call	otto.host:RemoteHost	sync	KO:name:S:"" KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:reboot_options:O KO:lab_info:O KO:resources:O KO:element:- KO:inventory_ref:O KO:products:O KO:dev_tools:O KO:shadowed_products:O KO:shadowed_dev_tools:O KO:toolchain:O KO:power_control:N KO:debug_log_globs:O KO:netem_capable:B:false KO:has_bash:B:true KO:ip:- KO:lab_entry:N KO:creds:O KO:board:N KO:slot:N KO:site:N KO:rack:N KO:shelf:N KO:hop:N KO:os_type:S:"unix" KO:os_name:N KO:os_version:N KO:hw_version:N KO:sw_version:N KO:term:S:"ssh" KO:transfer:S:"scp" KO:valid_terms:O KO:valid_transfers:O KO:is_virtual:B:false KO:command_frame:N KO:landing_frame:N KO:session_setup:N KO:default_dest_dir:O KO:max_filename_len:I:255 KO:telnet_options:O KO:console_options:O KO:snmp:N KO:metadata:O KO:interfaces:O KO:_lab:N
 member	otto.host:RemoteHost.__aenter__	method	coroutine	-
 member	otto.host:RemoteHost.__aexit__	method	coroutine	PK:exc_type:- PK:exc:- PK:tb:-
 member	otto.host:RemoteHost.__eq__	method	sync	PK:other:-
@@ -3216,6 +3224,7 @@ member	otto.host:RemoteHost.logout	method	coroutine	-
 member	otto.host:RemoteHost.max_filename_len	field
 member	otto.host:RemoteHost.metadata	field
 member	otto.host:RemoteHost.name	field
+member	otto.host:RemoteHost.netem_capable	field
 member	otto.host:RemoteHost.open_session	method	sync	PK:name:- KO:terminal:N
 member	otto.host:RemoteHost.os_name	field
 member	otto.host:RemoteHost.os_type	field
@@ -3564,7 +3573,7 @@ abstract	otto.host:TransferMetadata	@final @manifest:subclass=false
 name	otto.host:TransferProgressHandler	alias
 name	otto.host:UnixHost	class
 mro	otto.host:UnixHost	{otto.host:PosixPrivilege} {otto.host:PosixFileOps} {otto.host:RemoteHost} {otto.host:BaseHost}
-call	otto.host:UnixHost	sync	KO:name:S:"" KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:reboot_options:O KO:lab_info:O KO:resources:O KO:element:- KO:inventory_ref:O KO:products:O KO:dev_tools:O KO:shadowed_products:O KO:shadowed_dev_tools:O KO:toolchain:O KO:power_control:N KO:debug_log_globs:O KO:has_bash:B:true KO:ip:- KO:lab_entry:N KO:creds:O KO:board:N KO:slot:N KO:site:N KO:rack:N KO:shelf:N KO:hop:N KO:os_type:S:"unix" KO:os_name:S:"Linux" KO:os_version:N KO:hw_version:N KO:sw_version:N KO:term:S:"ssh" KO:transfer:S:"scp" KO:valid_terms:O KO:valid_transfers:O KO:is_virtual:B:false KO:command_frame:N KO:landing_frame:N KO:session_setup:N KO:default_dest_dir:O KO:max_filename_len:I:255 KO:telnet_options:O KO:console_options:O KO:snmp:N KO:metadata:O KO:interfaces:O KO:_lab:N KO:docker_capable:B:false KO:docker_priority:I:0 KO:impairer:S:"netem" KO:valid_impairers:O KO:ssh_options:O KO:sftp_options:O KO:scp_options:O KO:ftp_options:O KO:nc_options:O KO:userland_options:O KO:shell_history:B:false KO:init_timeout:N
+call	otto.host:UnixHost	sync	KO:name:S:"" KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:reboot_options:O KO:lab_info:O KO:resources:O KO:element:- KO:inventory_ref:O KO:products:O KO:dev_tools:O KO:shadowed_products:O KO:shadowed_dev_tools:O KO:toolchain:O KO:power_control:N KO:debug_log_globs:O KO:netem_capable:B:false KO:has_bash:B:true KO:ip:- KO:lab_entry:N KO:creds:O KO:board:N KO:slot:N KO:site:N KO:rack:N KO:shelf:N KO:hop:N KO:os_type:S:"unix" KO:os_name:S:"Linux" KO:os_version:N KO:hw_version:N KO:sw_version:N KO:term:S:"ssh" KO:transfer:S:"scp" KO:valid_terms:O KO:valid_transfers:O KO:is_virtual:B:false KO:command_frame:N KO:landing_frame:N KO:session_setup:N KO:default_dest_dir:O KO:max_filename_len:I:255 KO:telnet_options:O KO:console_options:O KO:snmp:N KO:metadata:O KO:interfaces:O KO:_lab:N KO:docker_capable:B:false KO:docker_priority:I:0 KO:impairer:S:"netem" KO:valid_impairers:O KO:ssh_options:O KO:sftp_options:O KO:scp_options:O KO:ftp_options:O KO:nc_options:O KO:userland_options:O KO:shell_history:B:false KO:init_timeout:N
 member	otto.host:UnixHost.__aenter__	method	coroutine	-
 member	otto.host:UnixHost.__aexit__	method	coroutine	PK:exc_type:- PK:exc:- PK:tb:-
 member	otto.host:UnixHost.__eq__	method	sync	PK:other:-
@@ -3640,6 +3649,7 @@ member	otto.host:UnixHost.mkdir	method	coroutine	PK:path:- KO:parents:B:true
 member	otto.host:UnixHost.mv	method	coroutine	PK:src:- PK:dst:-
 member	otto.host:UnixHost.name	field
 member	otto.host:UnixHost.nc_options	field
+member	otto.host:UnixHost.netem_capable	field
 member	otto.host:UnixHost.open_session	method	sync	PK:name:- KO:terminal:N
 member	otto.host:UnixHost.os_name	field
 member	otto.host:UnixHost.os_type	field
@@ -3728,6 +3738,7 @@ input	otto.host:UnixHostSpec	S:"max_filename_len"	optional	I:255	S:"max_filename
 input	otto.host:UnixHostSpec	S:"metadata"	optional	O	S:"metadata"
 input	otto.host:UnixHostSpec	S:"name"	optional	N	S:"name"
 input	otto.host:UnixHostSpec	S:"nc_options"	optional	O	S:"nc_options"
+input	otto.host:UnixHostSpec	S:"netem_capable"	optional	B:false	S:"netem_capable"
 input	otto.host:UnixHostSpec	S:"os_name"	optional	N	S:"os_name"
 input	otto.host:UnixHostSpec	S:"os_type"	optional	S:"unix"	S:"os_type"
 input	otto.host:UnixHostSpec	S:"os_version"	optional	N	S:"os_version"
@@ -3780,6 +3791,7 @@ member	otto.host:UnixHostSpec.metadata	field
 member	otto.host:UnixHostSpec.model_config	attribute
 member	otto.host:UnixHostSpec.name	field
 member	otto.host:UnixHostSpec.nc_options	field
+member	otto.host:UnixHostSpec.netem_capable	field
 member	otto.host:UnixHostSpec.os_name	field
 member	otto.host:UnixHostSpec.os_type	field
 member	otto.host:UnixHostSpec.os_version	field
@@ -3960,6 +3972,7 @@ member	otto.host:ZephyrHost.metadata	field
 member	otto.host:ZephyrHost.mkdir	method	coroutine	PK:path:- KO:parents:B:true
 member	otto.host:ZephyrHost.mv	method	coroutine	PK:src:- PK:dst:-
 member	otto.host:ZephyrHost.name	field
+member	otto.host:ZephyrHost.netem_capable	field
 member	otto.host:ZephyrHost.open_session	method	sync	PK:name:- KO:terminal:N
 member	otto.host:ZephyrHost.os_name	field
 member	otto.host:ZephyrHost.os_type	field
@@ -5029,7 +5042,9 @@ call	otto.link:find_link	sync	KO:lab:- KO:ident:-
 name	otto.link:impair_link	function
 call	otto.link:impair_link	coroutine	PK:lab:- KO:ident:- KO:params:- KO:from_host:N KO:expire:N KO:selector:N
 name	otto.link:impairment_refusal	function
-call	otto.link:impairment_refusal	sync	KO:link:- KO:directions:Z:["E:{otto.link:FlowDirection}:A_TO_B=S:\"a->b\"","E:{otto.link:FlowDirection}:B_TO_A=S:\"b->a\""]
+call	otto.link:impairment_refusal	sync	KO:lab:- KO:link:- KO:directions:Z:["E:{otto.link:FlowDirection}:A_TO_B=S:\"a->b\"","E:{otto.link:FlowDirection}:B_TO_A=S:\"b->a\""]
+name	otto.link:is_netem_capable	function
+call	otto.link:is_netem_capable	sync	PK:host:-
 name	otto.link:make_link_id	function
 call	otto.link:make_link_id	sync	KO:a:- KO:b:- KO:protocol:-
 name	otto.link:make_static_link_id	function

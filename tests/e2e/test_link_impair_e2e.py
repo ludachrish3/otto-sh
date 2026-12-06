@@ -638,6 +638,43 @@ async def test_mgmt_link_refused(impair_lab: Lab) -> None:
         await impair_link(impair_lab, ident=mgmt_link.id, params=ImpairmentParams(delay_ms=10.0))
 
 
+async def _qdisc_text(host: UnixHost) -> str:
+    """Every netdev's ``tc qdisc show`` on *host*, read with the test's own session."""
+    result = await exec_own(host, "tc qdisc show", timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET)
+    assert result.is_ok, f"tc qdisc show failed on {host.id}: {result.output!r}"
+    return result.output
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_an_unflagged_host_is_refused_and_never_touched(impair_lab: Lab) -> None:
+    """With test3 not marked ``netem_capable`` in this view, ``edge`` is refused with
+    the one sentence, and neither the refusal nor the sweeps change test3's qdiscs (#596).
+
+    The flag is overridden on the loaded host, not in the bed's lab data, and
+    put back afterwards so the rest of the module sees the bed as declared.
+    """
+    test3 = impair_lab.hosts[_TEST3]
+    before = await _qdisc_text(test3)
+    was = test3.netem_capable
+    test3.netem_capable = False
+    try:
+        with pytest.raises(ValueError, match="not marked netem_capable") as refused:
+            await impair_link(impair_lab, ident="edge", params=ImpairmentParams(delay_ms=10.0))
+        assert str(refused.value).startswith(
+            "host 'test3' is not marked netem_capable; add \"netem_capable\": true"
+        ), str(refused.value)
+        sweep = await repair_all(lab=impair_lab)
+        assert sweep.failures == [], sweep.failures
+        assert [s for s in sweep.skipped if s.startswith("edge: ")] == [], sweep.skipped
+        states = await read_link_states(impair_lab)
+        edge = next(s for s in states if s.link.id == "edge")
+        assert not edge.impairable
+        assert (edge.refusal or "").startswith("host 'test3' is not marked netem_capable")
+    finally:
+        test3.netem_capable = was
+    assert await _qdisc_text(test3) == before
+
+
 # ---------------------------------------------------------------------------
 # Test 6: scoped read-back equivalence + repair to pristine
 # ---------------------------------------------------------------------------

@@ -555,6 +555,10 @@ class HostSpec(OttoModel):
 
     is_virtual: bool = False
     has_bash: bool = True
+    netem_capable: bool = False
+    """Whether otto may impair links through this host (see
+    :attr:`otto.host.host.BaseHost.netem_capable`). True on a family with no
+    impairer menu is a load error naming the family."""
     default_dest_dir: Annotated[Path, Convert(_value_only(_to_path))] = Path()
     max_filename_len: int = 255
     debug_log_globs: Annotated[list[str], Convert(_value_only(_to_list))] = Field(
@@ -977,7 +981,25 @@ class HostSpec(OttoModel):
     def _static_contextual_checks(self, ctx: HostContext) -> None:
         """Run the checks that read the class or the id but no selection; a family extends it."""
 
+    def _check_netem_capable(self, ctx: HostContext) -> None:
+        """Refuse ``netem_capable`` on a family that has no impairer menu.
+
+        Runs for every family from :meth:`_contextual_checks`, so no family's
+        own static checks can skip it. The value is the one the host gets: the
+        entry's or its profile's, else the host class's declared default.
+        """
+        if not _effective_default(self, ctx.entry.cls, "netem_capable"):
+            return
+        if any(c.pin_field == "impairer" for c in menu_capabilities(self._host_family)):
+            return
+        family = self._host_family or "no family"
+        raise ValueError(
+            f"netem_capable on {self._label()!r}, a host of family {family!r}, which has "
+            f"no impairer: otto cannot impair links through it"
+        )
+
     def _contextual_checks(self, ctx: HostContext) -> _Selected:
+        self._check_netem_capable(ctx)
         self._static_contextual_checks(ctx)
         if ctx.preferences is not None:
             selections = self._resolve_selections(ctx.preferences)

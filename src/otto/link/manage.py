@@ -60,9 +60,10 @@ from .placement import (
     ensure_not_mgmt,
     impairment_refusal,
     inpath_placements,
+    lab_host,
     parse_ip_addr,
 )
-from .resolve import lab_placements
+from .resolve import has_no_flagged_host, lab_placements
 from .sentinel import timer_sentinel
 from .site import SiteOwner, site_of
 from .sitecore import (
@@ -398,21 +399,6 @@ def _refuse_out_of_scope_link(lab: Any, ident: str) -> None:
                 ) from refused
 
 
-def lab_host(lab: Any, host_id: str) -> Any:
-    """Look up *host_id* in *lab*; a miss is a rich :class:`ValueError`.
-
-    A host that is in the lab and outside the run's scope keeps its refusal's
-    text, which names the fix; any other miss says the lab does not hold it.
-    Endpoints, the in-path middlebox and ``otto link check`` all look their
-    hosts up here.
-    """
-    from ..host.targeting import host_or_value_error
-
-    return host_or_value_error(
-        lab, host_id, unknown_message=f"link references host {host_id!r} not in the loaded lab"
-    )
-
-
 def _impairer_for(host: Any) -> LinkImpairer:
     """Resolve *host*'s pinned impairer (spec §5/§10 — the registry round-trip)."""
     name = getattr(host, "impairer", None)
@@ -535,7 +521,9 @@ async def _resolve_placements(
 ) -> list[Placement]:
     """Endpoint or in-path placements for *link*, refusals enforced first (spec §9).
 
-    ``ensure_not_local_link`` runs before any host is touched. Then, in-path
+    ``ensure_not_local_link`` runs before any host is touched, then the
+    ``netem_capable`` gate (:func:`~otto.link.resolve.lab_placements`), so a
+    host without the flag is never sent a command. Then, in-path
     mode fetches the middlebox's addresses to place directions on the facing
     netdev; endpoint mode needs no such fetch. Finally every resulting
     placement is checked against its OWN host's management interface AND
@@ -555,7 +543,7 @@ async def _resolve_placements(
     the fetch existed only to feed the two guards being skipped.
     """
     tables: dict[str, dict[str, list["IPv4Interface"]]] = {}
-    placements = lab_placements(link, directions, clearing=clearing)
+    placements = lab_placements(lab, link, directions, clearing=clearing)
     if placements is None:
         middlebox = lab_host(lab, link.impair or "")
         table = parse_ip_addr((await _exec(middlebox, _ADDR_SHOW_COMMAND)).output)
@@ -772,7 +760,7 @@ def _inpath_unresolved(link: Link) -> str:
 
 
 def _planned_placements(
-    lab: Any, link: Link, directions: frozenset[FlowDirection]
+    lab: Any, link: Link, directions: frozenset[FlowDirection], *, clearing: bool = False
 ) -> list[Placement] | None:
     """Placements a dry run can name, or ``None`` when only a device could say.
 
@@ -791,11 +779,12 @@ def _planned_placements(
       actual cause.
 
     Both go through :func:`~otto.link.resolve.lab_placements`, which refuses a local
-    link before anything else: it needs no lab and no device, so a dry run
-    refuses a local link for the same reason and with the same message a real
-    run does.
+    link, and then a placement host not marked ``netem_capable``, before
+    anything else: it needs no device, so a dry run refuses for the same
+    reason and with the same message a real run does. *clearing* is the
+    repair's mode, as in :func:`_resolve_placements`.
     """
-    placements = lab_placements(link, directions)
+    placements = lab_placements(lab, link, directions, clearing=clearing)
     if placements is None:
         # Resolves the middlebox so a lab-data error (a link naming a host that
         # is not in the lab, or one outside the run's scope) is still the loud
@@ -946,7 +935,7 @@ def _plan_repair(lab: Any, link: Link, *, selector: Selector | None) -> DryRunPl
     """
     would: list[str] = []
     unchecked: list[str] = []
-    placements = _planned_placements(lab, link, _BOTH)
+    placements = _planned_placements(lab, link, _BOTH, clearing=True)
     if placements is None:
         middlebox = lab_host(lab, link.impair or "")
         impairer = _impairer_for(middlebox)
@@ -1119,7 +1108,9 @@ async def repair_link(
     measurements, none of them taken.
 
     Placement resolution runs in ``clearing`` mode (see
-    ``_resolve_placements``): the two self-lockout refusals do not apply to
+    ``_resolve_placements``): a direction whose origin host is not marked
+    ``netem_capable`` is dropped unasked, and a link with no such host left is
+    refused with the sentence naming the field; the two self-lockout refusals do not apply to
     a removal, and a placement whose host this lab scope cannot resolve is
     filed in :attr:`RepairReport.unreachable` instead of aborting the call. A
     repair that cannot see one end must still clear the other — otherwise the
@@ -1166,6 +1157,11 @@ def describe_out_of_scope(report: RepairReport) -> str:
 async def repair_all(*, lab: "LabView") -> RepairAllReport:
     """Repair every static link in *lab*; never raises.
 
+    A link none of whose placement hosts is marked ``netem_capable`` is passed
+    over before any host is contacted, and named nowhere: lab data says otto
+    never impairs it, so there is nothing to decline. A link with one flagged
+    end has that end cleared and the other left unasked.
+
     A link that structurally can't be impaired (:class:`ValueError` — neither
     endpoint names an interface, local-link, a FOREIGN qdisc otto did not
     create) is SKIPPED and named: it was never impaired in the first place,
@@ -1192,9 +1188,13 @@ async def repair_all(*, lab: "LabView") -> RepairAllReport:
     """
     report = RepairAllReport(dry_run=is_dry_run())
     for link in lab.static_links():
+        if has_no_flagged_host(lab, link):
+            # Lab data says otto never impairs this link's hosts: none is
+            # contacted, and the link is not a decline (it is not impairable).
+            continue
         try:
             outcome = await repair_link(lab, ident=link.id)
-        except ValueError as e:  # noqa: PERF203 — per-item resilience
+        except ValueError as e:
             report.skipped.append(f"{link.id}: {e}")
         except RuntimeError as e:
             report.failures.append(f"{link.id}: {e}")
@@ -1254,7 +1254,7 @@ async def read_link_state(lab: Any, link: Link) -> LinkState:
     second ``is_dry_run()`` here is what keeps that arm LIVE — a hand-written
     short-circuit would make it a branch nothing ever takes.
     """
-    refusal = impairment_refusal(link=link, directions=_BOTH)
+    refusal = impairment_refusal(lab=lab, link=link, directions=_BOTH)
     if refusal is not None:
         return LinkState(link, {}, impairable=False, refusal=refusal)
     try:

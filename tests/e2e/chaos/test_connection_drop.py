@@ -101,7 +101,6 @@ from tests._fixtures.labdata import host_data, write_lab_json
 from tests._fixtures.project_scaffold import make_project
 from tests.e2e.chaos._bed import (
     BUSYBOX_CHAOS_HOST_ID,
-    BUSYBOX_GUEST_NETDEV,
     BUSYBOX_TAP_NETDEV,
     busybox_link_id,
     busybox_probe_text,
@@ -380,11 +379,16 @@ def _assert_tap_unimpaired(qdisc: str, why: str) -> None:
     assert "prio" not in qdisc, f"{why}: prio root on test1/{BUSYBOX_TAP_NETDEV}: {qdisc!r}"
 
 
+_NOT_FLAGGED = f"host '{BUSYBOX_CHAOS_HOST_ID}' is not marked netem_capable"
+"""The flag refusal's head: the guest has no ``tc``, so the bed leaves it unflagged."""
+
+
 @pytest.mark.no_hygiene_bracket  # the guest is not the unix host the autouse bracket leases
 def test_otto_refuses_to_blackhole_the_busybox_guests_only_wire(busybox_chaos_bed, tmp_path):
     """The guest arm: ``otto link impair`` refuses the guest's declared link
-    from BOTH ends, with the two different self-lockout refusals, and places
-    nothing on the TAP while doing it.
+    from BOTH ends, and places nothing on the TAP while doing it. From test1
+    the hop-transit guard refuses; both directions, and the guest's own end,
+    are refused because the guest is not marked ``netem_capable``.
 
     See the module docstring for the measurement this replaced an open item
     with. The short version: the impairment mechanism works fine on a TAP
@@ -392,15 +396,12 @@ def test_otto_refuses_to_blackhole_the_busybox_guests_only_wire(busybox_chaos_be
     because the guest's only NIC is also its management path.
 
     Three attempts, and the FIRST is the load-bearing one -- which is why it
-    runs first. A bare ``impair`` resolves BOTH placements and refuses on the
-    first that objects,
-    so it is refused twice over -- neutering either guard alone still leaves
-    the other to fail the command, and ``rc != 0`` there proves only that
-    SOMETHING objected. Measured: with ``ensure_not_hop_transit`` neutered the
-    bare command still exits 1, on the guest end's management refusal. So each
-    attempt asserts the wording of the refusal it expects, and the ``--from``
-    attempts isolate one placement each, where ``rc != 0`` has exactly one
-    possible author:
+    runs first. The guest is not marked ``netem_capable`` (BusyBox has no
+    ``tc``), so a bare ``impair`` and ``--from`` the guest are refused from
+    lab data, naming the flag, before any host is asked. Each attempt asserts
+    the wording of the refusal it expects, and ``--from test1`` isolates the
+    one placement otto may make, where ``rc != 0`` has exactly one possible
+    author:
 
     * ``--from test1`` can only land on ``bbeth-1350``, which is NOT
       test1's management interface (asserted below off test1's live address
@@ -409,13 +410,8 @@ def test_otto_refuses_to_blackhole_the_busybox_guests_only_wire(busybox_chaos_be
       the guest's management transit -- and with that guard neutered this
       attempt really does blackhole the guest, which is what makes the
       assertion falsifiable rather than decorative;
-    * ``--from bb1350-qemu`` lands on the guest's ``eth0``, which IS its
-      management interface, so ``ensure_not_mgmt`` refuses. Getting that
-      answer at all means otto reached the guest over telnet-through-the-hop
-      and parsed BusyBox ``ip -o addr show`` with
-      ``otto.link.placement.parse_ip_addr`` -- a POSITIVE address match is
-      required to refuse, so the refusal is itself the evidence that the
-      applet's output is readable.
+    * ``--from bb1350-qemu`` would land on the guest's ``eth0``, its
+      management interface; the flag refuses it first.
 
     ``--expire 60`` is passed to commands that must never apply anything, on
     purpose: it is the backstop for exactly the failure this test exists to
@@ -480,18 +476,18 @@ def test_otto_refuses_to_blackhole_the_busybox_guests_only_wire(busybox_chaos_be
         assert f"refusing to impair '{BUSYBOX_TAP_NETDEV}' on 'test1'" in tap.out, tap.diag
         assert "hop transit; self-lockout" in tap.out, tap.diag
 
-        # 2) Both directions -- what a user actually types. Refused twice over
-        #    (see the docstring); this pins WHICH refusal speaks first.
+        # 2) Both directions -- what a user actually types. The guest is not
+        #    marked netem_capable (BusyBox has no tc), so the flag refuses the
+        #    link from lab data before any host is asked (#596).
         both = _link_attempt(tmp_path / "both", target, ["link", "impair", link_id, *scope])
         assert both.rc != 0, (
             f"otto IMPAIRED the guest's only wire instead of refusing:\n{both.diag}"
         )
-        assert f"refusing to impair '{BUSYBOX_TAP_NETDEV}' on 'test1'" in both.out, both.diag
-        assert f"it carries the management path to '{BUSYBOX_CHAOS_HOST_ID}'" in both.out, both.diag
-        assert "hop transit; self-lockout" in both.out, both.diag
+        assert _NOT_FLAGGED in both.out, both.diag
+        assert '"netem_capable": true' in both.out, both.diag
 
-        # 3) The guest end, reached over telnet through the hop: a different
-        #    guard, a different message, same refusal to lock otto out.
+        # 3) The guest end: the same flag refusal, and otto never reaches the
+        #    guest to ask.
         guest = _link_attempt(
             tmp_path / "guest",
             target,
@@ -500,12 +496,7 @@ def test_otto_refuses_to_blackhole_the_busybox_guests_only_wire(busybox_chaos_be
         assert guest.rc != 0, (
             f"otto IMPAIRED the guest's own NIC instead of refusing:\n{guest.diag}"
         )
-        assert (
-            f"refusing to impair '{BUSYBOX_GUEST_NETDEV}' on '{BUSYBOX_CHAOS_HOST_ID}'" in guest.out
-        ), guest.diag
-        assert "it is the management interface otto reaches the host through" in guest.out, (
-            guest.diag
-        )
+        assert _NOT_FLAGGED in guest.out, guest.diag
     finally:
         # A real teardown, not an aspirational one: `repair` no longer runs the
         # self-lockout refusals, so this reaches the TAP whether or not the

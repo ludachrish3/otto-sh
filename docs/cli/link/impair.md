@@ -19,6 +19,10 @@ otto --lab unix link impair edge --rate 10mbit --from test1
 otto --lab unix link impair edge --expire 300 --loss 5
 ```
 
+otto impairs a link only through hosts whose lab entry sets
+`"netem_capable": true`; without it `impair` is refused with a line naming
+the host and the field. See [Which hosts otto impairs](index.md#which-hosts-otto-impairs).
+
 `<link>` accepts a link's id or its `name` (the same value when a `name` is
 declared — see {ref}`lab-links`); both tab-complete
 from the loaded lab.

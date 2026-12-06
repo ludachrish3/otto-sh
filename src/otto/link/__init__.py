@@ -65,6 +65,7 @@ if TYPE_CHECKING:
     from .placement import FlowDirection as FlowDirection
     from .placement import Placement as Placement
     from .placement import impairment_refusal as impairment_refusal
+    from .placement import is_netem_capable as is_netem_capable
 
 # name -> the module that defines it, imported on first access by __getattr__.
 _LAZY_ATTRS: dict[str, str] = {
@@ -109,6 +110,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "FlowDirection": "otto.link.placement",
     "Placement": "otto.link.placement",
     "impairment_refusal": "otto.link.placement",
+    "is_netem_capable": "otto.link.placement",
 }
 
 
@@ -159,6 +161,7 @@ __all__ = [
     "find_link",
     "impair_link",
     "impairment_refusal",
+    "is_netem_capable",
     "make_link_id",
     "make_static_link_id",
     "parse_percent",

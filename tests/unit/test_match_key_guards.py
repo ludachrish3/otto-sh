@@ -58,6 +58,7 @@ _NOT_MATCHABLE: dict[str, frozenset[str]] = {
             "init_timeout",
             "log",
             "max_filename_len",
+            "netem_capable",
             "session_setup",
             "shell_history",
         }

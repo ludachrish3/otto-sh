@@ -834,6 +834,9 @@ def _live_refusals(lab: "Lab", skipped: "list[str]") -> "list[str]":
     :func:`~otto.link.derive.implicit_links` builds endpoints with no named
     interface -- was refused before any device was asked, and there is nothing
     for a cleanup to say about it: the lab is not dirtier for having hop edges.
+    A link whose placement hosts are not marked ``netem_capable`` is the same
+    kind of fact: lab data says otto never impairs it, and the sweep asks no
+    host about it.
     A link that COULD have been repaired and was declined anyway (a foreign
     qdisc, a management-interface or hop-transit refusal, a host with no
     impairer) is the opposite: something may well be on that netdev, and otto
@@ -863,20 +866,25 @@ def _live_refusals(lab: "Lab", skipped: "list[str]") -> "list[str]":
     match is on ``repair_all``'s own ``"<link id>: <why>"`` prefix, so every
     skip filed against a structurally-refused link goes, whatever text it
     carries. That discards nothing today, because such a link cannot also
-    produce a live refusal: both structural causes -- the local-host rule and
-    an endpoint with no named interface -- are decided from lab data before any
-    device is contacted (``ensure_not_local_link`` then ``endpoint_placements``,
-    on the dry-run path as well as the real one), so the link's one skip entry
-    IS the structural one, and the live refusals a scan finds
+    produce a live refusal: every structural cause -- the local-host rule, a
+    placement host without ``netem_capable`` and an endpoint with no named
+    interface -- is decided from lab data before any device is contacted
+    (``ensure_not_local_link``, the flag gate in ``lab_placements``, then
+    ``endpoint_placements``, on the dry-run path as well as the real one), so
+    the link's one skip entry IS the structural one, and the live refusals a scan finds
     (management interface, hop transit) are only reachable past a check it
     never passes.
     """
-    from ..link.placement import BOTH_DIRECTIONS, impairment_refusal
+    from ..link.placement import BOTH_DIRECTIONS, structural_refusal
+    from ..link.resolve import has_no_flagged_host
 
+    # A link with one flagged host is NOT structural on the flag's account:
+    # the sweep acted on that host, so a decline there must still be named.
     structural = tuple(
         f"{link.id}: "
         for link in lab.static_links()
-        if impairment_refusal(link=link, directions=BOTH_DIRECTIONS) is not None
+        if has_no_flagged_host(lab, link)
+        or structural_refusal(link=link, directions=BOTH_DIRECTIONS) is not None
     )
     if not structural:
         return list(skipped)
@@ -1556,7 +1564,8 @@ async def _impairment_items(ctx: "OttoContext") -> "list[CleanlinessItem]":
     the structural refusals :func:`_live_refusals` drops from ``cleanup``'s own
     report. ``read_link_states`` clears ``impairable`` for both kinds: the
     structural ones, decided from lab data (every implicit hop edge -- no named
-    interface -- and any link with the local host as an endpoint), and the LIVE
+    interface --, any link with the local host as an endpoint, and any link
+    whose placement hosts are not marked ``netem_capable``), and the LIVE
     ones only a scan can find (a management interface, a hop-transit netdev, an
     in-path placement that would not resolve).
 

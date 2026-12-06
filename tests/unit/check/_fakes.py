@@ -23,6 +23,7 @@ class ScriptedHost:
     current_user: str = "vagrant"
     has_bash: bool = True
     impairer: str = "netem"
+    netem_capable: bool = True
     rules: list[tuple[str, bool, str]] = field(default_factory=list)
     fail_all: bool = False
     commands: list[str] = field(default_factory=list)

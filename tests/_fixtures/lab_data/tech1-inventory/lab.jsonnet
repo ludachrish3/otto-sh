@@ -10,6 +10,7 @@ local o = import 'otto.libsonnet';
 local vm = {
   os_type: 'unix',
   docker_capable: true,
+  netem_capable: true,
   valid_terms: ['ssh', 'telnet'],
   valid_transfers: ['scp', 'sftp', 'ftp', 'nc'],
 };
