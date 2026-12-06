@@ -128,15 +128,54 @@ def _resolve_hop(host_id: str) -> "RemoteHost":
         _refuse_unknown_host(missed.host_id, available=missed.available)
 
 
-def _refuse_unknown_host(host_id: str, *, available: "list[str]") -> "NoReturn":
-    """Print that no host has *host_id*, list the *available* ids, and exit 1."""
+def _refuse_unknown_host(host_id: str, *, available: "list[str]", code: int = 1) -> "NoReturn":
+    """Print that no host has *host_id*, list the *available* ids, and exit *code*."""
     from ..console import print_literal
 
     print_error(f"No host with ID {host_id!r}.")
     rprint("Available hosts:")
     for known_id in available:
         print_literal(f"  - {known_id}")
-    raise typer.Exit(1) from None
+    raise typer.Exit(code) from None
+
+
+def _refuse_missing_verb(ctx: typer.Context, host_id: str) -> "NoReturn":
+    """Refuse ``otto host`` or ``otto host <id>`` with no verb: a usage error, exit 2.
+
+    The help screen goes to stdout and the exit code is 2, as for the other
+    groups run with no arguments (``otto cache``, ``otto run``), so a
+    script's empty verb is never a success. An id the lab does not have is
+    named as unknown first, over the ids it could have been. With no lab
+    configured or selected only the help is shown. Any other failure to load
+    the lab or its projects is reported as it is for a verb
+    (:func:`~otto.cli.invoke.lab_context_refusals`, or the boundary frame),
+    never hidden behind the help. An id the lab has but the run's scope
+    leaves out is not the problem, so it gets the help alone.
+    """
+    from ..config._typer import NoArgsIsHelpError
+
+    if host_id:
+        from ..session.errors import LabBuildError
+        from . import invoke
+
+        with invoke.lab_context_refusals():
+            try:
+                context = invoke.ensure_lab_context(ctx)
+            except LabBuildError as e:
+                if e.kind not in ("no_labs", "no_project"):
+                    raise
+                context = None  # no lab configured or selected: the help alone
+        if context is not None:
+            from ..config.scope import HostOutOfScopeError
+            from ..host.targeting import UnknownHostError
+
+            try:
+                context.get_host(host_id)
+            except UnknownHostError as missed:
+                _refuse_unknown_host(missed.host_id, available=missed.available, code=2)
+            except HostOutOfScopeError:
+                pass  # the id is known; the missing verb is the error to report
+    raise NoArgsIsHelpError(ctx)
 
 
 @host_app.callback(invoke_without_command=True)
@@ -204,8 +243,7 @@ def main(
         raise typer.Exit
 
     if not host_id or ctx.invoked_subcommand is None:
-        rprint(ctx.get_help())
-        raise typer.Exit
+        _refuse_missing_verb(ctx, host_id)
 
     ctx.meta["_otto_host_request"] = {
         "host_id": host_id,
