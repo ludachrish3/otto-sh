@@ -273,6 +273,31 @@ class TestNamedSessionIntegration:
         await mon.close()
 
     @pytest.mark.asyncio
+    async def test_a_named_sessions_lines_carry_its_name_and_the_hosts_do_not(
+        self, host1: Host, caplog: pytest.LogCaptureFixture
+    ):
+        """A named session's command and output lines start ``@<host>/<name>`` (#1591)."""
+        from rich.text import Text
+
+        token = uuid.uuid4().hex[:8]
+        with caplog.at_level(logging.INFO):
+            caplog.clear()
+            async with host1.open_session("labelled") as labelled:
+                assert (await labelled.run(f"echo named-{token}")).only.output == f"named-{token}"
+            assert (await host1.run(f"echo own-{token}")).only.output == f"own-{token}"
+        records = [
+            Text.from_markup(r.getMessage()).plain
+            for r in caplog.records
+            if getattr(r, "host", None) is host1
+        ]
+        at, own = f"@{host1.name}/labelled", f"@{host1.name}"
+        assert f"{at}   | echo named-{token}" in records, records
+        assert f"{at} > | named-{token}" in records, records
+        assert f"{own}   | echo own-{token}" in records, records
+        assert f"{own} > | own-{token}" in records, records
+        assert not [r for r in records if f"own-{token}" in r and r.startswith(f"{own}/")], records
+
+    @pytest.mark.asyncio
     async def test_two_sessions_have_independent_state(self, host1: Host):
         s1 = await host1.open_session("s1")
         s2 = await host1.open_session("s2")

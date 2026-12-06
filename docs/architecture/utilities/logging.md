@@ -112,11 +112,13 @@ must be escaped with `rich.markup.escape`.
 
 A host's echoed command and its output lines combine the two: otto's styled
 prefix (`@host   | ` in bold, `@host > | ` in yellow) and text otto did not
-write. Passing text through means two things: escape its markup and turn the
-`:emoji:` pass off. Each of those lines is logged by
-{func}`~otto.logger.relay.log_relayed`, which takes otto's markup prefix and the
-relayed text separately, escapes only the text, and sends the record with
-`markup=True, emoji=False` itself, so a caller cannot relay text without both.
+write. A session the user named shows its name after the host's, `@host/name`
+({func}`~otto.logger.relay.host_log_label`). Passing text through means two
+things: escape its markup and turn the `:emoji:` pass off. Each of those lines
+is logged by {func}`~otto.logger.relay.log_relayed`, which takes otto's markup
+prefix and the relayed text separately, escapes only the text, and sends the
+record with `markup=True, emoji=False` itself, so a caller cannot relay text
+without both.
 `image:[sha256:abc]` in a device's output reaches the console and both files
 with its brackets kept, `root:x:0:0 :warning:` stays literal, and a stray
 `[/x]` cannot raise. The escape lives in the record's message, so

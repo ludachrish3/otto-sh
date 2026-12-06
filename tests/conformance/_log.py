@@ -4,6 +4,9 @@ Every route relays each output line it reads through
 :meth:`~otto.host.host.BaseHost._log_output`: one record per line, on a
 logger under ``otto``, whose ``host`` extra is the host that ran it and whose
 message is :func:`~otto.host.host.output_log_prefix` followed by the line.
+These helpers read a host's own output records only: a session the user named
+logs under ``@<host>/<name>`` (``output_log_prefix(name, session=...)``), and
+no conformance test opens one.
 :func:`output_record` is the one test of "this record is this host's output";
 :func:`logged_lines` and :func:`logged_output` collect those lines (and their
 modes) for a block, ``tests.conformance._started`` watches them for a start

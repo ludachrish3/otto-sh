@@ -160,6 +160,7 @@ from .host import (
     ShellCommand,
     _announce_dry_send,
     _owned_choice,
+    _takes_own,
     is_dry_run,
     refuse_declined_elevation,
     refuse_declined_match,
@@ -431,6 +432,39 @@ def _sink_for(
     if mode is LogMode.NEVER:
         return _drop_output
     return lambda line: log_output(line, mode)
+
+
+_Sinks = tuple[Callable[[str, LogMode], None], Callable[[str, LogMode], None]]
+"""A ``(log_command, log_output)`` pair: where a session's command and output lines go."""
+
+
+def _session_sinks(
+    log_command: Callable[[str, LogMode], None],
+    log_output: Callable[[str, LogMode], None],
+    name: str,
+) -> _Sinks:
+    """Return the pair the session the caller named *name* logs through.
+
+    The pair as given for no name, for a name otto chose
+    (``_is_internal_name``), and when either sink does not take the
+    ``session`` keyword (``_takes_own``: a manager built with plain
+    two-argument sinks, or a host override without it), which then log under
+    the host alone. Otherwise both with ``session=name`` bound, so each line
+    starts ``@<host>/<name>`` (:func:`~otto.logger.relay.host_log_label`).
+    The one place that decides whether a session's lines carry its name.
+    """
+    if (
+        not name
+        or _is_internal_name(name)
+        or not (_takes_own(log_command, "session") and _takes_own(log_output, "session"))
+    ):
+        return log_command, log_output
+    # `_takes_own` has read the keyword off both; the sink type cannot say so.
+    keyworded = cast("tuple[Callable[..., None], Callable[..., None]]", (log_command, log_output))
+    return (
+        functools.partial(keyworded[0], session=name),
+        functools.partial(keyworded[1], session=name),
+    )
 
 
 def _log_sent(
@@ -7573,8 +7607,17 @@ class SessionManager:
             return None
         return as_user
 
-    async def _apply_login_proxy(self, session: "ShellSession") -> None:
+    def _own_sinks(self) -> _Sinks:
+        """Return the manager's own pair: the default session's and the exec pool's sinks."""
+        return self._log_command, self._log_output
+
+    async def _apply_login_proxy(
+        self, session: "ShellSession", *, sinks: _Sinks | None = None
+    ) -> None:
         """Replay the connection manager's proxy hops over *session*.
+
+        The hops log through *sinks* (``_session_sinks``), the manager's own
+        when not given.
 
         Runs immediately after a fresh session's marker handshake succeeds
         (both the default-session path in ``_ensure_session`` and the
@@ -7607,7 +7650,8 @@ class SessionManager:
         via_login = creds[0] if creds else ""
         switch_creds = self._creds or []
         term = getattr(self._connections, "term", None)
-        io = _SessionProxyIO(session, self._log_command, self._log_output, fold_log=self._fold_log)
+        log_command, log_output = sinks or self._own_sinks()
+        io = _SessionProxyIO(session, log_command, log_output, fold_log=self._fold_log)
         for hop in hops:
             via = cred_for(switch_creds, via_login, term) or Cred(login=via_login)
             prefix = session._new_shell_prefix()  # noqa: SLF001 — the manager's own session
@@ -7616,8 +7660,14 @@ class SessionManager:
             via_login = hop.login
         session.current_user = target
 
-    async def _apply_session_setup(self, session: "ShellSession", kind: "SetupKind") -> None:
+    async def _apply_session_setup(
+        self, session: "ShellSession", kind: "SetupKind", *, sinks: _Sinks | None = None
+    ) -> None:
         """Run the host's session-setup hook over *session*, then enter the command frame.
+
+        The hook's handle logs through *sinks* (``_session_sinks``), the
+        manager's own when not given; the handle's generated name never
+        labels a line.
 
         A no-op for a host without a hook — which is what keeps every such
         host byte-identical. Otherwise the hook gets a HostSession handle in
@@ -7643,11 +7693,12 @@ class SessionManager:
         # switching to two different objects — equivalent today (frames are
         # stateless value objects) and a trap the moment one is not.
         target = self._target_frame()
+        log_command, log_output = sinks or self._own_sinks()
         handle = HostSession(
             name=f"__setup_{kind}__",
             session=session,
-            log_command=self._log_command,
-            log_output=self._log_output,
+            log_command=log_command,
+            log_output=log_output,
             fold_log=self._fold_log,
             deregister=lambda _n: None,
             creds=self._creds,
@@ -7793,8 +7844,12 @@ class SessionManager:
         *,
         user: str | None = None,
         named: bool = False,
+        sinks: _Sinks | None = None,
     ) -> "ShellSession":
         """Build a session with *build* and return it once its marker handshake is confirmed.
+
+        Its output is relayed to the output sink of *sinks*
+        (``_session_sinks``), the manager's own when not given.
 
         The one open sequence of the default session (``_ensure_session``)
         and of a named or pooled session (``open_session``): wire the output
@@ -7832,12 +7887,13 @@ class SessionManager:
         failure, cancellation included, closes the session it built before
         propagating.
         """
+        sink = _sink_for((sinks or self._own_sinks())[1], LogMode.NORMAL)
         # A retry of the one-shot build on a handshake race, not a poll of
         # a state (the rule's note names it).
         # ast-grep-ignore: no-handrolled-deadline-poll
         for attempt in range(2):
             session = await build()
-            session._on_output = _sink_for(self._log_output, LogMode.NORMAL)  # noqa: SLF001 — intra-package wiring of output callback on freshly-built ShellSession
+            session._on_output = sink  # noqa: SLF001 — intra-package wiring of output callback on freshly-built ShellSession
             self._seed_user(session, user)
             try:
                 await session._ensure_initialized()  # noqa: SLF001 — intra-package access to ShellSession._ensure_initialized for handshake
@@ -8694,6 +8750,8 @@ class SessionManager:
                 replaced.append(dead)
 
             own_login = self._own_ssh_login(as_user)
+            # Asked once per open: every line of the session logs through it.
+            sinks = _session_sinks(self._log_command, self._log_output, name)
             shell_session = await self._open_confirmed(
                 lambda: self._build_named_session(
                     own_login=own_login,
@@ -8702,13 +8760,14 @@ class SessionManager:
                 ),
                 user=own_login,
                 named=True,
+                sinks=sinks,
             )
 
             # One cleanup for every step after the handshake: a failure closes
             # the session and propagates, leaving no entry in _named_sessions.
             try:
                 host_session = await self._establish_named(
-                    shell_session, name=name, as_user=as_user, own_login=own_login
+                    shell_session, name=name, as_user=as_user, own_login=own_login, sinks=sinks
                 )
                 # Checked again before the registration: a lock cleared by
                 # close_all() while this open ran lets a second open of the
@@ -8734,13 +8793,17 @@ class SessionManager:
         name: str,
         as_user: str | None,
         own_login: str | None,
+        sinks: _Sinks,
     ) -> "HostSession":
         """Run the steps after a named session's handshake and return its handle.
 
         The login proxy's hops, the switch to *as_user*, the setup hook, and
         a pooled session's identity mark, in that order; the caller closes
-        the session when any of them raises.
+        the session when any of them raises. The hops, the switch, the hook
+        and the handle log through *sinks*, the session's pair
+        (``_session_sinks``).
         """
+        log_command, log_output = sinks
         # Replay proxy hops (if any) so this named session ends up as
         # login_target too — this is also the exec-pool path
         # (_acquire_exec_session -> open_session), so pooled sessions
@@ -8748,13 +8811,13 @@ class SessionManager:
         # session that authenticated as its own user: the hops lead to
         # the login, which that session is not.
         if own_login is None:
-            await self._apply_login_proxy(shell_session)
+            await self._apply_login_proxy(shell_session, sinks=sinks)
         if as_user is not None and as_user != shell_session.current_user:
             await switch_and_stamp(
                 io=_SessionProxyIO(
                     shell_session,
-                    self._log_command,
-                    self._log_output,
+                    log_command,
+                    log_output,
                     fold_log=self._fold_log,
                 ),
                 creds=self._creds or [],
@@ -8771,15 +8834,15 @@ class SessionManager:
         # OPEN, so the exec pool's sessions get it too (that is why the
         # pool is where a hooked host's exec runs).
         kind: SetupKind = "exec_pool" if name.startswith(_EXEC_POOL_PREFIX) else "named"
-        await self._apply_session_setup(shell_session, kind)
+        await self._apply_session_setup(shell_session, kind, sinks=sinks)
         self._refuse_hook_switched_user(shell_session, name=name, as_user=as_user)
         if kind == "exec_pool" and shell_session.reached_by_switch:
             await self._mark_identity(shell_session)
         return HostSession(
             name=name,
             session=shell_session,
-            log_command=self._log_command,
-            log_output=self._log_output,
+            log_command=log_command,
+            log_output=log_output,
             fold_log=self._fold_log,
             deregister=self._forget_session_of(shell_session),
             creds=self._creds,

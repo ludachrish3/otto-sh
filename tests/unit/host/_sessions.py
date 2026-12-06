@@ -8,6 +8,7 @@ here once. Each supplies the identity fold
 unless the test passes a ``fold_log`` of its own.
 """
 
+import asyncio
 import re
 from collections.abc import Callable
 from typing import Any
@@ -23,12 +24,15 @@ from otto.host.session import (
     AppReply,
     HostSession,
     SessionManager,
+    ShellSession,
     _SessionProxyIO,
     identity_fold,
 )
 from otto.logger.mode import LogMode
 from otto.result import CommandResult
 from tests._fixtures.dialect_shell import DialectShell, DialectStreamSession, opened_stream_session
+from tests._fixtures.fake_shell import probe_marker
+from tests.unit.host._session_feed import identity_handshake_reply, writes_handshake
 
 
 class Unbracketed(BashFrame):
@@ -173,3 +177,74 @@ def confirms_fail_fast(monkeypatch, *, leave: bool = True) -> None:
         monkeypatch.setattr(app_shell_mod, "_EXIT_RECOVERY_TIMEOUT", 0.01)
     monkeypatch.setattr(session_mod, "_RECOVERY_TIMEOUT", 0.01)
     monkeypatch.setattr(session_mod, "_RECOVERY_PROBE_TIMEOUT", 0.01)
+
+
+class _StabilityFakeSession(ShellSession):
+    """``ShellSession`` that simulates real transport timing.
+
+    ``open_transport()`` and ``close()`` yield to the event loop so concurrent tasks
+    can interleave at realistic points. Every command succeeds with
+    retcode 0; this module probes the manager, not command flow.
+    """
+
+    def __init__(self, instance_id: int) -> None:
+        super().__init__()
+        self.instance_id = instance_id
+        self._read_queue: asyncio.Queue[str] = asyncio.Queue()
+
+    async def open_transport(self) -> None:
+        # Yield to mimic real transport setup (TCP+auth in ssh/telnet).
+        await asyncio.sleep(0)
+
+    async def write_transport(self, data: str) -> None:
+        if writes_handshake(data, self._ready_marker):
+            self._read_queue.put_nowait(identity_handshake_reply(self._ready_marker))
+        elif self._begin_marker in data:
+            self._read_queue.put_nowait(f"{self._begin_marker}\n")
+            self._read_queue.put_nowait(f"{self._end_marker_prefix}0__\n")
+        elif probe_marker(data) == self._recover_marker:
+            # Answer the post-timeout liveness probe (an anchored line ending
+            # in ``$?__``, see BashFrame.recover) the way a live shell would —
+            # the digits are what prove real execution to ``recover_pattern``.
+            # Without this branch every recovery is unsatisfiable and
+            # ``confirm_live`` resends until ``_RECOVERY_TIMEOUT`` (5 s)
+            # expires, which is how a single fired command budget used to cost
+            # 25x this module's whole runtime (issue #359). A fake that answers
+            # only the happy protocol does not make timeouts harmless — it
+            # makes them maximally expensive, because the error path is where
+            # the patient retry budgets live.
+            self._read_queue.put_nowait(f"{self._recover_marker}0__\n")
+
+    async def _take_unread(self) -> str:
+        return ""
+
+    async def read_transport_until(self, pattern: re.Pattern[str]) -> str:
+        buf = ""
+        while True:
+            chunk = await self._read_queue.get()
+            buf += chunk
+            if pattern.search(buf):
+                return buf
+
+    async def close(self) -> None:
+        # Yield to mimic real transport teardown — this is the await point
+        # that opens the `_ensure_session()` race window.
+        await asyncio.sleep(0)
+        self._alive = False
+        self._initialized = False
+
+
+class _Factory:
+    """Counting session factory — each call returns a fresh fake."""
+
+    def __init__(self) -> None:
+        self.created: list[_StabilityFakeSession] = []
+
+    def __call__(self) -> _StabilityFakeSession:
+        session = _StabilityFakeSession(instance_id=len(self.created) + 1)
+        self.created.append(session)
+        return session
+
+    @property
+    def created_count(self) -> int:
+        return len(self.created)

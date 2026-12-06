@@ -2252,9 +2252,12 @@ class BaseHost(ABC):
         Returns:
             A :class:`~otto.host.session.DeclinedSession` for *name*.
         """
-        from .session import DeclinedSession
+        from .session import DeclinedSession, _session_sinks
 
         self._log_command(f"[DRY RUN] open_session({name!r}) — no session opened")
+        # The declined handle's preview logs under the name the caller gave,
+        # as a live one would; the banner above is the host's own line.
+        log_command, log_output = _session_sinks(self._log_command, self._log_output, name)
         # The login user is CONFIGURATION, not a measurement, so the declined
         # handle reports it exactly as a real one would.
         login_user = self.configured_login_user()
@@ -2268,8 +2271,8 @@ class BaseHost(ABC):
         # host the same way (`_dry_run_result`, `_dry_run_power_report`).
         return DeclinedSession(
             name=name,
-            log_command=self._log_command,
-            log_output=self._log_output,
+            log_command=log_command,
+            log_output=log_output,
             fold_log=self._session_fold(),
             host_id=self.name,
             current_user=login_user,
@@ -5332,23 +5335,27 @@ class BaseHost(ABC):
         command: str,
         mode: LogMode = LogMode.NORMAL,
         level: int = INFO,
+        *,
+        session: str = "",
     ) -> None:
         """Log *command* as this host's echo line, in bold.
 
         *command* is literal text -- a command line, a dry-run banner, a hook's
         outcome -- and reaches every sink with its brackets kept (see
-        :func:`~otto.logger.relay.log_relayed`).
+        :func:`~otto.logger.relay.log_relayed`). *session* is the name of the
+        user-named session that typed it: the line then starts
+        ``@<host>/<session>`` (:func:`~otto.logger.relay.host_log_label`).
         """
         if mode is LogMode.NEVER:
             return
         from rich.markup import escape
 
-        from ..logger.relay import log_relayed
+        from ..logger.relay import host_command_prefix, host_log_label, log_relayed
 
         log_relayed(
             logger,
             level,
-            f"[bold]@{escape(self.name)}   | ",
+            f"[bold]{host_command_prefix(escape(host_log_label(self.name, session)))}",
             command,
             extra={"host": self, "log_mode": _quieted(self, mode)},
         )
@@ -5377,8 +5384,14 @@ class BaseHost(ABC):
         self,
         output: str,
         mode: LogMode = LogMode.NORMAL,
+        *,
+        session: str = "",
     ) -> None:
-        """Log *output* one yellow line per device line, each with its brackets kept."""
+        """Log *output* one yellow line per device line, each with its brackets kept.
+
+        *session* is the name of the user-named session that printed it, as
+        for ``_log_command``.
+        """
         if mode is LogMode.NEVER:
             return
         from ..logger.relay import log_relayed
@@ -5386,7 +5399,7 @@ class BaseHost(ABC):
         log_relayed(
             logger,
             INFO,
-            output_log_prefix(self.name),
+            output_log_prefix(self.name, session=session),
             output,
             extra={"host": self, "log_mode": _quieted(self, mode)},
             per_line=True,
@@ -5507,19 +5520,22 @@ def own_exec_needs_shell(host: object) -> bool:
     )
 
 
-def output_log_prefix(name: str) -> str:
+def output_log_prefix(name: str, *, session: str = "") -> str:
     """Return the markup every output record of the host named *name* starts with.
 
-    One output line follows it, escaped as
-    :func:`~otto.logger.relay.log_relayed` escapes relayed text. A reader of
-    the host log that needs to tell a host's output from its command lines
-    strips this, and nothing else.
+    With *session*, the markup of the output records of the session the user
+    named so (``@<host>/<session> > |``,
+    :func:`~otto.logger.relay.host_log_label`). One output line follows it,
+    escaped as :func:`~otto.logger.relay.log_relayed` escapes relayed text. A
+    reader of the host log that needs to tell one writer's output from its
+    command lines strips this, and nothing else: the host's own records with
+    no *session*, a named session's with its name.
     """
     from rich.markup import escape
 
-    from ..logger.relay import host_output_prefix
+    from ..logger.relay import host_log_label, host_output_prefix
 
-    return f"[yellow]{host_output_prefix(escape(name))}"
+    return f"[yellow]{host_output_prefix(escape(host_log_label(name, session)))}"
 
 
 @final

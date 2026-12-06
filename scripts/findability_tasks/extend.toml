@@ -44,6 +44,12 @@ answers = ["extend/sessions"]
 source = "a task for #1589: a session name is one session at a time"
 
 [[task]]
+id = "which-session-logged"
+ask = "My test keeps two extra shell sessions open on one device. In the log, how do I tell which session a command or an output line came from?"
+answers = ["extend/sessions"]
+source = "a task for #1591: a named session's log lines show its name"
+
+[[task]]
 id = "parse-command-output"
 ask = "A command on my device prints a table. I want its rows back as objects with typed fields, not text I split myself."
 answers = ["extend/parse-command-output"]
