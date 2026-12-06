@@ -249,7 +249,8 @@ a pattern that matched telnet's padding NULs (`\r\x00`) must drop them.
 
 The host log receives the lines of the command's `output`
 ({ref}`command-output-contract`): `output` split on its newlines and nothing
-else, one `@<host> > |` record per line. A blank line is a record of its own,
+else, one `@<host> > |` record per line (`@<host>/<name> > |` for a session
+the user named). A blank line is a record of its own,
 leading and trailing spaces are kept, and a program's own carriage return
 stays inside its line (it never splits a record). A command whose `output` is
 empty logs no output line. The rule is

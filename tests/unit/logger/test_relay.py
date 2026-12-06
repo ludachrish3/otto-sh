@@ -133,3 +133,29 @@ def test_the_host_log_and_the_session_log_file_spell_one_output_prefix(tmp_path)
     plain = host_output_prefix(name)
     assert Text.from_markup(output_log_prefix(name)).plain == plain
     assert written.endswith(f"] {plain}x")
+
+
+def test_a_named_sessions_output_prefix_is_the_same_plain_text_in_markup():
+    """The host log's markup for a named session renders to the plain ``@<host>/<session> > |``."""
+    from rich.text import Text
+
+    from otto.host.host import output_log_prefix
+    from otto.logger.relay import host_log_label, host_output_prefix
+
+    plain = host_output_prefix(host_log_label("h-1", "aux"))
+    assert plain == "@h-1/aux > | "
+    assert Text.from_markup(output_log_prefix("h-1", session="aux")).plain == plain
+
+
+def test_the_session_log_files_marker_line_keeps_the_hosts_command_prefix(tmp_path):
+    """The interactive bridge's marker line is ``@<host>   |`` as before, from the shared prefix."""
+    from otto.host.interact import _SessionLogFile
+    from otto.logger.relay import host_command_prefix
+
+    session_log = tmp_path / "session.log"
+    log_file = _SessionLogFile(session_log, "h-1")
+    log_file.write_marker("--- start ---")
+    log_file.close()
+    written = session_log.read_text(encoding="utf-8").rstrip("\n")
+    assert host_command_prefix("h-1") == "@h-1   | "
+    assert written.endswith("] @h-1   | --- start ---")

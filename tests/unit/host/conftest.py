@@ -563,10 +563,10 @@ def open_steps(monkeypatch: pytest.MonkeyPatch) -> OpenSteps:
 
     real_proxy = SessionManager._apply_login_proxy
 
-    async def proxy(self: Any, session: Any) -> None:
+    async def proxy(self: Any, session: Any, **kw: Any) -> None:
         if getattr(self._connections, "proxy_hops", []):
             steps.append("proxy")
-        await real_proxy(self, session)
+        await real_proxy(self, session, **kw)
 
     monkeypatch.setattr(SessionManager, "_apply_login_proxy", proxy)
 
@@ -583,9 +583,9 @@ def open_steps(monkeypatch: pytest.MonkeyPatch) -> OpenSteps:
 
     real_setup = SessionManager._apply_session_setup
 
-    async def setup(self: Any, session: Any, kind: Any) -> None:
+    async def setup(self: Any, session: Any, kind: Any, **kw: Any) -> None:
         steps.append(f"setup:{kind}(user={session.current_user})")
-        await real_setup(self, session, kind)
+        await real_setup(self, session, kind, **kw)
 
     monkeypatch.setattr(SessionManager, "_apply_session_setup", setup)
     return steps

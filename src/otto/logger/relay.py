@@ -42,18 +42,51 @@ def log_lines(value: str) -> list[str]:
     return value.split("\n") if value else []
 
 
-def host_output_prefix(name: str) -> str:
-    """Return the plain text every output line of the host named *name* starts with.
+def host_log_label(host: str, session: str = "") -> str:
+    """Return the plain text a host log line names its writer by, after the ``@``.
 
-    The one spelling of the ``@<host> > |`` preamble: the host log adds its
-    markup around it (:func:`otto.host.host.output_log_prefix`), an
-    interactive session's own log file writes it as is.
+    The host's name alone, or ``<host>/<session>`` for a session the user
+    named, so a search for ``@<host>`` still finds every line of the host. The
+    one decision of the label: the command prefix
+    (:func:`host_command_prefix`) and the output prefix
+    (:func:`host_output_prefix`) both take what this returns. A name that
+    holds a slash is shown as written.
+
+    >>> from otto.logger.relay import host_log_label
+    >>> host_log_label("router1"), host_log_label("carrier:web", "aux")
+    ('router1', 'carrier:web/aux')
+    """
+    return f"{host}/{session}" if session else host
+
+
+def host_command_prefix(label: str) -> str:
+    """Return the plain text every command line logged under *label* starts with.
+
+    The one spelling of the ``@<host>   |`` preamble; *label* is what
+    :func:`host_log_label` returns. The host log adds its markup around it
+    (``BaseHost._log_command``), an interactive session's own log file writes
+    it as is.
+
+    >>> from otto.logger.relay import host_command_prefix
+    >>> host_command_prefix("h1/aux")
+    '@h1/aux   | '
+    """
+    return f"@{label}   | "
+
+
+def host_output_prefix(label: str) -> str:
+    """Return the plain text every output line logged under *label* starts with.
+
+    The one spelling of the ``@<host> > |`` preamble; *label* is what
+    :func:`host_log_label` returns. The host log adds its markup around it
+    (:func:`otto.host.host.output_log_prefix`), an interactive session's own
+    log file writes it as is.
 
     >>> from otto.logger.relay import host_output_prefix
-    >>> host_output_prefix("h1")
-    '@h1 > | '
+    >>> host_output_prefix("h1"), host_output_prefix("h1/aux")
+    ('@h1 > | ', '@h1/aux > | ')
     """
-    return f"@{name} > | "
+    return f"@{label} > | "
 
 
 def escape_relayed(text: str) -> str:
@@ -95,9 +128,10 @@ def log_relayed(
     kept in the record and shown by a sink as a line break
     (:func:`~otto.logger.formatters.display_text`).
 
-    Example::
+    Example, a host's output line (:func:`otto.host.host.output_log_prefix`
+    is the yellow ``@<host> > |`` markup)::
 
-        log_relayed(logger, logging.INFO, f"[bold]@{host.name} | ", command)
+        log_relayed(logger, logging.INFO, output_log_prefix(host.name), line)
 
     Args:
         logger: the logger to emit on.

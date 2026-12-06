@@ -49,7 +49,7 @@ from typing_extensions import override
 from .._terminal import interactive_terminal_size
 from ..logger.formatters import display_text
 from ..logger.mode import LogMode
-from ..logger.relay import host_output_prefix
+from ..logger.relay import host_command_prefix, host_output_prefix
 from ..models.base import Cred
 from .command_frame import CommandFrame
 from .exit_status import exit_status_of
@@ -212,7 +212,7 @@ class _SessionLogFile:
             datetime.now(tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S.")
             + f"{datetime.now(tz=timezone.utc).microsecond // 1000:03d}"
         )
-        record = f"{timestamp} [INFO ] @{self._host_name}   | {text}\n"
+        record = f"{timestamp} [INFO ] {host_command_prefix(self._host_name)}{text}\n"
         try:
             self._file.write(record)
             self._file.flush()

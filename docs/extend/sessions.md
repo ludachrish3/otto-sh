@@ -121,6 +121,22 @@ on a `QUIET` host they stay off the console. A container host's named session
 does not compose the standing mode yet; the container's own `send` and
 `expect` (its default session, called on the host) do, as every family's do.
 
+### Which session a log line came from
+
+Each line a named session logs carries its name after the host's, so the log
+shows which session typed a command or printed a line when several are open
+on one host. A `run` on the session `monitor`
+of `router1` logs:
+
+```text
+@router1/monitor   | stat /tmp/file.bin
+@router1/monitor > |   File: /tmp/file.bin
+```
+
+The host's own `run` keeps `@router1` alone, so a search for `@router1` still
+finds every line of the host. A session otto opens for itself (the `exec`
+pool's, an application shell's own) logs under the host's name only.
+
 (named-sessions-vs-exec)=
 ### When to use named sessions vs exec
 

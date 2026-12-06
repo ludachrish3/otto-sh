@@ -16,7 +16,8 @@ from otto.host.local_host import LocalHost
 from otto.host.session import _NoTransport
 from otto.result import CommandNotRunError
 from tests._fixtures.loopback_servers import telnet_device, telnet_host
-from tests.unit.host.test_session_concurrency import _Factory, _make_mgr, _StabilityFakeSession
+from tests.unit.host._sessions import _Factory, _StabilityFakeSession
+from tests.unit.host.test_session_concurrency import _make_mgr
 
 
 class _CountingFactory(_Factory):
