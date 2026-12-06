@@ -36,7 +36,9 @@ def printed_pct(pct: float) -> float:
 
     The same rule as the HTML report's ``fmtPct`` (``web/src/covapp/stats.ts``),
     so the total a command logs, the report's summary and the ``fail_under``
-    floor agree on a tie such as 72.25%.
+    floor agree on a tie such as 72.25%. They agree only when *pct* comes from
+    :func:`otto.coverage.store.model.coverage_pct`, the formula the report's
+    ``pct`` shares: the same double in, the same tenth out.
 
     >>> from otto.coverage.report_config import printed_pct
     >>> printed_pct(72.25), printed_pct(72.24), printed_pct(79.96)
