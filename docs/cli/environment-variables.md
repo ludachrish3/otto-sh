@@ -15,7 +15,7 @@ otto's, and are not listed here ({ref}`option-value-sources`).
 | Variable | Backs | Notes |
 | --- | --- | --- |
 | `OTTO_LAB` | `--lab` / `-l` | Combine several with `+` |
-| `OTTO_XDIR` | `--xdir` / `-x` | Defaults to `$OTTO_HOME/otto-xdir` |
+| `OTTO_XDIR` | `--xdir` / `-x` | Defaults to `$OTTO_HOME/otto-xdir`; an empty value, here or in `-x ''`, counts as unset |
 | `OTTO_FIELD_PRODUCTS` | `--field` / `--debug` | |
 | `OTTO_LOG_DAYS` | `--log-days` | |
 | `OTTO_LOG_LEVEL` | `--log-level` | |

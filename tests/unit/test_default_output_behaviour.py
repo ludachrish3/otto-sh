@@ -150,3 +150,50 @@ def test_an_explicit_xdir_has_no_otto_output_level(real_main_mocks, home, tmp_pa
 
     _assert_a_run_dir_of(run, given / _PROBE)
     assert not (given / "otto-output").exists()
+
+
+@pytest.mark.parametrize("flag", ["--xdir", "-x"])
+def test_an_empty_xdir_falls_back_to_the_home_xdir(real_main_mocks, home, tmp_path, flag):
+    # Regression (#1663): an empty flag value became Path(''), the working
+    # directory, so a shell-built ``-x "$DIR"`` with DIR unset wrote the run
+    # under ./. An empty OTTO_XDIR already meant "unset"; the flag now agrees.
+    run = _cli_run([flag, ""])
+
+    _assert_a_run_dir_of(run, home / "otto-xdir" / _PROBE)
+    assert list((tmp_path / "work").iterdir()) == []
+
+
+def test_an_empty_xdir_still_honours_otto_xdir(real_main_mocks, home, tmp_path, monkeypatch):
+    # An empty flag counts as not given, so the variable it would have
+    # overridden still applies (#1663).
+    given = tmp_path / "from-env"
+    monkeypatch.setenv("OTTO_XDIR", str(given))
+
+    run = _cli_run(["-x", ""])
+
+    _assert_a_run_dir_of(run, given / _PROBE)
+
+
+def test_an_explicit_dot_xdir_still_means_the_working_directory(real_main_mocks, home, tmp_path):
+    run = _cli_run(["--xdir", "."])
+
+    _assert_a_run_dir_of(run.resolve(), (tmp_path / "work" / _PROBE).resolve())
+
+
+def test_xdir_help_still_names_a_path():
+    """``parser=_parse_xdir`` must not change the help ``--xdir`` had (#1663): ``<path>``."""
+    result = CliRunner().invoke(app, ["--help"], env={"NO_COLOR": "1", "COLUMNS": "200"})
+    assert result.exit_code == 0, result.output
+    line = next(line for line in result.output.splitlines() if "--xdir" in line)
+    assert "<path>" in line
+    assert "<Path>" not in line
+
+
+def test_xdir_completion_still_falls_back_to_the_shell():
+    """Like any typer path option, ``-x`` offers no candidates itself; the shell lists files."""
+    import typer.main
+    from click.shell_completion import ShellComplete
+
+    command = typer.main.get_command(app)
+    completer = ShellComplete(command, {}, "otto", "_OTTO_COMPLETE")
+    assert completer.get_completions(["-x"], "/tmp/") == []
