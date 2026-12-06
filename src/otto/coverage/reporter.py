@@ -963,16 +963,20 @@ def _scan_run_inputs(cov_dirs: list[Path]) -> list[_RunInput]:
 
 
 class _CaptureRunKey(NamedTuple):
-    """A capture's identity across every source: its context, commit and capture time.
+    """A capture's identity across every source: its context, commit, capture time and contents.
 
     Two copies of one capture (a cov-dir copy of a committed manual capture,
     or one ``capture.json`` in two run dirs) share it; two captures of one
-    context taken at different times do not.
+    context taken at different times do not, and nor do two whose contents
+    differ: ``captured_at`` has one-second resolution, so two runs (parallel
+    CI shards) can capture one host's product in the same second.
     """
 
     context: "SupersedeKey"
     base_commit: str
     captured_at: str
+    content: str
+    """A digest of the whole capture, every field and every file's hits."""
 
 
 def _capture_run_key(capture: "Capture") -> _CaptureRunKey:
@@ -980,10 +984,21 @@ def _capture_run_key(capture: "Capture") -> _CaptureRunKey:
 
     Its context is :func:`~otto.coverage.capture.supersede.supersede_key`, so
     the dedupe and supersede read a capture's tier, host and product alike.
+    Its content digest hashes the capture's canonical JSON (sorted keys), so
+    two files with the same contents are one capture however they were
+    formatted on disk.
     """
+    import hashlib
+
     from .capture.supersede import supersede_key
 
-    return _CaptureRunKey(supersede_key(capture), capture.base_commit, capture.captured_at)
+    canonical = json.dumps(capture.model_dump(mode="json", by_alias=True), sort_keys=True)
+    return _CaptureRunKey(
+        supersede_key(capture),
+        capture.base_commit,
+        capture.captured_at,
+        hashlib.sha256(canonical.encode()).hexdigest(),
+    )
 
 
 def _refuse_moved_commits(runs: list[_RunInput], project_root: Path) -> None:
