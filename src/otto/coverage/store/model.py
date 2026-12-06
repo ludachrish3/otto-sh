@@ -110,6 +110,24 @@ STAT_TYPES: tuple[str, ...] = ("line", "branch", "decision")
 producer yet — consumers render "no decision data" until one exists."""
 
 
+def coverage_pct(hit: int, total: int) -> float:
+    """Return *hit* of *total* as a percentage, ``0.0`` when *total* is 0.
+
+    The one formula for every percentage the store computes, and the same one
+    the HTML report's ``pct`` (``web/src/covapp/stats.ts``) uses:
+    ``(100 * hit) / total``. ``100 * hit`` is exact, so the one rounding is the
+    division's, and an exact tie such as 23/80 (28.75%) lands on it.
+    ``(hit / total) * 100`` rounds twice and lands just below
+    (28.749999999999996), so :func:`otto.coverage.report_config.printed_pct`
+    would print 28.7 where the report prints 28.8.
+
+    >>> from otto.coverage.store.model import coverage_pct
+    >>> coverage_pct(23, 80), coverage_pct(1519, 2000), coverage_pct(0, 0)
+    (28.75, 75.95, 0.0)
+    """
+    return (100 * hit) / total if total else 0.0
+
+
 @dataclass
 class Thresholds:
     """Render thresholds (design §4): ``pct >= high`` green, ``>= medium`` yellow."""
@@ -552,10 +570,8 @@ class FileRecord:
 
     def line_coverage_pct(self, tier: str | None = None) -> float:
         """Line coverage percentage, optionally filtered by tier."""
-        if not self.lines:
-            return 0.0
         hit = sum(1 for line_rec in self.lines.values() if line_rec.hits.is_hit(tier))
-        return (hit / len(self.lines)) * 100
+        return coverage_pct(hit, len(self.lines))
 
     def branch_coverage_pct(self, tier: str | None = None, conservative: bool = True) -> float:
         """Branch coverage percentage.
@@ -576,7 +592,7 @@ class FileRecord:
         if not candidates:
             return 0.0
         hit = sum(1 for b in candidates if b.is_hit_for(tier))
-        return (hit / len(candidates)) * 100
+        return coverage_pct(hit, len(candidates))
 
     def sorted_lines(self) -> Iterator[LineRecord]:
         """Yield :class:`LineRecord` objects in ascending line-number order."""
@@ -811,7 +827,7 @@ class CoverageStore:
             sum(1 for line_rec in f.lines.values() if line_rec.hits.is_hit(tier))
             for f in self._files.values()
         )
-        return (hit / all_lines) * 100
+        return coverage_pct(hit, all_lines)
 
     def overall_branch_pct(self, *, tier: str | None = None, conservative: bool = True) -> float:
         """Overall branch coverage percentage across all files."""
@@ -825,7 +841,7 @@ class CoverageStore:
         if not candidates:
             return 0.0
         hit = sum(1 for b in candidates if b.is_hit_for(tier))
-        return (hit / len(candidates)) * 100
+        return coverage_pct(hit, len(candidates))
 
     def save(self, *, path: Path) -> None:
         """Serialise the store to JSON."""
