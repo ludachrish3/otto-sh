@@ -9,6 +9,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -1769,3 +1770,41 @@ def test_a_snippet_no_entry_defines_is_refused(tmp_path):
 def test_snippets_map_a_name_to_a_text(tmp_path, table):
     with pytest.raises(rdc.CaptureError, match=r"\[snippets\] maps a name"):
         rdc.load_manifest(_manifest(tmp_path, table))
+
+
+# The committed captures are recorded on whichever lab the maintainer has,
+# so anything that depends on the lab's CPU architecture or network has to be
+# redacted, or --check drifts on every other lab.
+_REAL_MANIFEST = CHECKOUT_ROOT / "docs" / "examples" / "captures.toml"
+
+
+def _real_capture(capture_id: str) -> rdc.Capture:
+    (cap,) = (c for c in rdc.load_manifest(_REAL_MANIFEST) if c.id == capture_id)
+    return cap
+
+
+def test_transfer_bars_mask_the_artifact_size_since_a_build_differs_by_architecture():
+    bar = "dut wordcount ━━━━━━━━━━━━━━━━━━━━ 151.9/151.9 kB 2.1 MB/s 0:00:00"
+    with_bars = [c for c in rdc.load_manifest(_REAL_MANIFEST) if any("━" in p for p, _ in c.redact)]
+    assert with_bars
+    assert {c.id: rdc.redact(bar, c.redact) for c in with_bars} == {
+        c.id: "dut wordcount ━━━━ <size> <rate>" for c in with_bars
+    }
+
+
+def test_committed_captures_keep_no_artifact_size():
+    sized = re.compile(r"━━━━ [\d.]+/[\d.]+ [kMG]?B <rate>")
+    leaks = [
+        p.name
+        for p in (CHECKOUT_ROOT / "docs" / "examples" / "captures").glob("*.txt")
+        if sized.search(p.read_text())
+    ]
+    assert leaks == []
+
+
+def test_probe_capture_drops_the_dhcpv6_listener_an_ipv4_only_lab_lacks():
+    line = "other listeners: 68/udp systemd-network, 546/udp systemd-network"
+    assert (
+        rdc.redact(line, _real_capture("probe-test1").redact)
+        == "other listeners: 68/udp systemd-network"
+    )

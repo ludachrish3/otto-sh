@@ -34,7 +34,7 @@ INFO     @docker-host > | directory 1000 700
 INFO     @docker-host   | mkdir -p
          /tmp/otto-docker-vagrant/.transfer/<id>-<uuid>
 INFO     @docker-host > | <id>
-docker-host wordcount ━━━━ 2.3/2.3 MB <rate>
+docker-host wordcount ━━━━ <size> <rate>
 INFO     @docker-host   | docker cp
          /tmp/otto-docker-vagrant/.transfer/<id>-<uuid>/wordcount
          <id>:/opt/quickstart
@@ -53,7 +53,7 @@ INFO     @docker-host > | directory 0 1777
 INFO     @docker-host > | directory 1000 700
 INFO     @docker-host   | mkdir -p
          /tmp/otto-docker-vagrant/.transfer/<id>-<uuid>
-docker-host shout ━━━━ 2.4/2.4 MB <rate>
+docker-host shout ━━━━ <size> <rate>
 INFO     @docker-host   | docker cp
          /tmp/otto-docker-vagrant/.transfer/<id>-<uuid>/shout
          <id>:/opt/quickstart
