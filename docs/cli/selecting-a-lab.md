@@ -20,7 +20,10 @@ otto --lab lab_a+lab_b test TestDevice
 
 Hosts from all labs are merged into a single lab named `lab_a+lab_b`.  [If two
 labs define the same host ID, the later lab's definition
-wins](../configuration/lab/inventory-references.md#when-two-declarations-are-one-machine).
+wins](../configuration/lab/inventory-references.md#when-two-declarations-are-one-machine),
+and that host's `source_lab` is the later lab, which is what a `[[products]]`
+`match` on `source_lab` sees. So `--lab lab_a+lab_b` and `--lab lab_b+lab_a`
+can apply different products to it.
 `+` is the same operator the `Lab` objects themselves use to merge.
 
 ## Inspecting what a lab holds
