@@ -13,8 +13,10 @@ import asyncio
 import inspect
 import logging
 import re
+from types import MappingProxyType
 
 import pytest
+from pydantic import SecretStr
 
 from otto.host import session as session_mod
 from otto.host.app_shell import (
@@ -22,7 +24,8 @@ from otto.host.app_shell import (
     AppShellLaunchError,
     AppShellTimeoutError,
 )
-from otto.host.errors import UntypableCommandError
+from otto.host.command_frame import ZephyrFrame
+from otto.host.errors import UnsupportedOptionError, UntypableCommandError
 from otto.host.login_proxy import Cred, LoginProxyError
 from otto.host.session import DeclinedSession, identity_fold
 from otto.logger.mode import LogMode
@@ -602,3 +605,143 @@ async def test_a_failing_leave_on_the_clean_path_is_loud(monkeypatch):
         async with DemoShell(session):
             pass
     assert inner._app_shell is None
+
+
+# --------------------------------------------------------------------------- #
+# the launch line: environment, application, arguments
+# --------------------------------------------------------------------------- #
+class _ArgEnvShell(DemoShell):
+    """A DemoShell whose class declares arguments and an environment."""
+
+    args = ("--batch",)
+    env = MappingProxyType({"A": "1", "B": "2"})
+
+
+@pytest.mark.asyncio
+async def test_instance_args_follow_the_class_s():
+    built = "A=1 B=2 mysql --batch 'a b'"
+    session, inner, _commands, _outputs = await _user_session(app_launch=built + "\n")
+    async with _ArgEnvShell(session, args=["a b"]):
+        pass
+    assert len(_launch_writes(_writes(inner), built)) == 1
+
+
+@pytest.mark.asyncio
+async def test_instance_env_is_merged_over_the_class_s():
+    built = "A=1 B='x y' C=3 mysql --batch"
+    session, inner, _commands, _outputs = await _user_session(app_launch=built + "\n")
+    async with _ArgEnvShell(session, env={"B": "x y", "C": "3"}):
+        pass
+    assert len(_launch_writes(_writes(inner), built)) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_class_attributes_are_not_mutated():
+    built = "A=1 B=9 mysql --batch -x"
+    session, _inner, _commands, _outputs = await _user_session(app_launch=built + "\n")
+    async with _ArgEnvShell(session, args=["-x"], env={"B": "9"}):
+        pass
+    assert _ArgEnvShell.args == ("--batch",)
+    assert dict(_ArgEnvShell.env) == {"A": "1", "B": "2"}
+    assert DemoShell.args == ()
+    assert dict(DemoShell.env) == {}
+
+
+@pytest.mark.asyncio
+async def test_a_secret_env_value_is_refused_at_construction():
+    class SecretClassShell(DemoShell):
+        env = MappingProxyType({"PW": SecretStr("p")})
+
+    session, inner, _commands, _outputs = await _user_session()
+    before = list(_writes(inner))
+    with pytest.raises(TypeError, match="secret values are not supported yet"):
+        DemoShell(session, env={"PW": SecretStr("p")})
+    with pytest.raises(TypeError, match="secret values are not supported yet"):
+        SecretClassShell(session)
+    assert _writes(inner) == before
+    assert inner._app_shell is None
+
+
+async def _zephyr_user_session():
+    """A session as ``admin`` on a Zephyr console, able to switch to ``mysql``."""
+    inner = await opened_stream_session(DialectShell(user="admin"))
+    await inner.send("python3\n")
+    await inner.enter_frame(frame=ZephyrFrame())
+    inner.current_user = "admin"
+    session = host_session(
+        "app",
+        inner,
+        lambda _text, _mode: None,
+        lambda _text, _mode: None,
+        lambda _name: None,
+        creds=_CREDS,
+        host_id="h",
+    )
+    return session, inner
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["session", "host"])
+async def test_a_refused_line_types_nothing_and_holds_nothing(kind):
+    session, inner = await _zephyr_user_session()
+    before = list(_writes(inner))
+    target = session if kind == "session" else _ProtocolHost(session)
+    with pytest.raises(UnsupportedOptionError, match=r"^ZephyrFrame: env= "):
+        async with MysqlShell(target, env={"A": "1"}):
+            pytest.fail("the body must not run")
+    assert _writes(inner) == before
+    assert inner._app_shell is None
+    assert session.current_user == "admin"
+    if kind == "session":
+        assert (await session.run("version")).only.output == "zephyr:version"
+    else:
+        assert not inner.alive  # the application's own session, closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dry", [False, True], ids=["live", "dry"])
+async def test_a_dry_run_on_a_zephyr_host_refuses_env_as_a_live_run_does(dry):
+    commands: list[tuple[str, LogMode]] = []
+    if dry:
+        target = DeclinedSession(
+            "app",
+            lambda text, mode: commands.append((text, mode)),
+            lambda _text, _mode: None,
+            host_id="h",
+            current_user="admin",
+            fold_log=identity_fold,
+            command_frame=ZephyrFrame(),
+        )
+    else:
+        target = (await _zephyr_user_session())[0]
+    with (
+        active_context(dry_run=dry),
+        pytest.raises(UnsupportedOptionError, match=r"^ZephyrFrame: env= "),
+    ):
+        async with DemoShell(target, env={"A": "1"}):
+            pytest.fail("the body must not run")
+    assert not [text for text in _texts(commands) if text.startswith("[DRY RUN] send")]
+    assert target._session._app_shell is None
+
+
+@pytest.mark.asyncio
+async def test_the_launch_error_and_the_log_show_the_built_line():
+    built = "A='x y' mysql --batch 'a b'"
+    session, _inner, commands, _outputs = await _user_session(
+        app_launch=None, replies={built: ("bash: mysql: command not found", 127)}
+    )
+    with pytest.raises(AppShellLaunchError) as caught:
+        async with DemoShell(session, args=["--batch", "a b"], env={"A": "x y"}):
+            pytest.fail("the body must not run")
+    assert caught.value.launch == built
+    assert f"launch {built!r} ended with status 127" in str(caught.value)
+    assert any(built in text for text in _texts(commands))
+
+
+@pytest.mark.asyncio
+async def test_a_dry_run_announces_the_built_line():
+    commands: list[tuple[str, LogMode]] = []
+    with active_context(dry_run=True), pytest.raises(CommandNotRunError):
+        async with DemoShell(_declined(commands), args=["a b"]):
+            pytest.fail("the body must not run")
+    assert "[DRY RUN] send(\"mysql 'a b'\\n\")" in _texts(commands)

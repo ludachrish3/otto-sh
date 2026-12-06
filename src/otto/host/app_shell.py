@@ -18,9 +18,10 @@ import re
 import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from contextlib import AsyncExitStack
-from types import TracebackType
+from types import MappingProxyType, TracebackType
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from pydantic import SecretStr
 from typing_extensions import Self
 
 from otto.result import CommandNotRunError, ShellResult
@@ -28,6 +29,7 @@ from otto.utils import Status
 
 from ..errors import OttoError
 from ..logger.mode import LogMode
+from .command_frame import _refuse_launch_parts
 from .connections import teardown_step
 from .host import DEFAULT_COMMAND_TIMEOUT, Expect, Host, _normalize_expects
 from .output_codec import _otto_groups_in
@@ -230,6 +232,16 @@ class AppShell:
     ``sentinel``, ``newline`` or ``expect_<n>`` (names otto's own read
     uses) is refused with :exc:`TypeError` there too: rename the group."""
 
+    args: ClassVar[Sequence[str]] = ()
+    """Arguments placed after :attr:`launch`, each quoted by the session's
+    command frame; a constructor's ``args=`` follow these."""
+
+    env: ClassVar[Mapping[str, str]] = MappingProxyType({})
+    """Environment variables set for the first command word of :attr:`launch`
+    (``NAME=value`` words before it), each value quoted by the session's
+    command frame; a constructor's ``env=`` is merged over these. Values are
+    ``str``: a secret value is not supported yet."""
+
     quit_cmd: ClassVar[str] = "exit"
     """Line sent on a clean context exit to leave the REPL."""
 
@@ -270,7 +282,11 @@ class AppShell:
         launch wait and every :meth:`cmd` that passes no ``timeout=`` of its
         own; :attr:`cmd_timeout` otherwise.
 
-        *args* and *env* are held for the application's launch.
+        *args* follow :attr:`args` and *env* is merged over :attr:`env`; the
+        class attributes are left as they are. Both are placed on the launch
+        line when the block is entered, quoted by the session's command
+        frame. A secret value (``SecretStr``) in the environment is refused
+        here with :exc:`TypeError`: it is not supported yet.
         """
         # Imported here, not at module scope: session.py imports this module lazily.
         from .session import HostSession
@@ -295,8 +311,19 @@ class AppShell:
                 f"{name} runs on a HostSession or on a host (an object with open_session), "
                 f"not on {type(target).__name__}{hint}"
             )
-        self._args = None if args is None else tuple(args)
-        self._env = None if env is None else dict(env)
+        self._args: Sequence[str]
+        if isinstance(args, str) or isinstance(self.args, str):
+            # Kept whole, not split into characters: the launch build refuses it by name.
+            self._args = args if isinstance(args, str) else self.args
+        else:
+            self._args = (*self.args, *(args or ()))
+        self._env: dict[str, str] = {**self.env, **(env or {})}
+        for key, value in self._env.items():
+            if isinstance(value, SecretStr):
+                raise TypeError(
+                    f"{name}: env {key!r} is a secret value; secret values are not "
+                    f"supported yet in an application's environment"
+                )
         self._user = user if user is not None else self.user
         # Set by the first entry, whether or not it succeeds: an object is
         # one run of the application.
@@ -469,8 +496,15 @@ class AppShell:
         Decides, once, whether the launch is typed inside the session's
         frame; the refusals run before the user switch, so a refused launch
         types nothing at all.
+
+        The line is :attr:`launch` with this run's environment and arguments,
+        built by the session's command frame (a dry run's is its host's):
+        what is typed, logged, announced and named in an error.
         """
-        launch = self.launch
+        frame = session._session._frame  # noqa: SLF001 — intra-package read of the session's command frame
+        # Run here too, so a custom frame's own launch_line never sees what no frame can place.
+        _refuse_launch_parts(args=self._args, env=self._env)
+        launch = frame.launch_line(launch=self.launch, args=self._args, env=self._env)
         self._bracketed = session._brackets_launch  # noqa: SLF001 — intra-package read of the session's frame capability
         session._refuse_launch(launch, framed=self._bracketed, timeout=self._timeout)  # noqa: SLF001 — intra-package: the launch's own refusals, typing nothing
         return launch

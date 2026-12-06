@@ -21,9 +21,11 @@ import re
 import time
 import uuid
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 
+from otto.examples.app_shell import PyRepl
 from otto.host.app_shell import AppShell, AppShellExitedError, AppShellLaunchError
 from otto.host.connections import teardown_step
 from otto.host.errors import UnsupportedOptionError
@@ -32,7 +34,7 @@ from otto.host.login_proxy import Cred, LoginProxyError
 from otto.host.unix_host import UnixHost
 from otto.utils import Status
 from tests._fixtures.labdata import element_for
-from tests.conftest import BUSYBOX_GUEST_NES, host_data, make_host
+from tests.conftest import BUSYBOX_BACKENDS, BUSYBOX_GUEST_NES, host_data, make_host
 from tests.integration.host._transfer_retry import transfer_with_retry
 
 pytestmark = pytest.mark.timeout(30)
@@ -365,6 +367,65 @@ class TestAppShellLaunch:
                 )
             assert (await session.run("echo one")).only.output == "one"
             assert (await session.run("echo two")).only.output == "two"
+
+
+# ---------------------------------------------------------------------------
+# AppShell launch line: environment, application, arguments
+# ---------------------------------------------------------------------------
+
+
+class _ArgvRepl(PyRepl):
+    """``python3`` with its arguments after ``-c``: what reaches ``sys.argv[1:]``."""
+
+    launch = "python3"
+    args = ("-u", "-i", "-c", "import sys")
+
+
+class _ArgvSh(AppShell):
+    """An interactive ``sh`` reading its arguments as ``$@``, for a host with no python."""
+
+    launch = "sh"
+    args = ("-i", "-s", "--")
+    # The environment binds to `sh`, so its prompt is set the way any variable is.
+    # ENV=/dev/null: an interactive sh reads $ENV's file, which could reset PS1.
+    env = MappingProxyType({"PS1": "app> ", "ENV": "/dev/null"})
+    prompt = re.compile(r"app> \Z")
+
+
+_UNQUOTED = ["a b", "it's", "$HOME"]
+
+
+async def _has_python(host: Host) -> bool:
+    return (await host.run("command -v python3")).only.status == Status.Success
+
+
+@pytest.mark.parametrize("host1", ["ssh", BUSYBOX_BACKENDS[-1]], indirect=True)
+@pytest.mark.timeout(120)
+class TestAppShellLaunchLine:
+    @pytest.mark.asyncio
+    async def test_an_app_s_arguments_reach_it_intact(self, host1: Host):
+        async with await host1.open_session("appshell_launch_args") as session:
+            if await _has_python(host1):
+                async with _ArgvRepl(session, args=_UNQUOTED) as py:
+                    seen = (await py.cmd("sys.argv[1:]")).output
+                assert seen == "['a b', \"it's\", '$HOME']"
+            else:
+                async with _ArgvSh(session, args=_UNQUOTED) as sh:
+                    seen = (await sh.cmd("printf '%s|' \"$@\"; echo")).output
+                assert seen == "a b|it's|$HOME|"
+            assert (await session.run("echo one")).only.output == "one"
+
+    @pytest.mark.asyncio
+    async def test_an_app_s_env_reaches_it_and_not_the_shell(self, host1: Host):
+        async with await host1.open_session("appshell_launch_env") as session:
+            if await _has_python(host1):
+                async with _ArgvRepl(session, env={"OTTO_T": "p w"}) as py:
+                    seen = (await py.cmd("import os; print(os.environ['OTTO_T'])")).output
+            else:
+                async with _ArgvSh(session, env={"OTTO_T": "p w"}) as sh:
+                    seen = (await sh.cmd('echo "$OTTO_T"')).output
+            assert seen == "p w"
+            assert (await session.run("echo ${OTTO_T-unset}")).only.output == "unset"
 
 
 # ---------------------------------------------------------------------------
