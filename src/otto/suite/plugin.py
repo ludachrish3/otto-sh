@@ -1135,6 +1135,34 @@ class OttoPlugin:
         path.mkdir(parents=True, exist_ok=True)
         cast("Any", item).funcargs["test_dir"] = path
 
+    @staticmethod
+    def _rearm_timeout(item: pytest.Item) -> None:
+        """Give the iteration about to run a fresh pytest-timeout budget.
+
+        pytest-timeout arms its timer (its default, ``func_only`` off) in a
+        ``pytest_runtest_protocol`` wrapper around this hook, once per item:
+        one budget for setup, every iteration and teardown together, and
+        never re-armed once it has fired. Each iteration after the first
+        restarts it, so ``@pytest.mark.timeout(N)`` bounds each iteration as
+        it bounds a plain run (the first shares its budget with setup, the
+        last with teardown). A ``func_only`` timer is armed around each call
+        already, and an item with no timeout has nothing to restart.
+        """
+        hook = item.config.pluginmanager.hook
+        set_timer = getattr(hook, "pytest_timeout_set_timer", None)
+        cancel_timer = getattr(hook, "pytest_timeout_cancel_timer", None)
+        if set_timer is None or cancel_timer is None:
+            return  # pytest-timeout is not loaded
+        # pytest-timeout's own reading of the marker and the ini, private but
+        # the one place its marker forms and defaults are resolved.
+        from pytest_timeout import _get_item_settings
+
+        settings = _get_item_settings(item)
+        if settings.timeout is None or settings.timeout <= 0 or settings.func_only:
+            return
+        cancel_timer(item=item)
+        set_timer(item=item, settings=settings)
+
     @pytest.hookimpl(tryfirst=True)
     def pytest_runtest_protocol(
         self, item: pytest.Item, nextitem: pytest.Item | None
@@ -1209,6 +1237,7 @@ class OttoPlugin:
                 )
             if iteration > 0:  # iteration 1's dir came from the fixture at setup
                 self._advance_test_dir(item, iteration + 1)
+                self._rearm_timeout(item)
             self._forget_failed_subtests(item)
             call_and_report(item, "call", log=True)
             iteration += 1

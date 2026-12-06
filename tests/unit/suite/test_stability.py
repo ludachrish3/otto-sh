@@ -35,6 +35,7 @@ def _make_item() -> MagicMock:
     item.name = "test_x[param]"  # a parametrized name: the banner escapes its brackets
     item._request = True  # hasattr check passes, truthy so _initrequest not called
     item.config.getoption.return_value = False  # setupshow=False
+    item.config.pluginmanager.hook = MagicMock(spec=[])  # no pytest-timeout timer to re-arm
     return item
 
 
@@ -576,3 +577,27 @@ def test_a_repeated_run_counts_one_iteration_per_call_whatever_its_subtests(
     assert f" {counts} " in _stability_counts(result)
     assert result.exit_code == exit_code
     assert result.stability_unstable is unstable
+
+
+# ── a timeout marker bounds each iteration, not all of them together (#1674) ─
+
+_EACH_ITERATION_WELL_INSIDE_ITS_TIMEOUT = """
+import time
+
+import pytest
+
+
+@pytest.mark.timeout(3)
+def test_quick():
+    time.sleep(1.2)
+"""
+
+
+def test_a_timeout_marker_bounds_each_iteration_of_a_repeated_run(one_project, tmp_path):
+    """Four 1.2 s iterations under ``timeout(3)``: 4.8 s together, but none times out."""
+    result = _repeated_run(
+        one_project, tmp_path, _EACH_ITERATION_WELL_INSIDE_ITS_TIMEOUT, threshold=100.0
+    )
+
+    assert " 4/4 " in _stability_counts(result)
+    assert result.exit_code == 0
