@@ -295,6 +295,13 @@ hand out mirror each test's pytest ID:
   `--results PATH` gets `_<project>` appended to its stem (`--results
   custom.xml` becomes `custom_alpha.xml`, `custom_beta.xml`, ... for projects
   `alpha` and `beta`). A project with no selected test leaves no file.
+  `PATH` names a file: a directory, or a path whose directory cannot be
+  written, is a usage error (exit 2) before any test runs or any
+  `--overwrite-cov-dir` destination is cleared, under `-n` too. Each file the
+  run writes is checked, so in a multi-project run that is every
+  `PATH_<project>`, not `PATH`. A library caller gets the same refusal as a
+  `ResultsPathError` (see [Preflight](../../extend/python-library.md#preflight)).
+  A missing directory is fine; the run creates it.
 - **Directories are created when a test first asks for them,** like pytest's
   `tmp_path`. A test that never names `module_dir` or `test_dir` leaves
   nothing behind.

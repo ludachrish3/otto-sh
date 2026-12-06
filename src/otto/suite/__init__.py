@@ -3,7 +3,8 @@
 ``run_tests`` runs tests by name and/or marker across every project, taking a
 ``RunOptions`` record and returning a ``SuiteRunResult``; a selection that
 matches nothing raises ``NoTestsMatchedError``, or ``UnknownSelectionError``
-for a name no collected test matches.
+for a name no collected test matches; a ``results`` path the JUnit file
+cannot be written to raises ``ResultsPathError`` before anything runs.
 
 Every name is exported lazily (PEP 562), the shape every otto package shares:
 importing ``otto.suite`` does not load the run machinery or the pytest plugin.
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
     from .monitor_fixture import MonitorHandle as MonitorHandle
     from .pytest_plugin import OttoFixturesPlugin as OttoFixturesPlugin
     from .run import NoTestsMatchedError as NoTestsMatchedError
+    from .run import ResultsPathError as ResultsPathError
     from .run import RunOptions as RunOptions
     from .run import SuiteRunResult as SuiteRunResult
     from .run import prepare_run as prepare_run
@@ -30,6 +32,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "MonitorHandle": "otto.suite.monitor_fixture",
     "OttoFixturesPlugin": "otto.suite.pytest_plugin",
     "NoTestsMatchedError": "otto.suite.run",
+    "ResultsPathError": "otto.suite.run",
     "RunOptions": "otto.suite.run",
     "SuiteRunResult": "otto.suite.run",
     "prepare_run": "otto.suite.run",
@@ -57,6 +60,7 @@ __all__ = [
     "MonitorHandle",
     "NoTestsMatchedError",
     "OttoFixturesPlugin",
+    "ResultsPathError",
     "RunOptions",
     "SuiteRunResult",
     "UnknownSelectionError",
