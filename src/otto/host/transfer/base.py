@@ -325,6 +325,44 @@ def refuse_directory_sources(src_files: list[Path]) -> Result | None:
     return aggregate_transfer(per_file=per_file)
 
 
+def refuse_basename_collisions(src_files: list[Path]) -> Result | None:
+    """Return the refusal aggregate a batch with clashing basenames owes, or ``None``.
+
+    Every backend writes a source to ``dest_dir / src.name``, so two distinct
+    sources that share a basename (``a/app.log`` and ``b/app.log``) would land
+    on the same destination: the later one overwrites the earlier (or, with
+    ``concurrent=True``, they race), and both report success. Like
+    ``cp d1/x d2/x dest/``, the batch is refused instead. Each colliding entry
+    is an ``Error`` naming every source it collides with; the files beside them
+    are ``Skipped`` (nothing was attempted), so the batch moves no byte at all.
+    The same path passed twice is one source, not a collision.
+    """
+    by_name: dict[str, list[Path]] = {}
+    for f in dict.fromkeys(src_files):
+        by_name.setdefault(f.name, []).append(f)
+    clashes = {name: paths for name, paths in by_name.items() if len(paths) > 1}
+    if not clashes:
+        return None
+    per_file: dict[Path, Result] = {}
+    for f in src_files:
+        paths = clashes.get(f.name)
+        if paths is not None:
+            others = ", ".join(str(p) for p in paths)
+            per_file[f] = Result(
+                status=Status.Error,
+                msg=(
+                    f"{f}: sources {others} share the basename {f.name!r} and would "
+                    f"overwrite each other in the destination directory; transfer "
+                    f"them in separate calls, each with its own destination"
+                ),
+            )
+        else:
+            per_file[f] = Result(
+                status=Status.Skipped, msg="not attempted (colliding basenames refused)"
+            )
+    return aggregate_transfer(per_file=per_file)
+
+
 class BaseFileTransfer(ABC):
     """Shared API + progress plumbing for any file-transfer backend.
 
@@ -527,8 +565,10 @@ class BaseFileTransfer(ABC):
     ) -> Result:
         """Upload *src_files* to *dest_dir*, validating filenames and driving progress display.
 
-        Rejects a bad or unhonourable *mode* and over-limit basenames up front
-        — in that order, cheapest and most specific first — then acquires the
+        Rejects a bad or unhonourable *mode*, directory sources, sources that
+        share a basename (they would overwrite each other in *dest_dir*) and
+        over-limit basenames up front — in that order, cheapest and most
+        specific first — then acquires the
         process-wide shared Rich progress bar (if *show_progress*) and
         delegates to the concrete backend's ``run_put`` implementation. When
         *mode* is set, the files that landed are chmod-ed in one batch
@@ -568,7 +608,11 @@ class BaseFileTransfer(ABC):
                 per_file={f: Result(status=Status.Error, msg=msg) for f in src_files}
             )
 
+        # Not ``a or b``: a refusal is an Error Result, and a Result's truth is
+        # its status, so ``or`` would drop the directory refusal for ``b``.
         refused = refuse_directory_sources(src_files)
+        if refused is None:
+            refused = refuse_basename_collisions(src_files)
         if refused is not None:
             return refused
 
@@ -622,6 +666,9 @@ class BaseFileTransfer(ABC):
         """
         from .progress import _acquire_shared_progress, make_rich_progress_factory
 
+        refused = refuse_basename_collisions(src_files)
+        if refused is not None:
+            return refused
         name_check = validate_filename_lengths(
             files=src_files,
             limit=self._max_filename_len,
