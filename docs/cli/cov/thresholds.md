@@ -54,8 +54,10 @@ coverage 72.0% is below the floor of 75% ([coverage.report] fail_under)
 ```
 
 The report is written first, so CI can still keep it. The total is judged as
-printed, to one decimal place: a run that reads `75.0%` passes a floor of
-`75`. `fail_under` must fall within `0`-`100`, and it has no default: with no
+printed, to one decimal place with an exact half rounded up, the same figure
+the report's summary shows: a run that reads `75.0%` passes a floor of `75`,
+and so does one at exactly 74.95% (1499 of 2000 lines), which prints as
+`75.0%`. `fail_under` must fall within `0`-`100`, and it has no default: with no
 floor, `otto cov report` never fails on coverage alone. The floor is otto's
 total over every file and tier, the figure on the report's summary; it is
 independent of `high` and `medium`. A report built with `--tier` reads no
