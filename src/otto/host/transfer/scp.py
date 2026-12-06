@@ -27,6 +27,7 @@ from typing_extensions import final, override
 
 from ...result import CommandResult, Result
 from ...utils import Status
+from ..shell_quote import path_operand
 from ..userland import APPLET_ABSENT, applet_capability, refuse_if_gapped
 from .base import (
     DEFAULT_SESSION_TRANSFER_LIMIT,
@@ -193,6 +194,13 @@ class ScpFileTransfer(UnixFileTransfer):
     :class:`~otto.host.transfer.unix_base.UnixFileTransfer`; hands one
     ``asyncssh.scp`` call per file to the base dispatcher, bounded by
     ``scp_options.max_concurrent_transfers``.
+
+    The remote path (``get``'s source, ``put``'s destination) goes through
+    :func:`~otto.host.shell_quote.path_operand`: asyncssh appends it unquoted to
+    ``scp -f`` / ``scp -t``, and sshd runs that command through the login
+    shell, so an unquoted space split it and a ``;`` ran the rest as a command.
+    Quoted, it names the same file it names over sftp, nc and the shell
+    transfer, with no ``~`` or glob expansion either.
 
     ``userland`` is THREADED THROUGH and not validated, unlike the three fields
     above it in :meth:`create`, and the reason is a property of this backend's
@@ -387,7 +395,7 @@ class ScpFileTransfer(UnixFileTransfer):
             )
             _logger.debug(f"{self._name}: SCP get {src} -> {dest_dir}")
             await asyncssh.scp(
-                (ssh_conn, str(src)),
+                (ssh_conn, path_operand(src)),
                 dest_dir,
                 progress_handler=_progress,
                 **self._scp_options._kwargs(),  # noqa: SLF001 — intra-package access to ScpOptions._kwargs
@@ -415,7 +423,7 @@ class ScpFileTransfer(UnixFileTransfer):
             _logger.debug(f"{self._name}: SCP put {src} -> {dest_dir}")
             await asyncssh.scp(
                 str(src),
-                (ssh_conn, str(dest_dir)),
+                (ssh_conn, path_operand(dest_dir)),
                 progress_handler=_progress,
                 **self._scp_options._kwargs(),  # noqa: SLF001 — intra-package access to ScpOptions._kwargs
             )
