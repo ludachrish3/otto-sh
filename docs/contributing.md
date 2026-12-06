@@ -99,6 +99,27 @@ vagrant ssh                             # connect to dev (the default)
 Develop and test from the `dev` VM — integration and end-to-end tests
 assume connectivity to the test hosts.
 
+`dev` gets 4 CPUs and 8 GB by default. On a bigger host, give it more with
+`OTTO_DEV_CPUS` and `OTTO_DEV_MEMORY` (MB), set where you run `vagrant`; they
+apply when dev boots, so run `vagrant reload dev` if it is already up. More
+CPUs speed up the hostless lanes, which run one xdist worker per dev CPU
+(pytest's `-n auto`): unit runs, `make coverage-hostless`, nox's hostless
+sessions. They do not change the lanes that hold the bed lease, which run a
+fixed number of workers sized to the lab's host pool ([the bed
+lease](#the-bed-lease)). `make quick` stays capped at 4 workers and the
+dashboard lane at 2. Every worker is a process of its own, so raise memory
+along with the CPUs, and keep both within what the host can spare beside the
+lab VMs you run with it:
+
+```bash
+OTTO_DEV_CPUS=12 OTTO_DEV_MEMORY=12288 vagrant reload dev                   # POSIX shells
+$env:OTTO_DEV_CPUS=12; $env:OTTO_DEV_MEMORY=12288; vagrant reload dev       # PowerShell
+```
+
+To keep the size for every later `vagrant up` and `vagrant reload`, set them in
+your shell profile, or on Windows with `setx`, which reaches only the shells
+opened after it.
+
 Each VM gets 900 s to come up before `vagrant up` gives up on it, more than
 Vagrant's own 300 s, because several VMs booting at once (especially on a host
 that is itself a VM) can take longer than that to reach SSH. Set `OTTO_LAB_BOOT_TIMEOUT` (seconds) to change
