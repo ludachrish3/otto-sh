@@ -1051,12 +1051,20 @@ HANDOVER_SITES: dict[tuple[tuple[str, ...], str | None, str], str] = {
     (("tunnel", "remove"), None, "tunnel_id"): "completion_project_handover",
     (("tunnel", "add"), None, "hosts"): "completion_hosts_past_sep_handover",
     (("tunnel", "check"), None, "hosts"): "completion_hosts_past_sep_handover",
-    # The remote paths: the union menu (an id with no known class) and `unix`,
-    # the only builtin class whose transfer completes the far side.
+    # The remote paths: the union menu (an id with no known class), `unix`,
+    # the only builtin class whose transfer completes the far side, and the
+    # embedded classes, whose transfer paths carry the same `remote_path`
+    # marker (it is the one "this path is on the host" marker, #1635) and
+    # whose live completer stops at the host's term, short of the listing
+    # the hit pays for.
     (("host", "get"), None, "src_files"): "completion_remote_path_hit",
     (("host", "get"), "unix", "src_files"): "completion_remote_path_hit",
+    (("host", "get"), "embedded", "src_files"): "completion_remote_path_hit",
+    (("host", "get"), "zephyr", "src_files"): "completion_remote_path_hit",
     (("host", "put"), None, "dest_dir"): "completion_remote_path_hit",
     (("host", "put"), "unix", "dest_dir"): "completion_remote_path_hit",
+    (("host", "put"), "embedded", "dest_dir"): "completion_remote_path_hit",
+    (("host", "put"), "zephyr", "dest_dir"): "completion_remote_path_hit",
 }
 """Every site the shim hands over, keyed ``(command path, host class, parameter)``
 (``None`` outside a class view), to the surface that measures that hand-over.

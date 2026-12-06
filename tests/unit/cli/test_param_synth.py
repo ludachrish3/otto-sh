@@ -735,3 +735,97 @@ def test_a_list_of_a_plain_class_reaches_the_verb_as_strings(monkeypatch):
     r = DispatchRunner().invoke(app, ["take", "--items", "a,b"], spec_name="host")
     assert r.exit_code == 0, r.output
     assert seen == {"items": ["a", "b"]}
+
+
+# --- #1635: a remote path is never checked against the local filesystem ------
+
+
+@pytest.fixture
+def unreadable_dir(tmp_path):
+    """A directory that exists locally and that this user cannot read, like ``/root``."""
+    import os
+
+    if os.geteuid() == 0:
+        pytest.skip("root reads every directory, so nothing is unreadable")
+    d = tmp_path / "root-owned"
+    d.mkdir()
+    d.chmod(0)
+    yield d
+    d.chmod(0o700)
+
+
+def _convert(param: inspect.Parameter, raw: "str | list[str]"):
+    """Run *raw* through the parser parameter Typer builds, as the command line would."""
+    app = typer.Typer()
+
+    def command(**kwargs): ...
+
+    command.__signature__ = inspect.Signature([param])  # ty: ignore[missing-attribute]
+    app.command()(command)
+    cmd = typer.main.get_command(app)
+    built = next(p for p in cmd.params if p.name == param.name)
+    return built.process_value(cmd.make_context("c", [], resilient_parsing=True), raw)
+
+
+def test_a_local_path_argument_is_still_checked_for_readability(unreadable_dir):
+    """The control: an unmarked (local) ``Path`` keeps click's readability check."""
+
+    async def verb(self, src: Path):
+        """Verb."""
+
+    with pytest.raises(typer.BadParameter, match="not readable"):
+        _convert(_by_name(build_cli_binding(verb), "src"), str(unreadable_dir))
+
+
+@pytest.mark.parametrize("kind", ["any", "dir"])
+def test_a_remote_path_argument_is_not_checked_on_the_local_filesystem(unreadable_dir, kind):
+    async def verb(
+        self,
+        src_files: Annotated[list[Path], Arg(elem_type=Path, remote_path=kind)],
+        dest_dir: Annotated[Path, Arg(remote_path=kind)],
+    ):
+        """Verb."""
+
+    binding = build_cli_binding(verb)
+    assert _convert(_by_name(binding, "dest_dir"), str(unreadable_dir)) == unreadable_dir
+    assert _convert(_by_name(binding, "src_files"), [str(unreadable_dir)]) == [unreadable_dir]
+
+
+def test_a_remote_path_option_is_not_checked_on_the_local_filesystem(unreadable_dir):
+    async def verb(self, *, target: Annotated[Path, Opt(remote_path="dir")] = Path("/tmp")):
+        """Verb."""
+
+    param = _by_name(build_cli_binding(verb), "target")
+    assert _convert(param, str(unreadable_dir)) == unreadable_dir
+
+
+def _host_class(name: str) -> type:
+    from otto.host.docker_host import DockerContainerHost
+    from otto.host.embedded_host import EmbeddedHost
+    from otto.host.unix_host import UnixHost
+
+    return {"unix": UnixHost, "docker": DockerContainerHost, "embedded": EmbeddedHost}[name]
+
+
+@pytest.mark.parametrize("host", ["unix", "docker", "embedded"])
+@pytest.mark.parametrize(("verb", "remote"), [("put", "dest_dir"), ("get", "src_files")])
+def test_a_hosts_transfer_does_not_validate_its_remote_side_locally(
+    unreadable_dir, host, verb, remote
+):
+    """``otto host <id> put f.txt /root/`` was refused by click before connecting,
+    on every host kind, whether or not its remote paths complete live."""
+    param = _by_name(build_cli_binding(getattr(_host_class(host), verb)), remote)
+    if remote == "src_files":
+        assert _convert(param, [str(unreadable_dir)]) == [unreadable_dir]
+    else:
+        assert _convert(param, str(unreadable_dir)) == unreadable_dir
+
+
+@pytest.mark.parametrize("host", ["unix", "docker", "embedded"])
+@pytest.mark.parametrize(("verb", "local"), [("put", "src_files"), ("get", "dest_dir")])
+def test_a_hosts_transfer_still_validates_its_local_side(unreadable_dir, host, verb, local):
+    """The control: the local side of a transfer keeps click's readability check."""
+    param = _by_name(build_cli_binding(getattr(_host_class(host), verb)), local)
+    raw = [str(unreadable_dir)] if local == "src_files" else str(unreadable_dir)
+    with pytest.raises(typer.BadParameter, match="not readable"):
+        _convert(param, raw)

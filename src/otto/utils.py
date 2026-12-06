@@ -814,11 +814,14 @@ class Arg:
     name: str | None = None
     help: str | None = None
     remote_path: 'Literal["any", "dir"] | None' = None
-    """Complete this parameter as a path on the remote host (None = local).
+    """Mark this parameter as a path on the host, not on this machine (None = local).
 
-    ``"any"`` offers files and directories; ``"dir"`` offers directories only.
-    Consumed by ``otto.cli.param_synth``, which attaches the remote-path
-    completer; carries no typer import itself.
+    The one marker for a host-side path. ``otto.cli.param_synth`` turns off
+    click's local readability check on a ``Path`` (the path is on the host,
+    not here) and attaches the remote-path completer, which completes where
+    the host kind offers it (an SSH host) and stays quiet elsewhere. ``"any"``
+    offers files and directories; ``"dir"`` offers directories only. Carries
+    no typer import itself.
     """
 
 
@@ -856,11 +859,14 @@ class Opt:
     accepted range so an inclusive bound expresses it exactly.
     """
     remote_path: 'Literal["any", "dir"] | None' = None
-    """Complete this option as a path on the remote host (None = local).
+    """Mark this option as a path on the host, not on this machine (None = local).
 
-    ``"any"`` offers files and directories; ``"dir"`` offers directories only.
-    Consumed by ``otto.cli.param_synth``, which attaches the remote-path
-    completer; carries no typer import itself.
+    The one marker for a host-side path. ``otto.cli.param_synth`` turns off
+    click's local readability check on a ``Path`` (the path is on the host,
+    not here) and attaches the remote-path completer, which completes where
+    the host kind offers it (an SSH host) and stays quiet elsewhere. ``"any"``
+    offers files and directories; ``"dir"`` offers directories only. Carries
+    no typer import itself.
     """
     host_user: 'Literal["any", "direct"] | None' = None
     """Complete this option as a login the typed host declares (None = no completion).
