@@ -227,6 +227,7 @@ declared exceptions.
 | Any other verb: `Status.Error` | 2 (note: Click also uses 2 for CLI usage errors) |
 | Any other verb: `Status.Unstable` | 3 |
 | Predicate verb returned `False` | 1 |
+| No verb (`otto host`, `otto host <name>`): prints the help, or names an unknown `<name>` | 2 (a usage error, as `otto run` and `otto cache` give; `otto host --help` prints the help with exit 0) |
 
 The predicate verbs (`exists`, `is-installed`, `is-uninstalled`, `is-clean`)
 return a plain `True` or `False`, not a `Result`: the CLI prints the value and
