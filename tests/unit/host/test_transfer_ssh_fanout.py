@@ -281,8 +281,9 @@ async def test_scp_names_the_file_as_the_target_and_quotes_it_on_the_remote_side
     target lands the file as the directory when that directory is missing. The
     put target also travels on asyncssh's unquoted ``scp -t <path>`` command
     line, which the remote login shell parses, so it is one quoted word: a
-    space must not split it and a ``;`` must not run anything (the put half
-    of #1671). The get target is a local path, which no shell reads.
+    space must not split it and a ``;`` must not run anything (#1671). The get
+    source travels on ``scp -f <path>`` and is quoted the same way; the get
+    target is a local path, which no shell reads.
     """
     from otto.host.shell_quote import path_operand
 
@@ -309,7 +310,7 @@ async def test_scp_names_the_file_as_the_target_and_quotes_it_on_the_remote_side
     assert got.is_ok, got.msg
     assert recorder.calls == [
         (str(source), (connections._conn, path_operand(remote_dir / name))),
-        ((connections._conn, str(remote_dir / name)), local_dir / name),
+        ((connections._conn, path_operand(remote_dir / name)), local_dir / name),
     ]
     put_target = recorder.calls[0][1][1]
     assert put_target == f"'/remote/out dir/{name}'", put_target
