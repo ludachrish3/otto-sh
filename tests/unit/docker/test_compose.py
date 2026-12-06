@@ -40,9 +40,9 @@ from otto.docker.compose import (
 )
 from otto.docker.observe import DockerVerbError
 from otto.docker.reports import ImageBuild
-from otto.docker.staging import TrustedRefs
+from otto.docker.staging import TrustedRefs, compose_dir, stack_cleanup_command
 from otto.host import product as product_mod
-from otto.host.docker_host import DockerContainerHost
+from otto.host.docker_host import DockerContainerHost, parent_staging_root
 from otto.host.element import Element
 from otto.host.errors import HostCommandError
 from otto.host.exit_status import ran_to_its_end
@@ -224,6 +224,25 @@ def test_compose_project_uses_user_when_no_suffix(monkeypatch):
 def test_compose_project_honors_env_override(monkeypatch):
     monkeypatch.setenv("OTTO_COMPOSE_SUFFIX", "ci-7")
     assert get_user_compose_project(project_name="project1") == "otto-project1-ci-7"
+
+
+def test_compose_project_slugs_a_dotted_login(monkeypatch):
+    """#1659: a login of ``first.last`` must not reach ``-p`` unslugged.
+
+    Docker requires ``-p`` to match ``[a-z0-9][a-z0-9_-]*``; the per-project
+    name follows the same slug rule as :func:`use_case_project`.
+    """
+    monkeypatch.setenv("OTTO_COMPOSE_SUFFIX", "first.last")
+    project = get_user_compose_project(project_name="project1")
+    assert project == "otto-project1-first-last"
+    assert re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project), project
+
+
+def test_compose_project_slugs_every_segment(monkeypatch):
+    """The project segment and an explicit suffix are slugged by the same rule."""
+    monkeypatch.delenv("OTTO_COMPOSE_SUFFIX", raising=False)
+    project = get_user_compose_project(project_name="My Proj.2", suffix="First.Last")
+    assert project == "otto-my-proj-2-first-last"
 
 
 # ---------------------------------------------------------------------------
@@ -2592,8 +2611,42 @@ async def test_roll_back_takes_the_stack_down_through_its_own_files():
     )
 
     assert sent == [
-        ("sh /s/otto-env.sh docker compose -p p -f /s/a.yml -f /s/b.yml down --timeout 1 api")
+        ("sh /s/otto-env.sh docker compose -p p -f /s/a.yml -f /s/b.yml down --timeout 1 api"),
+        # then the staging the start left, guarded by the stack's container check
+        stack_cleanup_command(
+            parent_staging_root(parent), "p", path=compose_dir(parent_staging_root(parent), "p")
+        ),
     ]
+
+
+@pytest.mark.asyncio
+async def test_roll_back_keeps_the_staging_when_the_down_fails():
+    """A stack that did not go down still has containers whose next ``down`` reads the staging."""
+    lab = _make_lab()
+    parent = lab.hosts["test3"]
+    sent: list[str] = []
+
+    async def exec_side_effect(cmd, *_, **__):
+        sent.append(cmd)
+        return _fail("daemon said no")
+
+    parent.exec.side_effect = exec_side_effect  # type: ignore[union-attr]
+    await roll_back(lab, [StartedStack(parent, "p", ["/a.yml"])])
+    assert not [c for c in sent if "rm -rf" in c]
+
+
+@pytest.mark.asyncio
+async def test_a_staging_removal_that_fails_after_the_rollback_warns_and_never_raises(caplog):
+    lab = _make_lab()
+    parent = lab.hosts["test3"]
+
+    async def exec_side_effect(cmd, *_, **__):
+        return _fail("Permission denied") if "rm -rf" in cmd else _ok()
+
+    parent.exec.side_effect = exec_side_effect  # type: ignore[union-attr]
+    with caplog.at_level(logging.WARNING, logger="otto.docker.compose"):
+        await roll_back(lab, [StartedStack(parent, "p", ["/a.yml"])])
+    assert "p's compose staging on test3 could not be removed" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -2651,15 +2704,18 @@ async def test_roll_back_finishes_its_down_when_the_caller_is_cancelled():
     release.set()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert len(finished) == 1
+    # the down, then the staging removal it is followed by: neither is cut off
+    assert len(finished) == 2
+    assert " down " in finished[0]
 
 
 @pytest.mark.asyncio
 async def test_a_failed_compose_up_rolls_back_through_its_staged_files_and_keeps_placeholders(
     tmp_path,
 ):
-    """The rollback takes down the files it brought up, re-stages nothing, and
-    unregisters nothing it did not register (the declared placeholders stay)."""
+    """The rollback takes down the files it brought up, re-stages nothing, removes
+    the staging the failed start left (#1659), and unregisters nothing it did not
+    register (the declared placeholders stay)."""
     project = _make_project(tmp_path)
     lab = _make_lab()
     parent = lab.hosts["test3"]
@@ -2686,7 +2742,14 @@ async def test_a_failed_compose_up_rolls_back_through_its_staged_files_and_keeps
     assert downs[0].startswith("docker compose -p otto-project1")
     assert downs[0].endswith(" down --timeout 1")
     assert _files(downs[0]) == _files(sent[up_at])
-    assert not [c for c in after_up if "rm -rf" in c or "mkdir" in c], "the rollback re-staged"
+    assert not [c for c in after_up if "mkdir" in c], "the rollback re-staged"
+    root = parent_staging_root(parent)
+    key = get_user_compose_project(project_name="project1")
+    # only the compose files this start wrote: the key's build inputs stay
+    assert [c for c in after_up if "rm -rf" in c] == [
+        stack_cleanup_command(root, key, path=compose_dir(root, key))
+    ]
+    assert " down " in after_up[-2], "the staging goes only after the stack went down"
     assert lab.hosts == before
 
 

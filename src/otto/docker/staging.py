@@ -545,8 +545,12 @@ def direct_names_command(path: Path) -> str:
     )
 
 
-def stack_cleanup_command(root: Path, project: str) -> str:
+def stack_cleanup_command(root: Path, project: str, *, path: "Path | None" = None) -> str:
     """Return :func:`cleanup_command` guarded by the stack's own container check, as one command.
+
+    *path* narrows the removal to one directory of *project*'s tree, such as
+    its compose directory (:func:`compose_dir`), under the same check; by
+    default the whole tree goes.
 
     The survey (:func:`~otto.docker.compose.staging_to_remove`) decides which
     trees to remove, but runs before the removal, as separate commands. A
@@ -560,9 +564,10 @@ def stack_cleanup_command(root: Path, project: str) -> str:
     """
     from ..host.docker_host import stack_containers_command  # lazy: only cleanup needs it
 
+    removal = f"rm -rf {path_operand(path)}" if path is not None else cleanup_command(root, project)
     return (
         f"if c=$({stack_containers_command(project, all=True)}); then "
-        f'if [ -z "$c" ]; then {cleanup_command(root, project)}; else echo {STAGING_KEPT}; fi; '
+        f'if [ -z "$c" ]; then {removal}; else echo {STAGING_KEPT}; fi; '
         f"else echo {STAGING_UNREADABLE}; fi"
     )
 
