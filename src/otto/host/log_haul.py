@@ -16,6 +16,7 @@ from typing import Any
 
 from ..result import Result
 from ..utils import Status
+from .errors import HostUnreachableError
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +52,16 @@ async def haul_globs(host: Any, globs: Sequence[str], dest: Path, *, who: str) -
                         "paths or override get_debug_logs."
                     ),
                 )
-            paths.extend(Path(p) for p in await glob(entry))
+            try:
+                matches = await glob(entry)
+            except HostUnreachableError as e:
+                # The host gave no answer, so the matches are unknown. This
+                # haul fails; the caller's walk over the other owners goes on.
+                return Result(
+                    status=Status.Error,
+                    msg=f"{who}: debug_log_globs entry {entry!r} could not be listed: {e}",
+                )
+            paths.extend(Path(p) for p in matches)
         else:
             paths.append(Path(entry))
             literals.append(Path(entry))
