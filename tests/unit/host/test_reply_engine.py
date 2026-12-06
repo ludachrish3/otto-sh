@@ -851,3 +851,32 @@ async def test_a_lookahead_expect_is_answered_on_a_piece_that_also_holds_the_beg
     assert reply.began
     assert reply.record is not None
     assert s.shell.writes.count("y\n") == 1
+
+
+@pytest.mark.asyncio
+async def test_a_run_cancelled_while_its_timeout_takes_the_unread_text_is_stopped_at_once(
+    monkeypatch,
+):
+    """A cancel landing in the timed-out run's take gets the stop a cancel gets, never deferred."""
+    from tests.unit.host._sessions import confirms_fail_fast
+
+    confirms_fail_fast(monkeypatch)
+    s = await opened_stream_session()
+    held = asyncio.Event()
+
+    async def take_unread() -> str:
+        held.set()
+        await asyncio.Event().wait()
+        return ""
+
+    # The shell answers nothing: the run's read times out at once.
+    s.shell._blocked = True
+    monkeypatch.setattr(s, "_take_unread", take_unread)
+    task = asyncio.ensure_future(s.run_cmd(cmd="echo x", timeout=5.0))
+    await held.wait()
+    before = len(s.shell.writes)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    # Stopped before the cancel returned: the interrupt was written then.
+    assert "\x03" in s.shell.writes[before:]

@@ -220,8 +220,8 @@ async def test_run_blocked_while_attached(local_host: LocalHost) -> None:
     1. While ``PyRepl`` is attached, that session's sentinel-framed ``run``
        raises :class:`AppShellActiveError` — the command frame must never be
        typed into the app.
-    2. After the block exits (``AppShell._exit`` sends ``quit_cmd``, then runs
-       the command-frame recovery handshake), the SAME session's ``run``
+    2. After the block exits (``AppShell._exit`` sends ``quit_cmd``, then reads
+       the application's END record), the SAME session's ``run``
        succeeds again — proving the underlying POSIX shell was restored.
 
     This is the suite's recovery proof, and a genuine one rather than an
@@ -299,6 +299,39 @@ async def test_a_cmd_that_ends_the_app_raises_at_once_and_leaves_the_session_usa
         # A stale end record would show on the second run.
         assert (await session.run("echo one")).only.output == "one"
         assert (await session.run("echo two")).only.output == "two"
+    finally:
+        await session.close()
+
+
+@pytest.mark.hostless
+@pytest.mark.asyncio
+@pytest.mark.parametrize("terminal", [False, True], ids=["pipe", "terminal"])
+async def test_an_app_killed_from_another_session_is_left_without_typing(
+    local_host: LocalHost, tmp_path: Path, terminal: bool
+) -> None:
+    """An application that already ended is left with nothing typed, and its status is kept.
+
+    The quit line here is a shell command that leaves a file behind: had the
+    leave typed it, the shell (the application being gone) would have run it.
+    """
+    typed = tmp_path / "quit-reached-the-shell"
+
+    class Marking(PyRepl):
+        quit_cmd = f"touch {typed}"
+
+    name = f"appshell_killed_{'terminal' if terminal else 'pipe'}"
+    session = await local_host.open_session(name, terminal=terminal)
+    try:
+        async with Marking(session) as py:
+            pid = (await py.cmd("import os; os.getpid()")).output
+            await local_host.run(f"kill -9 {pid}")
+            # Wait until the shell's END record for the launch has arrived,
+            # without consuming it: the match is the empty text before it.
+            end_prefix = session._session.markers.end_prefix
+            await session.expect(re.compile(rf"(?={re.escape(end_prefix)}\d+__)"), timeout=10.0)
+        assert py.exit_status == 137
+        assert (await session.run("echo ok")).only.output == "ok"
+        assert not typed.exists()
     finally:
         await session.close()
 

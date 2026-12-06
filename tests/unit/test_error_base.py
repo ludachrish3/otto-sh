@@ -79,6 +79,7 @@ from otto.host.app_shell import (
     AppShellActiveError,
     AppShellExitedError,
     AppShellLaunchError,
+    AppShellStatusError,
     AppShellTimeoutError,
     ParseMismatch,
 )
@@ -286,6 +287,7 @@ CASES: list[tuple[type[BaseException], type[BaseException]]] = [
     (AppShellActiveError, RuntimeError),
     (AppShellExitedError, RuntimeError),
     (AppShellLaunchError, RuntimeError),
+    (AppShellStatusError, RuntimeError),
     (AppShellTimeoutError, TimeoutError),
     (WaitTimeoutError, TimeoutError),
     (LoginProxyError, ConnectionError),

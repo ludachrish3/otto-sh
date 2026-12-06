@@ -37,7 +37,7 @@ from tests._fixtures.dialect_shell import (
     DialectStreamSession,
     opened_stream_session,
 )
-from tests._fixtures.fake_shell import end_record, parse_bash_frame, probe_marker
+from tests._fixtures.fake_shell import end_record, parse_bash_frame
 from tests.conftest import active_context
 from tests.unit.host._sessions import Unbracketed, app_session, confirms_fail_fast
 
@@ -706,7 +706,11 @@ async def test_neither_prompt_nor_end_times_out_dead_and_cancelled_as_expect_doe
     held = await _launch_session()
     held.block_when_silent = True
     task = asyncio.ensure_future(_app_cmd(held))
-    await held.blocked.wait()
+    # The first read that waits is the look at what is pending; the cancel
+    # lands in the read that follows the line.
+    while "x\n" not in held.shell.writes:
+        await held.blocked.wait()
+        held.blocked.clear()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -797,13 +801,14 @@ async def _exited_app() -> DialectStreamSession:
 
 
 @pytest.mark.asyncio
-async def test_leave_app_with_nothing_types_only_the_probe():
+async def test_leave_app_with_nothing_types_nothing():
     s = await _exited_app()
     before = len(s.shell.writes)
-    await s._leave_app(typing=AppLeave.NOTHING, deadline=app_shell_mod._EXIT_RECOVERY_TIMEOUT)
-    typed = s.shell.writes[before:]
-    assert typed
-    assert all(probe_marker(w) is not None for w in typed)
+    reply = await s._leave_app(
+        typing=AppLeave.NOTHING, deadline=app_shell_mod._EXIT_RECOVERY_TIMEOUT
+    )
+    assert reply is None
+    assert s.shell.writes[before:] == []
     assert s.alive
     assert not s._needs_recovery
     first = await s.run_cmd(cmd="echo one")
@@ -813,34 +818,10 @@ async def test_leave_app_with_nothing_types_only_the_probe():
 
 
 @pytest.mark.asyncio
-async def test_leave_app_with_nothing_stays_flagged_when_its_confirm_fails(monkeypatch):
-    confirms_fail_fast(monkeypatch)
+async def test_leave_app_with_nothing_keeps_a_flag_a_cancelled_read_left():
     s = await _exited_app()
-
-    async def on_write(_text: str) -> None:
-        raise OSError("gone")
-
-    s.on_write = on_write
-    with pytest.raises(OSError, match="gone"):
-        await s._leave_app(typing=AppLeave.NOTHING, deadline=app_shell_mod._EXIT_RECOVERY_TIMEOUT)
-    assert s._needs_recovery
-
-
-@pytest.mark.asyncio
-async def test_leave_app_with_nothing_stays_flagged_when_its_confirm_is_cancelled():
-    s = await _exited_app()
-    writing = asyncio.Event()
-
-    async def on_write(_text: str) -> None:
-        writing.set()
-        await asyncio.Event().wait()
-
-    s.on_write = on_write
-    task = asyncio.ensure_future(
-        s._leave_app(typing=AppLeave.NOTHING, deadline=app_shell_mod._EXIT_RECOVERY_TIMEOUT)
-    )
-    await writing.wait()
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    s._needs_recovery = True
+    before = len(s.shell.writes)
+    await s._leave_app(typing=AppLeave.NOTHING, deadline=app_shell_mod._EXIT_RECOVERY_TIMEOUT)
+    assert s.shell.writes[before:] == []
     assert s._needs_recovery

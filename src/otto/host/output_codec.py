@@ -5,8 +5,9 @@ the same bytes differently: UTF-8, with a byte that is not valid UTF-8 replaced
 (U+FFFD) instead of raised. The contract it serves is
 :ref:`command-output-contract`.
 
-A leaf on purpose: it imports none of otto's modules, so a light module
-such as :mod:`otto.host.console` can use it without loading the session layer.
+A leaf on purpose: it imports none of otto's modules but the leaf
+``otto.host.cancel_safe``, so a light module such as
+:mod:`otto.host.console` can use it without loading the session layer.
 """
 
 import asyncio
@@ -18,6 +19,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from typing_extensions import final
+
+from .cancel_safe import cancel_until_done
 
 OUTPUT_ENCODING = "utf-8"
 """The encoding otto decodes a command's output bytes with.
@@ -288,6 +291,9 @@ class PatternReader:
         self._tail = ""
         # Chunks can split a multi-byte character; the held decoder joins it.
         self._decoder = output_decoder()
+        # The failure a read started by a pull (_pull_buffered) ended with:
+        # the next read raises it, so it is never lost or replaced.
+        self._failed: BaseException | None = None
 
     @property
     def unmatched(self) -> str:
@@ -328,7 +334,7 @@ class PatternReader:
                     self._head.append(self._tail[:-keep])
                     self._tail = self._tail[-keep:]
                 start = max(0, len(self._tail) - MAX_SEPARATOR_LEN)
-            chunk = await self._read_remote()
+            chunk = await self._next_chunk()
             if not chunk:
                 self._tail += self._decoder.decode(b"", final=True)
                 return None
@@ -363,6 +369,80 @@ class PatternReader:
         self._head = []
         self._tail = ""
         return text
+
+    async def _next_chunk(self) -> bytes:
+        """Read one chunk, raising first a failure a pull's read ended with."""
+        failed, self._failed = self._failed, None
+        if failed is not None:
+            raise failed
+        return await self._read_remote()
+
+    async def take_buffered(self) -> str:
+        """Return and clear the unmatched text, with what the stream already holds, never waiting.
+
+        The bounded pull first, then :meth:`take_unmatched`. A
+        cancellation of the caller is raised with everything still in the
+        reader: nothing was taken.
+        """
+        await self._pull_buffered()
+        return self.take_unmatched()
+
+    async def peek_buffered(self) -> str:
+        """Return the unmatched text, with what the stream already holds, consuming nothing.
+
+        The bounded pull, then :attr:`unmatched`: what the stream held
+        is now the reader's, and the next read sees all of it, in order.
+        """
+        await self._pull_buffered()
+        return self.unmatched
+
+    async def _pull_buffered(self) -> None:
+        """Add what the stream already holds to the unmatched text, never waiting for bytes.
+
+        One turn of the event loop is given first, so bytes the transport
+        already delivered reach the stream; then one read of the stream is
+        started and given one more turn, in which a stream that already
+        holds bytes returns them. A read that has not returned by then is
+        cancelled until it has finished
+        (``cancel_until_done``), as a timed-out
+        read is, so nothing it would have read is lost: the next read gets
+        it. A chunk the read returned is decoded onto the unmatched text, as
+        a read does, also when the caller is cancelled meanwhile (that
+        cancellation is raised once the read has finished). A read that
+        fails adds nothing, and its failure (a dropped connection) is kept
+        for the next read, which raises it: a stream that hands a failure
+        out once (asyncssh's reader) would otherwise leave that read at the
+        end of the stream, with the wrong reason.
+        """
+        await asyncio.sleep(0)
+        if self._failed is not None:
+            # A failure is already waiting for the next read: nothing more is pulled.
+            return
+        read = asyncio.ensure_future(self._read_remote())
+        try:
+            await asyncio.sleep(0)
+        finally:
+            try:
+                if not read.done():
+                    await cancel_until_done(read)
+            finally:
+                # Also on a second cancel: the chunk is the reader's either way.
+                self._tail += self._read_text(read)
+
+    def _read_text(self, read: "asyncio.Future[bytes]") -> str:
+        """Return the decoded chunk a finished *read* returned; ``""`` when it returned none."""
+        if not read.done() or read.cancelled():
+            return ""
+        if (failed := read.exception()) is not None:
+            # A pulled read that timed out read nothing: kept, it would make the
+            # next read fail as if the stream had. Only a pull (_pull_buffered)
+            # comes here; an ordinary read does not swallow its TimeoutError.
+            # Any other failure is the stream's, and the next read raises it.
+            if not isinstance(failed, (TimeoutError, asyncio.TimeoutError)):
+                self._failed = failed
+            return ""
+        chunk = read.result()
+        return self._decoder.decode(chunk) if chunk else ""
 
     def take_residual(self) -> bytes:
         """Return and clear whatever was read past the last match, as bytes.

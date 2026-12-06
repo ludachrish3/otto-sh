@@ -751,9 +751,11 @@ member	otto.examples.app_shell:PyRepl.args	attribute
 member	otto.examples.app_shell:PyRepl.cmd	method	coroutine	PK:text:- KO:parse:N KO:expects:N KO:timeout:N KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
 member	otto.examples.app_shell:PyRepl.cmd_timeout	attribute
 member	otto.examples.app_shell:PyRepl.env	attribute
+member	otto.examples.app_shell:PyRepl.exit_status	property:g--
 member	otto.examples.app_shell:PyRepl.launch	attribute
 member	otto.examples.app_shell:PyRepl.prompt	attribute
 member	otto.examples.app_shell:PyRepl.quit_cmd	attribute
+member	otto.examples.app_shell:PyRepl.raise_for_status	method	sync	-
 member	otto.examples.app_shell:PyRepl.session	property:g--
 member	otto.examples.app_shell:PyRepl.user	attribute
 abstract	otto.examples.app_shell:PyRepl	-
@@ -860,7 +862,9 @@ member	otto.host.app_shell:AppShell.args	attribute
 member	otto.host.app_shell:AppShell.cmd	method	coroutine	PK:text:- KO:parse:N KO:expects:N KO:timeout:N KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
 member	otto.host.app_shell:AppShell.cmd_timeout	attribute
 member	otto.host.app_shell:AppShell.env	attribute
+member	otto.host.app_shell:AppShell.exit_status	property:g--
 member	otto.host.app_shell:AppShell.quit_cmd	attribute
+member	otto.host.app_shell:AppShell.raise_for_status	method	sync	-
 member	otto.host.app_shell:AppShell.session	property:g--
 member	otto.host.app_shell:AppShell.user	attribute
 abstract	otto.host.app_shell:AppShell	-
@@ -876,6 +880,10 @@ name	otto.host.app_shell:AppShellLaunchError	class
 mro	otto.host.app_shell:AppShellLaunchError	{otto.errors:OttoError} @builtin:builtins.RuntimeError @builtin:builtins.Exception @builtin:builtins.BaseException
 call	otto.host.app_shell:AppShellLaunchError	sync	PK:message:- KO:launch:- KO:retcode:- KO:output:-
 abstract	otto.host.app_shell:AppShellLaunchError	-
+name	otto.host.app_shell:AppShellStatusError	class
+mro	otto.host.app_shell:AppShellStatusError	{otto.errors:OttoError} @builtin:builtins.RuntimeError @builtin:builtins.Exception @builtin:builtins.BaseException
+call	otto.host.app_shell:AppShellStatusError	sync	PK:message:- KO:retcode:- KO:output:-
+abstract	otto.host.app_shell:AppShellStatusError	-
 name	otto.host.app_shell:AppShellTimeoutError	class
 mro	otto.host.app_shell:AppShellTimeoutError	{otto.errors:OttoError} @builtin:builtins.TimeoutError @builtin:builtins.OSError @builtin:builtins.Exception @builtin:builtins.BaseException
 call	otto.host.app_shell:AppShellTimeoutError	sync	@builtin:builtins.TimeoutError
@@ -2603,6 +2611,7 @@ member	otto.host:HostSession.enter_frame	method	coroutine	KO:timeout:N
 member	otto.host:HostSession.exec_baseline_lost	property:g--
 member	otto.host:HostSession.expect	method	coroutine	PK:pattern:- KO:timeout:F:0x1.e000000000000p+4
 member	otto.host:HostSession.host	property:g--
+member	otto.host:HostSession.last_app	property:g--
 member	otto.host:HostSession.name	property:g--
 member	otto.host:HostSession.reads_a_terminal	property:g--
 member	otto.host:HostSession.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:parse:N
@@ -6811,7 +6820,9 @@ member	otto:AppShell.args	attribute
 member	otto:AppShell.cmd	method	coroutine	PK:text:- KO:parse:N KO:expects:N KO:timeout:N KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
 member	otto:AppShell.cmd_timeout	attribute
 member	otto:AppShell.env	attribute
+member	otto:AppShell.exit_status	property:g--
 member	otto:AppShell.quit_cmd	attribute
+member	otto:AppShell.raise_for_status	method	sync	-
 member	otto:AppShell.session	property:g--
 member	otto:AppShell.user	attribute
 abstract	otto:AppShell	-
