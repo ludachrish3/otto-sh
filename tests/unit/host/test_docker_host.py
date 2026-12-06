@@ -2140,6 +2140,23 @@ async def test_get_mid_batch_docker_cp_failure_still_fetches_the_files_that_stag
 
 
 @pytest.mark.asyncio
+async def test_get_refuses_same_basename_sources_before_staging_any(tmp_path):
+    """Both sources would stage to ``stage / "app.log"`` and the second ``docker
+    cp`` would overwrite the first, so parent.get would see one path twice and
+    no collision. The batch is refused before anything runs on the parent (#1670)."""
+    parent = _mock_parent()
+    h = _make_container(parent=parent)
+    one, two = Path("/a/app.log"), Path("/b/app.log")
+
+    result = await h.get([one, two], tmp_path)
+
+    assert result.status == Status.Error
+    assert {p: r.status for p, r in result.value.items()} == {one: Status.Error, two: Status.Error}
+    assert not any("docker cp" in c.args[0] for c in parent.exec.await_args_list)
+    parent.get.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_get_with_every_docker_cp_failing_never_calls_the_staging_leg(tmp_path):
     """Nothing staged means there is nothing to fetch.
 
