@@ -35,6 +35,7 @@ def _make_item() -> MagicMock:
     item.name = "test_x[param]"  # a parametrized name: the banner escapes its brackets
     item._request = True  # hasattr check passes, truthy so _initrequest not called
     item.config.getoption.return_value = False  # setupshow=False
+    item.config.pluginmanager.has_plugin.return_value = False  # no pytest-timeout timer to restart
     return item
 
 
@@ -491,3 +492,59 @@ def test_a_repeated_run_over_two_projects_is_decided_once(
     )
 
     assert result.exit_code == exit_code
+
+
+_EACH_ITERATION_INSIDE_ITS_TIMEOUT = """\
+import time
+
+import pytest
+
+@pytest.mark.timeout(1)
+def test_quick():
+    time.sleep(0.3)
+"""
+
+
+def test_a_timeout_marker_bounds_each_iteration_not_all_of_them(one_project, tmp_path):
+    """Four 0.3 s iterations under ``timeout(1)`` all pass (#1674).
+
+    Red when pytest-timeout's one timer spans setup and every iteration: the
+    fourth iteration crosses 1 s and fails, and the run is unstable.
+    """
+    result = _repeated_run(
+        one_project, tmp_path, _EACH_ITERATION_INSIDE_ITS_TIMEOUT, threshold=100.0
+    )
+
+    assert result.exit_code == 0
+    assert result.stability_unstable is False
+
+
+_EVERY_OTHER_ITERATION_HANGS = """\
+import pathlib
+import time
+
+import pytest
+
+RUNS = pathlib.Path(__file__).with_name("runs")
+
+@pytest.mark.timeout(1)
+def test_hangs_at_times():
+    runs = int(RUNS.read_text()) if RUNS.exists() else 0
+    RUNS.write_text(str(runs + 1))
+    if runs % 2 == 0:
+        time.sleep(30)
+"""
+
+
+def test_an_iteration_after_a_timed_out_one_is_still_bounded(one_project, tmp_path):
+    """The timer is re-armed after it fires: iterations 1 and 3 hang, and each is
+    cut at 1 s. Red when the timer fires once and is never set again, so the
+    third iteration sleeps its whole 30 s."""
+    import time
+
+    started = time.monotonic()
+    result = _repeated_run(one_project, tmp_path, _EVERY_OTHER_ITERATION_HANGS, threshold=50.0)
+
+    assert time.monotonic() - started < 20
+    assert result.exit_code == 0
+    assert result.stability_unstable is False
