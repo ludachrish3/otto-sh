@@ -18,6 +18,7 @@ parametrized ``host1`` fixture lives in :mod:`tests.conftest` and resolves
 import hashlib
 import logging
 import re
+import shlex
 import time
 import uuid
 from pathlib import Path
@@ -1018,6 +1019,78 @@ class TestFileTransfer:
         assert content in result.output
 
         await transfer_host.run(f"rm -f {remote_path}")
+
+
+_SCP_HOSTILE_NAMES = ("a b.txt", "x;touch INJECTED", "$(touch INJECTED).txt", "-lead.txt")
+"""File names the login shell would split, run or read as an option if scp's path were bare."""
+
+
+@pytest.mark.parametrize("transfer_host", ["scp"], indirect=True)
+class TestScpHostileRemotePaths:
+    """A real scp round trip through names the host's login shell would act on (#1671).
+
+    asyncssh appends the remote path to ``scp -f``/``scp -t`` and sshd runs it
+    through the login shell. Each file goes up into a directory whose own name
+    is hostile and comes back by its full remote path; nothing may run, and a
+    leading ``~/`` must still name the home directory.
+    """
+
+    @staticmethod
+    async def _round_trip(host: UnixHost, remote_dir: str, quoted_dir: str, tmp_path: Path) -> None:
+        """Put every hostile name into *remote_dir*, get each back, and check nothing ran.
+
+        *quoted_dir* is *remote_dir* as a shell word, for the test's own setup
+        and listing. ``touch INJECTED`` would run in the login shell's working
+        directory, the home directory, so that is where a leak would land.
+        """
+        up = tmp_path / "up"
+        down = tmp_path / "down"
+        up.mkdir()
+        down.mkdir()
+        sources = []
+        for name in _SCP_HOSTILE_NAMES:
+            src = up / name
+            src.write_text(f"payload for {name}\n")
+            sources.append(src)
+        made = (await host.run(f"rm -f ~/INJECTED && mkdir -p {quoted_dir}")).only
+        assert made.status == Status.Success, f"setup failed: {made.output!r}"
+
+        put = await transfer_with_retry(lambda: host.put(sources, Path(remote_dir)))
+        assert put.status == Status.Success, f"put failed: {put.msg}"
+        for name in _SCP_HOSTILE_NAMES:
+            got = await transfer_with_retry(
+                lambda name=name: host.get([Path(f"{remote_dir}/{name}")], down)
+            )
+            assert got.status == Status.Success, f"get {name!r} failed: {got.msg}"
+            assert (down / name).read_text() == f"payload for {name}\n"
+        assert sorted(p.name for p in down.iterdir()) == sorted(_SCP_HOSTILE_NAMES)
+
+        listing = (await host.run(f"ls -A {quoted_dir}")).only
+        assert sorted(listing.output.splitlines()) == sorted(_SCP_HOSTILE_NAMES)
+        leaked = (await host.run("test -e ~/INJECTED && echo leaked || echo clean")).only
+        assert leaked.output.strip() == "clean", "a remote path ran as a shell command"
+
+    @pytest.mark.asyncio
+    async def test_hostile_names_round_trip_under_an_absolute_path(
+        self, transfer_host: UnixHost, tmp_path: Path
+    ):
+        base = f"/tmp/otto-1671-{uuid.uuid4().hex[:8]}"
+        remote_dir = f"{base}/-d $(touch INJECTED);x"
+        try:
+            await self._round_trip(transfer_host, remote_dir, shlex.quote(remote_dir), tmp_path)
+        finally:
+            await transfer_host.run(f"rm -rf {base} ~/INJECTED")
+
+    @pytest.mark.asyncio
+    async def test_a_leading_tilde_still_names_the_home_directory(
+        self, transfer_host: UnixHost, tmp_path: Path
+    ):
+        leaf = f"otto-1671-{uuid.uuid4().hex[:8]} d;x"
+        quoted = f"~/{shlex.quote(leaf)}"
+        try:
+            await self._round_trip(transfer_host, f"~/{leaf}", quoted, tmp_path)
+        finally:
+            await transfer_host.run(f"rm -rf {quoted} ~/INJECTED")
 
 
 _FTP_ONLY = pytest.mark.parametrize("transfer_host", ["ftp"], indirect=True)
