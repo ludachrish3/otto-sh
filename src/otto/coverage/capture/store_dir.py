@@ -3,7 +3,7 @@
 import re
 from pathlib import Path
 
-from .model import Capture
+from .model import Capture, content_digest
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
@@ -18,11 +18,20 @@ def manual_store_dir(project_root: Path) -> Path:
 
 
 def write_manual_capture(capture: Capture, project_root: Path) -> Path:
-    """Write a capture to the manual store and return its path."""
+    """Write a capture to the manual store and return its path.
+
+    The name leads with ``captured_at``, so the store lists in capture
+    order, and ends in the first 8 hex digits of the capture's
+    :func:`~otto.coverage.capture.model.content_digest`. ``captured_at`` has
+    one-second resolution, so two captures of one board's product for one
+    ticket (two ``otto cov get`` runs side by side) can share every other
+    part of the name; the digest keeps the second from overwriting the
+    first, while writing the same capture again still lands on its own file.
+    """
     captured_at_slug = capture.captured_at.replace("-", "").replace(":", "")
     name = (
         f"{captured_at_slug}-{_slug(capture.ticket or 'no-ticket')}-{_slug(capture.board)}"
-        f"-{_slug(capture.product)}.json"
+        f"-{_slug(capture.product)}-{content_digest(capture)[:8]}.json"
     )
     path = manual_store_dir(project_root) / name
     capture.save(path)
