@@ -181,6 +181,18 @@ def _lab_panels(projects: "list[Project]") -> "list[Panel]":
     ]
 
 
+def _parse_xdir(raw: str) -> Path | None:
+    """Read ``--xdir``; an empty value means "unset", as an empty ``OTTO_XDIR`` does.
+
+    ``Path('')`` is the working directory, so a shell-built ``-x "$DIR"`` with
+    ``DIR`` unset would otherwise write the run under ``./``. ``None`` lets
+    the root callback fall back as if no flag were given: to ``OTTO_XDIR``,
+    then the default xdir. ``-x .`` still names the working directory on
+    purpose.
+    """
+    return Path(raw) if raw else None
+
+
 def log_level_callback(value: str) -> str:
     """Upper-case the ``--log-level`` value, refusing a name otto does not know."""
     level = value.upper()
@@ -823,6 +835,12 @@ def main(  # noqa: PLR0913 — CLI command params
             "--xdir",
             "-x",
             envvar=XDIR_ENV_VAR,
+            parser=_parse_xdir,
+            # A ``parser`` makes typer stop treating the option as a path, so
+            # its help would read ``<Path>``; keep the ``<path>`` it had. Shell
+            # completion is unchanged: typer offers nothing of its own for a
+            # path either way, and the shell falls back to file names.
+            metavar="<path>",
             show_default="$OTTO_HOME/otto-xdir",
             help="Directory in which to store logs and artifacts (created if missing).",
         ),
@@ -1038,6 +1056,10 @@ def main(  # noqa: PLR0913 — CLI command params
     if deadline is not None:
         policy.teardown_deadline = deadline
 
+    if xdir is None and os.environ.get(XDIR_ENV_VAR):
+        # An empty -x counts as not given (_parse_xdir), so the variable it
+        # would have overridden still applies.
+        xdir = Path(os.environ[XDIR_ENV_VAR])
     if xdir is None:
         # Read per invocation, never at import: OTTO_HOME may change between
         # two invocations in one process.
