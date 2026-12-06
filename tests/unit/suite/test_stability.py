@@ -491,3 +491,124 @@ def test_a_repeated_run_over_two_projects_is_decided_once(
     )
 
     assert result.exit_code == exit_code
+
+
+# ── subtests: one iteration is the test's own call, not each subtest (#1686) ─
+
+_FAILS_EVERY_ITERATION_WITH_PASSING_SUBTESTS = """
+def test_always_fails(subtests):
+    for i in range(3):
+        with subtests.test(i=i):
+            pass
+    assert False, "the test itself fails every iteration"
+"""
+
+_PASSES_WITH_PASSING_SUBTESTS = """
+def test_steady_subtests(subtests):
+    for i in range(3):
+        with subtests.test(i=i):
+            pass
+"""
+
+_ONE_ITERATION_IN_FOUR_HAS_A_FAILING_SUBTEST = """
+CALLS = []
+
+
+def test_flaky_subtest(subtests):
+    CALLS.append(1)
+    for i in range(3):
+        with subtests.test(i=i):
+            assert not (len(CALLS) == 2 and i == 1)
+"""
+
+
+def test_a_repeated_run_with_the_subtests_plugin_disabled_counts_every_iteration(
+    one_project, tmp_path, monkeypatch
+):
+    """``-p no:subtests`` leaves pytest's failed-subtest count unset: each
+    iteration's reset must not look it up unguarded (a ``KeyError`` failed
+    every repeated test, subtests or not)."""
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-p no:playwright -p no:subtests")
+
+    result = _repeated_run(one_project, tmp_path, _ALWAYS_PASSES, threshold=100.0)
+
+    assert " 4/4 " in _stability_counts(result)
+    assert result.exit_code == 0
+
+
+_EVERY_ITERATION_PASSES_ON_ITS_RETRY_AFTER_A_FAILED_SUBTEST = """
+import pytest
+
+CALLS = []
+
+
+@pytest.mark.retry(2)
+def test_retried_subtest(subtests):
+    CALLS.append(1)
+    first_attempt = len(CALLS) % 2 == 1
+    with subtests.test(attempt="first" if first_attempt else "retry"):
+        assert not first_attempt, "the first attempt's subtest fails"
+    assert not first_attempt, "and so does the first attempt"
+"""
+
+
+def test_a_failed_subtest_of_a_retried_attempt_does_not_fail_the_iteration_its_retry_passed(
+    one_project, tmp_path
+):
+    """Each iteration's first attempt fails a subtest and is retried; the retry
+    passes. The iteration is the retry's verdict, as a retried plain test is:
+    the earlier attempt's failed subtest does not fail it (#1686)."""
+    result = _repeated_run(
+        one_project,
+        tmp_path,
+        _EVERY_ITERATION_PASSES_ON_ITS_RETRY_AFTER_A_FAILED_SUBTEST,
+        threshold=100.0,
+    )
+
+    assert " 4/4 " in _stability_counts(result)
+    assert result.stability_unstable is False
+
+
+def _stability_counts(result) -> str:
+    """Return the stability report's text."""
+    return (result.output_dir / "stability_report.txt").read_text()
+
+
+@pytest.mark.parametrize(
+    ("source", "threshold", "counts", "exit_code", "unstable"),
+    [
+        (_FAILS_EVERY_ITERATION_WITH_PASSING_SUBTESTS, 70.0, "0/4", 3, True),
+        (_PASSES_WITH_PASSING_SUBTESTS, 100.0, "4/4", 0, False),
+        # the failing subtest fails its iteration, and only its iteration
+        (_ONE_ITERATION_IN_FOUR_HAS_A_FAILING_SUBTEST, 50.0, "3/4", 0, False),
+        (_ONE_ITERATION_IN_FOUR_HAS_A_FAILING_SUBTEST, 95.0, "3/4", 3, True),
+    ],
+    ids=[
+        "fails-every-iteration",
+        "passes-every-iteration",
+        "one-failing-subtest-above-threshold",
+        "one-failing-subtest-below-threshold",
+    ],
+)
+def test_a_repeated_run_counts_one_iteration_per_call_whatever_its_subtests(
+    one_project, tmp_path, source, threshold, counts, exit_code, unstable
+):
+    """A subtest's report is not an iteration: it only fails the iteration it ran in."""
+    result = _repeated_run(one_project, tmp_path, source, threshold=threshold)
+
+    assert f" {counts} " in _stability_counts(result)
+    assert result.exit_code == exit_code
+    assert result.stability_unstable is unstable
+
+
+def test_a_failed_subtest_fails_only_its_own_iteration_in_the_session_summary(
+    one_project, tmp_path, capfd
+):
+    """pytest's subtests plugin keeps a per-item count of failed subtests and
+    fails every later call of that item, so without a reset each iteration
+    after the failing one read as failed too ("4 failed, 1 passed"). The
+    failing iteration is its subtest and its call: 2 failed, 3 passed."""
+    _repeated_run(
+        one_project, tmp_path, _ONE_ITERATION_IN_FOUR_HAS_A_FAILING_SUBTEST, threshold=50.0
+    )
+    assert "2 failed, 3 passed" in capfd.readouterr().out
