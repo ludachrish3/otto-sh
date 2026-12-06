@@ -73,16 +73,17 @@ end
 def zephyr_workspace_matrix
   <<-SHELL
     set -e
-    # version_id | git branch. Redirected heredoc (not a pipe) so the loop
+    # version_id | release tag. Redirected heredoc (not a pipe) so the loop
     # body runs in this shell and `set -e` persists (see the zephyr VM
     # provisioner). 2.7 + 3.7 share SDK 0.16.8; 4.4 uses 1.0.1 — both
-    # installed by the caller's zephyr_sdk_install step.
-    while IFS='|' read -r ZVER ZBRANCH; do
+    # installed by the caller's zephyr_sdk_install step. The tags match the
+    # zephyr VM table's (see there for why a tag, never an LTS branch).
+    while IFS='|' read -r ZVER ZREF; do
         [ -n "${ZVER}" ] || continue
         ZWORKSPACE="${HOME}/zephyrproject-${ZVER}"
         ZVENV="${HOME}/zephyr-venv-${ZVER}"
         echo ""
-        echo "### Zephyr ${ZVER} (${ZBRANCH}) build env"
+        echo "### Zephyr ${ZVER} (${ZREF}) build env"
 
         # Neutral ground before any west command: a prior iteration leaves
         # cwd + ZEPHYR_BASE inside its own workspace, which would misdirect
@@ -102,11 +103,18 @@ def zephyr_workspace_matrix
         pip install --quiet setuptools west
 
         # Shallow + narrow workspace init (Zephyr CI's fast path).
-        # Idempotent on .west; a partial checkout self-heals.
+        # Idempotent on .west; a partial checkout self-heals, and a workspace
+        # at any other ref (cloned from a branch, or from an older pin) is
+        # re-cloned at this one.
+        if [ -d "${ZWORKSPACE}/.west" ] && \
+           [ "$(git -C "${ZWORKSPACE}/zephyr" describe --tags --exact-match 2>/dev/null)" != "${ZREF}" ]; then
+            echo "=== ${ZWORKSPACE} is not at ${ZREF}; re-cloning ==="
+            rm -rf "${ZWORKSPACE}"
+        fi
         if [ ! -d "${ZWORKSPACE}/.west" ]; then
             rm -rf "${ZWORKSPACE}/zephyr"
             mkdir -p "${ZWORKSPACE}"
-            git clone --depth 1 --branch "${ZBRANCH}" \
+            git clone --depth 1 --branch "${ZREF}" \
                 https://github.com/zephyrproject-rtos/zephyr.git \
                 "${ZWORKSPACE}/zephyr"
             west init -l "${ZWORKSPACE}/zephyr"
@@ -150,9 +158,9 @@ def zephyr_workspace_matrix
             fi
         done
     done <<'VERS'
-v2_7|v2.7-branch
-v3_7|v3.7-branch
-v4_4|v4.4-branch
+v2_7|v2.7.6
+v3_7|v3.7.2
+v4_4|v4.4.1
 VERS
 
     echo ""
@@ -698,12 +706,20 @@ Vagrant.configure("2") do |config|
             # Per-version table — heredoc-fed at the bottom of the version
             # loop. Fields, pipe-separated:
             #
-            #   version_id | git branch | SDK version | configs (space-sep)
+            #   version_id | release tag | SDK version | configs (space-sep)
             #
             # version_id  drives the workspace dir (~/zephyrproject-${ver}) and
             #             the venv dir (~/zephyr-venv-${ver}). Use an
             #             underscore-only id so it composes safely into systemd
             #             unit names downstream.
+            # release tag pins the exact Zephyr release each guest runs: the
+            #             one tests/conformance/_vocabulary.py's
+            #             _ZEPHYR_KERNEL_VERSIONS says `kernel version` prints
+            #             (tests/unit/scripts/test_lab_release_pins.py keeps the
+            #             two in step). Never an LTS branch: a branch tip moves
+            #             on (v3.7-branch went from 3.7.2 to 3.7.3-rc1), and every
+            #             guest built from it then fails the exact-output
+            #             contract. Bumping a release = this tag + that table.
             # SDK version pins the Zephyr-SDK release used for that branch.
             #             2.7 and 3.7 share 0.16.8 — the SDK is just an
             #             x86_64-zephyr-elf cross-toolchain that's forward-
@@ -759,12 +775,12 @@ Vagrant.configure("2") do |config|
                 *) echo "Unsupported host arch: ${SDK_HOST_ARCH}" >&2; exit 1 ;;
             esac
 
-            while IFS='|' read -r ZVER ZBRANCH ZSDK ZCFGS; do
+            while IFS='|' read -r ZVER ZREF ZSDK ZCFGS; do
                 ZWORKSPACE="${HOME}/zephyrproject-${ZVER}"
                 ZVENV="${HOME}/zephyr-venv-${ZVER}"
                 echo ""
                 echo "############################################################"
-                echo "### Zephyr ${ZVER} (${ZBRANCH}, SDK ${ZSDK})"
+                echo "### Zephyr ${ZVER} (${ZREF}, SDK ${ZSDK})"
                 echo "############################################################"
 
                 # Reset to neutral ground before any west command. `west
@@ -805,13 +821,22 @@ Vagrant.configure("2") do |config|
                 # depth, which can take 10+ minutes. The pattern below is what
                 # Zephyr's own CI uses and is roughly an order of magnitude
                 # faster:
-                #   1. shallow-clone Zephyr itself at the LTS branch tip,
+                #   1. shallow-clone Zephyr itself at the pinned release tag,
                 #   2. `west init -l` to register that local clone as the
                 #      workspace's manifest source,
                 #   3. `west update --narrow -o=--depth=1` to fetch each
                 #      module as a shallow clone of just the manifest-pinned
                 #      commit (--narrow skips other branches/tags).
                 # `.west` presence keeps the step idempotent across re-provisions.
+                # A workspace at any other ref (cloned from an LTS branch before
+                # the tags were pinned, or from an older pin) would keep it
+                # forever, so it is re-cloned at this one; the per-config builds
+                # below are -p always, so they follow.
+                if [ -d "${ZWORKSPACE}/.west" ] && \
+                   [ "$(git -C "${ZWORKSPACE}/zephyr" describe --tags --exact-match 2>/dev/null)" != "${ZREF}" ]; then
+                    echo "=== ${ZWORKSPACE} is not at ${ZREF}; re-cloning ==="
+                    rm -rf "${ZWORKSPACE}"
+                fi
                 if [ ! -d "${ZWORKSPACE}/.west" ]; then
                     # The guard keys on .west, which `west init` only creates
                     # on success. A prior provision that died between
@@ -824,7 +849,7 @@ Vagrant.configure("2") do |config|
                     # never runs against a healthy workspace (.west present).
                     rm -rf "${ZWORKSPACE}/zephyr"
                     mkdir -p "${ZWORKSPACE}"
-                    git clone --depth 1 --branch "${ZBRANCH}" \
+                    git clone --depth 1 --branch "${ZREF}" \
                         https://github.com/zephyrproject-rtos/zephyr.git \
                         "${ZWORKSPACE}/zephyr"
                     west init -l "${ZWORKSPACE}/zephyr"
@@ -1041,9 +1066,9 @@ Vagrant.configure("2") do |config|
 
                 deactivate
             done <<EOF
-v2_7|v2.7-branch|0.16.8|v2_7_fat_ram
-v3_7|v3.7-branch|0.16.8|v3_7_fat_ram v3_7_lfs
-v4_4|v4.4-branch|1.0.1|v4_4_lfs
+v2_7|v2.7.6|0.16.8|v2_7_fat_ram
+v3_7|v3.7.2|0.16.8|v3_7_fat_ram v3_7_lfs
+v4_4|v4.4.1|1.0.1|v4_4_lfs
 EOF
         SHELL
 
@@ -1727,9 +1752,17 @@ EOF
             # build (and so into the docs captures), and keeps no BuildKit cache
             # for `docker buildx du` / `docker builder prune --filter id=` to
             # list or prune, which the docker quickstart's capture teardown uses.
+            #
+            # qemu-user-static registers binfmt handlers so this daemon can run
+            # an image built for another architecture: project_ctr's runtime
+            # image (tests/project_ctr/build.sh) is arm64, FROM the kmodcov 5.15
+            # column's Ubuntu, and the container-coverage e2e runs it here. On an
+            # arm64 host it is native and the package is a no-op for it; on an
+            # x86_64 host, without it, the container exits "exec format error".
             apt -y install  docker.io                \
                             docker-compose-v2        \
-                            docker-buildx
+                            docker-buildx            \
+                            qemu-user-static
 
             # Let the `vagrant` user (the credential otto authenticates as)
             # talk to the docker socket without sudo. Otto authenticates as
