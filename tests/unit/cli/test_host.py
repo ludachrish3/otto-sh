@@ -138,10 +138,18 @@ def _make_host_with_session(
 
 
 class TestHostHelp:
-    def test_no_args_shows_help(self):
+    def test_no_args_shows_help_and_exits_2(self):
+        """Bare ``otto host`` exits 2, as ``otto run`` and ``otto cache`` do (#1662)."""
         result = runner.invoke(host_app, [])
-        assert result.exit_code == 0
+        assert result.exit_code == 2, result.output
         assert "Usage" in result.output or "usage" in result.output.lower()
+
+    def test_no_args_help_goes_to_stdout(self):
+        """The help of bare ``otto host`` goes to stdout, as ``otto cache``'s does (#1662)."""
+        result = root_runner.invoke(host_app, [])
+        assert result.exit_code == 2, result.output
+        assert "usage" in result.stdout.lower()
+        assert "usage" not in result.stderr.lower()
 
     def test_help_flag(self):
         result = runner.invoke(host_app, ["--help"])
@@ -213,11 +221,53 @@ class TestHostHelp:
         assert "--concurrent --no-concurrent" in flat
         assert "[default: concurrent]" in flat
 
-    def test_host_id_only_no_subcommand_shows_help(self):
-        """otto host router1 (no verb) should show help."""
+    def test_host_id_only_no_subcommand_shows_help_and_exits_2(self):
+        """otto host router1 (no verb) shows help and is a usage error (#1662)."""
         result = runner.invoke(host_app, ["router1"])
-        assert result.exit_code == 0
+        assert result.exit_code == 2, result.output
         assert "Usage" in result.output or "usage" in result.output.lower()
+
+    def test_unknown_host_id_with_no_verb_is_named_and_exits_2(self):
+        """``otto host nosuchhost`` names the id as unknown, not just the help (#1662)."""
+        from otto.host.targeting import unknown_host_error
+
+        def get_host(host_id: str):
+            raise unknown_host_error(host_id, lab_name="rig", available=["router1"])
+
+        context = SimpleNamespace(get_host=get_host)
+        with patch("otto.cli.invoke.try_ensure_lab", return_value=context):
+            result = runner.invoke(host_app, ["nosuchhost"])
+        assert result.exit_code == 2, result.output
+        assert "No host with ID 'nosuchhost'" in result.output
+        assert "router1" in result.output
+
+    def test_out_of_scope_host_id_with_no_verb_shows_help_and_exits_2(self):
+        """A known id the scope leaves out is not the problem: help, exit 2 (#1662)."""
+        from otto.config.scope import HostOutOfScopeError
+
+        def get_host(host_id: str):
+            raise HostOutOfScopeError(f"host {host_id!r} is outside this run's scope")
+
+        context = SimpleNamespace(get_host=get_host)
+        with patch("otto.cli.invoke.try_ensure_lab", return_value=context):
+            result = runner.invoke(host_app, ["router1"])
+        assert result.exit_code == 2, result.output
+        assert "Usage" in result.output or "usage" in result.output.lower()
+        assert "No host with ID" not in result.output
+
+    def test_other_lookup_error_with_no_verb_surfaces(self):
+        """A lookup failure other than an unknown or out-of-scope id is not hidden (#1662)."""
+
+        class _BrokenLookupError(RuntimeError):
+            pass
+
+        def get_host(host_id: str):
+            raise _BrokenLookupError("project failed to load")
+
+        context = SimpleNamespace(get_host=get_host)
+        with patch("otto.cli.invoke.try_ensure_lab", return_value=context):
+            result = runner.invoke(host_app, ["router1"])
+        assert isinstance(result.exception, _BrokenLookupError), result.output
 
 
 # ── Callback behaviour ───────────────────────────────────────────────────────
