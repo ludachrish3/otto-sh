@@ -92,6 +92,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 import pytest_asyncio
 from _pytest.runner import call_and_report, show_test_item
+from _pytest.subtests import failed_subtests_key
 from typing_extensions import override
 
 from otto.suite._retry import report_retries, retry_hookwrapper
@@ -502,6 +503,8 @@ class OttoPlugin:
         can leave a repeated run's pass/fail to its ``--threshold`` only when
         failed iterations are all that failed."""
         self._iteration_failures = 0
+        # Node ids whose current iteration had a failed subtest.
+        self._subtest_failed: set[str] = set()
         self._stability_collector = stability_collector
         self._iterations = iterations
         self._duration = duration
@@ -1203,6 +1206,10 @@ class OttoPlugin:
                 )
             if iteration > 0:  # iteration 1's dir came from the fixture at setup
                 self._advance_test_dir(item, iteration + 1)
+            # pytest fails a test whose subtests failed by a per-test count it
+            # keeps for the whole session; each iteration starts its own count,
+            # so one iteration's failed subtest does not fail every later one.
+            item.config.stash[failed_subtests_key].pop(item.nodeid, None)
             call_and_report(item, "call", log=True)
             iteration += 1
 
@@ -1277,16 +1284,33 @@ class OttoPlugin:
             outcome = "error"
         return (outcome, "", outcome.upper())
 
+    @pytest.hookimpl(tryfirst=True)
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
-        """In stability mode, accumulate per-test pass/fail counts."""
+        """In stability mode, accumulate per-test pass/fail counts.
+
+        Runs first, as pytest's own failure tally (``Session``) does: both see
+        a test's call report before the subtests plugin's report_teststatus
+        turns a passing test with a failed subtest into a failure.
+        """
         if self._stability_collector is None:
             return
         if report.when != "call":
             return
-        self._stability_collector.record(report.nodeid, passed=report.passed)
-        # Counted as pytest's own tally counts a failure (Session.pytest_runtest_logreport).
-        if report.failed and not hasattr(report, "wasxfail"):
+        failed = report.failed and not hasattr(report, "wasxfail")
+        # Counted as pytest's own tally counts a failure (Session.pytest_runtest_logreport):
+        # a failed subtest's report, and a test's own failure.
+        if failed:
             self._iteration_failures += 1
+        # A subtest's report carries its test's node id but is not an
+        # iteration: a failed one fails its iteration, which the test's own
+        # call report, after its subtests', records.
+        if isinstance(report, pytest.SubtestReport):
+            if failed:
+                self._subtest_failed.add(report.nodeid)
+            return
+        subtest_failed = report.nodeid in self._subtest_failed
+        self._subtest_failed.discard(report.nodeid)
+        self._stability_collector.record(report.nodeid, passed=report.passed and not subtest_failed)
 
     @pytest.hookimpl(tryfirst=True, hookwrapper=True)
     def pytest_runtest_makereport(
