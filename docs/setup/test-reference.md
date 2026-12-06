@@ -49,8 +49,11 @@ in its signature. They work the same in a test class and in a test function.
 - `module_dir`: a `Path` shared by every test in the module, for artifacts
   that belong to the whole file. A class that wants a shared space of its own
   makes a subdirectory.
-- `test_dir`: a `Path` that is this test's own. Parametrized tests get unique
-  names, and a repeating run adds one level per iteration.
+- `test_dir`: a `Path` that is this test's own. The cases of one
+  parametrized test get unique names, even when their ids hold characters a
+  file name cannot or are very long
+  ([how the name is made](../cli/test/index.md#where-a-runs-files-go)), and a
+  repeating run adds one level per iteration.
 
   Both directories are created when first requested, like `tmp_path`, so a
   test that never names them leaves nothing behind. Where they sit under the
