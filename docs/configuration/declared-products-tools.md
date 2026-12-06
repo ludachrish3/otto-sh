@@ -137,8 +137,13 @@ not `os_version = 3.7`. The bare number is a TOML float, which `match`
 compares by equality against the host's `os_version`, never as a version; it
 will not do what a specifier-prefixed string does.
 
-A boolean key takes a bare `true` or `false`. A quoted `"true"` is a regex,
-and it never matches a boolean.
+A boolean key takes a bare `true` or `false`. A boolean matches only a
+boolean: a quoted `"true"` (or `"True"`, or `".*"`) is a regex, and it never
+matches a boolean; a number such as `1` or `0` never equals one either. The
+same holds the other way: `slot = true` never matches a host whose `slot` is
+`1`. This applies to `metadata.` paths too. otto logs a warning when a table
+gives `is_virtual` or `docker_capable` a string or a number, since such an
+entry selects no host.
 
 An entry with no `match` at all — and an entry whose `match` is an empty
 table — applies to every host: there is no clause to fail, so the entry is the
