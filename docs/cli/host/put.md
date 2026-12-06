@@ -38,6 +38,12 @@ local host creates the directory, and scp may write a file named like it. `-r`
 creates directories only for directory sources; it is not the remedy for a
 missing `DEST` of a plain file.
 
+Every source lands in `DEST` under its own basename, so two sources that share
+one (`/var/log/a/app.log` and `/var/log/b/app.log`) would overwrite each other.
+Such a batch is refused before anything moves: each colliding source is an
+error naming the others, and the rest are skipped. Transfer same-named files in
+separate calls, each with its own `DEST`.
+
 | Option | Default | Description |
 | ------ | ------- | ----------- |
 | `--mode TEXT` | backend default | **`put` only.** Octal permission bits for the uploaded file(s) — `755`, `0644`, `0o4755`. Always read as octal, never decimal |
