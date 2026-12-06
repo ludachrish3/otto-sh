@@ -94,6 +94,18 @@ def parse_kv_dict(raw: str | None, val_type: Any) -> dict[str, Any] | None:
     return out
 
 
+def _is_local(marker: "Arg | Opt | None") -> bool:
+    """Whether a ``Path`` parameter names a path on this machine, so click may check it here.
+
+    Click's ``Path`` type checks that an existing path is readable, on the
+    machine running otto. A ``remote_path``-marked parameter names a path on
+    the host, so that check would test the wrong filesystem (``put f /root/``
+    refused because the local ``/root`` is unreadable); it is turned off. So
+    it is for ``remote=True``, the same claim without remote completion.
+    """
+    return getattr(marker, "remote_path", None) is None and not getattr(marker, "remote", False)
+
+
 def _remote_completer(marker: "Arg | Opt | None") -> Any:
     """Return the autocompletion callback for a ``remote_path``-marked param, else ``None``."""
     kind = getattr(marker, "remote_path", None)
@@ -315,6 +327,7 @@ def build_cli_binding(func: Callable[..., Any]) -> CliBinding:
                     metavar=arg.name if arg else None,
                     help=arg.help if arg else None,
                     autocompletion=_completer_for(arg),
+                    readable=_is_local(arg),
                 ),
             ]
             binding.params.append(
@@ -384,6 +397,7 @@ def build_cli_binding(func: Callable[..., Any]) -> CliBinding:
                 help=opt.help if opt else None,
                 min=opt.min if opt else None,
                 autocompletion=_completer_for(opt),
+                readable=_is_local(opt),
             ),
         ]
         binding.params.append(
