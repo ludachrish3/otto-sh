@@ -818,7 +818,15 @@ class Arg:
 
     ``"any"`` offers files and directories; ``"dir"`` offers directories only.
     Consumed by ``otto.cli.param_synth``, which attaches the remote-path
-    completer; carries no typer import itself.
+    completer and turns off click's local readability check on a ``Path``
+    (the path is on the host, not here); carries no typer import itself.
+    """
+    remote: bool = False
+    """Whether this ``Path`` names a path on the host rather than on this machine.
+
+    Turns off click's local readability check, as ``remote_path`` does, for a
+    path that gets no remote completion (a docker or embedded host's transfer
+    paths). ``remote_path`` implies it.
     """
 
 
@@ -860,7 +868,15 @@ class Opt:
 
     ``"any"`` offers files and directories; ``"dir"`` offers directories only.
     Consumed by ``otto.cli.param_synth``, which attaches the remote-path
-    completer; carries no typer import itself.
+    completer and turns off click's local readability check on a ``Path``
+    (the path is on the host, not here); carries no typer import itself.
+    """
+    remote: bool = False
+    """Whether this ``Path`` names a path on the host rather than on this machine.
+
+    Turns off click's local readability check, as ``remote_path`` does, for a
+    path that gets no remote completion (a docker or embedded host's transfer
+    paths). ``remote_path`` implies it.
     """
     host_user: 'Literal["any", "direct"] | None' = None
     """Complete this option as a login the typed host declares (None = no completion).

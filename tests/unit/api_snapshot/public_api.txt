@@ -6814,12 +6814,13 @@ name	otto.tunnel:remove_tunnel	function
 call	otto.tunnel:remove_tunnel	coroutine	PK:lab:- KO:tunnel_id:-
 name	otto.utils:Arg	class
 mro	otto.utils:Arg	-
-call	otto.utils:Arg	sync	KO:elem_type:N KO:name:N KO:help:N KO:remote_path:N
+call	otto.utils:Arg	sync	KO:elem_type:N KO:name:N KO:help:N KO:remote_path:N KO:remote:B:false
 member	otto.utils:Arg.__eq__	method	sync	PK:other:-
 member	otto.utils:Arg.__hash__	method	sync	-
 member	otto.utils:Arg.elem_type	field
 member	otto.utils:Arg.help	field
 member	otto.utils:Arg.name	field
+member	otto.utils:Arg.remote	field
 member	otto.utils:Arg.remote_path	field
 abstract	otto.utils:Arg	@final @manifest:subclass=false
 name	otto.utils:AwaitableContext	class
@@ -6834,7 +6835,7 @@ abstract	otto.utils:AwaitableContext	@final @manifest:subclass=false
 name	otto.utils:Exclude	value
 name	otto.utils:Opt	class
 mro	otto.utils:Opt	-
-call	otto.utils:Opt	sync	KO:elem_type:N KO:name:N KO:short:N KO:help:N KO:min:N KO:remote_path:N KO:host_user:N
+call	otto.utils:Opt	sync	KO:elem_type:N KO:name:N KO:short:N KO:help:N KO:min:N KO:remote_path:N KO:remote:B:false KO:host_user:N
 member	otto.utils:Opt.__eq__	method	sync	PK:other:-
 member	otto.utils:Opt.__hash__	method	sync	-
 member	otto.utils:Opt.elem_type	field
@@ -6842,6 +6843,7 @@ member	otto.utils:Opt.help	field
 member	otto.utils:Opt.host_user	field
 member	otto.utils:Opt.min	field
 member	otto.utils:Opt.name	field
+member	otto.utils:Opt.remote	field
 member	otto.utils:Opt.remote_path	field
 member	otto.utils:Opt.short	field
 abstract	otto.utils:Opt	@final @manifest:subclass=false

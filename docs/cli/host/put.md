@@ -29,7 +29,10 @@ otto host <HOST_ID> get SRC... DEST
 destination directory.  For `put`, sources are local paths; for `get`, sources
 are remote paths.  The remote side of each — `get`'s sources and `put`'s
 destination — completes against the host itself
-([Remote path completion](../shell-completion.md#remote-path-completion)).
+([Remote path completion](../shell-completion.md#remote-path-completion)),
+and it is never checked against your own machine's filesystem:
+`put --user root app.conf /root/` is attempted even where your local `/root`
+is unreadable.
 The remote side is a literal path on every transfer protocol: a space or a
 shell metacharacter (`;`, `$`, `*`) is part of the name, and the host's shell
 does not expand `~` or globs in it. Quote such a path for your own shell
