@@ -1,7 +1,8 @@
 """Shared subprocess harness for CLI e2e tests.
 
 Provides :func:`run_otto`, which launches the ``otto`` binary as a subprocess
-with subprocess-coverage wiring and a controlled environment, and the two env
+with subprocess-coverage wiring (while the test process measures) and a
+controlled environment, and the two env
 builders behind it — :func:`coverage_subprocess_env` (the subprocess-coverage
 dance alone, for plain-python child processes) and
 :func:`otto_subprocess_env` (that plus the otto keys, for anything that spawns
@@ -86,6 +87,25 @@ def _coverage_core_env(
     return {}
 
 
+def _measuring() -> bool:
+    """Whether this process is recording coverage now, so its children should too.
+
+    pytest-cov starts coverage in the process that runs the tests (each xdist
+    worker, or the session under ``-n0``) and ``--no-cov`` never starts it.
+    :meth:`coverage.Coverage.current` is the latest instance started and not
+    yet stopped. It errs towards measuring: coverage drops an instance only
+    when it is the latest, and an xdist worker under pytest-cov starts two and
+    stops one, so a worker stays "measuring" after its finish. Its children's
+    fragments are then still folded, by the controller's combine after the
+    workers exit. A venv with no ``coverage`` measures nothing.
+    """
+    try:
+        from coverage import Coverage
+    except ImportError:
+        return False
+    return Coverage.current() is not None
+
+
 def coverage_subprocess_env(
     *,
     extra_env: dict[str, str] | None = None,
@@ -96,6 +116,16 @@ def coverage_subprocess_env(
     ``sitecustomize`` bootstrap on ``PYTHONPATH`` — enough for any plain
     ``python`` child process to fold its lines into the combined report.
     Use :func:`otto_subprocess_env` for children that run ``otto`` itself.
+
+    ``COVERAGE_PROCESS_START`` ONLY WHILE THIS PROCESS MEASURES
+    (:func:`_measuring`). Under ``--no-cov`` (``make coverage-bed``, ``make
+    quick``, the uninstrumented nox legs) a child that started coverage wrote
+    a ``.coverage.<host>.<pid>.<rand>`` fragment into ``reports/coverage/``
+    that no combine ever read: about a thousand per bed gate, over a gigabyte,
+    left in the worktree run after run until the dev VM's disk filled (#1689).
+    It also paid the tracer's cost for nothing. Without the variable the
+    bootstrap's ``coverage.process_startup()`` is a no-op. A measured run
+    combines its children's fragments at session end, which removes them.
 
     ``PYTHONPYCACHEPREFIX`` IS A PASSTHROUGH, for the same reason ``PATH`` and
     ``HOME`` are: this env is built from scratch, so a variable not named here
@@ -124,11 +154,12 @@ def coverage_subprocess_env(
     env: dict[str, str] = {
         "PATH": os.environ.get("PATH", ""),
         "HOME": os.environ.get("HOME", ""),
-        "COVERAGE_PROCESS_START": str(COVERAGERC),
         "PYTHONPATH": os.pathsep.join(
             [str(COVERAGE_BOOTSTRAP), os.environ.get("PYTHONPATH", "")]
         ).rstrip(os.pathsep),
     }
+    if _measuring():
+        env["COVERAGE_PROCESS_START"] = str(COVERAGERC)
     for var in ("PYTHONPYCACHEPREFIX", "PYTEST_DEBUG_TEMPROOT"):
         value = os.environ.get(var)
         if value:
@@ -260,8 +291,9 @@ def run_otto(
 ) -> subprocess.CompletedProcess[str]:
     """Run ``otto ARGV`` as a subprocess and return the result.
 
-    Coverage is wired via ``COVERAGE_PROCESS_START`` so that subprocess runs
-    are folded into the combined coverage report.
+    While the test process measures coverage, it is wired via
+    ``COVERAGE_PROCESS_START`` so that subprocess runs are folded into the
+    combined coverage report (:func:`coverage_subprocess_env`).
 
     Parameters
     ----------

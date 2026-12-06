@@ -10,10 +10,13 @@ across whole test sessions, which is how a cache-content bug produced an
 e2e failure that only reproduced on the second-ever run on a machine.
 """
 
+import json
+import subprocess
 import sys
 import types
 from pathlib import Path
 
+import coverage
 import pytest
 
 from tests.e2e import _otto_subprocess
@@ -144,3 +147,73 @@ def test_both_builders_apply_the_core_helper(
     probe = {"COVERAGE_CORE": "sysmon"}
     assert otto_subprocess_env(xdir=tmp_path, extra_env=probe)["COVERAGE_CORE"] == "sysmon"
     assert coverage_subprocess_env(extra_env=probe)["COVERAGE_CORE"] == "sysmon"
+
+
+@pytest.mark.parametrize("measuring", [False, True])
+def test_a_child_measures_coverage_only_when_its_parent_does(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, measuring: bool
+) -> None:
+    """``COVERAGE_PROCESS_START`` reaches a child only from a measuring process (#1689).
+
+    Under ``--no-cov`` a measuring child wrote a data fragment that no combine
+    ever read, about a thousand of them per bed gate.
+    """
+    monkeypatch.setattr(
+        coverage.Coverage, "current", classmethod(lambda cls: object() if measuring else None)
+    )
+    expected = str(_otto_subprocess.COVERAGERC) if measuring else None
+    assert coverage_subprocess_env().get("COVERAGE_PROCESS_START") == expected
+    assert otto_subprocess_env(xdir=tmp_path).get("COVERAGE_PROCESS_START") == expected
+
+
+def test_this_process_measures_exactly_when_pytest_cov_does(
+    request: pytest.FixtureRequest,
+) -> None:
+    """The real link, unpatched: under ``--cov`` this process measures, under ``--no-cov`` not.
+
+    Were it broken towards "not measuring", every child's coverage would
+    vanish silently until the floor tripped. "pytest-cov measures" is that it
+    built a controller here (``--no-cov`` and a run without ``--cov`` build
+    none), not its ``started`` flag: under ``-n0`` the addopts'
+    ``--dist loadgroup`` gives this process pytest-cov's distributed-controller
+    engine, which starts coverage without setting that flag.
+    """
+    plugin = request.config.pluginmanager.getplugin("_cov")
+    pytest_cov_measures = getattr(plugin, "cov_controller", None) is not None
+    assert _otto_subprocess._measuring() is pytest_cov_measures
+
+
+_MEASURING_PROBE = """
+import json
+from coverage import Coverage
+from tests.e2e._otto_subprocess import _measuring
+
+seen = [_measuring()]
+cov = Coverage(data_file=None, config_file=False)
+cov.start()
+seen.append(_measuring())
+cov.stop()
+seen.append(_measuring())
+print(json.dumps(seen))
+"""
+
+
+def test_measuring_follows_coverage_s_own_start_and_stop() -> None:
+    """The real coverage API, in a clean interpreter: off, started, stopped.
+
+    A clean one because this process may itself be measured, and a second
+    started ``Coverage`` here would take over its tracer.
+    """
+    env = coverage_subprocess_env()
+    env.pop("COVERAGE_PROCESS_START", None)
+    result = subprocess.run(
+        [sys.executable, "-c", _MEASURING_PROBE],
+        cwd=str(_otto_subprocess.CHECKOUT_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout.strip().splitlines()[-1]) == [False, True, False]
