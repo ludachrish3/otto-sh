@@ -552,6 +552,39 @@ def test_a_dry_run_refuses_a_full_destination_like_a_run(
     assert (held / "keep.txt").exists()
 
 
+@pytest.mark.parametrize("dry", [False, True], ids=["run", "dry-run"])
+def test_a_directory_as_results_is_a_usage_error_before_any_test(
+    otto_test_cli, one_project, captured_run, tmp_path, dry
+):
+    """``--results DIR`` exits 2 naming the flag, from the run and the dry run (#1661)."""
+    one_project(files={"tests/test_d.py": "def test_d(): pass\n"})
+    target = tmp_path / "resdir"
+    target.mkdir()
+    argv = ["test", "test_d", "--results", str(target)]
+    result = otto_test_cli(["-n", *argv] if dry else argv)
+    flat = " ".join(result.output.replace("│", " ").split())
+    assert result.exit_code == 2, result.output
+    assert "--results" in flat
+    assert "is a directory" in flat
+    assert captured_run == []  # the preflight refused before run_tests recorded a run
+    assert list(target.iterdir()) == []
+
+
+def test_only_the_results_refusal_becomes_a_usage_error(otto_test_cli, one_project, monkeypatch):
+    """Another field refusal raised during the run (a reused cov dir's
+    CoverageInputError) is the run's own error, not exit 2 "Invalid value"."""
+    from otto.coverage.errors import CoverageInputError
+
+    def fake(names, **kw):
+        raise CoverageInputError("cov dir holds another run's capture", field="cov_dirs")
+
+    monkeypatch.setattr("otto.suite.run.run_tests", fake)
+    one_project(files={"tests/test_d.py": "def test_d(): pass\n"})
+    result = otto_test_cli(["test", "test_d"])
+    assert result.exit_code != 2, result.output
+    assert "Invalid value" not in result.output
+
+
 def test_a_dry_run_writes_no_results_or_monitor_file(otto_test_cli, one_project, tmp_path):
     one_project(files={"tests/test_d.py": "def test_d(): pass\n"})
     results = tmp_path / "out" / "junit.xml"

@@ -26,7 +26,7 @@ from collections.abc import Callable, Generator, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..errors import OttoError
+from ..errors import FieldError, OttoError
 from ..utils import Status
 
 if TYPE_CHECKING:
@@ -70,6 +70,54 @@ class NoTestsMatchedError(OttoError, ValueError):
 
     not_searched: "tuple[str, ...]" = ()
     """One line per project left out, already appended to the message; set by ``_no_tests``."""
+
+
+class ResultsPathError(FieldError, ValueError):
+    """``results`` names a path the run's JUnit file cannot be moved onto.
+
+    A :class:`ValueError` to a library caller, as the coverage
+    destination refusals are; a :class:`~otto.errors.FieldError` so the CLI
+    names ``--results`` as the hint and never rewrites the path in the text.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, field="results")
+
+
+def _results_file(results: str, project: str | None = None) -> Path:
+    """Return the JUnit file a ``results`` setting names, for the check and the write alike.
+
+    With *project* (a run that searches more than one project), each session
+    fans out from the same stem, ``PATH`` -> ``PATH_<project>``, so no
+    session's file overwrites another's.
+    """
+    path = Path(results)
+    return path.with_stem(f"{path.stem}_{project}") if project else path
+
+
+def _check_results_path(path: Path) -> None:
+    """Refuse a results *path* the session's JUnit file could not be renamed onto.
+
+    The file is written beside *path* as a hidden partial and renamed onto
+    it when the session ends, after every test has run, so a directory or an
+    unwritable parent is refused here instead. Touches nothing: a missing
+    parent is created at the run, so only its nearest existing ancestor must
+    be a writable directory. Best effort, as
+    :func:`otto.coverage.config.check_destination` is: ``os.access`` can be
+    wrong on NFS or under ACLs.
+    """
+    try:
+        if path.is_dir():
+            raise ResultsPathError(f"{path} is a directory, not a file to write the JUnit XML to.")
+        probe = path.absolute().parent
+        while not probe.exists() and not probe.is_symlink():
+            probe = probe.parent
+        if not probe.is_dir():
+            raise ResultsPathError(f"{path} cannot be written: {probe} is not a directory.")
+        if not os.access(probe, os.W_OK | os.X_OK):
+            raise ResultsPathError(f"{path} cannot be written: Permission denied.")
+    except OSError as e:
+        raise ResultsPathError(f"{path} cannot be written: {e.strerror or e}.") from e
 
 
 def _lexical_path(path: Path) -> Path:
@@ -513,13 +561,22 @@ def prepare_run(opts: RunOptions, *, dry_run: bool = False) -> None:
     never clears an ``overwrite_cov_dir``/``overwrite_cov_report_dir``
     destination. Both calls come before any host is touched.
 
+    The ``results`` file is checked too, under both modes and without
+    creating anything: it must not be a directory, and its directory (or the
+    nearest one that exists) must be writable, since the JUnit file is
+    renamed onto it only when the session ends.
+
     Raises:
         otto.coverage.config.DestinationError: a destination is not a
             directory, cannot be written, or is not empty without
             ``overwrite_*``, or the staged ``<cov_dir>/cov`` is a symlink.
         otto.params.OptionsValidationError: ``cov_tickets_json`` is set
             and no ``[coverage.tickets]`` table is configured.
+        ValueError: ``results`` is a directory or cannot be written (an
+            :class:`~otto.errors.OttoError` whose ``field`` is ``"results"``).
     """
+    if opts.results:
+        _check_results_path(_results_file(opts.results))
     if opts.cov_dir is not None or opts.cov_report_dir is not None:
         # Lazy: otto.coverage's package __init__ is the whole collection stack.
         from .. import layout
@@ -2009,13 +2066,13 @@ def run_tests(
         for project, known in zip(searched, _read_known(searched, home), strict=True):
             default_junit = log_dir / (f"junit_{project.name}.xml" if multi else "junit.xml")
             if opts.results and multi:
-                # A single explicit --results path would otherwise have every
-                # project's session overwrite the last one's junit output. Fan
-                # out from the same stem instead: PATH -> PATH_<project>.
-                results_source = Path(opts.results)
-                results_path = results_source.with_stem(f"{results_source.stem}_{project.name}")
+                # prepare_run checked PATH; each session writes PATH_<project>,
+                # which may itself be a directory. Checked here, before any
+                # session runs, so no project's tests run only to crash at the end.
+                results_path = _results_file(opts.results, project.name)
+                _check_results_path(results_path)
             else:
-                results_path = Path(opts.results) if opts.results else default_junit
+                results_path = _results_file(opts.results) if opts.results else default_junit
             setup = _RunSetup(
                 opts=opts,
                 results_path=results_path,

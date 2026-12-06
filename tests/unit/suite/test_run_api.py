@@ -1316,6 +1316,29 @@ def test_run_tests_multi_project_junit_fan_out(tmp_path, monkeypatch):
     ]
 
 
+def test_a_directory_at_one_projects_fanned_out_results_is_refused_before_any_session(
+    tmp_path, monkeypatch
+):
+    """``--results out/r.xml`` over two projects writes ``r_projectA.xml`` and
+    ``r_projectB.xml``. The preflight checks only ``r.xml``, so a directory at
+    ``r_projectB.xml`` must be refused before projectA's session runs, not
+    after it, when the rename onto it crashes (#1661)."""
+    projects = [
+        _stub_project(tmp_path, name=name, root=tmp_path / name, tests=[tmp_path / name / "tests"])
+        for name in ("projectA", "projectB")
+    ]
+    patch_bootstrap(monkeypatch, projects)
+    layouts = _captured_layouts(monkeypatch)
+    (tmp_path / "out" / "r_projectB.xml").mkdir(parents=True)
+
+    with pytest.raises(ValueError, match=r"r_projectB\.xml is a directory"):
+        run_tests(
+            run_options=RunOptions(markers="smoke", results=str(tmp_path / "out" / "r.xml")),
+            output_dir=tmp_path,
+        )
+    assert layouts == [], "no session may run before the refusal"
+
+
 def test_a_failure_in_one_project_is_not_hidden_by_another_projects_unstable_run(
     tmp_path, monkeypatch
 ):
