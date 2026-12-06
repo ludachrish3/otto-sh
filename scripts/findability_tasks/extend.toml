@@ -22,7 +22,7 @@ source = "a task for #1429's Extend lead lines: what a reader comes to that page
 [[task]]
 id = "drive-interactive-program"
 ask = "I need to drive an interactive program on a device: type something, wait for its prompt, then type again."
-answers = ["extend/sessions"]
+answers = ["extend/drive-an-application", "extend/sessions"]
 source = "a task for #1429's Extend lead lines: what a reader comes to that page for"
 
 [[task]]
@@ -46,5 +46,17 @@ source = "a task for #1582: parse= on run() and exec()"
 [[task]]
 id = "answer-program-question"
 ask = "I'm driving a database shell on a device from my test. One of its commands stops and asks \"are you sure? [y/N]\" before it goes on. How do I answer that?"
-answers = ["extend/sessions"]
+answers = ["extend/drive-an-application", "extend/sessions"]
 source = "a task for #1585: expects= on an application's cmd()"
+
+[[task]]
+id = "app-exit-status"
+ask = "My test drives a database shell on a device. After it finishes I need to know whether the program ended cleanly or with an error code. How?"
+answers = ["extend/drive-an-application"]
+source = "a task for the AppShell surface: exit_status and raise_for_status()"
+
+[[task]]
+id = "app-launch-arguments"
+ask = "The program my test drives needs a command-line option and an environment variable set when it starts. Where do I put them?"
+answers = ["extend/drive-an-application"]
+source = "a task for the AppShell surface: args= and env="
