@@ -54,7 +54,7 @@ from ..utils import Status
 from .log_haul import haul_globs
 
 if TYPE_CHECKING:
-    from ..result import CommandResult
+    from ..result import CommandResult, Results
     from .dev_tool import DevTool
     from .file_ops import PosixFileOps
     from .host import Host
@@ -1749,12 +1749,13 @@ def root_work(host: object, *, session_is_root: bool) -> RootWork:
 def live_root_work(host: "Host") -> RootWork:
     """Return :func:`root_work` for *host*'s live session (``host.root_work_needs_sudo()``).
 
-    A host with file commands but no privilege model has no sudo to ask for,
+    Read off the host, as :func:`elevates` reads ``configured_login_user``:
+    every :class:`~otto.host.privilege.PosixPrivilege` host answers it. A
+    host with file commands but no privilege model has no sudo to ask for,
     so its session counts as root.
     """
-    from .privilege import PosixPrivilege  # function-local: off the host import path
-
-    needs_sudo = isinstance(host, PosixPrivilege) and host.root_work_needs_sudo()
+    needs = getattr(host, "root_work_needs_sudo", None)
+    needs_sudo = bool(needs()) if callable(needs) else False
     return root_work(host, session_is_root=not needs_sudo)
 
 
@@ -1780,15 +1781,19 @@ def elevates(host: Any) -> bool:
     return root_work(host, session_is_root=is_root(login)).sudo
 
 
-async def run_root_work(host: "Host", command: str, *, timeout: float | None = None) -> Result:
+async def root_work_results(
+    host: "Host", command: str, *, timeout: float | None = None
+) -> "Results":
     """Run *command*, ONE simple root-only command otto wrote, as ``live_root_work`` says.
 
-    On a container, ``exec_own(..., user=ROOT_LOGIN)``; elsewhere
-    ``run_own(..., sudo=...)``, whose elevation prefixes the one command (the
-    sudo or su choice, the prompt, the password), so it must stay a single
-    simple command. Success; ``NotRun`` for a dry run's decline; else an
-    Error whose ``msg`` is :func:`failure_detail` of what the command said.
+    The one dispatch of root work on a host: on a container,
+    ``exec_own(..., user=ROOT_LOGIN)``; elsewhere ``run_own(..., sudo=...)``,
+    elevated only when the session is not already root. The elevation
+    prefixes the one command (the sudo or su choice, the prompt, the
+    password), so it must stay a single simple command. Returns what ran,
+    unread: a dry run's decline included. :func:`run_root_work` reads it.
     """
+    from ..result import Results
     from .host import exec_own, run_own  # function-local: off the host import path
 
     work = live_root_work(host)
@@ -1797,16 +1802,24 @@ async def run_root_work(host: "Host", command: str, *, timeout: float | None = N
             one = await exec_own(host, command, user=work.user)
         else:
             one = await exec_own(host, command, user=work.user, timeout=timeout)
-        status, first = one.status, one
-    else:
-        if timeout is None:
-            results = await run_own(host, command, sudo=work.sudo)
-        else:
-            results = await run_own(host, command, sudo=work.sudo, timeout=timeout)
-        status, first = results.status, (results[0] if len(results) else None)
+        return Results.collect(items=[one])
+    if timeout is None:
+        return await run_own(host, command, sudo=work.sudo)
+    return await run_own(host, command, sudo=work.sudo, timeout=timeout)
+
+
+async def run_root_work(host: "Host", command: str, *, timeout: float | None = None) -> Result:
+    """Run *command* as :func:`root_work_results` does, and read the outcome.
+
+    Success; ``NotRun`` for a dry run's decline; else an Error whose ``msg``
+    is :func:`failure_detail` of what the command said.
+    """
+    results = await root_work_results(host, command, timeout=timeout)
+    status = results.status
     # A declined command has no output to read: answer before touching it.
     if status is Status.NotRun or status.is_ok:
         return Result(status=status)
+    first = results[0] if len(results) else None
     output, retcode = (first.output, first.retcode) if first is not None else ("", -1)
     return Result(status=status, msg=failure_detail(output, retcode))
 

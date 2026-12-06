@@ -3302,13 +3302,12 @@ async def test_unload_dry_run_issues_rmmod_without_idempotency_check():
     The mocked ``run`` returns the DECLINE the real primitive now produces, not
     the old ``Skipped``/``retcode 0`` synthetic -- a stale double here would
     keep this green against a product that had stopped declining at all.
-    ``unload`` then reads that decline's value to build its failure message, so
-    the contract fires; the point of the test is that ``_loaded_modules`` was
-    never consulted, which the raise's own text proves.
+    ``unload`` answers that decline with ``NotRun``, as ``insmod`` does (#1699);
+    the point of the test is that ``_loaded_modules`` was never consulted.
     """
     from unittest.mock import AsyncMock, MagicMock
 
-    from otto.result import CommandNotRunError, NotRunResult, Results
+    from otto.result import NotRunResult, Results
     from otto.utils import Status
     from tests.conftest import active_context
 
@@ -3324,12 +3323,12 @@ async def test_unload_dry_run_issues_rmmod_without_idempotency_check():
         ]
     )
     host.run = AsyncMock(return_value=declined)
-    with active_context(dry_run=True), pytest.raises(CommandNotRunError) as exc:
-        await host.unload("foo")
+    with active_context(dry_run=True):
+        result = await host.unload("foo")
+    assert result.status is Status.NotRun
     host.run.assert_awaited_once()
     assert host.run.await_args.args[0] == "rmmod foo"
     host._loaded_modules.assert_not_awaited()  # idempotency check skipped in dry-run
-    assert "rmmod foo" in str(exc.value)
 
 
 # ---------------------------------------------------------------------------

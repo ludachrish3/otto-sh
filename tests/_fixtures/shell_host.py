@@ -35,6 +35,10 @@ class ShellHost:
     ``("exec" | "run", command)`` in order.
     """
 
+    def root_work_needs_sudo(self) -> bool:
+        """Stands for a non-root session: root work runs elevated (``live_root_work``)."""
+        return True
+
     def __init__(self, bin_dir: Path | None = None, noise: str = "", host_id: str = "h1"):
         self.id = host_id
         self.calls: list[tuple[str, str]] = []

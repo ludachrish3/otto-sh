@@ -34,6 +34,10 @@ def _entry(**params):
 class _KmodHost(SimpleNamespace):
     """A Unix-host double: load/unload/lsmod verbs plus run()/exec() recorders."""
 
+    def root_work_needs_sudo(self) -> bool:
+        """Stands for a non-root session: root work runs elevated (``live_root_work``)."""
+        return True
+
     def __init__(self, *, loaded=(), run_status=Status.Success, run_value="", **attrs):
         super().__init__(**attrs)
         self.id = attrs.get("id", "test1")

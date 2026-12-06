@@ -1745,16 +1745,31 @@ class TestThePrimitiveDeclinesInsteadOfAnswering:
         # guard in front of it is what keeps the logic from running at all --
         # the third of the three honest behaviours.
         #
-        # The raise IS the contract here (spec section 4: the PARSE class
-        # breaks loudly); WHICH command it names is the discriminator. Drop
-        # the guard and the message names `cat /proc/modules` instead.
-        with active_context(dry_run=True), pytest.raises(CommandNotRunError) as exc:
-            await _unix().unload("dummy_mod")
+        # `unload` declines with NotRun, as `insmod` does (#1699): the would-be
+        # `rmmod` is the command it reached for. Drop the guard and it reads
+        # the module list first (and reading a declined list raises).
+        host = _unix()
+        real_read = host._loaded_modules
+        reads: list[int] = []
+        asked: list[str] = []
+        real_run = host.run
 
-        assert "rmmod dummy_mod" in str(exc.value)
-        assert "/proc/modules" not in str(exc.value), (
-            "a dry-run unload consulted the module list it must never ask for"
-        )
+        async def recording_read():
+            reads.append(1)
+            return await real_read()
+
+        async def recording_run(cmd, *args, **kwargs):
+            asked.append(cmd)
+            return await real_run(cmd, *args, **kwargs)
+
+        host._loaded_modules = recording_read
+        host.run = recording_run
+        with active_context(dry_run=True):
+            result = await host.unload("dummy_mod")
+
+        assert result.status is Status.NotRun
+        assert reads == [], "a dry-run unload consulted the module list it must never ask for"
+        assert asked == ["rmmod dummy_mod"]
 
 
 class _RecordingPowerController(PowerController):

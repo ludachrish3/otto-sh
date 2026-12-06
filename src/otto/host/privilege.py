@@ -62,7 +62,6 @@ from .host import (
     ElevatedCommand,
     is_dry_run,
     refuse_declined_elevation,
-    run_own,
 )
 from .identity import ROOT_LOGIN, is_root
 from .login_proxy import (
@@ -90,19 +89,20 @@ async def run_sh_elevated(host: "Host", script: str, *, timeout: float | None = 
     tail and ``_elevate`` appends the command to it raw, so a script with a
     redirection, a pipe or a ``||`` would otherwise run only its first word
     elevated (``echo 1 > /sys/x`` would open the file as the session user).
-    The script is quoted once, with :func:`shlex.quote`, and run through
-    :func:`~otto.host.host.run_own` with ``sudo=True``: the host's ``run``,
-    whose ``_elevate`` decides the mechanism, with the command typed as
-    otto's own, so no alias of the user's reaches the ``sh`` or the ``sudo``.
+    The script is quoted once, with :func:`shlex.quote`, and run as root
+    work runs on *host* (``otto.host.product.root_work_results``):
+    elevated only when the session is not already root, through the host's
+    ``run``, whose ``_elevate`` decides the mechanism, with the command typed
+    as otto's own, so no alias of the user's reaches the ``sh`` or the
+    ``sudo``. On a container it runs as root through a one-shot ``exec``.
 
-    Returns that ``run``'s :class:`~otto.result.Results` unchanged: a
+    Returns that run's :class:`~otto.result.Results` unchanged: a
     ``--dry-run`` decline (:attr:`~otto.utils.Status.NotRun`) is passed
     through as-is, and each caller keeps its own message for a failure.
     """
-    command = f"sh -c {shlex.quote(script)}"
-    if timeout is None:
-        return await run_own(host, command, sudo=True)
-    return await run_own(host, command, sudo=True, timeout=timeout)
+    from .product import root_work_results  # function-local: off the host import path
+
+    return await root_work_results(host, f"sh -c {shlex.quote(script)}", timeout=timeout)
 
 
 _logger = logging.getLogger(__name__)

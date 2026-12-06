@@ -62,6 +62,10 @@ class _DockerHost(SimpleNamespace):
         self.put = AsyncMock(return_value=Result(status=Status.Success, value={}))
         self.get = AsyncMock(return_value=Result(status=Status.Success, value={}))
 
+    def root_work_needs_sudo(self) -> bool:
+        """Stands for a non-root session: root work runs elevated."""
+        return True
+
     def _answer(self, cmd: str) -> tuple[Status, str]:
         for needle, (status, output) in self.answers.items():
             if needle in cmd:

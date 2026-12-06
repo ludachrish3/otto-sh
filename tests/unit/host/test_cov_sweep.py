@@ -35,6 +35,10 @@ def _product(name: str, cov_dir: str | Path):
 class _ScriptedHost:
     """Host double answering ``exec`` with canned results; ``run`` must never be called."""
 
+    def root_work_needs_sudo(self) -> bool:
+        """Stands for a non-root session: root work runs elevated (``live_root_work``)."""
+        return True
+
     def __init__(self, *answers):
         self.id = "h1"
         self.calls: list[tuple[str, str]] = []
