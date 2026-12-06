@@ -126,8 +126,11 @@ def get_user_compose_project(*, project_name: str, suffix: str | None = None) ->
     """Return a compose project name unique enough to coexist with other runs.
 
     Format: ``otto-<project>-<suffix>``. *suffix* defaults to the OS username,
-    or ``OTTO_COMPOSE_SUFFIX`` if set in the environment. Lowercase only —
-    compose project names must be lowercase.
+    or ``OTTO_COMPOSE_SUFFIX`` if set in the environment. Both segments are
+    slugged by :func:`use_case_project`'s rule (:func:`_slug_segment`): docker
+    requires ``-p`` to match ``[a-z0-9][a-z0-9_-]*``, so a login of
+    ``"first.last"`` gives ``otto-<project>-first-last``. The fixed ``otto-``
+    prefix keeps the leading character legal.
     """
     # Deferred import: otto.models.settings pulls pydantic_settings + dotenv (26
     # modules) and `otto docker --help` never resolves a project name (import
@@ -137,7 +140,7 @@ def get_user_compose_project(*, project_name: str, suffix: str | None = None) ->
     # Fresh OttoEnvSettings() (not the get_env() singleton) so OTTO_COMPOSE_SUFFIX
     # is re-read each call — callers/tests set it per-invocation.
     raw_suffix = suffix or OttoEnvSettings().compose_suffix or invoking_user_label()
-    return f"otto-{project_name}-{raw_suffix}".lower()
+    return "-".join(_slug_segment(part) for part in ("otto", project_name, raw_suffix))
 
 
 def _slug_segment(name: str) -> str:

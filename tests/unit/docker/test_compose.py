@@ -226,6 +226,25 @@ def test_compose_project_honors_env_override(monkeypatch):
     assert get_user_compose_project(project_name="project1") == "otto-project1-ci-7"
 
 
+def test_compose_project_slugs_a_dotted_login(monkeypatch):
+    """#1659: a login of ``first.last`` must not reach ``-p`` unslugged.
+
+    Docker requires ``-p`` to match ``[a-z0-9][a-z0-9_-]*``; the per-project
+    name follows the same slug rule as :func:`use_case_project`.
+    """
+    monkeypatch.setenv("OTTO_COMPOSE_SUFFIX", "first.last")
+    project = get_user_compose_project(project_name="project1")
+    assert project == "otto-project1-first-last"
+    assert re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project), project
+
+
+def test_compose_project_slugs_every_segment(monkeypatch):
+    """The project segment and an explicit suffix are slugged by the same rule."""
+    monkeypatch.delenv("OTTO_COMPOSE_SUFFIX", raising=False)
+    project = get_user_compose_project(project_name="My Proj.2", suffix="First.Last")
+    assert project == "otto-my-proj-2-first-last"
+
+
 # ---------------------------------------------------------------------------
 # use_case_project (spec §9)
 # ---------------------------------------------------------------------------
