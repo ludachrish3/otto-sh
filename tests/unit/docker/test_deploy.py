@@ -2259,13 +2259,15 @@ async def test_a_deploy_adds_only_the_receipt_transfer(single):
         return None
 
     baseline = _wire(_host("test3", "10.10.200.13"))
-    with (
-        _install(_lab(baseline), [single.project]),
-        patch.object(deploy_mod, "write_receipt", side_effect=_no_receipt),
-    ):
-        await deploy("integration", parent="test3")
-    with _install(single.lab, [single.project]):
-        await deploy("integration", parent="test3")
+    # The same staging claim token both times, so the two runs' commands compare.
+    with patch("otto.docker.staging.secrets.token_hex", return_value="c0ffee"):
+        with (
+            _install(_lab(baseline), [single.project]),
+            patch.object(deploy_mod, "write_receipt", side_effect=_no_receipt),
+        ):
+            await deploy("integration", parent="test3")
+        with _install(single.lab, [single.project]):
+            await deploy("integration", parent="test3")
 
     assert single.host.commands == baseline.commands  # type: ignore[attr-defined]
     before = [(n, d) for n, d, _t in baseline.staged]  # type: ignore[attr-defined]

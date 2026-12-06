@@ -38,7 +38,10 @@ Who removes what, under the private root:
   ``docker build`` has run, and the dirs that leaves empty. Best-effort: a
   failed removal is a warning, and the next stage recovers from it.
 - ``compose/`` of a stack — emptied and re-created by each staging of the
-  stack's compose files (:func:`stage_compose_files`, :func:`stage_use_case`).
+  stack's compose files (:func:`stage_compose_files`, :func:`stage_use_case`),
+  and removed by the rollback of a failed start only when no other start of
+  the stack holds a claim (``compose.start.d/``, :func:`claim_compose_dir`)
+  and the stack has no container.
 - the whole ``<key>/`` tree of a compose stack — never ``down``: it is the
   record a later ``down`` reads back to scope what it removes.
 - every tree a project owns — ``otto run cleanup``, through
@@ -545,8 +548,12 @@ def direct_names_command(path: Path) -> str:
     )
 
 
-def stack_cleanup_command(root: Path, project: str) -> str:
+def stack_cleanup_command(root: Path, project: str, *, path: "Path | None" = None) -> str:
     """Return :func:`cleanup_command` guarded by the stack's own container check, as one command.
+
+    *path* narrows the removal to one directory of *project*'s tree, such as
+    its compose directory (:func:`compose_dir`), under the same check; by
+    default the whole tree goes.
 
     The survey (:func:`~otto.docker.compose.staging_to_remove`) decides which
     trees to remove, but runs before the removal, as separate commands. A
@@ -560,9 +567,121 @@ def stack_cleanup_command(root: Path, project: str) -> str:
     """
     from ..host.docker_host import stack_containers_command  # lazy: only cleanup needs it
 
+    removal = f"rm -rf {path_operand(path)}" if path is not None else cleanup_command(root, project)
     return (
         f"if c=$({stack_containers_command(project, all=True)}); then "
-        f'if [ -z "$c" ]; then {cleanup_command(root, project)}; else echo {STAGING_KEPT}; fi; '
+        f'if [ -z "$c" ]; then {removal}; else echo {STAGING_KEPT}; fi; '
+        f"else echo {STAGING_UNREADABLE}; fi"
+    )
+
+
+def start_claims_dir(root: Path, project: str) -> Path:
+    """Where the starts of *project* that are under way hold their claims, one file each.
+
+    Inside the stack's tree, so the cleanup that removes the tree
+    (:func:`cleanup_command`) removes every claim with it, a stale one too.
+    """
+    return compose_staging_root(root, project) / "compose.start.d"
+
+
+def start_claim_path(root: Path, project: str, token: str) -> Path:
+    """Return the claim file of the start of *project* that claimed as *token*."""
+    return start_claims_dir(root, project) / token
+
+
+def new_claim_token() -> str:
+    """Return a fresh token for :func:`claim_compose_dir`.
+
+    A start takes its token BEFORE it claims, so the ``finally`` that
+    releases the claim holds the token even when the start is cancelled
+    while the claim is being written: a claim nobody holds the token of
+    would stay behind as a stale one.
+    """
+    return secrets.token_hex(8)
+
+
+async def claim_compose_dir(parent: Host, project: str, token: "str | None" = None) -> str:
+    """Add a claim for a start of *project* that is about to stage; return its token.
+
+    Every start adds its own claim file under :func:`start_claims_dir` BEFORE
+    it stages anything and keeps it until its start has ended
+    (:func:`release_compose_claim`), success or failure. A rollback removes
+    the compose directory only when its own claim was the last one and the
+    stack has no container (:func:`rolled_back_staging_command`), so a
+    concurrent start of the same stack that has claimed (and so maybe staged)
+    but not yet run ``up`` keeps its files whichever start claimed first
+    (#1659). A start that crashed with its claim in place leaves the files
+    staged for good: the safe way to fail, until cleanup removes the tree.
+
+    *token* is the start's own, from :func:`new_claim_token`; a fresh one
+    is made when it is omitted.
+
+    The claim is made a second time if the first one lost the directory to
+    a rollback's ``rmdir`` between the ``mkdir`` and the write. The file is
+    made with ``touch``, not a ``:`` redirection: a failed redirection on
+    a special builtin ends a POSIX ``sh`` (dash, ash) before the retry.
+
+    Raises:
+        HostCommandError: the claim could not be written; staging would
+            not have fared better.
+    """
+    root = await ensure_private_root(parent)
+    token = token or new_claim_token()
+    claim = start_claim_path(root, project, token)
+    once = f"{make_dir_command(claim.parent)} && touch {path_operand(claim)}"
+    written = await exec_own(parent, f"{{ {once}; }} 2>/dev/null || {{ {once}; }}")
+    if not written.status.is_ok:
+        raise _staging_failure(
+            written, f"failed to claim the compose staging of {project}: {written.output}"
+        )
+    return token
+
+
+async def release_compose_claim(parent: Host, project: str, token: str) -> None:
+    """Remove the claim *token* of a start of *project* that has ended; never raises.
+
+    A claim that cannot be removed stays behind as a stale one, which only
+    keeps the staging from a later rollback: it is logged, never raised,
+    because the start's own outcome is the one to report.
+    """
+    try:
+        root = await ensure_private_root(parent)
+        removed = await exec_own(parent, rm_f_command(start_claim_path(root, project, token)))
+    except Exception as e:  # noqa: BLE001 — the start's own outcome is the one to report
+        logger.warning(f"[docker] the staging claim of {project} could not be released: {e}")
+        return
+    if not removed.status.is_ok:
+        logger.warning(
+            f"[docker] the staging claim of {project} could not be released: {removed.output}"
+        )
+
+
+def rolled_back_staging_command(root: Path, project: str, token: str) -> str:
+    """Return the removal of *project*'s compose directory by the start that claimed as *token*.
+
+    One shell command. It removes the start's own claim, then asks for the
+    stack's containers (``docker ps``, the slow step), and only then, as the
+    last test before the ``rm -rf``, removes the claims directory with
+    ``rmdir``, which succeeds only when no other claim is in it. Any other
+    claim, any container, or a listing it cannot read keeps the files, and
+    the command prints :data:`STAGING_KEPT` (or :data:`STAGING_UNREADABLE`).
+
+    The window that remains is the gap between the ``rmdir`` and the
+    ``rm -rf`` that follows it in the same shell: a start that claims and
+    begins staging inside it loses its files, and fails on them loudly. A
+    claim made while ``docker ps`` runs is seen, because the claim test
+    comes after it.
+    """
+    from ..host.docker_host import stack_containers_command  # lazy: only a rollback needs it
+
+    claims = path_operand(start_claims_dir(root, project))
+    own = rm_f_command(start_claim_path(root, project, token))
+    return (
+        f"{own}; "
+        f"if c=$({stack_containers_command(project, all=True)}); then "
+        f'if [ -n "$c" ]; then echo {STAGING_KEPT}; '
+        f"elif rmdir {claims} 2>/dev/null; then rm -rf {path_operand(compose_dir(root, project))}; "
+        f"else echo {STAGING_KEPT}; fi; "
         f"else echo {STAGING_UNREADABLE}; fi"
     )
 

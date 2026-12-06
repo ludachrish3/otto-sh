@@ -1408,6 +1408,8 @@ env = { OTTO_COMPOSE_SUFFIX = "docs" }
 argv = ["{otto}", "--lab", "example_lab", "docker", "compose", "up", "quickstart"]
 redact = [
     ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
+    # A start's staging claim (#1659) is named by a fresh random token.
+    ["compose\\.start\\.d/[0-9a-f]{16}", "compose.start.d/<token>"],
     ["otto-fetch-[0-9a-f]{11}\\n( +)[0-9a-f]\\.[A-Za-z0-9]{6}", "otto-fetch-<id>\\n\\1.<tmp>"],
     ["\\b[0-9a-f]{64}\\b", "<id>"],
     ["\\b[0-9a-f]{32}\\b", "<uuid>"],

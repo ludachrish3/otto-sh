@@ -519,7 +519,15 @@ A `down` leaves the staged files in place: the next `down` reads the same
 files back, so it removes nothing the first one kept. `otto run cleanup`
 removes a project's staging once its stack has no containers left (see
 [What `cleanup` takes off the lab](../run/defaults.md#what-cleanup-takes-off-the-lab));
-until then the files stay readable only by your account.
+until then the files stay readable only by your account. A start that fails
+is the exception: once its rollback has taken the stack down, it removes the
+compose files that start wrote, under the same no-containers-left check, and
+only when no other start of the same stack is under way: each start adds a
+claim (a file under `compose.start.d/`, next to `compose/`) before it stages
+and removes it when it ends, so a concurrent start whose `up` has not run yet
+keeps its files. A start that crashed leaves its claim behind, which keeps the
+files until `otto run cleanup` removes the stack's tree, claims included. Build inputs
+staged under the same key are left alone.
 
 ### Staging left by otto 0.17
 
