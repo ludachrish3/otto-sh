@@ -1,5 +1,7 @@
 """Artifact directories mirror the pytest test ID (spec §5.3; Review Focus 5)."""
 
+import re
+
 import pytest
 
 from tests.unit.suite._inner import run_inner
@@ -107,17 +109,79 @@ def test_a_single_iteration_is_still_iteration_1(pytester, otto_plugins, otto_ou
     ("name", "expected"),
     [
         ("test_foo[router-True]", "test_foo_router-True_"),
-        ("test/foo", "test_foo"),
-        ('a[b]<c>d:e"f|g?h*i\\j/k', "a_b__c_d_e_f_g_h_i_j_k"),
         ("test_simple_name", "test_simple_name"),
         ("", ""),
         ("test_foo-bar_baz", "test_foo-bar_baz"),
     ],
 )
-def test_sanitize_node_name_replaces_only_filesystem_unsafe_characters(name, expected):
+def test_sanitize_node_name_keeps_a_safe_name_readable(name, expected):
+    """A plain name, or a parametrized one whose id is already safe, maps one-to-one."""
     from otto.suite.layout import sanitize_node_name
 
     assert sanitize_node_name(name) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "readable"),
+    [
+        ("test/foo", "test_foo"),
+        ('a[b]<c>d:e"f|g?h*i\\j/k', "a_b__c_d_e_f_g_h_i_j_k"),
+        ("test_x[a/b]", "test_x_a_b_"),
+        ("test_x[a[b]", "test_x_a_b_"),
+    ],
+)
+def test_sanitize_node_name_tags_a_lossy_name_with_a_hash(name, readable):
+    """A lossy name keeps its readable form and gains a short hash of the original."""
+    from otto.suite.layout import sanitize_node_name
+
+    assert re.fullmatch(re.escape(readable) + r"-[0-9a-f]{8}", sanitize_node_name(name))
+
+
+def test_sanitize_node_name_never_maps_two_ids_to_one_directory():
+    """Issue #1673: ``a/b``, ``a:b`` and ``a_b`` all used to become ``test_x_a_b_``."""
+    from otto.suite.layout import sanitize_node_name
+
+    names = [f"test_x[{v}]" for v in ("a/b", "a:b", "a_b", "a]b", "a[b", "a?b", "a\\b")]
+    assert len({sanitize_node_name(name) for name in names}) == len(names)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["test_long[" + "x" * 300 + "]", "test_long[" + "\u00e9" * 200 + "]"],
+    ids=["ascii", "multibyte"],
+)
+def test_sanitize_node_name_shortens_a_long_name(name):
+    """Issue #1673: a ~300-byte id made ``mkdir`` fail (ENAMETOOLONG); now it is cut and hashed."""
+    from otto.suite.layout import MAX_NODE_NAME_BYTES, sanitize_node_name
+
+    short = sanitize_node_name(name)
+    assert len(short.encode()) <= MAX_NODE_NAME_BYTES
+    assert re.fullmatch(r"test_long_.*-[0-9a-f]{8}", short)
+    assert short != sanitize_node_name(name[:-2] + "y]")
+
+
+_COLLIDE_BODY = """
+import pytest
+
+@pytest.mark.parametrize("v", ["a/b", "a:b", "a_b"])
+def test_collide(v, test_dir):
+    (test_dir / "out.txt").write_text(v)
+
+@pytest.mark.parametrize("v", ["x" * 300])
+def test_long(v, test_dir):
+    assert test_dir.is_dir()
+"""
+
+
+def test_parametrized_test_dirs_neither_collide_nor_overflow(
+    pytester, otto_plugins, otto_output_dir
+):
+    """Issue #1673, end to end: three distinct dirs, and a 300-char id sets up fine."""
+    run_inner(pytester, otto_plugins, test_collide_ids=_COLLIDE_BODY).assert_outcomes(passed=4)
+    written = sorted(
+        p.read_text() for p in (otto_output_dir / "test_collide_ids").glob("*/out.txt")
+    )
+    assert written == ["a/b", "a:b", "a_b"]
 
 
 def test_module_dir_falls_back_to_the_stem_with_no_test_roots(tmp_path):
