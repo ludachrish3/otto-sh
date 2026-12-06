@@ -285,8 +285,10 @@ hand out mirror each test's pytest ID:
 ### Repeating a test
 
 `--iterations` repeats each test N times inside a single setup/teardown cycle;
-`--duration` repeats for N seconds in the same cycle. Given both, testing stops
-at whichever limit is reached first. `--threshold` sets the minimum per-test
+`--duration` repeats for N seconds in the same cycle, counted from the first
+run of the test body, after its setup: a slow setup does not use the duration
+up, and the body always runs at least once. Given both, testing stops at
+whichever limit is reached first. `--threshold` sets the minimum per-test
 pass rate the repeated run must clear:
 
 ```bash
