@@ -8,10 +8,14 @@ No VM and no tracer: each test drives a real :class:`coverage.Coverage` over a
 throwaway ``tmp_path`` data file. Coverage is deliberately never ``start()``-ed
 so these tests can't nest a second tracer inside the suite's own coverage run —
 the pre-init path exercises only the data-file/SQLite machinery, which needs no
-collector.
+collector. The one test that needs a measuring process runs it as a child
+pytest, so its tracer never nests in this one.
 """
 
+import os
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 
 import coverage
@@ -24,6 +28,7 @@ from tests._fixtures._coverage_preinit import (
     force_coverage_schema_init,
     preinit_failure_message,
 )
+from tests._fixtures.paths import CHECKOUT_ROOT
 
 
 def _fresh_cov(tmp_path: Path) -> coverage.Coverage:
@@ -121,34 +126,39 @@ def _fake_config(controller: object) -> object:
     return _Config()
 
 
-def test_active_pytest_cov_returns_started_controller_cov() -> None:
-    """A started controller yields its ``Coverage`` object.
+def test_active_pytest_cov_returns_the_controller_s_cov() -> None:
+    """A controller yields its ``Coverage`` object.
 
-    Pins the attribute walk (``cov_controller.started`` / ``.cov``); a bad edit
-    to it would silently disarm the pre-init, and this fails if the walk breaks.
+    Pins the attribute walk (``cov_controller.cov``); a bad edit to it would
+    silently disarm the pre-init, and this fails if the walk breaks.
     """
     sentinel = object()
 
     class _Controller:
-        started = True
         cov = sentinel
 
     assert active_pytest_cov(_fake_config(_Controller())) is sentinel
 
 
-def test_active_pytest_cov_none_when_controller_not_started() -> None:
-    """An unstarted controller (a distributed run's in-process master) yields None.
+def test_active_pytest_cov_ignores_the_started_flag() -> None:
+    """A controller that never set ``started`` still yields its ``Coverage`` (#1702).
 
-    ``started`` is False there, and that is the same flag pytest-cov's per-test
-    context switch checks — so skipping the pre-init is correct: no context
-    writes happen, so there is no schema-init race in that process.
+    That is the ``-n0`` process of a serial ``--cov`` leg: the addopts'
+    ``--dist loadgroup`` gives it pytest-cov's distributed-controller engine,
+    which starts coverage without setting the flag, and it runs every test.
     """
+    sentinel = object()
 
     class _Controller:
         started = False
-        cov = object()
+        cov = sentinel
 
-    assert active_pytest_cov(_fake_config(_Controller())) is None
+    assert active_pytest_cov(_fake_config(_Controller())) is sentinel
+
+
+def test_active_pytest_cov_none_without_a_controller() -> None:
+    """``--no-cov`` leaves the plugin registered with no controller: skip."""
+    assert active_pytest_cov(_fake_config(None)) is None
 
 
 def test_worker_data_file_preinited_under_real_coverage(request: pytest.FixtureRequest) -> None:
@@ -176,6 +186,71 @@ def test_worker_data_file_preinited_under_real_coverage(request: pytest.FixtureR
     db_path = Path(cov.get_data().data_filename())
     assert db_path.exists()
     assert _context_table_usable(db_path)
+
+
+_PREINIT_PROBE = (
+    f"{Path(__file__).resolve().relative_to(CHECKOUT_ROOT).as_posix()}"
+    f"::{test_worker_data_file_preinited_under_real_coverage.__name__}"
+)
+
+
+def test_the_pre_init_arms_in_a_serial_cov_process(tmp_path: Path) -> None:
+    """Under ``-n0 --cov`` the end-to-end test above runs and passes, not skips (#1702).
+
+    The serial ``--cov`` legs run with ``-n0`` beside the addopts'
+    ``--dist loadgroup``, which gives that one process pytest-cov's
+    distributed-controller engine. A child pytest reproduces exactly that, with
+    its data file under ``tmp_path`` so no fragment joins this run's own.
+    """
+    rc = tmp_path / "coveragerc"
+    rc.write_text(
+        f"[run]\nsource = otto\nbranch = true\nparallel = true\n"
+        f"data_file = {tmp_path / '.coverage'}\n"
+    )
+    # This run's own xdist and coverage settings stay out of the child (a
+    # COVERAGE_FILE would point its start-time erase at this run's data); the
+    # per-process temp root the root conftest set stays in.
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not (key.startswith("PYTEST_") and key != "PYTEST_DEBUG_TEMPROOT")
+        and not key.startswith("COVERAGE_")
+    }
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            # The serial legs' options, spelled out: the addopts' report would
+            # analyse every otto file, and their own "--cov-report=" does not
+            # cancel it. "--dist loadgroup" is what picks the engine.
+            "-o",
+            "addopts=",
+            "-p",
+            "no:tach",
+            "--cov=otto",
+            "--dist",
+            "loadgroup",
+            "-n0",
+            f"--cov-config={rc}",
+            "--cov-report=",
+            "--cov-fail-under=0",
+            "-p",
+            "no:cacheprovider",
+            "-q",
+            "-rs",
+            _PREINIT_PROBE,
+        ],
+        cwd=CHECKOUT_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert "1 passed" in output, output
 
 
 def test_force_reports_failure_detail_instead_of_raising() -> None:
@@ -260,7 +335,6 @@ def test_collection_hook_stashes_armed_failure_with_detail() -> None:
             raise RuntimeError("stash-detail pin")
 
     class _Controller:
-        started = True
         cov = _RaisingCov()
 
     config = _fake_config(_Controller())

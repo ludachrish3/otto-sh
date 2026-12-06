@@ -68,21 +68,25 @@ PREINIT_OUTCOME: "pytest.StashKey[PreinitOutcome]" = pytest.StashKey()
 def active_pytest_cov(config) -> "coverage.Coverage | None":
     """Return the ``Coverage`` object pytest-cov is measuring with, or ``None``.
 
-    ``None`` whenever pytest-cov has not marked coverage *started* in this
-    process: a bare ``pytest`` run without ``--cov``, ``--no-cov``, or a
-    distributed run's in-process controller (which builds a ``Coverage`` but
-    never flips ``started``). That ``started`` flag is the same one pytest-cov's
-    per-test context switch checks, so a ``None`` here means no per-test context
-    writes happen either — the pre-init is skipped exactly where there is no
-    schema-init race to close.
+    ``None`` when pytest-cov built no controller in this process: a bare
+    ``pytest`` run without ``--cov``, or ``--no-cov``. Every pytest-cov engine
+    starts its ``Coverage`` when it builds the controller, so a controller with
+    a ``Coverage`` means this process measures.
+
+    Not keyed on the controller's ``started`` flag (#1702). The addopts'
+    ``--dist loadgroup`` makes pytest-cov pick its distributed-controller
+    engine before xdist turns ``-n0`` into a plain run, and that engine starts
+    coverage without setting the flag. So the one ``-n0`` process that runs
+    every test of a serial ``--cov`` leg read as not measuring, and the
+    pre-init never armed there. A real xdist run's controller process also has
+    such an engine, but during a test run it collects nothing, so the
+    collection-finish hook does not run in it.
     """
     manager = config.pluginmanager
     if not manager.hasplugin("_cov"):
         return None
     plugin = manager.getplugin("_cov")
     controller = getattr(plugin, "cov_controller", None)
-    if controller is None or not getattr(controller, "started", False):
-        return None
     return getattr(controller, "cov", None)
 
 
@@ -134,8 +138,8 @@ def preinit_failure_message(outcome: "PreinitOutcome | None") -> "str | None":
 
     * ``None`` (hook never stashed — the collection-finish hook is gone or
       broken): fail; that is the silent-disarm shape.
-    * not armed (bare ``pytest`` / ``--no-cov`` / in-process controller): no
-      context writes happen, so there is no race to close — quiet.
+    * not armed (bare ``pytest`` / ``--no-cov``): coverage is not measuring
+      here, so there is no race to close — quiet.
     * armed, no error: the schema is in place — quiet.
     * armed with an error: fail, carrying the recorded traceback.
     """

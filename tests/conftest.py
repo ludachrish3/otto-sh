@@ -391,9 +391,10 @@ def pytest_collection_finish(session):  # type: ignore[no-untyped-def]
     failure that has repeatedly aborted ``make release`` at ``make nox`` on the
     newest-Python ``tests_all`` leg (see
     :mod:`tests._fixtures._coverage_preinit` for the mechanism). A no-op when
-    pytest-cov has not started coverage in this process (bare ``pytest``,
-    ``--no-cov``, or a distributed run's in-process controller) — which is also
-    where no per-test context writes happen, so there is no race to close.
+    pytest-cov is not measuring in this process (bare ``pytest`` or
+    ``--no-cov``), where there is no coverage data file and so no race to
+    close. An xdist controller collects nothing during a test run, so it
+    does not get here.
 
     The outcome is stashed so ``test_coverage_schema_preinit`` can prove the
     hook actually ran and armed (a "schema exists" check alone can't — coverage
