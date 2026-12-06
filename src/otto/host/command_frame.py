@@ -273,6 +273,11 @@ class SessionMarkers:
 
     See :meth:`CommandFrame.restore_line`."""
 
+    prefix: str
+    """The fixed start every marker of the session shares — ``__OTTO_<id>_``.
+
+    A read never answers a caller's ``expects`` from text that begins with it."""
+
     @classmethod
     def for_session(cls, *, session_id: str) -> "SessionMarkers":
         """Build the marker set for a session id.
@@ -283,13 +288,15 @@ class SessionMarkers:
         split or glob. Not validated here; every id otto mints is a
         truncated ``uuid4().hex``.
         """
+        prefix = f"__OTTO_{session_id}_"
         return cls(
-            begin=f"__OTTO_{session_id}_BEGIN__",
-            end_prefix=f"__OTTO_{session_id}_END__",
-            ready=f"__OTTO_{session_id}_{READY_SUFFIX}",
-            recover=f"__OTTO_{session_id}_{RECOVER_SUFFIX}",
-            saved=f"__OTTO_{session_id}_SAVED__",
-            restored=f"__OTTO_{session_id}_{RESTORED_SUFFIX}",
+            begin=f"{prefix}BEGIN__",
+            end_prefix=f"{prefix}END__",
+            ready=f"{prefix}{READY_SUFFIX}",
+            recover=f"{prefix}{RECOVER_SUFFIX}",
+            saved=f"{prefix}SAVED__",
+            restored=f"{prefix}{RESTORED_SUFFIX}",
+            prefix=prefix,
         )
 
 

@@ -1030,6 +1030,7 @@ member	otto.host.command_frame:SessionMarkers.__hash__	method	sync	-
 member	otto.host.command_frame:SessionMarkers.begin	field
 member	otto.host.command_frame:SessionMarkers.end_prefix	field
 member	otto.host.command_frame:SessionMarkers.for_session	classmethod	sync	KO:session_id:-
+member	otto.host.command_frame:SessionMarkers.prefix	field
 member	otto.host.command_frame:SessionMarkers.ready	field
 member	otto.host.command_frame:SessionMarkers.recover	field
 member	otto.host.command_frame:SessionMarkers.restored	field
@@ -3272,6 +3273,7 @@ member	otto.host:SessionMarkers.__hash__	method	sync	-
 member	otto.host:SessionMarkers.begin	field
 member	otto.host:SessionMarkers.end_prefix	field
 member	otto.host:SessionMarkers.for_session	classmethod	sync	KO:session_id:-
+member	otto.host:SessionMarkers.prefix	field
 member	otto.host:SessionMarkers.ready	field
 member	otto.host:SessionMarkers.recover	field
 member	otto.host:SessionMarkers.restored	field

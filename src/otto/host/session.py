@@ -188,6 +188,15 @@ class _CredentialRefusedError(Exception):
 _SESSION_ID_LEN = 12
 
 # Log-preview truncation limits to keep debug output readable.
+_MARKER_START_SHORTEST = 3
+"""How long the end of a line must be before a read takes it for a session marker still arriving.
+
+A question that ends in one or two underscores (a fill-in blank, ``name_``) is
+answered at once; only an end of three characters or more (``__O`` on) waits
+for the next read. A question ending in such a start of otto's marker would
+wait unanswered, but no person writes a prompt that ends that way.
+"""
+
 _LOG_PREVIEW_FRAMED = 256  # max chars of a framed command payload in the log
 _LOG_PREVIEW_HANDSHAKE = 512  # max chars of handshake data shown in the log
 _LOG_PREVIEW_BUFFER = 1024  # buffer length above which run_cmd shows head+tail excerpt
@@ -2864,7 +2873,7 @@ class ShellSession(ABC, _ReadHookGuard):
         returned, to be logged.
         """
         taken = await self._take_unread()
-        loggable = self._before_end_record(taken) if record else taken
+        loggable = self._before_end_record(taken, prior=output.tail()) if record else taken
         unread = output.feed(loggable)
         output.feed(taken[len(loggable) :])
         return unread
@@ -3127,15 +3136,70 @@ class ShellSession(ABC, _ReadHookGuard):
             if self._needs_recovery:
                 self._alive = False
 
-    def _before_end_record(self, data: str) -> str:
+    def _before_end_record(self, data: str, *, prior: str = "") -> str:
         """Return the part of *data* that may be logged: all of it before the END record.
 
         Nothing at or after the record's start is ever the command's output,
         whichever path logs it: the read that ends the command, or what a
-        reader still held when the budget ran out.
+        reader still held when the budget ran out. *prior* is the line in
+        progress that *data* continues: the record is looked for in the
+        two together, so one that began in an earlier read is still found.
         """
-        end = self._end_match_in(data)
-        return data if end is None else data[: end.start()]
+        end = self._end_match_in(prior + data)
+        return data if end is None else data[: max(0, end.start() - len(prior))]
+
+    def _otto_text_in(self, line: str) -> tuple[int, bool]:
+        """Return where otto's own marker text begins in *line*, and whether it surely is.
+
+        The one rule of which text a read never answers an expect from.
+        *line* is the line in progress. Every marker the session prints
+        begins with the same fixed prefix (``__OTTO_<id>_``) and runs to its
+        line's end. A whole prefix in *line* is a marker: ``(its start,
+        True)``. Otherwise the longest end of *line* that the prefix begins
+        with may be a marker still arriving: ``(its start, False)``, and a
+        later read says whether it was one. ``(len(line), False)`` when
+        *line* holds neither.
+        """
+        prefix = self._markers.prefix
+        at = line.find(prefix)
+        if at != -1:
+            return at, True
+        for at in range(
+            max(0, len(line) - len(prefix) + 1), len(line) - _MARKER_START_SHORTEST + 1
+        ):
+            if prefix.startswith(line[at:]):
+                return at, False
+        return len(line), False
+
+    def _offered_text(self, line: str, offer_at: int) -> tuple[str, str, bool]:
+        """Split *line* from *offer_at*, text no expect was offered yet, by :meth:`_otto_text_in`.
+
+        *line* is the line in progress through the newest read (lines it
+        completed included); markers are looked for in all of it, so one
+        whose start was already offered is still found. Returns the text
+        the expects are offered now, the end of the line in progress held
+        back for a later read, and whether all of the text is offered. A
+        line's marker text, its line end included, is never offered. A last
+        line that ends in what may begin a marker still arriving is held
+        back whole: an expect whose match ran into it is offered it again,
+        with what follows, once a read says it was the command's own text.
+        """
+        *complete, last = line.split("\n")
+        offered: list[str] = []
+        whole = True
+        for i, text in enumerate(complete):
+            begin = offer_at if i == 0 else 0
+            at, _ = self._otto_text_in(text)
+            whole = whole and at == len(text)
+            offered.append(text[begin:] + "\n" if at == len(text) else text[begin : max(at, begin)])
+        begin = 0 if complete else offer_at
+        at, surely = self._otto_text_in(last)
+        if at == len(last):
+            return "".join(offered) + last[begin:], "", whole
+        if surely:
+            cut = max(at, begin)
+            return "".join(offered) + last[begin:cut], last[cut:], False
+        return "".join(offered), last[begin:], False
 
     def _end_match_in(self, data: str) -> "re.Match[str] | None":
         """Return the match of the END record in *data*, or ``None`` when it holds none.
@@ -3429,7 +3493,10 @@ class ShellSession(ABC, _ReadHookGuard):
         *read* completes it. The read ends at the frame's END record or,
         with *end*'s prompt, at that prompt, matched in the line in
         progress, after BEGIN (or anywhere when not gated) with no END
-        record. *typed* runs once *payload* is written. Every chunk read is
+        record. The BEGIN line and the END record are looked for in the line
+        in progress, so a read an expect's match cut inside one still finds
+        it, and no expect is answered from otto's own marker text
+        (:meth:`_otto_text_in`). *typed* runs once *payload* is written. Every chunk read is
         fed to *read*, which the caller still holds when a timeout cancels
         this read; whatever ends the read early, the complete lines
         *line_log* holds are logged.
@@ -3487,6 +3554,12 @@ class ShellSession(ABC, _ReadHookGuard):
         # How much has been fed to *read*, and where the body ends in it.
         fed = 0
         body_end = 0
+        # The end of the line in progress the expects have not been offered:
+        # otto's marker text, or what may begin a marker still arriving
+        # (_otto_text_in). Every read looks at the line in progress, never at
+        # its own text alone, so a caller's pattern that matches inside a
+        # marker and so splits it cannot hide the marker.
+        held = ""
 
         def without_echo(lines: list[str]) -> list[str]:
             nonlocal echo_open, echo_len
@@ -3509,8 +3582,14 @@ class ShellSession(ABC, _ReadHookGuard):
                     # credential's read to be cut from it.
                     prior = read.tail()
                     start = len(prior)
+                    # The line in progress through this piece: the END
+                    # record and the BEGIN line are looked for in it, and
+                    # its offsets are the line's, not the piece's.
+                    line = prior + data
+                    # Where the text not yet offered to the expects begins.
+                    offer_at = start - len(held)
 
-                    end_at = self._end_match_in(data) if end.record else None
+                    end_at = self._end_match_in(line) if end.record else None
                     if end_at is not None:
                         # Nothing at or after the END record is ever logged,
                         # whatever the read spans (an expect match can carry
@@ -3518,10 +3597,13 @@ class ShellSession(ABC, _ReadHookGuard):
                         # What the read held past this piece is fed with it.
                         after = "".join(text for text, _, _ in pieces[at + 1 :])
                         read.feed(data + after)
-                        body_end = fed + end_at.start()
+                        body_end = fed - start + end_at.start()
                         fed += len(data) + len(after)
-                        ended = without_echo(before_end.feed(prior + data[: end_at.start()]))
-                        ended_on = prior + data[: end_at.end()]
+                        ended = without_echo(before_end.feed(line[: end_at.start()]))
+                        ended_on = line[: end_at.end()]
+                        # Text held back as a marker that might be arriving
+                        # is never offered here: the command has ended, and
+                        # an answer typed now would be read by the shell.
                         over = True
                         break
                     completed = without_echo(read.feed(data))
@@ -3544,31 +3626,59 @@ class ShellSession(ABC, _ReadHookGuard):
                         break
 
                     # BEGIN first, and on every chunk, including one an expect
-                    # matches: a credential answer is gated on it. The begin
-                    # marker check uses rstrip + startswith to avoid false
-                    # matches when the shell echoes the wrapped command (which
-                    # embeds the marker inside quotes on the same line).
+                    # matches: a credential answer is gated on it. The frame
+                    # tests the whole line, once a read ends it: a line an
+                    # expect cut short may be the shell's echo of the wrapped
+                    # command, which holds the marker inside quotes, and only
+                    # its end tells it from the marker's own line.
                     began_before = seen_begin
-                    if not seen_begin and self._frame.marks_begin(data, m=self._markers):
+                    ended_lines = line[: line.rfind("\n") + 1]
+                    if (
+                        not seen_begin
+                        and "\n" in data
+                        and self._frame.marks_begin(ended_lines, m=self._markers)
+                    ):
                         if not redact:
-                            logger.debug(f"{self._log_tag}: begin marker matched on chunk={data!r}")
+                            logger.debug(
+                                f"{self._log_tag}: begin marker matched on line={ended_lines!r}"
+                            )
                         seen_begin = True
                         if live:
-                            self._begin_line_log(line_log, data)
+                            self._begin_line_log(line_log, ended_lines)
 
-                    answering = self._matched_expect(
-                        kind if isinstance(kind, int) else None,
-                        data,
-                        expects or [],
-                        seen_begin=seen_begin,
-                        answered=answered,
+                    # The expects are offered the text read since the last
+                    # offer, otto's marker text left out; what may begin a
+                    # marker still arriving waits for the next read.
+                    offered, held, whole = self._offered_text(line, offer_at)
+                    answering = (
+                        self._matched_expect(
+                            # The expect whose match ended the read, when
+                            # that match is all in the offered text.
+                            kind
+                            if isinstance(kind, int)
+                            and not held
+                            and offered.endswith(data[match_at:])
+                            else None,
+                            offered,
+                            expects or [],
+                            seen_begin=seen_begin,
+                            answered=answered,
+                        )
+                        if offered or whole
+                        else None
                     )
 
                     # Stream each content line to the callback, before the
                     # answer is typed: a timeout inside that write finds them
                     # logged.
                     if line_log.begun and began_before:
-                        _log_read(line_log, completed, start, data, answering)
+                        _log_read(
+                            line_log,
+                            completed,
+                            offer_at,
+                            line[offer_at : len(line) - len(held)],
+                            answering,
+                        )
                     if answering is not None:
                         await self._answer_expect(answering, redact=redact)
         except BaseException:
@@ -3593,7 +3703,7 @@ class ShellSession(ABC, _ReadHookGuard):
         the frame's own test, so an echoed copy of the typed line, which
         holds the marker inside a quoted word, is not taken for it.
         """
-        end = self._end_pattern.search(buffer)
+        end = self._end_match_in(buffer)
         head = buffer[: end.start()] if end else buffer
         return any(self._frame.marks_begin(line, m=self._markers) for line in head.splitlines())
 
