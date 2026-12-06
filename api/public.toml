@@ -3267,6 +3267,9 @@ subclass = false
 [symbols."otto.link:impair_link"]
 positional = ["lab"]
 
+[symbols."otto.link:is_netem_capable"]
+positional = ["host"]
+
 [symbols."otto.link:read_link_states"]
 positional = ["lab"]
 

@@ -351,17 +351,22 @@ def flat_hosts(tech: str = "tech1", *, with_labs: bool = False) -> list[dict[str
 
 
 def make_host(ne: str, **kwargs: Any) -> UnixHost:
-    """Build a UnixHost from lab data with optional field overrides."""
+    """Build a UnixHost from lab data with optional field overrides.
+
+    The entry's ``netem_capable`` is carried, so a bed link test impairs the
+    hosts the bed flags; a caller's ``netem_capable=`` overrides it.
+    """
     flat = _flat_record(ne, "tech1")  # one parse, both halves
     data = entry_of(flat)
-    return UnixHost(
-        ip=data["ip"],
-        element=element_of(flat),
-        creds=[Cred(**c) for c in data["creds"]],
-        board=data.get("board"),
-        is_virtual=data.get("is_virtual", False),
-        **kwargs,
-    )
+    fields: dict[str, Any] = {
+        "ip": data["ip"],
+        "element": element_of(flat),
+        "creds": [Cred(**c) for c in data["creds"]],
+        "board": data.get("board"),
+        "is_virtual": data.get("is_virtual", False),
+        "netem_capable": data.get("netem_capable", False),
+    }
+    return UnixHost(**{**fields, **kwargs})
 
 
 def host_data_console(ne: str, tech: str = "tech1") -> ConsoleOptions:

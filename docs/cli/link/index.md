@@ -77,6 +77,32 @@ otto link check <link> [--live] [--feature <name>[,<name>...]] [--from <host>]
 | `--report` | `check` | Also write the full result as JSON to this path |
 | `--verbose`, `-v` | `check` | Also print every probe's raw output |
 
+## Which hosts otto impairs
+
+otto impairs a link only through hosts marked `netem_capable` in `lab.json`.
+The field is off by default. Add it to each host entry that may carry an
+impairment:
+
+```json
+{ "ip": "10.10.200.11", "netem_capable": true }
+```
+
+For an endpoint link, each direction needs the flag on the host it leaves
+from. For an in-path link, only the middlebox needs it. otto sends no command
+to a host without the flag: no `tc`, no `ip`, no probe. `impair`, `repair` and
+`check` refuse such a link with one line that names the fix:
+
+```text
+host 'test2' is not marked netem_capable; add "netem_capable": true to its entry in lab 'unix'
+```
+
+If only one end of a link is flagged, `--from` that end still works for
+`impair` and `check`, and `repair` clears that end alone. `check --live` is
+the exception: it runs commands on both ends, so it needs every host it uses
+flagged. `list`, `repair --all`, `otto run cleanup` and
+`otto run status --full` treat a link with no flagged host as not impairable
+and never contact its hosts. See {doc}`../../configuration/lab/host-fields` for the field.
+
 ## Project scope
 
 `impair` and `check` are scoped ({ref}`project-scope-hosts`): a link with an

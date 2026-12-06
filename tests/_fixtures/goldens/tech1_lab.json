@@ -37,6 +37,7 @@
                     "valid_terms": ["ssh", "telnet"],
                     "valid_transfers": ["scp", "sftp", "ftp", "nc"],
                     "is_virtual": true,
+                    "netem_capable": true,
                     "site": "lab-a",
                     "rack": 1,
                     "shelf": 3,
@@ -63,6 +64,7 @@
                     "valid_transfers": ["nc", "scp", "sftp", "ftp"],
                     "console_options": {"server": "test1", "port": 4001},
                     "is_virtual": true,
+                    "netem_capable": true,
                     "site": "lab-a",
                     "rack": 1,
                     "shelf": 3,
@@ -88,6 +90,7 @@
                     "valid_terms": ["ssh", "telnet"],
                     "valid_transfers": ["scp", "sftp", "ftp", "nc"],
                     "is_virtual": true,
+                    "netem_capable": true,
                     "site": "lab-a",
                     "rack": 1,
                     "shelf": 4,
@@ -113,6 +116,7 @@
                     "valid_terms": ["ssh", "telnet"],
                     "valid_transfers": ["scp", "sftp", "ftp", "nc"],
                     "is_virtual": true,
+                    "netem_capable": true,
                     "creds": [
                         {"login": "vagrant", "password": "vagrant"},
                         {"login": "test", "password": "Password1"}
@@ -308,6 +312,7 @@
                     "valid_terms": ["ssh"],
                     "valid_transfers": ["scp", "sftp", "nc"],
                     "is_virtual": true,
+                    "netem_capable": true,
                     "hop": "test4",
                     "creds": [
                         {"login": "vagrant", "password": "vagrant"},

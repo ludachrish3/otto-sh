@@ -34,6 +34,10 @@ that `otto link impair` (see {doc}`../../cli/link/index`) targets to impair it:
 | `impair` | string | Optional in-path middlebox **host id** — a bare string, validated as a known host reference at lab load. When set, `otto link impair` (see {doc}`../../cli/link/index`) places both directions' netem on that middlebox's live-resolved facing interfaces instead of the link's own endpoints. `None` (the default) is endpoint-anchored impairment. |
 | `management` | string | Optional; accepted but currently has no effect. |
 
+otto impairs a link only through hosts whose entry sets `"netem_capable": true`
+(see {doc}`host-fields`): each endpoint a direction leaves from, or the
+`impair` middlebox alone.
+
 **Lab membership is derived, not authored** — a link carries no membership of
 its own. It belongs to the union of both endpoints' *elements'* labs: loading
 lab `unix` surfaces every link with at least one endpoint in `unix`, even one

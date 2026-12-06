@@ -9,6 +9,7 @@ in a root of this test's own, with the drain stubbed (an xdist sibling is a
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import os
 import types
@@ -40,6 +41,7 @@ class FakeHost:
     os_type: str = "unix"
     hop: "str | None" = None
     closed: bool = False
+    netem_capable: bool = True
 
     async def close(self) -> None:
         self.closed = True
@@ -87,12 +89,18 @@ class Doubles:
         self.guest_units: list = []
         """What ``guest_unit_restarts`` answers: the units, then the hops that did not."""
         self.guest_hops_unread: list = []
+        self.link_state: dict[str, list[bool]] = {}
+        """Each host's ``link_state`` argument, per snapshot taken."""
 
-    async def snapshot_host(self, host):
+    async def snapshot_host(self, host, *, link_state=True):
+        self.link_state.setdefault(host.id, []).append(link_state)
         if host.id in self.unreachable:
             raise ConnectionError(f"{host.id} is down")
         queue = self.snapshots.setdefault(host.id, [_snap()])
-        return queue.pop(0) if len(queue) > 1 else queue[0]
+        snap = queue.pop(0) if len(queue) > 1 else queue[0]
+        if not link_state:  # the real snapshot reads no timers and no qdiscs then
+            snap = dataclasses.replace(snap, impair_timers=frozenset(), qdiscs={})
+        return snap
 
     def record(self, name):
         async def _call(*args):
@@ -328,6 +336,27 @@ def test_every_kind_of_leftover_is_removed_through_its_own_remover(cell, doubles
         "clean",
     ):
         assert f"bed-reap: {line}" in out, (line, out)
+
+
+def test_an_unflagged_host_is_reaped_but_its_link_state_is_never_read(cell, doubles, lab, capsys):
+    """A host not marked ``netem_capable`` keeps its tunnel, listener and staging
+    reap; its snapshot skips the ``tc`` and timer reads, so the timer-cancel and
+    qdisc-clear branches are never reached for it (#596)."""
+    lab.hosts["test3"].netem_capable = False
+    dirty = _snap(
+        tunnel_procs=frozenset({"100 t-1"}),
+        impair_timers=frozenset({"200 edge eth1.100"}),
+        staging=frozenset({"/tmp/otto-abc"}),
+        qdiscs={"eth1.100": QdiscReads(QDISC_SCOPED_ONE, FILTER_SCOPED_ONE)},
+    )
+    doubles.snapshots["test3"] = [dirty, _snap()]
+    status, out = _reap(cell, capsys)
+    assert status == 0, out
+    assert set(doubles.link_state["test3"]) == {False}
+    assert set(doubles.link_state["test1"]) == {True}
+    test3_calls = [c for c in doubles.calls if "test3" in c[1:]]
+    assert test3_calls == [("remove_staging", "test3", ["/tmp/otto-abc"])]
+    assert ("remove_tunnels", lab, ["t-1"]) in doubles.calls
 
 
 def test_an_interrupted_runs_otto_check_echo_is_killed_by_the_reap(cell, doubles, lab, capsys):

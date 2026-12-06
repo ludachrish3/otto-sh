@@ -26,6 +26,7 @@ local ubuntuVm(n, extra={}) = {
     valid_terms: ['ssh', 'telnet'],
     valid_transfers: ['scp', 'sftp', 'ftp', 'nc'],
     is_virtual: true,
+    netem_capable: true,
     creds: creds,
     interfaces: {
       eth2: { ip: '192.168.1.%d' % (10 + n), subnet: '192.168.1.0/24' },
@@ -305,6 +306,7 @@ local test4 = ubuntuVm(4, {
           valid_terms: ['ssh'],
           valid_transfers: ['scp', 'sftp', 'nc'],
           is_virtual: true,
+          netem_capable: true,
           hop: 'test4',
           creds: creds,
           interfaces: {

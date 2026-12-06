@@ -72,7 +72,7 @@ from .judge import (
     judge_readback,
     judge_reorder,
 )
-from .manage import find_link, lab_host, launch_clear_timer, resolve_directions
+from .manage import find_link, launch_clear_timer, resolve_directions
 from .model import Link
 from .netem import NetEmImpairer
 from .params import FIRST_SELECTOR_BAND, ImpairmentParams, ScopedState, Selector
@@ -80,8 +80,12 @@ from .placement import (
     FlowDirection,
     Placement,
     far_end,
+    flag_refusal,
     impairment_refusal,
     inpath_placements,
+    is_netem_capable,
+    lab_host,
+    not_netem_capable,
     origin_end,
     parse_ip_addr,
 )
@@ -486,7 +490,7 @@ class _Resolved:
 
 
 async def _placements(lab: Any, link: Link, directions: frozenset[FlowDirection]) -> _Resolved:
-    placements = lab_placements(link, directions)
+    placements = lab_placements(lab, link, directions)
     if placements is not None:
         # Each direction lands on its ORIGIN endpoint, whose ip is on that netdev.
         origins = {p: origin_end(link, p.direction) for p in placements}
@@ -511,7 +515,7 @@ def _dry_run_plan(
     lab: Any, link: Link, directions: frozenset[FlowDirection], features: list[str], *, live: bool
 ) -> list[str]:
     """Build the lines saying what a real run would do, from lab data alone."""
-    placements = lab_placements(link, directions)
+    placements = lab_placements(lab, link, directions)
     if placements is None:
         middlebox = link.impair or ""
         lab_host(lab, middlebox)
@@ -567,6 +571,29 @@ def _dry_run_plan(
     return lines
 
 
+def _live_refusal(lab: Any, link: Link) -> str | None:
+    """Why a live check may not run on *link*: a host it commands is unknown or unflagged.
+
+    A live check impairs the placements, and also scans, fingerprints and runs
+    listeners on both endpoint hosts, whatever the placement mode. Each host,
+    the ends as declared and then an in-path link's middlebox, is judged on
+    its own, so one end the lab cannot resolve never lets the other through:
+    a resolved host without ``netem_capable`` is refused with the one
+    sentence. An end the lab does not hold is sent nothing either way; the
+    live pass skips its direction with the lab's own "not in the loaded lab"
+    reason, as it always has.
+    """
+    ids = dict.fromkeys([link.a.host, link.b.host, *([link.impair] if link.impair else [])])
+    for host_id in ids:
+        try:
+            host = lab_host(lab, host_id)
+        except ValueError:  # judged per host; the live pass names it
+            continue
+        if not is_netem_capable(host):
+            return not_netem_capable(host, lab=lab)
+    return None
+
+
 async def check_link(
     *,
     lab: "LabView",
@@ -603,9 +630,15 @@ async def check_link(
     def report(hosts: list[LinkCheckHost], **kw: Any) -> LinkCheckReport:
         return LinkCheckReport(link.id, link.name, live, wanted, hosts, **kw)
 
-    refusal = impairment_refusal(link=link, directions=directions)
+    refusal = impairment_refusal(lab=lab, link=link, directions=directions)
     if refusal is not None:
-        return report([], refusal=refusal, refusal_hint=REFUSAL_HINT)
+        # The flag sentence names its own fix, so the link-declaration hint
+        # goes only under the other refusals; told apart by kind, not by text.
+        flagged = flag_refusal(lab, link, directions) is not None
+        return report([], refusal=refusal, refusal_hint=None if flagged else REFUSAL_HINT)
+    refusal = _live_refusal(lab, link) if live else None
+    if refusal is not None:
+        return report([], refusal=refusal)
     if is_dry_run():
         return report([], dry_run_plan=_dry_run_plan(lab, link, directions, wanted, live=live))
     resolved = await _placements(lab, link, directions)

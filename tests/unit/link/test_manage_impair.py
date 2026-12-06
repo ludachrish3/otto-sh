@@ -55,6 +55,8 @@ class FakeHost:
     filter_texts: list[str] = field(default_factory=lambda: [""])
     ps_text: str = ""
     impairer: str = "netem"
+    netem_capable: bool = True
+    """The lab entry's flag: every link fixture here is a host otto may impair."""
     current_user: str = "vagrant"
     fail_on: str | None = None
     has_bash: bool = True

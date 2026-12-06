@@ -38,6 +38,12 @@ answers = ["cli/link/impair"]
 source = "a task from the reader checks of #1429's lead lines"
 
 [[task]]
+id = "link-impair-refused-host-not-marked"
+ask = "otto refuses to add delay to a link between two of my lab hosts and says one of the hosts is not marked for it. What do I add to my lab file, and where?"
+answers = ["cli/link/index", "cli/link/impair", "configuration/lab/host-fields"]
+source = "a task for #596: otto impairs only hosts marked netem_capable"
+
+[[task]]
 id = "editor-completion"
 ask = "I'd like my editor to autocomplete and check the fields in lab.json."
 answers = ["cli/schema/editors"]

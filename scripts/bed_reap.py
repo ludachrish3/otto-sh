@@ -434,13 +434,26 @@ async def _guarded(host: Any, bucket: list[str], step: Any) -> bool:
     return True
 
 
+def _link_state(host: Any) -> bool:
+    """Whether the reap reads and clears *host*'s impairment state: only a ``netem_capable`` host.
+
+    An unflagged host is still reaped for tunnels, listeners and staging; otto
+    sends it no ``tc`` and no timer scan, so its snapshot holds no timer and
+    no qdisc and the reap's two link branches are never reached for it.
+    """
+    from otto.link import is_netem_capable
+
+    return is_netem_capable(host)
+
+
 async def _snapshot(host: Any, snapshots: dict) -> None:
-    snapshots[host.id] = await _hygiene().snapshot_host(host)
+    snapshots[host.id] = await _hygiene().snapshot_host(host, link_state=_link_state(host))
 
 
 async def _snapshot_residual(host: Any, out: Outcome) -> None:
     hygiene = _hygiene()
-    out.residual[host.id] = hygiene.residual_dirt(await hygiene.snapshot_host(host))
+    snapshot = await hygiene.snapshot_host(host, link_state=_link_state(host))
+    out.residual[host.id] = hygiene.residual_dirt(snapshot)
 
 
 async def _reap_unix(lab: Any, hosts: list[Any], out: Outcome) -> dict[str, Any]:

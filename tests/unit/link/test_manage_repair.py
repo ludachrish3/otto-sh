@@ -267,7 +267,7 @@ class TestReadStates:
             name="mgmt-edge",
         )
         lab, test1, *_ = _bed(link=mgmt)
-        assert impairment_refusal(link=mgmt) is None, "positive control: structurally fine"
+        assert impairment_refusal(lab=lab, link=mgmt) is None, "positive control: structurally fine"
 
         (state,) = await read_link_states(lab)
         assert not state.impairable
@@ -568,7 +568,7 @@ class TestDryRunRepairPlansWithoutContact:
 
         assert sweep.planned == []
         assert len(sweep.skipped) == 1
-        assert "no named interface" in sweep.skipped[0]
+        assert "no endpoint names an interface" in sweep.skipped[0]
         # …and the sweep still knows it was a dry run. `planned` is empty here,
         # so anything derived from it cannot say so — see the CLI half in
         # `test_cli.py::…::test_a_sweep_that_previews_nothing_still_says_it_was_dry`.

@@ -122,6 +122,7 @@ class _FakeHost:
 
     def __init__(self, host_id, events, products=(), dev_tools=(), toolchain_absent=True):
         self.id = host_id
+        self.netem_capable = True
         self.products = list(products)
         self.dev_tools = list(dev_tools)
         self.toolchain_absent = toolchain_absent
@@ -167,7 +168,7 @@ def _fake_lab(links=()):
     never have been impaired); everything else about the lab is
     ``otto.link``'s / ``otto.tunnel``'s business, and those are doubles here.
     """
-    return SimpleNamespace(name="fake-lab", static_links=lambda: list(links))
+    return SimpleNamespace(name="fake-lab", hosts={}, static_links=lambda: list(links))
 
 
 def _link(link_id="core", *, impairable=True):

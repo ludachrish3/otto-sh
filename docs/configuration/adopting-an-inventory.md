@@ -223,6 +223,7 @@ a reference plus otto-owned fields; nothing here is an address or a credential:
                     "inventory": "test1",
                     "os_type": "unix",
                     "docker_capable": true,
+                    "netem_capable": true,
                     "valid_terms": ["ssh", "telnet"],
                     "valid_transfers": ["scp", "sftp", "ftp", "nc"]
                 }
@@ -236,6 +237,7 @@ a reference plus otto-owned fields; nothing here is an address or a credential:
                     "inventory": "test2",
                     "os_type": "unix",
                     "docker_capable": true,
+                    "netem_capable": true,
                     "valid_terms": ["telnet", "ssh", "console"],
                     "valid_transfers": ["nc", "scp", "sftp", "ftp"],
                     "console_options": {"server": "test1", "port": 4001},
@@ -251,6 +253,7 @@ a reference plus otto-owned fields; nothing here is an address or a credential:
                     "inventory": "test3",
                     "os_type": "unix",
                     "docker_capable": true,
+                    "netem_capable": true,
                     "docker_priority": 10,
                     "valid_terms": ["ssh", "telnet"],
                     "valid_transfers": ["scp", "sftp", "ftp", "nc"]
