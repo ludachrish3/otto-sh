@@ -670,6 +670,10 @@ async def test_reset_coverage_refuses_a_malformed_name_before_any_command():
 class _RunHost:
     """Host double for the elevated reset: records run() and answers a canned status."""
 
+    def root_work_needs_sudo(self) -> bool:
+        """Stands for a non-root session: root work runs elevated (``live_root_work``)."""
+        return True
+
     def __init__(self, status=Status.Success, output=""):
         self.id = "h1"
         self.run_calls: list = []
@@ -834,6 +838,10 @@ _PATHS = ["plain", "elevated"]
 
 class _CheckHost:
     """The removal succeeds; the check (the marked line) answers ``(rc, output)``."""
+
+    def root_work_needs_sudo(self) -> bool:
+        """Stands for a non-root session: root work runs elevated (``live_root_work``)."""
+        return True
 
     def __init__(self, check_rc, check_out):
         self.id = "h1"

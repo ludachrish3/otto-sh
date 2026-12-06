@@ -28,7 +28,7 @@ With no controller configured,
 
 ## Reboot & shutdown
 
-    await host.reboot()                       # soft: in-shell reboot (UnixHost: sudo reboot)
+    await host.reboot()                       # soft: in-shell reboot (UnixHost: sudo reboot unless root)
     await host.reboot(wait=True)              # soft reboot, then block until back up (10-min default)
     await host.reboot(hard=True)              # power-cycle via the controller
     await host.reboot(hard=True, wait=True)               # hard reboot, block until back up (10-min default; returns Failed on timeout)

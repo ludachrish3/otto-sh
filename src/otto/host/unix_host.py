@@ -101,7 +101,6 @@ from .host import (
     exec_own,
     is_dry_run,
     own_exec_needs_shell,
-    run_own,
     runs_stock_exec,
 )
 from .interact import run_ssh_login, run_telnet_login
@@ -219,8 +218,9 @@ def shutdown_command(userland: "Userland", *, host: str = "") -> str:
     flipping exactly that default.
 
     **COSTS NOTHING EXTRA ON THIS PATH.** Reading an applet needs a resolved
-    userland, and ``UnixHost.shutdown`` issues its command with ``sudo=True``,
-    which makes ``Host.run`` await ``PosixPrivilege._prepare_elevation`` --
+    userland, and ``UnixHost.shutdown`` issues its command as root work, under
+    ``sudo`` unless the session is root, and an elevated ``Host.run`` awaits
+    ``PosixPrivilege._prepare_elevation`` --
     i.e. the same :meth:`~otto.host.userland.Userland.resolve` -- before it
     sends anything. Resolving up front only moves that round earlier in the
     same call; ``resolve()`` is idempotent on what is settled, so the second
@@ -265,6 +265,29 @@ def _measured_absent(userland: "Userland", applet: str) -> bool:
         userland.is_settled(name=applet_capability(applet))
         and userland.has_applet(applet=applet) == APPLET_ABSENT
     )
+
+
+async def _run_root_work(host: "UnixHost", command: str, *, timeout: float | None = None) -> Result:
+    """Run one root-only *command* the way root work runs on *host*.
+
+    ``otto.host.product.run_root_work``, the host's one path for
+    root-only work (staging, the move into ``install_dir``, cleanup, and
+    here ``insmod``, ``rmmod``, ``reboot`` and the power-off), imported here
+    so the product graph stays off the host import path. Elevated only when
+    the session is not already root.
+    """
+    from .product import run_root_work
+
+    return await run_root_work(host, command, timeout=timeout)
+
+
+def _module_step(result: Result, what: str) -> Result:
+    """Map an ``insmod`` or ``rmmod`` *result*: the decline, success, or *what* failed."""
+    if result.status is Status.NotRun:
+        return Result(status=Status.NotRun)
+    if result.status.is_ok:
+        return Result(status=Status.Success)
+    return Result(status=Status.Error, msg=f"{what} failed: {result.msg}")
 
 
 @dataclass(slots=True, kw_only=True)
@@ -1435,26 +1458,23 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         return inserted
 
     async def insmod(self, path: Path, *, params: str = "", name: str | None = None) -> Result:
-        """Run ``insmod`` on the module already on the host at *path*, under ``sudo`` unless root.
+        """Run ``insmod`` on the module already on the host at *path*, as root work runs here.
 
         The insertion step of :meth:`load`, alone: nothing is staged and
         nothing is removed. *params* is appended as given
-        (:func:`~otto.host.kmod_tool_kind.insmod_command`). *name* only words
-        the error text and defaults to the file stem (``-`` to ``_``). A dry
-        run's decline comes back as ``NotRun``.
+        (:func:`~otto.host.kmod_tool_kind.insmod_command`). It runs as root
+        work does (``otto.host.product.run_root_work``): under ``sudo``
+        unless the session is already root. *name* only words the error text
+        and defaults to the file stem (``-`` to ``_``). A dry run's decline
+        comes back as ``NotRun``.
         """
         from .kmod_tool_kind import (
             insmod_command,
         )  # local: keeps the product graph off the host import path
 
         resolved = (name or path.stem).replace("-", "_")
-        result = await run_own(self, insmod_command(path, params), sudo=self.root_work_needs_sudo())
-        if result.status is Status.NotRun:
-            return Result(status=Status.NotRun)
-        if result.status.is_ok:
-            return Result(status=Status.Success)
-        return Result(
-            status=Status.Error, msg=f"insmod {resolved} failed: {result.only.output.strip()}"
+        return _module_step(
+            await _run_root_work(self, insmod_command(path, params)), f"insmod {resolved}"
         )
 
     @cli_exposed(
@@ -1468,7 +1488,8 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         """Remove a kernel module (``rmmod``).
 
         Idempotent: removing a module that is not resident succeeds without running ``rmmod``
-        (mirrors :meth:`~otto.host.embedded_host.EmbeddedHost.unload`).
+        (mirrors :meth:`~otto.host.embedded_host.EmbeddedHost.unload`). Elevated as
+        :meth:`insmod` is; a dry run's decline comes back as ``NotRun``.
         """
         resolved = name.replace("-", "_")
         # A failed module read yields value=[] -> treated as not-resident
@@ -1482,12 +1503,8 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         # without ever naming an `rmmod`.
         if not is_dry_run() and resolved not in (await self._loaded_modules()).value:
             return Result(status=Status.Success)
-        need_sudo = self.root_work_needs_sudo()
-        result = await run_own(self, f"rmmod {self._q(resolved)}", sudo=need_sudo)
-        if result.status.is_ok:
-            return Result(status=Status.Success)
-        return Result(
-            status=Status.Error, msg=f"rmmod {resolved} failed: {result.only.output.strip()}"
+        return _module_step(
+            await _run_root_work(self, f"rmmod {self._q(resolved)}"), f"rmmod {resolved}"
         )
 
     ####################
@@ -1510,15 +1527,16 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         # Tolerate it — reboot(wait=True)'s down-wait is the loud check for
         # "the command never actually took".
         #
-        # `timeout=10.0` bounds the COMMAND, not the call. `sudo=True` makes
-        # `run` await the host's userland resolution first, above the budget,
-        # so on a host that refuses probes this line can take up to 30s + 10s
-        # where before the userland layer it took 10s. Once per host object,
-        # and again only after `_RETRY_COOLDOWN_S`; the recovery deadline
-        # `reboot(wait=True)` applies afterwards is unaffected. See
+        # `timeout=10.0` bounds the COMMAND, not the call. An elevated run
+        # (any session that is not already root: root work, #1699) awaits the
+        # host's userland resolution first, above the budget, so on a host
+        # that refuses probes this line can take up to 30s + 10s where before
+        # the userland layer it took 10s. Once per host object, and again only
+        # after `_RETRY_COOLDOWN_S`; the recovery deadline `reboot(wait=True)`
+        # applies afterwards is unaffected. See
         # `PosixPrivilege._prepare_elevation`.
         try:
-            await run_own(self, "reboot", sudo=True, timeout=10.0)
+            await _run_root_work(self, "reboot", timeout=10.0)
         except UnsupportedOnUserlandError:
             # NOT the disconnect race, and the difference is the whole point of
             # the refusal. This one is raised BEFORE anything is sent: otto knew
@@ -1618,17 +1636,18 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         # re-spell the command on every host otto already works against.
         # `shutdown_command` asks instead.
         #
-        # Resolved HERE rather than left to `run(sudo=True)`: that call awaits
-        # the same resolution through `PosixPrivilege._prepare_elevation`, but
-        # it does so AFTER the command has been chosen, and the choice is what
-        # needs the answer. Same round, moved earlier; `resolve()` is
+        # Resolved HERE rather than left to an elevated `run`: that call
+        # awaits the same resolution through `PosixPrivilege._prepare_elevation`,
+        # but it does so AFTER the command has been chosen, and the choice is
+        # what needs the answer. Same round, moved earlier; `resolve()` is
         # idempotent once settled, so the one `run` does costs a lock and
-        # nothing on the wire.
+        # nothing on the wire. Root work, so elevated only when the session is
+        # not already root (#1699).
         userland = self._userland()
         await userland.resolve()
         command = shutdown_command(userland, host=self.name)
         try:
-            result = await run_own(self, command, sudo=True, timeout=10.0)
+            result = await _run_root_work(self, command, timeout=10.0)
         except UnsupportedOnUserlandError:
             # NOT the disconnect race, exactly as `_soft_reboot` argues: this
             # is raised BEFORE anything is sent (no elevation on this
@@ -1661,7 +1680,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                 status=Status.Failed,
                 msg=(
                     f"{self.name}: {command!r} exited non-zero and the host is "
-                    f"still running: {result.only.output.strip()}"
+                    f"still running: {result.msg}"
                 ),
             )
         return Result(status=Status.Success)

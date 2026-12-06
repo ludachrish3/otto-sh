@@ -41,6 +41,7 @@ from otto.host.unix_host import UnixHost
 from otto.labs.loader import Lab
 from otto.link.check_live import SWEEP_SCAN
 from otto.logger.mode import LogMode
+from otto.models.base import Cred
 from otto.monitor.collector import MetricCollector, MonitorTarget
 from otto.monitor.parsers import MetricDataPoint, MetricParser, ParseContext
 from otto.result import CommandResult, Result, Results
@@ -118,6 +119,43 @@ async def test_module_verbs_reboot_and_shutdown_run_owned(turns, tmp_path, monke
 
 
 @pytest.mark.asyncio
+async def test_a_root_login_runs_the_module_verbs_reboot_and_shutdown_unelevated(
+    turns, tmp_path, monkeypatch
+):
+    """Root work elevates only when the session is not already root (#1699).
+
+    ``reboot`` and the power-off used to pass ``sudo=True`` whatever the
+    login, so a root login still went through ``sudo`` or ``su``. On a
+    device with neither, otto refused a command root could run directly.
+    """
+    root = [Cred(login="root", password="p")]
+    host = _unix(creds=root)
+    host.put = AsyncMock(return_value=Result(status=Status.Success))  # ty: ignore[invalid-assignment]
+    monkeypatch.setattr(
+        UnixHost,
+        "_loaded_modules",
+        AsyncMock(return_value=Result(status=Status.Success, value=["demo"])),
+    )
+    ko = tmp_path / "demo.ko"
+    ko.write_bytes(b"\x00")
+
+    assert (await host.load(ko, dest_dir=Path("/tmp"))).is_ok
+    assert (await host.unload("demo")).is_ok
+    assert (await host._soft_reboot()).is_ok
+
+    off = UnixHost(ip="10.0.0.2", element=Element(name="off"), creds=root, log=LogMode.QUIET)
+    off._userland_cache = await _userland_declaring(shutdown=APPLET_PRESENT)
+    assert (await off.shutdown()).is_ok
+
+    assert [(t["cmds"], t["sudo"], t["owned"]) for t in turns] == [
+        ("insmod /tmp/demo.ko", False, True),
+        ("rmmod demo", False, True),
+        ("reboot", False, True),
+        ("shutdown -h now", False, True),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_root_run_and_run_sh_elevated_run_owned(turns):
     host = _unix()
     assert (await root_run(host, "id", timeout=5)).is_ok
@@ -127,6 +165,20 @@ async def test_root_run_and_run_sh_elevated_run_owned(turns):
         ("sh -c 'echo 1 > /x'", True, True, DEFAULT_COMMAND_TIMEOUT),
     ]
     assert turns[0]["log"] is LogMode.QUIET
+
+
+@pytest.mark.asyncio
+async def test_a_root_login_runs_an_elevated_script_unelevated(turns):
+    """The coverage scripts take root work's rule too (#1699): a root login runs them directly.
+
+    ``run_sh_elevated`` used to pass ``sudo=True`` whatever the login; the
+    non-root case above still elevates, with the timeout forwarded.
+    """
+    host = _unix(creds=[Cred(login="root", password="p")])
+    assert (await run_sh_elevated(host, "echo 1 > /x", timeout=7)).is_ok
+    assert [(t["cmds"], t["sudo"], t["owned"], t["timeout"]) for t in turns] == [
+        ("sh -c 'echo 1 > /x'", False, True, 7),
+    ]
 
 
 @pytest.mark.asyncio

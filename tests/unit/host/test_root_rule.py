@@ -94,3 +94,67 @@ async def test_every_root_decision_follows_the_one_rule(user, root, tmp_path):
 @pytest.mark.parametrize(("user", "root"), [(_RULED_ROOT, True), ("root", False)])
 def test_root_work_needs_no_sudo_when_acting_as_root(user, root):
     assert _unix_host(user).root_work_needs_sudo() is not root
+
+
+@pytest.mark.asyncio
+async def test_module_verbs_take_root_work_from_the_one_decision(monkeypatch, tmp_path):
+    """``insmod`` and ``rmmod`` run as :func:`~otto.host.product.live_root_work` says (#1699).
+
+    Staging, the move into ``install_dir`` and cleanup already do. The test
+    injects an answer a ``UnixHost`` never gets for real (root through a
+    one-shot ``exec``, never ``sudo``) because no verb could reach it by
+    deciding for itself: one that decided ``sudo`` on its own would still
+    reach ``run`` here.
+    """
+    from otto.host.product import RootWork
+
+    as_root = RootWork(sudo=False, user=identity.ROOT_LOGIN)
+    monkeypatch.setattr("otto.host.product.live_root_work", lambda _host: as_root)
+    execs: list[tuple[str, dict]] = []
+    runs: list[str] = []
+
+    async def fake_exec(_host, cmd, **options):
+        execs.append((cmd, options))
+        return CommandResult(command=cmd, output="", status=Status.Success, retcode=0)
+
+    async def fake_run(_host, cmd, **_options):
+        runs.append(cmd)
+        return Results.collect(
+            items=[CommandResult(command=cmd, output="", status=Status.Success, retcode=0)]
+        )
+
+    monkeypatch.setattr("otto.host.host.exec_own", fake_exec)
+    monkeypatch.setattr("otto.host.host.run_own", fake_run)
+    unix = _unix_host("admin")
+    unix._loaded_modules = AsyncMock(return_value=Result(status=Status.Success, value=["m"]))
+    ko = tmp_path / "m.ko"
+    ko.write_bytes(b"\x00")
+
+    assert (await unix.insmod(ko)).is_ok
+    assert (await unix.unload("m")).is_ok
+
+    assert runs == []
+    assert [(cmd.split()[0], options["user"]) for cmd, options in execs] == [
+        ("insmod", identity.ROOT_LOGIN),
+        ("rmmod", identity.ROOT_LOGIN),
+    ]
+    assert all("sudo" not in options for _cmd, options in execs)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_module_verb_names_the_verb_and_what_the_host_said():
+    """Through the shared path the failure keeps its shape: ``rmmod <name> failed: <output>``."""
+    unix = _unix_host("admin")
+    unix._loaded_modules = AsyncMock(return_value=Result(status=Status.Success, value=["m"]))
+    unix.run = AsyncMock(
+        return_value=Results.collect(
+            items=[
+                CommandResult(
+                    command="rmmod m", output="Module m is in use", status=Status.Error, retcode=1
+                )
+            ]
+        )
+    )
+    result = await unix.unload("m")
+    assert result.status is Status.Error
+    assert result.msg == "rmmod m failed: Module m is in use"

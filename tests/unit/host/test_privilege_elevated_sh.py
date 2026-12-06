@@ -28,6 +28,10 @@ class _RunHost:
     root-owned product's probe goes on to its elevated re-probe.
     """
 
+    def root_work_needs_sudo(self) -> bool:
+        """Stands for a non-root session: root work runs elevated (``live_root_work``)."""
+        return True
+
     def __init__(self):
         self.id = "h1"
         self.run_calls: list[tuple[str, dict]] = []
