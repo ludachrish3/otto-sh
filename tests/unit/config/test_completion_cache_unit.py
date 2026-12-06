@@ -28,6 +28,7 @@ from otto.host.os_profile import ProfileContext
 from otto.labs.json_repository import LAB_FILENAME
 from otto.labs.sources import PendingLabSource
 from otto.registry import FrozenMap
+from tests._fixtures.completion_deadline import expire_when
 from tests._fixtures.labdata import json_lab_sources, write_lab_json
 from tests._fixtures.project_scaffold import touch_settings
 from tests.unit.config.test_completion_cache_inventory import (
@@ -1401,7 +1402,6 @@ def test_collect_skips_invalid_host_dict(tmp_path: Path) -> None:
 # ── A host source that STALLS must not wedge the shell ───────────────────────
 
 
-@pytest.mark.serial_timing
 def test_a_hanging_host_source_is_bounded_not_waited_on(monkeypatch, caplog) -> None:
     """Failing was already contained; stalling was not.
 
@@ -1409,37 +1409,92 @@ def test_a_hanging_host_source_is_bounded_not_waited_on(monkeypatch, caplog) -> 
     documented reason this cache exists — but on a cold cache the enumeration
     really runs, and an unreachable service would otherwise hang the user's
     TAB with no feedback until they interrupt it.
+
+    Checked by behaviour, not the runner's speed (#1655). The deadline fires
+    once the backend has hung
+    (:func:`tests._fixtures.completion_deadline.expire_when`), so the names
+    step, which does not hang, always finishes first. The call must come back
+    while the backend is still hung, having waited on it only through that
+    deadline, with the configured value. Any other wait the main thread
+    makes with a timeout (a fixed ``join(2)``, ``sleep``, ``Event.wait`` or
+    ``Future.result``, which wait on a ``Condition``) is recorded and fails
+    the test, however fast the runner. An unbounded wait would block until
+    the backend gives up, so the backend would no longer be alive when the
+    call returns. A bare ``Lock.acquire(timeout=...)`` cannot be recorded (a
+    C type); the round 2.0 s of the failure this replaced was no such wait.
     """
     import logging
     import threading
-    import time
 
     monkeypatch.setattr(cc, "HOST_SUMMARY_DEADLINE_SECONDS", 0.05)
     entered = threading.Event()
+    release = threading.Event()
 
     def _never_returns(_project, _inventory, _profiles, _abandoned=None):
         entered.set()
-        time.sleep(30)  # pragma: no cover — the point is that we do not wait
+        release.wait(30)  # released below, once the call is back
+
+    deadlines = expire_when(monkeypatch, entered)
+    fire = cc._await_worker
+    hung: list[threading.Thread] = []
+    in_deadline = threading.Event()
+    other_waits: list[str] = []
+    real_join = threading.Thread.join
+    real_sleep = time.sleep
+    real_cond_wait = threading.Condition.wait
+
+    def _outside_the_deadline(what: str, timeout: float | None) -> None:
+        if threading.current_thread() is threading.main_thread() and not in_deadline.is_set():
+            other_waits.append(f"{what}({timeout})")
+
+    def _through_the_deadline(thread: threading.Thread, deadline: float) -> None:
+        in_deadline.set()
+        try:
+            fire(thread, deadline)
+        finally:
+            in_deadline.clear()
+        if thread.is_alive():
+            hung.append(thread)
+
+    def _join_recorded(thread: threading.Thread, timeout: float | None = None) -> None:
+        _outside_the_deadline("join", timeout)
+        real_join(thread, timeout)
+
+    def _sleep_recorded(seconds: float) -> None:
+        _outside_the_deadline("sleep", seconds)
+        real_sleep(seconds)
+
+    def _cond_wait_recorded(cond: threading.Condition, timeout: float | None = None) -> bool:
+        if timeout is not None:  # Thread.start waits, unbounded, for its thread to start
+            _outside_the_deadline("Condition.wait", timeout)
+        return real_cond_wait(cond, timeout)
 
     monkeypatch.setattr(cc, "_enumerate_host_summaries", _never_returns)
+    monkeypatch.setattr(cc, "_await_worker", _through_the_deadline)
+    monkeypatch.setattr(threading.Thread, "join", _join_recorded)
+    monkeypatch.setattr(time, "sleep", _sleep_recorded)
+    monkeypatch.setattr(threading.Condition, "wait", _cond_wait_recorded)
     monkeypatch.setattr(cc, "_SUMMARY_MEMO", {})
     project = MagicMock()
     project.name = "sut"  # a scope record stores the name
     project.root = Path("/nowhere-hang")
 
-    started = time.monotonic()
-    with caplog.at_level(logging.WARNING, logger="otto.config.completion_cache"):
-        result = cc.project_host_summaries(
-            project, cc.InventoryResolution(), profiles=ProfileContext.empty()
-        )
-    elapsed = time.monotonic() - started
+    try:
+        with caplog.at_level(logging.WARNING, logger="otto.config.completion_cache"):
+            result = cc.project_host_summaries(
+                project, cc.InventoryResolution(), profiles=ProfileContext.empty()
+            )
+        still_hung = [thread.is_alive() for thread in hung]
+    finally:
+        release.set()
 
     assert result == []
     assert entered.is_set(), "positive control: the enumeration must actually have started"
-    # Tight against the 0.05s patched deadline: a 5s bound would pass even
-    # if the deadline were 4.9s, leaving the caplog line to carry the test.
-    assert elapsed < 1, f"waited {elapsed:.1f}s on a hanging backend"
-    assert any("did not answer within" in r.message for r in caplog.records), caplog.text
+    assert still_hung == [True], "the call must return while the backend is still hung"
+    assert other_waits == [], f"waited outside the deadline: {other_waits}"
+    # The names step, then the summaries: each bounded by the configured deadline.
+    assert deadlines == [0.05, 0.05]
+    assert any("did not answer within 0.05s" in r.message for r in caplog.records), caplog.text
 
 
 def test_the_deadline_drop_carries_a_structured_marker(monkeypatch) -> None:
@@ -1450,21 +1505,28 @@ def test_the_deadline_drop_carries_a_structured_marker(monkeypatch) -> None:
     reason for the full TTL) without matching the reason text, which is
     worded for people. Every other drop keeps the default, ``False``.
     """
-    import time
+    import threading
+
+    entered = threading.Event()
+    release = threading.Event()
 
     def _slow(_project, _inventory, _profiles, _abandoned=None):
-        time.sleep(0.5)
+        entered.set()
+        release.wait(30)  # released below, once the call is back
         return cc.ProjectEnumeration()  # pragma: no cover — abandoned before it returns
 
-    monkeypatch.setenv(cc.HOST_SUMMARY_DEADLINE_ENV_VAR, "0.01")
+    expire_when(monkeypatch, entered)  # the deadline passes once the backend is slow (#1655)
     monkeypatch.setattr(cc, "_enumerate_host_summaries", _slow)
     monkeypatch.setattr(cc, "_SUMMARY_MEMO", {})
     project = MagicMock()
     project.name = "sut"  # a scope record stores the name
     project.root = Path("/nowhere-slow")
-    [drop] = cc.project_host_drops(
-        project, cc.InventoryResolution(), profiles=ProfileContext.empty()
-    )
+    try:
+        [drop] = cc.project_host_drops(
+            project, cc.InventoryResolution(), profiles=ProfileContext.empty()
+        )
+    finally:
+        release.set()
     assert drop.timed_out is True
 
 

@@ -25,6 +25,7 @@ import pytest
 import otto.config.completion_cache as cc
 from otto.inventory.config import BuiltBinding
 from otto.labs.drops import HostDrop, collecting_drops, record_drop
+from tests._fixtures.completion_deadline import expire_when
 from tests._fixtures.fake_project import fake_project
 from tests._fixtures.labdata import json_lab_sources, write_lab_json
 from tests._fixtures.project_scaffold import touch_settings
@@ -339,7 +340,6 @@ def test_one_enumeration_answers_both_host_collectors_even_past_the_deadline(tmp
     that disagree. Exactly one enumeration runs, and both agree on its outcome.
     """
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
-    monkeypatch.setenv(cc.HOST_SUMMARY_DEADLINE_ENV_VAR, "0.05")
     monkeypatch.setattr(cc, "_SUMMARY_MEMO", {})
     project = _project(
         tmp_path,
@@ -347,14 +347,20 @@ def test_one_enumeration_answers_both_host_collectors_even_past_the_deadline(tmp
         hosts=[{"ip": "10.0.0.9", "element": "dut-1", "creds": _CREDS, "labs": ["bench"]}],
     )
     real = cc._enumerate_host_summaries
+    entered = threading.Event()
     never = threading.Event()
     calls: list[int] = []
 
     def _slow_first(*args, **kwargs):
         calls.append(1)
         if len(calls) == 1:
+            entered.set()
             never.wait(5)  # past the deadline; abandoned, released at teardown
         return real(*args, **kwargs)
+
+    # The deadline passes once the first enumeration is stuck, not on the clock:
+    # the real names step before it must finish however slow the runner (#1655).
+    expire_when(monkeypatch, entered)
 
     monkeypatch.setattr(cc, "_enumerate_host_summaries", _slow_first)
     try:
