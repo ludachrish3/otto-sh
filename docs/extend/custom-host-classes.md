@@ -185,6 +185,13 @@ overriding class's choice.
 ({ref}`the _run_exec contract <run-exec-owned>`). `_own` is not an option of
 `otto host <id> exec`.
 
+### An `open_session` override owns its name rule
+
+The base `open_session` refuses a name a live session holds. An override that
+calls `super().open_session(...)` keeps that rule. One that builds its
+sessions without calling the base owns the rule itself: nothing of otto's
+checks a name it never sees.
+
 ### Fields of your own need a `HostSpec`
 
 A `lab.json` entry reaches your class through a boundary spec, a

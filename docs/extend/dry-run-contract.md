@@ -366,6 +366,9 @@ async with host.open_session("demo") as session:
     await session.expect(...)  # RAISES CommandNotRunError
 ```
 
+A live run refuses a name opened twice; a dry run does not: a declining
+session is not registered.
+
 `run` returns a `Results` collection, which carries declines natively. `send`
 returns `None` and so has nothing to harden — it announces and does nothing.
 `expect` returns a `str`, which has nowhere to put "I did not look", so it

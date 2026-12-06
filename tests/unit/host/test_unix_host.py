@@ -25,6 +25,7 @@ from otto.host.capability_grid import UserSupport
 from otto.host.command_frame import BashFrame, ExecInput
 from otto.host.connections import _UserConnections
 from otto.host.element import Element
+from otto.host.errors import SessionNameInUseError
 from otto.host.host import DEFAULT_COMMAND_TIMEOUT, _ProbeAnswer
 from otto.host.login_proxy import Cred
 from otto.host.options import NcOptions, SftpOptions, SshOptions, UserlandOptions
@@ -2543,13 +2544,21 @@ class TestOpenSession:
     # --- Reuse and replacement ---
 
     @pytest.mark.asyncio
-    async def test_reuse_live_session_returns_same_object(self, host: UnixHost):
+    async def test_a_live_name_is_refused_naming_host_and_session(self, host: UnixHost):
         mock_shell = self._mock_shell_session(alive=True)
         host._connections._ssh_conn = MagicMock()
-        with patch("otto.host.session.SshSession", return_value=mock_shell):
+        with patch("otto.host.session.SshSession", return_value=mock_shell) as built:
             first = await host.open_session("monitor")
-            second = await host.open_session("monitor")
-        assert first is second
+            with pytest.raises(SessionNameInUseError) as excinfo:
+                await host.open_session("monitor")
+        message = str(excinfo.value)
+        assert message.startswith(f"{host.id}: ")
+        assert "'monitor'" in message
+        assert "close()" in message
+        assert "another name" in message
+        assert isinstance(excinfo.value, ValueError)
+        assert built.call_count == 1, "the refused open built no transport"
+        assert host._session_mgr._named_sessions["monitor"] is first
 
     @pytest.mark.asyncio
     async def test_dead_session_is_replaced(self, host: UnixHost):
@@ -2562,6 +2571,7 @@ class TestOpenSession:
             second = await host.open_session("monitor")
         assert first is not second
         assert host._session_mgr._named_sessions["monitor"] is second
+        assert shell_old.close.await_count == 1, "the dead session was closed more than once"
 
     # --- Error cases ---
 

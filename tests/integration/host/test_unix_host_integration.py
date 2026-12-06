@@ -28,7 +28,7 @@ import pytest
 from otto.examples.app_shell import PyRepl
 from otto.host.app_shell import AppShell, AppShellExitedError, AppShellLaunchError
 from otto.host.connections import teardown_step
-from otto.host.errors import UnsupportedOptionError
+from otto.host.errors import SessionNameInUseError, UnsupportedOptionError
 from otto.host.host import Host, exec_own
 from otto.host.login_proxy import Cred, LoginProxyError
 from otto.host.unix_host import UnixHost
@@ -306,6 +306,43 @@ class TestNamedSessionIntegration:
         assert not s1.alive
         assert not s2.alive
         assert host1._session_mgr._named_sessions == {}
+
+    @pytest.mark.asyncio
+    async def test_a_live_name_is_refused_and_the_session_untouched(self, host1: Host):
+        async with host1.open_session("in_use") as held:
+            with pytest.raises(SessionNameInUseError, match="'in_use' is already open"):
+                await host1.open_session("in_use")
+            assert held.alive
+            assert host1._session_mgr._named_sessions["in_use"] is held
+            result = (await held.run("echo still_here")).only
+            assert result.status == Status.Success
+            assert result.output == "still_here"
+
+    @pytest.mark.asyncio
+    async def test_a_dead_name_is_reopened_and_the_stale_close_leaves_it(self, host1: Host):
+        stale = await host1.open_session("reopen")
+        # The shell ends under the command: otto finds the session dead.
+        died = (await stale.run("exit 42")).only
+        assert died.status == Status.Error
+        assert not stale.alive
+
+        fresh = await host1.open_session("reopen")
+        try:
+            assert fresh is not stale
+            assert (await fresh.run("echo recovered")).only.output == "recovered"
+
+            await stale.close()
+            assert host1._session_mgr._named_sessions["reopen"] is fresh, (
+                "the stale handle's close removed the new session's entry"
+            )
+            assert fresh.alive
+            with pytest.raises(RuntimeError, match="a newer session took its name"):
+                await stale.run("echo stale")
+
+            await host1.close()
+            assert not fresh.alive, "host.close() left the new session open"
+        finally:
+            await fresh.close()
 
 
 # ---------------------------------------------------------------------------

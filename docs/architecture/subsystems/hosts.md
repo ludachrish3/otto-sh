@@ -262,8 +262,9 @@ channel and stops every process that carries the session's token
 what outlives a grace, with the signals and the grace as
 {ref}`What the stop reaches <exec-stop-reach>` says; then it kills the
 session's shell. The next `run` opens a new session, so the working
-directory and variables of the old one are gone; a named session is dead and
-is opened again by name. The stop reaches everything
+directory and variables of the old one are gone; a named session is dead,
+and opening its name again replaces it with a new session (a live name is
+refused). The stop reaches everything
 the session started, a background job from an earlier command included. It
 does not reach a process that changed user (its environment cannot be read)
 or one that removed the token from its environment. It needs `/proc` and a

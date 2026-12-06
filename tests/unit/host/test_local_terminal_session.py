@@ -30,7 +30,11 @@ from pydantic import SecretStr
 from otto import AppShell
 from otto.host import _pty_relay, process_stop
 from otto.host import session as session_module
-from otto.host.errors import UnsupportedOnUserlandError, UnsupportedOptionError
+from otto.host.errors import (
+    SessionNameInUseError,
+    UnsupportedOnUserlandError,
+    UnsupportedOptionError,
+)
 from otto.host.host import _EXEC_REAP_TIMEOUT
 from otto.host.local_host import LocalHost
 from otto.host.session import (
@@ -108,9 +112,9 @@ async def test_named_sessions_read_a_terminal_unless_asked_not_to_and_run_and_ex
 async def test_the_same_name_in_the_other_mode_is_refused(host: LocalHost) -> None:
     await host.open_session("tty")
     await host.open_session("pipe", terminal=False)
-    with pytest.raises(ValueError, match=r"'tty' is open with a terminal"):
+    with pytest.raises(SessionNameInUseError, match=r"'tty' is already open"):
         await host.open_session("tty", terminal=False)
-    with pytest.raises(ValueError, match=r"'pipe' is open without a terminal"):
+    with pytest.raises(SessionNameInUseError, match=r"'pipe' is already open"):
         await host.open_session("pipe", terminal=True)
 
 

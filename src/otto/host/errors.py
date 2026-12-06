@@ -391,6 +391,23 @@ class StageCollisionError(OttoError, ValueError):
     """
 
 
+class SessionNameInUseError(OttoError, ValueError):
+    """A named session was opened under a name a live session holds.
+
+    Raised by :meth:`~otto.host.session.SessionManager.open_session`, which
+    leaves nothing open. A name is one session at a time: handing the
+    second caller the first caller's session would let either holder's close
+    end it for both. The message names the host and the session, and says to
+    close the session first (its handle's ``close()``, or ``host.close()``
+    when the handle is lost) or to open this one under another name.
+
+    ``ValueError`` as well, because the name is a value the caller passed,
+    and the refusals of a live name it replaces were ``ValueError``. An
+    :class:`~otto.errors.OttoError`, so the CLI prints it as one line instead
+    of a crash.
+    """
+
+
 class HostDirectoryError(OttoError, ValueError):
     """A host directory the lab or an entry declared cannot be used as given.
 

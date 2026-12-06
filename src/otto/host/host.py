@@ -1284,7 +1284,9 @@ class Host(Protocol):
         """Open a named auxiliary session on this host.
 
         *terminal* chooses whether the session has a terminal, as on
-        :meth:`run`; a session keeps the mode it was opened with.
+        :meth:`run`; a session keeps the mode it was opened with. A name is
+        one session at a time: a name a live session holds is refused with
+        :class:`~otto.host.errors.SessionNameInUseError`.
 
         Named sessions are independent of the host's default persistent
         session and of each other, allowing concurrent shell interactions.
@@ -3567,16 +3569,15 @@ class BaseHost(ABC):
         named session on a different user is out of scope.
 
         Args:
-            name: Identifier for this session. Reusing an existing name
-                returns the existing session if it is still alive, or
-                replaces it if dead.
+            name: Identifier for this session. A name is one session at a
+                time: a name a live session holds is refused, and a name
+                whose session is dead is given to the new session.
             terminal: Whether the session has a terminal, as on :meth:`run`:
                 ``None`` is the host's own kind of session, ``False`` one
                 without a terminal (an ssh host or the local host, whose
                 named sessions otherwise have one, though its ``run`` and
                 ``exec`` read a pipe). A session keeps the mode it was opened
-                with; asking for a live name in the other mode raises
-                :exc:`ValueError`. An ssh session opened without a terminal
+                with. An ssh session opened without a terminal
                 refuses ``switch_user`` and ``as_user``. See
                 :ref:`terminal-switch`.
 
@@ -3589,6 +3590,10 @@ class BaseHost(ABC):
         Raises:
             ~otto.host.errors.UnsupportedOptionError: *terminal* asks for a
                 mode this host cannot give.
+            ~otto.host.errors.SessionNameInUseError: a live session holds
+                *name*; close it first (its handle's ``close()``, or
+                :meth:`close` when the handle is lost), or open this one
+                under another name.
 
         See Also:
             :meth:`~otto.host.host.BaseHost.exec`: one-off commands, on a session

@@ -89,8 +89,9 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from otto.host.connections import ConnectionManager
+from otto.host.errors import SessionNameInUseError
 from otto.host.host import DEFAULT_COMMAND_TIMEOUT
-from otto.host.session import _HANDSHAKE_RETRY_BACKOFF, SessionManager, ShellSession
+from otto.host.session import _HANDSHAKE_RETRY_BACKOFF, HostSession, SessionManager, ShellSession
 from otto.logger.mode import LogMode
 from otto.result import CommandResult
 from tests._fixtures.fake_shell import probe_marker
@@ -458,11 +459,38 @@ async def test_exec_pool_high_fanout() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.timeout(60)
+async def test_concurrent_opens_of_a_free_name_open_one_and_refuse_the_rest() -> None:
+    """Of 30 concurrent ``open_session(name)`` calls on a free name, one opens it.
+
+    Every other caller is refused by name: a name is one session at a time,
+    and handing a second caller the first caller's session would let either
+    holder's close end it for both.
+    """
+    factory = _Factory()
+    mgr = _make_mgr(factory)
+
+    results = await _gather_settled(*(mgr.open_session(name="router1") for _ in range(30)))
+
+    opened = [r for r in results if isinstance(r, HostSession)]
+    refused = [r for r in results if isinstance(r, SessionNameInUseError)]
+    assert len(opened) == 1, f"{len(opened)} callers opened the one name"
+    assert len(refused) == 29, f"expected 29 refusals, got {results!r}"
+    assert factory.created_count == 1, "a refused open built a session"
+    assert mgr._named_sessions["router1"] is opened[0]
+    assert opened[0].alive
+
+    await mgr.close_all()
+
+
+@pytest.mark.asyncio
+@pytest.mark.timeout(60)
 async def test_named_session_alive_check_race() -> None:
-    """Concurrent ``open_session(name)`` after transport death must yield one replacement.
+    """Concurrent ``open_session(name)`` after transport death yield one replacement.
 
     Catches: multiple replacement sessions created and clobbered in
-    ``_named_sessions``, leaving leaked instances that were never closed.
+    ``_named_sessions``, leaving leaked instances that were never closed. The
+    first caller through the per-name lock replaces the dead session; every
+    later one finds the replacement live and is refused.
     """
     factory = _Factory()
     mgr = _make_mgr(factory)
@@ -476,19 +504,17 @@ async def test_named_session_alive_check_race() -> None:
     handle._session._alive = False
 
     # Fan-out: 30 concurrent open_session calls on the same name.
-    sessions = await asyncio.gather(
-        *(mgr.open_session(name="router1") for _ in range(30)),
-    )
+    results = await _gather_settled(*(mgr.open_session(name="router1") for _ in range(30)))
 
-    # All callers should resolve to a single underlying ShellSession.
-    underlying_ids = {id(hs._session) for hs in sessions}
-    assert len(underlying_ids) == 1, (
-        f"{len(underlying_ids)} distinct ShellSession instances handed out "
-        f"for one name — replacement was not unique"
-    )
+    opened = [r for r in results if isinstance(r, HostSession)]
+    refused = [r for r in results if isinstance(r, SessionNameInUseError)]
+    assert len(opened) == 1, f"{len(opened)} replacement sessions handed out for one name"
+    assert len(refused) == 29, f"expected 29 refusals, got {results!r}"
 
-    # The dict should hold exactly one entry for the name.
+    # The dict should hold exactly one entry for the name: the replacement.
     assert list(mgr._named_sessions.keys()) == ["router1"]
+    assert mgr._named_sessions["router1"] is opened[0]
+    assert handle._session._closed, "the dead session was not closed when replaced"
 
     # Factory was called once for the original + once for the replacement = 2.
     # Anything more means the get-or-create race fired and created orphans.
@@ -596,10 +622,15 @@ async def _exec_ops(ops: list[str]) -> None:
     mgr = _make_mgr(factory)
     try:
         for op in ops:
-            if op == "open_a":
-                await mgr.open_session(name="A")
-            elif op == "open_b":
-                await mgr.open_session(name="B")
+            if op in ("open_a", "open_b"):
+                name = "A" if op == "open_a" else "B"
+                held = mgr._named_sessions.get(name)
+                if held is not None and held.alive:
+                    with pytest.raises(SessionNameInUseError):
+                        await mgr.open_session(name=name)
+                    assert mgr._named_sessions[name] is held, "a refused open moved the name"
+                else:
+                    await mgr.open_session(name=name)
             elif op == "exec":
                 await _pooled_exec(mgr, "echo")
             elif op == "run_default":

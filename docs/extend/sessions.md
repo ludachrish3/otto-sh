@@ -67,10 +67,31 @@ session opened with `terminal=False`. A session opened with
 `terminal=False`, and the host's own `run()` and `exec()`, take a line of
 any length.
 
-A session keeps the mode it was opened with: asking for the same name in
-the other mode is refused. An application shell constructed on a host opens
-its session as `open_session(name)` does, so on the local host it has a
-terminal.
+A session keeps the mode it was opened with. An application shell
+constructed on a host opens its session as `open_session(name)` does, so on
+the local host it has a terminal.
+
+### A name is one session at a time
+
+Opening a name that a live session holds raises
+{class}`~otto.host.errors.SessionNameInUseError`, a `ValueError`, whatever user or
+mode is asked, and leaves nothing open. The message names the host and the
+session. To get a session of that name, close the one that holds it: its
+handle's `close()`, or `host.close()` when the handle is lost. Or open this
+one under another name. Code that shares a session passes the handle; a
+second `open_session` of the name does not hand out the first one.
+
+The usual cause is a named session opened without `async with` and never
+closed, on a host that several tests share: the next test's open of that name
+is refused. Open it with `async with host.open_session(...)`, or close the
+handle when done.
+
+A session otto has found dead (a command or read met the end of its shell, or
+a stop ended it) does not hold its name:
+opening the name again closes the dead session and opens a new one. The old
+handle is then stale: its `close()` leaves the new session alone, and using it
+raises an error that says a newer session took the name. A handle used after
+its own `close()` raises too, and leaves nothing open.
 
 ### Closing a session
 

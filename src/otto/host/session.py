@@ -15,6 +15,8 @@ Key features:
 import asyncio
 import dataclasses
 import enum
+import functools
+import inspect
 import math
 import os
 import re
@@ -65,6 +67,7 @@ from .errors import (
     ConsoleError,
     PasswordRefusedError,
     RawLandingError,
+    SessionNameInUseError,
     SessionSetupError,
     UntypableCommandError,
 )
@@ -212,6 +215,19 @@ _RECOVERY_TIMEOUT = 5.0
 
 _EXEC_POOL_PREFIX = "__exec_pool_"
 """The name prefix of the exec pool's sessions (``SessionManager._open_exec_session``)."""
+
+_APP_SHELL_PREFIX = "__appshell_"
+"""The prefix of the name an application shell opens its session under."""
+
+
+def _is_internal_name(name: str) -> bool:
+    """Whether *name* is one otto chose for a session (an exec pool's, an application shell's)."""
+    return name.startswith((_EXEC_POOL_PREFIX, _APP_SHELL_PREFIX))
+
+
+def _host_label(*names: str) -> str:
+    """Return the first non-empty of *names*, how a refusal names its host, or ``""`` for none."""
+    return next((n for n in names if n), "")
 
 
 # Per-probe wait inside the recovery resend loop (confirm_live).
@@ -1365,6 +1381,33 @@ class ShellSession(ABC, _ReadHookGuard):
     # handed to a person, who keeps their own `!` recall and `#` reading.
     _script_lines: bool = True
 
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """Make the ``close`` each subclass resolves mark the session closed, whoever calls it.
+
+        The closed latch (``_refuse_closed``) so holds for a session class
+        whose ``close`` never marks it, a mixin's ``close`` listed before the
+        session class included. The ``close`` the class resolves through its
+        MRO is wrapped on the class, unless it is abstract or already wrapped;
+        the mark runs after it, whatever it raises. A ``close`` assigned to a
+        class after its creation is not wrapped.
+        """
+        super().__init_subclass__(**kwargs)
+        close = inspect.getattr_static(cls, "close", None)
+        if close is None or getattr(close, "_marks_closed", False):
+            return
+        if getattr(close, "__isabstractmethod__", False):
+            return
+
+        @functools.wraps(close)
+        async def marked(self: "ShellSession", *args: Any, **kwargs: Any) -> None:
+            try:
+                await close(self, *args, **kwargs)
+            finally:
+                self._mark_closed()
+
+        marked._marks_closed = True  # noqa: SLF001 — the wrapper's own marker  # ty: ignore[missing-attribute]
+        cls.close = marked  # ty: ignore[invalid-assignment]
+
     def __init__(
         self,
         *,
@@ -1442,6 +1485,15 @@ class ShellSession(ABC, _ReadHookGuard):
             self._init_timeout = init_timeout
         self._initialized = False
         self._alive = False
+        # Set once the session is closed (its close(), a replacing open,
+        # _abandon()): a closed session never opens again, so a handle kept
+        # past its close cannot quietly start a new shell (_refuse_closed).
+        self._closed = False
+        # The name a manager registered this session under, and whether a
+        # newer session has since taken that name: the refusals word
+        # themselves with them (_require_alive, _refuse_closed).
+        self._registered_name: str | None = None
+        self._replaced = False
         # Set while a stop of a command otto gave up on has not confirmed
         # the shell (left set, with the session dead, when it never does),
         # and when a send() or expect() is cancelled mid-flight: the next
@@ -1908,15 +1960,23 @@ class ShellSession(ABC, _ReadHookGuard):
         """Close the session and release resources."""
         ...
 
-    # An empty default is the point: most sessions ride a connection their manager aborts.
+    # The default only marks the session closed: most sessions ride a
+    # connection their manager aborts.
     def _abandon(self) -> None:
         """Release, synchronously, awaiting nothing, what this session holds beyond its connection.
 
         For a session manager dropped unclosed (:meth:`SessionManager._abandon`).
         A session over a host connection holds nothing of its own: aborting
-        the connection ends it. Only the local shell, a process of otto's own,
-        overrides it (:meth:`LocalSession._abandon`).
+        the connection ends it, and it is marked closed. Only the local shell,
+        a process of otto's own, overrides it (:meth:`LocalSession._abandon`).
         """
+        self._mark_closed()
+
+    def _mark_closed(self) -> None:
+        """Record that this session is closed: dead, and never opened again (`_refuse_closed`)."""
+        self._alive = False
+        self._initialized = False
+        self._closed = True
 
     # An empty default is the point: only a pipe shell exits on its input's end.
     async def end_input(self) -> None:
@@ -2037,6 +2097,7 @@ class ShellSession(ABC, _ReadHookGuard):
         """
         if self._initialized:
             return
+        self._refuse_closed()
         await self.open_transport()
         await self._handshake(opening=True)
 
@@ -2469,8 +2530,37 @@ class ShellSession(ABC, _ReadHookGuard):
         marked it dead — raise immediately rather than issuing an I/O that can
         only hang until its timeout.
         """
+        self._refuse_closed()
         if not self._alive:
-            raise RuntimeError(f"{self._log_tag}: session is not alive")
+            msg = f"{self._log_tag}: session is not alive"
+            if self._registered_name is not None:
+                name = self._registered_name
+                msg += f"; open_session({name!r}) gives a new session when the name is free"
+            raise RuntimeError(msg)
+
+    def _refuse_closed(self) -> None:
+        """Refuse any use of a closed session: its transport is not reopened, no shell is started.
+
+        The one site of the refusal. A named session's refusal names it, and
+        one whose name a newer session has taken says so: that handle is
+        stale, and the newer session is reached only through its own handle.
+        """
+        if not self._closed:
+            return
+        name = self._registered_name
+        if name is None:
+            msg = f"{self._log_tag}: session is closed"
+        elif self._replaced:
+            msg = (
+                f"{self._log_tag}: session {name!r} is closed; a newer session took its "
+                f"name: use the handle the later open_session({name!r}) returned"
+            )
+        else:
+            msg = (
+                f"{self._log_tag}: session {name!r} is closed: this handle cannot be used "
+                f"again; open_session({name!r}) gives a new one"
+            )
+        raise RuntimeError(msg)
 
     def _refuse_untypable(self, *, cmd: str, host: str) -> None:
         """Refuse *cmd* if this session's terminal would act on a character of it.
@@ -4469,7 +4559,6 @@ class SshSession(_PatternReaderTransport, ShellSession):
             self._process = None
             self._reader = None
         self._alive = False
-        self._initialized = False
 
 
 async def _readuntil_past_limit(
@@ -4896,7 +4985,6 @@ class TelnetSession(ShellSession):
                     await self._client.close()
             finally:
                 self._alive = False
-                self._initialized = False
 
 
 def _runs_local_shells() -> bool:
@@ -5195,7 +5283,6 @@ class LocalSession(_PatternReaderTransport, ShellSession):
                     self._transport = None
                 self._process = None
             self._alive = False
-            self._initialized = False
 
     @override
     def _abandon(self) -> None:
@@ -5211,8 +5298,7 @@ class LocalSession(_PatternReaderTransport, ShellSession):
         """
         proc, transport = self._process, self._transport
         self._process = self._transport = None
-        self._alive = False
-        self._initialized = False
+        self._mark_closed()
         if proc is None:
             return
         # Decided before the transport closes (which kills a live relay): a
@@ -5839,7 +5925,7 @@ class HostSession:
     @property
     def _line_host(self) -> str:
         """How a refusal of a line this handle types names its host."""
-        return self._host_name or self._host_id or self._name
+        return _host_label(self._host_name, self._host_id, self._name)
 
     def _sent_line(
         self, text: str | SecretStr, log: LogMode = LogMode.NORMAL
@@ -6152,6 +6238,11 @@ class _NoTransport(ShellSession):
     @override
     async def close(self) -> None:
         """Nothing was opened, so there is nothing to close."""
+
+    @override
+    def _mark_closed(self) -> None:
+        # It never opened: after a close it keeps declining as before, never latched.
+        return
 
 
 class DeclinedSession(HostSession):
@@ -8545,23 +8636,28 @@ class SessionManager:
     async def open_session(
         self, *, name: str, as_user: str | None = None, terminal: bool | None = None
     ) -> "HostSession":
-        """Open or reuse a named persistent shell session, as *as_user* when given.
+        """Open a new named persistent shell session, as *as_user* when given.
+
+        A name is one session at a time. A live session of *name* refuses the
+        open with :class:`~otto.host.errors.SessionNameInUseError`, whatever
+        user or mode is asked, before anything is built or typed: close it
+        first (its handle's ``close()``, or ``host.close()`` when the handle
+        is lost), or open this one under another name. A dead session of
+        *name* is closed and replaced; its old handle is then stale, and its
+        ``close()`` leaves the new session registered.
 
         *terminal* false opens it without a terminal (ssh only; the caller
-        has asked :meth:`no_terminal_limitation`). A session keeps the mode
-        it was opened with: asking for a live name in the other mode is
-        refused by name (``_refuse_other_mode``).
+        has asked :meth:`no_terminal_limitation`).
 
-        Serialized via a per-name lock with a double-checked-locking
-        pattern: concurrent callers requesting the same name resolve to a
-        single underlying session rather than each creating their own and
-        clobbering the dict.  Callers requesting *different* names take
-        different locks and so connect concurrently.
+        Serialized via a per-name lock: of concurrent callers for one free
+        name, one opens it and the others are refused. Callers requesting
+        *different* names take different locks and so connect concurrently.
+        The name is checked inside the lock and once more just before the
+        new session is registered (``_claim_name``); a refusal there
+        closes the session just built.
 
         Eagerly runs ``_ensure_initialized`` inside the lock so the stored
-        ``HostSession.alive`` is True on return — this prevents follow-on
-        callers from observing a just-created (un-handshaken) session as
-        dead and recreating it.
+        ``HostSession.alive`` is True on return.
 
         A new session is opened in this order:
 
@@ -8583,32 +8679,19 @@ class SessionManager:
         switch that cannot be made raises
         :class:`~otto.host.login_proxy.LoginProxyError` here. *as_user* is
         what the exec pool opens its sessions with; ``None`` is the login.
-
-        An existing live session of *name* is returned as it is when
-        *as_user* is ``None`` or the user it is now; one that is another user
-        raises :class:`ValueError` naming the session, its user and
-        *as_user*, before anything is typed.
         """
         self._checked_plain(terminal)
-        existing = self._named_sessions.get(name)
-        if existing and existing.alive:
-            return self._refuse_other_mode(self._refuse_other_user(existing, as_user), terminal)
 
         # ``setdefault`` is atomic here — no ``await`` between lookup and use —
         # so concurrent callers for the same name share one lock instance.
         lock = self._named_session_locks.setdefault(name, asyncio.Lock())
         async with lock:
-            existing = self._named_sessions.get(name)
-            if existing and existing.alive:
-                return self._refuse_other_mode(self._refuse_other_user(existing, as_user), terminal)
-
-            # Close the underlying transport of the dead entry (if any) but
-            # leave the dict slot intact — we'll overwrite it below.  Calling
-            # existing.close() here would deregister via the close-callback
-            # and remove the slot, opening a tiny window where _named_sessions
-            # has no entry for this name.
-            if existing is not None:
-                await existing._session.close()  # noqa: SLF001 — intra-package access to HostSession._session to close dead transport
+            # The dead session leaves the registry before the new one is
+            # built: its handle deregisters only its own entry, so the slot
+            # need not be held, and a failed open leaves the name free.
+            replaced: list[ShellSession] = []
+            if (dead := await self._release_dead_name(name)) is not None:
+                replaced.append(dead)
 
             own_login = self._own_ssh_login(as_user)
             shell_session = await self._open_confirmed(
@@ -8621,70 +8704,142 @@ class SessionManager:
                 named=True,
             )
 
-            # Replay proxy hops (if any) so this named session ends up as
-            # login_target too — this is also the exec-pool path
-            # (_acquire_exec_session -> open_session), so pooled sessions
-            # get proxied for free. A failed hop is not retried: it tears the
-            # session down and propagates, leaving no entry in _named_sessions.
-            # Not on a session that authenticated as its own user: the hops
-            # lead to the login, which that session is not.
+            # One cleanup for every step after the handshake: a failure closes
+            # the session and propagates, leaving no entry in _named_sessions.
             try:
-                if own_login is None:
-                    await self._apply_login_proxy(shell_session)
-                if as_user is not None and as_user != shell_session.current_user:
-                    await switch_and_stamp(
-                        io=_SessionProxyIO(
-                            shell_session,
-                            self._log_command,
-                            self._log_output,
-                            fold_log=self._fold_log,
-                        ),
-                        creds=self._creds or [],
-                        user=as_user,
-                        password=None,
-                        current_user=shell_session.current_user,
-                        stamp=_stamp_of(shell_session),
-                        host_id=self._host_id,
-                        shell_prefix=shell_session._new_shell_prefix(),  # noqa: SLF001 — the manager's own session
-                        term=getattr(self._connections, "term", None),
-                    )
-                    shell_session.note_reached_by_switch()
+                host_session = await self._establish_named(
+                    shell_session, name=name, as_user=as_user, own_login=own_login
+                )
+                # Checked again before the registration: a lock cleared by
+                # close_all() while this open ran lets a second open of the
+                # name in. A dead session found here is closed before the
+                # registration, and the check repeated with no await after it.
+                while (stray := await self._release_dead_name(name)) is not None:
+                    replaced.append(stray)
             except BaseException:
                 with suppress(Exception):  # pragma: no cover - best-effort cleanup
                     await shell_session.close()
                 raise
-
-            # Then the session-setup hook, on the same terms: it runs once per
-            # OPEN, so the exec pool's sessions get it too (that is why the
-            # pool is where a hooked host's exec runs).
-            kind: SetupKind = "exec_pool" if name.startswith(_EXEC_POOL_PREFIX) else "named"
-            try:
-                await self._apply_session_setup(shell_session, kind)
-                self._refuse_hook_switched_user(shell_session, name=name, as_user=as_user)
-                if kind == "exec_pool" and shell_session.reached_by_switch:
-                    await self._mark_identity(shell_session)
-            except BaseException:
-                with suppress(Exception):  # pragma: no cover - best-effort cleanup
-                    await shell_session.close()
-                raise
-
-            host_session = HostSession(
-                name=name,
-                session=shell_session,
-                log_command=self._log_command,
-                log_output=self._log_output,
-                fold_log=self._fold_log,
-                deregister=self._forget_session,
-                creds=self._creds,
-                host_id=self._host_id,
-                host_name=self._name,
-                # getattr: a test double standing in for the connection
-                # manager need not carry a term.
-                term=getattr(self._connections, "term", None),
-                host=self._host,
-            )
+            if not _is_internal_name(name):
+                shell_session._registered_name = name  # noqa: SLF001 — the manager's own session
             self._named_sessions[name] = host_session
+            for old in replaced:
+                old._replaced = True  # noqa: SLF001 — the manager's own sessions
             return host_session
+
+    async def _establish_named(
+        self,
+        shell_session: "ShellSession",
+        *,
+        name: str,
+        as_user: str | None,
+        own_login: str | None,
+    ) -> "HostSession":
+        """Run the steps after a named session's handshake and return its handle.
+
+        The login proxy's hops, the switch to *as_user*, the setup hook, and
+        a pooled session's identity mark, in that order; the caller closes
+        the session when any of them raises.
+        """
+        # Replay proxy hops (if any) so this named session ends up as
+        # login_target too — this is also the exec-pool path
+        # (_acquire_exec_session -> open_session), so pooled sessions
+        # get proxied for free. A failed hop is not retried. Not on a
+        # session that authenticated as its own user: the hops lead to
+        # the login, which that session is not.
+        if own_login is None:
+            await self._apply_login_proxy(shell_session)
+        if as_user is not None and as_user != shell_session.current_user:
+            await switch_and_stamp(
+                io=_SessionProxyIO(
+                    shell_session,
+                    self._log_command,
+                    self._log_output,
+                    fold_log=self._fold_log,
+                ),
+                creds=self._creds or [],
+                user=as_user,
+                password=None,
+                current_user=shell_session.current_user,
+                stamp=_stamp_of(shell_session),
+                host_id=self._host_id,
+                shell_prefix=shell_session._new_shell_prefix(),  # noqa: SLF001 — the manager's own session
+                term=getattr(self._connections, "term", None),
+            )
+            shell_session.note_reached_by_switch()
+        # Then the session-setup hook, on the same terms: it runs once per
+        # OPEN, so the exec pool's sessions get it too (that is why the
+        # pool is where a hooked host's exec runs).
+        kind: SetupKind = "exec_pool" if name.startswith(_EXEC_POOL_PREFIX) else "named"
+        await self._apply_session_setup(shell_session, kind)
+        self._refuse_hook_switched_user(shell_session, name=name, as_user=as_user)
+        if kind == "exec_pool" and shell_session.reached_by_switch:
+            await self._mark_identity(shell_session)
+        return HostSession(
+            name=name,
+            session=shell_session,
+            log_command=self._log_command,
+            log_output=self._log_output,
+            fold_log=self._fold_log,
+            deregister=self._forget_session_of(shell_session),
+            creds=self._creds,
+            host_id=self._host_id,
+            host_name=self._name,
+            # getattr: a test double standing in for the connection
+            # manager need not carry a term.
+            term=getattr(self._connections, "term", None),
+            host=self._host,
+        )
+
+    async def _release_dead_name(self, name: str) -> "ShellSession | None":
+        """Refuse a live *name* (``_claim_name``); remove and close a dead one and return it.
+
+        Returns ``None`` when no session holds *name*.
+        """
+        dead = self._claim_name(name)
+        if dead is None:
+            return None
+        self._named_sessions.pop(name, None)
+        with suppress(Exception):  # pragma: no cover - best-effort cleanup of a dead session
+            await dead.close()
+        return dead
+
+    def _claim_name(self, name: str) -> "ShellSession | None":
+        """Refuse *name* if a live session holds it; else return its dead session, or ``None``.
+
+        The one check of a session name, run by :meth:`open_session` inside
+        its per-name lock and again just before the registration. A pure
+        check: the caller removes and closes the dead session it returns.
+
+        Raises:
+            ~otto.host.errors.SessionNameInUseError: a live session holds *name*.
+        """
+        existing = self._named_sessions.get(name)
+        if existing is None:
+            return None
+        if existing.alive:
+            host = _host_label(self._name, self._host_id)
+            raise SessionNameInUseError(
+                f"{host + ': ' if host else ''}session {name!r} is already open; close it "
+                f"before opening it again (its handle's close(), or host.close() when the "
+                f"handle is lost), or open this one under another name"
+            )
+        return existing._session  # noqa: SLF001 — the manager owns its handles
+
+    def _forget_session_of(self, session: "ShellSession") -> Callable[[str], None]:
+        """Return the deregister callback of the handle over *session*.
+
+        It removes the registry entry only while the entry is still
+        *session*: a stale handle, whose name a newer session took, never
+        removes the newer one.
+        """
+
+        def forget(name: str) -> None:
+            entry = self._named_sessions.get(name)
+            if entry is None or entry._session is session:  # noqa: SLF001 — the manager owns its handles
+                self._forget_session(name)
+
+        return forget
 
     def _refuse_hook_switched_user(
         self, session: "ShellSession", *, name: str, as_user: str | None
@@ -8710,31 +8865,6 @@ class SessionManager:
             f"for; scope the switch to the hook (the handle's as_user) or ask for the user "
             f"at the call (exec(user=...))"
         )
-
-    @staticmethod
-    def _refuse_other_user(session: "HostSession", as_user: str | None) -> "HostSession":
-        """Return *session*, or raise if *as_user* asks for a user it is not."""
-        if as_user is not None and session.current_user != as_user:
-            raise ValueError(
-                f"session {session.name!r} is open as {session.current_user!r}, "
-                f"not {as_user!r}: open it under another name to have it as {as_user!r}"
-            )
-        return session
-
-    @staticmethod
-    def _refuse_other_mode(session: "HostSession", terminal: bool | None) -> "HostSession":
-        """Return *session*, or raise if *terminal* asks for the mode it was not opened with."""
-        if terminal is not None and session.reads_a_terminal != terminal:
-            had, asked = (
-                ("with a terminal", "without one")
-                if session.reads_a_terminal
-                else ("without a terminal", "with one")
-            )
-            raise ValueError(
-                f"session {session.name!r} is open {had}: open it under another name "
-                f"to have it {asked}"
-            )
-        return session
 
     async def send(self, text: str | SecretStr, *, log: LogMode = LogMode.NORMAL) -> None:
         """Send raw text to the default session, creating it if needed."""
