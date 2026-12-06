@@ -1195,9 +1195,9 @@ BROWSER_WORKERS ?= $(shell if [ "$$(nproc)" -ge 2 ] && [ "$$(awk '/MemTotal/ {pr
 BROWSER_SHARD_ENV = $(if $(filter-out 1,$(BROWSER_WORKERS)),OTTO_BROWSER_SHARD=1,)
 # The bed half of `make coverage`'s selection, $(M_COVERAGE_BED) (#797; the
 # partition note is at the variable). Uninstrumented like `quick` (`--no-cov` stops pytest-cov before the tracer
-# starts, so pyproject's --cov addopts are inert; the otto subprocesses the
-# e2e tests launch still start coverage through the shared bootstrap, as under
-# `quick`, and nothing reads their fragments): this lane is a pass/fail gate
+# starts, so pyproject's --cov addopts are inert, and the otto subprocesses
+# the e2e tests launch start none either, since the harness passes
+# COVERAGE_PROCESS_START only from a measuring process, #1689): this lane is a pass/fail gate
 # for a src-leaf tip, never a floor, and it writes no coverage stamp — `make
 # coverage` stays the release certificate. $(COVAPP_DIST) is a prerequisite
 # because tests/e2e/cov's integration-marked SPA test asserts on the copied
