@@ -106,6 +106,15 @@ the name it is registered under. A match table names these the way a lab file
 does (``filesystem = "littlefs"``), so the walk reads ``type_name`` instead of
 the object."""
 
+_BOOLEAN_KEYS = frozenset({"is_virtual", "docker_capable"})
+"""The match keys whose host value is a boolean, so only a bare ``true``/``false`` selects.
+
+:func:`validate_match_table` warns when a table gives one of these a string
+or a number, which never matches (#1665)."""
+
+_warned_boolean_leaves: set[tuple[str, str]] = set()
+"""(key, leaf repr) pairs already warned about — see :func:`validate_match_table`."""
+
 _SPECIFIER_PREFIXES = (">=", "<=", "==", "~=", "!=", ">", "<")
 _METADATA_ROOTS = ("metadata", "element.metadata")
 
@@ -208,6 +217,10 @@ def validate_match_table(match: dict[str, MatchValue]) -> None:
     matches nothing later (the :class:`~otto.config.scope.ProjectScopeConfig`
     rule). :func:`host_matches` may then assume a valid table.
 
+    A known boolean key (``is_virtual``, ``docker_capable``) given a string or
+    a number is legal but never matches, so it logs a warning, once per key
+    and value, naming the bare boolean to write instead.
+
     Raises:
         ValueError: Naming the offending key or pattern; for an unknown key
             the message lists :data:`MATCH_KEYS` and the dotted
@@ -219,6 +232,8 @@ def validate_match_table(match: dict[str, MatchValue]) -> None:
             _reject_key(key)
         leaves = value if isinstance(value, list) else [value]
         for leaf in leaves:
+            if key in _BOOLEAN_KEYS and not isinstance(leaf, bool):
+                _warn_boolean_leaf(key, leaf)
             if not isinstance(leaf, str):
                 continue
             if leaf.startswith(_SPECIFIER_PREFIXES):
@@ -237,6 +252,23 @@ def validate_match_table(match: dict[str, MatchValue]) -> None:
                     raise ValueError(
                         f"match key {key!r}: {leaf!r} is not a valid regex: {e}"
                     ) from None
+
+
+def _warn_boolean_leaf(key: str, leaf: MatchLeaf) -> None:
+    """Warn, once per *key* and *leaf*, that a boolean key given a non-boolean selects nothing."""
+    token = (key, repr(leaf))
+    if token in _warned_boolean_leaves:
+        return
+    _warned_boolean_leaves.add(token)
+    logger.warning(
+        "match key %r: %r is a %s and never matches the boolean %s; "
+        "write a bare TOML boolean, for example %s = true",
+        key,
+        leaf,
+        "string" if isinstance(leaf, str) else "number",
+        key,
+        key,
+    )
 
 
 _warned_versions: set[tuple[str, str, str]] = set()
@@ -279,6 +311,11 @@ def _resolve_key(host: Any, key: str) -> Any:
 
 
 def _leaf_matches(leaf: MatchLeaf, value: Any, *, host: Any, key: str) -> bool:
+    # A boolean matches only a boolean (#1665). Python's ``True == 1`` and
+    # ``str(True) == "True"`` would otherwise let a number or a quoted regex
+    # select a boolean field, and a boolean select an integer one.
+    if isinstance(value, bool) or isinstance(leaf, bool):
+        return isinstance(value, bool) and isinstance(leaf, bool) and value is leaf
     if isinstance(leaf, str):
         if leaf.startswith(_SPECIFIER_PREFIXES):
             # Parse the HOST value ourselves and warn on failure: packaging >=26
@@ -314,7 +351,9 @@ def host_matches(match: dict[str, MatchValue], host: Any) -> bool:
     Value semantics are type-driven — a plain string is ``re.fullmatch``
     (never ``search``: a scoping mistake that widens is the one no test
     notices), a specifier-prefixed string is a ``packaging`` version
-    comparison, a bool/number is equality, a list is any-of. A host attribute
+    comparison, a bool/number is equality, a list is any-of. A boolean
+    matches only a boolean: a string or a number never selects a boolean
+    value, and a boolean never selects a number. A host attribute
     that is ``None`` or absent (including a missing metadata key) never
     matches — presence varies per lab, and absence must select the fallback
     entry rather than crash the ingest.
