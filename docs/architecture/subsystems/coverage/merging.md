@@ -201,7 +201,8 @@ The same capture can be reachable twice: once as a committed manual capture
 and once as a leftover copy inside a cov directory handed to `otto cov
 report`. `run()` therefore computes `_capture_run_key(capture)` — the
 capture's supersede context ({ref}`coverage-supersede`) plus its
-`base_commit` and `captured_at` — for **every** committed manual capture,
+`base_commit`, `captured_at` and a digest of its `files` — for **every**
+committed manual capture,
 supersede losers included, and seeds `seen_runs` with those keys *before*
 `_load_captures` runs. A cov-dir duplicate is then skipped by key, before
 the e2e `base_commit` guard ever looks at it. Without the hoist that
@@ -211,7 +212,9 @@ moved past its `base_commit` and silently double-counts while it hasn't.
 The same key folds one `capture.json` found in two run directories once,
 from the first. The two keys differ on purpose, and the run key extends the
 supersede key rather than restating it. `_capture_run_key` identifies **one
-capture artifact** (two files with the same contents are the same capture);
+capture artifact** (two files with the same contents are the same capture;
+`captured_at` is to the second, so the digest keeps two runs of one host's
+product captured in the same second apart);
 the supersede key below identifies **one capture context** (two captures of
 the same host and product, in the same tier, taken a week apart).
 

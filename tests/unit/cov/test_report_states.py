@@ -889,3 +889,19 @@ def test_the_run_key_extends_the_supersede_key():
 
     assert key.context == supersede_key(capture)
     assert (key.base_commit, key.captured_at) == (_COMMIT, "t")
+
+
+def test_the_run_key_tells_apart_captures_taken_in_the_same_second():
+    """``captured_at`` is to the second: the key's digest of the hits keeps two
+    captures of one context taken in that second apart, and two copies of one
+    capture together (#1687)."""
+    from otto.coverage.capture.model import CaptureFileCov
+    from otto.coverage.reporter import _capture_run_key
+
+    one = _capture(_COMMIT, host="h1", product="app", tier="bench", at="t")
+    one.files = {"f.c": CaptureFileCov(lines={1: 1, 2: 0})}
+    other = one.model_copy(update={"files": {"f.c": CaptureFileCov(lines={1: 0, 2: 1})}})
+    copy = one.model_copy(deep=True)
+
+    assert _capture_run_key(one) != _capture_run_key(other)
+    assert _capture_run_key(one) == _capture_run_key(copy)
