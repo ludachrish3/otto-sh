@@ -1042,6 +1042,14 @@ implementer = true
 positional = ["path"]
 why = "implementer-facing"
 
+[symbols."otto.host.embedded_filesystem:EmbeddedFileSystem.lists_mount"]
+implementer = true
+positional = ["listing"]
+why = "implementer-facing"
+
+[symbols."otto.host.embedded_filesystem:EmbeddedFileSystem.mount_probe_command"]
+implementer = true
+
 [symbols."otto.host.embedded_filesystem:EmbeddedFileSystem.read_command"]
 implementer = true
 positional = ["path"]

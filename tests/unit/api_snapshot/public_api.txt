@@ -1139,8 +1139,10 @@ call	otto.host.dev_tool:register_dev_tool_provider	sync	PK:provider:-
 name	otto.host.embedded_filesystem:EmbeddedFileSystem	class
 mro	otto.host.embedded_filesystem:EmbeddedFileSystem	-
 call	otto.host.embedded_filesystem:EmbeddedFileSystem	sync	-
+member	otto.host.embedded_filesystem:EmbeddedFileSystem.lists_mount	method	sync	PK:listing:-
 member	otto.host.embedded_filesystem:EmbeddedFileSystem.ls_command	method	sync	PK:path:-
 member	otto.host.embedded_filesystem:EmbeddedFileSystem.mount_cmd	attribute
+member	otto.host.embedded_filesystem:EmbeddedFileSystem.mount_probe_command	method	sync	-
 member	otto.host.embedded_filesystem:EmbeddedFileSystem.read_command	method	sync	PK:path:-
 member	otto.host.embedded_filesystem:EmbeddedFileSystem.rm_command	method	sync	PK:path:-
 member	otto.host.embedded_filesystem:EmbeddedFileSystem.statvfs_command	method	sync	-

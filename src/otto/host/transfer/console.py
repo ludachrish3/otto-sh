@@ -471,26 +471,32 @@ class ConsoleFileTransfer(EmbeddedFileTransfer):
 
         Filesystems Zephyr cannot auto-mount via ``zephyr,fstab`` (FAT, in
         3.7 LTS) need otto to issue ``fs mount fat <path>`` before any
-        ``fs read/write``. An already-mounted filesystem is detected with the
-        read-only ``fs statvfs`` probe FIRST — never by letting the mount
-        fail: Zephyr 3.7's shell k_mallocs the mount-point string and LEAKS
-        it on every failed mount (fixed upstream in 4.4 with an early -EBUSY
-        guard + ``k_free``), so the old always-mount-and-accept-the-error
-        approach bled the 16 KB system heap dry one otto host object at a
-        time on long-lived FAT beds.
+        ``fs read/write``. An already-mounted filesystem is detected with a
+        read-only probe FIRST — never by letting the mount fail: Zephyr 3.7's
+        shell k_mallocs the mount-point string and LEAKS it on every failed
+        mount (fixed upstream in 4.4 with an early -EBUSY guard + ``k_free``),
+        so the old always-mount-and-accept-the-error approach bled the 16 KB
+        system heap dry one otto host object at a time on long-lived FAT beds.
+
+        The probe is the root listing
+        (:meth:`~otto.host.embedded_filesystem.EmbeddedFileSystem.mount_probe_command`),
+        not ``fs statvfs``: on a filesystem not mounted yet (a freshly booted
+        device), statvfs made the device log ``<err> fs: mount point not
+        found!!`` for a put that then succeeded (#1684).
         """
-        mount_cmd = self._filesystem.mount_cmd
+        filesystem = self._filesystem
+        mount_cmd = filesystem.mount_cmd
         if mount_cmd is None or self._mount_done:
             return
-        probe_cmd = self._filesystem.statvfs_command()
+        probe_cmd = filesystem.mount_probe_command()
         if probe_cmd is not None:
             probe = await self._exec_cmd(probe_cmd, timeout=_WRITE_TIMEOUT)
-            if probe.status == Status.Success:
+            if probe.status.is_ok and filesystem.lists_mount(probe.output):
                 self._mount_done = True
                 return
-        # Unmounted (or no statvfs to probe with): mount for real. Whether
-        # the command succeeds (first mount) or fails (already mounted, only
-        # possible on the no-statvfs fallback), the post-condition is the
+        # Unmounted (or no probe): mount for real. Whether the command
+        # succeeds (first mount) or fails (already mounted, only possible
+        # when there is no probe or it cannot run), the post-condition is the
         # same. Errors from a missing `fs` command surface naturally on the
         # next `fs read`/`fs write`.
         await self._exec_cmd(mount_cmd, timeout=_WRITE_TIMEOUT)

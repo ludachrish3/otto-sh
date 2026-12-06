@@ -136,6 +136,36 @@ class EmbeddedFileSystem(ABC):
         """Render the command that lists *path*."""
         return f"fs ls {path}"
 
+    def mount_probe_command(self) -> str | None:
+        """Render the read-only command that shows whether :attr:`mount` is mounted.
+
+        ``None`` when there is no mount. Default: ``fs ls /``. Zephyr lists
+        the VFS root from its mount table, before any mount-point lookup, so
+        the listing names every mounted filesystem and logs nothing for one
+        that is not. ``fs statvfs`` on an unmounted path would make the
+        device log ``<err> fs: mount point not found!!`` (#1684). Read the
+        output with :meth:`lists_mount`.
+        """
+        if self.mount is None:
+            return None
+        return self.ls_command("/")
+
+    def lists_mount(self, listing: str) -> bool:
+        """Whether *listing*, the output of :meth:`mount_probe_command`, names :attr:`mount`.
+
+        Zephyr prints each mount point as the last field of its line, with a
+        trailing ``/``: ``RAM:/`` for ``/RAM:``, ``lfs/`` for ``/lfs``
+        (``0 lfs/`` on Zephyr 4.4, which adds a size column).
+        """
+        if self.mount is None:
+            return False
+        wanted = self.mount.strip("/")
+        return any(
+            fields[-1].rstrip("/") == wanted
+            for fields in (line.split() for line in listing.splitlines())
+            if fields
+        )
+
     def statvfs_command(self) -> str | None:
         """Render the filesystem usage stats command, or ``None`` when unavailable.
 
