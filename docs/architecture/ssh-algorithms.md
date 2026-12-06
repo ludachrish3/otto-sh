@@ -21,9 +21,9 @@ for every row the suite can actually drive a handshake over.
 
 ## Optional native libraries
 
-Two rows on this page need a native library that asyncssh looks for once,
+Six rows on this page need a native library that asyncssh looks for once,
 while it loads: liboqs for the `sntrup761` key exchanges and libnettle for
-the `umac` MACs. otto finds a library only when the dynamic linker's cache
+the `umac` MACs. otto finds a library when the dynamic linker's cache
 lists it, which is what `ldconfig -p` prints:
 
 ```console
@@ -34,13 +34,22 @@ $ ldconfig -p | grep -E 'liboqs|libnettle'
 A library a package manager installed is listed. One copied into place by
 hand is listed after `sudo ldconfig`. A library reachable only through
 `LD_LIBRARY_PATH` or `LIBRARY_PATH` is not listed and is not used, and on a
-system whose C library has no `ldconfig -p` (Alpine's musl) neither library
-is found. The rows that need a missing library are then not offered, and the
-handshake settles on another algorithm from the same table.
+system whose C library has no `ldconfig -p` (Alpine's musl) the cache finds
+neither library.
 
-otto looks no further than the cache because the stdlib's fallback for an
-unlisted name is to run `gcc` and `ld`, on every command that opens an SSH
-connection ({doc}`startup-performance`).
+asyncssh looks for libnettle, and only libnettle, in one more place before
+the cache: the `lib` directory of the environment running otto, then of the
+Python it was created from. If `libnettle.so.9` or `libnettle.so.8` loads
+from there, the cache is not asked for it. A conda environment with the
+`nettle` package has it there, and so does a system Python on a
+distribution that installs libraries in `/usr/lib`, Alpine and Arch among
+them.
+
+A row whose library is found nowhere is not offered, and the handshake
+settles on another algorithm from the same table. otto stops the lookup at
+the cache because the stdlib's fallback for an unlisted name is to run `gcc`
+and `ld`, on every command that opens an SSH connection
+({doc}`startup-performance`).
 
 ## Key exchange
 
@@ -66,8 +75,8 @@ Set with `kex_algs`.
 | `mlkem768x25519-sha256` | yes | |
 | `mlkem768nistp256-sha256` | yes | |
 | `mlkem1024nistp384-sha384` | yes | |
-| `sntrup761x25519-sha512` | yes | [liboqs in the linker cache](#optional-native-libraries) |
-| `sntrup761x25519-sha512@openssh.com` | yes | [liboqs in the linker cache](#optional-native-libraries) |
+| `sntrup761x25519-sha512` | yes | [liboqs](#optional-native-libraries) |
+| `sntrup761x25519-sha512@openssh.com` | yes | [liboqs](#optional-native-libraries) |
 | `curve25519-sha256` | yes | |
 | `curve25519-sha256@libssh.org` | yes | |
 | `curve448-sha512` | yes | |
@@ -94,7 +103,7 @@ Set with `kex_algs`.
 | `diffie-hellman-group18-sha512@ssh.com` | no | |
 | `diffie-hellman-group14-sha1` | yes | |
 | `diffie-hellman-group1-sha1` | no | |
-| `rsa2048-sha256` | yes | |
+| `rsa2048-sha256` | no | |
 | `rsa1024-sha1` | no | |
 
 ## Host key
@@ -150,8 +159,8 @@ Set with `mac_algs`.
 
 | Algorithm | Stock | Needs |
 |---|---|---|
-| `umac-64-etm@openssh.com` | yes | [libnettle in the linker cache](#optional-native-libraries) |
-| `umac-128-etm@openssh.com` | yes | [libnettle in the linker cache](#optional-native-libraries) |
+| `umac-64-etm@openssh.com` | yes | [libnettle](#optional-native-libraries) |
+| `umac-128-etm@openssh.com` | yes | [libnettle](#optional-native-libraries) |
 | `hmac-sha2-256-etm@openssh.com` | yes | |
 | `hmac-sha2-512-etm@openssh.com` | yes | |
 | `hmac-sha1-etm@openssh.com` | yes | |
@@ -160,8 +169,8 @@ Set with `mac_algs`.
 | `hmac-sha2-512-96-etm@openssh.com` | no | |
 | `hmac-sha1-96-etm@openssh.com` | no | |
 | `hmac-md5-96-etm@openssh.com` | no | |
-| `umac-64@openssh.com` | yes | [libnettle in the linker cache](#optional-native-libraries) |
-| `umac-128@openssh.com` | yes | [libnettle in the linker cache](#optional-native-libraries) |
+| `umac-64@openssh.com` | yes | [libnettle](#optional-native-libraries) |
+| `umac-128@openssh.com` | yes | [libnettle](#optional-native-libraries) |
 | `hmac-sha2-256` | yes | |
 | `hmac-sha2-512` | yes | |
 | `hmac-sha1` | yes | |

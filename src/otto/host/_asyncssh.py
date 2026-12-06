@@ -23,8 +23,14 @@ in annotations is still imported from ``asyncssh`` itself under
 not found, even where ``gcc`` or ``ld`` would have found it: a library
 installed without running ``ldconfig``, or one reachable only through
 ``LIBRARY_PATH`` or ``LD_LIBRARY_PATH``. On a system whose C library has no
-``ldconfig -p`` (musl), neither library is found. asyncssh then offers no
-sntrup761 key exchange or no UMAC, and negotiates the algorithms it still has.
+``ldconfig -p`` (musl), the cache finds neither library. nettle has one place
+of its own that this module leaves alone: asyncssh first loads
+``libnettle.so.9`` or ``libnettle.so.8`` by absolute path from the ``lib``
+directory of ``sys.prefix`` and then ``sys.base_prefix`` (``/usr/lib`` for a
+system Python, where musl distributions install it), and asks
+``find_library`` only when neither loads. That starts no process. A library
+found nowhere leaves asyncssh with no sntrup761 key exchange or no UMAC, and it
+negotiates the algorithms it still has.
 :doc:`/architecture/ssh-algorithms` states this for users.
 
 The lookup is held for the whole of asyncssh's import, so a library one of its

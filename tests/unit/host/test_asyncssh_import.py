@@ -13,7 +13,9 @@ so with the lookup held to the linker cache.
 These tests run in a clean subprocess because ``sys.modules`` is
 process-global: asyncssh loaded by any earlier test would make the import under
 test a no-op. Each one replaces the three legs of the stdlib lookup with
-recorders that find nothing, which is the worst case (every name a miss) and
+recorders that find nothing, and refuses every ``ctypes.CDLL`` load by absolute
+path (asyncssh tries nettle in the Python installation's ``lib`` directories
+before asking ``find_library``). That is the worst case (every name a miss) and
 needs no library, compiler or ``ldconfig`` on the machine running it.
 """
 
@@ -23,17 +25,36 @@ import sys
 
 from tests.e2e._otto_subprocess import CHECKOUT_ROOT, coverage_subprocess_env
 
-PROBED_LIBRARIES = ["libnettle", "libnettle-6", "liboqs", "nettle", "oqs"]
+PROBED_LIBRARIES = [
+    "libnettle",
+    "libnettle-8",
+    "libnettle-9",
+    "liboqs",
+    "nettle",
+    "nettle-8",
+    "nettle-9",
+    "oqs",
+]
 """Every name asyncssh asks ``find_library`` for when none of them resolves.
 
 Pinned so that an asyncssh release probing for something new is seen here: a
 new name is a new library whose discovery otto now holds to the linker cache.
 """
 
-_RECORD_LEGS = """
-import ctypes.util, json, sys
+DIRECT_LOADS = {
+    "darwin": {"libnettle.8.dylib", "libnettle.9.dylib"},
+    "linux": {"libnettle.so.8", "libnettle.so.9"},
+}
+"""What asyncssh loads by absolute path, per platform, before it asks ``find_library``.
 
-asked = {"cache": [], "gcc": [], "ld": []}
+It tries each name in the ``lib`` directory of ``sys.prefix`` and of
+``sys.base_prefix``. Pinned for the same reason as :data:`PROBED_LIBRARIES`.
+"""
+
+_RECORD_LEGS = """
+import ctypes, ctypes.util, json, os, sys
+
+asked = {"cache": [], "gcc": [], "ld": [], "direct": []}
 spawned = []
 
 def recorder(leg):
@@ -45,6 +66,15 @@ def recorder(leg):
 ctypes.util._findSoname_ldconfig = recorder("cache")
 ctypes.util._findLib_gcc = recorder("gcc")
 ctypes.util._findLib_ld = recorder("ld")
+
+class RefuseByPath(ctypes.CDLL):
+    def __init__(self, name, *args, **kwargs):
+        if name and os.path.isabs(name):
+            asked["direct"].append(os.path.basename(name))
+            raise OSError(f"refused by the test: {name}")
+        super().__init__(name, *args, **kwargs)
+
+ctypes.CDLL = RefuseByPath
 
 def audit(event, args):
     if event == "subprocess.Popen":
@@ -95,6 +125,7 @@ def test_the_probed_names_are_the_pinned_set() -> None:
     seen = _run(_RECORD_LEGS + "import otto.host._asyncssh\n" + _REPORT)
 
     assert seen["asked"]["cache"] == PROBED_LIBRARIES
+    assert set(seen["asked"]["direct"]) == DIRECT_LOADS.get(sys.platform, set())
 
 
 def test_the_platform_lookup_is_put_back() -> None:
