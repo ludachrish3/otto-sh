@@ -17,7 +17,10 @@ directory in the xdir:
 
 The xdir is `--xdir` (or `OTTO_XDIR`), created if it is missing. Without
 either it is `$OTTO_HOME/otto-xdir` (`~/.otto/otto-xdir` by default), one tree
-for every project you run, outside them all. Library calls with no output
+for every project you run, outside them all. An empty value counts as unset:
+`-x ''` falls back to `OTTO_XDIR`, and an empty `OTTO_XDIR` to the default,
+so a script's `-x "$DIR"` with `DIR` unset never writes into the current
+directory. Library calls with no output
 directory of their own write into the same tree — see
 [Where a library call writes its output](../extend/python-library.md#where-a-library-call-writes-its-output).
 To keep a run's output in the project instead, pass `--xdir .`: the runs then
