@@ -120,7 +120,7 @@ class TestRunTestProtocol:
         plugin = OttoPlugin(duration=5)
         item = _make_item()
 
-        # Time sequence: deadline calc uses first two, then loop checks before each call
+        # Time sequence: the deadline is taken after setup, then the loop checks before each call
         # monotonic()=100 for deadline calc -> deadline=105
         # monotonic()=100 -> 100<105 -> call #1
         # monotonic()=102 -> 102<105 -> call #2
@@ -140,6 +140,30 @@ class TestRunTestProtocol:
         assert result is True
         phases = [c.args[1] for c in mock_car.call_args_list]
         # 1 setup + 3 calls + 1 teardown
+        assert phases == ["setup", "call", "call", "call", "teardown"]
+
+    def test_duration_counts_from_the_first_call_not_from_setup(self):
+        """A setup slower than --duration still leaves the body its whole duration (#1672)."""
+        plugin = OttoPlugin(duration=5)
+        item = _make_item()
+        clock = [100.0]
+
+        def slow_setup_then_two_second_calls(item, when, log=True, **kwds):
+            clock[0] += 10.0 if when == "setup" else 2.0
+            return _make_report(when, passed=True)
+
+        with (
+            patch(
+                "otto.suite.plugin.call_and_report", side_effect=slow_setup_then_two_second_calls
+            ) as mock_car,
+            patch("otto.suite.plugin.time") as mock_time,
+        ):
+            mock_time.monotonic = lambda: clock[0]
+            result = plugin.pytest_runtest_protocol(item, nextitem=None)
+
+        assert result is True
+        phases = [c.args[1] for c in mock_car.call_args_list]
+        # setup ends at 110, so the deadline is 115: calls start at 110, 112 and 114
         assert phases == ["setup", "call", "call", "call", "teardown"]
 
     def test_combined_iterations_and_duration_iterations_first(self):
