@@ -365,6 +365,28 @@ def test_needs_broken(broken):
 
 _ALWAYS_PASSES = "def test_steady():\n    pass\n"
 
+# Each iteration's three subtests pass and the test itself fails (#1686).
+_SUBTESTS_PASS_TEST_FAILS = """
+def test_fails_around_subtests(subtests):
+    for i in range(3):
+        with subtests.test(i=i):
+            pass
+    assert False
+"""
+
+# A subtest fails in iterations 1 and 3 only; the test itself never fails (#1686).
+_A_SUBTEST_FAILS_EVERY_OTHER_ITERATION = """
+CALLS = []
+
+
+def test_flaky_subtest(subtests):
+    CALLS.append(1)
+    with subtests.test(i=0):
+        assert len(CALLS) % 2 == 0
+    with subtests.test(i=1):
+        pass
+"""
+
 
 def _repeated_run(one_project, tmp_path, source: str, *, threshold: float):
     """Run *source* for four iterations through ``run_tests``, which ``otto test`` calls."""
@@ -396,6 +418,11 @@ def _repeated_run(one_project, tmp_path, source: str, *, threshold: float):
         (_SETUP_FIXTURE_RAISES, 0.0, 1, False),
         (_TEARDOWN_FIXTURE_RAISES, 0.0, 1, False),
         (_TEARDOWN_FIXTURE_RAISES, 100.0, 1, False),
+        # a passing subtest is not a passed iteration: 0 of 4
+        (_SUBTESTS_PASS_TEST_FAILS, 70.0, 3, True),
+        # a failed subtest fails its own iteration only: 2 of 4
+        (_A_SUBTEST_FAILS_EVERY_OTHER_ITERATION, 50.0, 0, False),
+        (_A_SUBTEST_FAILS_EVERY_OTHER_ITERATION, 51.0, 3, True),
     ],
     ids=[
         "flaky-above-threshold",
@@ -407,6 +434,9 @@ def _repeated_run(one_project, tmp_path, source: str, *, threshold: float):
         "setup-error",
         "teardown-error-lenient",
         "teardown-error-strict",
+        "passing-subtests-failing-test",
+        "flaky-subtest-at-threshold",
+        "flaky-subtest-below-threshold",
     ],
 )
 def test_a_repeated_runs_exit_code_follows_its_threshold(
@@ -417,6 +447,30 @@ def test_a_repeated_runs_exit_code_follows_its_threshold(
 
     assert result.exit_code == exit_code
     assert result.stability_unstable is unstable
+
+
+@pytest.mark.parametrize(
+    ("source", "rate"),
+    [(_SUBTESTS_PASS_TEST_FAILS, (0, 4)), (_A_SUBTEST_FAILS_EVERY_OTHER_ITERATION, (2, 4))],
+    ids=["passing-subtests-failing-test", "flaky-subtest"],
+)
+def test_a_repeated_run_counts_one_iteration_per_call_not_per_subtest(
+    one_project, tmp_path, source, rate
+):
+    """The stability report counts a test's iterations, whatever its subtests report (#1686)."""
+    from otto.suite import plugin
+
+    recorded: list[dict[str, tuple[int, int]]] = []
+    real_init = plugin.StabilityCollector.__init__
+
+    def keep(self):
+        real_init(self)
+        recorded.append(self.results)
+
+    with patch.object(plugin.StabilityCollector, "__init__", keep):
+        _repeated_run(one_project, tmp_path, source, threshold=0.0)
+
+    assert [list(r.values()) for r in recorded] == [[rate]]
 
 
 def test_a_repeated_run_cut_short_by_maxfail_is_not_judged_by_its_threshold(
