@@ -30,7 +30,7 @@ def _capture(ticket: str = "PROJ-123") -> Capture:
 def test_write_and_load(tmp_path: Path) -> None:
     p = write_manual_capture(_capture(), tmp_path)
     assert p.parent == manual_store_dir(tmp_path)
-    assert p.name == "20260702T184000Z-proj-123-board-one-app.json"
+    assert re.fullmatch(r"20260702T184000Z-proj-123-board-one-app-[0-9a-f]{8}\.json", p.name)
     caps = load_manual_captures(tmp_path)
     assert len(caps) == 1
     assert caps[0].ticket == "PROJ-123"
@@ -46,3 +46,16 @@ def test_malformed_names_file(tmp_path: Path) -> None:
     (d / "bad.json").write_text("{nope")
     with pytest.raises(ValueError, match=re.escape("bad.json")):
         load_manual_captures(tmp_path)
+
+
+def test_two_captures_in_one_second_keep_both_files(tmp_path: Path) -> None:
+    """Same ticket, board, product and second, different hits: two files, not
+    one overwritten (#1687); writing one capture again lands on its own file."""
+    first = _capture()
+    second = first.model_copy(update={"files": {"f.c": CaptureFileCov(lines={2: 1})}})
+    a = write_manual_capture(first, tmp_path)
+    b = write_manual_capture(second, tmp_path)
+    assert a != b
+    assert write_manual_capture(first, tmp_path) == a
+    lines = [c.files["f.c"].lines for c in load_manual_captures(tmp_path)]
+    assert sorted(lines, key=sorted) == [{1: 1}, {2: 1}]
