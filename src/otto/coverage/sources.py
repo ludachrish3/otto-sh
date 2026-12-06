@@ -2,10 +2,12 @@
 
 Each ``SF:`` path is resolved on its own, in this order: a path under the
 staging tree (clang records relative names against the ``.gcda``'s directory)
-has the staging prefix removed and ``..`` normalised, then is tail-matched;
+has the staging prefix removed, then is tail-matched;
 an absolute path that exists is used as is; an absolute path that does not
-exist is tail-matched component-wise against the project's files, the
-longest match winning. A path with no match keeps its raw value and is
+exist, or a relative one, is tail-matched component-wise against the
+project's files, the longest match winning. A tail match normalises ``..``
+first (``src/a/../b.h`` is ``src/b.h``) and drops only the leading ``..``
+left over. A path with no match keeps its raw value and is
 logged once: a WARNING when project files share its name but none ends with
 it, INFO when no project file is even named like it. A quiet resolver logs
 every such path at DEBUG: the unit tier's notes name system and gtest headers
@@ -49,13 +51,21 @@ class SourceResolver:
     def resolve(self, raw: str) -> Path | None:
         """Return the project file *raw* names, or ``None`` when none matches."""
         if self.staging is not None and raw.startswith(f"{self.staging}/"):
-            return self._tail_match(raw, posixpath.normpath(raw[len(str(self.staging)) + 1 :]))
+            return self._tail_match(raw, raw[len(str(self.staging)) + 1 :])
         if Path(raw).is_absolute() and Path(raw).exists():
             return Path(raw)
         return self._tail_match(raw, raw)
 
     def _tail_match(self, raw: str, path: str) -> Path | None:
-        parts = tuple(p for p in path.split("/") if p not in ("", ".", ".."))
+        """Match *path*'s components, ``..`` normalised first, against the project's files.
+
+        An inner ``..`` steps out of the component before it (clang records
+        ``#include "../b.h"`` from ``src/a/x.c`` as ``src/a/../b.h``, which is
+        ``src/b.h``); only the leading ``..`` that normalising leaves are
+        dropped, since they climb above anything the path names.
+        """
+        normal = posixpath.normpath(path).split("/")
+        parts = tuple(p for p in normal if p not in ("", ".", ".."))
         candidates = self.files_by_name().get(parts[-1], []) if parts else []
         top = [c for c in candidates if self._is_suffix(c, parts)]
         if top:

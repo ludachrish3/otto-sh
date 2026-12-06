@@ -91,10 +91,13 @@ of it, the one build requirement and the errors, is in the GCC page's
 5. **Source resolution.** `otto.coverage.sources.SourceResolver` rewrites
    each `SF:` path on its own. A path under the staging tree (clang records
    relative source names, which the capture resolves against the staged
-   `.gcda`) loses the staging prefix and its `..` parts, then is
-   tail-matched. An absolute path that exists is kept as is, without a log
-   line. An absolute path that does not exist (a build done elsewhere) is
-   tail-matched against the project's files. A match counts only when the
+   `.gcda`) loses the staging prefix, then is tail-matched. An absolute
+   path that exists is kept as is, without a log line. An absolute path
+   that does not exist (a build done elsewhere), or a relative one, is
+   tail-matched against the project's files. A tail match first normalises
+   `..`, so clang's `src/a/../b.h` (an `#include "../b.h"` from
+   `src/a/x.c`) is `src/b.h`, and drops only the leading `..` that
+   remain. A match counts only when the
    candidate's whole project-relative path is a suffix of the recorded one;
    of several matches (`/build/src/a.c` against both `a.c` and `src/a.c`)
    the longest wins. No match keeps the raw path with one WARNING. `build_capture` then
