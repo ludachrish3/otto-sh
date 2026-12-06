@@ -438,3 +438,54 @@ async def test_cleanup_names_a_decline_on_the_flagged_end_of_a_half_flagged_link
     assert result.status is Status.Skipped, result.msg
     assert LINK.id in result.msg
     _nothing_sent([test2])
+
+
+# --- a half-named link: the sweep acts on its named end (#1569) --------------------
+
+HALF_NAMED = Link(a=LINK.a, b=LinkEndpoint(host="test2", ip="10.10.202.12"), name="edge")
+UNNAMED = Link(
+    a=LinkEndpoint(host="test1", ip="10.10.201.11"),
+    b=LinkEndpoint(host="test2", ip="10.10.202.12"),
+    name="edge",
+)
+
+
+def test_clears_no_site_asks_the_clearing_resolution():
+    from otto.link.resolve import clears_no_site
+
+    flagged = _lab(_flagged("test1"), _flagged("test2"))
+    assert clears_no_site(flagged, LINK) is False
+    assert clears_no_site(flagged, HALF_NAMED) is False
+    assert clears_no_site(flagged, UNNAMED) is True
+    assert clears_no_site(_unflagged_lab()[0], LINK) is True
+    assert clears_no_site(_half_lab()[0], LINK) is False
+
+
+@pytest.mark.asyncio
+async def test_cleanup_names_a_foreign_qdisc_on_the_named_end_of_a_half_named_link(monkeypatch):
+    """#1569: the sweep clears test1's named end, so declining its foreign root is named."""
+    from otto.project.orchestrator import _reset_impairments
+    from otto.result import Status
+
+    test1, test2 = _flagged("test1"), _flagged("test2")
+    lab = _lab(test1, test2, links=[HALF_NAMED])
+    test1.qdisc_texts = ["qdisc tbf 8001: root refcnt 2 rate 1Mbit burst 1600b lat 10ms\n"]
+    report = await repair_all(lab=lab)
+    assert [s for s in report.skipped if s.startswith(f"{HALF_NAMED.id}: ")], report
+    result = await _reset_impairments(_ctx(monkeypatch, lab))
+    assert result.status is Status.Skipped, result.msg
+    assert HALF_NAMED.id in result.msg
+    assert test2.commands == []
+
+
+@pytest.mark.asyncio
+async def test_cleanup_says_nothing_of_a_link_with_no_named_end(monkeypatch):
+    """The sweep acts on no interface of an unnamed link, so its refusal is not a decline."""
+    from otto.project.orchestrator import _reset_impairments
+    from otto.result import Status
+
+    test1, test2 = _flagged("test1"), _flagged("test2")
+    lab = _lab(test1, test2, links=[UNNAMED])
+    result = await _reset_impairments(_ctx(monkeypatch, lab))
+    assert result.status is Status.Success, result.msg
+    assert (test1.commands, test2.commands) == ([], [])

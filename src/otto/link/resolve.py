@@ -133,6 +133,30 @@ def lab_placements(
     )
 
 
+def clears_no_site(lab: Any, link: Link) -> bool:
+    """Whether a clear of *link* in both directions acts on no site, judged from lab data.
+
+    Asked through the clearing resolution itself (:func:`lab_placements` with
+    ``clearing=True``), the one a repair sweep places through, so a sweep and
+    anything that filters its refusals cannot disagree about which links it
+    could have acted on. A link with one named end, or one flagged end, keeps
+    that end and is not "no site"; a local link, a link with no flagged
+    placement host, or one whose ends name no interface is. A placement host
+    *lab* cannot resolve answers False: otto could not look, which is not the
+    same as nothing of otto's being there.
+    """
+    try:
+        for host_id in placement_host_ids(link, BOTH_DIRECTIONS):
+            lab_host(lab, host_id)
+    except ValueError:
+        return False
+    try:
+        lab_placements(lab, link, BOTH_DIRECTIONS, clearing=True)
+    except ValueError:
+        return True
+    return False
+
+
 def has_no_flagged_host(lab: Any, link: Link) -> bool:
     """Whether lab data says a sweep has nothing to ask about *link*.
 
