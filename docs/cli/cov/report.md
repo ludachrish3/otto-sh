@@ -310,8 +310,9 @@ configure.
   keeps just the lines no tier ever hit — both off by default, both
   remembered. A query with no uppercase letter is case-insensitive; any
   uppercase letter makes it exact. Type `@name` to jump to a function
-  definition instead (from the compiler's own `FN:` records; C++ names
-  appear as `lcov` emitted them). <kbd>Enter</kbd> opens the file with the
+  definition instead (from the tracefile's function records, `FN:` or, from
+  lcov 2.2 on, `FNL:`/`FNA:`; C++ names appear as `lcov` emitted
+  them). <kbd>Enter</kbd> opens the file with the
   line scrolled into view and every match painted; <kbd>Ctrl</kbd>+<kbd>Enter</kbd>
   keeps the palette open so you can step through results. The query rides
   along in the link (`?q=`), so a hit is shareable, and a pinned ticket
