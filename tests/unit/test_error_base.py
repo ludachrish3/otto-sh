@@ -189,7 +189,7 @@ from otto.session import (
     ProjectSelectionError,
 )
 from otto.suite._retry import RetryAttemptTimeoutError
-from otto.suite.run import NoTestsMatchedError
+from otto.suite.run import NoTestsMatchedError, ResultsPathError
 from otto.suite.selection import UnknownSelectionError
 from otto.templating.errors import (
     RenderCancelled,
@@ -348,6 +348,7 @@ CASES: list[tuple[type[BaseException], type[BaseException]]] = [
     (MissingReservationError, Exception),
     (CommandNotRunError, RuntimeError),
     (NoTestsMatchedError, ValueError),
+    (ResultsPathError, ValueError),
     (RetryAttemptTimeoutError, TimeoutError),
     (UnknownSelectionError, ValueError),
     (TunnelScanFailedError, RuntimeError),
