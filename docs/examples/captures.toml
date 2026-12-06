@@ -110,6 +110,8 @@ labless = false
 project = "getting-started"
 timeout = 300
 argv = ["{otto}", "--lab", "unix", "host", "test1", "probe"]
+# The DHCPv6 client listener only exists where the lab network serves IPv6.
+redact = [[", 546/udp systemd-network", ""]]
 
 [[capture]]
 id = "inventory-lookup-test1"
@@ -308,10 +310,11 @@ id = "qs-shell-install"
 project = "quickstart-shell"
 timeout = 300
 argv = ["{otto}", "--lab", "example_lab", "run", "install"]
-# The transfer bar's rate and elapsed time vary, and so does its width.
+# The transfer bar's rate, elapsed time and width vary, and so does the
+# artifact's size: a build differs by the lab's CPU architecture.
 redact = [
     ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
-    ["━+ ([\\d.]+/[\\d.]+ [kMG]?B) [\\d.]+ [kMG]?B/s \\d+:\\d{2}:\\d{2}", "━━━━ \\1 <rate>"],
+    ["━+ [\\d.]+/[\\d.]+ [kMG]?B [\\d.]+ [kMG]?B/s \\d+:\\d{2}:\\d{2}", "━━━━ <size> <rate>"],
 ]
 
 [[capture]]
@@ -614,7 +617,7 @@ timeout = 300
 argv = ["{otto}", "--lab", "example_lab", "run", "install"]
 redact = [
     ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
-    ["━+ ([\\d.]+/[\\d.]+ [kMG]?B) [\\d.]+ [kMG]?B/s \\d+:\\d{2}:\\d{2}", "━━━━ \\1 <rate>"],
+    ["━+ [\\d.]+/[\\d.]+ [kMG]?B [\\d.]+ [kMG]?B/s \\d+:\\d{2}:\\d{2}", "━━━━ <size> <rate>"],
 ]
 
 [[capture]]
@@ -677,8 +680,9 @@ redact = [
     ["otto-fetch-<id>\\.(?!XXXXXX)[A-Za-z0-9]{6}", "otto-fetch-<id>.<tmp>"],
     ["otto-fetch\\n( +)-<id>\\.(?!XXXXXX)[A-Za-z0-9]{6}", "otto-fetch\\n\\1-<id>.<tmp>"],
     ["=+ (\\d+ passed[^=\\n]*?) in [\\d.]+s =+", "=== \\1 in <t>s ==="],
-    # The transfer bar's rate and elapsed time vary, and so does its width.
-    ["━+ ([\\d.]+/[\\d.]+ [kMG]?B) [\\d.]+ [kMG]?B/s \\d+:\\d{2}:\\d{2}", "━━━━ \\1 <rate>"],
+    # The transfer bar's rate, elapsed time and width vary, and so does the
+# artifact's size: a build differs by the lab's CPU architecture.
+    ["━+ [\\d.]+/[\\d.]+ [kMG]?B [\\d.]+ [kMG]?B/s \\d+:\\d{2}:\\d{2}", "━━━━ <size> <rate>"],
 ]
 
 # The teardown unloaded the one product: the lab reads uninstalled (exit 1).
@@ -699,7 +703,7 @@ timeout = 300
 argv = ["{otto}", "--lab", "example_lab", "run", "install", "--ensure"]
 redact = [
     ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
-    ["━+ ([\\d.]+/[\\d.]+ [kMG]?B) [\\d.]+ [kMG]?B/s \\d+:\\d{2}:\\d{2}", "━━━━ \\1 <rate>"],
+    ["━+ [\\d.]+/[\\d.]+ [kMG]?B [\\d.]+ [kMG]?B/s \\d+:\\d{2}:\\d{2}", "━━━━ <size> <rate>"],
 ]
 
 [[capture]]
@@ -856,7 +860,7 @@ timeout = 300
 argv = ["{otto}", "--lab", "example_lab", "run", "install", "--kmod-line", "one two three"]
 redact = [
     ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
-    ["━+ ([\\d.]+/[\\d.]+ [kMG]?B) [\\d.]+ [kMG]?B/s \\d+:\\d{2}:\\d{2}", "━━━━ \\1 <rate>"],
+    ["━+ [\\d.]+/[\\d.]+ [kMG]?B [\\d.]+ [kMG]?B/s \\d+:\\d{2}:\\d{2}", "━━━━ <size> <rate>"],
 ]
 
 [[capture]]
@@ -1426,14 +1430,15 @@ unordered = true
 timeout = 300
 env = { OTTO_COMPOSE_SUFFIX = "docs" }
 argv = ["{otto}", "--lab", "example_lab", "run", "install"]
-# The transfer bar's rate and elapsed time vary, and so does its width.
+# The transfer bar's rate, elapsed time and width vary, and so does the
+# artifact's size: a build differs by the lab's CPU architecture.
 redact = [
     ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
     ["otto-fetch-[0-9a-f]{11}\\n( +)[0-9a-f]\\.[A-Za-z0-9]{6}", "otto-fetch-<id>\\n\\1.<tmp>"],
     ["\\b[0-9a-f]{64}\\b", "<id>"],
     ["\\b[0-9a-f]{32}\\b", "<uuid>"],
     ["\\b[0-9a-f]{12}\\b", "<id>"],
-    ["━+ ([\\d.]+/[\\d.]+ [kMG]?B) [\\d.]+ [kMG]?B/s \\d+:\\d{2}:\\d{2}", "━━━━ \\1 <rate>"],
+    ["━+ [\\d.]+/[\\d.]+ [kMG]?B [\\d.]+ [kMG]?B/s \\d+:\\d{2}:\\d{2}", "━━━━ <size> <rate>"],
 ]
 
 [[capture]]
