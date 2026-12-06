@@ -62,6 +62,7 @@ from typing import Any
 
 import pytest
 from _pytest.outcomes import Exit, Failed, Skipped, XFailed
+from _pytest.subtests import failed_subtests_key
 
 from otto.errors import OttoError
 
@@ -206,6 +207,7 @@ def retry_hookwrapper(item: pytest.Item) -> Generator[None, Any, None]:
         extra_attempts = 0
         for attempt in range(1, n):
             extra_attempts = attempt
+            forget_failed_subtests(item)
             try:
                 with _attempt_alarm(item):
                     item.runtest()
@@ -251,3 +253,20 @@ def report_retries(terminalreporter: Any) -> None:
         terminalreporter.write_sep("=", f"retried tests ({len(events)})")
         for line in events:
             terminalreporter.write_line(line)
+
+
+def forget_failed_subtests(item: pytest.Item) -> None:
+    """Clear pytest's count of *item*'s failed subtests, so the next call is judged alone.
+
+    pytest marks a passing test failed when it "contains failed subtests",
+    from a count it keeps per node id for the whole session. A retried
+    attempt and a repeated run's iteration each start a fresh call of the
+    body, so a failed subtest of an earlier attempt or iteration must not
+    fail the one that passed (#1686). The failed subtest's own report was
+    already logged and still counts as a failure of the session. With
+    pytest's subtests plugin disabled (``-p no:subtests``) there is no count
+    to clear.
+    """
+    failed = item.config.stash.get(failed_subtests_key, None)
+    if failed is not None:
+        failed.pop(item.nodeid, None)
