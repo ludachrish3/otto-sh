@@ -61,11 +61,17 @@ def select_monitor_hosts(*, pattern: "str | re.Pattern[str] | None") -> "list[Re
             pattern = compile_host_pattern(pattern) if pattern else None
         except ValueError as exc:
             raise MonitorInputError(str(exc), field="hosts") from exc
-    # Materialized inside the call: all_hosts is a generator and raises its
-    # empty-selection refusal at the first next(). Without include_containers
-    # or include_local the walk yields only remote hosts, so the isinstance
+    # The refusal is this caller's: the walk yields nothing on an empty
+    # selection, and the pattern is one a person typed (otto monitor --hosts,
+    # pytest --monitor-hosts), so it asks for it. Materialized inside the call:
+    # all_hosts is a generator and raises that refusal at the first next(). Without
+    # include_containers or include_local the walk yields only remote hosts, so the isinstance
     # narrows the type for the monitor and drops nothing.
-    walked = [host for host in all_hosts(pattern=pattern) if isinstance(host, RemoteHost)]
+    walked = [
+        host
+        for host in all_hosts(pattern=pattern, allow_empty=False)
+        if isinstance(host, RemoteHost)
+    ]
     selection = partition_monitorable(hosts=walked)
     if not selection.hosts:
         raise NoMonitorableHostsError([h.id for h in walked])

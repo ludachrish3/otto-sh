@@ -97,7 +97,21 @@ class TestFilterSelects:
         assert all(a is b for a, b in zip(seen, yielded, strict=True))
         assert all(h.ssh_options is override for h in yielded)
 
-    def test_predicate_called_once_per_host_before_the_first_yield(self, lab_hosts):
+    def test_predicate_called_once_per_host_before_the_first_yield_when_refusing(self, lab_hosts):
+        calls: list[str] = []
+
+        def record(host) -> bool:
+            calls.append(host.id)
+            return True
+
+        walk = fleet.all_hosts(filter=record, allow_empty=False)
+        first = next(walk)
+        assert first.id == "test1"
+        assert calls == ["test1", "test2", "test3"]
+        list(walk)
+        assert calls == ["test1", "test2", "test3"]
+
+    def test_predicate_is_called_lazily_by_default(self, lab_hosts):
         calls: list[str] = []
 
         def record(host) -> bool:
@@ -105,9 +119,8 @@ class TestFilterSelects:
             return True
 
         walk = fleet.all_hosts(filter=record)
-        first = next(walk)
-        assert first.id == "test1"
-        assert calls == ["test1", "test2", "test3"]
+        assert next(walk).id == "test1"
+        assert calls == ["test1"]
         list(walk)
         assert calls == ["test1", "test2", "test3"]
 
@@ -122,13 +135,74 @@ class TestFilterSelects:
             list(fleet.all_hosts(filter=explode))
 
 
+class TestEmptySelectionYieldsNothing:
+    """By default an empty selection is an empty walk, in all three spellings."""
+
+    @pytest.mark.parametrize(
+        "selection",
+        [
+            {"pattern": re.compile("nothing")},
+            {"pattern": re.compile("local")},
+            {"filter": lambda h: False},
+            {"pattern": re.compile("test(1|2)"), "filter": lambda h: False},
+        ],
+        ids=["no-match", "held-out-by-flags", "filter-rejects", "pattern-and-filter"],
+    )
+    @pytest.mark.asyncio
+    async def test_every_spelling_yields_nothing(self, lab_hosts, selection):
+        assert list(fleet.all_hosts(**selection)) == []
+        with patch.object(
+            type(lab_hosts["test1"]), "run", new=AsyncMock(return_value=None), create=True
+        ):
+            assert await fleet.do_for_all_hosts("run", "x", **selection) == {}
+            assert await fleet.run_on_all_hosts("x", **selection) == {}
+        ctx = get_context()
+        assert list(ctx.all_hosts(**selection)) == []
+        assert await ctx.do_for_all_hosts("run", "x", **selection) == {}
+        assert await ctx.run_on_all_hosts("x", **selection) == {}
+        view = ctx.for_project(name="p")
+        assert list(view.all_hosts(**selection)) == []
+        assert await view.do_for_all_hosts("run", "x", **selection) == {}
+        assert await view.run_on_all_hosts("x", **selection) == {}
+
+    @pytest.mark.parametrize(
+        "selection",
+        [
+            {"pattern": re.compile("nothing")},
+            {"pattern": re.compile("local")},
+            {"filter": lambda h: False},
+        ],
+        ids=["no-match", "held-out-by-flags", "filter-rejects"],
+    )
+    @pytest.mark.asyncio
+    async def test_allow_empty_false_restores_the_refusal_in_every_spelling(
+        self, lab_hosts, selection
+    ):
+        ctx = get_context()
+        with pytest.raises(EmptySelectionError):
+            list(fleet.all_hosts(allow_empty=False, **selection))
+        with pytest.raises(EmptySelectionError):
+            list(ctx.all_hosts(allow_empty=False, **selection))
+        with pytest.raises(EmptySelectionError):
+            await fleet.do_for_all_hosts("run", "x", allow_empty=False, **selection)
+        with pytest.raises(EmptySelectionError):
+            await ctx.run_on_all_hosts("x", allow_empty=False, **selection)
+        view = ctx.for_project(name="p")
+        with pytest.raises(EmptySelectionError):
+            list(view.all_hosts(allow_empty=False, **selection))
+        with pytest.raises(EmptySelectionError):
+            await view.do_for_all_hosts("run", "x", allow_empty=False, **selection)
+        with pytest.raises(EmptySelectionError):
+            await view.run_on_all_hosts("x", allow_empty=False, **selection)
+
+
 class TestFilterRejectingEverything:
     def test_raises_empty_selection_naming_the_function(self, lab_hosts):
         def no_gpu(host) -> bool:
             return False
 
         with pytest.raises(EmptySelectionError) as excinfo:
-            list(fleet.all_hosts(filter=no_gpu))
+            list(fleet.all_hosts(allow_empty=False, filter=no_gpu))
         err = excinfo.value
         assert err.rejected_by is no_gpu
         assert err.pattern is None
@@ -145,21 +219,25 @@ class TestFilterRejectingEverything:
 
     def test_a_walk_of_the_whole_fleet_names_no_flag(self, three_hosts_only):
         with pytest.raises(EmptySelectionError) as excinfo:
-            list(fleet.all_hosts(filter=lambda h: False))
+            list(fleet.all_hosts(allow_empty=False, filter=lambda h: False))
         message = str(excinfo.value)
         assert "every one of the 3 host(s) this run may walk" in message
         assert "include_" not in message
 
     def test_a_lambda_is_called_the_filter(self, lab_hosts):
         with pytest.raises(EmptySelectionError) as excinfo:
-            list(fleet.all_hosts(filter=lambda h: False))
+            list(fleet.all_hosts(allow_empty=False, filter=lambda h: False))
         message = str(excinfo.value)
         assert "<lambda>" not in message
         assert message.startswith("the filter rejected all 3 host(s)")
 
     def test_names_the_pattern_when_one_was_given(self, lab_hosts):
         with pytest.raises(EmptySelectionError) as excinfo:
-            list(fleet.all_hosts(pattern=re.compile(r"test(1|2)"), filter=lambda h: False))
+            list(
+                fleet.all_hosts(
+                    allow_empty=False, pattern=re.compile(r"test(1|2)"), filter=lambda h: False
+                )
+            )
         err = excinfo.value
         assert err.pattern == "test(1|2)"
         assert err.matched_size == 2
@@ -167,7 +245,11 @@ class TestFilterRejectingEverything:
         assert "what pattern 'test(1|2)' left of the 4 host(s)" in str(err)
         assert "include_" not in str(err)
         with pytest.raises(EmptySelectionError) as both:
-            list(fleet.all_hosts(pattern=re.compile(r"test1|local"), filter=lambda h: False))
+            list(
+                fleet.all_hosts(
+                    allow_empty=False, pattern=re.compile(r"test1|local"), filter=lambda h: False
+                )
+            )
         assert "pattern 'test1|local' and the include_containers / include_local flags" in str(
             both.value
         )
@@ -175,11 +257,19 @@ class TestFilterRejectingEverything:
     def test_the_pattern_is_blamed_first(self, lab_hosts):
         """When nothing reaches the filter, the earlier rules keep their errors."""
         with pytest.raises(EmptySelectionError) as excinfo:
-            list(fleet.all_hosts(pattern=re.compile(r"nothing"), filter=lambda h: False))
+            list(
+                fleet.all_hosts(
+                    allow_empty=False, pattern=re.compile(r"nothing"), filter=lambda h: False
+                )
+            )
         assert excinfo.value.rejected_by is None
         assert "fullmatches none" in str(excinfo.value)
         with pytest.raises(EmptySelectionError) as hidden:
-            list(fleet.all_hosts(pattern=re.compile(r"local"), filter=lambda h: False))
+            list(
+                fleet.all_hosts(
+                    allow_empty=False, pattern=re.compile(r"local"), filter=lambda h: False
+                )
+            )
         assert hidden.value.excluded_by == ["include_local"]
         assert hidden.value.rejected_by is None
 
@@ -192,7 +282,7 @@ class TestFilterRejectingEverything:
 
     def test_cli_message_is_the_message(self, lab_hosts):
         with pytest.raises(EmptySelectionError) as excinfo:
-            list(fleet.all_hosts(filter=lambda h: False))
+            list(fleet.all_hosts(allow_empty=False, filter=lambda h: False))
         assert excinfo.value.cli_message() == str(excinfo.value)
 
     def test_existing_constructions_keep_working(self):
@@ -227,8 +317,14 @@ def _nine_walks():
     }
 
 
-def test_walk_selection_names_the_four_options():
-    assert WALK_SELECTION == ("pattern", "filter", "include_containers", "include_local")
+def test_walk_selection_names_the_five_options():
+    assert WALK_SELECTION == (
+        "pattern",
+        "filter",
+        "include_containers",
+        "include_local",
+        "allow_empty",
+    )
 
 
 @pytest.mark.parametrize("name", list(_nine_walks()))

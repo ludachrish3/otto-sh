@@ -32,6 +32,7 @@ def all_hosts(
     filter: "Callable[[Host], bool] | None" = None,  # noqa: A002 — the public name the walks share (WALK_SELECTION)
     include_containers: bool = False,
     include_local: bool = False,
+    allow_empty: bool = True,
     **overrides: "Unpack[HostOverrides]",
 ) -> "Iterator[Host]":
     """Yield this run's fleet of interest, optionally narrowed by a filter function or an id regex.
@@ -66,25 +67,29 @@ def all_hosts(
         pattern: The id-regex shorthand: a compiled regex matched against each host's ``id`` via
             ``pattern.fullmatch()`` — never ``search`` (D6), so ``sensor``
             does not select ``sensor-1``; write ``sensor.*``. A pattern that
-            fullmatches none of the base set raises
-            :class:`~otto.config.scope.EmptySelectionError` instead of
-            yielding nothing, as does one whose every match
-            ``include_containers``/``include_local`` then holds back — same
-            class, and it names the flag instead of the regex. When *None*
+            fullmatches none of the base set yields nothing, as does one whose
+            every match ``include_containers``/``include_local`` holds back;
+            with ``allow_empty=False`` both raise
+            :class:`~otto.config.scope.EmptySelectionError` instead (the
+            second names the flag instead of the regex). When *None*
             (the default), the whole base set is yielded.
         filter: A host predicate, ``filter(host) -> bool``, called with each
             host the rules above leave, exactly as it would be yielded; the
             walk keeps the hosts it returns a true value for. It can read any
             attribute of the host (its class, products, resources, lab or id).
-            It is called once for every candidate host before the walk yields
+            It is called lazily, as the walk yields; with ``allow_empty=False``
+            it is called once for every candidate host before the walk yields
             its first host, so it must not depend on the walk's progress. A
-            filter that rejects every host that reached it raises
+            filter that rejects every host that reached it yields nothing, or
+            with ``allow_empty=False`` raises
             :class:`~otto.config.scope.EmptySelectionError`. Both *pattern*
             and *filter* may be given; a host must pass both.
         include_containers: When ``True``, also yield
             :class:`~otto.host.docker_host.DockerContainerHost` entries. Defaults to ``False``.
         include_local: When ``True``, also yield the built-in ``local`` host.
             Defaults to ``False``.
+        allow_empty: When ``True`` (the default), an empty selection yields nothing. When
+            ``False``, it raises :class:`~otto.config.scope.EmptySelectionError`.
         **overrides: The per-call host overrides of
             :class:`~otto.context.HostOverrides` — ``term`` / ``transfer``
             to switch the active protocol, and the ``*_options`` tables. When
@@ -130,6 +135,7 @@ def all_hosts(
         filter=filter,
         include_containers=include_containers,
         include_local=include_local,
+        allow_empty=allow_empty,
         **overrides,
     )
 
@@ -142,6 +148,7 @@ async def do_for_all_hosts(
     concurrent: bool = True,
     include_containers: bool = False,
     include_local: bool = False,
+    allow_empty: bool = True,
     **kwargs: Any,
 ) -> dict[str, T | BaseException]:
     """Call an async host method on every matching host.
@@ -166,6 +173,7 @@ async def do_for_all_hosts(
             ``False`` (default), container hosts are excluded.
         include_local: Forwarded to :func:`all_hosts`. When ``False``
             (default), the built-in ``local`` runner host is excluded.
+        allow_empty: Forwarded to :func:`all_hosts`.
         **kwargs: The per-call host overrides of
             :class:`~otto.context.HostOverrides` go to :func:`all_hosts`
             (see its docstring for semantics); every other keyword is
@@ -196,6 +204,7 @@ async def do_for_all_hosts(
         concurrent=concurrent,
         include_containers=include_containers,
         include_local=include_local,
+        allow_empty=allow_empty,
         **kwargs,
     )
 
@@ -209,6 +218,7 @@ async def run_on_all_hosts(
     timeout: float = DEFAULT_COMMAND_TIMEOUT,
     include_containers: bool = False,
     include_local: bool = False,
+    allow_empty: bool = True,
     **overrides: "Unpack[HostOverrides]",
 ) -> "dict[str, Results | BaseException]":
     """Run commands on every matching host via :meth:`~otto.host.host.BaseHost.run`.
@@ -228,6 +238,7 @@ async def run_on_all_hosts(
             ``False`` (default), container hosts are excluded.
         include_local: Forwarded to :func:`do_for_all_hosts`. When ``False``
             (default), the built-in ``local`` runner host is excluded.
+        allow_empty: Forwarded to :func:`all_hosts`.
         **overrides: The per-call host overrides of
             :class:`~otto.context.HostOverrides`, forwarded to
             :func:`do_for_all_hosts`.
@@ -255,6 +266,7 @@ async def run_on_all_hosts(
         timeout=timeout,
         include_containers=include_containers,
         include_local=include_local,
+        allow_empty=allow_empty,
         **overrides,
     )
 

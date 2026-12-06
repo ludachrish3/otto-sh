@@ -49,10 +49,9 @@ Call `all_hosts()` inside the test or a fixture, never at module level or in
 a `parametrize` list: `otto test --list-tests`, `--list-markers` and TAB
 completion collect tests without loading the lab, so a module that reads the
 lab at import fails to collect there. A filter or pattern that selects
-nothing raises
-{class}`otto.lab.EmptySelectionError <otto.config.scope.EmptySelectionError>`
-and fails the test. Narrowing and grouping recipes are on
-{doc}`selecting-hosts`.
+nothing is an empty list, so a test that needs a server asserts on it or
+passes `allow_empty=False` ({ref}`allow-empty`). Narrowing and grouping
+recipes are on {doc}`selecting-hosts`.
 
 ## Non-fatal assertions with expect
 

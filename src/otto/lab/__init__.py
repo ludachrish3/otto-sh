@@ -20,8 +20,9 @@ implementation without changing this path:
   interest;
 - :func:`~otto.fleet.fleet_of_interest`: the ids such a walk takes,
   computed from a lab and its projects without connecting or bootstrapping;
-- :class:`~otto.config.scope.EmptySelectionError`: a walk's pattern matched no
-  host the walk may reach.
+- :class:`~otto.config.scope.EmptySelectionError`: what a walk raises when
+  asked to refuse an empty selection (``allow_empty=False``); by default an
+  empty selection yields nothing.
 
 ``get_hosts_in_play`` is not exported, on purpose. It is the tolerant
 spelling for reservation checks (an empty declared fleet is zero hosts in

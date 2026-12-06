@@ -301,9 +301,14 @@ do:
   neighbours' tooling with it. Impairments and tunnels belong to the lab,
   and nothing in a project's products or dev tools put them there. All of these
   run once, above the project walk.
-- **Never report success over nothing.** A `pattern=` that selects no host
-  raises, because a silently empty sweep is the one failure worse than a
-  crash: it reports success over a lab nothing happened on.
+- **Never decide for the caller that nothing is wrong.** A walk gives back
+  what was asked, so a `pattern=` or `filter=` that selects no host is an empty
+  loop. Whether that is a failure is the caller's decision, opted into with
+  `allow_empty=False` ({ref}`allow-empty`). The selections a person typed
+  (`[coverage].hosts`, `otto monitor --hosts`, `--monitor-hosts`) refuse, because
+  success over a lab nothing happened on is worse than a crash. A `[project]`
+  scope that admits no host is still a configuration error
+  ({class}`~otto.bootstrap.ProjectScopeError`).
 - **Never let scoping lock anyone out.** Explicit targeting is scoped, but a
   hop needs only lab membership, and the recovery commands still run when
   nothing is in scope ({ref}`project-scope-empty`). A driving project whose

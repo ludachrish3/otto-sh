@@ -127,6 +127,11 @@ def detect_for_lab(projects: "list[Project] | None" = None) -> InstrumentationRe
     With no ``[coverage]`` table the selector's own default applies: every
     host in the fleet. Container hosts are included — a product can live in
     a container (spec §13).
+
+    Raises:
+        otto.config.scope.EmptySelectionError: the selector matched no host.
+            The refusal is this caller's: the walk itself yields nothing on an
+            empty selection, and the selector is one a person typed.
     """
     from ..config.coverage_settings import get_cov_config, load_hosts_pattern
     from ..declared import unscoped_projects
@@ -142,7 +147,7 @@ def detect_for_lab(projects: "list[Project] | None" = None) -> InstrumentationRe
         projects = unscoped_projects()
     cov_config = get_cov_config(projects)
     pattern = load_hosts_pattern(cov_config)
-    return detect(all_hosts(pattern=pattern, include_containers=True))
+    return detect(all_hosts(pattern=pattern, include_containers=True, allow_empty=False))
 
 
 def decide_coverage(

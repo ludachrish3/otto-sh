@@ -2188,7 +2188,8 @@ class _Tee(list):
 class _PhasedCtx(_FakeCtx):
     """``_FakeCtx`` that honours ``filter=`` the way the real walk does.
 
-    A filter that rejects every candidate raises ``EmptySelectionError``, as
+    A filter that rejects every candidate raises ``EmptySelectionError`` when
+    ``allow_empty=False`` (and yields nothing otherwise), as
     :meth:`otto.run_context.OttoContext.all_hosts` does, and every walk
     enumerates ``self.hosts`` afresh, so a test may swap the fleet between
     walks (placeholders replaced by live containers after the stack is up).
@@ -2205,23 +2206,23 @@ class _PhasedCtx(_FakeCtx):
         host.calls = _Tee(host.id, self.log)
         return host
 
-    def _select(self, filter):  # noqa: A002 — the walk's own name
+    def _select(self, filter, allow_empty=True):  # noqa: A002 — the walk's own name
         hosts = list(self.hosts)
         if filter is None:
             return hosts
         kept = [h for h in hosts if filter(h)]
-        if hosts and not kept:
+        if not allow_empty and hosts and not kept:
             from otto.config.scope import EmptySelectionError
 
             raise EmptySelectionError(None, base_size=len(hosts), rejected_by=filter)
         return kept
 
-    def all_hosts(self, *, _scope_owner=None, filter=None, **_selection):  # noqa: A002
+    def all_hosts(self, *, _scope_owner=None, filter=None, allow_empty=True, **_selection):  # noqa: A002
         self.scope_owners.append(_scope_owner)
-        return iter(self._select(filter))
+        return iter(self._select(filter, allow_empty))
 
     async def do_for_all_hosts(self, method, *args, _scope_owner=None, **kwargs):
-        selected = self._select(kwargs.get("filter"))
+        selected = self._select(kwargs.get("filter"), kwargs.get("allow_empty", True))
         for option in WALK_SELECTION:
             kwargs.pop(option, None)
         self.scope_owners.append(_scope_owner)
