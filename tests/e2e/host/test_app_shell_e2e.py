@@ -4,8 +4,8 @@ Two application REPLs are driven for real, end to end:
 
 - ``python3 -u -i`` on the local machine (:class:`~otto.host.local_host.LocalHost`,
   no bed) — proves the AppShell lifecycle end to end with zero network
-  transport. ``test_python_repl_roundtrip`` drives the ``host.app_shell()``
-  entry point (launch, prompt-framed :meth:`~otto.AppShell.cmd`, typed
+  transport. ``test_python_repl_roundtrip`` drives the host form
+  of the constructor (launch, prompt-framed :meth:`~otto.AppShell.cmd`, typed
   :class:`~otto.Parsed` result, clean quit) and confirms the host stays usable
   afterwards; ``test_run_blocked_while_attached`` is the recovery proof — it
   shows the attached session's sentinel-framed ``run`` is locked out while a
@@ -98,10 +98,10 @@ async def local_host() -> AsyncIterator[LocalHost]:
 @pytest.mark.hostless
 @pytest.mark.asyncio
 async def test_python_repl_roundtrip(local_host: LocalHost) -> None:
-    """Drive python3 end to end through ``host.app_shell()`` and parse a typed result.
+    """Drive python3 end to end through ``PyRepl(host)`` and parse a typed result.
 
     Exercises the primary user-facing entry point: ``async with
-    local_host.app_shell(PyRepl)`` launches ``python3 -u -i`` on the local
+    PyRepl(local_host)`` launches ``python3 -u -i`` on the local
     machine, runs one line printing the interpreter's ``major.minor`` version,
     and parses it into a typed :class:`Version`.
 
@@ -114,7 +114,7 @@ async def test_python_repl_roundtrip(local_host: LocalHost) -> None:
     so its success shows the app-shell round trip did not globally corrupt the
     host, not that the REPL's own session recovered.
     """
-    async with local_host.app_shell(PyRepl) as py:
+    async with PyRepl(local_host) as py:
         result = await py.cmd(
             "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')",
             parse=Version,
@@ -165,7 +165,7 @@ async def test_a_slow_cmd_is_logged_while_it_runs(local_host: LocalHost, tmp_pat
     host_logger.addHandler(ack)
     host_logger.setLevel(logging.DEBUG)
     try:
-        async with local_host.app_shell(PyRepl) as py:
+        async with PyRepl(local_host) as py:
             result = await py.cmd(line)
     finally:
         host_logger.removeHandler(ack)
@@ -185,7 +185,7 @@ class PlainPy(AppShell):
 @pytest.mark.asyncio
 async def test_a_plain_python_prompts_on_a_local_session(local_host: LocalHost) -> None:
     """An application that prompts only on a terminal starts and answers on the local host."""
-    async with local_host.app_shell(PlainPy, timeout=10.0) as py:
+    async with PlainPy(local_host, timeout=10.0) as py:
         result = await py.cmd("print(6 * 7)")
         assert result.output == "42\n"
     assert (await local_host.run("echo back")).only.output == "back"
@@ -200,7 +200,7 @@ async def test_a_session_without_a_terminal_says_to_open_one_with_a_terminal(
     session = await local_host.open_session("appshell_no_terminal", terminal=False)
     try:
         with pytest.raises(AppShellTimeoutError, match=r"terminal=True"):
-            async with PlainPy.attach(session, timeout=2.0):
+            async with PlainPy(session, timeout=2.0):
                 pytest.fail("the body must not run without a prompt")
     finally:
         await session.close()
@@ -212,8 +212,8 @@ async def test_run_blocked_while_attached(local_host: LocalHost) -> None:
     """Lock-out while attached AND the POSIX-shell recovery proof after detach.
 
     Two guarantees, both asserted on ONE explicitly-opened session. Unlike
-    ``host.app_shell`` — which hides its dedicated session — ``open_session`` +
-    :meth:`AppShell.attach` (the documented public API) keeps a handle on the
+    an AppShell constructed on the host — which hides its dedicated session —
+    ``open_session`` + an AppShell constructed on that session keeps a handle on the
     exact session the REPL runs in, so the after-detach check lands on the SAME
     shell process the app was driven in:
 
@@ -238,7 +238,7 @@ async def test_run_blocked_while_attached(local_host: LocalHost) -> None:
     """
     session = await local_host.open_session("appshell_lock_probe")
     try:
-        async with PyRepl.attach(session):
+        async with PyRepl(session):
             # (1) run is locked out while the app shell holds the session.
             with pytest.raises(AppShellActiveError):
                 await session.run("echo nope")
@@ -262,7 +262,7 @@ async def test_a_launch_that_fails_raises_at_once_and_leaves_the_session_usable(
     session = await local_host.open_session("appshell_failed_launch")
     try:
         with pytest.raises(AppShellLaunchError) as caught:
-            async with NoSuchApp.attach(session):
+            async with NoSuchApp(session):
                 pytest.fail("the body must not run when the launch fails")
         error = caught.value
         assert (error.launch, error.retcode) == (NoSuchApp.launch, 127)
@@ -279,7 +279,7 @@ async def test_a_launch_that_fails_raises_at_once_and_leaves_the_session_usable(
 async def test_a_caller_owned_attach_leaves_no_stray_output_for_later_runs(local_host):
     session = await local_host.open_session("appshell_caller_owned")
     try:
-        async with PyRepl.attach(session) as py:
+        async with PyRepl(session) as py:
             assert (await py.cmd("print(6 * 7)")).output == "42\n"
         assert (await session.run("echo one")).only.output == "one"
         assert (await session.run("echo two")).only.output == "two"
@@ -292,7 +292,7 @@ async def test_a_caller_owned_attach_leaves_no_stray_output_for_later_runs(local
 async def test_a_cmd_that_ends_the_app_raises_at_once_and_leaves_the_session_usable(local_host):
     session = await local_host.open_session("appshell_exited_app")
     try:
-        async with PyRepl.attach(session) as py:
+        async with PyRepl(session) as py:
             with pytest.raises(AppShellExitedError) as caught:
                 await py.cmd("import os; os._exit(3)")
             assert (caught.value.command, caught.value.retcode) == ("import os; os._exit(3)", 3)
@@ -317,7 +317,7 @@ async def test_a_launch_timeout_recovers_the_shell_and_leaves_exact_runs(local_h
     try:
         # The prompt never comes: this bound is expected to expire.
         with pytest.raises(AppShellTimeoutError):
-            async with NeverPrompts.attach(session, timeout=1.0):
+            async with NeverPrompts(session, timeout=1.0):
                 pytest.fail("the body must not run when the launch never prompts")
         # The stop interrupted ``sleep`` and recovered the shell: a stale end
         # record would show on the second run.
@@ -365,7 +365,7 @@ def _mysql_host_dict(ip: str, element: str, **overrides: object) -> dict[str, ob
 class MySql(AppShell):
     """The interactive ``mysql`` client on the ``otto_test`` DB, as an app shell.
 
-    ``user='mysql'`` makes :meth:`otto.host.host.BaseHost.app_shell` switch the
+    ``user='mysql'`` makes the shell's entry switch the
     session to the ``mysql`` OS user (via the ``sudo-su-shell`` proxy) before
     launching the client. See the module docstring for why ``-u mysql`` is
     required on the launch line.
@@ -464,7 +464,7 @@ async def test_mysql_appshell_full_story(leased_host: tuple[str, str]) -> None:
         _mysql_host_dict(ip, element), element=Element(name=element)
     )  # default user: vagrant
     try:
-        async with host.app_shell(MySql) as sql:
+        async with MySql(host) as sql:
             # Literal table name inline (no interpolation) — the table is a fixed
             # test fixture, and an f-string here would trip ruff's SQL-injection
             # lint (S608) for no real benefit.

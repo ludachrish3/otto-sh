@@ -45,7 +45,7 @@ from otto.host.app_shell import (
 from otto.host.command_frame import RECOVER_SUFFIX, BashFrame
 from otto.host.errors import UntypableCommandError
 from otto.host.host import BaseHost, CredentialExpect
-from otto.host.session import AppReply
+from otto.host.session import AppReply, HostSession
 from otto.logger.mode import LogMode, effective_mode
 from otto.result import CommandNotRunError, ShellResult
 from otto.utils import Status
@@ -454,7 +454,7 @@ def test_a_prompt_group_named_like_otto_s_is_refused_where_the_class_is_defined(
 
 
 # --------------------------------------------------------------------------- #
-# attach — launch, yield instance, quit + recover + unlock on exit
+# entry — launch, yield instance, quit + recover + unlock on exit
 # --------------------------------------------------------------------------- #
 class _OwnFrame(BashFrame):
     """A bash frame re-spelling ``frame`` under BashFrame's inherited True."""
@@ -475,7 +475,7 @@ async def test_a_frame_override_launches_bare_unless_it_restates_true(restated):
         else _OwnFrame()
     )
     session, inner = await _demo(command_frame=frame)
-    async with DemoShell.attach(session):
+    async with DemoShell(session):
         pass
     writes = _writes(inner)
     assert len(_launch_writes(writes)) == int(restated)
@@ -485,7 +485,7 @@ async def test_a_frame_override_launches_bare_unless_it_restates_true(restated):
 @pytest.mark.asyncio
 async def test_attach_launches_yields_and_cleans_up():
     session, inner = await _demo()
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         assert isinstance(shell, DemoShell)
         # The lock is held: the underlying session names this shell.
         assert inner._app_shell is shell
@@ -513,7 +513,7 @@ async def test_attach_launches_yields_and_cleans_up():
 @pytest.mark.asyncio
 async def test_run_blocked_while_attached_names_shell_class():
     session, inner = await _demo()
-    async with DemoShell.attach(session):
+    async with DemoShell(session):
         # Raw run_cmd on the locked ShellSession is rejected, naming the shell.
         with pytest.raises(AppShellActiveError, match="DemoShell"):
             await inner.run_cmd(cmd="ls -la")
@@ -534,9 +534,9 @@ async def test_run_cmd_guard_is_passthrough_when_unlocked():
 @pytest.mark.asyncio
 async def test_nested_attach_raises_without_disturbing_first_lock():
     session, inner = await _demo()
-    async with DemoShell.attach(session) as first:
+    async with DemoShell(session) as first:
         with pytest.raises(AppShellActiveError, match="DemoShell"):
-            async with DemoShell.attach(session):
+            async with DemoShell(session):
                 pass
         # The first shell still owns the lock; the failed nested attach did not
         # clear it or run recovery.
@@ -551,7 +551,7 @@ async def test_nested_attach_raises_without_disturbing_first_lock():
 @pytest.mark.asyncio
 async def test_cmd_strips_echo_and_prompt():
     session, _inner = await _demo(app_replies={"SELECT 1\n": "SELECT 1\n1\n"})
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         result = await shell.cmd("SELECT 1")
 
     assert isinstance(result, ShellResult)
@@ -566,7 +566,7 @@ async def test_cmd_strips_echo_and_prompt():
 async def test_cmd_handles_echo_off_apps():
     # No echoed command line — only the output and the prompt.
     session, _inner = await _demo(app_replies={"SELECT 42\n": "42\n"})
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         result = await shell.cmd("SELECT 42")
     assert result.output == "42\n"
 
@@ -574,7 +574,7 @@ async def test_cmd_handles_echo_off_apps():
 @pytest.mark.asyncio
 async def test_cmd_strips_ansi_sequences():
     session, _inner = await _demo(app_replies={"SELECT 1\n": "SELECT 1\n\x1b[32mgreen\x1b[0m\n"})
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         result = await shell.cmd("SELECT 1")
     assert result.output == "green\n"
 
@@ -582,7 +582,7 @@ async def test_cmd_strips_ansi_sequences():
 @pytest.mark.asyncio
 async def test_cmd_with_parse_returns_typed_value():
     session, _inner = await _demo(app_replies={"SELECT 1\n": "SELECT 1\na=5\n"})
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         result = await shell.cmd("SELECT 1", parse=Kv)
     assert result.status is Status.Success
     assert isinstance(result.parsed, Kv)
@@ -593,7 +593,7 @@ async def test_cmd_with_parse_returns_typed_value():
 @pytest.mark.asyncio
 async def test_cmd_parse_mismatch_is_failed_result_not_exception():
     session, _inner = await _demo(app_replies={"SELECT 1\n": "SELECT 1\nnope\n"})
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         result = await shell.cmd("SELECT 1", parse=Kv)
     # A parse mismatch is a DATA problem: failed ShellResult, not a raise.
     assert result.status is Status.Failed
@@ -610,7 +610,7 @@ async def test_cmd_type_conversion_failure_is_failed_result_not_exception():
     # failed ShellResult end-to-end (output preserved) rather than letting a
     # pydantic ValidationError escape.
     session, _inner = await _demo(app_replies={"SELECT 1\n": "SELECT 1\nn=abc\n"})
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         result = await shell.cmd("SELECT 1", parse=IntN)
     assert result.status is Status.Failed
     assert result.parsed is None
@@ -629,7 +629,7 @@ async def test_launch_timeout_stops_the_session_at_once_and_unlocks():
     # the launch step having already interrupted the app and recovered.
     session, inner = await _demo(app_prompt="wrong> ")
     with pytest.raises(AppShellTimeoutError):
-        async with DemoShell.attach(session):
+        async with DemoShell(session):
             pytest.fail("body must not run when launch times out")
     writes = _writes(inner)
     interrupt_at = writes.index("\x03")
@@ -647,7 +647,7 @@ async def test_a_launch_cancelled_while_it_waits_releases_the_lock():
     session, inner = await _demo(app_prompt="wrong> ")
 
     async def attach() -> None:
-        async with DemoShell.attach(session, timeout=60.0):
+        async with DemoShell(session, timeout=60.0):
             pytest.fail("the body must not run")
 
     task = asyncio.create_task(attach())
@@ -673,7 +673,7 @@ async def test_a_launch_cancelled_whose_app_survives_its_stop_leaves_the_session
     session, inner = await _demo(app_prompt="wrong> ", app_dies_on_interrupt=False)
 
     async def attach() -> None:
-        async with DemoShell.attach(session, timeout=60.0):
+        async with DemoShell(session, timeout=60.0):
             pytest.fail("the body must not run")
 
     task = asyncio.create_task(attach())
@@ -698,7 +698,7 @@ async def test_non_timeout_launch_failure_releases_lock():
     session, inner = await _demo()
     inner.lose_transport()
     with pytest.raises(asyncio.IncompleteReadError) as caught:
-        async with DemoShell.attach(session):
+        async with DemoShell(session):
             pass
     assert not isinstance(caught.value, AppShellLaunchError)
     assert inner._app_shell is None
@@ -711,7 +711,7 @@ async def test_cmd_timeout_marks_broken_then_exit_recovers_without_quit():
     # No reply is scripted for the line, so the app never prompts again.
     session, inner = await _demo()
     with pytest.raises(AppShellTimeoutError):
-        async with DemoShell.attach(session) as shell:
+        async with DemoShell(session) as shell:
             await shell.cmd("SELECT 1")
 
     # The cmd line was written before the timeout; quit_cmd was NOT (shell broken).
@@ -748,7 +748,7 @@ def _no_record_left(inner: DialectStreamSession) -> bool:
 @pytest.mark.parametrize("end_with_probe", [False, True], ids=["end_first", "end_with_probe"])
 async def test_a_clean_exit_reads_the_end_record_and_two_runs_are_exact(end_with_probe):
     session, inner = await _demo(end_with_probe=end_with_probe)
-    async with DemoShell.attach(session):
+    async with DemoShell(session):
         pass
     assert inner.alive
     assert not inner._needs_recovery
@@ -761,7 +761,7 @@ async def test_a_clean_exit_reads_the_end_record_and_two_runs_are_exact(end_with
 async def test_a_broken_exit_recovers_and_two_runs_are_exact():
     session, inner = await _demo()
     with pytest.raises(AppShellTimeoutError):
-        async with DemoShell.attach(session) as shell:
+        async with DemoShell(session) as shell:
             await shell.cmd("SELECT 1")
     assert "quit\n" not in _writes(inner)
     assert _no_record_left(inner)
@@ -771,7 +771,7 @@ async def test_a_broken_exit_recovers_and_two_runs_are_exact():
 @pytest.mark.asyncio
 async def test_an_app_that_exited_on_its_own_leaves_two_exact_runs():
     session, inner = await _demo()
-    async with DemoShell.attach(session):
+    async with DemoShell(session):
         inner.feed(inner.shell.app_exits())
     assert _no_record_left(inner)
     await _two_exact_runs(session)
@@ -785,7 +785,7 @@ class _StayShell(DemoShell):
 async def test_a_confirm_that_fails_leaves_the_session_dead_and_refused(monkeypatch):
     confirms_fail_fast(monkeypatch)
     session, inner = await _demo()
-    async with _StayShell.attach(session):
+    async with _StayShell(session):
         pass
     assert not inner.alive
     assert inner._app_shell is None
@@ -799,7 +799,7 @@ async def test_a_broken_exit_whose_app_survives_leaves_the_session_dead_and_refu
     confirms_fail_fast(monkeypatch)
     session, inner = await _demo(app_dies_on_interrupt=False)
     with pytest.raises(AppShellTimeoutError):
-        async with DemoShell.attach(session) as shell:
+        async with DemoShell(session) as shell:
             await shell.cmd("SELECT 1")
     assert not inner.alive
     await _refused(session)
@@ -808,7 +808,7 @@ async def test_a_broken_exit_whose_app_survives_leaves_the_session_dead_and_refu
 @pytest.mark.asyncio
 async def test_the_clean_exit_logs_its_quit_line():
     session, _inner, commands, _outputs = await app_session()
-    async with DemoShell.attach(session):
+    async with DemoShell(session):
         pass
     launched = commands.index(("mysql", LogMode.NORMAL))
     assert ("quit", LogMode.NORMAL) in commands[launched + 1 :]
@@ -827,7 +827,7 @@ async def test_a_command_log_that_raises_on_the_quit_line_leaves_the_session_fla
 
     session._log_command = log_command
     with pytest.raises(ValueError, match="sink failed"):
-        async with DemoShell.attach(session):
+        async with DemoShell(session):
             pass
     assert "quit\n" not in _writes(inner)
     assert inner._needs_recovery
@@ -839,8 +839,9 @@ async def test_a_command_log_that_raises_on_the_quit_line_leaves_the_session_fla
 @pytest.mark.asyncio
 async def test_under_a_dry_run_the_quit_is_announced_and_not_written():
     session, inner, commands, _outputs = await app_session()
-    shell = DemoShell(session=session)
-    await shell._enter()
+    shell = DemoShell(session)
+    shell._take_lock(session)
+    await shell._start(session, shell._launch_line(session))
     with active_context(dry_run=True):
         await shell._exit()
     assert ("[DRY RUN] send('quit\\n')", LogMode.NORMAL) in commands
@@ -855,7 +856,7 @@ async def test_the_clean_exit_refuses_a_dead_session():
     before: list[int] = []
 
     async def attach() -> None:
-        async with DemoShell.attach(session):
+        async with DemoShell(session):
             inner._alive = False
             before.append(len(_writes(inner)))
 
@@ -874,7 +875,7 @@ async def test_a_quit_write_that_raises_leaves_the_session_flagged_and_the_error
             raise OSError("write failed")
 
     with pytest.raises(OSError, match="write failed"):
-        async with DemoShell.attach(session):
+        async with DemoShell(session):
             inner.on_write = on_write
     assert inner._needs_recovery
     assert inner._app_shell is None
@@ -892,7 +893,7 @@ async def _cancel_exit_at(inner: DialectStreamSession, session, blocks) -> None:
             await asyncio.Event().wait()
 
     async def attach() -> None:
-        async with DemoShell.attach(session):
+        async with DemoShell(session):
             inner.on_write = on_write
 
     task = asyncio.create_task(attach())
@@ -927,7 +928,7 @@ async def test_a_broken_exit_cancelled_in_its_interrupt_leaves_the_session_flagg
             await asyncio.Event().wait()
 
     async def attach() -> None:
-        async with DemoShell.attach(session) as shell:
+        async with DemoShell(session) as shell:
             inner.on_write = on_write
             await shell.cmd("SELECT 1")
 
@@ -944,11 +945,11 @@ async def test_a_broken_exit_cancelled_in_its_interrupt_leaves_the_session_flagg
 
 
 # =========================================================================== #
-# BaseHost.app_shell() — dedicated session lifecycle (Task 14)
+# an AppShell constructed on a host — dedicated session lifecycle
 # =========================================================================== #
 #
 # These tests drive a fake BaseHost whose `open_session` hands back a
-# recording HostSession over the dialect fake, so `AppShell.attach`'s own
+# recording HostSession over the dialect fake, so `AppShell`'s own
 # launch/quit machinery runs for real while `switch_user`/`close` calls are
 # captured for assertion.
 
@@ -958,7 +959,7 @@ class AppShellHost(BaseHost):
 
     NOT the ``RecordingHost`` of ``tests/unit/host/conftest.py`` — that one is
     the shared lifecycle double (products, dev tools, exec/put/get recording),
-    and this one exists solely to hand ``AppShell.attach`` a scripted session.
+    and this one exists solely to hand ``AppShell`` a scripted session.
     Named apart so a reader of either file knows which double is in play.
     """
 
@@ -966,7 +967,7 @@ class AppShellHost(BaseHost):
         self._session = session
         self.opened_names = []
         # Part of the BaseHost contract (close labels, power messages);
-        # app_shell's session-close teardown_step names the host with it.
+        # the host target's session-close teardown_step names the host with it.
         self.name = "recording-host"
 
     @override
@@ -988,27 +989,9 @@ async def _recording_demo(**shell_kw) -> tuple[AppShellHost, RecordingHostSessio
 
 
 @pytest.mark.asyncio
-async def test_app_shell_yields_attached_shell_on_fresh_session_and_closes():
+async def test_a_host_target_switches_user_before_launch():
     host, session = await _recording_demo()
-    async with host.app_shell(DemoShell) as shell:
-        assert isinstance(shell, DemoShell)
-        # The shell is genuinely attached: the underlying lock names it.
-        assert session._session._app_shell is shell
-
-    # A single, collision-safe session name was opened for this shell class.
-    assert len(host.opened_names) == 1
-    name = host.opened_names[0]
-    assert name.startswith("__appshell_demoshell_")
-    assert name.endswith("__")
-    # app_shell always closes the session it opened, on top of attach's own
-    # quit/recover cleanup.
-    assert ("close", None) in session.calls
-
-
-@pytest.mark.asyncio
-async def test_app_shell_switch_user_runs_before_launch():
-    host, session = await _recording_demo()
-    async with host.app_shell(DemoShell, user="mysql"):
+    async with DemoShell(host, user="mysql"):
         pass
     writes = session._shell.writes
     (launch_at,) = _launch_writes(writes)
@@ -1019,20 +1002,9 @@ async def test_app_shell_switch_user_runs_before_launch():
 
 
 @pytest.mark.asyncio
-async def test_app_shell_uses_shell_cls_user_default_when_user_kwarg_omitted():
-    class UserShell(DemoShell):
-        user = "dbadmin"
-
+async def test_a_host_target_types_no_switch_user_when_no_user_is_named():
     host, session = await _recording_demo()
-    async with host.app_shell(UserShell):
-        pass
-    assert session.calls[0][:2] == ("switch_user", "dbadmin")
-
-
-@pytest.mark.asyncio
-async def test_app_shell_no_switch_user_when_target_is_none():
-    host, session = await _recording_demo()
-    async with host.app_shell(DemoShell):
+    async with DemoShell(host):
         pass
     # DemoShell.user is None and no user= override was given: switch_user must
     # never be called; only the launch/quit writes (and the final close) happen.
@@ -1044,20 +1016,20 @@ async def test_app_shell_no_switch_user_when_target_is_none():
 
 
 @pytest.mark.asyncio
-async def test_app_shell_closes_session_even_if_attach_raises():
+async def test_a_host_target_closes_its_session_when_the_launch_times_out():
     host, session = await _recording_demo(app_prompt="wrong> ")
     with pytest.raises(AppShellTimeoutError):
-        async with host.app_shell(DemoShell):
+        async with DemoShell(host):
             pytest.fail("body must not run when launch times out")
     assert ("close", None) in session.calls
 
 
 # =========================================================================== #
-# per-session timeout override — attach(timeout=)/app_shell(timeout=) (Task 18)
+# per-shell timeout override — the constructor's timeout=
 # =========================================================================== #
 #
-# Three-tier timeout model: cmd_timeout (ClassVar default) < attach/app_shell
-# timeout= (per-session default) < cmd(timeout=) (per-command override, wins).
+# Three-tier timeout model: cmd_timeout (ClassVar default) < the constructor's
+# timeout= (per-shell default) < cmd(timeout=) (per-command override, wins).
 # These tests assert the actual timeout VALUE that reached ``expect``, not just
 # that a call happened.
 
@@ -1065,7 +1037,7 @@ async def test_app_shell_closes_session_even_if_attach_raises():
 @pytest.mark.asyncio
 async def test_attach_timeout_overrides_launch_expect():
     session, _inner = await _demo()
-    async with DemoShell.attach(session, timeout=90.0):
+    async with DemoShell(session, timeout=90.0):
         pass
     # The launch used the session override, not cmd_timeout.
     assert session.launches[0] == ("mysql", DemoShell.prompt, 90.0)
@@ -1077,14 +1049,14 @@ async def test_attach_timeout_reported_in_launch_timeout_message():
     # session's timeout value in the error message, not the ClassVar default.
     session, _inner = await _demo(app_prompt="wrong> ")
     with pytest.raises(AppShellTimeoutError, match=r"within 90\.0s of launch"):
-        async with DemoShell.attach(session, timeout=90.0):
+        async with DemoShell(session, timeout=90.0):
             pytest.fail("body must not run when launch times out")
 
 
 @pytest.mark.asyncio
-async def test_host_app_shell_timeout_threads_through_to_attach():
+async def test_a_host_target_threads_its_timeout_through_to_the_launch():
     host, session = await _recording_demo()
-    async with host.app_shell(DemoShell, timeout=45.0):
+    async with DemoShell(host, timeout=45.0):
         pass
     assert session.launches[0] == ("mysql", DemoShell.prompt, 45.0)
 
@@ -1092,7 +1064,7 @@ async def test_host_app_shell_timeout_threads_through_to_attach():
 @pytest.mark.asyncio
 async def test_cmd_uses_session_timeout_but_per_command_wins():
     session, _inner = await _demo(app_replies={"SELECT 1\n": "1\n"})
-    async with DemoShell.attach(session, timeout=50.0) as shell:
+    async with DemoShell(session, timeout=50.0) as shell:
         await shell.cmd("SELECT 1")
         # No per-command timeout -> falls back to the session default (50.0).
         assert session.expected[-1] == (DemoShell.prompt, 50.0)
@@ -1106,7 +1078,7 @@ async def test_cmd_default_unchanged_without_session_override():
     # Regression guard: with no session timeout and no per-command timeout,
     # the ClassVar cmd_timeout (30.0) still governs both launch and cmd.
     session, _inner = await _demo(app_replies={"SELECT 1\n": "1\n"})
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         await shell.cmd("SELECT 1")
     assert session.launches[0][2] == 30.0
     assert session.expected[0] == (DemoShell.prompt, 30.0)
@@ -1132,17 +1104,19 @@ async def test_per_session_override_is_not_clobbered_by_the_default():
         launch = "python3"
         prompt = r">>> "
 
-    session = MagicMock()
+    session = MagicMock(spec=HostSession)
+    # An instance attribute, which a spec of the class cannot see.
+    session._session = MagicMock()
     session._app_cmd = AsyncMock(return_value=AppReply(text="", status=None))
     session._unmapped = lambda text: text
-    sh = _Shell(session=session, timeout=120.0)
+    sh = _Shell(session, timeout=120.0)
     await sh.cmd("1+1")
     # cmd() passed no timeout, so it must use the session's 120.0 — not the class default.
     assert session._app_cmd.await_args.kwargs["timeout"] == 120.0
 
 
 # =========================================================================== #
-# attach()'s exit teardown (G15 family — `_exit` is invisible to the rules)
+# the exit teardown (G15 family — `_exit` is invisible to the rules)
 # =========================================================================== #
 
 
@@ -1152,8 +1126,8 @@ async def test_attach_body_error_is_not_masked_by_a_failing_exit(monkeypatch, ca
 
     The dominant masking case: the caller's with-block raises because the app
     or transport wedged, and _exit's quit/recovery against that same dead
-    transport raises too. Pre-fix, attach's bare `finally: await
-    shell._exit()` reported the exit noise instead of the body's error.
+    transport raises too. A bare `finally: await shell._exit()` would report
+    the exit noise instead of the body's error.
     """
 
     async def dying_exit(self):
@@ -1166,7 +1140,7 @@ async def test_attach_body_error_is_not_masked_by_a_failing_exit(monkeypatch, ca
         caplog.at_level("WARNING", logger="otto.host.connections"),
         pytest.raises(RuntimeError, match="app wedged"),
     ):
-        async with host.app_shell(DemoShell):
+        async with DemoShell(host):
             raise RuntimeError("app wedged")
 
     assert any("DemoShell: app-shell exit teardown failed" in r.message for r in caplog.records)
@@ -1176,7 +1150,8 @@ async def test_attach_body_error_is_not_masked_by_a_failing_exit(monkeypatch, ca
 @pytest.mark.asyncio
 async def test_attach_clean_body_keeps_a_failing_exit_loud(monkeypatch):
     """On a clean body, a failed exit still raises — the session may be
-    parked inside the REPL, and a caller-owned attach needs to hear that."""
+    parked inside the REPL, and a caller that passed its own session needs to
+    hear that."""
 
     async def dying_exit(self):
         raise ConnectionResetError("quit went nowhere")
@@ -1185,10 +1160,10 @@ async def test_attach_clean_body_keeps_a_failing_exit_loud(monkeypatch):
     host, session = await _recording_demo()
 
     with pytest.raises(ConnectionResetError, match="quit went nowhere"):
-        async with host.app_shell(DemoShell):
+        async with DemoShell(host):
             pass
 
-    # app_shell's own wrapped teardown still closed the session behind it.
+    # The host target's own teardown still closed the session behind it.
     assert ("close", None) in session.calls
 
 
@@ -1203,7 +1178,7 @@ async def test_a_launch_that_ends_before_its_prompt_raises_what_it_printed_and_i
         app_launch=None, replies={"mysql": ("bash: mysql: command not found", 127)}
     )
     with pytest.raises(AppShellLaunchError) as caught:
-        async with DemoShell.attach(session):
+        async with DemoShell(session):
             pytest.fail("the body must not run")
     error = caught.value
     assert str(error) == (
@@ -1227,7 +1202,7 @@ async def test_a_launch_that_ends_before_its_prompt_raises_what_it_printed_and_i
 async def test_a_launch_that_ends_with_status_zero_is_a_launch_error_too():
     session, _inner = await _demo(app_launch=None, replies={"mysql": ("", 0)})
     with pytest.raises(AppShellLaunchError) as caught:
-        async with DemoShell.attach(session):
+        async with DemoShell(session):
             pytest.fail("the body must not run")
     assert str(caught.value) == "DemoShell: launch 'mysql' ended with status 0 before its prompt"
 
@@ -1237,7 +1212,7 @@ async def test_the_launch_error_quotes_only_the_last_lines_and_carries_them_all(
     printed = "\n".join(f"l{i}" for i in range(1, 9))
     session, _inner = await _demo(app_launch=None, replies={"mysql": (printed, 1)})
     with pytest.raises(AppShellLaunchError) as caught:
-        async with DemoShell.attach(session):
+        async with DemoShell(session):
             pytest.fail("the body must not run")
     assert str(caught.value).endswith(": l4\nl5\nl6\nl7\nl8")
     assert caught.value.output == printed
@@ -1247,7 +1222,7 @@ async def test_the_launch_error_quotes_only_the_last_lines_and_carries_them_all(
 async def test_a_launch_timeout_shows_what_was_read():
     session, _inner = await _demo(app_banner="Welcome\n", app_prompt="wrong> ")
     with pytest.raises(AppShellTimeoutError) as caught:
-        async with DemoShell.attach(session):
+        async with DemoShell(session):
             pytest.fail("the body must not run")
     assert str(caught.value) == (
         f"DemoShell: prompt {DemoShell.prompt.pattern!r} not seen within 30.0s of launch "
@@ -1259,7 +1234,7 @@ async def test_a_launch_timeout_shows_what_was_read():
 async def test_a_launch_timeout_on_a_frame_that_cannot_bracket_says_so():
     session, _inner = await _demo(command_frame=Unbracketed(), app_prompt="wrong> ")
     with pytest.raises(AppShellTimeoutError) as caught:
-        async with DemoShell.attach(session):
+        async with DemoShell(session):
             pytest.fail("the body must not run")
     assert str(caught.value).endswith(
         "; this session's command frame cannot tell a failed launch from a slow one"
@@ -1274,7 +1249,7 @@ async def test_a_launch_timeout_whose_app_survives_leaves_the_session_dead_and_r
     confirms_fail_fast(monkeypatch)  # the stop's confirm must fail: the app survives
     session, inner = await _demo(app_dies_on_interrupt=False, app_prompt="wrong> ")
     with pytest.raises(AppShellTimeoutError):
-        async with DemoShell.attach(session):
+        async with DemoShell(session):
             pytest.fail("the body must not run")
     assert not inner.alive
     with pytest.raises(RuntimeError, match="not alive"):
@@ -1284,13 +1259,14 @@ async def test_a_launch_timeout_whose_app_survives_leaves_the_session_dead_and_r
 class _EarlyShell(AppShell):
     launch = "mysql"
     prompt = r"app> "
+    quit_cmd = "quit"
 
 
 @pytest.mark.asyncio
 async def test_what_arrived_with_the_first_prompt_reaches_the_first_cmd():
     session, inner = await _demo(app_greets=False, app_prompt="app> ", app_replies={"x\n": "out\n"})
     inner.feed(f"{inner.markers.begin}\r\napp> early\n")
-    async with _EarlyShell.attach(session) as shell:
+    async with _EarlyShell(session) as shell:
         assert (await shell.cmd("x")).output == "early\nout\n"
 
 
@@ -1314,7 +1290,7 @@ async def test_a_log_callback_that_raises_on_the_started_launch_leaves_the_sessi
     )
     session._log_output = output_log
     with pytest.raises(ValueError, match="log sink failed"):
-        async with DemoShell.attach(session):
+        async with DemoShell(session):
             pytest.fail("the body must not run")
     assert inner._app_shell is None
     assert inner._needs_recovery
@@ -1329,7 +1305,7 @@ async def test_a_launch_refused_before_typing_releases_the_lock():
 
     session, inner = await _demo()
     with pytest.raises(UntypableCommandError):
-        async with Untypable.attach(session):
+        async with Untypable(session):
             pytest.fail("the body must not run")
     assert inner._app_shell is None
 
@@ -1338,7 +1314,7 @@ async def test_a_launch_refused_before_typing_releases_the_lock():
 async def test_a_dry_run_launch_releases_the_lock():
     session, inner, commands, _outputs = await app_session()
     with active_context(dry_run=True), pytest.raises(CommandNotRunError):
-        async with DemoShell.attach(session):
+        async with DemoShell(session):
             pytest.fail("the body must not run")
     assert inner._app_shell is None
     assert "[DRY RUN] send('mysql\\n')" in [text for text, _mode in commands]
@@ -1374,7 +1350,7 @@ def _typed_nothing_at_exit(inner: DialectStreamSession, last_line: str) -> None:
 @pytest.mark.parametrize("status", [3, 0])
 async def test_a_cmd_during_which_the_app_exits_raises_its_status_and_output(status):
     session, _inner = await _exiting_demo(app_exits_on={"bye\n": status})
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         with pytest.raises(AppShellExitedError) as caught:
             await shell.cmd("bye")
         error = caught.value
@@ -1400,7 +1376,7 @@ async def test_the_output_of_an_echoed_coloured_farewell_is_reduced_once_and_par
     session, _inner = await _exiting_demo(
         app_replies={"bye\n": "bye\r\n\x1b[32mGoodbye mysql> \x1b[m\r\n"}
     )
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         with pytest.raises(AppShellExitedError) as caught:
             await shell.cmd("bye", parse=int)
     assert caught.value.output == "Goodbye mysql> \n"
@@ -1409,7 +1385,7 @@ async def test_the_output_of_an_echoed_coloured_farewell_is_reduced_once_and_par
 @pytest.mark.asyncio
 async def test_app_written_crlf_under_onlcr_is_logged_once_and_reduced_once():
     session, inner, _commands, outputs = await app_session()
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         inner.feed("closing\r\r\n" + inner.shell.app_exits(3))
         with pytest.raises(AppShellExitedError) as caught:
             await shell.cmd("crash")
@@ -1420,7 +1396,7 @@ async def test_app_written_crlf_under_onlcr_is_logged_once_and_reduced_once():
 @pytest.mark.asyncio
 async def test_an_end_record_already_unread_is_seen_by_the_first_cmd_and_the_exit_confirms():
     session, inner = await _exiting_demo()
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         inner.feed(inner.shell.app_exits(2))
         with pytest.raises(AppShellExitedError) as caught:
             await shell.cmd("SELECT 1")
@@ -1439,7 +1415,7 @@ async def test_a_stray_line_that_blocks_the_shell_leaves_the_session_dead_and_re
 ):
     confirms_fail_fast(monkeypatch)
     session, inner = await _exiting_demo(stray_blocks=frozenset({"cat\n"}))
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         inner.feed(inner.shell.app_exits(2))
         with pytest.raises(AppShellExitedError):
             await shell.cmd("cat")
@@ -1456,7 +1432,7 @@ async def test_an_unanchored_prompt_before_the_record_succeeds_and_the_next_cmd_
     session, _inner = await _exiting_demo(
         app_prompt="app> ", app_replies={"bye\n": "app> "}, app_exits_on={"bye\n": 0}
     )
-    async with _UnanchoredShell.attach(session) as shell:
+    async with _UnanchoredShell(session) as shell:
         assert (await shell.cmd("bye")).status is Status.Success
         with pytest.raises(AppShellExitedError) as caught:
             await shell.cmd("x")
@@ -1466,7 +1442,7 @@ async def test_an_unanchored_prompt_before_the_record_succeeds_and_the_next_cmd_
 @pytest.mark.asyncio
 async def test_a_later_cmd_raises_a_new_error_and_types_nothing():
     session, inner = await _exiting_demo()
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         with pytest.raises(AppShellExitedError) as first:
             await shell.cmd("bye")
         before = list(_writes(inner))
@@ -1482,7 +1458,7 @@ async def test_a_later_cmd_raises_a_new_error_and_types_nothing():
 @pytest.mark.asyncio
 async def test_the_exit_of_an_exited_shell_types_only_the_probe_and_two_runs_are_exact():
     session, inner = await _exiting_demo()
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         with pytest.raises(AppShellExitedError):
             await shell.cmd("bye")
     _typed_nothing_at_exit(inner, "bye\n")
@@ -1499,7 +1475,7 @@ async def test_a_failure_in_that_exit_leaves_the_session_flagged_and_the_error_s
             raise OSError("write failed")
 
     async def attach() -> None:
-        async with DemoShell.attach(session) as shell:
+        async with DemoShell(session) as shell:
             with pytest.raises(AppShellExitedError):
                 await shell.cmd("bye")
             inner.on_write = on_write
@@ -1521,7 +1497,7 @@ async def test_a_cancellation_in_that_exit_leaves_the_session_flagged():
             await asyncio.Event().wait()
 
     async def attach() -> None:
-        async with DemoShell.attach(session) as shell:
+        async with DemoShell(session) as shell:
             with pytest.raises(AppShellExitedError):
                 await shell.cmd("bye")
             inner.on_write = on_write
@@ -1540,7 +1516,7 @@ async def test_a_literal_dollar_question_is_not_taken_for_the_record():
     session, inner = await _exiting_demo()
     literal = f"{inner.markers.end_prefix}$?__\n"
     inner.shell.app_replies["show\n"] = literal
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         result = await shell.cmd("show")
     assert result.status is Status.Success
     assert result.output == literal
@@ -1549,7 +1525,7 @@ async def test_a_literal_dollar_question_is_not_taken_for_the_record():
 @pytest.mark.asyncio
 async def test_a_cmd_whose_prompt_comes_first_is_unchanged():
     session, _inner = await _exiting_demo()
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         assert (await shell.cmd("SELECT 1")).output == "1\n"
         assert session.expected[-1] == (DemoShell.prompt, 30.0)
 
@@ -1558,7 +1534,7 @@ async def test_a_cmd_whose_prompt_comes_first_is_unchanged():
 async def test_a_cmd_with_neither_prompt_nor_end_is_a_timeout_and_the_broken_exit():
     session, inner = await _exiting_demo()
     with pytest.raises(AppShellTimeoutError):
-        async with DemoShell.attach(session) as shell:
+        async with DemoShell(session) as shell:
             await shell.cmd("hang")
     assert "\x03" in _writes(inner)
     assert "quit\n" not in _writes(inner)
@@ -1569,7 +1545,7 @@ async def test_on_a_frame_that_cannot_bracket_cmd_waits_for_the_prompt_alone():
     session, inner = await _exiting_demo(command_frame=Unbracketed())
 
     async def attach() -> None:
-        async with DemoShell.attach(session) as shell:
+        async with DemoShell(session) as shell:
             # An END record is waiting: a read that honoured it would raise
             # AppShellExitedError, not time out.
             inner.feed(end_record(inner.markers, 0) + "\r\n")
@@ -1584,7 +1560,7 @@ async def test_bracketed_is_decided_at_enter_and_not_re_read():
     session, inner = await _exiting_demo(command_frame=Unbracketed())
 
     async def attach() -> None:
-        async with DemoShell.attach(session) as shell:
+        async with DemoShell(session) as shell:
             inner._frame = BashFrame()
             inner.feed(end_record(inner.markers, 0) + "\r\n")
             await shell.cmd("bye")
@@ -1632,7 +1608,7 @@ async def _replied(demo, reply: str, text: str = "show"):
     """Run ``cmd(text)`` against *reply*; return the result and the lines it logged."""
     session, inner, _commands, outputs = demo
     inner.shell.app_replies[text + "\n"] = reply
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         before = len(outputs)
         result = await shell.cmd(text)
         logged = _texts(outputs[before:])
@@ -1643,7 +1619,7 @@ async def _replied(demo, reply: str, text: str = "show"):
 async def test_cmd_logs_its_line_once_as_a_command_line(demo):
     session, inner, commands, outputs = demo
     inner.shell.app_replies["show\n"] = "show\nrow\n"
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         before = len(commands)
         await shell.cmd("show")
         assert commands[before:] == [("show", LogMode.NORMAL)]
@@ -1654,7 +1630,7 @@ async def test_cmd_logs_its_line_once_as_a_command_line(demo):
 async def test_cmd_logs_each_output_line_as_it_arrives(demo, monkeypatch):
     session, inner, _commands, outputs = demo
     inner.shell.app_replies["show\n"] = "a\nb\n"
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         before = len(outputs)
         seen: list[list[str]] = []
         reads = inner.read_transport_match
@@ -1715,7 +1691,7 @@ async def test_cmd_output_on_a_mapped_terminal_has_its_line_ends_undone(demo):
 @pytest.mark.asyncio
 async def test_a_cmd_timeout_logs_the_complete_lines_and_writes_no_interrupt(demo):
     session, inner, _commands, outputs = demo
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         before = len(outputs)
         inner.feed("a\nhalf")
         with pytest.raises(AppShellTimeoutError):
@@ -1746,7 +1722,7 @@ async def _cancelled_cmd(inner: DialectStreamSession, shell: DemoShell) -> None:
 @pytest.mark.asyncio
 async def test_a_cancelled_cmd_marks_the_shell_broken_and_the_leave_interrupts(demo):
     session, inner, _commands, _outputs = demo
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         await _cancelled_cmd(inner, shell)
         assert shell._broken
         assert inner._needs_recovery
@@ -1785,7 +1761,7 @@ async def test_a_sink_that_raises_before_the_end_record_leaves_no_record_for_the
     shells: list[DemoShell] = []
 
     async def attach() -> None:
-        async with DemoShell.attach(session) as shell:
+        async with DemoShell(session) as shell:
             shells.append(shell)
             _raising_on(session, "closing")
             await shell.cmd("bye")
@@ -1807,7 +1783,7 @@ async def test_a_sink_that_raises_on_the_final_text_finds_the_exit_recorded():
     shells: list[DemoShell] = []
 
     async def attach() -> None:
-        async with DemoShell.attach(session) as shell:
+        async with DemoShell(session) as shell:
             shells.append(shell)
             _raising_on(session, "closing")
             await shell.cmd("bye")
@@ -1827,7 +1803,7 @@ async def test_the_write_counts_against_the_timeout(demo):
         if text == "show\n":
             await asyncio.Event().wait()
 
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         inner.on_write = on_write
         # Bounded, so a write the timeout does not cover fails the test
         # instead of hanging it: a plain TimeoutError is no AppShellTimeoutError.
@@ -1840,7 +1816,7 @@ async def test_the_write_counts_against_the_timeout(demo):
 @pytest.mark.asyncio
 async def test_an_application_killed_by_a_signal_mid_cmd_is_reported_exited_and_the_leave_types_nothing():  # noqa: E501 — the name is the case
     session, inner = await _exiting_demo(app_replies={}, app_exits_on={"crunch\n": 137})
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         with pytest.raises(AppShellExitedError) as caught:
             await shell.cmd("crunch")
         assert shell._broken is False
@@ -1859,7 +1835,7 @@ async def test_an_application_that_exits_on_its_own_error_mid_cmd_is_reported_ex
         "app_exits_on": {"bad\n": 2},
     }
     session, inner, _commands, outputs = await app_session(DialectShell(**shell_kw))
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         with pytest.raises(AppShellExitedError) as caught:
             await shell.cmd("bad")
         before = list(_writes(inner))
@@ -1875,7 +1851,7 @@ async def test_an_unbracketed_application_that_ended_times_out_and_the_interrupt
     demo_bare,
 ):
     session, inner, _commands, _outputs = demo_bare
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         # A bare launch owes no END record: nothing can say the application ended.
         owed = inner.shell.app_exits(0)
         assert owed == ""
@@ -1896,7 +1872,7 @@ async def test_an_unbracketed_application_that_ended_times_out_and_the_interrupt
 async def test_any_other_exception_out_of_the_read_marks_the_shell_broken(demo, monkeypatch):
     session, inner, _commands, _outputs = demo
     inner.shell.app_replies["show\n"] = "x\n"
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         reads = inner.read_transport_match
         armed = [True]
 
@@ -1925,7 +1901,7 @@ async def test_a_cancelled_cmd_whose_application_had_already_ended_leaves_no_end
     demo,
 ):
     session, inner, _commands, _outputs = demo
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         await _cancelled_cmd(inner, shell)
         # The application ends after the cancel: its END record is still unread.
         inner.feed(inner.shell.app_exits(5))
@@ -1944,7 +1920,7 @@ async def test_a_lost_transport_in_cmd_marks_the_session_dead_and_raises(demo):
     session, inner, _commands, _outputs = demo
 
     async def attach() -> None:
-        async with DemoShell.attach(session) as shell:
+        async with DemoShell(session) as shell:
             inner.lose_transport()
             await shell.cmd("show")
 
@@ -1968,7 +1944,7 @@ class _Abort(BaseException):
 async def test_a_line_whose_read_pattern_is_refused_types_nothing_and_leaves_the_shell_usable(demo):
     session, inner, _commands, _outputs = demo
     inner.shell.app_replies["show\n"] = "row\n"
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         before = list(_writes(inner))
         # A prompt group named as one of otto's parts is refused at the
         # pattern's build, before anything is written.
@@ -1987,7 +1963,7 @@ async def test_a_line_whose_read_pattern_is_refused_types_nothing_and_leaves_the
 async def test_a_base_exception_from_the_read_after_the_write_breaks_the_shell(demo, monkeypatch):
     session, inner, _commands, _outputs = demo
     inner.shell.app_replies["show\n"] = "x\n"
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         reads = inner.read_transport_match
         armed = [True]
 
@@ -2018,7 +1994,7 @@ async def test_a_cmd_cancelled_during_its_write_breaks_the_shell(demo):
             writing.set()
             await asyncio.Event().wait()
 
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         inner.on_write = on_write
         task = asyncio.create_task(shell.cmd("show"))
         await writing.wait()
@@ -2083,7 +2059,7 @@ async def test_a_cmd_after_a_failed_one_is_typed_as_it_is_and_only_the_leave_int
     session, inner, _commands, _outputs = demo
     fail, output = _FAILED_CMDS[failure]
     inner.shell.app_replies["again\n"] = "again\nok\n"
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         await fail(session, inner, shell)
         assert shell._broken
         assert not inner._needs_recovery
@@ -2104,7 +2080,7 @@ async def test_a_cmd_after_a_failed_one_is_typed_as_it_is_and_only_the_leave_int
 async def test_a_cmd_after_a_cancelled_one_recovers_the_session_first(demo):
     session, inner, _commands, _outputs = demo
     inner.shell.app_replies["again\n"] = "again\nok\n"
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         await _cancelled_cmd(inner, shell)
         assert shell._broken
         assert inner._needs_recovery
@@ -2123,7 +2099,7 @@ async def test_a_cmd_after_a_cancelled_one_recovers_the_session_first(demo):
 @pytest.mark.asyncio
 async def test_a_send_after_a_caught_timeout_types_no_interrupt(demo):
     session, inner, _commands, _outputs = demo
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         await _timed_out_cmd(session, inner, shell)
         mark = len(_writes(inner))
         await session.send("raw\n")
@@ -2148,7 +2124,7 @@ def _unread_once(monkeypatch, inner: DialectStreamSession, text: str) -> None:
 @pytest.mark.asyncio
 async def test_a_bracketed_cmd_timeout_logs_nothing_from_its_end_record_on(demo, monkeypatch):
     session, inner, _commands, outputs = demo
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         record = end_record(inner.markers, 4)
         _unread_once(monkeypatch, inner, f"a\n{record}\nb\n")
         before = len(outputs)
@@ -2160,7 +2136,7 @@ async def test_a_bracketed_cmd_timeout_logs_nothing_from_its_end_record_on(demo,
 @pytest.mark.asyncio
 async def test_an_unbracketed_cmd_timeout_cuts_nothing_from_what_was_unread(demo_bare, monkeypatch):
     session, inner, _commands, outputs = demo_bare
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         record = end_record(inner.markers, 4)
         _unread_once(monkeypatch, inner, f"a\n{record}\nb\n")
         before = len(outputs)
@@ -2187,7 +2163,7 @@ def _asking(inner: DialectStreamSession) -> None:
 async def test_cmd_answers_a_question_the_application_asks(demo):
     session, inner, _commands, _outputs = demo
     _asking(inner)
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         result = await shell.cmd("drop", expects=(r"\[y/N\] ", "y\n"))
     assert _writes(inner).count("y\n") == 1
     assert result.status is Status.Success
@@ -2199,7 +2175,7 @@ async def test_cmd_answers_a_question_the_application_asks(demo):
 async def test_the_question_is_logged_inside_its_line_as_run_logs_it(demo):
     session, inner, _commands, outputs = demo
     _asking(inner)
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         before = len(outputs)
         await shell.cmd("drop", expects=[(r"\[y/N\] ", "y\n")])
     assert _texts(outputs[before:]) == ["Drop table? [y/N] dropped"]
@@ -2209,7 +2185,7 @@ async def test_the_question_is_logged_inside_its_line_as_run_logs_it(demo):
 async def test_a_credential_expect_is_refused_before_anything_is_typed(demo):
     session, inner, _commands, _outputs = demo
     inner.shell.app_replies["show\n"] = "show\nrow\n"
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         typed = len(_writes(inner))
         with pytest.raises(TypeError, match="expects"):
             await shell.cmd(
@@ -2225,7 +2201,7 @@ async def test_a_credential_expect_is_refused_before_anything_is_typed(demo):
 async def test_log_quiet_keeps_cmd_off_the_console_and_in_the_verbose_log(demo):
     session, inner, commands, outputs = demo
     inner.shell.app_replies["show\n"] = "show\nrow\n"
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         before_commands, before_outputs = len(commands), len(outputs)
         await shell.cmd("show", log=LogMode.QUIET)
         assert commands[before_commands:] == [("show", LogMode.QUIET)]
@@ -2236,7 +2212,7 @@ async def test_log_quiet_keeps_cmd_off_the_console_and_in_the_verbose_log(demo):
 async def test_log_never_logs_nothing_for_this_call_only(demo):
     session, inner, commands, outputs = demo
     inner.shell.app_replies["show\n"] = "show\nrow\n"
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         before_commands, before_outputs = len(commands), len(outputs)
         result = await shell.cmd("show", log=LogMode.NEVER)
         assert (commands[before_commands:], outputs[before_outputs:]) == ([], [])
@@ -2252,7 +2228,7 @@ async def test_a_host_s_standing_never_is_not_lifted_by_a_call_s_normal():
         fold_log=lambda mode: effective_mode(LogMode.NEVER, mode)
     )
     inner.shell.app_replies["show\n"] = "show\nrow\n"
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         before_commands, before_outputs = len(commands), len(outputs)
         result = await shell.cmd("show", log=LogMode.NORMAL)
         assert result.output == "row\n"

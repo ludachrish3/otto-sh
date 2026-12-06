@@ -230,7 +230,7 @@ _SHORT_TYPE_ALIASES = {
     "_contextvars.ContextVar": "contextvars.ContextVar",
     "types.Annotated": "typing.Annotated",
     # ``contextlib`` re-exports the ABC that ``@asynccontextmanager`` produces;
-    # the Host protocol names it as the return type of ``as_user``/``app_shell``,
+    # the Host protocol names it as the return type of ``as_user``,
     # and the stdlib inventory carries it only fully qualified.
     "AbstractAsyncContextManager": "contextlib.AbstractAsyncContextManager",
     # Its synchronous twin: the return type of ``otto.params.use_options`` and of
@@ -357,11 +357,6 @@ _INTERNAL_ALIASES = {
     # attribute (EmbeddedHost.creds -> ZephyrHost.creds) render the bare name
     # instead of the fully-qualified one autodoc uses everywhere else.
     "Cred": "otto.host.login_proxy.Cred",
-    # AppShellT is a TYPE_CHECKING-only TypeVar (bound=AppShell) in host.py —
-    # kept out of the runtime module namespace to protect the import-budget
-    # guard, so autodoc can never document it directly. Point the signature
-    # xref at its bound type instead.
-    "AppShellT": "otto.host.app_shell.AppShell",
     # models/settings.py's ProjectPath is ``Annotated[Path,
     # AfterValidator(anchor_to_project_root)]``; autodoc renders every annotation
     # component as a py:class xref, but anchor_to_project_root is documented as a

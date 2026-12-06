@@ -2167,7 +2167,7 @@ class TestADryRunNeitherRebootsNorPowersOffAHost:
 
 
 class _NoopShell(AppShell):
-    """Minimal :class:`AppShell` for the ``app_shell`` guard — never launched."""
+    """Minimal :class:`AppShell` for the host-target guard — never launched."""
 
     launch = "true"
     prompt = re.compile(r"\$ \Z")
@@ -2429,7 +2429,7 @@ class TestADryRunOpensNoSessionOnAnyHost:
 
     @pytest.mark.asyncio
     async def test_app_shell_previews_its_launch_and_then_stops_at_the_prompt_wait(self):
-        """`BaseHost.app_shell` is the library surface that made this reachable.
+        """An `AppShell` constructed on a host is the library surface that made this reachable.
 
         It is a CALLER, and deliberately grows no guard of its own: guarding
         the session LAYER is what makes every caller safe by construction, and
@@ -2438,7 +2438,7 @@ class TestADryRunOpensNoSessionOnAnyHost:
         app's first prompt is where it stops, because that answer only exists
         on the device.
 
-        Also pins the teardown half: `app_shell`'s `finally` closes the
+        Also pins the teardown half: the shell's exit closes the
         session, and closing a `DeclinedSession` must neither tear anything
         down nor raise over the exception that got there first.
         """
@@ -2456,10 +2456,10 @@ class TestADryRunOpensNoSessionOnAnyHost:
             _two_sided_sinks() as (console, _verbose),
             pytest.raises(CommandNotRunError) as exc,
         ):
-            async with host.app_shell(_NoopShell):
+            async with _NoopShell(host):
                 pass  # pragma: no cover -- entering must raise
 
-        assert opened == [], f"a dry-run app_shell opened a real session: {opened}"
+        assert opened == [], f"a dry-run AppShell opened a real session: {opened}"
         assert any("[DRY RUN] send('true\\n')" in ln for ln in console.lines()), (
             f"the preview lost the launch line it DID announce: {console.lines()}"
         )

@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+from collections import deque
 
 import pytest
 from pydantic import SecretStr
@@ -671,6 +672,26 @@ async def test_an_expect_matching_the_fixed_part_of_a_marker_is_still_answered(t
     assert s.shell.writes.count("y\n") == 1
 
 
+class _Staged(deque):
+    """The chunks of a stream that delivers *late* only once the rest is read.
+
+    When the read first finds it empty, the answers typed so far (the
+    writes equal to *answer*) are recorded in :attr:`before_late`.
+    """
+
+    def __init__(self, s: DialectStreamSession, late: list[str], answer: str) -> None:
+        super().__init__()
+        self._s, self._late, self._answer = s, late, answer
+        self.before_late: int | None = None
+
+    def __bool__(self) -> bool:
+        if not len(self) and self._late:
+            self.before_late = self._s.shell.writes.count(self._answer)
+            self.extend(self._late)
+            self._late = []
+        return len(self) > 0
+
+
 async def _read_finished(
     s: DialectStreamSession, chunks: list[str], expects=None
 ) -> tuple[Reply, list[str]]:
@@ -709,12 +730,23 @@ async def test_no_answer_is_written_for_text_inside_a_marker(split, pattern, ter
     for cut in range(1, len(cut_in)):
         s = await _fixed_session(terminal)
         halves = [cut_in[:cut], cut_in[cut:]]
-        chunks = [*halves, out, record] if split == "begin line" else [begin, out, *halves]
+        if split == "begin line":
+            # The record arrives only once the BEGIN line and "out" are read,
+            # so the answers before it are counted on their own.
+            s._chunks = staged = _Staged(s, [record], "zzz\n")
+            chunks = [*halves, out]
+        else:
+            staged, chunks = None, [begin, out, *halves]
         reply, log = await _read_finished(s, chunks, expects=[(pattern, "zzz\n")])
-        # Nothing of the BEGIN line is ever answered. The whole END record that
-        # follows it is the one residual for "_": its first two characters
-        # are answered (test_a_marker_cut_after_its_first_underscores_is_the_one_residual).
-        assert s.shell.writes.count("zzz\n") == (2 if pattern == "_" else 0), cut
+        if staged is not None:
+            # Nothing of the BEGIN line is ever answered, for every pattern.
+            assert staged.before_late == 0, cut
+            # The whole END record is the one residual for "_": its first two
+            # characters are answered
+            # (test_a_marker_cut_after_its_first_underscores_is_the_one_residual).
+            assert s.shell.writes.count("zzz\n") == (2 if pattern == "_" else 0), cut
+        else:
+            assert "zzz\n" not in s.shell.writes, cut
         assert reply.began, cut
         assert reply.record is not None, cut
         buffer = s._undo_terminal_mapping(reply.read.raw())

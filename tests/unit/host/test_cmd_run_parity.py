@@ -81,7 +81,7 @@ async def test_run_and_cmd_log_the_same_lines_for_the_same_output(
     # A terminal echoes the typed line first; a pipe echoes nothing.
     reply = ("show\n" if terminal else "") + printed
     inner.shell.app_replies["show\n"] = reply.replace("\n", ending)
-    async with DemoShell.attach(session) as shell:
+    async with DemoShell(session) as shell:
         inner._terminal = measurement
         before = len(outputs)
         cmd_result = await shell.cmd("show")

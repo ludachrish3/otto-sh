@@ -1,6 +1,6 @@
 """The Host protocol names every public member BaseHost gives all families.
 
-Spec 2026-09-09 host-field-single-home §3.8: app_shell, as_user, switch_user
+Spec 2026-09-09 host-field-single-home §3.8: as_user, switch_user
 and current_user were public in practice (every family answers them, the
 docs teach them) but absent from the protocol; the protocol is the contract
 the golden and the conformance asserter read, so it must name them.
@@ -10,7 +10,7 @@ import pytest
 
 from otto.host.host import BaseHost, Host
 
-WIDENED = ("app_shell", "as_user", "switch_user")
+WIDENED = ("as_user", "switch_user")
 
 
 @pytest.mark.parametrize("name", WIDENED)

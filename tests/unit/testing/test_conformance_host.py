@@ -201,7 +201,7 @@ class TestTheStructuralRules:
         with pytest.raises(AssertionError, match=r"Host\.switch_user: must be an async def"):
             assert_host_conforms(SyncSwitch)
 
-    @pytest.mark.parametrize("member", ["as_user", "app_shell"])
+    @pytest.mark.parametrize("member", ["as_user"])
     def test_a_context_member_written_as_a_coroutine_is_refused(self, member):
         """``async with host.as_user(...)`` needs an async context manager, not a coroutine."""
 
@@ -219,11 +219,11 @@ class TestTheStructuralRules:
         """The commonest slip: the generator without its ``@asynccontextmanager``."""
 
         class BareGenerator(UnixHost):
-            async def app_shell(self, shell_cls, *, user=None, timeout=None):
+            async def as_user(self, user="root", password=None):
                 yield None
 
         with pytest.raises(
-            AssertionError, match=r"Host\.app_shell: must return an async context manager"
+            AssertionError, match=r"Host\.as_user: must return an async context manager"
         ):
             assert_host_conforms(BareGenerator)
 
@@ -247,17 +247,6 @@ class TestTheStructuralRules:
             AssertionError, match=r"Host\.switch_user: does not accept password by keyword"
         ):
             assert_host_conforms(NoSwitchPassword)
-
-    def test_an_app_shell_missing_a_protocol_keyword_is_refused(self):
-        class NoTimeout(UnixHost):
-            @contextlib.asynccontextmanager
-            async def app_shell(self, shell_cls, *, user=None):
-                yield None
-
-        with pytest.raises(
-            AssertionError, match=r"Host\.app_shell: does not accept timeout by keyword"
-        ):
-            assert_host_conforms(NoTimeout)
 
     def test_a_current_user_that_is_not_a_property_is_refused(self):
         class CallableUser(UnixHost):
@@ -286,10 +275,31 @@ class TestTheStructuralRules:
             def as_user(self, user="root", password=None):
                 return _Scope()
 
-            def app_shell(self, shell_cls, *, user=None, timeout=None):
-                return _Scope()
-
         assert_host_conforms(HandWritten)
+
+    def test_attach_and_app_shell_are_gone(self):
+        """An application shell is entered through its constructor only.
+
+        No ``attach`` on the shell classes, no ``app_shell`` on the base host
+        or in the protocol; the conformance check passes a host without one
+        and ignores a leftover override.
+        """
+        from otto.examples.app_shell import PyRepl
+        from otto.host.app_shell import AppShell
+        from otto.host.host import BaseHost, Host
+
+        assert not hasattr(AppShell, "attach")
+        assert not hasattr(PyRepl, "attach")
+        assert not hasattr(BaseHost, "app_shell")
+        assert "app_shell" not in vars(Host)
+
+        class Leftover(UnixHost):
+            @contextlib.asynccontextmanager
+            async def app_shell(self, shell_cls):
+                yield None
+
+        assert_host_conforms(UnixHost)
+        assert_host_conforms(Leftover)
 
     def test_the_expected_keywords_come_from_the_protocol_itself(self):
         """Pin the derivation, not the list: a protocol parameter added later is asked for."""

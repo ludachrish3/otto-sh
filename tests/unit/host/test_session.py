@@ -1512,6 +1512,41 @@ async def test_host_session_as_user_undo_survives_cancellation():
 
 
 @pytest.mark.asyncio
+async def test_a_dead_session_has_nothing_to_undo():
+    """A session that died inside the block is typed no undo, and the block's error escapes.
+
+    Before: the undo's ``exit`` went to the dead transport, and the
+    login-proxy error it raised replaced the block's own.
+    """
+    from otto.host.login_proxy import Cred
+
+    shell = AsyncMock(spec=ShellSession)
+    shell.current_user = "alice"
+    _realistic_shell_expect(shell)
+    hs = host_session(
+        "n",
+        shell,
+        lambda *_: None,
+        lambda *_: None,
+        lambda _: None,
+        creds=[Cred(login="root", password="rootpw")],
+        host_id="n",
+    )
+    sent: list[int] = []
+
+    async def body() -> None:
+        async with hs.as_user(user="root"):
+            sent.append(len(shell.send.await_args_list))
+            shell.alive = False
+            shell.send.side_effect = ConnectionResetError("the transport is gone")
+            raise RuntimeError("transport lost")
+
+    with pytest.raises(RuntimeError, match="transport lost"):
+        await body()
+    assert [len(shell.send.await_args_list)] == sent
+
+
+@pytest.mark.asyncio
 async def test_default_session_seeds_current_user_from_login():
     """The default session is stamped with the login user at build time."""
     import types

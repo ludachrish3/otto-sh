@@ -599,9 +599,10 @@ all three share.
   the line otto would *type* including its own framing. It refuses a line over
   4095 before connecting, and a line over a session's own bound (1022 where it
   echoes) once the session is open, before anything is typed.
-- `otto.host.session._log_and_run` — **WIRED** by the same
-  function: the one live step of `run_cmd`, of a pooled `exec()` and of a named
-  session's `run()`, so the same line gets the same refusal from `Host.run()`
+- `otto.host.session._refuse_line` — **WIRED** by the same function: the line
+  refusals of `_log_and_run`, the one live step of `run_cmd`, of a pooled
+  `exec()` and of a named session's `run()`, so the same line gets the same
+  refusal from `Host.run()`
   and from a named session. On an open session that reads a terminal it
   measures the line against that session's own bound, in the frame it is typed
   in, and refuses it before it is typed. A pooled `exec()` reads a terminal

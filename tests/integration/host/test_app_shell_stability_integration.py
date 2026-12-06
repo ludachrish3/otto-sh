@@ -111,7 +111,7 @@ def _mysql_host_dict(ip: str, element: str, **overrides: object) -> dict[str, ob
 class MySql(AppShell):
     """The interactive ``mysql`` client on the ``otto_test`` DB, as an app shell.
 
-    ``user='mysql'`` makes :meth:`otto.host.host.BaseHost.app_shell` switch the
+    ``user='mysql'`` makes the shell's entry switch the
     session to the ``mysql`` OS user (via the ``sudo-su-shell`` proxy) before
     launching the client. See the module docstring for why ``-u mysql`` is
     required on the launch line.
@@ -215,7 +215,7 @@ async def test_mysql_appshell_cycle(leased_host: tuple[str, str]) -> None:
         _mysql_host_dict(ip, element), element=Element(name=element)
     )  # default user: vagrant
     try:
-        async with host.app_shell(MySql) as sql:
+        async with MySql(host) as sql:
             # Literal table name inline (no interpolation) — the table is a fixed
             # test fixture, and an f-string here would trip ruff's SQL-injection
             # lint (S608) for no real benefit.

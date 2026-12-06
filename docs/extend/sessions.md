@@ -43,7 +43,7 @@ the commands it runs:
 | Session | Input |
 | --- | --- |
 | ssh | a terminal, unless opened with `terminal=False` |
-| local host, `open_session()` and `app_shell()` | a terminal, unless opened with `terminal=False` |
+| local host, `open_session()` and an application shell constructed on the host | a terminal, unless opened with `terminal=False` |
 | local host, `run()` and `exec()` | a pipe (`terminal=True` is refused) |
 | telnet, console, container | a terminal |
 
@@ -68,7 +68,7 @@ session opened with `terminal=False`. A session opened with
 any length.
 
 A session keeps the mode it was opened with: asking for the same name in
-the other mode is refused. {meth}`~otto.host.host.BaseHost.app_shell` opens
+the other mode is refused. An application shell constructed on a host opens
 its session as `open_session(name)` does, so on the local host it has a
 terminal.
 
@@ -156,7 +156,7 @@ own trailing newline stays in it:
 >>> async def repl_demo():
 ...     appshell_host = LocalHost()
 ...     try:
-...         async with appshell_host.app_shell(PyRepl) as py:
+...         async with PyRepl(appshell_host) as py:
 ...             result = await py.cmd("print('otto_test')")
 ...             return result.output
 ...     finally:
@@ -175,26 +175,26 @@ shows each form. See `otto.examples.app_shell`
 (`src/otto/examples/app_shell.py`) for a full worked example, including
 nested parsing.
 
-Two entry points reach the same shell state machine:
+Constructing the class on a host or on a session reaches the same shell state machine:
 
-- {meth}`~otto.host.host.BaseHost.app_shell` (used above) — provisions a
+- On a host (`PyRepl(host)`, used above) — provisions a
   dedicated, auto-named session, optionally switches user first (`user=`,
   login-proxying if that cred is proxied — see
   {doc}`Login proxies <extending-backends>`), launches the shell, and
   tears the session down again on exit.
-- {meth}`~otto.host.app_shell.AppShell.attach` — a classmethod that layers onto
+- On a session (`PyRepl(session)`) — layers onto
   a `HostSession` you already have open (e.g. one from
   {meth}`~otto.host.host.Host.open_session`), leaving it open for reuse once
   the shell exits:
 
   ```python
   session = await host.open_session("db")
-  async with PyRepl.attach(session) as py:
+  async with PyRepl(session) as py:
       ...
-  # session is still open here — attach() doesn't close what it didn't open
+  # session is still open here — the shell doesn't close what it didn't open
   ```
 
-While a shell is attached (either entry point), the session's sentinel-framed
+While a shell is attached (on either kind of target), the session's sentinel-framed
 {meth}`~otto.host.session.HostSession.run` raises
 {class}`~otto.host.app_shell.AppShellActiveError` — the command frame must
 never be typed into the app itself. Raw `send`/`expect` stay available for
@@ -232,7 +232,7 @@ The question stays in `output`:
 >>> async def answer_demo():
 ...     appshell_host = LocalHost()
 ...     try:
-...         async with appshell_host.app_shell(PyRepl) as py:
+...         async with PyRepl(appshell_host) as py:
 ...             asked = await py.cmd(
 ...                 "answer = input('Delete it? [y/n] ')",
 ...                 expects=(r"\[y/n\] ", "y\n"),
@@ -287,7 +287,7 @@ Entering either entry point launches the app, which can fail in two ways:
 from otto.host.app_shell import AppShellLaunchError
 
 try:
-    async with PyRepl.attach(session) as py:
+    async with PyRepl(session) as py:
         ...
 except AppShellLaunchError as e:
     print(e.retcode, e.output)  # e.g. 127, "bash: python3: command not found"
@@ -319,7 +319,7 @@ written as `except TimeoutError` does not catch it (`except OttoError` does).
 ```python
 from otto.host.app_shell import AppShellExitedError
 
-async with PyRepl.attach(session) as py:
+async with PyRepl(session) as py:
     try:
         await py.cmd("import sys; sys.exit(3)")
     except AppShellExitedError as e:
@@ -350,9 +350,8 @@ app that has exited still times out. Its limits:
 #### Timeouts, and the state a `cmd()` leaves
 
 `cmd()` waits for the prompt for its `timeout=`, in seconds; without one it
-waits for the `timeout=` given when the shell was entered (to
-{meth}`~otto.host.host.BaseHost.app_shell` or
-{meth}`~otto.host.app_shell.AppShell.attach`), else for the class's
+waits for the `timeout=` given when the shell was entered (as
+`timeout=` to the constructor), else for the class's
 `cmd_timeout`, 30 seconds unless the class sets its own. The timeout covers
 writing the line as well as waiting for the prompt.
 

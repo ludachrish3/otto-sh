@@ -31,7 +31,6 @@ it — which is also the point: nothing was attempted, not even a connection.
 """
 
 import base64
-import itertools
 import re
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
@@ -572,9 +571,11 @@ class TestRunAndExecShareOneFramedStep:
     @staticmethod
     def _raised_in_the_shared_step(excinfo) -> bool:
         names = [entry.name for entry in excinfo.traceback]
+        # The shared step's line refusals live in `_refuse_line`, which only it
+        # (and an application launch's own pre-check) calls.
         return any(
-            a == "_log_and_run" and b == "refuse_if_typed_line_would_be_cut"
-            for a, b in itertools.pairwise(names)
+            (a, b, c) == ("_log_and_run", "_refuse_line", "refuse_if_typed_line_would_be_cut")
+            for a, b, c in zip(names, names[1:], names[2:], strict=False)
         )
 
     @pytest.mark.asyncio

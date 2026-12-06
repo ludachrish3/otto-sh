@@ -141,7 +141,7 @@ async def test_run_and_an_app_shell_give_the_same_parsed_value(host):
     from otto.examples.app_shell import PyRepl
 
     ran = (await host.run("printf '1 ann\\n'", parse=Row)).only
-    async with host.app_shell(PyRepl) as py:
+    async with PyRepl(host) as py:
         typed = await py.cmd("print('1 ann')", parse=Row)
     assert typed.parsed == ran.parsed == Row(id=1, name="ann")
     assert ran.output == "1 ann"

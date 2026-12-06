@@ -145,7 +145,7 @@ keep the mode they need instead ({ref}`otto-own-exec`).
 | --- | --- | --- | --- |
 | ssh | a terminal | the same | a session without one, where it is accepted ({ref}`below <terminal-false-per-host>`) |
 | telnet, console, embedded | a terminal | the same | refused: the transport is a terminal |
-| local host | `run` and `exec`: a pipe; `open_session` (and `app_shell`): a terminal | `run` and `exec` are refused (they read a pipe); `open_session`: a terminal | a pipe, for all three |
+| local host | `run` and `exec`: a pipe; `open_session` (and an application shell): a terminal | `run` and `exec` are refused (they read a pipe); `open_session`: a terminal | a pipe, for all three |
 | container | `run` and named sessions have a terminal; `exec` has none (`docker exec -i`) | `exec` is refused | `run` and `open_session` are refused |
 
 ```python

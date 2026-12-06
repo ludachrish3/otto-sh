@@ -347,7 +347,7 @@ def off_posix(monkeypatch: pytest.MonkeyPatch) -> "Iterator[list[object]]":
             for entry in ("run", "exec", "open_session")
             for terminal in (None, False)
         ),
-        ("app_shell", None),  # takes no terminal choice
+        ("an AppShell on the host", None),  # takes no terminal choice
     ],
 )
 @pytest.mark.asyncio
@@ -370,7 +370,7 @@ async def test_a_local_session_is_refused_off_posix(
         elif entry == "open_session":
             await h.open_session("s", terminal=terminal)
         else:
-            async with h.app_shell(_App):
+            async with _App(h):
                 pytest.fail("the body must not run off POSIX")
 
     try:
@@ -555,7 +555,7 @@ class _Py(AppShell):
 
 @pytest.mark.asyncio
 async def test_an_app_shell_s_session_reads_a_terminal(host: LocalHost) -> None:
-    async with host.app_shell(_Py, timeout=10.0) as py:
+    async with _Py(host, timeout=10.0) as py:
         assert (await py.cmd("import os; print(os.isatty(0))")).output == "True\n"
 
 
@@ -641,7 +641,7 @@ async def test_a_pipe_session_s_send_carries_6000_characters(host: LocalHost) ->
 async def test_an_app_shell_cmd_one_over_the_ceiling_is_refused_and_nothing_is_typed(
     host: LocalHost, typed: "list[str]"
 ) -> None:
-    async with host.app_shell(_Py, timeout=10.0) as py:
+    async with _Py(host, timeout=10.0) as py:
         typed.clear()
         with pytest.raises(UnsupportedOnUserlandError, match=r"terminal=False"):
             await py.cmd("z" * (_ceiling() + 1))
@@ -661,7 +661,7 @@ async def test_an_app_shell_launch_one_over_the_ceiling_is_refused_and_nothing_i
 
     typed.clear()
     with pytest.raises(UnsupportedOnUserlandError, match=r"terminal=False"):
-        async with host.app_shell(_Long, timeout=5.0):
+        async with _Long(host, timeout=5.0):
             pytest.fail("the launch must be refused")
     assert not any(_Long.launch in data for data in typed)
 
@@ -898,7 +898,7 @@ async def test_an_expects_answer_too_long_for_a_local_terminal_is_refused_before
     host: LocalHost, typed: "list[str]", secret: bool
 ) -> None:
     """An application line's answer is judged as a ``run``'s is; a secret is never shown."""
-    async with host.app_shell(_Py, timeout=10.0) as py:
+    async with _Py(host, timeout=10.0) as py:
         typed.clear()
         answer = "q" * (_ceiling() + 1)
         with pytest.raises(UnsupportedOnUserlandError, match=r"terminal=False") as refused:
