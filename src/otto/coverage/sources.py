@@ -2,10 +2,12 @@
 
 Each ``SF:`` path is resolved on its own, in this order: a path under the
 staging tree (clang records relative names against the ``.gcda``'s directory)
-has the staging prefix removed and ``..`` normalised, then is tail-matched;
+has the staging prefix removed, then is tail-matched;
 an absolute path that exists is used as is; an absolute path that does not
-exist is tail-matched component-wise against the project's files, the
-longest match winning. A path with no match keeps its raw value and is
+exist, or a relative one, is tail-matched component-wise against the
+project's files, the longest match winning. A tail match normalises ``..``
+first (``src/a/../b.h`` is ``src/b.h``) and drops only the leading ``..``
+left over. A path with no match keeps its raw value and is
 logged once: a WARNING when project files share its name but none ends with
 it, INFO when no project file is even named like it.
 :meth:`SourceResolver.lookup` resolves the same way and logs nothing, for a
@@ -65,13 +67,21 @@ class SourceResolver:
     def lookup(self, raw: str) -> Lookup:
         """Resolve *raw* as :meth:`resolve` does, logging nothing: a caller explains a miss."""
         if self.staging is not None and raw.startswith(f"{self.staging}/"):
-            return self._tail_match(posixpath.normpath(raw[len(str(self.staging)) + 1 :]))
+            return self._tail_match(raw[len(str(self.staging)) + 1 :])
         if Path(raw).is_absolute() and Path(raw).exists():
             return Lookup(Path(raw))
         return self._tail_match(raw)
 
     def _tail_match(self, path: str) -> Lookup:
-        parts = tuple(p for p in path.split("/") if p not in ("", ".", ".."))
+        """Match *path*'s components, ``..`` normalised first, against the project's files.
+
+        An inner ``..`` steps out of the component before it (clang records
+        ``#include "../b.h"`` from ``src/a/x.c`` as ``src/a/../b.h``, which is
+        ``src/b.h``); only the leading ``..`` that normalising leaves are
+        dropped, since they climb above anything the path names.
+        """
+        normal = posixpath.normpath(path).split("/")
+        parts = tuple(p for p in normal if p not in ("", ".", ".."))
         candidates = self.files_by_name().get(parts[-1], []) if parts else []
         top = [c for c in candidates if self._is_suffix(c, parts)]
         if top:
