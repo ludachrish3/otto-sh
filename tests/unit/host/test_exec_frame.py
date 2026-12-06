@@ -16,6 +16,7 @@ module mark on a sync test is a warning, which is an error here.
 
 import asyncio
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -341,8 +342,94 @@ def _running(pid: int) -> bool:
     try:
         stat = Path(f"/proc/{pid}/stat").read_text()
         return stat.rsplit(")", 1)[1].split()[0] != "Z"
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):  # gone, or reaped between open and read
         return False
+
+
+_SIGNAL_MASKS = ("SigPnd", "ShdPnd", "SigBlk", "SigIgn", "SigCgt")
+"""The ``/proc/<pid>/status`` masks that say whether an interrupt is pending, blocked or ignored."""
+
+
+def _describe(pid: int) -> "tuple[str, int] | None":
+    """*pid* as ``/proc`` shows it, and its parent pid, or ``None`` once it is gone.
+
+    The name and state; its process group, session and terminal foreground
+    group (``fg``: a ^C reaches the process only when ``fg`` is its group);
+    and its pending, blocked, ignored and caught signal masks.
+    """
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        status = Path(f"/proc/{pid}/status").read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    name = stat[stat.index("(") : stat.rindex(")") + 1]
+    state, ppid, pgrp, sid, _tty, tpgid = stat.rsplit(")", 1)[1].split()[:6]
+    masks = dict(
+        line.split(":\t", 1) for line in status.splitlines() if line.startswith(_SIGNAL_MASKS)
+    )
+    signals = " ".join(f"{key}={masks.get(key, '?')}" for key in _SIGNAL_MASKS)
+    return f"{pid} {name} {state} pgrp={pgrp} sid={sid} fg={tpgid} {signals}", int(ppid)
+
+
+def _chain(pid: int) -> str:
+    """*pid* and up to four of its parents, each as :func:`_describe` shows it."""
+    links = []
+    at = pid
+    for _ in range(5):
+        described = _describe(at)
+        if described is None:
+            links.append(f"{at} gone")
+            break
+        line, at = described
+        links.append(line)
+        if at == 0:
+            break
+    return " <- ".join(links)
+
+
+async def _outlived_report(pid: int) -> str:
+    """What is known of a stopped command's *pid* still running, and of how it ended.
+
+    Read after the fact, so it cannot change the verdict: the caller has
+    already seen the process running. It records the process and its parents
+    (:func:`_chain`), then polls for up to two seconds: a process that ends
+    says how soon, one that does not is described again at the end (#1717).
+    """
+    first = _chain(pid)
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    while _running(pid) and loop.time() - began < 2:  # noqa: ASYNC110 — another process's exit sets no event
+        await asyncio.sleep(0.005)
+    if not _running(pid):
+        return f"{first}; ended {loop.time() - began:.3f} s later"
+    return f"{first}; still running after 2 s: {_chain(pid)}"
+
+
+@pytest.mark.asyncio
+async def test_the_outlived_report_names_the_process_its_parents_and_its_end():
+    """The diagnostic a failed stop prints: a process that ends a moment later says so."""
+    proc = await asyncio.create_subprocess_exec("sleep", "30")
+    kill = asyncio.get_running_loop().call_later(0.2, proc.kill)
+    try:
+        report = await _outlived_report(proc.pid)
+    finally:
+        kill.cancel()
+        if proc.returncode is None:
+            proc.kill()
+        await proc.wait()
+    assert report.startswith(f"{proc.pid} (sleep) "), report
+    assert f" <- {os.getpid()} " in report, report
+    assert re.search(r"pgrp=\d+ sid=\d+ fg=-?\d+ SigPnd=\w+ ShdPnd=\w+ SigBlk=\w+", report), report
+    assert re.search(r"; ended \d+\.\d{3} s later$", report), report
+
+
+@pytest.mark.asyncio
+async def test_the_outlived_report_of_a_process_already_gone_says_so():
+    """A process that exited before the report is read is named gone, not described."""
+    proc = await asyncio.create_subprocess_exec("true")
+    await proc.wait()
+    report = await _outlived_report(proc.pid)
+    assert re.fullmatch(rf"{proc.pid} gone; ended \d+\.\d{{3}} s later", report), report
 
 
 class _ClosingWitness(_RecordingPty):
@@ -441,7 +528,13 @@ async def _stop_on_the_shared_terminal(name, start, *, trap: bool, owned: bool) 
         assert result.timed_out
         (session,) = made
         assert session.armed.is_set(), "the command never started within its budget"
-        assert not _running(int(start.read_text())), "the command outlived its stop"
+        pid = int(start.read_text())
+        if _running(pid):
+            report = await _outlived_report(pid)
+            pytest.fail(
+                f"the command outlived its stop: {report}; otto last wrote "
+                f"{session.writes[-4:]!r}; output {result.output!r}"
+            )
         nxt = await mgr.run_cmd(cmd="echo again", timeout=5)
         assert (nxt.timed_out, nxt.output, nxt.retcode) == (False, "again", 0)
         assert made == [session], "the shared terminal was recovered, not replaced"
