@@ -42,7 +42,7 @@ dependencies = [
     # widens it. The rule and its check: docs/contributing.md, "Dependency updates".
     "aioftp>=0.27.2,<0.29",
     "aiosqlite>=0.21.0,<0.23",
-    "asyncssh>=2.24.0,<3",
+    "asyncssh>=2.24.2,<3",
     "fastapi>=0.135.1,<0.163",
     # Jsonnet lab and inventory templates (`otto.templating`), one binding per
     # platform, imported only inside `otto.templating.binding.load_binding`.

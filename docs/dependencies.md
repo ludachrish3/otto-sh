@@ -31,7 +31,7 @@ issue. How the bounds are chosen and widened is in
 | ------- | ----------- | ----- | ------- |
 | `aioftp` | 0.27.2 | 0.29 | Async FTP client for file transfers |
 | `aiosqlite` | 0.21.0 | 0.23 | Async SQLite for persisting monitor metrics |
-| `asyncssh` | 2.24.0 | 3 | SSH connections to remote hosts |
+| `asyncssh` | 2.24.2 | 3 | SSH connections to remote hosts |
 | `fastapi` | 0.135.1 | 0.163 | Monitor dashboard web server |
 | `gojsonnet` | 0.22.0 | 0.23 | Go Jsonnet binding for lab and inventory templates; Linux aarch64 only ([known gaps](#jsonnet-known-gaps)) |
 | `jsonnet` | 0.22.0 | 0.23 | C++ Jsonnet binding for lab and inventory templates; Linux x86_64, Windows and Apple-silicon macOS ([known gaps](#jsonnet-known-gaps)) |

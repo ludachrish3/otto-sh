@@ -1571,7 +1571,7 @@ lint = [
 requires-dist = [
     { name = "aioftp", specifier = ">=0.27.2,<0.29" },
     { name = "aiosqlite", specifier = ">=0.21.0,<0.23" },
-    { name = "asyncssh", specifier = ">=2.24.0,<3" },
+    { name = "asyncssh", specifier = ">=2.24.2,<3" },
     { name = "fastapi", specifier = ">=0.135.1,<0.163" },
     { name = "gojsonnet", marker = "python_full_version < '3.15' and platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=0.22.0,<0.23" },
     { name = "jsonnet", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')", specifier = ">=0.22.0,<0.23" },

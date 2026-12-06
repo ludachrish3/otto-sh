@@ -44,13 +44,13 @@ FAMILIES = [KEX, HOST_KEY, CIPHER, MAC, COMPRESSION]
 
 # Notes. The first two gate the HANDSHAKE (the row is registered, but no
 # hostless test holds the credential); the last two gate REGISTRATION (the
-# row exists only when asyncssh found the library as it loaded, which
-# through otto means the linker cache lists it: the page's "Optional native
-# libraries" section, which the two notes link to).
+# row exists only when asyncssh found the library as it loaded: where it
+# looks through otto is the page's "Optional native libraries" section,
+# which the two notes link to).
 NEEDS_KERBEROS = "Kerberos credentials on the client"
 NEEDS_FIDO = "a FIDO security key"
-NEEDS_NETTLE = "[libnettle in the linker cache](#optional-native-libraries)"
-NEEDS_LIBOQS = "[liboqs in the linker cache](#optional-native-libraries)"
+NEEDS_NETTLE = "[libnettle](#optional-native-libraries)"
+NEEDS_LIBOQS = "[liboqs](#optional-native-libraries)"
 IMPORT_GATED = frozenset({NEEDS_NETTLE, NEEDS_LIBOQS})
 
 # Registries a row's family looks itself up in, to answer "is this name
@@ -134,7 +134,7 @@ MATRIX: list[SshAlgorithm] = [
     SshAlgorithm(KEX, "diffie-hellman-group18-sha512@ssh.com", stock=False),
     SshAlgorithm(KEX, "diffie-hellman-group14-sha1", stock=True),
     SshAlgorithm(KEX, "diffie-hellman-group1-sha1", stock=False),
-    SshAlgorithm(KEX, "rsa2048-sha256", stock=True),
+    SshAlgorithm(KEX, "rsa2048-sha256", stock=False),
     SshAlgorithm(KEX, "rsa1024-sha1", stock=False),
     # host-key, registry order (asyncssh/public_key.py). The sk-*/webauthn-*
     # rows need a FIDO security key to exercise; nothing here gates their
