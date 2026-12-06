@@ -274,7 +274,15 @@ hand out mirror each test's pytest ID:
   `tests/switch/test_ports.py` gives `switch/test_ports/`.
 - **A test's directory** is inside its module's, under its class if it has
   one. Parametrized names are made filesystem-safe: `test_up[eth0]` becomes
-  `test_up_eth0_`.
+  `test_up_eth0_`. When the id itself holds a character a file name cannot
+  (`[ ] / < > : " | ? * \`), or the name is longer than 128 bytes, the name
+  is shortened if need be and ends in a hash of the full test name, so
+  `test_up[a/b]` becomes `test_up_a_b_-` followed by 8 hex digits. The cases
+  of one parametrized test each get their own directory, however alike their
+  ids look. Two differently named tests can still meet in one directory when
+  a name and an id run together the same way (`test_parse[fast_path]` and
+  `test_parse_fast[path]` both give `test_parse_fast_path_`;
+  [#1720](https://github.com/ludachrish3/otto-sh/issues/1720)).
 - **With more than one project configured** (each with a test directory), each
   project's directories go under a directory named after the project,
   `<run dir>/<project>/test_router/...`, whichever projects the names turn out to
