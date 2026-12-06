@@ -413,26 +413,30 @@ class UnsupportedOptionError(OttoError, NotImplementedError):
     :attr:`~otto.host.capability_grid.HostCapabilities.expects` or
     :attr:`~otto.host.capability_grid.HostCapabilities.user_refusal`). For
     ``terminal`` it comes from the host as it is configured, or from what the
-    call combines the choice with (:func:`terminal_refusal`). The
-    message names the option, the host and the reason.
+    call combines the choice with (:func:`terminal_refusal`). For an
+    application shell's ``env`` or ``args`` it comes from the session's
+    command frame, which cannot place them
+    (:meth:`~otto.host.command_frame.CommandFrame.launch_line`). The
+    message names the option, the refuser and the reason.
     ``NotImplementedError``, so a caller that caught the bare refusal keeps
     catching it.
     """
 
     option: str
-    """The refused option, ``sudo``, ``user``, ``expects`` or ``terminal``."""
+    """The refused option, ``sudo``, ``user``, ``expects``, ``terminal``, ``env`` or ``args``."""
 
     host: str
-    """Which host refused it, by name."""
+    """Which host refused it, by name; for ``env`` and ``args``, the command frame's class name."""
 
     reason: str
     """The declared limitation's reason, which says why."""
 
-    def __init__(self, *, option: str, host: str, reason: str) -> None:
+    def __init__(self, *, option: str, host: str, reason: str, where: str = "this host") -> None:
+        """*where* names the refuser in the message: ``this host``, or a command frame."""
         self.option = option
         self.host = host
         self.reason = reason
-        super().__init__(f"{host}: {option}= is not supported on this host: {reason}")
+        super().__init__(f"{host}: {option}= is not supported on {where}: {reason}")
 
 
 def terminal_refusal(*, host: str, terminal: bool, reason: str) -> UnsupportedOptionError:

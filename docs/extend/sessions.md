@@ -203,6 +203,44 @@ never be typed into the app itself. Raw `send`/`expect` stay available for
 power users, so the low-level pattern above is still there when a REPL's
 quirks don't fit the `AppShell` mold.
 
+#### Arguments and environment
+
+Give the application its arguments with `args` and its environment with
+`env`, on the class or when you construct it:
+
+```python
+class MySql(AppShell):
+    launch = "mysql"
+    args = ["--pager=cat"]
+    prompt = re.compile(r"mysql> \Z")
+    quit_cmd = "quit"
+
+
+async with MySql(session, args=["--database", "my db"], env={"LANG": "C"}) as sql:
+    ...
+```
+
+On a bash or ash session this types
+`LANG=C mysql --pager=cat --database 'my db'`. otto quotes each value and
+each argument for the session's shell, so a space, a quote or a `$` reaches
+the application as you wrote it.
+
+- The constructor's `args` come after the class's. The constructor's `env`
+  is merged over the class's: a name in both takes the constructor's value.
+  The class attributes are never changed.
+- `launch` is typed as written, and can still hold arguments of its own.
+- The environment is set for the first command word of `launch` only. A
+  `launch` of `cd /srv && app` gives it to `cd`, not to `app`.
+- A session whose shell is not a POSIX shell (a Zephyr console, say) cannot
+  quote. It refuses any `env`, and any argument that would need quoting, with
+  {class}`~otto.host.errors.UnsupportedOptionError`, before anything is
+  typed. Plain arguments are joined with spaces.
+- Every session refuses an `env` name that is not a shell variable name, a
+  line break in a value or an argument, and `args` given as one string
+  instead of a list.
+- Values are plain strings. A secret value (`SecretStr`) in `env` is not
+  supported yet and is refused with `TypeError` when you create the shell.
+
 #### A prompt is one line
 
 The prompt is matched in the line being read, so a `prompt` pattern cannot

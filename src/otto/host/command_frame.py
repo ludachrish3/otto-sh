@@ -40,8 +40,9 @@ from a ``.otto`` init module — the same extension hook
 
 import enum
 import re
+import shlex
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields
 from typing import Any, ClassVar
 
@@ -49,7 +50,7 @@ from typing_extensions import final, override
 
 from ..logger.mode import ExecLogContext
 from ..registry import ClassEntry, Ref, Registry, registration_boundary, resolved
-from .errors import RawLandingError
+from .errors import RawLandingError, UnsupportedOptionError
 from .exit_status import subshell_status_of
 from .limitation import Limitation
 from .terminal_mapping import (
@@ -162,6 +163,36 @@ terminal carries from this descriptor; the elevation closes it before the
 command runs. Any other exec types no redirect, so its command never sees
 the descriptor, and a shell that refuses to duplicate fd 0 (BusyBox 1.16.1's
 ash) still runs it. The one definition of it."""
+
+
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+"""What a shell takes as a variable name in a ``NAME=value`` word."""
+
+
+def _refuse_launch_parts(*, args: Sequence[str], env: Mapping[str, str]) -> None:
+    r"""Refuse launch *args* and *env* that no command frame can place on one line.
+
+    The checks every frame's :meth:`CommandFrame.launch_line` relies on, run
+    before it so an override does not restate them: *args* given as a bare
+    ``str`` (a sequence of its characters, never what was meant), a value or
+    argument that is not a ``str``, an *env* name a shell does not take as a
+    variable name, and a ``\n`` or ``\r`` in an argument or a value, which
+    would end the line early.
+    """
+    if isinstance(args, str):
+        raise TypeError(f"launch args {args!r} is a str; pass a list of arguments, [{args!r}]")
+    for name, value in env.items():
+        if not isinstance(name, str) or _ENV_NAME.fullmatch(name) is None:
+            raise ValueError(f"launch env name {name!r} is not a shell variable name")
+        if not isinstance(value, str):
+            raise TypeError(f"launch env {name!r} is a {type(value).__name__}, not a str")
+        if "\n" in value or "\r" in value:
+            raise ValueError(f"launch env {name}={value!r} holds a line ending; it rides one line")
+    for at, arg in enumerate(args):
+        if not isinstance(arg, str):
+            raise TypeError(f"launch argument {at} is a {type(arg).__name__}, not a str")
+        if "\n" in arg or "\r" in arg:
+            raise ValueError(f"launch argument {arg!r} holds a line ending; it rides one line")
 
 
 class ExecRestore(enum.Enum):
@@ -617,6 +648,44 @@ class CommandFrame(ABC):
         it (:func:`otto.host.session.render_payload`).
         """
         return cmd
+
+    def launch_line(self, *, launch: str, args: Sequence[str], env: Mapping[str, str]) -> str:
+        """Return the line that starts an application: its *env*, *launch*, then its *args*.
+
+        *launch* is placed as written; nothing parses it. The default knows
+        no quoting: it refuses a non-empty *env* and any argument that would
+        need quoting (:exc:`~otto.host.errors.UnsupportedOptionError`), and
+        joins the rest with spaces. A dialect that quotes (a POSIX shell)
+        overrides it. The checks every frame shares run first here, and the
+        caller runs them before an override too.
+        """
+        _refuse_launch_parts(args=args, env=env)
+        frame = type(self).__name__
+        where = "this command frame"
+        if env:
+            raise UnsupportedOptionError(
+                option="env",
+                host=frame,
+                where=where,
+                reason=f"it cannot set an application's environment {sorted(env)}",
+            )
+        for arg in args:
+            if arg == "":
+                raise UnsupportedOptionError(
+                    option="args",
+                    host=frame,
+                    where=where,
+                    reason="it cannot pass an empty argument",
+                )
+            # Exactly the words BashFrame would have to change, so the frames agree on plain ones.
+            if shlex.quote(arg) != arg:
+                raise UnsupportedOptionError(
+                    option="args",
+                    host=frame,
+                    where=where,
+                    reason=f"it cannot quote the argument {arg!r}",
+                )
+        return " ".join((launch, *args))
 
     def quoted_body(self, *, cmd: str) -> str:
         """Return *cmd* as a command the shell parses whole before it runs any of it.
@@ -1202,6 +1271,17 @@ class BashFrame(CommandFrame):
         # line editor, which runs only while the terminal echoes (a host with
         # no `stty`, #953) and completes on TAB whatever precedes it.
         return cmd.replace("\t", LITERAL_NEXT + "\t")
+
+    @override
+    def launch_line(self, *, launch: str, args: Sequence[str], env: Mapping[str, str]) -> str:
+        """Return ``NAME=<value> ... <launch> <arg> ...``, each value and argument shell-quoted.
+
+        The ``NAME=value`` words set the environment of the first command
+        word of *launch* only; *launch* itself is placed as written.
+        """
+        _refuse_launch_parts(args=args, env=env)
+        words = [f"{name}={shlex.quote(value)}" for name, value in env.items()]
+        return " ".join((*words, launch, *(shlex.quote(arg) for arg in args)))
 
     @override
     def quoted_body(self, *, cmd: str) -> str:
