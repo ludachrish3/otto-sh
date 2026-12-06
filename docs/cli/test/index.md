@@ -305,7 +305,9 @@ pass rate is at or above it, 3 when one is below it. Failed iterations still
 show as failures in the report and the JUnit file, but they do not by
 themselves fail the run. Only an iteration that passes counts toward the pass
 rate: one that fails, is skipped or is an expected failure (`xfail`) counts
-against it. The default `--threshold` is 100, so a repeated run with the
+against it. An iteration is one run of the test itself: the blocks of pytest's
+`subtests` fixture are not iterations of their own, and a failed subtest fails
+the iteration it ran in. The default `--threshold` is 100, so a repeated run with the
 default exits 3 when any iteration of any test does not pass. A run is repeated
 as soon as `--iterations` or `--duration` is given, `--iterations 1` included.
 A repeated run that stops early (`-x`, `--maxfail`) was not completed, so the

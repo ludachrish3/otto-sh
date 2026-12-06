@@ -92,6 +92,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 import pytest_asyncio
 from _pytest.runner import call_and_report, show_test_item
+from _pytest.subtests import SubtestReport, failed_subtests_key
 from typing_extensions import override
 
 from otto.suite._retry import report_retries, retry_hookwrapper
@@ -502,6 +503,8 @@ class OttoPlugin:
         can leave a repeated run's pass/fail to its ``--threshold`` only when
         failed iterations are all that failed."""
         self._iteration_failures = 0
+        self._failed_subtests: set[str] = set()
+        """The tests whose current iteration has had a failed subtest so far."""
         self._stability_collector = stability_collector
         self._iterations = iterations
         self._duration = duration
@@ -1203,6 +1206,7 @@ class OttoPlugin:
                 )
             if iteration > 0:  # iteration 1's dir came from the fixture at setup
                 self._advance_test_dir(item, iteration + 1)
+            self._forget_failed_subtests(item)
             call_and_report(item, "call", log=True)
             iteration += 1
 
@@ -1277,16 +1281,48 @@ class OttoPlugin:
             outcome = "error"
         return (outcome, "", outcome.upper())
 
+    @staticmethod
+    def _forget_failed_subtests(item: pytest.Item) -> None:
+        """Clear pytest's count of *item*'s failed subtests before an iteration's call.
+
+        pytest marks a passing test failed when it "contains failed subtests",
+        from a count it keeps per node id for the whole session. In a repeated
+        run that count carries over, so one iteration's failed subtest would
+        fail every later iteration in the terminal summary and the JUnit
+        file. Clearing it keeps the verdict to the iteration it ran in.
+        """
+        item.config.stash[failed_subtests_key].pop(item.nodeid, None)
+
+    @pytest.hookimpl(tryfirst=True)
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
-        """In stability mode, accumulate per-test pass/fail counts."""
+        """In stability mode, accumulate per-test pass/fail counts.
+
+        One iteration is one report of the test's own call. pytest's
+        ``subtests`` fixture adds a :class:`~_pytest.subtests.SubtestReport`
+        per ``subtests.test()`` block under the same node id: those are not
+        iterations, but a failed one fails the iteration it ran in, as it
+        fails a plain run.
+
+        ``tryfirst``, like pytest's own ``Session`` tally, so both see the
+        call report's outcome before pytest's subtests plugin turns a
+        passing test with failed subtests into a failed one (it does that
+        while the terminal reporter asks for the report's status).
+        """
         if self._stability_collector is None:
             return
         if report.when != "call":
             return
-        self._stability_collector.record(report.nodeid, passed=report.passed)
-        # Counted as pytest's own tally counts a failure (Session.pytest_runtest_logreport).
+        # Counted as pytest's own tally counts a failure (Session.pytest_runtest_logreport),
+        # failed subtests included.
         if report.failed and not hasattr(report, "wasxfail"):
             self._iteration_failures += 1
+        if isinstance(report, SubtestReport):
+            if report.failed:
+                self._failed_subtests.add(report.nodeid)
+            return
+        subtest_failed = report.nodeid in self._failed_subtests
+        self._failed_subtests.discard(report.nodeid)
+        self._stability_collector.record(report.nodeid, passed=report.passed and not subtest_failed)
 
     @pytest.hookimpl(tryfirst=True, hookwrapper=True)
     def pytest_runtest_makereport(
