@@ -61,7 +61,9 @@ in its signature. They work the same in a test class and in a test function.
 - `expect`: non-fatal assertions. `expect(cond, msg="why")` records a failure
   and keeps the test running; the test fails at the end with every failure
   listed, in the call phase like any other failure. A hard `assert` in the
-  body still wins. See the
+  body still wins. A fixture that requests `expect` shares the test's: its
+  setup failures are listed with the body's, and its teardown failures fail
+  the teardown (an error). See the
   [expect recipe](test-recipes.md#non-fatal-assertions-with-expect).
 - `monitor`: a per-test metrics monitor. `await monitor.start(hosts=[...])`
   starts collection (no dashboard; archive with `db_path=` and review it with
