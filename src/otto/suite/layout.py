@@ -1,18 +1,55 @@
 """Where a test's artifacts go: the pytest test ID, as directories (spec §5.3)."""
 
 import dataclasses
+import hashlib
 import re
 from pathlib import Path
 
 import pytest
 
+_UNSAFE = re.compile(r'[\[\]/<>:"|?*\\]')
+"""The characters a test's directory name replaces with ``_``."""
+
+_NAME_MAX_BYTES = 128
+"""The longest directory name, in UTF-8 bytes, :func:`sanitize_node_name` returns.
+
+Well inside the 255 bytes a Linux file name may take, so a long parametrize
+id leaves room for whatever a test writes inside its directory.
+"""
+
+_TAG_CHARS = 10
+"""How many hex digits of the name's SHA-256 a disambiguated name ends with."""
+
+
+def _is_lossless(name: str) -> bool:
+    """Whether replacing *name*'s unsafe characters keeps it apart from every other name.
+
+    A test's name is its function's name (an identifier) and, when
+    parametrized, ``[<id>]``. That one pair of brackets always maps to ``_``,
+    so it loses nothing; any unsafe character inside the id could turn it
+    into another id's name (``a/b``, ``a:b`` and ``a_b`` all read ``a_b``).
+    """
+    if name.endswith("]") and "[" in name:
+        name = name[name.index("[") + 1 : -1]
+    return _UNSAFE.search(name) is None
+
 
 def sanitize_node_name(name: str) -> str:
-    """Replace filesystem-unsafe characters from parametrized test names.
+    """Turn a test's name into a directory name of its own.
 
-    ``test_foo[router-True]`` becomes ``test_foo_router-True_``.
+    ``test_foo[router-True]`` becomes ``test_foo_router-True_``: each unsafe
+    character is replaced with ``_``. When that replacement could make two
+    names alike (an unsafe character inside the parametrize id), or the result
+    is longer than :data:`_NAME_MAX_BYTES`, the name is cut to fit and ends
+    with ``_`` and 10 hex digits of the original name's SHA-256, the same in
+    every run: ``test_x[a/b]`` becomes ``test_x_a_b__`` and its tag.
     """
-    return re.sub(r'[\[\]/<>:"|?*\\]', "_", name)
+    safe = _UNSAFE.sub("_", name)
+    if _is_lossless(name) and len(safe.encode()) <= _NAME_MAX_BYTES:
+        return safe
+    tag = hashlib.sha256(name.encode()).hexdigest()[:_TAG_CHARS]
+    head = safe.encode()[: _NAME_MAX_BYTES - _TAG_CHARS - 1].decode(errors="ignore")
+    return f"{head}_{tag}"
 
 
 @dataclasses.dataclass(frozen=True)
