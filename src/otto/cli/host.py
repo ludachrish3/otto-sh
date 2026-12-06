@@ -128,15 +128,46 @@ def _resolve_hop(host_id: str) -> "RemoteHost":
         _refuse_unknown_host(missed.host_id, available=missed.available)
 
 
-def _refuse_unknown_host(host_id: str, *, available: "list[str]") -> "NoReturn":
-    """Print that no host has *host_id*, list the *available* ids, and exit 1."""
+def _refuse_unknown_host(host_id: str, *, available: "list[str]", code: int = 1) -> "NoReturn":
+    """Print that no host has *host_id*, list the *available* ids, and exit *code*."""
     from ..console import print_literal
 
     print_error(f"No host with ID {host_id!r}.")
     rprint("Available hosts:")
     for known_id in available:
         print_literal(f"  - {known_id}")
-    raise typer.Exit(1) from None
+    raise typer.Exit(code) from None
+
+
+def _refuse_missing_verb(ctx: typer.Context, host_id: str) -> "NoReturn":
+    """Refuse ``otto host`` or ``otto host <id>`` with no verb: a usage error, exit 2.
+
+    The help screen goes to stderr, as Click's ``no_args_is_help`` groups
+    (``otto cache``, ``otto run``) print theirs, so a script's empty verb is
+    never a success. An id the lab does not have is named as unknown first,
+    over the ids it could have been; without a loadable lab only the help is
+    shown. Any other miss (a host out of scope, say) is the help screen's to
+    report.
+    """
+    from ..config._typer import NoArgsIsHelpError
+
+    if host_id:
+        from . import invoke
+
+        context = invoke.try_ensure_lab(ctx)
+        if context is not None:
+            from ..host.targeting import UnknownHostError
+            from ..params import OptionsNotAvailableError
+
+            try:
+                context.get_host(host_id)
+            except UnknownHostError as missed:
+                _refuse_unknown_host(missed.host_id, available=missed.available, code=2)
+            except OptionsNotAvailableError:
+                raise
+            except Exception:  # noqa: BLE001, S110 — only an unknown id is named here; the help reports the rest
+                pass
+    raise NoArgsIsHelpError(ctx)
 
 
 @host_app.callback(invoke_without_command=True)
@@ -204,8 +235,7 @@ def main(
         raise typer.Exit
 
     if not host_id or ctx.invoked_subcommand is None:
-        rprint(ctx.get_help())
-        raise typer.Exit
+        _refuse_missing_verb(ctx, host_id)
 
     ctx.meta["_otto_host_request"] = {
         "host_id": host_id,

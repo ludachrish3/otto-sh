@@ -138,9 +138,10 @@ def _make_host_with_session(
 
 
 class TestHostHelp:
-    def test_no_args_shows_help(self):
+    def test_no_args_shows_help_and_exits_2(self):
+        """Bare ``otto host`` exits 2, as ``otto run`` and ``otto cache`` do (#1662)."""
         result = runner.invoke(host_app, [])
-        assert result.exit_code == 0
+        assert result.exit_code == 2, result.output
         assert "Usage" in result.output or "usage" in result.output.lower()
 
     def test_help_flag(self):
@@ -213,11 +214,25 @@ class TestHostHelp:
         assert "--concurrent --no-concurrent" in flat
         assert "[default: concurrent]" in flat
 
-    def test_host_id_only_no_subcommand_shows_help(self):
-        """otto host router1 (no verb) should show help."""
+    def test_host_id_only_no_subcommand_shows_help_and_exits_2(self):
+        """otto host router1 (no verb) shows help and is a usage error (#1662)."""
         result = runner.invoke(host_app, ["router1"])
-        assert result.exit_code == 0
+        assert result.exit_code == 2, result.output
         assert "Usage" in result.output or "usage" in result.output.lower()
+
+    def test_unknown_host_id_with_no_verb_is_named_and_exits_2(self):
+        """``otto host nosuchhost`` names the id as unknown, not just the help (#1662)."""
+        from otto.host.targeting import unknown_host_error
+
+        def get_host(host_id: str):
+            raise unknown_host_error(host_id, lab_name="rig", available=["router1"])
+
+        context = SimpleNamespace(get_host=get_host)
+        with patch("otto.cli.invoke.try_ensure_lab", return_value=context):
+            result = runner.invoke(host_app, ["nosuchhost"])
+        assert result.exit_code == 2, result.output
+        assert "No host with ID 'nosuchhost'" in result.output
+        assert "router1" in result.output
 
 
 # ── Callback behaviour ───────────────────────────────────────────────────────
