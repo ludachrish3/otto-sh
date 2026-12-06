@@ -1,7 +1,7 @@
 ---
 name: Bug report
 about: Report a reproducible problem
-labels: bug
+type: Bug
 ---
 
 **Describe the bug**
