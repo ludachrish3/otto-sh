@@ -1601,7 +1601,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         src_files: Annotated[
             list[Path] | Path, Arg(elem_type=Path, help="Local file(s) to upload.")
         ],
-        dest_dir: Path,
+        dest_dir: Annotated[Path, Arg(remote_path="dir")],
         *,
         mode: Annotated[
             int | str | None,
@@ -1812,7 +1812,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         self,
         src_files: Annotated[
             list[Path] | Path,
-            Arg(elem_type=Path, help="Remote file(s) to download."),
+            Arg(elem_type=Path, help="Remote file(s) to download.", remote_path="any"),
         ],
         dest_dir: Path,
         *,
