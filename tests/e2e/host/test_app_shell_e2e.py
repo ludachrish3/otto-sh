@@ -170,7 +170,7 @@ async def test_a_slow_cmd_is_logged_while_it_runs(local_host: LocalHost, tmp_pat
     finally:
         host_logger.removeHandler(ack)
         host_logger.setLevel(saved_level)
-    assert result.output == "tick 0\ntick 1\n"
+    assert result.output == "tick 0\ntick 1"
 
 
 class PlainPy(AppShell):
@@ -187,7 +187,7 @@ async def test_a_plain_python_prompts_on_a_local_session(local_host: LocalHost) 
     """An application that prompts only on a terminal starts and answers on the local host."""
     async with PlainPy(local_host, timeout=10.0) as py:
         result = await py.cmd("print(6 * 7)")
-        assert result.output == "42\n"
+        assert result.output == "42"
     assert (await local_host.run("echo back")).only.output == "back"
 
 
@@ -280,7 +280,7 @@ async def test_a_caller_owned_attach_leaves_no_stray_output_for_later_runs(local
     session = await local_host.open_session("appshell_caller_owned")
     try:
         async with PyRepl(session) as py:
-            assert (await py.cmd("print(6 * 7)")).output == "42\n"
+            assert (await py.cmd("print(6 * 7)")).output == "42"
         assert (await session.run("echo one")).only.output == "one"
         assert (await session.run("echo two")).only.output == "two"
     finally:

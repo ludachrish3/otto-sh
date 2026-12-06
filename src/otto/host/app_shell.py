@@ -28,7 +28,6 @@ from otto.utils import Status
 
 from ..errors import OttoError
 from ..logger.mode import LogMode
-from .command_frame import _ANSI_RE
 from .connections import teardown_step
 from .host import DEFAULT_COMMAND_TIMEOUT, Expect, Host, _normalize_expects
 from .output_codec import _otto_groups_in
@@ -313,6 +312,9 @@ class AppShell:
         # Whether the session's command frame can tell a launch that ended
         # from a slow one; decided once at launch, from the active frame.
         self._bracketed = False
+        # The line ending each reply's output loses at its end, as a run's
+        # does: what the launch's read found (LaunchStarted), set once.
+        self._line_ending = "\n"
         # The status the application ended with, once a read saw its end:
         # every later cmd() is refused, and the exit types nothing.
         self._exited: int | None = None
@@ -532,6 +534,9 @@ class AppShell:
         session unlocked (and its ``run`` usable again) before a user switch
         is undone.
         """
+        # Imported here, not at module scope: session.py imports this module lazily.
+        from .session import LaunchStarted
+
         inner = session._session  # noqa: SLF001 — intra-package access to the HostSession's ShellSession for the lock release
         try:
             result = await session._launch(  # noqa: SLF001 — intra-package launch step
@@ -544,7 +549,8 @@ class AppShell:
             # next run().
             inner._app_shell = None  # noqa: SLF001 — release the lock: launch failed before the shell attached
             raise
-        if result is None:
+        if isinstance(result, LaunchStarted):
+            self._line_ending = result.line_ending
             return
         inner._app_shell = None  # noqa: SLF001 — release the lock: the app never reached its prompt
         name = type(self).__name__
@@ -583,10 +589,12 @@ class AppShell:
     ) -> ShellResult:
         """Run one line in the REPL and return its :class:`~otto.result.ShellResult`.
 
-        Sends ``text``, waits for the next :attr:`prompt`, and removes ANSI
-        sequences; the prompt is never part of the output, nor, on a session
-        that reads a terminal, a first line equal to ``text`` (the terminal's
-        echo). What remains is :attr:`~otto.result.ShellResult.output`. The
+        Sends ``text`` and waits for the next :attr:`prompt`; the prompt is
+        never part of the output, nor, on a session that reads a terminal, a
+        first line equal to ``text`` (the terminal's echo). What remains is
+        :attr:`~otto.result.ShellResult.output`, made from it as a ``run``'s
+        is (:meth:`~otto.host.command_frame.CommandFrame.output_of`, the
+        command output contract). The
         line is logged once as a command line, and each output line as it
         arrives; neither the echo nor the prompt is logged. With a
         ``parse`` spec the output is fed to :func:`apply_parse`, and what it
@@ -664,9 +672,9 @@ class AppShell:
             if inner._line_started or not inner.alive:  # noqa: SLF001 — intra-package read of whether the line's write started
                 self._broken = True
             raise
-        # The engine left out the echo and the prompt: only the ANSI
-        # sequences are removed and the terminal's mapping undone, once.
-        output = session._unmapped(_ANSI_RE.sub("", reply.text))  # noqa: SLF001 — intra-package: undo the terminal mapping once
+        # The engine left out the echo and the prompt: the rest becomes the
+        # output through the frame, as a run's body does.
+        output = session._app_output(reply.text, line_ending=self._line_ending)  # noqa: SLF001 — intra-package: the command output contract
         if (status := reply.status) is not None:
             message = (
                 f"{name}: the application had exited with status {status} "

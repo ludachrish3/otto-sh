@@ -141,8 +141,10 @@ once — mysql, a vendor CLI, `python3` — wrapping the same loop in an
 the launch command and the prompt once, then call
 {meth}`~otto.host.app_shell.AppShell.cmd` for each line and get back a
 {class}`~otto.result.ShellResult` instead of a raw string. Its `output` is
-everything the app printed between your line and its next prompt, so a REPL's
-own trailing newline stays in it:
+what the app printed between your line and its next prompt, made the way a
+`run()`'s `output` is ({ref}`the command output contract <command-output-contract>`):
+one trailing line end is removed, and everything else, colour sequences
+included, is kept:
 
 ```{doctest}
 >>> import re
@@ -162,7 +164,7 @@ own trailing newline stays in it:
 ...     finally:
 ...         await appshell_host.close()
 >>> run(repl_demo())
-'otto_test\n'
+'otto_test'
 ```
 
 `cmd()` also takes a `parse=` argument — a {class}`~otto.host.app_shell.Parsed`
@@ -242,7 +244,7 @@ The question stays in `output`:
 ...     finally:
 ...         await appshell_host.close()
 >>> run(answer_demo())
-('Delete it? [y/n] ', 'y\n')
+('Delete it? [y/n] ', 'y')
 ```
 
 #### What a `cmd()` logs

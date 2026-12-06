@@ -907,6 +907,7 @@ member	otto.host.command_frame:BashFrame.live_hold_lines	attribute
 member	otto.host.command_frame:BashFrame.live_skip_lines	property:g--
 member	otto.host.command_frame:BashFrame.marks_begin	method	sync	PK:data:- KO:m:-
 member	otto.host.command_frame:BashFrame.measures_terminal_mapping	attribute
+member	otto.host.command_frame:BashFrame.output_of	method	sync	PK:body:- KO:line_ending:S:"\n"
 member	otto.host.command_frame:BashFrame.own_body	method	sync	KO:cmd:-
 member	otto.host.command_frame:BashFrame.parse_output	method	sync	PK:buffer:- KO:cmd:- KO:m:-
 member	otto.host.command_frame:BashFrame.parse_partial_output	method	sync	PK:buffer:- KO:m:-
@@ -948,6 +949,7 @@ member	otto.host.command_frame:CommandFrame.live_hold_lines	attribute
 member	otto.host.command_frame:CommandFrame.live_skip_lines	property:g--
 member	otto.host.command_frame:CommandFrame.marks_begin	method	sync	PK:data:- KO:m:-
 member	otto.host.command_frame:CommandFrame.measures_terminal_mapping	attribute
+member	otto.host.command_frame:CommandFrame.output_of	method	sync	PK:body:- KO:line_ending:S:"\n"
 member	otto.host.command_frame:CommandFrame.own_body	method	sync	KO:cmd:-
 member	otto.host.command_frame:CommandFrame.parse_output	method	sync	PK:buffer:- KO:cmd:- KO:m:-
 member	otto.host.command_frame:CommandFrame.parse_partial_output	method	sync	PK:buffer:- KO:m:-
@@ -1006,6 +1008,7 @@ member	otto.host.command_frame:RawFrame.live_hold_lines	attribute
 member	otto.host.command_frame:RawFrame.live_skip_lines	property:g--
 member	otto.host.command_frame:RawFrame.marks_begin	method	sync	PK:data:- KO:m:-
 member	otto.host.command_frame:RawFrame.measures_terminal_mapping	attribute
+member	otto.host.command_frame:RawFrame.output_of	method	sync	PK:body:- KO:line_ending:S:"\n"
 member	otto.host.command_frame:RawFrame.own_body	method	sync	KO:cmd:-
 member	otto.host.command_frame:RawFrame.parse_output	method	sync	PK:buffer:- KO:cmd:- KO:m:-
 member	otto.host.command_frame:RawFrame.parse_partial_output	method	sync	PK:buffer:- KO:m:-
@@ -1071,6 +1074,7 @@ member	otto.host.command_frame:ZephyrFrame.live_hold_lines	attribute
 member	otto.host.command_frame:ZephyrFrame.live_skip_lines	property:g--
 member	otto.host.command_frame:ZephyrFrame.marks_begin	method	sync	PK:data:- KO:m:-
 member	otto.host.command_frame:ZephyrFrame.measures_terminal_mapping	attribute
+member	otto.host.command_frame:ZephyrFrame.output_of	method	sync	PK:body:- KO:line_ending:S:"\n"
 member	otto.host.command_frame:ZephyrFrame.output_value	method	sync	PK:region:- KO:m:- KO:lines_after_begin:-
 member	otto.host.command_frame:ZephyrFrame.own_body	method	sync	KO:cmd:-
 member	otto.host.command_frame:ZephyrFrame.parse_output	method	sync	PK:buffer:- KO:cmd:- KO:m:-
@@ -1842,6 +1846,7 @@ member	otto.host:BashFrame.live_hold_lines	attribute
 member	otto.host:BashFrame.live_skip_lines	property:g--
 member	otto.host:BashFrame.marks_begin	method	sync	PK:data:- KO:m:-
 member	otto.host:BashFrame.measures_terminal_mapping	attribute
+member	otto.host:BashFrame.output_of	method	sync	PK:body:- KO:line_ending:S:"\n"
 member	otto.host:BashFrame.own_body	method	sync	KO:cmd:-
 member	otto.host:BashFrame.parse_output	method	sync	PK:buffer:- KO:cmd:- KO:m:-
 member	otto.host:BashFrame.parse_partial_output	method	sync	PK:buffer:- KO:m:-
@@ -1883,6 +1888,7 @@ member	otto.host:CommandFrame.live_hold_lines	attribute
 member	otto.host:CommandFrame.live_skip_lines	property:g--
 member	otto.host:CommandFrame.marks_begin	method	sync	PK:data:- KO:m:-
 member	otto.host:CommandFrame.measures_terminal_mapping	attribute
+member	otto.host:CommandFrame.output_of	method	sync	PK:body:- KO:line_ending:S:"\n"
 member	otto.host:CommandFrame.own_body	method	sync	KO:cmd:-
 member	otto.host:CommandFrame.parse_output	method	sync	PK:buffer:- KO:cmd:- KO:m:-
 member	otto.host:CommandFrame.parse_partial_output	method	sync	PK:buffer:- KO:m:-
@@ -3065,6 +3071,7 @@ member	otto.host:RawFrame.live_hold_lines	attribute
 member	otto.host:RawFrame.live_skip_lines	property:g--
 member	otto.host:RawFrame.marks_begin	method	sync	PK:data:- KO:m:-
 member	otto.host:RawFrame.measures_terminal_mapping	attribute
+member	otto.host:RawFrame.output_of	method	sync	PK:body:- KO:line_ending:S:"\n"
 member	otto.host:RawFrame.own_body	method	sync	KO:cmd:-
 member	otto.host:RawFrame.parse_output	method	sync	PK:buffer:- KO:cmd:- KO:m:-
 member	otto.host:RawFrame.parse_partial_output	method	sync	PK:buffer:- KO:m:-
@@ -3799,6 +3806,7 @@ member	otto.host:ZephyrFrame.live_hold_lines	attribute
 member	otto.host:ZephyrFrame.live_skip_lines	property:g--
 member	otto.host:ZephyrFrame.marks_begin	method	sync	PK:data:- KO:m:-
 member	otto.host:ZephyrFrame.measures_terminal_mapping	attribute
+member	otto.host:ZephyrFrame.output_of	method	sync	PK:body:- KO:line_ending:S:"\n"
 member	otto.host:ZephyrFrame.output_value	method	sync	PK:region:- KO:m:- KO:lines_after_begin:-
 member	otto.host:ZephyrFrame.own_body	method	sync	KO:cmd:-
 member	otto.host:ZephyrFrame.parse_output	method	sync	PK:buffer:- KO:cmd:- KO:m:-

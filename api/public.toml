@@ -788,6 +788,10 @@ why = "implementer-facing"
 positional = ["text"]
 why = "implementer-facing"
 
+[symbols."otto.host.command_frame:CommandFrame.output_of"]
+positional = ["body"]
+why = "implementer-facing"
+
 [symbols."otto.host.command_frame:CommandFrame.parse_output"]
 positional = ["buffer"]
 why = "implementer-facing"
@@ -1665,6 +1669,10 @@ why = "implementer-facing"
 
 [symbols."otto.host:CommandFrame.clean_output"]
 positional = ["text"]
+why = "implementer-facing"
+
+[symbols."otto.host:CommandFrame.output_of"]
+positional = ["body"]
 why = "implementer-facing"
 
 [symbols."otto.host:CommandFrame.parse_output"]

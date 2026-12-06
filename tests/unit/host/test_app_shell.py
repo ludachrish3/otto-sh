@@ -558,8 +558,7 @@ async def test_cmd_strips_echo_and_prompt():
     assert result.status is Status.Success
     assert result.command == "SELECT 1"
     # Echoed "SELECT 1" line and trailing "mysql> " prompt removed.
-    assert result.output == "1\n"
-    assert result.output == "1\n"
+    assert result.output == "1"
 
 
 @pytest.mark.asyncio
@@ -568,15 +567,34 @@ async def test_cmd_handles_echo_off_apps():
     session, _inner = await _demo(app_replies={"SELECT 42\n": "42\n"})
     async with DemoShell(session) as shell:
         result = await shell.cmd("SELECT 42")
-    assert result.output == "42\n"
+    assert result.output == "42"
 
 
 @pytest.mark.asyncio
-async def test_cmd_strips_ansi_sequences():
+async def test_cmd_keeps_ansi_sequences():
+    # The command output contract: what the program printed, escape
+    # sequences included, less one trailing line end.
     session, _inner = await _demo(app_replies={"SELECT 1\n": "SELECT 1\n\x1b[32mgreen\x1b[0m\n"})
     async with DemoShell(session) as shell:
         result = await shell.cmd("SELECT 1")
-    assert result.output == "green\n"
+    assert result.output == "\x1b[32mgreen\x1b[0m"
+
+
+@pytest.mark.asyncio
+async def test_a_parse_sees_the_contract_output():
+    # A pattern anchored at the end of the text matches: the line end the
+    # reply ended in is not part of what parse= receives.
+    class AtEnd(Parsed):
+        pattern = re.compile(r"(?P<key>\w+)=(?P<n>\d+)\Z")
+        key: str
+        n: int
+
+    session, _inner = await _demo(app_replies={"SELECT 1\n": "SELECT 1\na=5\n"})
+    async with DemoShell(session) as shell:
+        result = await shell.cmd("SELECT 1", parse=AtEnd)
+    assert result.status is Status.Success
+    assert (result.parsed.key, result.parsed.n) == ("a", 5)
+    assert result.output == "a=5"
 
 
 @pytest.mark.asyncio
@@ -587,7 +605,7 @@ async def test_cmd_with_parse_returns_typed_value():
     assert result.status is Status.Success
     assert isinstance(result.parsed, Kv)
     assert (result.parsed.key, result.parsed.n) == ("a", 5)
-    assert result.output == "a=5\n"
+    assert result.output == "a=5"
 
 
 @pytest.mark.asyncio
@@ -600,7 +618,7 @@ async def test_cmd_parse_mismatch_is_failed_result_not_exception():
     assert result.parsed is None
     assert result.msg  # names what didn't match
     # Output is preserved for debugging.
-    assert result.output == "nope\n"
+    assert result.output == "nope"
 
 
 @pytest.mark.asyncio
@@ -617,7 +635,7 @@ async def test_cmd_type_conversion_failure_is_failed_result_not_exception():
     assert result.msg  # names the model that matched but failed validation
     assert "IntN" in result.msg
     # Output is preserved for debugging even though validation failed.
-    assert result.output == "n=abc\n"
+    assert result.output == "n=abc"
 
 
 # --------------------------------------------------------------------------- #
@@ -1108,7 +1126,7 @@ async def test_per_session_override_is_not_clobbered_by_the_default():
     # An instance attribute, which a spec of the class cannot see.
     session._session = MagicMock()
     session._app_cmd = AsyncMock(return_value=AppReply(text="", status=None))
-    session._unmapped = lambda text: text
+    session._app_output = lambda text, *, line_ending: text
     sh = _Shell(session, timeout=120.0)
     await sh.cmd("1+1")
     # cmd() passed no timeout, so it must use the session's 120.0 — not the class default.
@@ -1267,7 +1285,7 @@ async def test_what_arrived_with_the_first_prompt_reaches_the_first_cmd():
     session, inner = await _demo(app_greets=False, app_prompt="app> ", app_replies={"x\n": "out\n"})
     inner.feed(f"{inner.markers.begin}\r\napp> early\n")
     async with _EarlyShell(session) as shell:
-        assert (await shell.cmd("x")).output == "early\nout\n"
+        assert (await shell.cmd("x")).output == "early\nout"
 
 
 @pytest.mark.asyncio
@@ -1358,7 +1376,7 @@ async def test_a_cmd_during_which_the_app_exits_raises_its_status_and_output(sta
             f"DemoShell: the application had exited with status {status} "
             "when 'bye' was sent or answered: closing"
         )
-        assert (error.command, error.retcode, error.output) == ("bye", status, "closing\n")
+        assert (error.command, error.retcode, error.output) == ("bye", status, "closing")
         assert not isinstance(error, TimeoutError)
         assert shell._broken is False
         with pytest.raises(AppShellExitedError):
@@ -1366,7 +1384,7 @@ async def test_a_cmd_during_which_the_app_exits_raises_its_status_and_output(sta
 
 
 @pytest.mark.asyncio
-async def test_the_output_of_an_echoed_coloured_farewell_is_reduced_once_and_parse_does_not_run(
+async def test_the_output_of_an_echoed_coloured_farewell_is_unmapped_once_and_parse_does_not_run(
     monkeypatch,
 ):
     def no_parse(*_args, **_kwargs):
@@ -1379,7 +1397,7 @@ async def test_the_output_of_an_echoed_coloured_farewell_is_reduced_once_and_par
     async with DemoShell(session) as shell:
         with pytest.raises(AppShellExitedError) as caught:
             await shell.cmd("bye", parse=int)
-    assert caught.value.output == "Goodbye mysql> \n"
+    assert caught.value.output == "\x1b[32mGoodbye mysql> \x1b[m"
 
 
 @pytest.mark.asyncio
@@ -1389,7 +1407,7 @@ async def test_app_written_crlf_under_onlcr_is_logged_once_and_reduced_once():
         inner.feed("closing\r\r\n" + inner.shell.app_exits(3))
         with pytest.raises(AppShellExitedError) as caught:
             await shell.cmd("crash")
-    assert caught.value.output == "closing\r\n"
+    assert caught.value.output == "closing\r"
     assert outputs.count(("closing\r", LogMode.NORMAL)) == 1
 
 
@@ -1519,14 +1537,14 @@ async def test_a_literal_dollar_question_is_not_taken_for_the_record():
     async with DemoShell(session) as shell:
         result = await shell.cmd("show")
     assert result.status is Status.Success
-    assert result.output == literal
+    assert result.output == f"{inner.markers.end_prefix}$?__"
 
 
 @pytest.mark.asyncio
 async def test_a_cmd_whose_prompt_comes_first_is_unchanged():
     session, _inner = await _exiting_demo()
     async with DemoShell(session) as shell:
-        assert (await shell.cmd("SELECT 1")).output == "1\n"
+        assert (await shell.cmd("SELECT 1")).output == "1"
         assert session.expected[-1] == (DemoShell.prompt, 30.0)
 
 
@@ -1649,42 +1667,42 @@ async def test_cmd_logs_each_output_line_as_it_arrives(demo, monkeypatch):
 async def test_cmd_logs_neither_the_echo_nor_the_prompt(demo):
     result, logged = await _replied(demo, "show\na\nb\n")
     assert logged == ["a", "b"]
-    assert result.output == "a\nb\n"
+    assert result.output == "a\nb"
 
 
 @pytest.mark.asyncio
 async def test_a_first_line_equal_to_the_text_is_output_on_a_pipe(demo_pipe):
     assert not demo_pipe[1].reads_a_terminal
     result, logged = await _replied(demo_pipe, "show\nrest\n")
-    assert result.output == "show\nrest\n"
+    assert result.output == "show\nrest"
     assert logged == ["show", "rest"]
 
 
 @pytest.mark.asyncio
 async def test_a_first_line_equal_to_the_text_is_the_echo_on_a_terminal(demo):
     result, logged = await _replied(demo, "show\nrest\n")
-    assert result.output == "rest\n"
+    assert result.output == "rest"
     assert logged == ["rest"]
 
 
 @pytest.mark.asyncio
 async def test_an_echo_wrapped_in_ansi_sequences_is_still_the_echo(demo):
     result, logged = await _replied(demo, "\x1b[1mshow\x1b[0m\r\nrest\n")
-    assert result.output == "rest\n"
+    assert result.output == "rest"
     assert logged == ["rest"]
 
 
 @pytest.mark.asyncio
 async def test_a_blank_line_after_the_echo_is_the_first_output_line(demo):
     result, logged = await _replied(demo, "show\n\nrest\n")
-    assert result.output == "\nrest\n"
+    assert result.output == "\nrest"
     assert logged == ["", "rest"]
 
 
 @pytest.mark.asyncio
 async def test_cmd_output_on_a_mapped_terminal_has_its_line_ends_undone(demo):
     result, logged = await _replied(demo, "show\r\na\r\nb\r\n")
-    assert result.output == "a\nb\n"
+    assert result.output == "a\nb"
     assert logged == ["a", "b"]
 
 
@@ -1842,7 +1860,7 @@ async def test_an_application_that_exits_on_its_own_error_mid_cmd_is_reported_ex
         with pytest.raises(AppShellExitedError):
             await shell.cmd("SELECT 1")
         assert _writes(inner) == before
-    assert (caught.value.retcode, caught.value.output) == (2, "ERROR 1064: syntax\n")
+    assert (caught.value.retcode, caught.value.output) == (2, "ERROR 1064: syntax")
     assert _texts(outputs).count("ERROR 1064: syntax") == 1
 
 
@@ -1955,7 +1973,7 @@ async def test_a_line_whose_read_pattern_is_refused_types_nothing_and_leaves_the
         assert _writes(inner) == before
         assert not inner._needs_recovery
         assert not shell._broken
-        assert (await shell.cmd("show")).output == "row\n"
+        assert (await shell.cmd("show")).output == "row"
     assert "quit\n" in _writes(inner)
 
 
@@ -2044,10 +2062,10 @@ async def _reader_failed_cmd(session, inner: DialectStreamSession, shell: DemoSh
 
 
 _FAILED_CMDS = {
-    "timeout": (_timed_out_cmd, "ok\n"),
+    "timeout": (_timed_out_cmd, "ok"),
     # The earlier reply's unread tail is what the next line's read finds first.
-    "log callback raised": (_sink_raised_cmd, "rest\n"),
-    "reader failed": (_reader_failed_cmd, "ok\n"),
+    "log callback raised": (_sink_raised_cmd, "rest"),
+    "reader failed": (_reader_failed_cmd, "ok"),
 }
 
 
@@ -2168,7 +2186,7 @@ async def test_cmd_answers_a_question_the_application_asks(demo):
     assert _writes(inner).count("y\n") == 1
     assert result.status is Status.Success
     # The reply continued past the question to the prompt.
-    assert result.output == "Drop table? [y/N] dropped\n"
+    assert result.output == "Drop table? [y/N] dropped"
 
 
 @pytest.mark.asyncio
@@ -2194,7 +2212,7 @@ async def test_a_credential_expect_is_refused_before_anything_is_typed(demo):
         assert len(_writes(inner)) == typed
         assert not inner._needs_recovery
         assert shell._broken is False
-        assert (await shell.cmd("show")).output == "row\n"
+        assert (await shell.cmd("show")).output == "row"
 
 
 @pytest.mark.asyncio
@@ -2216,7 +2234,7 @@ async def test_log_never_logs_nothing_for_this_call_only(demo):
         before_commands, before_outputs = len(commands), len(outputs)
         result = await shell.cmd("show", log=LogMode.NEVER)
         assert (commands[before_commands:], outputs[before_outputs:]) == ([], [])
-        assert result.output == "row\n"
+        assert result.output == "row"
         await shell.cmd("show")
         assert commands[before_commands:] == [("show", LogMode.NORMAL)]
         assert outputs[before_outputs:] == [("row", LogMode.NORMAL)]
@@ -2231,5 +2249,5 @@ async def test_a_host_s_standing_never_is_not_lifted_by_a_call_s_normal():
     async with DemoShell(session) as shell:
         before_commands, before_outputs = len(commands), len(outputs)
         result = await shell.cmd("show", log=LogMode.NORMAL)
-        assert result.output == "row\n"
+        assert result.output == "row"
         assert (commands[before_commands:], outputs[before_outputs:]) == ([], [])

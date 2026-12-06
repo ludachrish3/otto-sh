@@ -548,6 +548,27 @@ class CommandFrame(ABC):
         """
         return text
 
+    def output_of(self, body: str, *, line_ending: str = "\n") -> str:
+        r"""Return the command ``output`` that *body* holds: the command output contract.
+
+        *body* is what the command printed, with the terminal mapping undone
+        and nothing of the frame's own text around it. The result is
+        :meth:`clean_output` of it with exactly one trailing *line_ending*
+        removed (:func:`command_value`); every other byte, escape sequences
+        included, is kept. *line_ending* is the ending the command's BEGIN
+        line showed, or the one the session's terminal leaves when there was
+        none; it is cleaned as the body is, so a frame whose cleanup folds
+        ``\r\n`` to ``\n`` removes the folded ending. The built-in
+        :meth:`parse_output` implementations and an application shell's
+        ``cmd`` call it, so the same text gives the same ``output``. A custom
+        frame's own ``parse_output`` may call it too; it is not required to.
+
+        >>> from otto.host.command_frame import BashFrame
+        >>> BashFrame().output_of("a\n"), BashFrame().output_of("a\r\n", line_ending="\r\n")
+        ('a', 'a')
+        """
+        return command_value(self.clean_output(body), line_ending=self.clean_output(line_ending))
+
     exact_output: ClassVar["Limitation | None"] = None
     """``None``: :meth:`parse_output` follows the exact-output rule -- a
     command's ``output`` is what it printed with exactly one trailing newline
@@ -1600,7 +1621,7 @@ class BashFrame(CommandFrame):
         output = buffer[start:end]
         # END's `echo` starts where the output stops and contributes no line
         # ending, so the output's own last line ending is the one to remove.
-        return command_value(output, line_ending=line_ending)
+        return self.output_of(output, line_ending=line_ending)
 
     @override
     def extract_retcode(self, buffer: str, *, m: SessionMarkers) -> int:
@@ -1901,7 +1922,7 @@ class ZephyrFrame(CommandFrame):
         (``strip_zephyr_levels``), and the ``\r`` of each ``\r\n`` line
         ending. Every
         other byte, escape sequences and blank lines included, is kept, and
-        the result is :func:`command_value` of it.
+        the result is :meth:`CommandFrame.output_of` of it.
 
         A helper for a subclass that parses the framed response itself (the
         Zephyr 2.7 frame in the getting-started example does). Subclasses call
@@ -1916,7 +1937,7 @@ class ZephyrFrame(CommandFrame):
                 if end == -1:
                     return ""
                 start = end + 2
-        return command_value(self.clean_output(region[start:]))
+        return self.output_of(region[start:])
 
     def region_before_end(self, buffer: str, *, m: SessionMarkers) -> list[str]:
         r"""Return the buffer up to (not including) the END token, split into lines.
