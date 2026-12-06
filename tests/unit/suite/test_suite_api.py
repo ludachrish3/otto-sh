@@ -13,6 +13,7 @@ def test_the_suite_api_is_exactly_the_documented_one():
         "MonitorHandle",
         "NoTestsMatchedError",
         "OttoFixturesPlugin",
+        "ResultsPathError",
         "RunOptions",
         "SuiteRunResult",
         "UnknownSelectionError",
