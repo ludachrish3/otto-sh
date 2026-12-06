@@ -13,21 +13,24 @@ keeps working.
 """
 
 import asyncio
+import inspect
 import re
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+import uuid
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
+from contextlib import AsyncExitStack
+from types import TracebackType
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from typing_extensions import Self
 
-from otto.result import ShellResult
+from otto.result import CommandNotRunError, ShellResult
 from otto.utils import Status
 
 from ..errors import OttoError
 from ..logger.mode import LogMode
 from .command_frame import _ANSI_RE
 from .connections import teardown_step
-from .host import DEFAULT_COMMAND_TIMEOUT, Expect, _normalize_expects
+from .host import DEFAULT_COMMAND_TIMEOUT, Expect, Host, _normalize_expects
 from .output_codec import _otto_groups_in
 from .parsing import (  # noqa: F401 — the parsing engine's old import path: the same objects
     Parsed,
@@ -60,7 +63,7 @@ class AppShellActiveError(OttoError, RuntimeError):
 
     Raised by :meth:`~otto.host.session.ShellSession.run_cmd` while a shell is
     attached — the sentinel command frame must never be typed into the app, so
-    ``run()`` is locked out — and by :meth:`AppShell.attach` when the session
+    ``run()`` is locked out — and on entering an :class:`AppShell` whose session
     already owns an active shell (AppShells do not nest).
     """
 
@@ -157,12 +160,12 @@ class AppShellTimeoutError(OttoError, TimeoutError):
 
     A *state* failure (the REPL is left in an unknown state), distinct from a
     *data* mismatch: :meth:`AppShell.cmd` marks the shell broken and the
-    attaching context manager, on unwind, skips ``quit_cmd`` and goes straight
+    ``async with`` block, on unwind, skips ``quit_cmd`` and goes straight
     to the command-frame recovery handshake.
 
-    On the caller-owned :meth:`AppShell.attach` path that recovery cannot
-    always confirm the POSIX shell is back; discard the session after this
-    error rather than reusing it (see :meth:`AppShell.attach`).
+    On a session the caller passed in (rather than a host) that recovery
+    cannot always confirm the POSIX shell is back; discard the session after
+    this error rather than reusing it.
     """
 
 
@@ -177,14 +180,21 @@ class AppShellTimeoutError(OttoError, TimeoutError):
 _EXIT_RECOVERY_TIMEOUT = 10.0
 
 
+async def _close_quietly(session: "HostSession", host_name: str) -> None:
+    """Close an application's own session; a failing close is only logged."""
+    with teardown_step(host_name, "app-shell session close"):
+        await session.close()
+
+
 class AppShell:
     r"""Base class for an application REPL living inside a shell session.
 
     A subclass declares how to start the app (:attr:`launch`), how to recognise
     its prompt (:attr:`prompt`), and how to quit (:attr:`quit_cmd`); it may add
-    methods that build on :meth:`cmd`. Attach it to an already-open
-    :class:`~otto.host.session.HostSession` with the :meth:`attach` async
-    context manager, then drive the REPL with :meth:`cmd`::
+    methods that build on :meth:`cmd`. Construct it on an open
+    :class:`~otto.host.session.HostSession` (borrowed, left open) or on a
+    host (a session of its own, closed at the end), enter it with
+    ``async with``, then drive the REPL with :meth:`cmd`::
 
         class MySql(AppShell):
             launch = "mysql --pager=cat"
@@ -192,7 +202,7 @@ class AppShell:
             quit_cmd = "quit"
 
 
-        async with MySql.attach(session) as sql:
+        async with MySql(session) as sql:
             rows = (await sql.cmd("SELECT id FROM users;", parse=list[Row])).parsed
 
     While attached, the session's sentinel-framed
@@ -230,15 +240,72 @@ class AppShell:
 
     cmd_timeout: ClassVar[float] = DEFAULT_COMMAND_TIMEOUT
     """Class-level default seconds to wait for the prompt on launch and
-    :meth:`cmd`. Overridable per-session via ``timeout=`` on :meth:`attach` /
-    :meth:`~otto.host.host.BaseHost.app_shell` (governs the launch wait and
+    :meth:`cmd`. Overridable per-shell via the constructor's ``timeout=``
+    (governs the launch wait and
     becomes the default for every :meth:`cmd` in that session), and per-command
     via ``cmd(timeout=)`` (wins over both)."""
 
-    def __init__(self, *, session: "HostSession", timeout: float | None = None) -> None:
-        self._session = session
+    def __init__(
+        self,
+        target: "HostSession | Host",
+        *,
+        args: Sequence[str] | None = None,
+        env: Mapping[str, str] | None = None,
+        user: str | None = None,
+        timeout: float | None = None,
+    ) -> None:
+        """Hold what one run of the application needs; nothing is typed and no lock is taken.
+
+        *target* is a :class:`~otto.host.session.HostSession`, borrowed (it
+        is left open), or a host (anything with ``open_session``), on which
+        entering the ``async with`` opens a session of its own and leaving
+        closes it. Anything else, an un-awaited ``host.open_session(...)``
+        included, is refused with :exc:`TypeError`.
+
+        *user*, else :attr:`user`, is the user the application runs as: a
+        borrowed session is switched back when the block ends, a session of
+        its own is not (it is closed). Nothing is switched when the session
+        already runs as that user.
+
+        *timeout*, if given, is this run's default prompt-wait: it governs the
+        launch wait and every :meth:`cmd` that passes no ``timeout=`` of its
+        own; :attr:`cmd_timeout` otherwise.
+
+        *args* and *env* are held for the application's launch.
+        """
+        # Imported here, not at module scope: session.py imports this module lazily.
+        from .session import HostSession
+
+        name = type(self).__name__
+        if isinstance(target, HostSession):
+            self._session: HostSession | None = target
+            self._host: Host | None = None
+        elif callable(getattr(target, "open_session", None)):
+            self._session = None
+            self._host = target
+        else:
+            if isinstance(target, Coroutine):
+                # Never awaited by anyone: closed, so the refusal is the only report.
+                target.close()
+            hint = (
+                "; await host.open_session(...) first, or pass the host itself"
+                if inspect.isawaitable(target)
+                else ""
+            )
+            raise TypeError(
+                f"{name} runs on a HostSession or on a host (an object with open_session), "
+                f"not on {type(target).__name__}{hint}"
+            )
+        self._args = None if args is None else tuple(args)
+        self._env = None if env is None else dict(env)
+        self._user = user if user is not None else self.user
+        # Set by the first entry, whether or not it succeeds: an object is
+        # one run of the application.
+        self._entered = False
+        # What leaving the block undoes, in order; set once entry succeeded.
+        self._exits: AsyncExitStack | None = None
         # This session's effective default prompt-wait: the per-session
-        # override if one was given at attach() time, else the class default.
+        # override if one was given at construction, else the class default.
         self._timeout = timeout if timeout is not None else self.cmd_timeout
         # Set when a prompt wait times out: the REPL state is unknown, so exit
         # skips quit_cmd and goes straight to POSIX-shell recovery.
@@ -284,74 +351,102 @@ class AppShell:
                 f"otto's own read uses; rename the group"
             )
 
-    @classmethod
-    @asynccontextmanager
-    async def attach(
-        cls, session: "HostSession", *, timeout: float | None = None
-    ) -> "AsyncGenerator[Self, None]":
-        r"""Attach the shell to an already-open session (async context manager).
+    @property
+    def session(self) -> "HostSession":
+        """The session the application runs in.
 
-        Takes the session's app-shell lock, sends :attr:`launch`, waits for
-        :attr:`prompt`, and yields the shell instance. While the block runs, the
-        session's sentinel-framed ``run`` is locked out. On exit it sends
-        :attr:`quit_cmd` (unless the shell is broken), confirms the POSIX shell
-        via the command-frame recovery handshake, and releases the lock; the
-        session itself is left open. Raises :class:`AppShellActiveError` if the
-        session already has a shell attached, :class:`AppShellLaunchError` if
-        the launch command ends before the prompt, or
-        :class:`AppShellTimeoutError` if the launch prompt never arrives.
+        The borrowed session; on a host, the session entering the block
+        opened.
 
-        ``timeout``, if given, becomes this session's default prompt-wait: it
-        governs the launch wait below and is used by :meth:`cmd` for every call
-        in the session that doesn't pass its own ``timeout=``. Falls back to
-        :attr:`cmd_timeout` when omitted.
-
-        .. note::
-           A launch that times out is stopped before :class:`AppShellTimeoutError`
-           is raised: the session interrupts the application and confirms its
-           POSIX shell, as a timed-out ``run`` does. When the application
-           survives the interrupt the session is marked dead and the error
-           arrives up to about six seconds later, and the interrupt and the
-           recovery probes are typed into that application. After a timeout
-           inside the block, a REPL that ignores Ctrl+C and echoes the
-           recovery marker back can spoof a successful recovery, so on this
-           caller-owned ``attach`` path discard the session rather than reuse
-           it. :meth:`~otto.host.host.BaseHost.app_shell` is unaffected: it
-           owns and closes the session for you.
+        Raises:
+            RuntimeError: the target is a host and the block was not entered.
         """
-        shell = cls(session=session, timeout=timeout)
-        await shell._enter()
-        try:
-            yield shell
-        except BaseException:
-            # The body is already failing — commonly a dead transport — and
-            # _exit's quit/recovery against that same transport raising here
-            # would REPLACE the body's exception with exit noise (the G15
-            # masking shape, spelled `_exit` so the finally-await rules
-            # cannot see it). Best-effort: the body's error is the story.
-            # On the clean path below a failed exit stays LOUD on purpose —
-            # it means the session may still be parked inside the REPL,
-            # which a caller-owned attach needs to hear (see the note
-            # above); app_shell() discards the session either way.
-            with teardown_step(cls.__name__, "app-shell exit"):
-                await shell._exit()
-            raise
-        else:
-            await shell._exit()
+        if self._session is None:
+            name = type(self).__name__
+            raise RuntimeError(
+                f"{name} has no session yet: on a host its session is opened when "
+                f"its async with is entered"
+            )
+        return self._session
 
-    async def _enter(self) -> None:
-        """Take the lock, launch the app, and wait for its first prompt.
+    async def __aenter__(self) -> Self:
+        """Open the session (on a host), take the lock, switch the user, launch the application.
 
-        The lock is released here on *any* launch failure — because ``_enter``
-        raising means the :meth:`attach` context manager never runs its exit
-        path, so nothing else would release it. A launch that ends before its
-        prompt raises :class:`AppShellLaunchError`; one that neither ends nor
-        prompts in time raises :class:`AppShellTimeoutError`, its session
-        already stopped by the launch step; a dead transport or cancellation
-        surfaces unchanged. Either way a shell that never started leaves the
-        session unlocked (and its ``run`` usable again).
+        In that order, and the lock comes before anything is typed: a session
+        that already runs an application is refused with
+        :class:`AppShellActiveError` with nothing typed into it. A step that
+        fails undoes the ones before it (the user switched back, the lock
+        released, a session of its own closed) and its own error is the one
+        raised. An object is entered once, whether or not that entry
+        succeeded.
         """
-        inner = self._session._session  # noqa: SLF001 — intra-package access to the HostSession's ShellSession to take the app-shell lock
+        self._refuse_a_second_entry()
+        async with AsyncExitStack() as exits:
+            session = await self._open(exits)
+            self._take_lock(session)
+            exits.callback(self._release_lock, session)
+            launch = self._launch_line(session)
+            await self._become(session, exits)
+            await self._start(session, launch)
+            exits.push_async_exit(self._quiet_when_failing(self._leave, "app-shell exit"))
+            self._exits = exits.pop_all()
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> bool:
+        """Leave the application, switch the user back, close a session of its own.
+
+        Each step runs when one before it raised. When the block raised, a
+        step that fails is logged and the block's own exception is the one
+        that escapes; on a clean block a failing leave or switch back is
+        raised, since the session may still be inside the application. A
+        failing close of a session of its own is always only logged.
+        """
+        exits, self._exits = self._exits, None
+        if exits is None:
+            return False
+        return bool(await exits.__aexit__(exc_type, exc, tb))
+
+    def _refuse_a_second_entry(self) -> None:
+        """Refuse a second ``async with`` on this object: it is one run of the application."""
+        if self._entered:
+            name = type(self).__name__
+            raise RuntimeError(
+                f"this {name} was already entered once; construct another {name} "
+                f"to run the application again"
+            )
+        self._entered = True
+
+    async def _open(self, exits: AsyncExitStack) -> "HostSession":
+        """Return the borrowed session, or open one on the host and schedule its close."""
+        if self._host is None:
+            return self.session
+        from .session import HostSession
+
+        host = self._host
+        host_name = str(getattr(host, "name", type(host).__name__))
+        name = f"__appshell_{type(self).__name__.lower()}_{uuid.uuid4().hex[:6]}__"
+        opened = await host.open_session(name)
+        if not isinstance(opened, HostSession):
+            close = getattr(opened, "close", None)
+            if inspect.iscoroutinefunction(close):
+                with teardown_step(host_name, "app-shell session close"):
+                    await close()
+            raise TypeError(
+                f"{type(self).__name__}: {type(host).__name__}.open_session({name!r}) "
+                f"returned {type(opened).__name__}, not a HostSession"
+            )
+        exits.push_async_callback(_close_quietly, opened, host_name)
+        self._session = opened
+        return opened
+
+    def _take_lock(self, session: "HostSession") -> None:
+        """Refuse a session that already runs an application, else take its lock."""
+        inner = session._session  # noqa: SLF001 — intra-package access to the HostSession's ShellSession to take the app-shell lock
         active = inner._app_shell  # noqa: SLF001 — intra-package read of the ShellSession app-shell lock
         if active is not None:
             raise AppShellActiveError(
@@ -359,10 +454,88 @@ class AppShell:
                 f"AppShells do not nest"
             )
         inner._app_shell = self  # noqa: SLF001 — intra-package write taking the ShellSession app-shell lock
-        self._bracketed = self._session._brackets_launch  # noqa: SLF001 — intra-package read of the session's frame capability
+
+    def _release_lock(self, session: "HostSession") -> None:
+        """Release the session's lock if this object still holds it."""
+        inner = session._session  # noqa: SLF001 — intra-package access to the HostSession's ShellSession for the lock release
+        if inner._app_shell is self:  # noqa: SLF001 — intra-package read of the ShellSession app-shell lock
+            inner._app_shell = None  # noqa: SLF001 — release the app-shell lock
+
+    def _launch_line(self, session: "HostSession") -> str:
+        """Return the line that starts the application, refused here if *session* would not type it.
+
+        Decides, once, whether the launch is typed inside the session's
+        frame; the refusals run before the user switch, so a refused launch
+        types nothing at all.
+        """
+        launch = self.launch
+        self._bracketed = session._brackets_launch  # noqa: SLF001 — intra-package read of the session's frame capability
+        session._refuse_launch(launch, framed=self._bracketed, timeout=self._timeout)  # noqa: SLF001 — intra-package: the launch's own refusals, typing nothing
+        return launch
+
+    async def _become(self, session: "HostSession", exits: AsyncExitStack) -> None:
+        """Switch *session* to this run's user, unless it already runs as them.
+
+        A borrowed session is switched for the block (``as_user``) and the
+        switch back is scheduled; a session of its own is switched for good
+        (``switch_user``): it is closed next. A switch refused before
+        anything was typed (no terminal, no credentials, a dry run) is raised
+        with this class named in front of its message.
+        """
+        user = self._user
+        if user is None or session.current_user == user:
+            return
         try:
-            result = await self._session._launch(  # noqa: SLF001 — intra-package launch step
-                self.launch, started=self.prompt, framed=self._bracketed, timeout=self._timeout
+            if self._host is not None:
+                await session.switch_user(user=user)
+                return
+            scope = session.as_user(user=user)
+            await scope.__aenter__()
+        except (CommandNotRunError, NotImplementedError) as refused:
+            refused.args = (f"{type(self).__name__}(user={user!r}): {refused}", *refused.args[1:])
+            raise
+        exits.push_async_exit(self._quiet_when_failing(scope.__aexit__, "app-shell user undo"))
+
+    async def _leave(self, *_exc: object) -> None:
+        """Leave the application (the exit step ``__aexit__`` runs first)."""
+        await self._exit()
+
+    def _quiet_when_failing(
+        self, step: "Callable[..., Awaitable[bool | None]]", what: str
+    ) -> "Callable[..., Awaitable[bool]]":
+        """Wrap the exit *step*: raised on a clean exit, logged when something already raised."""
+        name = type(self).__name__
+
+        async def exit_step(
+            exc_type: type[BaseException] | None,
+            exc: BaseException | None,
+            tb: TracebackType | None,
+        ) -> bool:
+            if exc is None:
+                return bool(await step(exc_type, exc, tb))
+            # Something already failing, commonly a dead transport: this step
+            # raising would REPLACE that exception with teardown noise.
+            with teardown_step(name, what):
+                await step(exc_type, exc, tb)
+            return False
+
+        return exit_step
+
+    async def _start(self, session: "HostSession", launch: str) -> None:
+        """Launch the application and wait for its first prompt, releasing the lock on failure.
+
+        A launch that ends before its prompt raises
+        :class:`AppShellLaunchError`; one that neither ends nor prompts in
+        time raises :class:`AppShellTimeoutError`, its session already
+        stopped by the launch step; a dead transport or cancellation
+        surfaces unchanged. Either way a shell that never started leaves the
+        session unlocked (and its ``run`` usable again) before a user switch
+        is undone.
+        """
+        inner = session._session  # noqa: SLF001 — intra-package access to the HostSession's ShellSession for the lock release
+        try:
+            result = await session._launch(  # noqa: SLF001 — intra-package launch step
+                launch, started=self.prompt, framed=self._bracketed, timeout=self._timeout
             )
         except BaseException:
             # The launch failed before the shell attached (dead transport,
@@ -379,13 +552,13 @@ class AppShell:
             read = result.output.removeprefix(result.msg).removeprefix("\n")
             message = (
                 f"{name}: prompt {self.prompt.pattern!r} not seen "
-                f"within {self._timeout}s of launch {self.launch!r}"
+                f"within {self._timeout}s of launch {launch!r}"
             )
             if not self._bracketed:
                 message += (
                     "; this session's command frame cannot tell a failed launch from a slow one"
                 )
-            if not self._session.reads_a_terminal:
+            if not session.reads_a_terminal:
                 message += (
                     "; this session does not read a terminal, and an application that "
                     "prompts only on a terminal needs a session opened with terminal=True"
@@ -394,14 +567,10 @@ class AppShell:
                 message += f"; last lines read:\n{_last_lines(read)}"
             raise AppShellTimeoutError(message)
         output = result.output
-        message = (
-            f"{name}: launch {self.launch!r} ended with status {result.retcode} before its prompt"
-        )
+        message = f"{name}: launch {launch!r} ended with status {result.retcode} before its prompt"
         if output:
             message += f": {_last_lines(output)}"
-        raise AppShellLaunchError(
-            message, launch=self.launch, retcode=result.retcode, output=output
-        )
+        raise AppShellLaunchError(message, launch=launch, retcode=result.retcode, output=output)
 
     async def cmd(
         self,
@@ -453,8 +622,8 @@ class AppShell:
         anything is typed.
 
         ``timeout``, if given, overrides this session's default prompt-wait for
-        this call only; otherwise the session default set at :meth:`attach`
-        time is used (which itself falls back to :attr:`cmd_timeout`).
+        this call only; otherwise the default set by the constructor's
+        ``timeout=`` is used (which itself falls back to :attr:`cmd_timeout`).
 
         ``log`` is whether to log the line and its output for this call, as
         for :meth:`~otto.host.host.BaseHost.run`.
@@ -470,9 +639,10 @@ class AppShell:
                 output="",
             )
         wait = timeout if timeout is not None else self._timeout
-        inner = self._session._session  # noqa: SLF001 — intra-package read of whether the line was typed
+        session = self.session
+        inner = session._session  # noqa: SLF001 — intra-package read of whether the line was typed
         try:
-            reply = await self._session._app_cmd(  # noqa: SLF001 — intra-package: the line, read to the prompt or the launch's end
+            reply = await session._app_cmd(  # noqa: SLF001 — intra-package: the line, read to the prompt or the launch's end
                 text,
                 prompt=self.prompt,
                 bracketed=self._bracketed,
@@ -496,7 +666,7 @@ class AppShell:
             raise
         # The engine left out the echo and the prompt: only the ANSI
         # sequences are removed and the terminal's mapping undone, once.
-        output = self._session._unmapped(_ANSI_RE.sub("", reply.text))  # noqa: SLF001 — intra-package: undo the terminal mapping once
+        output = session._unmapped(_ANSI_RE.sub("", reply.text))  # noqa: SLF001 — intra-package: undo the terminal mapping once
         if (status := reply.status) is not None:
             message = (
                 f"{name}: the application had exited with status {status} "
@@ -525,9 +695,10 @@ class AppShell:
         # Imported here, not at module scope: session.py imports this module lazily.
         from .session import AppLeave
 
-        inner = self._session._session  # noqa: SLF001 — intra-package access to the HostSession's ShellSession for the lock release
+        session = self.session
+        inner = session._session  # noqa: SLF001 — intra-package access to the HostSession's ShellSession for the lock release
         try:
-            await self._session._leave_app(  # noqa: SLF001 — intra-package: the handle leaves the app it launched
+            await session._leave_app(  # noqa: SLF001 — intra-package: the handle leaves the app it launched
                 AppLeave.NOTHING
                 if self._exited is not None
                 else AppLeave.INTERRUPT

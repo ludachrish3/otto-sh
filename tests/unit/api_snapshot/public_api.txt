@@ -744,13 +744,15 @@ member	otto.examples.app_shell:Listing.table	field
 abstract	otto.examples.app_shell:Listing	-
 name	otto.examples.app_shell:PyRepl	class
 mro	otto.examples.app_shell:PyRepl	{otto.host.app_shell:AppShell,otto:AppShell}
-call	otto.examples.app_shell:PyRepl	sync	KO:session:- KO:timeout:N
-member	otto.examples.app_shell:PyRepl.attach	classmethod	asyncgen	PK:session:- KO:timeout:N
+call	otto.examples.app_shell:PyRepl	sync	PK:target:- KO:args:N KO:env:N KO:user:N KO:timeout:N
+member	otto.examples.app_shell:PyRepl.__aenter__	method	coroutine	-
+member	otto.examples.app_shell:PyRepl.__aexit__	method	coroutine	PK:exc_type:- PK:exc:- PK:tb:-
 member	otto.examples.app_shell:PyRepl.cmd	method	coroutine	PK:text:- KO:parse:N KO:expects:N KO:timeout:N KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
 member	otto.examples.app_shell:PyRepl.cmd_timeout	attribute
 member	otto.examples.app_shell:PyRepl.launch	attribute
 member	otto.examples.app_shell:PyRepl.prompt	attribute
 member	otto.examples.app_shell:PyRepl.quit_cmd	attribute
+member	otto.examples.app_shell:PyRepl.session	property:g--
 member	otto.examples.app_shell:PyRepl.user	attribute
 abstract	otto.examples.app_shell:PyRepl	-
 name	otto.examples.app_shell:Row	model
@@ -849,11 +851,13 @@ name	otto.examples.session_setup:export_app_env	function
 call	otto.examples.session_setup:export_app_env	coroutine	PK:session:- PK:ctx:-
 name	otto.host.app_shell:AppShell	class
 mro	otto.host.app_shell:AppShell	-
-call	otto.host.app_shell:AppShell	sync	KO:session:- KO:timeout:N
-member	otto.host.app_shell:AppShell.attach	classmethod	asyncgen	PK:session:- KO:timeout:N
+call	otto.host.app_shell:AppShell	sync	PK:target:- KO:args:N KO:env:N KO:user:N KO:timeout:N
+member	otto.host.app_shell:AppShell.__aenter__	method	coroutine	-
+member	otto.host.app_shell:AppShell.__aexit__	method	coroutine	PK:exc_type:- PK:exc:- PK:tb:-
 member	otto.host.app_shell:AppShell.cmd	method	coroutine	PK:text:- KO:parse:N KO:expects:N KO:timeout:N KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
 member	otto.host.app_shell:AppShell.cmd_timeout	attribute
 member	otto.host.app_shell:AppShell.quit_cmd	attribute
+member	otto.host.app_shell:AppShell.session	property:g--
 member	otto.host.app_shell:AppShell.user	attribute
 abstract	otto.host.app_shell:AppShell	-
 name	otto.host.app_shell:AppShellActiveError	class
@@ -1749,7 +1753,6 @@ call	otto.host:BaseHost	sync	KO:name:S:"" KO:log:E:{otto.logger:LogMode}:NORMAL=
 member	otto.host:BaseHost.__aenter__	method	coroutine	-
 member	otto.host:BaseHost.__aexit__	method	coroutine	PK:exc_type:- PK:exc:- PK:tb:-
 member	otto.host:BaseHost.__eq__	method	sync	PK:other:-
-member	otto.host:BaseHost.app_shell	method	asyncgen	PK:shell_cls:- KO:user:N KO:timeout:N
 member	otto.host:BaseHost.as_user	method	asyncgen	KO:user:S:"root" KO:password:N
 member	otto.host:BaseHost.cleanup	method	coroutine	KO:get_product_logs:B:true KO:get_debug_logs:B:true
 member	otto.host:BaseHost.close	method	coroutine	-
@@ -2010,7 +2013,6 @@ call	otto.host:DockerContainerHost	sync	@manifest:construct=false
 member	otto.host:DockerContainerHost.__aenter__	method	coroutine	-
 member	otto.host:DockerContainerHost.__aexit__	method	coroutine	PK:exc_type:- PK:exc:- PK:tb:-
 member	otto.host:DockerContainerHost.__eq__	method	sync	PK:other:-
-member	otto.host:DockerContainerHost.app_shell	method	asyncgen	PK:shell_cls:- KO:user:N KO:timeout:N
 member	otto.host:DockerContainerHost.as_user	method	asyncgen	KO:user:S:"root" KO:password:N
 member	otto.host:DockerContainerHost.capabilities	attribute
 member	otto.host:DockerContainerHost.cleanup	method	coroutine	KO:get_product_logs:B:true KO:get_debug_logs:B:true
@@ -2178,7 +2180,6 @@ member	otto.host:EmbeddedHost.__aenter__	method	coroutine	-
 member	otto.host:EmbeddedHost.__aexit__	method	coroutine	PK:exc_type:- PK:exc:- PK:tb:-
 member	otto.host:EmbeddedHost.__eq__	method	sync	PK:other:-
 member	otto.host:EmbeddedHost.address_for	method	sync	KO:name_or_literal:-
-member	otto.host:EmbeddedHost.app_shell	method	asyncgen	PK:shell_cls:- KO:user:N KO:timeout:N
 member	otto.host:EmbeddedHost.as_user	method	asyncgen	KO:user:S:"root" KO:password:N
 member	otto.host:EmbeddedHost.board	field
 member	otto.host:EmbeddedHost.capabilities	attribute
@@ -2436,7 +2437,6 @@ name	otto.host:Host	protocol
 mro	otto.host:Host	-
 member	otto.host:Host.__aenter__	method	coroutine	-
 member	otto.host:Host.__aexit__	method	coroutine	PK:exc_type:- PK:exc:- PK:tb:-
-member	otto.host:Host.app_shell	method	sync	PK:shell_cls:- KO:user:N KO:timeout:N
 member	otto.host:Host.as_user	method	sync	KO:user:S:"root" KO:password:N
 member	otto.host:Host.cleanup	method	coroutine	KO:get_product_logs:B:true KO:get_debug_logs:B:true
 member	otto.host:Host.close	method	coroutine	-
@@ -2495,7 +2495,7 @@ member	otto.host:Host.uninstall	method	coroutine	KO:get_product_logs:B:true KO:g
 member	otto.host:Host.uninstall_dev_tools	method	coroutine	KO:owner:N
 member	otto.host:Host.wait_until_down	method	coroutine	PK:timeout:- KO:interval:F:0x1.0000000000000p+1
 member	otto.host:Host.wait_until_up	method	coroutine	PK:timeout:- KO:interval:F:0x1.0000000000000p+1
-requires	otto.host:Host	__aenter__ __aexit__ app_shell as_user cleanup close coverage_dirs_clean current_user debug_log_globs dev_tools element exec expect get get_debug_logs get_logs get_product_logs has_bash id install install_dev_tools install_toolchain_tools install_tools inventory_ref is_clean is_installed is_reachable is_uninstalled lab_info log log_dest login logout name open_session power power_control products put reboot remove_coverage_dirs remove_staged_files remove_toolchain_tools resources run run_login run_logout send shadowed_dev_tools shadowed_products shutdown source_lab stage staged_files_absent switch_user toolchain toolchain_tools_absent uninstall uninstall_dev_tools wait_until_down wait_until_up
+requires	otto.host:Host	__aenter__ __aexit__ as_user cleanup close coverage_dirs_clean current_user debug_log_globs dev_tools element exec expect get get_debug_logs get_logs get_product_logs has_bash id install install_dev_tools install_toolchain_tools install_tools inventory_ref is_clean is_installed is_reachable is_uninstalled lab_info log log_dest login logout name open_session power power_control products put reboot remove_coverage_dirs remove_staged_files remove_toolchain_tools resources run run_login run_logout send shadowed_dev_tools shadowed_products shutdown source_lab stage staged_files_absent switch_user toolchain toolchain_tools_absent uninstall uninstall_dev_tools wait_until_down wait_until_up
 name	otto.host:HostBuild	class
 mro	otto.host:HostBuild	-
 call	otto.host:HostBuild	sync	@manifest:construct=false
@@ -2586,6 +2586,7 @@ member	otto.host:HostSession.echoes	property:g--
 member	otto.host:HostSession.enter_frame	method	coroutine	KO:timeout:N
 member	otto.host:HostSession.exec_baseline_lost	property:g--
 member	otto.host:HostSession.expect	method	coroutine	PK:pattern:- KO:timeout:F:0x1.e000000000000p+4
+member	otto.host:HostSession.host	property:g--
 member	otto.host:HostSession.name	property:g--
 member	otto.host:HostSession.reads_a_terminal	property:g--
 member	otto.host:HostSession.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:parse:N
@@ -2776,7 +2777,6 @@ call	otto.host:LocalHost	sync	KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" K
 member	otto.host:LocalHost.__aenter__	method	coroutine	-
 member	otto.host:LocalHost.__aexit__	method	coroutine	PK:exc_type:- PK:exc:- PK:tb:-
 member	otto.host:LocalHost.__eq__	method	sync	PK:other:-
-member	otto.host:LocalHost.app_shell	method	asyncgen	PK:shell_cls:- KO:user:N KO:timeout:N
 member	otto.host:LocalHost.as_user	method	asyncgen	KO:user:S:"root" KO:password:N
 member	otto.host:LocalHost.capabilities	attribute
 member	otto.host:LocalHost.cleanup	method	coroutine	KO:get_product_logs:B:true KO:get_debug_logs:B:true
@@ -3106,7 +3106,6 @@ member	otto.host:RemoteHost.__aenter__	method	coroutine	-
 member	otto.host:RemoteHost.__aexit__	method	coroutine	PK:exc_type:- PK:exc:- PK:tb:-
 member	otto.host:RemoteHost.__eq__	method	sync	PK:other:-
 member	otto.host:RemoteHost.address_for	method	sync	KO:name_or_literal:-
-member	otto.host:RemoteHost.app_shell	method	asyncgen	PK:shell_cls:- KO:user:N KO:timeout:N
 member	otto.host:RemoteHost.as_user	method	asyncgen	KO:user:S:"root" KO:password:N
 member	otto.host:RemoteHost.board	field
 member	otto.host:RemoteHost.cleanup	method	coroutine	KO:get_product_logs:B:true KO:get_debug_logs:B:true
@@ -3502,7 +3501,6 @@ member	otto.host:UnixHost.__aenter__	method	coroutine	-
 member	otto.host:UnixHost.__aexit__	method	coroutine	PK:exc_type:- PK:exc:- PK:tb:-
 member	otto.host:UnixHost.__eq__	method	sync	PK:other:-
 member	otto.host:UnixHost.address_for	method	sync	KO:name_or_literal:-
-member	otto.host:UnixHost.app_shell	method	asyncgen	PK:shell_cls:- KO:user:N KO:timeout:N
 member	otto.host:UnixHost.as_user	method	asyncgen	KO:user:S:"root" KO:password:N
 member	otto.host:UnixHost.board	field
 member	otto.host:UnixHost.cached_login_home	field
@@ -3831,7 +3829,6 @@ member	otto.host:ZephyrHost.__aenter__	method	coroutine	-
 member	otto.host:ZephyrHost.__aexit__	method	coroutine	PK:exc_type:- PK:exc:- PK:tb:-
 member	otto.host:ZephyrHost.__eq__	method	sync	PK:other:-
 member	otto.host:ZephyrHost.address_for	method	sync	KO:name_or_literal:-
-member	otto.host:ZephyrHost.app_shell	method	asyncgen	PK:shell_cls:- KO:user:N KO:timeout:N
 member	otto.host:ZephyrHost.as_user	method	asyncgen	KO:user:S:"root" KO:password:N
 member	otto.host:ZephyrHost.board	field
 member	otto.host:ZephyrHost.capabilities	attribute
@@ -6787,11 +6784,13 @@ name	otto.utils:cli_exposed	function
 call	otto.utils:cli_exposed	sync	PK:fn:N KO:name:N KO:help_:N KO:success:N KO:output_dir:B:true KO:dry_run_preview:B:false
 name	otto:AppShell	class
 mro	otto:AppShell	-
-call	otto:AppShell	sync	KO:session:- KO:timeout:N
-member	otto:AppShell.attach	classmethod	asyncgen	PK:session:- KO:timeout:N
+call	otto:AppShell	sync	PK:target:- KO:args:N KO:env:N KO:user:N KO:timeout:N
+member	otto:AppShell.__aenter__	method	coroutine	-
+member	otto:AppShell.__aexit__	method	coroutine	PK:exc_type:- PK:exc:- PK:tb:-
 member	otto:AppShell.cmd	method	coroutine	PK:text:- KO:parse:N KO:expects:N KO:timeout:N KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
 member	otto:AppShell.cmd_timeout	attribute
 member	otto:AppShell.quit_cmd	attribute
+member	otto:AppShell.session	property:g--
 member	otto:AppShell.user	attribute
 abstract	otto:AppShell	-
 name	otto:CommandResult	class

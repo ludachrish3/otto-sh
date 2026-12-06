@@ -1077,7 +1077,7 @@ error naming the host.
 
 | Verb | On a two-dialect host |
 |------|-----------------------|
-| `run`, `send`/`expect`, named sessions, `app_shell`, `login` | work; every session ends in the application and speaks its dialect |
+| `run`, `send`/`expect`, named sessions, application shells, `login` | work; every session ends in the application and speaks its dialect |
 | `exec` | works — each pooled session runs the hook and enters the application on its own |
 | `put`/`get` over `sftp`/`scp` | work — transport-level, they land on the host the application runs on — whether the application sees the files is the project's business |
 | `run(sudo=True)`, `read_file`/`write_file`, `lsmod`, `shutdown`, `reboot(wait=True)`, the `shell` and `nc` transfer backends | unavailable — they assume a POSIX shell at the far end of `exec`, which is how otto resolves the host's userland |

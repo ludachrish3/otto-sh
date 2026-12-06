@@ -65,7 +65,7 @@ async def local_host() -> AsyncIterator[LocalHost]:
 async def test_pyrepl_cycle(local_host: LocalHost) -> None:
     """Full launch/cmd/quit lifecycle, repeated by ``--count`` to soak recovery.
 
-    ``async with local_host.app_shell(PyRepl)`` launches ``python3 -u -i``,
+    ``async with PyRepl(local_host)`` launches ``python3 -u -i``,
     runs one line printing the interpreter's ``major.minor`` version parsed
     into a typed :class:`Version`, then quits. The closing ``local_host.run``
     uses the host's SEPARATE default session, so its success proves the
@@ -73,7 +73,7 @@ async def test_pyrepl_cycle(local_host: LocalHost) -> None:
     did not corrupt the host — not incidentally, since a wedged recovery would
     leave that default session's own handshake broken too.
     """
-    async with local_host.app_shell(PyRepl) as py:
+    async with PyRepl(local_host) as py:
         result = await py.cmd(
             "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')",
             parse=Version,
@@ -88,7 +88,7 @@ async def test_pyrepl_cycle(local_host: LocalHost) -> None:
 async def test_run_blocked_while_attached(local_host: LocalHost) -> None:
     """Lock-out while attached AND the same-session recovery proof after detach.
 
-    ``open_session`` + :meth:`AppShell.attach` keeps a handle on the exact
+    ``open_session`` + an AppShell constructed on that session keeps a handle on the exact
     session the REPL runs in, so both guarantees land on the SAME shell
     process: (1) while ``PyRepl`` is attached, that session's sentinel-framed
     ``run`` raises :class:`AppShellActiveError` — the command frame must never
@@ -100,7 +100,7 @@ async def test_run_blocked_while_attached(local_host: LocalHost) -> None:
     """
     session = await local_host.open_session("appshell_lock_probe")
     try:
-        async with PyRepl.attach(session):
+        async with PyRepl(session):
             with pytest.raises(AppShellActiveError):
                 await session.run("echo nope")
         assert (await session.run("echo ok")).only.output == "ok"
@@ -123,7 +123,7 @@ async def test_concurrent_independent_pyrepls() -> None:
     async def _run_one(i: int) -> int:
         host = LocalHost()
         try:
-            async with host.app_shell(PyRepl) as py:
+            async with PyRepl(host) as py:
                 result = await py.cmd(f"print({i} * {i})", parse=Square)
                 assert result, f"parse failed: {result.msg} (output={result.output!r})"
                 return result.parsed.value

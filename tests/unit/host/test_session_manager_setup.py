@@ -551,7 +551,7 @@ async def test_a_hook_that_raises_inside_an_app_shell_unlocks_and_closes_the_ses
     """The app-shell lock is released, the session closed, the cause preserved."""
 
     async def hook(session, ctx):
-        async with _App.attach(session):
+        async with _App(session):
             raise RuntimeError("boom")
 
     h = _Harness(hook, app=True)
@@ -574,7 +574,7 @@ async def test_frame_entry_after_an_app_shell_exit_sends_exactly_one_handshake()
     """The exit's recovery confirmation, then ONE target handshake — not two."""
 
     async def hook(session, ctx):
-        async with _App.attach(session):
+        async with _App(session):
             pass
 
     h = _Harness(hook, app=True)

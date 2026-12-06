@@ -23,7 +23,7 @@ async def provision_app(session: HostSession, ctx: SetupContext) -> None:
     """
     await session.run(f"export APP_ENV={shlex.quote(ctx.params.get('env', 'lab'))}")
     if ctx.kind == "default":
-        async with PyRepl.attach(session) as py:
+        async with PyRepl(session) as py:
             await py.cmd("open('/tmp/otto-gs-provisioned', 'w').write('ok')")
 
 

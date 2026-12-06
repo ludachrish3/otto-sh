@@ -49,7 +49,7 @@ rather than exercised here:
 
     from otto.examples.app_shell import PyRepl
 
-    async with host.app_shell(PyRepl) as py:
+    async with PyRepl(host) as py:
         result = await py.cmd(
             "print(f'{sys.version_info[0]}.{sys.version_info[1]}')",
             parse=Version,
@@ -58,7 +58,7 @@ rather than exercised here:
 
 A proxied login (the login-proxy half of this feature — see
 :mod:`otto.examples.login_proxy`) composes transparently: pass ``user=`` to
-:meth:`~otto.host.host.BaseHost.app_shell` (or set ``AppShell.user`` on the
+the constructor, ``PyRepl(host, user=...)`` (or set ``AppShell.user`` on the
 subclass) and the cred's proxy hops run before ``launch`` is sent. Reaching a
 ``mysql`` account this way has one real-world twist worth knowing up front:
 once proxied to the OS ``mysql`` user via ``sudo su``, the client needs an

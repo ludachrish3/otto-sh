@@ -3216,7 +3216,8 @@ GAPS: list[Gap] = [
                     "synchronous -- sizes the line otto would TYPE including its own framing, "
                     "and refuses a line over 4095 before `_ensure_session`, so it costs no "
                     "connection; once the session is open, before anything is typed, "
-                    "`_log_and_run` (the path below) checks again against that session's "
+                    "`_refuse_line` (the path below), called by `_log_and_run`, checks again "
+                    "against that session's "
                     "bound (1022 where its terminal still echoes)"
                 ),
                 pinned_by=(
@@ -3225,11 +3226,12 @@ GAPS: list[Gap] = [
                 ),
             ),
             GapPath(
-                site="otto.host.session._log_and_run",
+                site="otto.host.session._refuse_line",
                 state=PATH_WIRED,
                 checked_by="otto.host.session.refuse_if_typed_line_would_be_cut",
                 detail=(
-                    "the one live step of `SessionManager.run_cmd`, of a pooled "
+                    "the line refusals of `_log_and_run`, the one live step of "
+                    "`SessionManager.run_cmd`, of a pooled "
                     "`exec()` (`_exec_on_pooled`) and of a NAMED session's `run()` "
                     "(`HostSession.run`), so the same line gets the same refusal from "
                     "`Host.run()` and from a named session: on an open session that reads a "

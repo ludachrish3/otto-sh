@@ -121,7 +121,11 @@ class RecordingHostSession(HostSession):
 
 
 async def app_session(
-    shell: DialectShell | None = None, *, fold_log: Any = identity_fold, **session_kw: Any
+    shell: DialectShell | None = None,
+    *,
+    fold_log: Any = identity_fold,
+    name: str = "app",
+    **session_kw: Any,
 ) -> tuple[
     RecordingHostSession,
     DialectStreamSession,
@@ -131,8 +135,9 @@ async def app_session(
     """A recording handle over an opened stream session on *shell*, and what it logs.
 
     Returns the handle, the inner session, the command log and the output log.
-    The default shell is a mysql-like app: launched by ``mysql``, prompting
-    ``mysql> ``, left by ``quit``, and ended by a Ctrl+C.
+    *name* is the handle's session name. The default shell is a mysql-like
+    app: launched by ``mysql``, prompting ``mysql> ``, left by ``quit``, and
+    ended by a Ctrl+C.
     """
     shell = shell or DialectShell(
         app_launch="mysql\n", app_prompt="mysql> ", app_quit="quit\n", app_dies_on_interrupt=True
@@ -141,7 +146,7 @@ async def app_session(
     commands: list[tuple[str, LogMode]] = []
     outputs: list[tuple[str, LogMode]] = []
     handle = RecordingHostSession(
-        "app",
+        name,
         inner,
         lambda text, mode: commands.append((text, mode)),
         lambda text, mode: outputs.append((text, mode)),

@@ -564,7 +564,7 @@ async def setup(session: HostSession, ctx: SetupContext) -> None: ...
 
 `session` is a real session: `run()` returns results with exit codes through
 the session's *current* frame, `send`/`expect` are raw, and
-{meth}`~otto.host.app_shell.AppShell.attach` works on it. {class}`~otto.host.session_setup.SetupContext`
+an {class}`~otto.host.app_shell.AppShell` constructed on it works. {class}`~otto.host.session_setup.SetupContext`
 carries `host_id`, `host_name`, `user` (the identity the session is in —
 leave it alone; becoming someone is a login proxy's job), `params` (the
 table's other keys) and `kind`: `"default"`, `"named"`, `"exec_pool"` or

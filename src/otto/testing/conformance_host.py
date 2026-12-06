@@ -67,8 +67,8 @@ has no promise to probe."""
 _HOST_VERBS = ("run", "exec", "put", "get", "open_session", "login")
 """The verbs whose call shape production depends on, checked structurally."""
 
-_CONTEXT_MEMBERS = ("as_user", "app_shell")
-"""The two members production enters with ``async with``, so each must RETURN
+_CONTEXT_MEMBERS = ("as_user",)
+"""The members production enters with ``async with``, so each must RETURN
 an async context manager rather than be a coroutine function itself."""
 
 
@@ -325,11 +325,11 @@ def assert_host_conforms(cls: type, *, instance: "Host | None" = None) -> None:
     accept, by keyword, every parameter the ``Host`` protocol names — read off
     the protocol's own signatures at call time, so adding a parameter there
     asks every conforming class for it rather than silently exempting them.
-    The protocol's other four members are checked by their own shapes:
-    ``switch_user`` is async; ``as_user`` and ``app_shell`` are neither a
-    coroutine function nor an undecorated async generator, the two shapes
-    ``async with`` can never enter; the same keyword rule applies to all
-    three; and ``current_user`` is a property.
+    The protocol's other three members are checked by their own shapes:
+    ``switch_user`` is async; ``as_user`` is neither a coroutine function nor
+    an undecorated async generator, the two shapes ``async with`` can never
+    enter; the same keyword rule applies to both; and ``current_user`` is a
+    property.
 
     Behavioural rules run when *instance* is supplied, and they are the point:
     they check the DECLARATION against what the class does. Each verb is called
@@ -465,14 +465,13 @@ def assert_host_registrable(cls: type, *, spec: "type[HostSpec] | None" = None) 
 
 
 def _expect_identity_members(c: ExpectCollector, cls: type) -> None:
-    """Check ``switch_user``, ``as_user``, ``app_shell`` and ``current_user`` by shape.
+    """Check ``switch_user``, ``as_user`` and ``current_user`` by shape.
 
     Each has its own shape, so none joins the coroutine loop over
-    :data:`_HOST_VERBS`: ``switch_user`` is awaited; ``as_user`` and
-    ``app_shell`` are entered with ``async with``; ``current_user`` is read as
-    an attribute.
+    :data:`_HOST_VERBS`: ``switch_user`` is awaited; ``as_user`` is entered
+    with ``async with``; ``current_user`` is read as an attribute.
 
-    For the two context members only the shapes ``async with`` can never enter
+    For the context member only the shapes ``async with`` can never enter
     are refused — a coroutine function and an undecorated async generator
     function. Whether a plain method's return value is a context manager is
     not knowable without calling it, so any plain callable passes here; the

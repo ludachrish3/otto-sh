@@ -5,7 +5,6 @@ import functools
 import inspect
 import re
 import shlex
-import uuid
 from abc import ABC, abstractmethod
 from collections.abc import (
     AsyncGenerator,
@@ -85,7 +84,6 @@ from .toolchain import Toolchain, toolchain_removal_command
 
 if TYPE_CHECKING:
     from ..invocation import HostRegistration
-    from .app_shell import AppShell
     from .capability_grid import HostCapabilities, RunOption
     from .command_frame import ExecInput
     from .dev_tool import DevTool
@@ -93,11 +91,6 @@ if TYPE_CHECKING:
     from .power import PowerController
     from .product import Product
     from .session import HostSession, SessionManager
-
-    # Quoted-forward-ref only (see BaseHost.app_shell); keeping this TypeVar
-    # under TYPE_CHECKING avoids a runtime import of otto.host.app_shell,
-    # which would blow the import-budget guard on a bare ``import otto``.
-    AppShellT = TypeVar("AppShellT", bound=AppShell)
 
 # The one home of the expect-pattern alias: (regex_pattern, response). It
 # lives HERE rather than in session.py so ``get_type_hints`` can resolve it
@@ -1132,21 +1125,6 @@ class Host(Protocol):
         decorated form of :meth:`BaseHost.as_user`'s ``AsyncIterator`` — the
         base annotates the undecorated generator, this annotates what a caller
         receives.
-        """
-        ...
-
-    def app_shell(
-        self,
-        shell_cls: "type[AppShellT]",
-        *,
-        user: str | None = None,
-        timeout: float | None = None,
-    ) -> "AbstractAsyncContextManager[AppShellT]":
-        """Run *shell_cls* on a dedicated session.
-
-        The decorated form of :meth:`BaseHost.app_shell`'s ``AsyncIterator`` —
-        the base annotates the undecorated generator, this annotates what a
-        caller receives.
         """
         ...
 
@@ -2278,6 +2256,10 @@ class BaseHost(ABC):
         # The login user is CONFIGURATION, not a measurement, so the declined
         # handle reports it exactly as a real one would.
         login_user = self.configured_login_user()
+        # The frame a live session of this host ends in, from the manager
+        # that builds them (none on a base-typed double: bash).
+        mgr = getattr(self, "_session_mgr", None)
+        frame = mgr._target_frame() if mgr is not None else None  # noqa: SLF001 — intra-package read of the manager's frame
         # `self.name`, not `self.id`, and deliberately: this identifier is
         # read by humans in a `[DRY RUN]` banner or a CommandNotRunError
         # message, and every other dry-run decline on this class names the
@@ -2289,6 +2271,8 @@ class BaseHost(ABC):
             fold_log=self._session_fold(),
             host_id=self.name,
             current_user=login_user,
+            host=self,
+            command_frame=frame,
         )
 
     ####################
@@ -3637,40 +3621,6 @@ class BaseHost(ABC):
         """
         return
 
-    @asynccontextmanager
-    async def app_shell(
-        self,
-        shell_cls: "type[AppShellT]",
-        *,
-        user: str | None = None,
-        timeout: float | None = None,
-    ) -> "AsyncGenerator[AppShellT, None]":
-        """Run *shell_cls* on a dedicated session; see the sessions recipe.
-
-        ``timeout``, if given, becomes this session's default prompt-wait
-        (governs the launch wait and every :meth:`~otto.host.app_shell.AppShell.cmd`
-        call that doesn't pass its own ``timeout=``); falls back to the shell
-        class's :attr:`~otto.host.app_shell.AppShell.cmd_timeout` when omitted.
-        """
-        # Function-level, not module scope: connections → login_proxy → host
-        # is a runtime import cycle back to this module. Hoisted above the
-        # try (with the host label) so neither can raise inside the finally,
-        # where they would mask the body's exception.
-        from .connections import teardown_step
-
-        host_name = self.name
-        name = f"__appshell_{shell_cls.__name__.lower()}_{uuid.uuid4().hex[:6]}__"
-        session = await self.open_session(name)
-        try:
-            target = user if user is not None else shell_cls.user
-            if target is not None:
-                await session.switch_user(user=target)
-            async with shell_cls.attach(session, timeout=timeout) as shell:
-                yield shell
-        finally:
-            with teardown_step(host_name, "app-shell session close"):
-                await session.close()
-
     async def send(
         self,
         text: str | SecretStr,
@@ -4032,7 +3982,12 @@ class BaseHost(ABC):
     def _live_session_mgr(self) -> "SessionManager":
         """Return the session manager, after claiming the running loop (see :meth:`_claim_loop`)."""
         self._claim_loop()
-        return self._session_mgr
+        mgr = self._session_mgr
+        # Every session reaches the manager through here, so this is where a
+        # manager learns its host, whoever built it (a family's rebuild, a
+        # reconnect, or a custom host's own construction).
+        mgr._host = self  # noqa: SLF001 — intra-package: the host's own manager
+        return mgr
 
     @final
     async def close(self) -> None:

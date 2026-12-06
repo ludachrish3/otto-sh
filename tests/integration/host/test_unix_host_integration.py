@@ -333,7 +333,7 @@ class TestAppShellLaunch:
         async with await host1.open_session("appshell_failed_launch") as session:
             assert session.reads_a_terminal
             with pytest.raises(AppShellLaunchError) as caught:
-                async with _NoSuchApp.attach(session):
+                async with _NoSuchApp(session):
                     pytest.fail("the body must not run when the launch fails")
             assert caught.value.retcode == 127
             assert "not found" in caught.value.output
@@ -346,7 +346,7 @@ class TestAppShellLaunch:
     ):
         async with await host1.open_session("appshell_caller_owned") as session:
             assert session.reads_a_terminal
-            async with _PyRepl.attach(session) as py:
+            async with _PyRepl(session) as py:
                 assert "42" in (await py.cmd("print(6 * 7)")).output
             assert (await session.run("echo one")).only.output == "one"
             assert (await session.run("echo two")).only.output == "two"
@@ -355,7 +355,7 @@ class TestAppShellLaunch:
     async def test_a_cmd_that_ends_the_app_raises_at_once_on_a_terminal_session(self, host1: Host):
         async with await host1.open_session("appshell_exited_app") as session:
             assert session.reads_a_terminal
-            async with _PyRepl.attach(session) as py:
+            async with _PyRepl(session) as py:
                 assert "42" in (await py.cmd("print(6 * 7)")).output
                 with pytest.raises(AppShellExitedError) as caught:
                     await py.cmd("import os; os._exit(3)")

@@ -604,8 +604,8 @@ positional = ["use_case"]
 [symbols."otto.docker:teardown"]
 positional = ["use_case"]
 
-[symbols."otto.examples.app_shell:PyRepl.attach"]
-positional = ["session"]
+[symbols."otto.examples.app_shell:PyRepl"]
+positional = ["target"]
 
 [symbols."otto.examples.app_shell:PyRepl.cmd"]
 positional = ["text"]
@@ -664,8 +664,8 @@ why = "a session-setup function: otto calls it as fn(session, ctx) (SessionSetup
 positional = ["session", "ctx"]
 why = "a session-setup function: otto calls it as fn(session, ctx) (SessionSetupFn)"
 
-[symbols."otto.host.app_shell:AppShell.attach"]
-positional = ["session"]
+[symbols."otto.host.app_shell:AppShell"]
+positional = ["target"]
 
 [symbols."otto.host.app_shell:AppShellExitedError"]
 positional = ["message"]
@@ -1510,10 +1510,6 @@ why = "transfer: sources then destination, the cp convention the docs teach"
 positional = ["name", "cls"]
 why = "registrar: the name, then what it registers"
 
-[symbols."otto.host:BaseHost.app_shell"]
-positional = ["shell_cls"]
-why = "implementer-facing"
-
 [symbols."otto.host:BaseHost.exec"]
 positional = ["cmd"]
 why = "implementer-facing"
@@ -1789,10 +1785,6 @@ positional = ["host"]
 construct = false
 subclass = false
 
-[symbols."otto.host:DockerContainerHost.app_shell"]
-positional = ["shell_cls"]
-why = "implementer-facing"
-
 [symbols."otto.host:DockerContainerHost.cp"]
 positional = ["src", "dst"]
 why = "transfer: sources then destination, the cp convention the docs teach"
@@ -1872,10 +1864,6 @@ why = "transfer: sources then destination, the cp convention the docs teach"
 [symbols."otto.host:EmbeddedFileTransfer.run_put"]
 positional = ["src_files", "dest_dir"]
 why = "transfer: sources then destination, the cp convention the docs teach"
-
-[symbols."otto.host:EmbeddedHost.app_shell"]
-positional = ["shell_cls"]
-why = "implementer-facing"
 
 [symbols."otto.host:EmbeddedHost.cp"]
 positional = ["src", "dst"]
@@ -1973,10 +1961,6 @@ why = "implementer-facing"
 
 [symbols."otto.host:HopTransport.unforward_port"]
 positional = ["dest_host"]
-why = "implementer-facing"
-
-[symbols."otto.host:Host.app_shell"]
-positional = ["shell_cls"]
 why = "implementer-facing"
 
 [symbols."otto.host:Host.exec"]
@@ -2082,10 +2066,6 @@ subclass = false
 # conforms but cannot be registered (docs/extend/custom-host-classes.md:341)
 [symbols."otto.host:LocalHost"]
 subclass = false
-
-[symbols."otto.host:LocalHost.app_shell"]
-positional = ["shell_cls"]
-why = "implementer-facing"
 
 [symbols."otto.host:LocalHost.cp"]
 positional = ["src", "dst"]
@@ -2363,10 +2343,6 @@ subclass = false
 positional = ["match"]
 why = "the match is what the value is built from"
 
-[symbols."otto.host:RemoteHost.app_shell"]
-positional = ["shell_cls"]
-why = "implementer-facing"
-
 [symbols."otto.host:RemoteHost.exec"]
 positional = ["cmd"]
 why = "implementer-facing"
@@ -2583,10 +2559,6 @@ subclass = false
 construct = false
 subclass = false
 
-[symbols."otto.host:UnixHost.app_shell"]
-positional = ["shell_cls"]
-why = "implementer-facing"
-
 [symbols."otto.host:UnixHost.cp"]
 positional = ["src", "dst"]
 why = "transfer: sources then destination, the cp convention the docs teach"
@@ -2764,10 +2736,6 @@ positional = ["m"]
 [symbols."otto.host:ZephyrHost"]
 construct = false
 subclass = false
-
-[symbols."otto.host:ZephyrHost.app_shell"]
-positional = ["shell_cls"]
-why = "implementer-facing"
 
 [symbols."otto.host:ZephyrHost.cp"]
 positional = ["src", "dst"]
@@ -4091,8 +4059,8 @@ why = "the coroutine protocol: throw(exc) is called positionally"
 positional = ["fn"]
 why = "a decorator: `@cli_exposed` applies it to the method positionally"
 
-[symbols."otto:AppShell.attach"]
-positional = ["session"]
+[symbols."otto:AppShell"]
+positional = ["target"]
 
 [symbols."otto:AppShell.cmd"]
 positional = ["text"]

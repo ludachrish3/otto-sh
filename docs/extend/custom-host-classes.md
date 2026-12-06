@@ -383,18 +383,22 @@ Three things moved when the bases became dataclasses:
   longer be a dict key or a set member — key on `host.id` instead.
 - **`element` is keyword-only on the embedded family.** It used to be the
   second positional argument of `EmbeddedHost`; pass `element=` now.
-- **The `Host` protocol names four more members** — `app_shell`, `as_user`,
+- **The `Host` protocol names three more members** — `as_user`,
   `switch_user` and the `current_user` property.  They were always there on
   `BaseHost`; now the contract says so, and
   {func}`~otto.testing.assert_host_conforms` checks each by its shape:
-  `switch_user` must be an `async def`; `as_user` and `app_shell` may not be
-  a coroutine function or an undecorated async generator, the two shapes
-  `async with` can never enter (an `@asynccontextmanager` method is the usual
-  form); all three must accept the protocol's keywords; and `current_user`
-  must be a property.
+  `switch_user` must be an `async def`; `as_user` may not be a coroutine
+  function or an undecorated async generator, the two shapes `async with` can
+  never enter (an `@asynccontextmanager` method is the usual form); both must
+  accept the protocol's keywords; and `current_user` must be a property.
   `BaseHost.as_user`'s refusal is an async context manager that raises
   `NotImplementedError` on `__aenter__`, so a family that cannot switch
   identity refuses at `async with host.as_user(...)`, not at the call.
+- **A host no longer defines `app_shell`.** An application shell is entered
+  as `async with MyApp(host, user=..., timeout=...)`: the shell opens its own
+  session through the host's `open_session`, so a custom host needs nothing
+  for it beyond a working `open_session`. Delete an `app_shell` override;
+  otto never calls a leftover one and the conformance check ignores it.
 
 ### Proving it
 

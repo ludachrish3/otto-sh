@@ -129,6 +129,7 @@ if TYPE_CHECKING:
 
     from .connections import ConnectionManager
     from .console import ConsoleClient
+    from .host import Host
 
     # Annotations only. `otto.host.session_setup` must stay OFF the CLI
     # startup import graph and this module is on it, so the runtime import
@@ -591,26 +592,19 @@ async def _log_and_run(  # noqa: PLR0913 — the one live step: each keyword is 
     session names its host by id elsewhere, but this refusal reads as
     ``Host.run()``'s, which names it by name.
     """
-    # Before the command is logged: a refused command was never sent. *host*
-    # names the host in the refusal.
-    session._refuse_untypable(cmd=cmd, host=host)  # noqa: SLF001 -- this module's own session
-    local_terminal = isinstance(session, LocalSession)
-    # A launch is judged too on a local terminal, whose limit otto knows
-    # (elsewhere a launch is typed as the caller wrote it); typed bare when
-    # no frame brackets it.
-    if session.reads_a_terminal and (started is None or local_terminal):
-        refuse_if_typed_line_would_be_cut(
-            session._frame,  # noqa: SLF001 -- this module's own session
-            cmd,
-            echoes=session.echoes,
-            host=line_host or host,
-            exec_escapes=exec_escapes,
-            exec_input=exec_input,
-            local_terminal=local_terminal,
-            bare=started is not None and not framed,
-            **_owned_choice(owned),
-        )
-    _refuse_answers_cut(session, expects, host=line_host or host)
+    # Before the command is logged: a refused command was never sent.
+    _refuse_line(
+        session,
+        cmd,
+        expects=expects,
+        host=host,
+        line_host=line_host,
+        exec_escapes=exec_escapes,
+        exec_input=exec_input,
+        owned=owned,
+        launch=started is not None,
+        framed=framed,
+    )
     xl = begin_exec_log(cmd, mode, log_command, log_output, exec_input=exec_input)
     if started is not None:
         return await session._launch_cmd(  # noqa: SLF001 -- this module's own session
@@ -631,6 +625,47 @@ async def _log_and_run(  # noqa: PLR0913 — the one live step: each keyword is 
         exec_input=exec_input,
         **_owned_choice(owned),
     )
+
+
+def _refuse_line(
+    session: "ShellSession",
+    cmd: str,
+    *,
+    expects: "Sequence[Expect | CredentialExpect] | None",
+    host: str,
+    line_host: str = "",
+    exec_escapes: bool = False,
+    exec_input: "ExecInput | None" = None,
+    owned: bool = False,
+    launch: bool = False,
+    framed: bool = False,
+) -> None:
+    """Refuse a line *session* must not type, before anything is typed or logged.
+
+    The checks ``_log_and_run`` runs first, none of which reads or writes the
+    transport: an untypable character, a line the terminal would cut (a
+    *launch* only on a local terminal, bare unless *framed*), and an answer
+    in *expects* the terminal would cut. *host* names the host in the
+    refusal; *line_host*, where given, in the cut-line refusals.
+    """
+    session._refuse_untypable(cmd=cmd, host=host)  # noqa: SLF001 -- this module's own session
+    local_terminal = isinstance(session, LocalSession)
+    # A launch is judged too on a local terminal, whose limit otto knows
+    # (elsewhere a launch is typed as the caller wrote it); typed bare when
+    # no frame brackets it.
+    if session.reads_a_terminal and (not launch or local_terminal):
+        refuse_if_typed_line_would_be_cut(
+            session._frame,  # noqa: SLF001 -- this module's own session
+            cmd,
+            echoes=session.echoes,
+            host=line_host or host,
+            exec_escapes=exec_escapes,
+            exec_input=exec_input,
+            local_terminal=local_terminal,
+            bare=launch and not framed,
+            **_owned_choice(owned),
+        )
+    _refuse_answers_cut(session, expects, host=line_host or host)
 
 
 def _refuse_answers_cut(
@@ -5043,8 +5078,15 @@ class HostSession:
         term: "str | None" = None,
         fold_log: "Callable[[LogMode], LogMode]",
         host_name: str = "",
+        host: "Host | None" = None,
     ) -> None:
         self._name = name
+        # The host this session belongs to: a snapshot of the host as its
+        # manager knew it when the session was built. Product code always
+        # gives the manager its host before any session is built; a session
+        # built from a manager that never had one keeps ``None`` and
+        # :attr:`host` keeps raising.
+        self._host = host
         # The host's name, as its manager's own refusals name it, so the
         # over-long-line refusal from this session reads as the same refusal
         # from `Host.run()`. Every other refusal here names the host by id.
@@ -5092,6 +5134,21 @@ class HostSession:
     def name(self) -> str:
         """The name this session was opened under (``open_session``'s argument)."""
         return self._name
+
+    @property
+    def host(self) -> "Host":
+        """The host this session belongs to.
+
+        Raises:
+            RuntimeError: the session was built by a manager that was never
+                given a host (a bare ``SessionManager``, as tests build one).
+        """
+        if self._host is None:
+            raise RuntimeError(
+                f"session {self._name!r} was never given a host: its SessionManager "
+                f"was built without host= and no host has used it"
+            )
+        return self._host
 
     @property
     def current_user(self) -> str:
@@ -5229,6 +5286,10 @@ class HostSession:
         creds = self._creds
 
         async def _undo() -> None:
+            # A session that is no longer alive has no shell to leave: typing
+            # the undo would only replace the block's error with a refusal.
+            if not self.alive:
+                return
             for i, hop in enumerate(reversed(applied)):
                 via_login = applied[-i - 2].login if i + 1 < len(applied) else prev
                 # Full via cred (password/params intact) under this
@@ -5569,9 +5630,7 @@ class HostSession:
         :attr:`_brackets_launch`, read once by the caller. Returns what
         ``ShellSession._launch_cmd`` returns.
         """
-        from .host import _validate_timeout
-
-        timeout = _validate_timeout(timeout)
+        timeout = self._refuse_launch(launch, framed=framed, timeout=timeout)
         if is_dry_run():
             self._decline_line(launch, started)
         return await _log_and_run(
@@ -5587,6 +5646,29 @@ class HostSession:
             started=started,
             framed=framed,
         )
+
+    def _refuse_launch(self, launch: str, *, framed: bool, timeout: float) -> float:
+        """Refuse a launch this session would not type, typing nothing; return the timeout.
+
+        The checks :meth:`_launch` makes before it types: the *timeout*
+        (returned validated) and, unless this is a dry run (whose launch is
+        announced and declined instead), the line itself (``_refuse_line``).
+        An application shell calls it before switching the user, so a
+        refused launch types no switch.
+        """
+        from .host import _validate_timeout
+
+        timeout = _validate_timeout(timeout)
+        if not is_dry_run():
+            _refuse_line(
+                self._session,
+                launch,
+                expects=None,
+                host=self._host_id or self._name,
+                launch=True,
+                framed=framed,
+            )
+        return timeout
 
     async def _leave_app(self, typing: "str | AppLeave", *, deadline: float) -> None:
         """Leave this session's application through ``ShellSession._leave_app``.
@@ -5701,11 +5783,13 @@ class _NoTransport(ShellSession):
     masks the exception that got there first.
     """
 
-    def __init__(self, host_id: str = "") -> None:
+    def __init__(self, host_id: str = "", *, command_frame: CommandFrame | None = None) -> None:
         # Explicit, so OTTO_INIT_TIMEOUT is never read here: this session
         # never handshakes, and a dry run on any host family (embedded
-        # included) must not fail on a deadline it never waits.
-        super().__init__(init_timeout=_INIT_TIMEOUT)
+        # included) must not fail on a deadline it never waits. The frame is
+        # the host's, so what the frame decides (whether a launch is typed
+        # inside it) answers as a live session of the host would.
+        super().__init__(init_timeout=_INIT_TIMEOUT, command_frame=command_frame)
         self._host_id = host_id
 
     @override
@@ -5797,8 +5881,10 @@ class DeclinedSession(HostSession):
         current_user: str = "",
         *,
         fold_log: "Callable[[LogMode], LogMode]",
+        host: "Host | None" = None,
+        command_frame: CommandFrame | None = None,
     ) -> None:
-        transport = _NoTransport(host_id)
+        transport = _NoTransport(host_id, command_frame=command_frame)
         # The same stamp `SessionManager._seed_user` puts on a real named
         # session, from the same `_login_user()`. Set on the TRANSPORT rather
         # than shadowed by a property override, so the declined handle and a
@@ -5815,6 +5901,7 @@ class DeclinedSession(HostSession):
             creds=None,
             host_id=host_id,
             fold_log=fold_log,
+            host=host,
         )
 
     @property
@@ -5858,6 +5945,13 @@ class DeclinedSession(HostSession):
 
         _validate_timeout(timeout)
         refuse_declined_match(pattern, self._host_id, self._log_command)
+
+    @override
+    def _refuse_launch(self, launch: str, *, framed: bool, timeout: float) -> float:
+        """Validate the timeout only: the launch is announced and declined, never typed."""
+        from .host import _validate_timeout
+
+        return _validate_timeout(timeout)
 
     @override
     async def _launch(
@@ -6107,6 +6201,9 @@ class BridgeSetup:
 
     init_timeout: float | None
     """The readiness deadline for the landing handshake; ``None`` keeps the session default."""
+
+    host: "Host | None" = None
+    """The host the manager belongs to, handed to the hook's session; ``None`` when it has none."""
 
 
 def output_line(raw: str) -> str | None:
@@ -6669,8 +6766,15 @@ class SessionManager:
         landing_frame: CommandFrame | None = None,
         types_into_terminal: bool = True,
         login_user: str = "",
+        host: "Host | None" = None,
     ) -> None:
         self._connections = connections
+        # The host this manager's sessions belong to: the one place it is
+        # stored. Every session is handed it when built. A host that uses a
+        # manager built without it stores itself here
+        # (`BaseHost._live_session_mgr`), so a family or a custom host that
+        # builds its own manager need not pass it.
+        self._host = host
         # Who the sessions of a manager WITHOUT a transport log in as: the
         # local host's process user. A transport names its own login, so
         # this is read only when there is none (`_login_user`).
@@ -6881,6 +6985,7 @@ class SessionManager:
             target_frame=self._target_frame(),
             creds=self._creds,
             init_timeout=self._readiness_deadline(),
+            host=self._host,
         )
 
     def _readiness_deadline(self) -> float | None:
@@ -7105,6 +7210,7 @@ class SessionManager:
             target_frame=target,
             establishing=True,
             term=getattr(self._connections, "term", None),
+            host=self._host,
         )
         ctx = SetupContext(
             host_id=self._host_id,
@@ -8221,6 +8327,7 @@ class SessionManager:
                 # getattr: a test double standing in for the connection
                 # manager need not carry a term.
                 term=getattr(self._connections, "term", None),
+                host=self._host,
             )
             self._named_sessions[name] = host_session
             return host_session

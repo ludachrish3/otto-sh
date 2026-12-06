@@ -682,6 +682,7 @@ async def _run_session_setup_on_bridge(  # noqa: PLR0913 — wide bridge entry p
         target_frame=target_frame,
         establishing=True,
         term=term,
+        host=bridge.host,
     )
     ctx = SetupContext(
         host_id=host_id,
