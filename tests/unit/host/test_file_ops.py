@@ -400,3 +400,58 @@ async def test_embedded_unsupported_ops_fail_loud():
     ):
         with pytest.raises(NotImplementedError):
             await coro
+
+
+# --- #1669: a command that never answered is not an absence -----------------
+
+_UNANSWERED = {
+    "timed_out": CommandResult(
+        status=Status.Error, output="", command="", retcode=-1, timed_out=True
+    ),
+    "session_died": CommandResult(
+        status=Status.Error, output="Session died unexpectedly (EOF)", command="", retcode=-1
+    ),
+}
+_FACT_VERBS = {
+    "exists": lambda host: host.exists("/etc/passwd"),
+    "ls": lambda host: host.ls("/etc"),
+    "glob": lambda host: host.glob("/var/log/*"),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verb", sorted(_FACT_VERBS))
+@pytest.mark.parametrize("why", sorted(_UNANSWERED))
+async def test_a_fact_verb_raises_when_the_host_gave_no_answer(verb, why):
+    """``False`` / ``[]`` from a timed-out or dead command would be a fabricated absence."""
+    from otto.host.errors import HostUnreachableError
+
+    host = LocalHost()
+    host.exec = AsyncMock(return_value=_UNANSWERED[why])  # type: ignore[method-assign]
+    with pytest.raises(HostUnreachableError, match=rf"{verb}\("):
+        await _FACT_VERBS[verb](host)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verb", ["exists", "ls"])
+@pytest.mark.parametrize("why", sorted(_UNANSWERED))
+async def test_an_embedded_fact_verb_raises_when_the_device_gave_no_answer(verb, why):
+    from otto.host.errors import HostUnreachableError
+
+    host = _zephyr_with_fs()
+    host._run_one = AsyncMock(return_value=_UNANSWERED[why])  # type: ignore[method-assign]
+    with pytest.raises(HostUnreachableError, match=rf"{verb}\("):
+        await _FACT_VERBS[verb](host)
+
+
+@pytest.mark.asyncio
+async def test_exists_raises_when_the_local_shell_dies_mid_command(tmp_path, monkeypatch):
+    """The issue's repro: a shell killed mid-``test -e`` used to answer ``False``."""
+    from otto.host.errors import HostUnreachableError
+
+    rc = tmp_path / "die.sh"
+    rc.write_text("test() { kill -9 $$; }\n")
+    monkeypatch.setenv("BASH_ENV", str(rc))
+    async with LocalHost() as host:
+        with pytest.raises(HostUnreachableError, match=r"exists\('/etc/passwd'\)"):
+            await host.exists("/etc/passwd")

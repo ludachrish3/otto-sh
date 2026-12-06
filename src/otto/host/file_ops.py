@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Annotated
 from ..logger.mode import LogMode
 from ..result import Result
 from ..utils import Arg, Status, cli_exposed
-from .host import exec_own, is_dry_run, refuse_declined_fact
+from .host import exec_own, is_dry_run, refuse_declined_fact, refuse_unanswered_fact
 from .userland import Userland, UserlandHost, refuse_if_gapped
 
 if TYPE_CHECKING:
@@ -173,9 +173,15 @@ class PosixFileOps(UserlandHost):
             ~otto.result.CommandNotRunError: under a dry run, which asked the
                 device nothing — see :func:`~otto.host.host.refuse_declined_fact`.
                 ``False`` would be a fabricated absence.
+            ~otto.host.errors.HostUnreachableError: the command timed out or
+                its session died, so the host gave no answer — see
+                :func:`~otto.host.host.refuse_unanswered_fact`.
         """
         result = await exec_own(self, f"test -e {self._q(path)}")
         refuse_declined_fact(result, asked=f"exists({str(path)!r})")
+        refuse_unanswered_fact(
+            result, host=str(getattr(self, "id", "")), asked=f"exists({str(path)!r})"
+        )
         return result.status.is_ok
 
     @cli_exposed(
@@ -195,10 +201,16 @@ class PosixFileOps(UserlandHost):
                 :func:`~otto.host.host.refuse_declined_fact`. The empty list is
                 reserved for a real ``ls`` that failed, and a dry run must not
                 be able to spell an empty directory.
+            ~otto.host.errors.HostUnreachableError: the command timed out or
+                its session died, so the host gave no answer — see
+                :func:`~otto.host.host.refuse_unanswered_fact`.
         """
         flags = "-1A" if all else "-1"
         result = await exec_own(self, f"ls {flags} {self._q(path)}")
         refuse_declined_fact(result, asked=f"ls({str(path)!r})")
+        refuse_unanswered_fact(
+            result, host=str(getattr(self, "id", "")), asked=f"ls({str(path)!r})"
+        )
         if not result.status.is_ok:
             return []
         return [line for line in result.output.splitlines() if line]
@@ -221,6 +233,9 @@ class PosixFileOps(UserlandHost):
         Raises:
             ~otto.result.CommandNotRunError: under a dry run — an empty list
                 would be a fabricated absence.
+            ~otto.host.errors.HostUnreachableError: the command timed out or
+                its session died, so the host gave no answer — see
+                :func:`~otto.host.host.refuse_unanswered_fact`.
         """
         result = await exec_own(
             self, f'for p in {pattern}; do if [ -e "$p" ]; then printf \'%s\\n\' "$p"; fi; done'
@@ -233,6 +248,9 @@ class PosixFileOps(UserlandHost):
         # command itself failed". Pinned by a red-first test injecting a
         # dangling entry that sorts last among real matches.
         refuse_declined_fact(result, asked=f"glob({pattern!r})")
+        refuse_unanswered_fact(
+            result, host=str(getattr(self, "id", "")), asked=f"glob({pattern!r})"
+        )
         if not result.status.is_ok:
             return []
         return [line for line in result.output.splitlines() if line]
