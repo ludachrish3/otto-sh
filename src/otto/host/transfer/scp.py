@@ -22,11 +22,14 @@ if TYPE_CHECKING:
     from ..userland import Userland
 
 import logging
+import re
+import shlex
 
 from typing_extensions import final, override
 
 from ...result import CommandResult, Result
 from ...utils import Status
+from ..shell_quote import path_operand
 from ..userland import APPLET_ABSENT, applet_capability, refuse_if_gapped
 from .base import (
     DEFAULT_SESSION_TRANSFER_LIMIT,
@@ -39,6 +42,42 @@ from .progress import _make_sftp_progress
 from .unix_base import UnixFileTransfer
 
 _logger = logging.getLogger(__name__)
+
+_TILDE_PREFIX = re.compile(r"~(?:[A-Za-z_][A-Za-z0-9_.-]*)?(?=/|\Z)")
+"""A leading ``~`` or ``~name`` the login shell expands to a home directory.
+
+``name`` is a portable user name (letters, digits, ``_``, ``.``, ``-``, not
+starting with ``-``), so the prefix holds no character the shell could split,
+run or expand further."""
+
+
+def _scp_remote_operand(path: "Path | str") -> str:
+    """Quote a remote *path* for ``scp -f``/``scp -t``, leaving a leading ``~``/``~name`` bare.
+
+    Over scp the login shell reads the remote path, and a leading ``~`` there
+    has always meant the home directory (``get('~/core')``, a host's
+    ``default_dest_dir = "~/drop"``). That prefix is left unquoted so the
+    shell still expands it; everything after it is one quoted word
+    (:func:`~otto.host.shell_quote.path_operand`), so a space, ``;``,
+    ``$(...)`` or glob in the rest is part of the name. A path with no such
+    prefix is quoted whole.
+
+    >>> from otto.host.transfer.scp import _scp_remote_operand
+    >>> for path in ("~/a b", "~root", "/x/$(id)"):
+    ...     print(_scp_remote_operand(path))
+    ~/'a b'
+    ~root
+    '/x/$(id)'
+    """
+    text = str(path)
+    tilde = _TILDE_PREFIX.match(text)
+    if tilde is None:
+        return path_operand(text)
+    rest = text[tilde.end() :].lstrip("/")
+    if not rest:
+        return tilde.group()
+    return f"{tilde.group()}/{shlex.quote(rest)}"
+
 
 SCP_APPLET = "scp"
 """The applet name this backend's refusal turns on.
@@ -193,6 +232,15 @@ class ScpFileTransfer(UnixFileTransfer):
     :class:`~otto.host.transfer.unix_base.UnixFileTransfer`; hands one
     ``asyncssh.scp`` call per file to the base dispatcher, bounded by
     ``scp_options.max_concurrent_transfers``.
+
+    The remote path (``get``'s source, ``put``'s destination) goes through
+    ``_scp_remote_operand``: asyncssh appends it unquoted to
+    ``scp -f`` / ``scp -t``, and sshd runs that command through the login
+    shell, so an unquoted space split it and a ``;`` ran the rest as a command.
+    Quoted, it names the same file it names over sftp, nc and the shell
+    transfer, with no glob, ``$VAR`` or brace expansion. A leading ``~`` or
+    ``~name`` is left outside the quotes, so the shell still expands it to the
+    home directory, as it did before the quoting.
 
     ``userland`` is THREADED THROUGH and not validated, unlike the three fields
     above it in :meth:`create`, and the reason is a property of this backend's
@@ -387,7 +435,7 @@ class ScpFileTransfer(UnixFileTransfer):
             )
             _logger.debug(f"{self._name}: SCP get {src} -> {dest_dir}")
             await asyncssh.scp(
-                (ssh_conn, str(src)),
+                (ssh_conn, _scp_remote_operand(src)),
                 dest_dir,
                 progress_handler=_progress,
                 **self._scp_options._kwargs(),  # noqa: SLF001 — intra-package access to ScpOptions._kwargs
@@ -415,7 +463,7 @@ class ScpFileTransfer(UnixFileTransfer):
             _logger.debug(f"{self._name}: SCP put {src} -> {dest_dir}")
             await asyncssh.scp(
                 str(src),
-                (ssh_conn, str(dest_dir)),
+                (ssh_conn, _scp_remote_operand(dest_dir)),
                 progress_handler=_progress,
                 **self._scp_options._kwargs(),  # noqa: SLF001 — intra-package access to ScpOptions._kwargs
             )
