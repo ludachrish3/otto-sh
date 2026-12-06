@@ -30,6 +30,10 @@ destination directory.  For `put`, sources are local paths; for `get`, sources
 are remote paths.  The remote side of each — `get`'s sources and `put`'s
 destination — completes against the host itself
 ([Remote path completion](../shell-completion.md#remote-path-completion)).
+The remote side is a literal path on every transfer protocol: a space or a
+shell metacharacter (`;`, `$`, `*`) is part of the name, and the host's shell
+does not expand `~` or globs in it. Quote such a path for your own shell
+(`get "/tmp/a b.txt" ./out`); otto quotes it for the host's.
 
 Without `-r`, create `DEST` before the transfer: do not rely on it being
 created. What a transfer to a missing `DEST` does depends on the protocol. Over
