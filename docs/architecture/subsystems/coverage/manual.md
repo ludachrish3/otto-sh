@@ -16,7 +16,9 @@ evidence with no ticket is unreviewable. Retrieval itself is the same code
 path every tier uses — fetch `.gcda`, merge, produce one `capture.json` per
 board — and the manual kind adds exactly one step at the end:
 `capture.store_dir.write_manual_capture` copies each capture into
-`.otto/coverage/manual/<captured_at>-<ticket-slug>-<board-slug>.json`, where
+`.otto/coverage/manual/<captured_at>-<ticket-slug>-<board-slug>-<product-slug>-<digest>.json`
+(`<digest>`: 8 hex digits of the capture's contents, so two captures taken in
+one second never share a file), where
 it is `git add`-able and shows up in a PR next to the code it proves.
 
 The artifact is `capture.model.Capture` (schema v4, pydantic

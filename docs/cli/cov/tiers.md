@@ -17,7 +17,7 @@ Every tier's `kind` selects how `otto cov report` collects its data:
 |------|---------------|---------|
 | `e2e` | `otto test --cov` / `otto cov get` | `<output_dir>/cov/<host_id>/<product>/capture.json` — not committed, same lifecycle as other run artifacts ({ref}`the run tree <run-tree>`) |
 | `unit` | Nothing otto runs for you — build and run your instrumented unit tests as usual; `otto cov report` harvests `.gcda` from each of the tier's `products` views in the **current build tree** at report time and counts only your products' sources ({ref}`what the unit report counts <coverage-unit-filter>`) | no capture file |
-| `manual` | `otto cov get --tier <name> --ticket <ref>` | `.otto/coverage/manual/<utc-timestamp>-<ticket-slug>-<board-slug>-<product-slug>.json`, committed to the project's git repository |
+| `manual` | `otto cov get --tier <name> --ticket <ref>` | `.otto/coverage/manual/<utc-timestamp>-<ticket-slug>-<board-slug>-<product-slug>-<digest>.json`, committed to the project's git repository |
 
 **Only manual captures are committed to the project's git repository** — every capture
 (manual or e2e) is anchored to a `base_commit`.  E2E data comes from
