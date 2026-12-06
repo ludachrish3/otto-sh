@@ -588,6 +588,29 @@ def test_a_fallback_entry_used_on_some_host_is_not_reported_unused(ingest):
     assert result.unused == []
 
 
+def test_a_match_on_the_builtin_local_host_alone_reads_no_host_matches(ingest):
+    """#1664: ``--lab l1+l2`` stamps ``local`` with ``l1``, but ``local`` gets no products.
+
+    The built-in runner is never ingested, so an entry whose match only it
+    satisfies was not shadowed by anything: no host it could land on matches.
+    """
+    from otto.host.builtin_hosts import make_builtin_local_host
+
+    projects = [
+        _project(
+            "project1",
+            products=[_entry("project1", "east_app", artifact="a", match={"source_lab": "l1"})],
+        )
+    ]
+    lab = ingest(projects, [_host("shared", lab="l2")])
+    local = make_builtin_local_host()
+    local.source_lab = "l1"
+    lab.hosts[local.id] = local
+    result = listing.lab_rows(lab, projects, "products")
+    assert result.rows == []
+    assert [(u.name, u.reason) for u in result.unused] == [("east_app", "no host matches")]
+
+
 def test_a_provider_product_with_a_declared_name_refuses_the_ingest(ingest):
     with registering_project("project2"):
         register_product_provider(lambda host: [ProbeProduct("agent")])
