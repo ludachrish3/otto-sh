@@ -89,6 +89,22 @@ def test_relative_existing_path_is_not_taken_as_is(tmp_path, monkeypatch):
     assert SourceResolver(empty).resolve("rel/b.c") is None
 
 
+def test_inner_dotdot_is_normalised_before_the_tail_match(tmp_path):
+    # clang records `#include "../b.h"` from src/a/x.c as src/a/../b.h (#1667)
+    _tree(tmp_path, "src/b.h", "src/a/x.c")
+    assert SourceResolver(tmp_path).resolve("src/a/../b.h") == tmp_path / "src/b.h"
+
+
+def test_inner_dotdot_never_matches_the_file_it_steps_out_of(tmp_path):
+    _tree(tmp_path, "src/b.h", "src/a/b.h")
+    assert SourceResolver(tmp_path).resolve("src/a/../b.h") == tmp_path / "src/b.h"
+
+
+def test_leading_dotdot_is_still_dropped_after_normalising(tmp_path):
+    _tree(tmp_path, "src/b.h")
+    assert SourceResolver(tmp_path).resolve("../../src/x/../b.h") == tmp_path / "src/b.h"
+
+
 def test_longest_suffix_match_wins_over_a_shorter_one(tmp_path, caplog):
     _tree(tmp_path, "a.c", "src/a.c")
     with caplog.at_level("WARNING"):
