@@ -56,6 +56,40 @@ def test_compare_sorts_names_into_missing_differing_and_equal(tmp_path: Path):
     assert not found.matches
 
 
+def test_compare_names_a_copy_that_lost_its_execute_bit(tmp_path: Path):
+    # #1675: export rewrites such a copy, so check must not call it current.
+    source = _source(tmp_path)
+    export_files(source, ["a.txt", "run.sh"], tmp_path / "copy")
+    (tmp_path / "copy" / "run.sh").chmod(0o644)
+    found = compare_files(source, ["a.txt", "run.sh"], tmp_path / "copy")
+    assert (found.differing, found.equal) == (["run.sh"], ["a.txt"])
+
+
+def test_compare_names_a_copy_that_gained_an_execute_bit(tmp_path: Path):
+    source = _source(tmp_path)
+    export_files(source, ["a.txt"], tmp_path / "copy")
+    (tmp_path / "copy" / "a.txt").chmod(0o755)
+    assert compare_files(source, ["a.txt"], tmp_path / "copy").differing == ["a.txt"]
+
+
+def test_compare_ignores_mode_bits_other_than_execute(tmp_path: Path):
+    source = _source(tmp_path)
+    export_files(source, ["a.txt", "run.sh"], tmp_path / "copy")
+    (tmp_path / "copy" / "a.txt").chmod(0o600)
+    (tmp_path / "copy" / "run.sh").chmod(0o775)
+    assert compare_files(source, ["a.txt", "run.sh"], tmp_path / "copy").matches
+
+
+def test_compare_and_export_agree_on_what_is_current(tmp_path: Path):
+    # One rule: a name compare calls differing is exactly one export rewrites.
+    source = _source(tmp_path)
+    export_files(source, ["a.txt", "run.sh"], tmp_path / "copy")
+    (tmp_path / "copy" / "a.txt").write_text("edited\n")
+    (tmp_path / "copy" / "run.sh").chmod(0o644)
+    found = compare_files(source, ["a.txt", "run.sh"], tmp_path / "copy")
+    assert export_files(source, ["a.txt", "run.sh"], tmp_path / "copy") == found.differing
+
+
 def test_compare_of_an_identical_copy_matches(tmp_path: Path):
     source = _source(tmp_path)
     export_files(source, ["a.txt"], tmp_path / "copy")
