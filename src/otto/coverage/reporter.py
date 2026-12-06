@@ -963,16 +963,18 @@ def _scan_run_inputs(cov_dirs: list[Path]) -> list[_RunInput]:
 
 
 class _CaptureRunKey(NamedTuple):
-    """A capture's identity across every source: its context, commit and capture time.
+    """A capture's identity across every source: its context, commit, capture time and hits.
 
     Two copies of one capture (a cov-dir copy of a committed manual capture,
     or one ``capture.json`` in two run dirs) share it; two captures of one
-    context taken at different times do not.
+    context taken at different times do not, and neither do two taken in the
+    same second (``captured_at`` is to the second) that hold different hits.
     """
 
     context: "SupersedeKey"
     base_commit: str
     captured_at: str
+    files_digest: str
 
 
 def _capture_run_key(capture: "Capture") -> _CaptureRunKey:
@@ -981,9 +983,21 @@ def _capture_run_key(capture: "Capture") -> _CaptureRunKey:
     Its context is :func:`~otto.coverage.capture.supersede.supersede_key`, so
     the dedupe and supersede read a capture's tier, host and product alike.
     """
+    import hashlib
+    import json
+
     from .capture.supersede import supersede_key
 
-    return _CaptureRunKey(supersede_key(capture), capture.base_commit, capture.captured_at)
+    files = json.dumps(
+        {path: cov.model_dump(mode="json") for path, cov in capture.files.items()},
+        sort_keys=True,
+    )
+    return _CaptureRunKey(
+        supersede_key(capture),
+        capture.base_commit,
+        capture.captured_at,
+        hashlib.sha256(files.encode()).hexdigest(),
+    )
 
 
 def _refuse_moved_commits(runs: list[_RunInput], project_root: Path) -> None:

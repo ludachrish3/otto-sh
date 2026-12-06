@@ -2317,6 +2317,56 @@ async def test_two_hosts_sharing_a_product_name_are_two_runs(tmp_path):
     assert [(r.host, r.product) for r in runs] == [("h1", "app"), ("h2", "app")]
 
 
+async def _fold_runs(tmp_path: Path, lines_per_run: list[dict[int, int]]):
+    """Fold one ``h1/app`` capture per run dir, all taken in the same second."""
+    project = _init_git_repo(tmp_path)
+    head = head_commit(project)
+    captures: list[CaptureInput] = []
+    for i, lines in enumerate(lines_per_run, start=1):
+        cap = Capture(
+            tier="system",
+            product="app",
+            base_commit=head,
+            captured_at="2026-07-01T00:00:00Z",
+            board="h1",
+            files={"f.c": CaptureFileCov(lines=lines)},
+        )
+        run_dir = tmp_path / f"run{i}"
+        path = run_dir / "cov" / "h1" / "app" / "capture.json"
+        cap.save(path)
+        captures.append(CaptureInput(path=path, run_dir=run_dir))
+
+    reporter = CoverageReporter(
+        project,
+        tmp_path / "report",
+        collection=CollectionInputs(
+            project_root=project,
+            tier_configs=load_tiers(_BASE_COMMIT_GUARD_COV, root=project),
+            captures=captures,
+        ),
+    )
+    return await reporter.run()
+
+
+@pytest.mark.asyncio
+async def test_two_runs_captured_in_the_same_second_are_two_runs(tmp_path):
+    """``captured_at`` is to the second: two runs of one host's product captured
+    in the same second, with different hits, both fold in (#1687)."""
+    store = await _fold_runs(tmp_path, [{1: 1, 2: 0}, {1: 0, 2: 1}])
+
+    assert [r.run_dir for r in store.runs] == [str(tmp_path / "run1"), str(tmp_path / "run2")]
+    (fr,) = [f for f in store.files() if f.path.name == "f.c"]
+    assert {ln: fr.lines[ln].hits.total() for ln in (1, 2)} == {1: 1, 2: 1}
+
+
+@pytest.mark.asyncio
+async def test_one_capture_copied_into_two_run_dirs_folds_once(tmp_path):
+    """Two files with the same contents are one capture, folded from the first."""
+    store = await _fold_runs(tmp_path, [{1: 1, 2: 0}, {1: 1, 2: 0}])
+
+    assert [r.run_dir for r in store.runs] == [str(tmp_path / "run1")]
+
+
 @pytest.mark.asyncio
 async def test_e2e_hit_suppresses_manual_stale_mark_same_line(tmp_path):
     """Fold-order regression (manual folds LAST): a manual capture whose
