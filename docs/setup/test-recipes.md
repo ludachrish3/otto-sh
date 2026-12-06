@@ -78,6 +78,26 @@ key in a dict, shows as `'***'`.
 {meth}`~otto.suite.expect.ExpectCollector.expect` describes the format. A hard
 `assert` in the body still stops the test at once.
 
+A function-scoped fixture can request `expect` too, and shares the test's
+collector. What it records during setup is listed with the body's failures
+when the test fails at the end; the body still runs. What it records during
+teardown, after the body, fails the test's teardown with its own report, so
+the test shows as an error:
+
+```python
+import pytest_asyncio
+
+
+@pytest_asyncio.fixture
+async def no_new_alarms(dut, expect):
+    expect((await dut.run("show alarms")).only.output == "", msg="alarms before")
+    yield
+    expect((await dut.run("show alarms")).only.output == "", msg="alarms after")
+```
+
+Under `@pytest.mark.retry` or `--iterations` the fixture's setup runs once,
+so a failure it recorded there fails every attempt.
+
 You can also use {class}`~otto.suite.expect.ExpectCollector` directly,
 outside of a test:
 
