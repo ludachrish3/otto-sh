@@ -283,6 +283,9 @@ hand out mirror each test's pytest ID:
   `--results PATH` gets `_<project>` appended to its stem (`--results
   custom.xml` becomes `custom_alpha.xml`, `custom_beta.xml`, ... for projects
   `alpha` and `beta`). A project with no selected test leaves no file.
+  `PATH` names a file: a directory, or a path whose directory cannot be
+  written, is a usage error (exit 2) before any test runs, under `-n` too.
+  A missing directory is fine; the run creates it.
 - **Directories are created when a test first asks for them,** like pytest's
   `tmp_path`. A test that never names `module_dir` or `test_dir` leaves
   nothing behind.

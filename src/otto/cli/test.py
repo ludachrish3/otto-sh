@@ -819,6 +819,7 @@ def _run(ctx: typer.Context, names: "list[str]", prepared: "LeafOptions") -> Non
     :mod:`otto.cli.main` (:func:`~otto.cli.invoke.render_instrumentation_refusal`).
     """
     from ..coverage.config import DestinationError
+    from ..errors import FieldError
     from ..params import OptionsValidationError
     from ..run_context import get_context
     from ..suite.run import RUN_OPTIONS_KEY
@@ -834,7 +835,7 @@ def _run(ctx: typer.Context, names: "list[str]", prepared: "LeafOptions") -> Non
 
         try:
             prepare_run(run_options, dry_run=True)
-        except (OptionsValidationError, DestinationError) as e:
+        except (OptionsValidationError, DestinationError, FieldError) as e:
             raise usage_error_from(e, flags=RUN_FLAGS) from e
         print_preview_dry_run(ctx, instances)
         listing = _selected_tests(ctx, names, run_options.markers)
@@ -852,7 +853,7 @@ def _run(ctx: typer.Context, names: "list[str]", prepared: "LeafOptions") -> Non
 
     try:
         result = run_tests(names=names, run_options=run_options, output_dir=otto_ctx.output_dir)
-    except (OptionsValidationError, DestinationError) as e:
+    except (OptionsValidationError, DestinationError, FieldError) as e:
         raise usage_error_from(e, flags=RUN_FLAGS) from e
     except UnknownSelectionError as e:
         raise typer.BadParameter(str(e), param_hint="NAMES") from None
