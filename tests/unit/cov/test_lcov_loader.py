@@ -239,3 +239,59 @@ class TestBlockIdParsing:
         branches = foo.lines[3].branches
         assert len(branches) == 2
         assert all(b.block == 0 for b in branches)
+
+
+class TestFnlFnaFormat:
+    """lcov ≥ 2.2 writes functions only as ``FNL:<index>,<start>[,<end>]``
+    leaders and ``FNA:<index>,<count>,<name>`` aliases (``man geninfo``,
+    lcov 2.3.1 ``lcovutil.pm``); the reader loads them as it loads the
+    ``FN``/``FNDA`` pair (#1658)."""
+
+    OLD = (
+        "SF:{src}\nFN:1,3,used\nFN:5,7,unused\nFNDA:4,used\nFNDA:0,unused\n"
+        "FNF:2\nFNH:1\nDA:2,4\nDA:6,0\nLF:2\nLH:1\nend_of_record\n"
+    )
+    NEW = (
+        "SF:{src}\nFNL:0,1,3\nFNA:0,4,used\nFNL:1,5,7\nFNA:1,0,unused\n"
+        "FNF:2\nFNH:1\nDA:2,4\nDA:6,0\nLF:2\nLH:1\nend_of_record\n"
+    )
+
+    @staticmethod
+    def _functions(tmp_path, text):
+        info = tmp_path / "t.info"
+        info.write_text(text.format(src=tmp_path / "m.c"))
+        store = CoverageStore()
+        LCOVLoader(store).load(info, "unit")
+        (rec,) = store.files()
+        return {n: (f.start_line, f.end_line, f.hits.to_dict()) for n, f in rec.functions.items()}
+
+    def test_new_format_loads_like_the_old(self, tmp_path):
+        expected = {"used": (1, 3, {"unit": 4}), "unused": (5, 7, {"unit": 0})}
+        assert self._functions(tmp_path, self.OLD) == expected
+        assert self._functions(tmp_path, self.NEW) == expected
+
+    def test_aliases_share_their_leaders_lines(self, tmp_path):
+        text = (
+            "SF:{src}\nFNL:0,10\nFNA:0,2,std::pair<int, char> make(int, char)\n"
+            "FNA:0,1,alias\nend_of_record\n"
+        )
+        assert self._functions(tmp_path, text) == {
+            "std::pair<int, char> make(int, char)": (10, None, {"unit": 2}),
+            "alias": (10, None, {"unit": 1}),
+        }
+
+    def test_indices_are_per_record(self, tmp_path):
+        text = (
+            "SF:{src}\nFNL:0,1,3\nFNA:0,1,a\nend_of_record\n"
+            "SF:{src}\nFNL:0,1,3\nFNA:0,2,a\nend_of_record\n"
+        )
+        assert self._functions(tmp_path, text) == {"a": (1, 3, {"unit": 3})}
+
+    def test_an_index_never_reaches_into_the_next_record(self, tmp_path):
+        """Record 2 aliases index 0 without declaring it. Record 1's ``FNL:0``
+        must not lend ``b`` its lines: an undeclared alias is kept at line 0."""
+        text = "SF:{src}\nFNL:0,1,3\nFNA:0,1,a\nend_of_record\nSF:{src}\nFNA:0,2,b\nend_of_record\n"
+        assert self._functions(tmp_path, text) == {
+            "a": (1, 3, {"unit": 1}),
+            "b": (0, None, {"unit": 2}),
+        }
