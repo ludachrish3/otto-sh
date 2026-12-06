@@ -1168,7 +1168,6 @@ class OttoPlugin:
             return None
 
         max_iters = self._iterations if self._iterations > 0 else float("inf")
-        deadline = (time.monotonic() + self._duration) if self._duration > 0 else float("inf")
 
         # _request, _initrequest, funcargs live on pytest.Function (private
         # API not surfaced on pytest.Item). Duck-type via hasattr and route
@@ -1196,6 +1195,10 @@ class OttoPlugin:
         # ── Call (repeated) ───────────────────────────────────────────
         from rich.markup import escape
 
+        # --duration counts from the first call, after setup: a setup (a
+        # fixture, an `ensure` converge, a deploy) slower than the duration
+        # must not use it up and leave the body never run.
+        deadline = (time.monotonic() + self._duration) if self._duration > 0 else float("inf")
         iteration = 0
         is_stability = self._iterations > 1 or self._duration > 0
         while iteration < max_iters and time.monotonic() < deadline:
