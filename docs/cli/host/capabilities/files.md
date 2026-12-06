@@ -25,6 +25,14 @@ to {meth}`~otto.host.unix_host.UnixHost.put` and
 | `await host.read_file(path)` | Return text contents (raises `FileNotFoundError` if the path is missing, `ValueError` if the device output is not valid base64). |
 | `await host.write_file(path, data=data, append=False)` | Write text (base64 on the wire, injection-safe). |
 
+`exists`, `ls` and `glob` answer from the command's result, so a command that
+never answered is not read as an absence: when it timed out, or its session
+died mid-command, they raise
+{class}`~otto.host.errors.HostUnreachableError` rather than return `False` or
+`[]`. On the command line, `otto host <id> ls` and `glob` then fail instead of
+printing `[]`. A command that ran and failed (a missing path) still answers
+`False` or `[]`.
+
 `write_file` and `read_file` transfer text; for
 exact-byte/binary fidelity use
 {meth}`~otto.host.unix_host.UnixHost.put` and
