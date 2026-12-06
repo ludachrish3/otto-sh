@@ -165,3 +165,49 @@ def test_tickets_json_with_no_projects_is_refused(monkeypatch, tmp_path):
         OptionsValidationError, match=r"cov_tickets_json requires \[coverage.tickets\]"
     ):
         prepare_run(RunOptions(cov_tickets_json=tmp_path / "t.json"))
+
+
+# ── --results (#1661) ────────────────────────────────────────────────────────
+# The JUnit file is renamed onto ``results`` when the session ends, so a path
+# that cannot take it used to crash after every test had run.
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_directory_as_results_is_refused_before_the_run(tmp_path, dry_run):
+    target = tmp_path / "resdir"
+    target.mkdir()
+    with pytest.raises(ValueError, match=r"resdir is a directory") as caught:
+        prepare_run(RunOptions(results=str(target)), dry_run=dry_run)
+    assert caught.value.field == "results"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_results_in_an_unwritable_directory_is_refused(tmp_path, dry_run):
+    parent = tmp_path / "ro"
+    parent.mkdir()
+    parent.chmod(stat.S_IRUSR | stat.S_IXUSR)
+    try:
+        with pytest.raises(ValueError, match="cannot be written"):
+            prepare_run(RunOptions(results=str(parent / "junit.xml")), dry_run=dry_run)
+    finally:
+        parent.chmod(stat.S_IRWXU)
+
+
+def test_results_under_a_file_is_refused(tmp_path):
+    (tmp_path / "plain").write_text("x")
+    with pytest.raises(ValueError, match="cannot be written"):
+        prepare_run(RunOptions(results=str(tmp_path / "plain" / "junit.xml")))
+
+
+def test_a_results_file_in_a_missing_directory_passes_and_creates_nothing(tmp_path):
+    target = tmp_path / "out" / "deeper" / "junit.xml"
+    prepare_run(RunOptions(results=str(target)))
+    assert not (tmp_path / "out").exists()
+
+
+def test_an_existing_results_file_passes(tmp_path):
+    target = tmp_path / "junit.xml"
+    target.write_text("<old/>")
+    prepare_run(RunOptions(results=str(target)))
+    assert target.read_text() == "<old/>"

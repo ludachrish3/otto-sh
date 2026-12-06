@@ -526,7 +526,10 @@ in, temporarily, when it has none).
 {func}`~otto.suite.run.prepare_run` prepares an explicit `cov_dir` and
 `cov_report_dir` (created, or cleared under `overwrite_cov_dir` /
 `overwrite_cov_report_dir`), proves they can be written, and refuses
-`cov_tickets_json` without a `[coverage.tickets]` table. `run_tests` calls
+`cov_tickets_json` without a `[coverage.tickets]` table. It also refuses a
+`results` path that is a directory, or whose directory (the nearest one that
+exists) cannot be written, without creating anything: the JUnit file is
+moved onto `results` only when the session ends. `run_tests` calls
 it twice, both times before any host is touched: check-only right after
 binding the verb options and checking there is something to run, so a bad
 destination is refused before the instrumentation scan; then for real once
@@ -541,7 +544,8 @@ A refusal is a {class}`~otto.coverage.config.DestinationError` (names the
 field and the path, and — only when the destination is non-empty — the
 `overwrite_*` field that would clear it) or an
 {class}`~otto.params.OptionsValidationError` (a `cov_tickets_json` with no
-`[coverage.tickets]` table); `otto test` prints the same message spelled as
+`[coverage.tickets]` table), or, for a bad `results`, a `ValueError` whose
+`field` is `"results"`; `otto test` prints the same message spelled as
 flags. A script that calls `prepare_run` itself clears an `overwrite_*`
 destination on the spot:
 
@@ -591,10 +595,11 @@ result = await asyncio.to_thread(otto.run_tests, names=["TestDevice"])
   to win.
 - Before any of the above, the {func}`~otto.suite.run.prepare_run` preflight
   (see [Preflight](#preflight)) can raise
-  {class}`~otto.coverage.config.DestinationError` or
-  {class}`~otto.params.OptionsValidationError` — both are `ValueError`
-  subclasses too, so the same narrower-first ordering applies if you catch
-  `ValueError` broadly.
+  {class}`~otto.coverage.config.DestinationError`,
+  {class}`~otto.params.OptionsValidationError` or, for a bad `results` path,
+  a `ValueError` whose `field` is `"results"`. All three are `ValueError`s,
+  so the same narrower-first ordering applies if you catch `ValueError`
+  broadly.
 
 ```python
 from otto.suite import NoTestsMatchedError, UnknownSelectionError, run_tests
