@@ -37,6 +37,10 @@ async def haul_globs(host: Any, globs: Sequence[str], dest: Path, *, who: str) -
     (the session died, retcode -1) proves nothing, so the failed fetch stands:
     a host that went away must fail the haul, not pass it as "no logs".
     """
+    # function-local: this module loads at start-up and on TAB completion, the
+    # host error chain does not need to.
+    from .errors import HostUnreachableError
+
     paths: list[Path] = []
     literals: list[Path] = []
     for entry in globs:
@@ -51,7 +55,16 @@ async def haul_globs(host: Any, globs: Sequence[str], dest: Path, *, who: str) -
                         "paths or override get_debug_logs."
                     ),
                 )
-            paths.extend(Path(p) for p in await glob(entry))
+            try:
+                matches = await glob(entry)
+            except HostUnreachableError as e:
+                # The host gave no answer, so the matches are unknown. This
+                # haul fails; the caller's walk over the other owners goes on.
+                return Result(
+                    status=Status.Error,
+                    msg=f"{who}: debug_log_globs entry {entry!r} could not be listed: {e}",
+                )
+            paths.extend(Path(p) for p in matches)
         else:
             paths.append(Path(entry))
             literals.append(Path(entry))
