@@ -40,9 +40,16 @@ from otto.docker.compose import (
 )
 from otto.docker.observe import DockerVerbError
 from otto.docker.reports import ImageBuild
-from otto.docker.staging import TrustedRefs
+from otto.docker.staging import (
+    STAGING_KEPT,
+    TrustedRefs,
+    compose_dir,
+    rolled_back_staging_command,
+    start_claim_path,
+    start_claims_dir,
+)
 from otto.host import product as product_mod
-from otto.host.docker_host import DockerContainerHost
+from otto.host.docker_host import DockerContainerHost, parent_staging_root
 from otto.host.element import Element
 from otto.host.errors import HostCommandError
 from otto.host.exit_status import ran_to_its_end
@@ -51,6 +58,7 @@ from otto.host.login_proxy import Cred
 from otto.host.mount import Mount
 from otto.host.parsing import parsed_result
 from otto.host.product import ShellProduct
+from otto.host.shell_quote import rm_f_command
 from otto.host.unix_host import UnixHost
 from otto.labs.errors import LabRepositoryError
 from otto.labs.loader import Lab
@@ -224,6 +232,25 @@ def test_compose_project_uses_user_when_no_suffix(monkeypatch):
 def test_compose_project_honors_env_override(monkeypatch):
     monkeypatch.setenv("OTTO_COMPOSE_SUFFIX", "ci-7")
     assert get_user_compose_project(project_name="project1") == "otto-project1-ci-7"
+
+
+def test_compose_project_slugs_a_dotted_login(monkeypatch):
+    """#1659: a login of ``first.last`` must not reach ``-p`` unslugged.
+
+    Docker requires ``-p`` to match ``[a-z0-9][a-z0-9_-]*``; the per-project
+    name follows the same slug rule as :func:`use_case_project`.
+    """
+    monkeypatch.setenv("OTTO_COMPOSE_SUFFIX", "first.last")
+    project = get_user_compose_project(project_name="project1")
+    assert project == "otto-project1-first-last"
+    assert re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project), project
+
+
+def test_compose_project_slugs_every_segment(monkeypatch):
+    """The project segment and an explicit suffix are slugged by the same rule."""
+    monkeypatch.delenv("OTTO_COMPOSE_SUFFIX", raising=False)
+    project = get_user_compose_project(project_name="My Proj.2", suffix="First.Last")
+    assert project == "otto-my-proj-2-first-last"
 
 
 # ---------------------------------------------------------------------------
@@ -2586,14 +2613,290 @@ async def test_roll_back_takes_the_stack_down_through_its_own_files():
         lab,
         [
             StartedStack(
-                parent, "p", ["/s/a.yml", "/s/b.yml"], launcher="/s/otto-env.sh", services=["api"]
+                parent,
+                "p",
+                ["/s/a.yml", "/s/b.yml"],
+                launcher="/s/otto-env.sh",
+                services=["api"],
+                claim="c0ffee",
             )
         ],
     )
 
     assert sent == [
-        ("sh /s/otto-env.sh docker compose -p p -f /s/a.yml -f /s/b.yml down --timeout 1 api")
+        ("sh /s/otto-env.sh docker compose -p p -f /s/a.yml -f /s/b.yml down --timeout 1 api"),
+        # then the staging the start left, guarded by its claim and the
+        # stack's container check
+        rolled_back_staging_command(parent_staging_root(parent), "p", "c0ffee"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_roll_back_without_a_claim_leaves_the_staging_alone():
+    """A start that claimed nothing cannot show the files are its own (#1659)."""
+    lab = _make_lab()
+    parent = lab.hosts["test3"]
+    sent: list[str] = []
+
+    async def exec_side_effect(cmd, *_, **__):
+        sent.append(cmd)
+        return _ok()
+
+    parent.exec.side_effect = exec_side_effect  # type: ignore[union-attr]
+    await roll_back(lab, [StartedStack(parent, "p", ["/a.yml"])])
+    assert len(sent) == 1
+    assert " down " in sent[0]
+
+
+# --- #1659: a rollback never removes a concurrent start's staging -------------
+
+
+class _LocalParent:
+    """A parent whose staging root is a local directory and whose shell is ``sh``."""
+
+    id = "test3"
+
+
+@pytest.fixture
+def local_staging(tmp_path, monkeypatch):
+    """Run the staging commands in a real local ``sh`` under *tmp_path*, with no docker.
+
+    The stack's container listing prints the contents of ``containers``
+    (empty: the stack has no container), as ``docker ps -q`` would.
+    """
+    import subprocess
+
+    import otto.docker.staging as staging_mod
+    import otto.host.docker_host as docker_host_mod
+
+    containers = tmp_path / "containers"
+    containers.write_text("")
+
+    def run(command: str) -> CommandResult:
+        done = subprocess.run(["sh", "-c", command], capture_output=True, text=True, check=False)
+        return (_ok if done.returncode == 0 else _fail)(done.stdout + done.stderr)
+
+    async def exec_own(_parent, command, **_):
+        return run(command)
+
+    async def ensure_private_root(_parent):
+        return tmp_path
+
+    monkeypatch.setattr(staging_mod, "exec_own", exec_own)
+    monkeypatch.setattr(staging_mod, "ensure_private_root", ensure_private_root)
+    monkeypatch.setattr(
+        docker_host_mod,
+        "stack_containers_command",
+        lambda *_a, **_k: f"cat {containers}",
+    )
+    return SimpleNamespace(root=tmp_path, containers=containers, run=run)
+
+
+def _stage(root: Path, text: str) -> Path:
+    """Stage one compose file as a start of stack ``p`` would, after its claim."""
+    staged = compose_dir(root, "p") / "0" / "compose.yml"
+    staged.parent.mkdir(parents=True, exist_ok=True)
+    staged.write_text(text)
+    return staged
+
+
+async def _start(parent, text: "str | None", root: Path) -> str:
+    """Claim stack ``p`` as a start does and, given *text*, stage one compose file."""
+    from otto.docker.staging import claim_compose_dir
+
+    token = await claim_compose_dir(parent, "p")
+    if text is not None:
+        _stage(root, text)
+    return token
+
+
+def _staged_text(root: Path) -> "str | None":
+    staged = compose_dir(root, "p") / "0" / "compose.yml"
+    return staged.read_text() if staged.exists() else None
+
+
+@pytest.mark.asyncio
+async def test_a_rollback_removes_its_own_staging(local_staging):
+    """The control: no other start is under way, so the failed start's files go."""
+    root = local_staging.root
+    token = await _start(_LocalParent(), "a", root)
+
+    local_staging.run(rolled_back_staging_command(root, "p", token))
+    assert not compose_dir(root, "p").exists()
+    assert not start_claims_dir(root, "p").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("b_staged", [False, True], ids=["b-claimed", "b-staged"])
+async def test_a_rollback_keeps_the_staging_of_a_start_that_claimed_after_it(
+    local_staging, b_staged
+):
+    """A then B: A claimed and staged, B claimed (and maybe restaged) but has not run
+    ``up``, so it has no container for the check to see; A fails and goes down, and
+    B's files must survive A's rollback."""
+    root = local_staging.root
+    parent = _LocalParent()
+    token_a = await _start(parent, "a", root)
+    await _start(parent, "b" if b_staged else None, root)
+
+    kept = local_staging.run(rolled_back_staging_command(root, "p", token_a))
+    assert STAGING_KEPT in kept.output
+    assert _staged_text(root) == ("b" if b_staged else "a")
+    assert not start_claim_path(root, "p", token_a).exists(), "A's own claim is gone"
+
+
+@pytest.mark.asyncio
+async def test_a_rollback_keeps_the_staging_of_a_start_that_claimed_before_it(local_staging):
+    """B then A: B claimed and staged; A claimed and restaged the same ``compose/``;
+    A's ``up`` fails and its ``down`` succeeds. A's rollback must not take the files
+    B's ``up`` is about to read (one token per stack, overwritten by A, would)."""
+    root = local_staging.root
+    parent = _LocalParent()
+    token_b = await _start(parent, "b", root)
+    token_a = await _start(parent, "a", root)
+
+    kept = local_staging.run(rolled_back_staging_command(root, "p", token_a))
+    assert STAGING_KEPT in kept.output
+    assert _staged_text(root) == "a"  # the same files B's `up` reads
+    assert start_claim_path(root, "p", token_b).exists()
+
+
+@pytest.mark.asyncio
+async def test_the_last_start_to_roll_back_removes_the_staging(local_staging):
+    """Once the other start has ended (released its claim), the files can go."""
+    from otto.docker.staging import release_compose_claim
+
+    root = local_staging.root
+    parent = _LocalParent()
+    token_b = await _start(parent, "b", root)
+    token_a = await _start(parent, "a", root)
+    await release_compose_claim(parent, "p", token_b)  # B ended
+
+    local_staging.run(rolled_back_staging_command(root, "p", token_a))
+    assert not compose_dir(root, "p").exists()
+
+
+@pytest.mark.asyncio
+async def test_a_stale_claim_keeps_the_staging_until_cleanup(local_staging):
+    """A start that crashed holding its claim fails safe: no rollback removes the
+    files, and cleanup's removal of the stack's tree takes the claim with it."""
+    from otto.docker.staging import cleanup_command
+
+    root = local_staging.root
+    parent = _LocalParent()
+    await _start(parent, None, root)  # crashed: never released
+    token = await _start(parent, "a", root)
+
+    kept = local_staging.run(rolled_back_staging_command(root, "p", token))
+    assert STAGING_KEPT in kept.output
+    assert _staged_text(root) == "a"
+
+    local_staging.run(cleanup_command(root, "p"))
+    assert not start_claims_dir(root, "p").exists()
+    assert not compose_dir(root, "p").exists()
+
+
+@pytest.mark.asyncio
+async def test_a_rollback_still_keeps_a_staging_with_containers(local_staging):
+    """The claims narrow the removal; the container check still applies under them."""
+    root = local_staging.root
+    token = await _start(_LocalParent(), "a", root)
+    local_staging.containers.write_text("c0ffee\n")
+
+    kept = local_staging.run(rolled_back_staging_command(root, "p", token))
+    assert STAGING_KEPT in kept.output
+    assert _staged_text(root) == "a"
+
+
+def test_the_claim_check_is_the_last_test_before_the_removal():
+    """``docker ps`` runs first: a claim made while it runs is still seen, and only
+    the ``rmdir`` of the claims directory stands between the check and the ``rm``."""
+    root = Path("/r")
+    command = rolled_back_staging_command(root, "p", "c0ffee")
+    ps_at = command.index("docker ")
+    rmdir_at = command.index(f"rmdir {start_claims_dir(root, 'p')}")
+    rm_at = command.index(f"rm -rf {compose_dir(root, 'p')}")
+    assert ps_at < rmdir_at < rm_at
+    assert "; then rm -rf" in command[rmdir_at : rm_at + 7]
+
+
+@pytest.mark.asyncio
+async def test_each_start_adds_its_own_claim(local_staging):
+    root = local_staging.root
+    parent = _LocalParent()
+    first = await _start(parent, None, root)
+    second = await _start(parent, None, root)
+    assert first != second
+    assert sorted(p.name for p in start_claims_dir(root, "p").iterdir()) == sorted([first, second])
+
+
+@pytest.mark.asyncio
+async def test_a_successful_start_releases_its_claim(local_staging):
+    from otto.docker.staging import release_compose_claim
+
+    root = local_staging.root
+    parent = _LocalParent()
+    token = await _start(parent, "a", root)
+    await release_compose_claim(parent, "p", token)
+    assert not start_claim_path(root, "p", token).exists()
+    assert _staged_text(root) == "a", "releasing a claim removes no staging"
+
+
+@pytest.mark.asyncio
+async def test_a_successful_compose_up_releases_its_claim(tmp_path):
+    """compose_up holds its claim through staging and ``up``, then releases it."""
+    project = _make_project(tmp_path)
+    lab = _make_lab()
+    parent = lab.hosts["test3"]
+    register_declared_container_hosts(lab, [project])
+    sent: list[str] = []
+
+    async def exec_side_effect(cmd, *_, **__):
+        sent.append(cmd)
+        return await _ids_by_service(cmd)
+
+    parent.exec.side_effect = exec_side_effect  # type: ignore[union-attr]
+    await compose_up(project=project, lab=lab)
+
+    root = parent_staging_root(parent)
+    key = get_user_compose_project(project_name="project1")
+    claims_dir = str(start_claims_dir(root, key))
+    (claim,) = [c for c in sent if f"{claims_dir}/" in c and ": >" in c]
+    token = claim.split(f"{claims_dir}/", 1)[1].split()[0]
+    up_at = next(i for i, c in enumerate(sent) if " up -d" in c)
+    released = sent.index(rm_f_command(start_claim_path(root, key, token)))
+    assert released > up_at
+    assert not [c for c in sent if "rmdir" in c], "a successful start rolls nothing back"
+
+
+@pytest.mark.asyncio
+async def test_roll_back_keeps_the_staging_when_the_down_fails():
+    """A stack that did not go down still has containers whose next ``down`` reads the staging."""
+    lab = _make_lab()
+    parent = lab.hosts["test3"]
+    sent: list[str] = []
+
+    async def exec_side_effect(cmd, *_, **__):
+        sent.append(cmd)
+        return _fail("daemon said no")
+
+    parent.exec.side_effect = exec_side_effect  # type: ignore[union-attr]
+    await roll_back(lab, [StartedStack(parent, "p", ["/a.yml"], claim="c0ffee")])
+    assert not [c for c in sent if "rm -rf" in c]
+
+
+@pytest.mark.asyncio
+async def test_a_staging_removal_that_fails_after_the_rollback_warns_and_never_raises(caplog):
+    lab = _make_lab()
+    parent = lab.hosts["test3"]
+
+    async def exec_side_effect(cmd, *_, **__):
+        return _fail("Permission denied") if "rm -rf" in cmd else _ok()
+
+    parent.exec.side_effect = exec_side_effect  # type: ignore[union-attr]
+    with caplog.at_level(logging.WARNING, logger="otto.docker.compose"):
+        await roll_back(lab, [StartedStack(parent, "p", ["/a.yml"], claim="c0ffee")])
+    assert "p's compose staging on test3 could not be removed" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -2645,21 +2948,26 @@ async def test_roll_back_finishes_its_down_when_the_caller_is_cancelled():
         return _ok()
 
     parent.exec.side_effect = exec_side_effect  # type: ignore[union-attr]
-    task = asyncio.create_task(roll_back(lab, [StartedStack(parent, "p", ["/a.yml"])]))
+    task = asyncio.create_task(
+        roll_back(lab, [StartedStack(parent, "p", ["/a.yml"], claim="c0ffee")])
+    )
     await entered.wait()
     task.cancel()
     release.set()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert len(finished) == 1
+    # the down, then the staging removal it is followed by: neither is cut off
+    assert len(finished) == 2
+    assert " down " in finished[0]
 
 
 @pytest.mark.asyncio
 async def test_a_failed_compose_up_rolls_back_through_its_staged_files_and_keeps_placeholders(
     tmp_path,
 ):
-    """The rollback takes down the files it brought up, re-stages nothing, and
-    unregisters nothing it did not register (the declared placeholders stay)."""
+    """The rollback takes down the files it brought up, re-stages nothing, removes
+    the staging the failed start left (#1659), and unregisters nothing it did not
+    register (the declared placeholders stay)."""
     project = _make_project(tmp_path)
     lab = _make_lab()
     parent = lab.hosts["test3"]
@@ -2686,7 +2994,21 @@ async def test_a_failed_compose_up_rolls_back_through_its_staged_files_and_keeps
     assert downs[0].startswith("docker compose -p otto-project1")
     assert downs[0].endswith(" down --timeout 1")
     assert _files(downs[0]) == _files(sent[up_at])
-    assert not [c for c in after_up if "rm -rf" in c or "mkdir" in c], "the rollback re-staged"
+    assert not [c for c in after_up if "mkdir" in c], "the rollback re-staged"
+    root = parent_staging_root(parent)
+    key = get_user_compose_project(project_name="project1")
+    # the start claimed its staging before it staged anything
+    claims_dir = str(start_claims_dir(root, key))
+    claims = [i for i, c in enumerate(sent) if f"{claims_dir}/" in c and ": >" in c]
+    assert len(claims) == 1, "the start never claimed its staging"
+    assert claims[0] < next(i for i, c in enumerate(sent) if "/compose/0" in c)
+    token = sent[claims[0]].split(f"{claims_dir}/", 1)[1].split()[0]
+    # only the compose files this start wrote, under its own claim: the key's
+    # build inputs stay
+    assert [c for c in after_up if "rm -rf" in c] == [rolled_back_staging_command(root, key, token)]
+    assert " down " in after_up[-3], "the staging goes only after the stack went down"
+    # and the start, having ended, releases its claim (a no-op after the rollback)
+    assert after_up[-1] == rm_f_command(start_claim_path(root, key, token))
     assert lab.hosts == before
 
 

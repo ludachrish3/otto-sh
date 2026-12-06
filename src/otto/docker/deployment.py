@@ -70,8 +70,10 @@ from .resolve import (
 from .staging import (
     ComposeFileToStage,
     TrustedRefs,
+    claim_compose_dir,
     image_archive_path,
     image_build_dir,
+    release_compose_claim,
     stage_use_case,
     staged_use_case,
     trusted_refs_for,
@@ -1013,6 +1015,8 @@ async def deploy(
     # the inputs: the stack reads as out of date, the safe direction. A dry
     # run writes none, so it computes none.
     receipt = None if dry else receipt_for(site, build=build, env=env, env_files=env_files)
+    # The claims this call holds on its stacks' staging, released once it has ended.
+    claims: "list[tuple[UnixHost, str, str]]" = []
     try:
         for acting in acting_list:
             host_id, frags, wanted = acting.host_id, acting.fragments, acting.services
@@ -1061,6 +1065,10 @@ async def deploy(
             if build:
                 # A build is minutes: only the projects still starting a service.
                 await _build_for(_built_units(acting), parent_host)
+            # Claimed before anything is staged and held until this call has
+            # ended, so another start's rollback keeps these files meanwhile.
+            claim = await claim_compose_dir(parent_host, proj)
+            claims.append((parent_host, proj, claim))
             staged = await stage_use_case(
                 parent_host,
                 proj,
@@ -1081,6 +1089,7 @@ async def deploy(
                         [str(p) for p in staged.compose_paths],
                         launcher=str(staged.launcher),
                         services=named,
+                        claim=claim,
                     )
                 )
             logger.info(f"[docker] deploying {use_case} as {proj} on {parent_host.id}")
@@ -1119,6 +1128,12 @@ async def deploy(
         # else and is left alone.
         await roll_back(resolution.lab, brought_up, unwinding=exc)
         raise
+    finally:
+        # Every start of this call has ended; a rollback has already removed
+        # the claims of the stacks it took down, and removing one again is a
+        # no-op.
+        for claimed_on, claimed_proj, claim in claims:
+            await release_compose_claim(claimed_on, claimed_proj, claim)
     if dry:
         raise CommandNotRunError(
             f"deploy({use_case})",
