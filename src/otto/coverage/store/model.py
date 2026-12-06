@@ -234,7 +234,7 @@ class BranchHits:
 
 @dataclass
 class FunctionRecord:
-    """One compiler-reported function: lcov ``FN:`` (start/end line) and ``FNDA:`` (hits).
+    """One compiler-reported function: lcov ``FN:``/``FNL:`` (lines) and ``FNDA:``/``FNA:`` (hits).
 
     Keyed by name in :attr:`FileRecord.functions`. ``end_line`` is ``None`` for
     tracefiles from lcov < 2.0, which emit only the start line.
@@ -499,7 +499,7 @@ class FileRecord:
     """
 
     functions: dict[str, FunctionRecord] = field(default_factory=dict)
-    """Compiler-reported functions by name (lcov ``FN:``/``FNDA:``).
+    """Compiler-reported functions by name (lcov ``FN:``/``FNDA:``, or 2.2+'s ``FNL:``/``FNA:``).
 
     Additive on the on-disk ``store.json`` (``"functions"``; absent on stores
     written before it existed and tolerated by :meth:`CoverageStore.load`),
