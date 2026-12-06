@@ -279,6 +279,11 @@ def _resolve_key(host: Any, key: str) -> Any:
 
 
 def _leaf_matches(leaf: MatchLeaf, value: Any, *, host: Any, key: str) -> bool:
+    # A boolean matches only a boolean (#1665). Python's ``True == 1`` and
+    # ``str(True) == "True"`` would otherwise let a number or a quoted regex
+    # select a boolean field, and a boolean select an integer one.
+    if isinstance(value, bool) or isinstance(leaf, bool):
+        return isinstance(value, bool) and isinstance(leaf, bool) and value is leaf
     if isinstance(leaf, str):
         if leaf.startswith(_SPECIFIER_PREFIXES):
             # Parse the HOST value ourselves and warn on failure: packaging >=26
@@ -314,7 +319,9 @@ def host_matches(match: dict[str, MatchValue], host: Any) -> bool:
     Value semantics are type-driven — a plain string is ``re.fullmatch``
     (never ``search``: a scoping mistake that widens is the one no test
     notices), a specifier-prefixed string is a ``packaging`` version
-    comparison, a bool/number is equality, a list is any-of. A host attribute
+    comparison, a bool/number is equality, a list is any-of. A boolean
+    matches only a boolean: a string or a number never selects a boolean
+    value, and a boolean never selects a number. A host attribute
     that is ``None`` or absent (including a missing metadata key) never
     matches — presence varies per lab, and absence must select the fallback
     entry rather than crash the ingest.
