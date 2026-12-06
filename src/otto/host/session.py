@@ -542,7 +542,7 @@ async def _log_and_run(
     line_host: str = "",
     started: re.Pattern[str],
     framed: bool,
-) -> CommandResult | None: ...
+) -> "CommandResult | LaunchStarted": ...
 
 
 async def _log_and_run(  # noqa: PLR0913 — the one live step: each keyword is one thing its three callers already resolved
@@ -562,7 +562,7 @@ async def _log_and_run(  # noqa: PLR0913 — the one live step: each keyword is 
     line_host: str = "",
     started: re.Pattern[str] | None = None,
     framed: bool = False,
-) -> CommandResult | None:
+) -> "CommandResult | LaunchStarted":
     """Log *cmd* unless *mode* is NEVER, then run it on *session*, its sink and redaction set.
 
     The one live step of a typed command under its folded *mode*: the host's
@@ -575,7 +575,7 @@ async def _log_and_run(  # noqa: PLR0913 — the one live step: each keyword is 
     when set; the log names *cmd*, never the wrapper the session types it in.
     With *started*, *cmd* launches an application instead
     (``ShellSession._launch_cmd``), logged and refused as a command is;
-    ``None`` then means the application prompted; *framed* is whether the
+    a :class:`LaunchStarted` then means the application prompted; *framed* is whether the
     launch is typed inside the frame (``HostSession._brackets_launch``).
 
     A command (not a launch) on a session that reads a terminal is refused
@@ -2600,7 +2600,7 @@ class ShellSession(ABC, _ReadHookGuard):
         timeout: float,
         on_output: Callable[[str], None] | None = None,
         redact: bool = False,
-    ) -> CommandResult | None:
+    ) -> "CommandResult | LaunchStarted":
         """Start an application with *cmd* and wait for its prompt, *started*, or its end.
 
         With *framed* (the active frame brackets a launch:
@@ -2613,7 +2613,7 @@ class ShellSession(ABC, _ReadHookGuard):
         session for the application.
 
         Returns:
-            ``None`` when the application prompted; the finished
+            a :class:`LaunchStarted` when the application prompted; the finished
             :class:`~otto.result.CommandResult` when the launch ended first;
             a timed-out result, the session already stopped, when neither
             came within *timeout*.
@@ -2625,7 +2625,7 @@ class ShellSession(ABC, _ReadHookGuard):
 
         async def step(
             sink: Callable[[str], None], output: "ExecOutput", line_log: "OutputLog"
-        ) -> CommandResult | None:
+        ) -> "CommandResult | LaunchStarted":
             # The read flags the session once the launch is typed
             # (_flag_typed_launch), before its first line can reach the sink,
             # so a sink that raises on any of them, live or final, leaves it
@@ -2656,7 +2656,7 @@ class ShellSession(ABC, _ReadHookGuard):
                     line_log, sink, ended=reply.final_lines, tail=reply.tail, value=None
                 )
             )
-            return None
+            return LaunchStarted(self._line_ending_of(None))
 
         return await self._run_bounded(
             step, cmd=cmd, timeout=timeout, on_output=on_output, lost=self._lost_dead, framed=framed
@@ -3022,20 +3022,36 @@ class ShellSession(ABC, _ReadHookGuard):
         otto folds exactly (``identity``, ``onlcr``) leaves no terminal CR,
         and any other, an unmeasured one included, holds.
         """
-        if begin_ending is not None:
-            return begin_ending == "\r\n"
-        return self._terminal.mapping not in (IDENTITY, ONLCR)
+        return self._line_ending_of(begin_ending) == "\r\n"
 
-    def _begin_line_log(self, line_log: "OutputLog", data: str) -> None:
-        """Begin *line_log* at the read *data* that holds the command's BEGIN line.
+    def _line_ending_of(self, begin_ending: str | None) -> str:
+        r"""Return the line ending a command's output ends in: *begin_ending*, else the mapping's.
+
+        *begin_ending* is the folded ending of the command's BEGIN line
+        (:func:`~otto.host.command_frame.begin_line_ending`). A read with no
+        BEGIN line (``None``) asks the session's measured terminal mapping:
+        one otto folds exactly (``identity``, ``onlcr``) leaves ``"\n"``, and
+        any other, an unmeasured one included, leaves the terminal's
+        ``"\r\n"``.
+        """
+        if begin_ending is not None:
+            return begin_ending
+        return "\n" if self._terminal.mapping in (IDENTITY, ONLCR) else "\r\n"
+
+    def _begin_ending(self, data: str) -> str:
+        """Return the folded ending of the BEGIN line in the read *data* (``begin_line_ending``)."""
+        folded = self._undo_terminal_mapping(data)
+        start = folded.rfind(self._markers.begin) + len(self._markers.begin)
+        return begin_line_ending(folded, start)
+
+    def _begin_line_log(self, line_log: "OutputLog", begin_ending: str) -> None:
+        """Begin *line_log* at the command's BEGIN line, which ended in *begin_ending*.
 
         It holds each newest line as :meth:`_holds_newest` decides from the
         BEGIN line's ending.
         """
-        folded = self._undo_terminal_mapping(data)
-        start = folded.rfind(self._markers.begin) + len(self._markers.begin)
         line_log.begin(
-            hold_newest=self._holds_newest(begin_line_ending(folded, start)),
+            hold_newest=self._holds_newest(begin_ending),
             hold=self._frame.live_hold_lines,
             skip=self._frame.live_skip_lines,
         )
@@ -3046,7 +3062,9 @@ class ShellSession(ABC, _ReadHookGuard):
         The rule of a command's output (:func:`~otto.logger.relay.log_lines`
         of its ``output``): the terminal mapping undone, one trailing newline
         removed, split on newlines only. What :meth:`expect` returned is
-        logged through this.
+        logged through this. It is the composition of the frame's
+        :meth:`~otto.host.command_frame.CommandFrame.output_of` without the
+        frame's cleanup: what ``expect`` read is logged with nothing removed.
         """
         return log_lines(command_value(self._undo_terminal_mapping(text)))
 
@@ -3330,7 +3348,7 @@ class ShellSession(ABC, _ReadHookGuard):
         exec_input: ExecInput | None = ...,
         owned: bool = ...,
         started: re.Pattern[str],
-    ) -> CommandResult | None: ...
+    ) -> "CommandResult | LaunchStarted": ...
 
     async def _run_cmd_inner(
         self,
@@ -3345,7 +3363,7 @@ class ShellSession(ABC, _ReadHookGuard):
         exec_input: ExecInput | None = None,
         owned: bool = False,
         started: re.Pattern[str] | None = None,
-    ) -> CommandResult | None:
+    ) -> "CommandResult | LaunchStarted":
         """Send sentinel-wrapped command, handle expects, surface output.
 
         *owned* is :meth:`run_cmd`'s: the payload is rendered from the
@@ -3355,7 +3373,8 @@ class ShellSession(ABC, _ReadHookGuard):
         BEGIN line the read ends at it, matched in the line in progress, or
         at the END record (:meth:`_read_reply`). A prompt with no END record
         has started the application: the lines before it are logged
-        (``_deliver_started``), the prompt is not, and ``None`` is returned,
+        (``_deliver_started``), the prompt is not, and a :class:`LaunchStarted`
+        carrying the line ending of the application's replies is returned,
         with what followed the prompt left unread. An END record ends the launch as it ends a
         command, except that one with no BEGIN before it raises
         :exc:`asyncio.TimeoutError`: the application may still be starting,
@@ -3435,7 +3454,7 @@ class ShellSession(ABC, _ReadHookGuard):
                 )
 
             self._deliver_started(deliver)
-            return None
+            return LaunchStarted(self._line_ending_of(reply.begin_ending))
 
         # Everything that decides the session's health and the command's
         # result happens before the tail is logged, so a sink that fails on
@@ -3566,6 +3585,7 @@ class ShellSession(ABC, _ReadHookGuard):
         # read, so a timeout that cancels this loop keeps them. A read that is
         # not gated has its output from the write on.
         seen_begin = not end.gated
+        begin_ending: str | None = None
         answered: set[int] = set()
         # A live frame logs each line of output as *read* completes it, the
         # terminal mapping undone, and the text before the END record once
@@ -3678,8 +3698,9 @@ class ShellSession(ABC, _ReadHookGuard):
                                 f"{self._log_tag}: begin marker matched on line={ended_lines!r}"
                             )
                         seen_begin = True
+                        begin_ending = self._begin_ending(ended_lines)
                         if live:
-                            self._begin_line_log(line_log, ended_lines)
+                            self._begin_line_log(line_log, begin_ending)
 
                     # The expects are offered the text read since the last
                     # offer, otto's marker text left out; what may begin a
@@ -3724,6 +3745,7 @@ class ShellSession(ABC, _ReadHookGuard):
         return Reply(
             read=read,
             began=seen_begin,
+            begin_ending=begin_ending,
             record=ended_on,
             final_lines=ended,
             tail=before_end.tail() if ended_on is not None else before_prompt,
@@ -5604,6 +5626,16 @@ class HostSession:
             host=self._line_host,
         )
 
+    def _app_output(self, text: str, *, line_ending: str) -> str:
+        """Return an application's ``output`` for its raw reply *text*, as a ``run``'s is made.
+
+        The terminal mapping undone once (``_undo_terminal_mapping``), then the
+        active frame's :meth:`~otto.host.command_frame.CommandFrame.output_of`
+        with *line_ending*, the ending the launch's BEGIN line showed.
+        """
+        frame = self._session._frame  # noqa: SLF001 -- this module's own session
+        return frame.output_of(self._unmapped(text), line_ending=line_ending)
+
     def _unmapped(self, text: str) -> str:
         """Return *text* with the session's terminal mapping undone (``_undo_terminal_mapping``)."""
         return self._session._undo_terminal_mapping(text)  # noqa: SLF001 -- this module's own session
@@ -5620,7 +5652,7 @@ class HostSession:
 
     async def _launch(
         self, launch: str, *, started: re.Pattern[str], framed: bool, timeout: float
-    ) -> CommandResult | None:
+    ) -> "CommandResult | LaunchStarted":
         """Launch an application with *launch* and wait for its prompt, *started*, or its end.
 
         The command log names the bare *launch* under this session's folded
@@ -5956,7 +5988,7 @@ class DeclinedSession(HostSession):
     @override
     async def _launch(
         self, launch: str, *, started: re.Pattern[str], framed: bool, timeout: float
-    ) -> CommandResult | None:
+    ) -> "CommandResult | LaunchStarted":
         """Announce the launch and refuse to invent its prompt."""
         from .host import _validate_timeout
 
@@ -6318,6 +6350,20 @@ class Reply:
     """
     body: str
     """For an ungated read, all output read, echo line and terminator absent, raw; "" when gated."""
+    begin_ending: str | None = None
+    """The folded ending of the BEGIN line the loop saw; ``None`` when it saw none."""
+
+
+@dataclass(frozen=True)
+class LaunchStarted:
+    """An application launch that reached its prompt."""
+
+    line_ending: str
+    r"""The line ending each of the application's replies loses at its end, as a command's does.
+
+    The ending the launch's BEGIN line showed; for a launch read without one,
+    the ending the session's terminal mapping leaves (``_line_ending_of``).
+    """
 
 
 @dataclass(frozen=True)

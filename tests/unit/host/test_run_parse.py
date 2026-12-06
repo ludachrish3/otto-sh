@@ -144,5 +144,4 @@ async def test_run_and_an_app_shell_give_the_same_parsed_value(host):
     async with PyRepl(host) as py:
         typed = await py.cmd("print('1 ann')", parse=Row)
     assert typed.parsed == ran.parsed == Row(id=1, name="ann")
-    assert ran.output == "1 ann"
-    assert "1 ann" in typed.output  # cmd's text is not reduced here
+    assert typed.output == ran.output == "1 ann"

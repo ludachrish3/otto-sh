@@ -9,7 +9,13 @@ import pytest
 
 from otto.host import app_shell as app_shell_mod
 from otto.host import session as session_mod
-from otto.host.command_frame import BashFrame, RawFrame, ZephyrFrame, _launch_is_bracketed
+from otto.host.command_frame import (
+    BashFrame,
+    RawFrame,
+    ZephyrFrame,
+    _launch_is_bracketed,
+    begin_line_ending,
+)
 from otto.host.errors import UntypableCommandError
 from otto.host.host import _validate_timeout
 from otto.host.output_codec import is_bounded
@@ -19,6 +25,7 @@ from otto.host.session import (
     CommandResult,
     DeclinedSession,
     ExecOutput,
+    LaunchStarted,
     ReplyEnd,
     identity_fold,
 )
@@ -125,6 +132,17 @@ def _b(s) -> str:
     return f"{s.markers.begin}\r\n"
 
 
+def _started_after_fed_begin(s) -> LaunchStarted:
+    """The start a bracketed launch reports after ``_b(s)``: its BEGIN line's ending, folded."""
+    folded = s._undo_terminal_mapping(_b(s))
+    return LaunchStarted(begin_line_ending(folded, len(s.markers.begin)))
+
+
+def _started_bare(s) -> LaunchStarted:
+    """The start a bare launch reports: the ending the session's terminal mapping leaves."""
+    return LaunchStarted(s._line_ending_of(None))
+
+
 def _end(s, code: int) -> str:
     return end_record(s.markers, code) + "\r\n"
 
@@ -162,7 +180,7 @@ async def test_text_before_begin_is_never_taken_for_the_prompt():
     logged: list[str] = []
     for chunk in ("vagrant@fake:~$ > ", _b(s), "Welcome\r\n> "):
         s.feed(chunk)
-    assert await _launch(s, r"> ", logged) is None
+    assert await _launch(s, r"> ", logged) == _started_after_fed_begin(s)
     assert logged == ["Welcome"]
     assert s._reader.unmatched == ""
 
@@ -174,14 +192,14 @@ async def test_text_before_begin_is_never_taken_for_the_prompt():
 async def test_a_prompt_keeps_its_own_numbered_and_named_groups(prompt, text):
     s = await _launch_session()
     s.feed(_b(s) + text)
-    assert await _launch(s, prompt) is None
+    assert await _launch(s, prompt) == _started_after_fed_begin(s)
 
 
 @pytest.mark.asyncio
 async def test_what_arrives_after_the_prompt_stays_unread():
     s = await _launch_session()
     s.feed(_b(s) + "app> early")
-    assert await _launch(s, r"app> ") is None
+    assert await _launch(s, r"app> ") == _started_after_fed_begin(s)
     assert s._reader.unmatched == "early"
 
 
@@ -216,7 +234,7 @@ async def test_a_read_that_holds_the_prompt_and_the_end_record_has_ended():
 async def test_an_unanchored_prompt_before_the_end_record_has_started():
     s = await _launch_session()
     s.feed(_b(s) + "mysql> " + _end(s, 0))
-    assert await _launch(s, r"mysql> ") is None
+    assert await _launch(s, r"mysql> ") == _started_after_fed_begin(s)
     assert s._reader.unmatched == _end(s, 0)
 
 
@@ -225,7 +243,7 @@ async def test_the_started_path_logs_the_banner_lines_and_not_the_prompt():
     s = await _launch_session()
     logged: list[str] = []
     s.feed(_b(s) + "Welcome\r\nType help.\r\nmysql> ")
-    assert await _launch(s, PROMPT, logged) is None
+    assert await _launch(s, PROMPT, logged) == _started_after_fed_begin(s)
     assert logged == ["Welcome", "Type help."]
 
 
@@ -269,7 +287,7 @@ async def test_a_frame_that_cannot_bracket_types_the_bare_line():
         session_kw={"command_frame": Unbracketed()}, app_greets=True, app_banner="hi\n"
     )
     logged: list[str] = []
-    assert await _launch(s, PROMPT, logged) is None
+    assert await _launch(s, PROMPT, logged) == _started_bare(s)
     assert s.shell.writes[-1] == "mysql\n"
     assert logged == ["hi"]
 
@@ -280,7 +298,7 @@ async def test_a_frame_that_never_set_the_attribute_types_the_bare_line_and_logs
     await s.send("python3\n")
     await s.enter_frame(frame=ZephyrFrame())
     logged: list[str] = []
-    assert await _launch(s, PROMPT, logged) is None
+    assert await _launch(s, PROMPT, logged) == _started_bare(s)
     assert s.shell.writes[-1] == "mysql\n"
     assert logged[-1:] == ["\x1b[1;31mhi\x1b[m"]
 
@@ -326,7 +344,8 @@ async def test_the_frame_entered_decides_not_the_frame_the_session_landed_in():
 @pytest.mark.asyncio
 async def test_on_a_pipe_the_launch_is_typed_as_one_quoted_word():
     s = await _launch_session(session_kw={"terminal": False}, app_greets=True)
-    assert await _launch(s, PROMPT) is None
+    # The fake ends its own BEGIN line in "\n", which no mapping changes.
+    assert await _launch(s, PROMPT) == LaunchStarted("\n")
     assert s.shell.writes[-1] == BashFrame().frame("\\eval 'mysql'", m=s.markers)
 
 
@@ -428,7 +447,8 @@ async def test_a_handler_that_raises_on_the_launch_started_record_leaves_the_ses
 @pytest.mark.asyncio
 async def test_a_started_launch_leaves_the_session_unflagged_when_its_log_is_delivered():
     s = await _launch_session(app_greets=True)
-    assert await _launch(s, PROMPT) is None
+    # The fake ends its own BEGIN line in "\n", which no mapping changes.
+    assert await _launch(s, PROMPT) == LaunchStarted("\n")
     assert not s._needs_recovery
 
 
@@ -499,7 +519,9 @@ async def test_the_launch_logs_its_bare_command_and_no_marker():
     session, inner, commands, outputs = await app_session(
         DialectShell(app_launch="mysql\n", app_prompt="mysql> ", app_banner="Welcome\n")
     )
-    assert await session._launch("mysql", started=PROMPT, framed=True, timeout=5.0) is None
+    assert await session._launch(
+        "mysql", started=PROMPT, framed=True, timeout=5.0
+    ) == LaunchStarted("\n")
     assert commands == [("mysql", LogMode.NORMAL)]
     assert outputs == [("Welcome", LogMode.NORMAL)]
     assert "__OTTO_" not in repr(commands + outputs)

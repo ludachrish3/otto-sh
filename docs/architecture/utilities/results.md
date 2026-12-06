@@ -95,6 +95,25 @@ docker daemon copies them: otto runs it as `sh -c 'exec 2>&1; <command>'`,
 so the image needs `sh`, as it always has. The bytes are decoded as UTF-8, with any invalid byte
 replaced.
 
+An application shell's {meth}`~otto.host.app_shell.AppShell.cmd` follows the
+same rule. Its {class}`~otto.result.ShellResult`'s `output` is what the
+application printed between your line and its next prompt, with exactly one
+trailing line end removed, made by the same function as a `run()`'s
+({meth}`~otto.host.command_frame.CommandFrame.output_of`). For the same text,
+`cmd()` and `run()` give the same `output`. Colour and other escape sequences
+are kept, as in a `run()`'s `output`. What `parse=` receives, the
+`output` of an {class}`~otto.host.app_shell.AppShellExitedError`, and the
+deprecated `value` of a result without `parse=` are this same text. In
+earlier releases, `cmd()` kept the trailing line end and removed escape sequences. To
+remove colour, turn it off in the application if it has a switch for that
+(`--color=never`, `NO_COLOR=1`), or remove it from the text yourself:
+
+```python
+import re
+
+plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+```
+
 The Zephyr frames (`zephyr` and `zephyr-serial`, and the `zephyr-inline`
 example frame for Zephyr 2.7) follow the same rule. They remove exactly what
 the Zephyr shell adds — its prompt lines, the `retval` (or 2.7's

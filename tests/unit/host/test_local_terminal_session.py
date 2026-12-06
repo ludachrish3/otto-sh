@@ -33,7 +33,12 @@ from otto.host import session as session_module
 from otto.host.errors import UnsupportedOnUserlandError, UnsupportedOptionError
 from otto.host.host import _EXEC_REAP_TIMEOUT
 from otto.host.local_host import LocalHost
-from otto.host.session import LocalSession, typed_line_budget, typed_line_ceiling
+from otto.host.session import (
+    LaunchStarted,
+    LocalSession,
+    typed_line_budget,
+    typed_line_ceiling,
+)
 from otto.utils import Status, wait_for, wait_for_async
 from scripts.process_group import process_state
 from tests.conftest import active_context
@@ -556,7 +561,7 @@ class _Py(AppShell):
 @pytest.mark.asyncio
 async def test_an_app_shell_s_session_reads_a_terminal(host: LocalHost) -> None:
     async with _Py(host, timeout=10.0) as py:
-        assert (await py.cmd("import os; print(os.isatty(0))")).output == "True\n"
+        assert (await py.cmd("import os; print(os.isatty(0))")).output == "True"
 
 
 @pytest.mark.parametrize("secret", [False, True])
@@ -648,7 +653,7 @@ async def test_an_app_shell_cmd_one_over_the_ceiling_is_refused_and_nothing_is_t
         assert typed == []
         # One under: the line arrives whole (the newline makes it one over the text).
         n = _ceiling() - 1 - len("len('')")
-        assert (await py.cmd(f"len('{'z' * n}')")).output == f"{n}\n"
+        assert (await py.cmd(f"len('{'z' * n}')")).output == f"{n}"
 
 
 @pytest.mark.asyncio
@@ -699,7 +704,7 @@ async def test_a_launch_is_judged_as_typed_framed_or_bare(
     prompted = await tty._launch(
         _launch_of(most), started=re.compile(r"ok> \Z"), framed=framed, timeout=10.0
     )
-    assert prompted is None
+    assert isinstance(prompted, LaunchStarted)
     assert any(_launch_of(most) in data for data in typed)
 
 
@@ -908,4 +913,4 @@ async def test_an_expects_answer_too_long_for_a_local_terminal_is_refused_before
             )
         assert typed == []
         assert answer not in str(refused.value)
-        assert (await py.cmd("1 + 1")).output == "2\n"
+        assert (await py.cmd("1 + 1")).output == "2"

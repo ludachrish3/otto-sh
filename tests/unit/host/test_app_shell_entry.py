@@ -275,7 +275,7 @@ async def _one_run(kind: str) -> tuple[str, list[str], list[str]]:
 @pytest.mark.asyncio
 async def test_the_same_input_behaves_the_same_on_a_session_and_on_a_host():
     on_session = await _one_run("session")
-    assert on_session[0] == "1\n"
+    assert on_session[0] == "1"
     assert await _one_run("host") == on_session
 
 
