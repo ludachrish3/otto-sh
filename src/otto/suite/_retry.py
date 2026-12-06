@@ -91,14 +91,51 @@ class _AttemptTimeout(BaseException):
     """
 
 
-def _effective_timeout(item: pytest.Item) -> float | None:
-    """Resolve the item's per-test timeout: closest ``timeout`` marker, else ini.
+def _timeout_settings(item: pytest.Item) -> Any:
+    """Return pytest-timeout's settings for *item*, or ``None`` when it is not active.
 
-    pytest-timeout accepts both marker forms — ``timeout(5)`` and
-    ``timeout(timeout=5)`` (the keyword shape is how ``func_only``/``method``
-    are combined with a budget) — so both are honored here; reading only
-    ``args`` silently un-bounded every keyword-marked retry (interim review,
-    finding 1).
+    The one reading of an item's per-test timeout: the closest ``timeout``
+    marker in either form (``timeout(5)``, ``timeout(timeout=5)``), else
+    ``--timeout``, ``PYTEST_TIMEOUT`` and the ini, in pytest-timeout's own
+    order. It goes through pytest-timeout's resolver, which is private but is
+    the one place those forms and defaults are decided. A retried attempt
+    (:func:`_effective_timeout`) and a repeated iteration's re-armed timer
+    (``OttoPlugin._rearm_timeout``) both read it, so the two never disagree
+    on a test's budget.
+    """
+    if not hasattr(item.config, "_env_timeout"):
+        return None  # pytest-timeout is not loaded: its configure hook never ran
+    from pytest_timeout import _get_item_settings
+
+    try:
+        return _get_item_settings(item)
+    except (TypeError, ValueError):
+        return None  # a malformed marker, which pytest-timeout reports itself
+
+
+def _effective_timeout(item: pytest.Item) -> float | None:
+    """Return the item's per-test timeout budget in seconds, ``None`` for none.
+
+    Read through :func:`_timeout_settings`; a zero or negative budget is none.
+    Without pytest-timeout (``-p no:timeout``) there are no settings to read,
+    but a retried attempt is still bounded by the item's own ``timeout``
+    marker, as it always was: :func:`_marker_timeout` reads it.
+    """
+    if not hasattr(item.config, "_env_timeout"):
+        timeout = _marker_timeout(item)
+    else:
+        settings = _timeout_settings(item)
+        timeout = settings.timeout if settings is not None else None
+    return timeout if timeout and timeout > 0 else None
+
+
+def _marker_timeout(item: pytest.Item) -> float | None:
+    """Read the closest ``timeout`` marker's budget, in either form, without pytest-timeout.
+
+    ``timeout(5)`` or ``timeout(timeout=5)``; with no budget in the marker,
+    the ini ``timeout`` when something registered it. pytest-timeout is the
+    one that registers it, so without it that is normally none. A value
+    that is not a number is no budget.
     """
     marker = item.get_closest_marker("timeout")
     candidate: Any = None
@@ -110,10 +147,9 @@ def _effective_timeout(item: pytest.Item) -> float | None:
         except (KeyError, ValueError):
             return None
     try:
-        timeout = float(candidate) if candidate is not None else None
+        return float(candidate) if candidate not in (None, "") else None
     except (TypeError, ValueError):
         return None
-    return timeout if timeout and timeout > 0 else None
 
 
 @contextmanager
