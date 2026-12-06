@@ -1173,18 +1173,52 @@ def test_run_tests_no_match_raises_no_tests_matched_error(monkeypatch):
 
 
 def test_run_tests_empty_options_raises(monkeypatch):
-    """No names AND no markers must refuse, not run every test.
+    """No names, no markers and no ``all_tests`` must refuse, not run every test.
 
-    The CLI guards this (it refuses at parse time without a name or -m);
-    the library must guard it too so a bare run_tests() can never silently
-    match every test in every project.
+    The CLI guards this (it refuses at parse time without a name, -m or
+    --all); the library must guard it too so a bare run_tests() can never
+    silently match every test in every project.
     """
 
     # Guard fires before any project read, but stub the root so a regression can't run pytest.
     patch_bootstrap(monkeypatch, [])
 
-    with pytest.raises(ValueError, match=r"at least one test name or run_options\.markers"):
+    with pytest.raises(
+        ValueError, match=r"at least one test name, run_options\.markers, or all_tests=True"
+    ):
         run_tests()
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [{"names": ["test_alpha"]}, {"run_options": RunOptions(markers="slow")}],
+    ids=["names", "markers"],
+)
+def test_run_tests_all_tests_refuses_a_selection_it_would_override(monkeypatch, selection):
+    """``all_tests`` runs every test, so a name or marker beside it would be ignored."""
+    patch_bootstrap(monkeypatch, [])
+
+    with pytest.raises(ValueError, match="all_tests runs every test"):
+        run_tests(all_tests=True, **selection)
+
+
+def test_run_tests_all_tests_runs_every_test(one_project, tmp_path):
+    """``all_tests=True`` runs every collected test, in every file and class."""
+    import xml.etree.ElementTree as ET
+
+    one_project(
+        files={
+            "tests/test_all_a.py": "def test_one():\n    pass\n\ndef test_two():\n    pass\n",
+            "tests/test_all_b.py": "class TestB:\n    def test_three(self):\n        pass\n",
+        }
+    )
+    out = tmp_path / "out"
+    out.mkdir()
+    result = run_tests(all_tests=True, output_dir=out)
+    assert result.passed, f"exit_code={result.exit_code}"
+    junit = ET.parse(out / "junit.xml")  # noqa: S314 — written by this run's own session
+    ran = {case.get("name") for case in junit.iter("testcase")}
+    assert ran == {"test_one", "test_two", "test_three"}
 
 
 def test_run_tests_marker_alone_raises_when_no_project_matches(monkeypatch):

@@ -30,6 +30,7 @@ The capture comes from the docs' example project, `acme`, so its flags are
 
 ```text
 otto test [OPTIONS] [NAMES...]
+otto test --all [OPTIONS]
 otto test --list-tests [NAMES...] [--markers EXPR]
 otto test --list-markers
 ```
@@ -38,9 +39,12 @@ otto test --list-markers
   (`test_reboot`), a class name (`TestDevice`, every test in it) or both
   (`TestDevice::test_reboot`). Each name is looked up in every project that
   takes part in the run ({ref}`project-scope`). {doc}`selection` has the forms and how they match.
-- **A run needs a name or `-m`.** With neither, `otto test` exits 2 with
-  `otto test needs at least one test name or -m EXPR`. `-m` alone selects by
-  marker; with names, it narrows the named tests.
+- **A run needs a name, `-m` or `--all`.** With none of them, `otto test`
+  exits 2 with `otto test needs a test name, -m EXPR, or --all to run every
+  test`, so a bare `otto test` never starts a whole run by accident. `-m`
+  alone selects by marker; with names, it narrows the named tests. `--all`
+  runs every test and takes no names and no `-m`
+  ({ref}`run-every-test`).
 - **Options and names mix freely.** `otto test TestDevice --firmware 2.1` and
   `otto test --firmware 2.1 TestDevice` are the same command.
 - **`--help` and the `--list-*` flags** answer and exit before that check, so
@@ -86,6 +90,7 @@ otto --lab my_lab test TestDevice                     # every test in TestDevice
 otto --lab my_lab test TestDevice --firmware 2.1      # with a registered flag
 otto --lab my_lab test test_login TestB::test_plain   # a test by name, any class; one test in TestB
 otto --lab my_lab test -m "not integration"           # by marker expression
+otto --lab my_lab test --all                          # every test
 otto --lab my_lab test TestDevice -m slow             # TestDevice's tests marked slow
 otto test --list-tests                                # every test, grouped
 otto test --list-tests --markers slow TestDevice      # what that selection would run
@@ -97,14 +102,15 @@ otto --lab my_lab -n test TestDevice                  # dry run: what would run,
 
 ### Running every test
 
-`otto test` needs a name or a marker expression. To run every collected test,
-give an expression that is always true:
+`--all` runs every test of every project that takes part in the run:
 
 ```bash
-otto --lab my_lab test -m "otto_all or not otto_all"
+otto --lab my_lab test --all
 ```
 
-The expression is always true, so every collected test runs.
+It takes no names and no `-m`: with either, `otto test` exits 2, since
+`--all` would ignore them. A bare `otto test` runs nothing; it exits 2 and
+names `--all`.
 
 Names tab-complete; see {doc}`selection`. Tests can also run from Python,
 without the command line; see
@@ -117,6 +123,7 @@ under Extend.
 | ------ | ------- | ----------- |
 | `--list-tests` | | List what the names and `--markers` select, grouped by project, module and class, and exit |
 | `--list-markers` | | List each project's own markers, then otto's built-in markers and pytest's and its plugins', and exit |
+| `--all` | | Run every test of every project that takes part; takes no names and no `--markers` ({ref}`run-every-test`) |
 | `--markers, -m EXPR` | `""` | Pytest marker expression (e.g. `"not integration"`). Narrows the named tests, or selects on its own when no name is given |
 | `--random / --no-random` | on | Shuffle test order (pytest-randomly); the seed is logged at session start. `--no-random` runs tests in collection order |
 | `--seed N` | drawn | Fix the random-order seed to reproduce a previous run's order (implies `--random`; refused with `--no-random`) |

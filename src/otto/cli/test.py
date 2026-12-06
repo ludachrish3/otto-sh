@@ -3,6 +3,7 @@
 ``otto test`` is one command::
 
     otto test [NAMES...] [-m EXPR] [run flags] [test options]
+    otto test --all [run flags] [test options]
     otto test --list-tests [NAMES...] [-m EXPR]
     otto test --list-markers
 
@@ -13,8 +14,10 @@ in a ``not searched`` line, and ``-I <project>`` brings it back).
 module or project (every parametrization of it); ``TestDevice`` selects every
 test in every class of that name; ``TestDevice::test_reboot`` selects that
 test in every such class. ``-m EXPR`` narrows the named tests, or, with no
-names, selects on its own. A run needs at least one name or ``-m``. An
-unknown name is a usage error with did-you-mean suggestions.
+names, selects on its own. ``--all`` runs every test, and takes no names
+and no ``-m``. A run needs a name, ``-m`` or ``--all``: a bare ``otto test``
+is refused rather than starting a whole run by accident. An unknown name is
+a usage error with did-you-mean suggestions.
 
 Options and names mix freely: ``otto test TestDevice --iterations 5`` and
 ``otto test --iterations 5 TestDevice`` are the same command.
@@ -46,6 +49,9 @@ parsed, before any test runs.
 ``--list-markers``  List the markers available to ``-m`` and exit.
 
 **Run flags**
+
+``--all``
+    Run every test of every project taking part. Takes no names and no ``-m``.
 
 ``--markers / -m EXPRESSION``
     pytest ``-m`` marker expression applied after collection.
@@ -194,7 +200,7 @@ if TYPE_CHECKING:
     from .invoke import LeafOptions
 
 
-TEST_HELP = "Run tests by name or marker expression."
+TEST_HELP = "Run tests by name, by marker expression, or all of them."
 """The one-line help ``otto --help`` and ``otto test --help`` both show."""
 
 TEST_COMMAND = "test"
@@ -516,6 +522,16 @@ def _run_flags(  # noqa: PLR0913 — one parameter per run flag, by design
             ),
         ),
     ] = False,
+    all_tests: Annotated[
+        bool,
+        typer.Option(
+            "--all",
+            help=(
+                "Run every test of every project taking part. Takes no names and no "
+                "--markers; a bare otto test runs nothing."
+            ),
+        ),
+    ] = False,
     markers: Annotated[
         str,
         typer.Option(
@@ -732,6 +748,12 @@ def _flag_name(param: inspect.Parameter) -> str:
     return next(s for s in flag_spellings(param) if s.startswith("--"))
 
 
+def _check_all(params: "dict[str, Any]") -> None:
+    """Refuse ``--all`` beside names or ``-m``: it runs every test, so either would be ignored."""
+    if params.get("all_tests") and (params.get("names") or params.get("markers")):
+        raise UsageError("--all runs every test: give it no test names and no -m")
+
+
 def _check_selection(ctx: Any, params: "dict[str, Any]") -> None:
     """Refuse a contradiction in the parsed arguments alone: no lab, no side effect.
 
@@ -745,8 +767,12 @@ def _check_selection(ctx: Any, params: "dict[str, Any]") -> None:
     from ..suite.run import RUN_OPTIONS_KEY, RunOptions
     from .invoke import usage_error_from
 
-    if not params.get("names") and not params.get("markers"):
-        raise UsageError("otto test needs at least one test name or -m EXPR (see otto test --help)")
+    _check_all(params)
+    if not params.get("names") and not params.get("markers") and not params.get("all_tests"):
+        raise UsageError(
+            "otto test needs a test name, -m EXPR, or --all to run every test "
+            "(see otto test --help)"
+        )
     fields = {name: params[name] for name in _RUN_FIELD_NAMES if name in params}
     for name in _PATH_FIELD_NAMES:
         # ctx.params still holds click's raw string for a Path flag: Typer's
@@ -780,6 +806,7 @@ class _OttoTestCommand(TyperCommand):
         params = ctx.params
         try:
             if params.get("list_tests"):
+                _check_all(params)
                 names = list(params.get("names") or [])
                 from .. import bootstrap
 
@@ -851,7 +878,12 @@ def _run(ctx: typer.Context, names: "list[str]", prepared: "LeafOptions") -> Non
     from ..suite.selection import UnknownSelectionError
 
     try:
-        result = run_tests(names=names, run_options=run_options, output_dir=otto_ctx.output_dir)
+        result = run_tests(
+            names=names,
+            all_tests=bool(ctx.params.get("all_tests")),
+            run_options=run_options,
+            output_dir=otto_ctx.output_dir,
+        )
     except (OptionsValidationError, DestinationError) as e:
         raise usage_error_from(e, flags=RUN_FLAGS) from e
     except UnknownSelectionError as e:
@@ -885,7 +917,7 @@ RUN_FLAGS: "dict[str, str]" = _run_flag_map()
 
 # The run flags that are RunOptions fields (the two --list-* flags are not).
 _RUN_FIELD_NAMES = frozenset(
-    p.name for p in _run_params() if p.name not in {"list_markers", "list_tests"}
+    p.name for p in _run_params() if p.name not in {"list_markers", "list_tests", "all_tests"}
 )
 
 

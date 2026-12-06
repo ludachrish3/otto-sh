@@ -77,7 +77,9 @@ def register_builtin_commands() -> None:
         async_leaves=True,
     )
     register_cli_command(
-        "test", "otto.cli.test:test_app", help="Run tests by name or marker expression."
+        "test",
+        "otto.cli.test:test_app",
+        help="Run tests by name, by marker expression, or all of them.",
     )
     register_cli_command(
         "docker",

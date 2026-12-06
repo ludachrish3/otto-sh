@@ -6602,7 +6602,7 @@ abstract	otto.suite:UnknownSelectionError	-
 name	otto.suite:prepare_run	function
 call	otto.suite:prepare_run	sync	PK:opts:- KO:dry_run:B:false
 name	otto.suite:run_tests	function
-call	otto.suite:run_tests	sync	KO:names:N KO:run_options:O KO:options:N KO:output_dir:N
+call	otto.suite:run_tests	sync	KO:names:N KO:all_tests:B:false KO:run_options:O KO:options:N KO:output_dir:N
 name	otto.testing:EXACT_OUTPUT_CASES	value
 name	otto.testing:OutputCase	class
 mro	otto.testing:OutputCase	-
@@ -7086,7 +7086,7 @@ call	otto:register_session_setup	sync	PK:name:- PK:fn:- KO:overwrite:B:false
 name	otto:run_on_all_hosts	function
 call	otto:run_on_all_hosts	coroutine	PK:cmds:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:timeout:F:0x1.e000000000000p+4 KO:include_containers:B:false KO:include_local:B:false VK:overrides:-
 name	otto:run_tests	function
-call	otto:run_tests	sync	KO:names:N KO:run_options:O KO:options:N KO:output_dir:N
+call	otto:run_tests	sync	KO:names:N KO:all_tests:B:false KO:run_options:O KO:options:N KO:output_dir:N
 name	otto:try_get_context	function
 call	otto:try_get_context	sync	-
 name	otto:use_options	function

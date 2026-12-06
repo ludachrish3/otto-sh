@@ -477,8 +477,11 @@ for junit in result.junit_paths:
   one pytest session per project with a match, on the matched tests only, and
   folds the results into one `SuiteRunResult`. Tests run in collection order
   when `random_order=False`.
-- **A name or a marker expression is required.** Called with neither names
-  nor `run_options.markers`, `run_tests` raises `ValueError`.
+- **A name, a marker expression or `all_tests=True` is required.**
+  `all_tests=True` runs every test of every project taking part, like
+  `otto test --all`, and takes no names and no `run_options.markers`. Called
+  with none of the three, or with `all_tests=True` beside names or markers,
+  `run_tests` raises `ValueError`.
 - **`options=`** takes an instance of any options class
   ({doc}`../setup/options-classes`); tests read it with `ctx.options(Cls)`, and every
   other class with a field of the same
@@ -571,7 +574,7 @@ fail; hand it to a thread instead:
 ```python
 import asyncio
 
-result = await asyncio.to_thread(otto.run_tests, ["TestDevice"])
+result = await asyncio.to_thread(otto.run_tests, names=["TestDevice"])
 ```
 
 ### Exceptions

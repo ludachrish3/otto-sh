@@ -92,6 +92,7 @@ otto --lab example_lab test TestExample
 otto --lab example_lab test TestExample --firmware 2.1
 otto --lab example_lab test test_reachable     # a test by name, whatever its class
 otto --lab example_lab test -m "not integration"   # by marker expression
+otto --lab example_lab test --all                  # every test
 otto test --list-tests                # every test, grouped by project, module and class
 otto test --list-tests TestExample    # the tests in TestExample only
 otto test --list-markers              # markers available to --markers
