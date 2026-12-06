@@ -47,6 +47,9 @@ if [ "$gcno_count" -ne 2 ]; then
     exit 1
 fi
 
-docker build -q -t "$RUNTIME_IMAGE" "$HERE/docker" >/dev/null
+# --platform: the base is an arm64-only image. Without it BuildKit resolves
+# arm64v8/ubuntu:22.04 for the HOST's platform, which on an x86_64 dev VM is
+# "no match for platform in manifest" even with the image present locally.
+docker build -q --platform linux/arm64 -t "$RUNTIME_IMAGE" "$HERE/docker" >/dev/null
 docker save -o "$BUILD/otto-cov-ctr-runtime.tar" "$RUNTIME_IMAGE"
 echo "built: $BUILD/counter ($gcno_count .gcno), $RUNTIME_IMAGE -> $BUILD/otto-cov-ctr-runtime.tar"

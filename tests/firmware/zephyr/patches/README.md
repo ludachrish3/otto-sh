@@ -52,9 +52,9 @@ Verification (2026-07-02, dev VM, patched trees):
 - 2.7: FAT branch compile-verified for `mps2_an385` (the bed's only 2.7
   config is FAT); the littlefs hunk is shape-identical to 3.7's
   QEMU-verified one.
-- Both patches `git apply` cleanly onto pristine `v2.7-branch` /
-  `v3.7-branch` trees and pass the provisioner's reverse-check idempotency
-  path.
+- Both patches `git apply` cleanly onto pristine `v2.7.6` /
+  `v3.7.2` trees (the release tags both provisioners pin) and pass the
+  provisioner's reverse-check idempotency path.
 
 ## `v3_7-socket-service-stale-revents.patch`
 
@@ -101,7 +101,7 @@ Verification (2026-11-27 UTC, `zephyr37_fat` on the bed, each step timed):
 
 With the patch the guest logs one `Telnet client already connected` line
 for every refused connection and no `Telnet accept error` or `Out of
-buffers` line. The patch applies cleanly to the `v3.7-branch` tree both
+buffers` line. The patch applies cleanly to the `v3.7.2` tree both
 provisioners use and passes the reverse-check path.
 
 ## `v3_7-shell-telnet-stale-client-event.patch`
@@ -146,6 +146,6 @@ The fatal order itself could not be produced on demand: in 37 rounds on the
 stock guest a failed send was never followed by the closed socket's event.
 So the patch is verified by reading the code against the journal of the one
 occurrence, and by the patched guests behaving as the stock ones did in
-every case above. The patch applies cleanly to the `v3.7-branch` tree both
+every case above. The patch applies cleanly to the `v3.7.2` tree both
 provisioners use, on top of the other `v3_7-` patches, and passes the
 reverse-check path.
