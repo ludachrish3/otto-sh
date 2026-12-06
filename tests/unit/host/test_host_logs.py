@@ -305,6 +305,35 @@ async def test_a_product_debug_failure_reports_but_the_other_products_still_run(
 
 
 @pytest.mark.asyncio
+async def test_a_glob_the_host_never_answered_fails_that_haul_and_the_walk_goes_on(
+    recording_host, tmp_path, monkeypatch
+):
+    """``glob`` raises HostUnreachableError when the host gives no answer; the
+    haul turns that into its own failure instead of letting it end the walk
+    over the remaining products."""
+    from otto.host.errors import HostUnreachableError
+
+    async def unanswered(pattern, *args, **kwargs):
+        raise HostUnreachableError(f"no answer listing {pattern}")
+
+    monkeypatch.setattr(recording_host, "glob", unanswered)
+    events = []
+    a = _LoggingProduct("a", events)
+    a.debug_log_globs = ["/logs/*.txt"]
+    b = _LoggingProduct("b", events)
+    b.debug_log_globs = ["/logs/b.log"]
+    recording_host.products = [a, b]
+
+    result = await recording_host.get_product_logs(dest=tmp_path)
+
+    assert not result.is_ok
+    assert "product 'a'" in result.msg
+    assert "no answer listing /logs/*.txt" in result.msg
+    b_debug = tmp_path / "logs" / recording_host.id / "b" / "debug"
+    assert ([Path("/logs/b.log")], b_debug) in recording_host.get_calls
+
+
+@pytest.mark.asyncio
 async def test_product_log_failure_does_not_stop_the_remaining_products(recording_host, tmp_path):
     """Best-effort: every product is asked, the FIRST failure is what returns.
 
