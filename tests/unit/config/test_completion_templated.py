@@ -229,11 +229,7 @@ def test_lab_names_come_back_when_the_host_summaries_time_out(
     so the names worker, which loads nothing, always finishes first.
     """
 
-    def wait(thread: threading.Thread, _deadline: float) -> None:
-        while thread.is_alive() and not gate.entered.is_set():
-            thread.join(0.01)
-
-    monkeypatch.setattr(cc, "_await_worker", wait)
+    expire_when(monkeypatch, gate.entered)
     sut, legacy = _legacy_project(tmp_path / "sut", gate, backend="legacy-slow")
     payload = _rebuild([sut])  # the host enumeration runs first, and times out in a load
     assert legacy.loads, "control: the host summaries loaded a lab"
@@ -267,11 +263,12 @@ def _counting_deadline(monkeypatch: pytest.MonkeyPatch, gate: "_Gate") -> "list[
     counts the deadlines a TAB can cost, never their wall-clock length.
     """
     waited: list[threading.Thread] = []
+    expire_when(monkeypatch, lambda: gate.entered.is_set() and not gate.release.is_set())
+    fire = cc._await_worker
 
-    def wait(thread: threading.Thread, _deadline: float) -> None:
+    def wait(thread: threading.Thread, deadline: float) -> None:
         waited.append(thread)
-        while thread.is_alive() and not (gate.entered.is_set() and not gate.release.is_set()):
-            thread.join(0.01)
+        fire(thread, deadline)
 
     monkeypatch.setattr(cc, "_await_worker", wait)
     return waited
@@ -965,6 +962,7 @@ def test_deadline_during_the_first_inventory_never_starts_the_second(
 
 _ONLY_INVENTORY_TAB = """
 import json, sys, threading
+import pytest
 sys.argv = ["otto"]
 from otto.inventory.registry import register_inventory_backend
 from otto.models.base import OttoModel
@@ -1006,7 +1004,7 @@ def then_say(name):
 for name in workers:  # the names worker blocks; its give-up is the host enumeration's too
     setattr(cc, name, then_say(name))
 # The deadline passes once the discovery is blocked (tests/_fixtures/completion_deadline.py).
-cc._await_worker = lambda thread, deadline: entered.wait(60)
+expire_when(pytest.MonkeyPatch(), entered)
 from otto.cli.main import entry
 try:
     entry()
