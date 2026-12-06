@@ -173,7 +173,9 @@ markers, reporting) and two plugins layer on otto's concerns:
   the first flake. Setup and teardown run once around the repeated call
   phase, so no fixture re-fires per iteration; the protocol hook re-points
   `test_dir` at an `iteration_N` subdirectory itself, giving each repeat its
-  own artifacts.
+  own artifacts. It also restarts pytest-timeout's item-wide timer before
+  each later iteration, so a `timeout` marker bounds each iteration rather
+  than all of them together.
 - **Retry**: `@pytest.mark.retry(n)` re-runs a failing test in place.
 - **Per-loop host cleanup**: `OttoPlugin` names each pytest-asyncio runner's
   loop, holds a cleanup boundary on it for the runner's scope, and, just

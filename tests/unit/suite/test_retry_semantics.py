@@ -516,13 +516,18 @@ def test_the_dev_conftest_wires_retry_as_a_hookwrapper():
 
 
 class _StubConfig:
-    def __init__(self, ini):
-        self._ini = ini
+    """What pytest-timeout's configure hook leaves on the config: the run-wide
+    budget it read from ``--timeout``, ``PYTEST_TIMEOUT`` or the ini (*ini*;
+    one it could not read counts as none)."""
 
-    def getini(self, name):
-        if self._ini is None:
-            raise ValueError(f"unknown configuration value: {name!r}")
-        return self._ini
+    def __init__(self, ini):
+        try:
+            self._env_timeout = float(ini) if ini is not None else None
+        except ValueError:
+            self._env_timeout = None
+        self._env_timeout_method = None
+        self._env_timeout_func_only = False
+        self._env_timeout_disable_debugger_detection = False
 
 
 class _StubMarker:
@@ -532,7 +537,7 @@ class _StubMarker:
 
 
 class _StubItem:
-    """Duck-typed stand-in: exactly the item surface _effective_timeout reads."""
+    """Duck-typed stand-in: exactly the item surface pytest-timeout's resolver reads."""
 
     def __init__(self, marker=None, ini=None):
         self._marker = marker
@@ -571,6 +576,15 @@ def test_effective_timeout_reads_both_marker_forms_and_the_ini(marker, ini, expe
     from otto.suite._retry import _effective_timeout
 
     assert _effective_timeout(_StubItem(marker, ini)) == expected
+
+
+def test_effective_timeout_is_none_when_pytest_timeout_is_not_loaded():
+    """No configure hook ran, so there is no budget, whatever the marker says."""
+    from otto.suite._retry import _effective_timeout
+
+    item = _StubItem(_StubMarker(args=(5,)), None)
+    del item.config._env_timeout
+    assert _effective_timeout(item) is None
 
 
 def test_attempt_alarm_is_inert_off_the_main_thread():
