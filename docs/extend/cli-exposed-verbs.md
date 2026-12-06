@@ -179,9 +179,13 @@ src_files: Annotated[list[Path] | Path, Arg(elem_type=Path, remote_path="any")]
 dest_dir: Annotated[Path, Arg(remote_path="dir")]
 ```
 
-The marker only affects tab completion — see
+The marker affects tab completion — see
 [Remote path completion](../cli/shell-completion.md#remote-path-completion) for what
-completion offers and when it stays quiet.  It is rejected on a comma-list or
+completion offers and when it stays quiet — and turns off the local check a
+`Path` parameter otherwise gets: an unmarked `Path` that exists on the machine
+running otto must be readable there, which says nothing about a path on the
+host (`put f.txt /root/` would be refused because your own `/root` is
+unreadable).  It is rejected on a comma-list or
 `key=value` option (which render as a single string the completer can't split);
 make a completable path list a positional list parameter with
 `Arg(remote_path=...)` instead.
