@@ -112,6 +112,12 @@ it.
 - A `site` or `rack` written as digits is an integer on the host.
 - A key the host's family does not have never matches: `docker_capable` on an
   embedded host, `filesystem` on a unix host.
+- Under `--lab a+b`, a host both labs define is the later lab's copy, so its
+  `source_lab` is `b`: `source_lab = "a"` does not match it, and naming the
+  labs the other way round changes which entries apply.
+- The built-in `local` host never receives a declared entry. Under `--lab a+b`
+  its `source_lab` reads `a`, but an entry only it would match is listed as
+  `no host matches`.
 
 A container host that otto starts is matched too, and it has only four of
 these keys: `id` (`<parent id>.<use_case>.<service>` for a use-case's

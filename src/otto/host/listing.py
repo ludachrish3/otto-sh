@@ -371,8 +371,15 @@ def _unused_declared(projects: list[Any], seam: str, hosts: list[Any]) -> list[U
     (``DeclaredEntry`` holds dicts, so it does not hash). An entry whose
     ``variant`` differs from the run's is passed over by ingest, so it reads
     ``variant 'x' (run is y)``.
+
+    The built-in ``local`` host (:func:`~otto.host.builtin_hosts.is_builtin_host`)
+    is left out of the walk: it is injected after ingest and never receives
+    declared entries, so a match it alone satisfies is ``no host matches``,
+    not a shadowing (#1664 -- under ``--lab a+b`` it carries ``a`` as its
+    ``source_lab``).
     """
     from ..invocation import current_policy
+    from .builtin_hosts import is_builtin_host
 
     run = current_policy().variant
     meta = _SEAMS[seam]
@@ -380,6 +387,8 @@ def _unused_declared(projects: list[Any], seam: str, hosts: list[Any]) -> list[U
     matched: set[int] = set()
     built: set[int] = set()
     for host in hosts:
+        if is_builtin_host(host):
+            continue
         for entry in declared_for_host(host, meta["entries"]):
             scoped.add(id(entry))
             if host_matches(entry.match, host):
