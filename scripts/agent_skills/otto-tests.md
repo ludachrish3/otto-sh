@@ -37,7 +37,7 @@ when it succeeded, so `assert await host.run(cmd)` checks the exit status.
 <!-- skill:end-derived -->
 
 <!-- skill:fact fixtures -->
-<!-- skill:derived docs/setup/test-reference.md#what-every-test-gets sha=33e15120fe32 -->
+<!-- skill:derived docs/setup/test-reference.md#what-every-test-gets sha=336131fa616d -->
 otto's fixtures, by name in the signature:
 
 | Fixture | Scope | What it is |

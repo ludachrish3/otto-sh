@@ -8,7 +8,7 @@ import contextvars
 import logging
 from collections.abc import Generator, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import pytest
 from typing_extensions import final
@@ -31,6 +31,21 @@ _logger = logging.getLogger(__name__)
 
 otto_expect_key: pytest.StashKey[ExpectCollector] = pytest.StashKey()
 """Where the ``expect`` fixture parks a test's collector for the call-phase wrapper."""
+
+otto_expect_setup_key: pytest.StashKey[list[str]] = pytest.StashKey()
+"""The soft failures a test's fixtures recorded during setup, parked at the first body attempt.
+
+Each attempt (``@pytest.mark.retry``, ``--iterations``) starts from these
+rather than from an empty collector: setup runs once, so what it recorded
+belongs to every attempt's verdict.
+"""
+
+otto_expect_judged_key: pytest.StashKey[int] = pytest.StashKey()
+"""How many of a test's soft failures the call phase has already reported.
+
+The ``expect`` fixture's teardown reports only the ones after this, so a
+failure is never reported twice.
+"""
 
 otto_iteration_key: pytest.StashKey[int] = pytest.StashKey()
 """The 1-based stability iteration a test's call phase is currently in.
@@ -86,6 +101,12 @@ def iteration_dir(base: Path, iteration: int | None) -> Path:
         The directory the current iteration should write into. Not created here.
     """
     return base if iteration is None else base / f"iteration_{iteration}"
+
+
+def _fail_with(failures: list[str]) -> NoReturn:
+    """Fail the current phase with one combined report of soft *failures*."""
+    summary = "\n\n".join(failures)
+    pytest.fail(f"{len(failures)} expectation(s) failed:\n\n{summary}", pytrace=False)
 
 
 def _raise_unless_converged(result: "Result", step: str) -> None:
@@ -205,17 +226,28 @@ class OttoFixturesPlugin:
     # ── expect (spec §5.4) ───────────────────────────────────────────────────
 
     @pytest.fixture(name="expect")
-    def _expect(self, request: pytest.FixtureRequest) -> ExpectCollector:
-        """Return a callable :class:`~otto.suite.expect.ExpectCollector` for non-fatal checks.
+    def _expect(self, request: pytest.FixtureRequest) -> Iterator[ExpectCollector]:
+        """Yield a callable :class:`~otto.suite.expect.ExpectCollector` for non-fatal checks.
 
         ``expect(condition, msg=msg)`` records a failure and keeps the test running;
         every failure is logged as it happens and the test FAILS — in the call
         phase, as one combined report — once the body returns. A hard ``assert``
         in the body still wins. ``expect.failures`` is inspectable.
+
+        Another fixture may request it too. What that fixture records during
+        setup is part of the call phase's report (see :meth:`pytest_pyfunc_call`).
+        What it records during teardown fails the TEARDOWN phase here: every
+        fixture that requested ``expect`` was set up after it, so it is torn
+        down before this finalizer runs. Only failures the call phase has not
+        already reported are listed (all of them when the body never ran,
+        after a setup error).
         """
         collector = ExpectCollector(logger=_logger)
         request.node.stash[otto_expect_key] = collector
-        return collector
+        yield collector
+        unreported = collector.failures[request.node.stash.get(otto_expect_judged_key, 0) :]
+        if unreported:
+            _fail_with(unreported)
 
     # ── monitor ──────────────────────────────────────────────────────────────
 
@@ -249,19 +281,24 @@ class OttoFixturesPlugin:
 
         ``pytest_pyfunc_call`` rather than ``pytest_runtest_call`` on purpose:
         ``@pytest.mark.retry`` and ``--iterations`` re-run the body through
-        ``item.runtest()``, which re-enters this hook — so each attempt starts
-        from a reset collector and is judged on its own. A body that raised
-        keeps its exception (the soft failures were already logged).
+        ``item.runtest()``, which re-enters this hook — so each attempt is
+        judged on its own. Each attempt starts from the failures the test's
+        fixtures recorded during setup (parked at the first attempt), not
+        from an empty collector: setup is not re-run, so its failures count
+        against every attempt. A body that raised keeps its exception (the
+        soft failures were already logged).
         """
         collector = pyfuncitem.stash.get(otto_expect_key, None)
-        if collector is not None:
-            collector.reset()
-        result = yield
-        if collector is not None and collector.failures:
-            summary = "\n\n".join(collector.failures)
-            pytest.fail(
-                f"{len(collector.failures)} expectation(s) failed:\n\n{summary}", pytrace=False
-            )
+        if collector is None:
+            return (yield)
+        setup = pyfuncitem.stash.setdefault(otto_expect_setup_key, list(collector.failures))
+        collector.failures[:] = setup
+        try:
+            result = yield
+        finally:
+            pyfuncitem.stash[otto_expect_judged_key] = len(collector.failures)
+        if collector.failures:
+            _fail_with(collector.failures)
         return result
 
     # ── the ensure marker ────────────────────────────────────────────────────
