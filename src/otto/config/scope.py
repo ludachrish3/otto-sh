@@ -168,7 +168,10 @@ class BootstrapWarning:
 
 
 class EmptySelectionError(OttoError, ValueError):
-    """A runtime host pattern selected no host to walk (D6).
+    """A runtime host pattern selected no host to walk, and the walk was asked to refuse (D6).
+
+    A walk raises this only with ``allow_empty=False``; by default an empty
+    selection yields nothing.
 
     Three ways a selection ends up empty, one class, three messages. The
     pattern fullmatched nothing in the base set; or it fullmatched hosts that a
@@ -194,9 +197,8 @@ class EmptySelectionError(OttoError, ValueError):
     (:class:`~otto.suite.run.NoTestsMatchedError`,
     :class:`~otto.suite.selection.UnknownSelectionError`) already use.
 
-    A silently empty selection is the failure mode this design rates worse
-    than a crash (§6), which is why the class exists at all rather than the
-    walk simply yielding nothing.
+    An empty selection yields nothing by default; a caller that would rather
+    stop than sweep nothing passes ``allow_empty=False`` and gets this error.
     """
 
     def __init__(

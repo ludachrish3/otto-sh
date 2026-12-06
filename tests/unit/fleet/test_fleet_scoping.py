@@ -199,7 +199,7 @@ def test_pattern_is_fullmatch_not_search(tmp_path, scoped_context):
     ctx = scoped_context(lab, [_project(tmp_path, "r1")])
 
     with pytest.raises(EmptySelectionError):
-        list(ctx.all_hosts(pattern=re.compile("h")))
+        list(ctx.all_hosts(pattern=re.compile("h"), allow_empty=False))
     assert sorted(h.id for h in ctx.all_hosts(pattern=re.compile("h.*"))) == ["h1", "h2"]
 
 
@@ -222,7 +222,7 @@ def test_zero_match_error_names_pattern_and_hint(tmp_path, scoped_context):
     ctx = scoped_context(lab, [_project(tmp_path, "r1")])
 
     with pytest.raises(EmptySelectionError, match=r"h\b.*\.\*") as excinfo:
-        list(ctx.all_hosts(pattern=re.compile("h")))
+        list(ctx.all_hosts(pattern=re.compile("h"), allow_empty=False))
     message = str(excinfo.value)
     assert "'h'" in message
     assert "'h.*'" in message  # the actionable hint, not just the word "wildcard"
@@ -236,7 +236,7 @@ async def test_zero_match_guard_fires_on_do_for_all_hosts_too(tmp_path, scoped_c
     ctx = scoped_context(lab, [_project(tmp_path, "r1")])
 
     with pytest.raises(EmptySelectionError):
-        await _contacted(ctx, pattern=re.compile("h"))
+        await _contacted(ctx, pattern=re.compile("h"), allow_empty=False)
 
 
 def test_no_pattern_never_raises_on_an_empty_lab(scoped_context):
@@ -273,6 +273,21 @@ def test_empty_base_set_with_a_declaring_project_raises(tmp_path, scoped_context
     message = str(excinfo.value)
     assert "r1" in message
     assert "loaded labs" in message
+
+
+@pytest.mark.parametrize("allow_empty", [True, False])
+def test_a_scope_admitting_nothing_raises_whatever_allow_empty_says(
+    tmp_path, scoped_context, allow_empty
+):
+    """``allow_empty`` is about a SELECTION; an empty ``[project]`` scope always refuses."""
+    lab = _lab(("h1", "a"))
+    project = _project(tmp_path, "r1", labs=["some-other-lab"], hosts=[".*"])
+    ctx = scoped_context(lab, [project])
+
+    with pytest.raises(ProjectScopeError):
+        list(ctx.all_hosts(allow_empty=allow_empty))
+    with pytest.raises(ProjectScopeError):
+        list(ctx.all_hosts(pattern=re.compile("h.*"), allow_empty=allow_empty))
 
 
 def test_owner_bound_empty_walk_blames_the_owner_not_the_fleet(tmp_path, scoped_context):
@@ -847,7 +862,7 @@ async def test_module_level_fleet_surface_is_scoped_too(tmp_path, scoped_context
 
     assert [h.id for h in fleet_all_hosts()] == ["h1"]
     with pytest.raises(EmptySelectionError):
-        list(fleet_all_hosts(pattern=re.compile("h")))
+        list(fleet_all_hosts(pattern=re.compile("h"), allow_empty=False))
 
 
 def test_module_level_get_hosts_in_play_reads_the_active_context(tmp_path, scoped_context):

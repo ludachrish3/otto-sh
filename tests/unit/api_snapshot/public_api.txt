@@ -208,14 +208,14 @@ mro	otto.context:OttoContext	-
 call	otto.context:OttoContext	sync	KO:lab:- KO:cov_decision:N KO:include_projects:T:[] KO:exclude_projects:T:[] KO:policy:N KO:bootstrap:N KO:_scoped:B:true
 member	otto.context:OttoContext.__eq__	method	sync	PK:other:-
 member	otto.context:OttoContext.admissible_ids	method	sync	KO:owner:N KO:require_nonempty:B:true
-member	otto.context:OttoContext.all_hosts	method	sync	KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false KO:_scope_owner:N VK:overrides:-
+member	otto.context:OttoContext.all_hosts	method	sync	KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true KO:_scope_owner:N VK:overrides:-
 member	otto.context:OttoContext.bind_verb_options	method	sync	KO:verb:- KO:kwargs:- KO:command:N
 member	otto.context:OttoContext.claim_cleanup_warning	method	sync	-
 member	otto.context:OttoContext.collecting_coverage	property:gs-
 member	otto.context:OttoContext.cov	property:g--
 member	otto.context:OttoContext.cov_decision	field
 member	otto.context:OttoContext.coverage_collection_preserved	method	sync	-
-member	otto.context:OttoContext.do_for_all_hosts	method	coroutine	PK:method:- VP:args:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:include_containers:B:false KO:include_local:B:false KO:_scope_owner:N VK:kwargs:-
+member	otto.context:OttoContext.do_for_all_hosts	method	coroutine	PK:method:- VP:args:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true KO:_scope_owner:N VK:kwargs:-
 member	otto.context:OttoContext.dry_run	property:g--
 member	otto.context:OttoContext.empty_scope_refusal	method	sync	-
 member	otto.context:OttoContext.exclude_projects	field
@@ -230,7 +230,7 @@ member	otto.context:OttoContext.output_dir	property:g--
 member	otto.context:OttoContext.policy	field
 member	otto.context:OttoContext.projects	property:g--
 member	otto.context:OttoContext.require_targets	method	sync	-
-member	otto.context:OttoContext.run_on_all_hosts	method	coroutine	PK:cmds:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:timeout:F:0x1.e000000000000p+4 KO:_scope_owner:N KO:include_containers:B:false KO:include_local:B:false VK:overrides:-
+member	otto.context:OttoContext.run_on_all_hosts	method	coroutine	PK:cmds:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:timeout:F:0x1.e000000000000p+4 KO:_scope_owner:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:overrides:-
 member	otto.context:OttoContext.scoped	property:g--
 member	otto.context:OttoContext.sweep_loop	method	coroutine	PK:loop:- KO:label:- KO:deadline:N
 member	otto.context:OttoContext.targetable_ids	method	sync	-
@@ -242,10 +242,10 @@ abstract	otto.context:OttoContext	@final @manifest:subclass=false
 name	otto.context:ProjectContextView	class
 mro	otto.context:ProjectContextView	-
 call	otto.context:ProjectContextView	sync	@manifest:construct=false
-member	otto.context:ProjectContextView.all_hosts	method	sync	VP:args:- KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false VK:kwargs:-
-member	otto.context:ProjectContextView.do_for_all_hosts	method	coroutine	PK:method:- VP:args:- KO:with_owner:B:true KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false VK:kwargs:-
+member	otto.context:ProjectContextView.all_hosts	method	sync	VP:args:- KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:kwargs:-
+member	otto.context:ProjectContextView.do_for_all_hosts	method	coroutine	PK:method:- VP:args:- KO:with_owner:B:true KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:kwargs:-
 member	otto.context:ProjectContextView.options	method	sync	PK:cls:-
-member	otto.context:ProjectContextView.run_on_all_hosts	method	coroutine	VP:args:- KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false VK:kwargs:-
+member	otto.context:ProjectContextView.run_on_all_hosts	method	coroutine	VP:args:- KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:kwargs:-
 abstract	otto.context:ProjectContextView	@final @manifest:subclass=false
 name	otto.context:RunPolicy	class
 mro	otto.context:RunPolicy	-
@@ -4518,9 +4518,9 @@ member	otto.lab:ScopedLab.resources	property:g--
 member	otto.lab:ScopedLab.static_links	method	sync	-
 abstract	otto.lab:ScopedLab	@final @manifest:subclass=false
 name	otto.lab:all_hosts	function
-call	otto.lab:all_hosts	sync	KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false VK:overrides:-
+call	otto.lab:all_hosts	sync	KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:overrides:-
 name	otto.lab:do_for_all_hosts	function
-call	otto.lab:do_for_all_hosts	coroutine	PK:method:- VP:args:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:include_containers:B:false KO:include_local:B:false VK:kwargs:-
+call	otto.lab:do_for_all_hosts	coroutine	PK:method:- VP:args:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:kwargs:-
 name	otto.lab:fleet_of_interest	function
 call	otto.lab:fleet_of_interest	sync	PK:lab:- KO:projects:- KO:owner:N KO:exclude_projects:N KO:include_containers:B:false KO:include_local:B:false
 name	otto.lab:get_host	function
@@ -4530,7 +4530,7 @@ call	otto.lab:get_lab	sync	-
 name	otto.lab:load_lab	function
 call	otto.lab:load_lab	sync	PK:labnames:- KO:search_paths:N KO:preferences:N KO:repository:N KO:inventory:N KO:view:N
 name	otto.lab:run_on_all_hosts	function
-call	otto.lab:run_on_all_hosts	coroutine	PK:cmds:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:timeout:F:0x1.e000000000000p+4 KO:include_containers:B:false KO:include_local:B:false VK:overrides:-
+call	otto.lab:run_on_all_hosts	coroutine	PK:cmds:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:timeout:F:0x1.e000000000000p+4 KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:overrides:-
 name	otto.labs:CompositeLabRepository	class
 mro	otto.labs:CompositeLabRepository	-
 call	otto.labs:CompositeLabRepository	sync	@manifest:construct=false
@@ -6926,14 +6926,14 @@ mro	otto:OttoContext	-
 call	otto:OttoContext	sync	KO:lab:- KO:cov_decision:N KO:include_projects:T:[] KO:exclude_projects:T:[] KO:policy:N KO:bootstrap:N KO:_scoped:B:true
 member	otto:OttoContext.__eq__	method	sync	PK:other:-
 member	otto:OttoContext.admissible_ids	method	sync	KO:owner:N KO:require_nonempty:B:true
-member	otto:OttoContext.all_hosts	method	sync	KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false KO:_scope_owner:N VK:overrides:-
+member	otto:OttoContext.all_hosts	method	sync	KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true KO:_scope_owner:N VK:overrides:-
 member	otto:OttoContext.bind_verb_options	method	sync	KO:verb:- KO:kwargs:- KO:command:N
 member	otto:OttoContext.claim_cleanup_warning	method	sync	-
 member	otto:OttoContext.collecting_coverage	property:gs-
 member	otto:OttoContext.cov	property:g--
 member	otto:OttoContext.cov_decision	field
 member	otto:OttoContext.coverage_collection_preserved	method	sync	-
-member	otto:OttoContext.do_for_all_hosts	method	coroutine	PK:method:- VP:args:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:include_containers:B:false KO:include_local:B:false KO:_scope_owner:N VK:kwargs:-
+member	otto:OttoContext.do_for_all_hosts	method	coroutine	PK:method:- VP:args:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true KO:_scope_owner:N VK:kwargs:-
 member	otto:OttoContext.dry_run	property:g--
 member	otto:OttoContext.empty_scope_refusal	method	sync	-
 member	otto:OttoContext.exclude_projects	field
@@ -6948,7 +6948,7 @@ member	otto:OttoContext.output_dir	property:g--
 member	otto:OttoContext.policy	field
 member	otto:OttoContext.projects	property:g--
 member	otto:OttoContext.require_targets	method	sync	-
-member	otto:OttoContext.run_on_all_hosts	method	coroutine	PK:cmds:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:timeout:F:0x1.e000000000000p+4 KO:_scope_owner:N KO:include_containers:B:false KO:include_local:B:false VK:overrides:-
+member	otto:OttoContext.run_on_all_hosts	method	coroutine	PK:cmds:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:timeout:F:0x1.e000000000000p+4 KO:_scope_owner:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:overrides:-
 member	otto:OttoContext.scoped	property:g--
 member	otto:OttoContext.sweep_loop	method	coroutine	PK:loop:- KO:label:- KO:deadline:N
 member	otto:OttoContext.targetable_ids	method	sync	-
@@ -7069,7 +7069,7 @@ enum	otto:Status	Unstable	I:3
 enum	otto:Status	Skipped	I:4
 enum	otto:Status	NotRun	I:5
 name	otto:all_hosts	function
-call	otto:all_hosts	sync	KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false VK:overrides:-
+call	otto:all_hosts	sync	KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:overrides:-
 name	otto:app	callable
 call	otto:app	sync	VP:args:- VK:kwargs:-
 name	otto:cli_command	function
@@ -7099,7 +7099,7 @@ call	otto:register_project_actions	sync	PK:cls:- KO:overwrite:B:false
 name	otto:register_session_setup	function
 call	otto:register_session_setup	sync	PK:name:- PK:fn:- KO:overwrite:B:false
 name	otto:run_on_all_hosts	function
-call	otto:run_on_all_hosts	coroutine	PK:cmds:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:timeout:F:0x1.e000000000000p+4 KO:include_containers:B:false KO:include_local:B:false VK:overrides:-
+call	otto:run_on_all_hosts	coroutine	PK:cmds:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:timeout:F:0x1.e000000000000p+4 KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:overrides:-
 name	otto:run_tests	function
 call	otto:run_tests	sync	KO:names:N KO:all_tests:B:false KO:run_options:O KO:options:N KO:output_dir:N
 name	otto:try_get_context	function

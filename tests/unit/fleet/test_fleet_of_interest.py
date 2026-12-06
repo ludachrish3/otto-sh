@@ -435,7 +435,7 @@ def test_every_membership_reader_consults_the_one_flag_rule(world, monkeypatch):
     assert [host.id for host in ctx.all_hosts()] == expected
     assert fleet_of_interest(world.lab, projects=[plain]) == expected
     with pytest.raises(EmptySelectionError) as excinfo:
-        list(ctx.all_hosts(pattern=re.compile("h2")))
+        list(ctx.all_hosts(pattern=re.compile("h2"), allow_empty=False))
     assert excinfo.value.excluded_by == ["include_containers"]
 
 

@@ -40,11 +40,30 @@ routers = list(all_hosts(filter=lambda h: h.id.startswith("router")))
 gpu_hosts = list(all_hosts(filter=lambda h: "gpu" in h.resources))
 ```
 
-A filter that rejects every host the walk would otherwise yield raises
-{class}`otto.lab.EmptySelectionError <otto.config.scope.EmptySelectionError>`
-instead of yielding an empty walk, naming the filter function as the thing to
-change. The filter is called once for every candidate host before the walk
-yields its first host, so it must not depend on the walk's progress.
+A filter that rejects every host leaves an empty walk: the loop body never
+runs, and {func}`~otto.fleet.run_on_all_hosts` and
+{func}`~otto.fleet.do_for_all_hosts` return `{}`. The filter is called lazily,
+as the walk yields, so it must not depend on how many hosts it saw before.
+
+(allow-empty)=
+### Refusing an empty selection
+
+By default an empty selection is an empty loop, not an error. A step that needs at
+least one host says so with `allow_empty=False`, a keyword-only option on
+`all_hosts()`, `run_on_all_hosts()` and `do_for_all_hosts()`. The walk then
+raises {class}`otto.lab.EmptySelectionError <otto.config.scope.EmptySelectionError>`
+before it yields its first host, naming what emptied it: the filter function,
+the pattern, or the `include_containers` / `include_local` flag:
+
+```python
+from otto.lab import all_hosts
+
+for host in all_hosts(filter=lambda h: h.id.startswith("router"), allow_empty=False):
+    ...  # reached only when at least one router exists
+```
+
+With `allow_empty=False` the filter is called once for every candidate host
+before the first yield, because the walk must know the selection is non-empty.
 
 ## Narrowing by id regex
 
@@ -63,10 +82,10 @@ routers = list(all_hosts(pattern=re.compile(r"router.*")))
 
 The match is `re.fullmatch`, never `re.search`: `router` selects only the host
 whose id is exactly `router`, so write `router.*` to select by prefix. A
-pattern that matches nothing in a non-empty fleet raises
-{class}`~otto.config.scope.EmptySelectionError` too, and so does one whose
-every match is held out by `include_containers` or `include_local` (see
-[What the fleet holds](#what-the-fleet-holds)).
+pattern that matches nothing, or one whose every match is held out by
+`include_containers` or `include_local` (see
+[What the fleet holds](#what-the-fleet-holds)), is an empty walk too;
+`allow_empty=False` ([above](#allow-empty)) refuses it.
 
 Both may be given; a host must pass both. The walk applies its options in one
 order: the fleet, then `pattern=`, then `include_containers` /
@@ -74,9 +93,9 @@ order: the fleet, then `pattern=`, then `include_containers` /
 would otherwise yield.
 
 A list comprehension over `all_hosts()` selects the same hosts, with one
-difference: a comprehension that keeps nothing is not an error, only an empty
-list. Prefer `filter=`, which refuses an empty selection for you; code that
-filters by hand says so itself:
+difference: neither is an error when it keeps nothing, only an empty list.
+Code that needs at least one host says so itself, or passes `allow_empty=False`
+to the walk:
 
 ```python
 from otto.lab import all_hosts

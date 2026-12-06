@@ -75,7 +75,7 @@ def misuse_in_a_command(marker_local):
 def select_only_local():
     from otto.fleet import all_hosts
 
-    return list(all_hosts(pattern=re.compile("local")))
+    return list(all_hosts(pattern=re.compile("local"), allow_empty=False))
 
 
 @cli_command(name="selectlocal")
@@ -443,6 +443,9 @@ def test_a_forced_cov_over_a_local_only_selection_names_no_python_keyword(local_
 
 def test_a_library_calls_empty_selection_keeps_its_keyword_advice(workspace):
     """A command's own ``all_hosts`` call is a library call: its author CAN pass the flag.
+
+    The command asks for the refusal (``allow_empty=False``); without it the
+    walk is simply empty.
 
     The boundary frame prints such an error as raised — only coverage paths,
     which take no membership flag, reword it for the command line.

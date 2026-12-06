@@ -54,9 +54,9 @@ def lab(monkeypatch):
     """Stand in for the active lab: all_hosts honours the pattern; no projects; no scope."""
     hosts = [_unix("web1"), _console("z1"), _console("s1", snmp=True)]
 
-    def all_hosts(pattern=None):
+    def all_hosts(pattern=None, *, allow_empty=True):
         picked = [h for h in hosts if pattern is None or pattern.fullmatch(h.id)]
-        if pattern is not None and not picked:
+        if not allow_empty and pattern is not None and not picked:
             raise EmptySelectionError(pattern.pattern, base_size=len(hosts))
         return iter(picked)
 

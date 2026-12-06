@@ -173,10 +173,12 @@ async def clean_coverage(
 
     pattern = load_hosts_pattern(cov_config)
     try:
-        hosts = list(all_hosts(pattern=pattern, include_containers=True))
+        hosts = list(all_hosts(pattern=pattern, include_containers=True, allow_empty=False))
     except EmptySelectionError as e:
-        # The flag-free wording: no coverage call takes the membership flags,
-        # so the library advice to pass one cannot be followed from here. It
+        # The refusal is this caller's: the walk yields nothing on an empty
+        # selection, and ``[coverage].hosts`` is a selection a person typed, so
+        # it asks for the refusal. The flag-free wording: no coverage call takes
+        # the membership flags, so the library advice to pass one cannot be followed from here. It
         # names coverage as the walker, not "this command": a library caller
         # of clean_coverage reads it as well as `otto cov clean`.
         raise NoCoverageHostsError(f"nothing to clean: {e.cli_message(walker='coverage')}") from e
@@ -416,7 +418,9 @@ async def collect_coverage(
     # `test4` fronting `zephyr37_llext`) is kept out of the coverage set — it is
     # excluded by the pattern, not inferred from the fact that it emits no .gcda.
     cov_pattern = load_hosts_pattern(cov_config)
-    cov_hosts = list(all_hosts(pattern=cov_pattern, include_containers=True))
+    # ``allow_empty=False``: the typed ``[coverage].hosts`` matching nothing is this
+    # caller's refusal (the walk itself yields nothing), raised before any fetch.
+    cov_hosts = list(all_hosts(pattern=cov_pattern, include_containers=True, allow_empty=False))
     # Every host some stage actually looks at, in declaration order. The runner
     # is not a SUT, so no stage searches it and the failure message below must
     # not claim it did.

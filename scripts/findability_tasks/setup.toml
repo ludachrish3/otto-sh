@@ -20,6 +20,12 @@ answers = ["setup/selecting-hosts"]
 source = "#1190"
 
 [[task]]
+id = "refuse-an-empty-host-selection"
+ask = "My code loops over the hosts that match a condition. If no host matches, I want it to fail with an error instead of quietly doing nothing. How do I get that?"
+answers = ["setup/selecting-hosts"]
+source = "#1617"
+
+[[task]]
 id = "log-in-once"
 ask = "My tests log in to the device again for every test. Can they log in once for the whole run?"
 answers = ["setup/host-scopes"]

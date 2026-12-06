@@ -139,8 +139,14 @@ async def get_coverage(
     if not cov_config or cov_project is None:
         raise missing_cov_config_error(projects)
     try:
-        hosts = list(all_hosts(pattern=load_hosts_pattern(cov_config), include_containers=True))
+        hosts = list(
+            all_hosts(
+                pattern=load_hosts_pattern(cov_config), include_containers=True, allow_empty=False
+            )
+        )
     except EmptySelectionError as e:
+        # The refusal is this caller's: the walk yields nothing on an empty
+        # selection, and ``[coverage].hosts`` is typed, so it asks for it.
         # The flag-free wording, naming coverage as the walker: no coverage
         # call takes the membership flags, so the library advice to pass one
         # cannot be followed by a caller of get_coverage either.

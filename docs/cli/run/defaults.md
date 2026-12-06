@@ -282,8 +282,12 @@ import re
 await self.ctx.do_for_all_hosts(_dispatch_install, pattern=re.compile("sensor-.*"))
 ```
 
-A pattern that matches none of the hosts the walk may reach raises
-{class}`otto.lab.EmptySelectionError <otto.config.scope.EmptySelectionError>` rather than doing nothing:
+A pattern that matches none of the hosts the walk may reach is an empty walk:
+the loop body never runs. A walk passed `allow_empty=False`
+({ref}`allow-empty`) raises
+{class}`otto.lab.EmptySelectionError <otto.config.scope.EmptySelectionError>`
+instead, and so do the selections otto makes itself (`[coverage].hosts`,
+`otto monitor --hosts`, `--monitor-hosts`). The error reads:
 
 ```text
 pattern 'sensor' fullmatches none of the 6 host(s) this run may walk,
@@ -294,14 +298,16 @@ append a wildcard — 'sensor.*' — wrapping any alternation first, as
 '(sensor).*'.
 ```
 
-When the pattern *did* match and `include_containers` / `include_local` then
-removed every match, the same class is raised with the other of its two
-messages — that one names the flag and tells you **not** to widen the regex,
-because the regex was already right.
+With `allow_empty=False`, or in otto's own selections, when the pattern *did*
+match and `include_containers` / `include_local` then removed every match, the
+same class is raised with the other of its two messages — that one names the
+flag and tells you **not** to widen the regex, because the regex was already
+right.
 
-That flag advice is for a Python caller, who can pass the keyword — including
-an instruction's own `all_hosts` call, whose error reaches the console as
-raised. The selections otto makes itself take no such switch:
+That flag advice (pass `include_containers=True` or `include_local=True`) is
+for a Python caller, who can pass those keywords — including an instruction's
+own `all_hosts(..., allow_empty=False)` call, whose error reaches the console
+as raised. The selections otto makes itself take no such switch:
 `otto monitor --live --hosts`, `--monitor-hosts`, `otto cov`, the coverage step
 of `otto test` (with or without `--cov`), `ctx.cov`, and the coverage library
 calls behind them. They word the message without the keyword instead, from

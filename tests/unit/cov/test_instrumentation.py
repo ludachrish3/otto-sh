@@ -187,9 +187,10 @@ def test_detect_for_lab_with_coverage_config_passes_pattern_and_containers(monke
         assert cov_config == {"hosts": "sensor.*"}
         return pattern
 
-    def fake_all_hosts(*, pattern, include_containers):
+    def fake_all_hosts(*, pattern, include_containers, allow_empty):
         calls["pattern"] = pattern
         calls["include_containers"] = include_containers
+        calls["allow_empty"] = allow_empty
         return [host]
 
     patch_bootstrap(monkeypatch, ["proj"])
@@ -199,7 +200,7 @@ def test_detect_for_lab_with_coverage_config_passes_pattern_and_containers(monke
 
     report = detect_for_lab()
 
-    assert calls == {"pattern": pattern, "include_containers": True}
+    assert calls == {"pattern": pattern, "include_containers": True, "allow_empty": False}
     assert report.rows == [InstrumentationRow("h1", "app", True)]
 
 
@@ -214,9 +215,10 @@ def test_detect_for_lab_without_coverage_config_defaults_to_none_pattern(monkeyp
     def fake_load_hosts_pattern(cov_config):
         assert cov_config == {}
 
-    def fake_all_hosts(*, pattern, include_containers):
+    def fake_all_hosts(*, pattern, include_containers, allow_empty):
         calls["pattern"] = pattern
         calls["include_containers"] = include_containers
+        calls["allow_empty"] = allow_empty
         return [host]
 
     patch_bootstrap(monkeypatch, [])
@@ -226,7 +228,7 @@ def test_detect_for_lab_without_coverage_config_defaults_to_none_pattern(monkeyp
 
     report = detect_for_lab()
 
-    assert calls == {"pattern": None, "include_containers": True}
+    assert calls == {"pattern": None, "include_containers": True, "allow_empty": False}
     assert report.rows == [InstrumentationRow("h2", "agent", False)]
 
 
