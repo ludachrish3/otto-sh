@@ -1420,7 +1420,7 @@ def refusal_lines(
         f"run: make gate-tip   (on commit {tip}), then push again.",
         (
             "git push --no-verify skips this check; the local-gate status then stays absent "
-            "and gate-admission holds the pull request's CI."
+            "and gate-admission, which every required check needs, refuses the head."
         ),
     ]
 

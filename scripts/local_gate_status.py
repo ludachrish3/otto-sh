@@ -217,6 +217,10 @@ def _mismatches(posted: Description, want: Description) -> "list[str]":
     return [name for name, attr in fields if getattr(posted, attr) != getattr(want, attr)]
 
 
+READ_FAILURES_IN_A_ROW = 3
+"""Failed reads of the status in a row that end :func:`await_status`'s wait."""
+
+
 def await_status(
     slug: str,
     sha: str,
@@ -228,16 +232,34 @@ def await_status(
     sleep: "Callable[[float], None]" = time.sleep,
     clock: "Callable[[], float]" = time.monotonic,
 ) -> "list[str]":
-    """``[]`` when *sha* carries a ``local-gate`` success matching *want*, else the remedy lines."""
+    """``[]`` when *sha* carries a ``local-gate`` success matching *want*, else the remedy lines.
+
+    A read that fails (``head_status`` raises ``GateError``) is retried at the next poll, so
+    one 502 does not end a draft's long wait; :data:`READ_FAILURES_IN_A_ROW` failures in a
+    row, or a failure on the last poll, raise it: an unreadable status never reads as
+    "nobody gated".
+    """
+    from scripts.gate_stamp_common import GateError  # lazy: stdlib-only at import time
+
     found: list[Description] = []
+    failures: list[Exception] = []
 
     def probe() -> bool:
-        posted = head_status(slug, sha, gh=gh)
+        try:
+            posted = head_status(slug, sha, gh=gh)
+        except GateError as err:
+            failures.append(err)
+            if len(failures) >= READ_FAILURES_IN_A_ROW:
+                raise
+            return False
+        failures.clear()
         if posted is not None:
             found.append(posted)
         return posted is not None
 
     poll(probe, timeout_s=timeout_s, interval=interval, sleep=sleep, clock=clock)
+    if not found and failures:
+        raise failures[-1]
     if not found:
         return [
             f"gate-admission: no local-gate success on {sha[:12]} after {timeout_s:g}s",

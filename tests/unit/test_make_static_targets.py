@@ -97,12 +97,16 @@ def test_land_draft_pushes_first_then_gates_beside_ci():
             "exit 1; }"
         ),
         (
-            '@[ "$$(gh pr view --json isDraft -q .isDraft 2>/dev/null)" != false ] || '
+            '@[ "$$(gh pr view --json isDraft,state -q \'select(.state == "OPEN") | .isDraft\' '
+            '2>/dev/null)" != false ] || '
             "{ echo \"land-draft: this branch's pull request is ready for review, and CI holds a "
             "ready pull request's lanes until its gate: run make land\" >&2; exit 1; }"
         ),
         '@GATE_DRAFT_PUSH=1 git push -u origin "$$(git branch --show-current)"',
-        "@gh pr view --json url -q .url >/dev/null 2>&1 || gh pr create --draft --fill",
+        (
+            '@[ "$$(gh pr view --json state -q .state 2>/dev/null)" = OPEN ] || '
+            "gh pr create --draft --fill"
+        ),
         "@$(MAKE) gate-tip",
         "@$(MAKE) gate-status",
     ]

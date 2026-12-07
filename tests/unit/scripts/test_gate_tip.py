@@ -2415,7 +2415,7 @@ class TestStatus:
         assert lines[2] == "run: make gate-tip   (on commit dddddddddddd), then push again."
         assert lines[3] == (
             "git push --no-verify skips this check; the local-gate status then stays absent "
-            "and gate-admission holds the pull request's CI."
+            "and gate-admission, which every required check needs, refuses the head."
         )
         assert "to main" not in "\n".join(lines)
         assert "never make coverage" not in "\n".join(lines)
@@ -2803,6 +2803,16 @@ def test_only_gate_draft_push_1_is_the_opt_in(monkeypatch, tmp_path, value, draf
         monkeypatch.setenv(gt.DRAFT_PUSH_ENV, value)
     assert gt.main(["--repo", str(repo), "--pre-push"]) == 0
     assert seen[0].draft is draft
+
+
+def test_gate_status_never_reads_the_draft_opt_in(monkeypatch, tmp_path):
+    """Posting local-gate needs every stamp: the push's opt-in excuses none of them."""
+    repo = _repo(tmp_path)
+    seen = []
+    monkeypatch.setattr(gt, "_run_interruptible", lambda opts, *rest: seen.append(opts) or 0)
+    monkeypatch.setenv(gt.DRAFT_PUSH_ENV, "1")
+    assert gt.main(["--repo", str(repo), "--status"]) == 0
+    assert seen[0].draft is False
 
 
 def test_a_push_to_another_remote_names_the_remote_the_remedy_does_not_plan_against(
