@@ -6,12 +6,18 @@ Add a flag of your own to your project's commands and read its value in your
 code, such as where a product is installed. For several classes, verbs or the
 errors, see {doc}`options-advanced`.
 
-Say your product supports a debug level. You want `--debug-level 3` on the
-command line to reach the function that installs the product on a host.
+An **{term}`options class`** is a small Python class whose fields become
+command-line flags. You declare it once, say which commands take its flags,
+and read the values wherever your code needs them: in a product's install, a
+host method, a test or an instruction.
+
+This page follows one example from start to finish. Your product supports a
+debug level, and you want `--debug-level 3` on the command line to reach the
+function that installs the product on a host.
 
 ## A project-wide option
 
-Declare the option once, as a field of an **options class**:
+Declare the option once, as a field of an options class:
 
 ```{literalinclude} ../examples/options/acme_options.py
 :language: python
@@ -19,15 +25,21 @@ Declare the option once, as a field of an **options class**:
 :end-before: "# doc: end project-wide"
 ```
 
-The field becomes the flag `--debug-level`: underscores turn into dashes.
-`verbs=otto.EVERY_VERB` adds it to every command that [accepts registered
-options](options-advanced.md#naming-commands): `otto run install`, `otto run status`, your own
-{term}`instructions <instruction>`, `otto test`, each `otto host` command, ...
-It is on commands added later too. If one of them has a parameter of the
-same name, otto reports the clash
-([two ways out](options-advanced.md#what-a-later-command-can-do-to-an-every-command-class)).
-A class can name only some commands
-instead ([Naming commands](options-advanced.md#naming-commands)).
+Three things happen here:
+
+- **The field becomes a flag.** `debug_level` becomes `--debug-level`:
+  underscores turn into dashes. The `typer.Option(help=...)` is the flag's
+  help text, and `= 0` is its default.
+- **`@otto.options` makes the class a pydantic dataclass**, so every value is
+  validated before your code sees it ([Validating fields](#validating-fields)).
+- **`verbs=otto.EVERY_VERB` puts the flag on every command** that [accepts
+  registered options](options-advanced.md#naming-commands): `otto run install`,
+  `otto run status`, your own {term}`instructions <instruction>`, `otto test`,
+  each `otto host` command, and commands added later. If one of them has a
+  parameter of the same name, otto reports the clash
+  ([two ways out](options-advanced.md#what-a-later-command-can-do-to-an-every-command-class)).
+  A class can name only some commands instead
+  ([Naming commands](options-advanced.md#naming-commands)).
 
 ```{include} ../examples/agent-skills/fragments/options-rule.md
 ```
@@ -43,11 +55,19 @@ instead ([Naming commands](options-advanced.md#naming-commands)).
   `init` list of `.otto/settings.toml` ({doc}`../configuration/settings`).
   Declare a class like `Acme` there.
 
-Now the flag works:
+Now the flag works on every command:
 
-```bash
-otto run install --debug-level 3
-otto host router1 install --debug-level 3
+```console
+$ otto run install --debug-level 3
+$ otto host router1 install --debug-level 3
+$ otto test --debug-level 3
+```
+
+`otto run install --help` lists it with its help text and default:
+
+```text
+│ --debug-level                                     <int>   Product debug log level.     │
+│                                                           [default: 0]                 │
 ```
 
 ## Using it on the host
@@ -76,11 +96,12 @@ Without `lab_patterns` in a `[project]` table, otto exits 1 at startup
 replaces only `install`. Its `artifact` and `stage_dir` keys become the fields
 `self.artifact` and `self.stage_dir`, both `Path`s. `install` gets the
 staged file's path on the host from `await staged_path(self, host)`
-({func}`~otto.host.staged_path`), which is right even when the entry omits
-`stage_dir` and the file lands in the host's login home, and names the file's
-final place when the entry sets {ref}`install_dir <install-dir-key>`. Staging the artifact, `check` and
-`uninstall` come from the entry ({ref}`class-entries`; {doc}`defining-products-and-tools`
-walks through a whole product). Put the class in a module of your own,
+({func}`~otto.host.staged_path`). That path is right even when the entry omits
+`stage_dir` and the file lands in the host's login home, and it names the
+file's final place when the entry sets {ref}`install_dir <install-dir-key>`.
+Staging the artifact, `check` and `uninstall` come from the entry
+({ref}`class-entries`; {doc}`defining-products-and-tools` walks through a whole
+product). Put the class in a module of your own,
 `pylib/my_lab_instructions/products.py` here, with these imports:
 
 ```python
@@ -105,25 +126,28 @@ it, and must not: `products.py` imports `Acme` from the init module, so an
 init module that imported it before defining `Acme` would fail to import.
 
 otto runs a product's `install` hook under `otto run install`
-(a {doc}`project instruction <project-instructions>` otto provides; you do not
-write it), and under
-`otto test` for a test marked `@pytest.mark.ensure("installed")`
-([the `ensure` marker](test-reference.md#declaring-lab-state-the-ensure-marker)); the full
-list is in
+(a {doc}`project instruction <project-instructions>` that otto provides; you do
+not write it), and under `otto test` for a test marked
+`@pytest.mark.ensure("installed")`
+([the `ensure` marker](test-reference.md#declaring-lab-state-the-ensure-marker)).
+The full list is in
 [Which commands run which hook](options-advanced.md#which-commands-run-which-hook).
 
-`otto run install --debug-level 3` runs
-`agent-install /opt/agent/agent.tar.gz --log-level 3`. So does
-`otto host router1 install --debug-level 3`, which installs the product on
-that one host. So does a test marked
-`@pytest.mark.ensure("installed")` (the test below): the marker installs the
-product before the test runs, with the value from the same command line:
+With the flag, each of these runs
+`agent-install /opt/agent/agent.tar.gz --log-level 3` on the host:
 
-```bash
-otto test TestAgent --debug-level 3
+```console
+$ otto run install --debug-level 3
+$ otto host router1 install --debug-level 3
+$ otto test TestAgent --debug-level 3
 ```
 
-With no flag, `debug_level` is `0`, the field's default.
+The second installs the product on that one host. The third runs a test marked
+`@pytest.mark.ensure("installed")` (the test below): the marker installs the
+product before the test runs, with the value from the same command line. With
+no flag, `debug_level` is `0`, the field's default.
+
+### In a host method
 
 The same read works in any code with no context in hand, such as a method
 of your own host class ({doc}`../extend/custom-host-classes`), with these
@@ -144,6 +168,8 @@ from my_lab_instructions import Acme  # in a generated project: ProjectOptions
 :start-after: "# doc: begin host-method"
 :end-before: "# doc: end host-method"
 ```
+
+### In a test or an instruction
 
 In a test or an instruction, read with `ctx.options(Acme)` instead.
 `ctx.options(Cls)` and `otto.get_options(Cls)` take the same options class and
@@ -193,6 +219,10 @@ The instruction:
 :end-before: "# doc: end instruction"
 ```
 
+```console
+$ otto --lab bench1 run set-log-level --debug-level 3
+```
+
 `ctx.options` and `otto.get_options` return an `Acme`, so your editor knows
 that `debug_level` is an `int`.
 
@@ -216,7 +246,7 @@ from my_lab_instructions import Acme, AcmeInstall
 ```
 
 Then read it in the product's `install` the same way. The highlighted line
-is the one this step adds to the class of step 2:
+is the one this step adds to the class of the previous section:
 
 ```{literalinclude} ../examples/options/acme_options.py
 :language: python
@@ -227,9 +257,21 @@ is the one this step adds to the class of step 2:
 
 Both flags reach the installer:
 
-```bash
-otto run install --debug-level 3 --channel beta
-# runs: agent-install /opt/agent/agent.tar.gz --log-level 3 --channel beta
+```console
+$ otto run install --debug-level 3 --channel beta
+```
+
+That runs `agent-install /opt/agent/agent.tar.gz --log-level 3 --channel beta`.
+Any other command refuses `--channel` as an unknown option, and exits with
+code 2:
+
+```console
+$ otto run status --channel beta
+Usage: otto run status [OPTIONS]
+Try 'otto run status -h' for help.
+╭─ Error ────────────────────────────────────────────────────────────────────────────────╮
+│ No such option: --channel                                                              │
+╰────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
 `install` also runs under other commands, such as `otto test` with the
@@ -243,6 +285,8 @@ field of the same name, and its own defaults for the rest
 Why a hook should read classes that cover every command
 it runs under is on the advanced page, in
 [Which commands run which hook](options-advanced.md#which-commands-run-which-hook).
+To offer `--channel` on `otto test` too, register the class with
+`verbs=["run install", "test"]`.
 
 (option-value-sources)=
 ## Where a value comes from
@@ -274,7 +318,13 @@ class Acme:
 ```
 
 `ACME_DEBUG=3 otto run install` then runs as `--debug-level 3` does, and
-`ACME_DEBUG=3 otto run install --debug-level 1` uses `1`.
+`ACME_DEBUG=3 otto run install --debug-level 1` uses `1`:
+
+```console
+$ export ACME_DEBUG=3
+$ otto run install                  # debug_level is 3
+$ otto run install --debug-level 1  # the flag wins: debug_level is 1
+```
 
 The variable is read only where the flag is offered: a command the class does
 not cover, or a run in which its project does not take part
@@ -310,12 +360,18 @@ class Acme:
 otto rejects a bad value before any test or instruction runs. It exits with
 code 2 and names the field:
 
-```bash
-otto run install --debug-level -1
-# error: Invalid value: debug_level: Input should be greater than or equal to 0
+```console
+$ otto run install --debug-level -1
+╭─ Error ────────────────────────────────────────────────────────────────────────────────╮
+│ Invalid value: debug_level: Input should be greater than or equal to 0                 │
+╰────────────────────────────────────────────────────────────────────────────────────────╯
+$ echo $?
+2
 ```
 
-A dry run (`otto -n run ...`) checks the values the same way; see
+Other pydantic constraints work the same way, such as `Field(gt=0, le=10)`
+for a range or `Field(pattern=r"^v\d+$")` for the shape of a string. A dry
+run (`otto -n run ...`) checks the values the same way; see
 {doc}`../cli/dry-run`.
 
 ## Going further
