@@ -482,6 +482,7 @@ def test_an_end_the_link_layer_cannot_place_is_no_reap_failure(capsys):
 
 
 def test_an_unplaced_end_beside_a_host_that_does_not_answer_still_fails_the_reap(capsys):
+    """A host that did not answer is a live miss: the whole link stays a reap failure."""
     from tests.unit.link.test_resolve import _route_lookup_unanswered
 
     lab, link = _hub_with_two_interfaces()
