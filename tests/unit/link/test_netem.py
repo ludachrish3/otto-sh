@@ -34,7 +34,7 @@ class TestCommands:
         cmd = NetEmImpairer().apply_command(
             "eth1.100", params=ImpairmentParams(delay_ms=50.0, loss_pct=2.0)
         )
-        assert cmd == "tc qdisc replace dev eth1.100 root netem delay 50ms loss 2%"
+        assert cmd == "tc qdisc replace dev eth1.100 root handle 6f74: netem delay 50ms loss 2%"
 
     def test_apply_all_params_explicit_units(self) -> None:
         assert netem_args(FULL) == (
@@ -610,6 +610,25 @@ class TestParseScoped:
         assert state.kind == "whole"
         assert state.whole == ImpairmentParams(delay_ms=50.0, jitter_ms=5.0, loss_pct=2.0)
 
+    def test_a_root_with_otto_handle_is_whole_and_not_legacy(self) -> None:
+        out = "qdisc netem 6f74: root refcnt 2 limit 1000 delay 50ms\n"
+        state = self.imp.parse_scoped(qdisc_output=out, filter_output="")
+        assert state == ScopedState.whole_link(params=ImpairmentParams(delay_ms=50.0))
+        assert state.legacy is False
+
+    def test_a_root_with_a_kernel_handle_is_whole_and_legacy(self) -> None:
+        out = "qdisc netem 8001: root refcnt 2 limit 1000 delay 50ms\n"
+        state = self.imp.parse_scoped(qdisc_output=out, filter_output="")
+        assert state == ScopedState.whole_link(params=ImpairmentParams(delay_ms=50.0), legacy=True)
+
+    def test_the_applied_command_reads_back_as_marked(self) -> None:
+        """What apply writes, tc prints back with the same handle; it parses as otto's mark."""
+        params = ImpairmentParams(delay_ms=20.0)
+        cmd = self.imp.apply_command("eth1", params=params)
+        handle = cmd.split(" handle ")[1].split()[0]
+        out = f"qdisc netem {handle} root refcnt 2 limit 1000 {netem_args(params)}\n"
+        assert self.imp.parse_scoped(qdisc_output=out, filter_output="").legacy is False
+
     @pytest.mark.parametrize(
         ("qdisc", "filters", "expected"),
         [
@@ -643,7 +662,11 @@ class TestParseScoped:
     @pytest.mark.parametrize(
         ("qdisc", "filters", "expected"),
         [
-            (QDISC_CHECK_WHOLE_OLD, "", ScopedState.whole_link(params=CHECK_READBACK_PARAMS)),
+            (
+                QDISC_CHECK_WHOLE_OLD,
+                "",
+                ScopedState.whole_link(params=CHECK_READBACK_PARAMS, legacy=True),
+            ),
             (
                 QDISC_CHECK_SCOPED_OLD,
                 FILTER_CHECK_SCOPED_OLD,

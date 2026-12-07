@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 import pytest
 
 from otto.link.impairer import register_impairer
-from otto.link.manage import LinkNotMeasuredError, _exec, find_link, impair_link
+from otto.link.manage import LinkNotMeasuredError, _exec, find_link, impair_link, repair_link
 from otto.link.model import Link, LinkEndpoint
 from otto.link.netem import NetEmImpairer
 from otto.link.params import ImpairmentParams, LinkImpairer, Selector
@@ -154,8 +154,14 @@ class TestEndpointImpair:
         test2.qdisc_texts = ["", DELAY_50_TEXT]
         report = await impair_link(lab, ident="edge", params=ImpairmentParams(delay_ms=50.0))
         assert [a.placement.host_id for a in report.applied] == ["test1", "test2"]
-        assert "tc qdisc replace dev eth1.100 root netem delay 50ms" in test1.sudo_commands
-        assert "tc qdisc replace dev eth1.200 root netem delay 50ms" in test2.sudo_commands
+        assert (
+            "tc qdisc replace dev eth1.100 root handle 6f74: netem delay 50ms"
+            in test1.sudo_commands
+        )
+        assert (
+            "tc qdisc replace dev eth1.200 root handle 6f74: netem delay 50ms"
+            in test2.sudo_commands
+        )
 
     @pytest.mark.asyncio
     async def test_from_narrows_to_one_direction(self) -> None:
@@ -187,7 +193,10 @@ class TestEndpointImpair:
             params=ImpairmentParams(delay_ms=10.0, loss_pct=2.0),
             from_host="test1",
         )
-        assert "tc qdisc replace dev eth1.100 root netem delay 10ms loss 2%" in test1.sudo_commands
+        assert (
+            "tc qdisc replace dev eth1.100 root handle 6f74: netem delay 10ms loss 2%"
+            in test1.sudo_commands
+        )
 
     @pytest.mark.asyncio
     async def test_merged_to_empty_clears_instead(self) -> None:
@@ -218,7 +227,10 @@ class TestEndpointImpair:
         await impair_link(
             lab, ident="edge", params=ImpairmentParams(rate="1.5mbit"), from_host="test1"
         )
-        assert "tc qdisc replace dev eth1.100 root netem rate 1.5mbit" in test1.sudo_commands
+        assert (
+            "tc qdisc replace dev eth1.100 root handle 6f74: netem rate 1.5mbit"
+            in test1.sudo_commands
+        )
 
 
 class TestInpath:
@@ -316,7 +328,10 @@ class TestRefusalsAndSafety:
         with pytest.raises(RuntimeError):
             await impair_link(lab, ident="edge", params=ImpairmentParams(delay_ms=50.0))
         # test1 restored to its PRIOR params, not cleared
-        assert test1.sudo_commands[-1] == "tc qdisc replace dev eth1.100 root netem delay 20ms"
+        assert (
+            test1.sudo_commands[-1]
+            == "tc qdisc replace dev eth1.100 root handle 6f74: netem delay 20ms"
+        )
 
     @pytest.mark.asyncio
     async def test_verify_mismatch_rolls_back_own_placement(self) -> None:
@@ -333,7 +348,10 @@ class TestRefusalsAndSafety:
                 lab, ident="edge", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
             )
         # restored to prior (delay 20ms), not left half-applied at delay 50ms
-        assert test1.sudo_commands[-1] == "tc qdisc replace dev eth1.100 root netem delay 20ms"
+        assert (
+            test1.sudo_commands[-1]
+            == "tc qdisc replace dev eth1.100 root handle 6f74: netem delay 20ms"
+        )
 
     @pytest.mark.asyncio
     async def test_unreachable_host_fails_loud_with_host_name(self) -> None:
@@ -383,7 +401,10 @@ class TestRefusalsAndSafety:
         with pytest.raises(asyncio.CancelledError):
             await task
         # test1 (the completed first placement) restored to its PRIOR params
-        assert test1.sudo_commands[-1] == "tc qdisc replace dev eth1.100 root netem delay 20ms"
+        assert (
+            test1.sudo_commands[-1]
+            == "tc qdisc replace dev eth1.100 root handle 6f74: netem delay 20ms"
+        )
 
     @pytest.mark.asyncio
     async def test_second_cancellation_mid_rollback_restore_does_not_tear_it(self) -> None:
@@ -439,7 +460,10 @@ class TestRefusalsAndSafety:
         with pytest.raises(asyncio.CancelledError):
             await task
         # the restore still reached test1 despite the second, mid-restore cancel
-        assert test1.sudo_commands[-1] == "tc qdisc replace dev eth1.100 root netem delay 20ms"
+        assert (
+            test1.sudo_commands[-1]
+            == "tc qdisc replace dev eth1.100 root handle 6f74: netem delay 20ms"
+        )
 
 
 class TestExpireTimers:
@@ -947,7 +971,9 @@ class TestTimeoutStillNamesTheHost:
                 )
 
         with pytest.raises(RuntimeError, match=r"test1.*unreachable"):
-            await _root_run(_Host(), "tc qdisc replace dev eth1.100 root netem delay 50ms")
+            await _root_run(
+                _Host(), "tc qdisc replace dev eth1.100 root handle 6f74: netem delay 50ms"
+            )
 
 
 class TestExpireOnAHostWithoutBash:
@@ -1007,7 +1033,10 @@ class TestExpireOnAHostWithoutBash:
             "the refusal has to name the option the operator can drop; the impairment "
             "itself needs no bash"
         )
-        assert "tc qdisc replace dev eth1.100 root netem delay 50ms" in test1.sudo_commands, (
+        assert (
+            "tc qdisc replace dev eth1.100 root handle 6f74: netem delay 50ms"
+            in test1.sudo_commands
+        ), (
             "the launch site sits AFTER this mutation, so without it the test would not "
             "be reaching the site it claims to reach"
         )
@@ -1062,16 +1091,18 @@ class TestExpireOnAHostWithoutBash:
             lab, ident="edge", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
         )
         assert [a.placement.host_id for a in report.applied] == ["test1"]
-        assert "tc qdisc replace dev eth1.100 root netem delay 50ms" in test1.sudo_commands
+        assert (
+            "tc qdisc replace dev eth1.100 root handle 6f74: netem delay 50ms"
+            in test1.sudo_commands
+        )
 
     @pytest.mark.asyncio
     async def test_repair_is_not_refused_either(self) -> None:
         """Repair kills timers, it never launches one, so it needs no bash.
 
-        `_cancel_timers` reaps through a `ps` scan and `kill`, neither of which
+        `cancel_site_timers` reaps through a `ps` scan and `kill`, neither of which
         is the bash wrapper. Nothing on this path goes near `launch_command`.
         """
-        from otto.link.manage import repair_link
         from otto.link.sentinel import encode_impair_sentinel
 
         lab, test1, _, _ = _bed(has_bash=False)
@@ -1151,8 +1182,14 @@ class TestDryRunImpairPlansWithoutContact:
         )
         assert test1.commands + test2.commands == [], "a dry run contacted a host"
         assert report.plan.would == [
-            "a->b on test1/eth1.100: tc qdisc replace dev eth1.100 root netem delay 50ms",
-            "b->a on test2/eth1.200: tc qdisc replace dev eth1.200 root netem delay 50ms",
+            (
+                "a->b on test1/eth1.100: "
+                "tc qdisc replace dev eth1.100 root handle 6f74: netem delay 50ms"
+            ),
+            (
+                "b->a on test2/eth1.200: "
+                "tc qdisc replace dev eth1.200 root handle 6f74: netem delay 50ms"
+            ),
         ]
 
     @pytest.mark.asyncio
@@ -1230,7 +1267,7 @@ class TestDryRunImpairPlansWithoutContact:
         """`--delay 0` clears that param; the clear only appears after a merge.
 
         Planning from the params AS GIVEN would render
-        `tc qdisc replace ... root netem delay 0ms`, a command otto never emits.
+        `tc qdisc replace ... root handle 6f74: netem delay 0ms`, a command otto never emits.
         """
         lab, *_ = _bed()
         with active_context(dry_run=True):
@@ -1250,7 +1287,7 @@ class TestDryRunImpairPlansWithoutContact:
         merge for exactly that reason, so a dry run must neither refuse (a real
         run might not) nor render the command anyway — `describe()` drops a
         jitter with no delay, so the line would come out as a truncated
-        `tc qdisc replace dev eth1.100 root netem ` that no run emits.
+        `tc qdisc replace dev eth1.100 root handle 6f74: netem ` that no run emits.
         """
         lab, *_ = _bed()
         with active_context(dry_run=True):
@@ -1262,14 +1299,14 @@ class TestDryRunImpairPlansWithoutContact:
         (line,) = report.plan.would
         assert "no command line can be shown" in line
         assert "--jitter requires a delay" in line
-        assert "root netem" not in line, f"a truncated netem command was rendered: {line}"
+        assert "tc qdisc" not in line, f"a truncated netem command was rendered: {line}"
 
     @pytest.mark.asyncio
     async def test_a_scoped_impair_does_not_render_a_whole_link_command(self) -> None:
         """A `--port` impair never touches the root netem, and its band is live data.
 
         Falling through to the whole-link branch would print
-        `tc qdisc replace ... root netem delay 50ms` — the command for the
+        `tc qdisc replace ... root handle 6f74: netem delay 50ms` — the command for the
         OTHER kind of impairment, and the one this call is refused for
         colliding with.
         """
@@ -1372,7 +1409,10 @@ class TestDryRunSurfacesTheExpireRefusalUpFront:
             )
         assert report.plan is not None
         assert report.plan.would == [
-            "a->b on test1/eth1.100: tc qdisc replace dev eth1.100 root netem delay 50ms"
+            (
+                "a->b on test1/eth1.100: "
+                "tc qdisc replace dev eth1.100 root handle 6f74: netem delay 50ms"
+            )
         ]
 
     @pytest.mark.asyncio

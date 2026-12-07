@@ -418,11 +418,17 @@ class ScopedState:
     :class:`~otto.link.params.Selector` to its ``(band, params)``), or
     ``foreign`` (a root qdisc otto did not generate: reported by ``list``,
     loudly refused on mutate).
+
+    :attr:`legacy` is true only for a ``whole`` state whose netem root does
+    not carry otto's handle. Such a root is otto's on a site a link resolves
+    to, and nowhere else. Compare two states by what they mean (their
+    parameters), not by this flag.
     """
 
     kind: Literal["clean", "whole", "scoped", "foreign"]
     whole: ImpairmentParams | None = None
     selectors: dict[Selector, tuple[int, ImpairmentParams]] = field(default_factory=dict)
+    legacy: bool = False
 
     @classmethod
     def clean(cls) -> "ScopedState":
@@ -430,9 +436,9 @@ class ScopedState:
         return cls("clean")
 
     @classmethod
-    def whole_link(cls, *, params: ImpairmentParams) -> "ScopedState":
-        """Today's whole-link root netem."""
-        return cls("whole", whole=params)
+    def whole_link(cls, *, params: ImpairmentParams, legacy: bool = False) -> "ScopedState":
+        """Create a whole-link root netem; *legacy* when the root lacks otto's handle."""
+        return cls("whole", whole=params, legacy=legacy)
 
     @classmethod
     def from_selectors(

@@ -179,6 +179,14 @@ def _parse_netem_tokens(tokens: list[str]) -> ImpairmentParams:
     return ImpairmentParams(**{k: v for k, v in kw.items() if v is not None})  # ty: ignore[invalid-argument-type]
 
 
+WHOLE_ROOT_HANDLE = "6f74:"
+"""The handle otto gives a whole-link netem root, which marks it as otto's.
+
+A nonzero major below ``8000:``, so the kernel never picks it by itself, and
+distinct from the scoped tree's ``1:`` root and its band leaves. A netem root
+with any other handle is the legacy form.
+"""
+
 _ROOT_MIN_TOKENS = 3
 _PRIO_MINOR_MIN = FIRST_SELECTOR_BAND
 _PRIO_MINOR_MAX = FIRST_SELECTOR_BAND + MAX_SELECTORS - 1  # 11
@@ -398,8 +406,9 @@ def parse_scoped_outputs(qdisc_output: str, filter_output: str) -> ScopedState:
     """Parse the two :meth:`NetEmImpairer.scoped_read_commands` outputs.
 
     Only trees otto generated parse as ``scoped``; kernel-default roots
-    (handle ``0:`` / ``noqueue``) are ``clean``; a root netem is ``whole``
-    (the byte-identical v1 read-back); everything else is ``foreign``.
+    (handle ``0:`` / ``noqueue``) are ``clean``; a root netem is ``whole``,
+    marked ``legacy`` unless its handle is :data:`WHOLE_ROOT_HANDLE`;
+    everything else is ``foreign``.
     An otherwise-ours root with zero leaves and zero filters is ``clean`` —
     a timer race that empties the tree must not wedge exclusivity.
     """
@@ -408,8 +417,11 @@ def parse_scoped_outputs(qdisc_output: str, filter_output: str) -> ScopedState:
         return ScopedState.clean()
     if root[1] == "netem":
         params = parse_qdisc_show(qdisc_output)
+        legacy = root[2] != WHOLE_ROOT_HANDLE
         return (
-            ScopedState.whole_link(params=params) if params is not None else ScopedState.foreign()
+            ScopedState.foreign()
+            if params is None
+            else ScopedState.whole_link(params=params, legacy=legacy)
         )
     if not _is_our_prio_root(root):
         return ScopedState.foreign()
@@ -470,7 +482,10 @@ class NetEmImpairer(LinkImpairer):
     @override
     def apply_command(self, netdev: str, *, params: ImpairmentParams) -> str:
         """Idempotent ``tc qdisc replace`` command applying *params* to *netdev*."""
-        return f"tc qdisc replace {_dev(netdev)} root netem {netem_args(params)}"
+        return (
+            f"tc qdisc replace {_dev(netdev)} root handle {WHOLE_ROOT_HANDLE} "
+            f"netem {netem_args(params)}"
+        )
 
     @override
     def read_command(self, netdev: str) -> str:

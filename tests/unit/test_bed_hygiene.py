@@ -32,6 +32,7 @@ from tests._fixtures.bed_hygiene import (
     netcat_listeners,
     netdevs_listed,
     probe_lines,
+    qdisc_kind,
     residual_dirt,
     snapshot_host,
     tunnel_ids,
@@ -40,7 +41,8 @@ from tests._fixtures.own_exec_fakes import StockOwnHost, patch_public_exec
 from tests.unit.link.test_manage_impair import FILTER_SCOPED_ONE, QDISC_SCOPED_ONE
 
 CLEAN_ROOT = "qdisc noqueue 0: root refcnt 2"
-NETEM_ROOT = "qdisc netem 8001: root refcnt 2 limit 1000 delay 50ms"
+NETEM_ROOT = "qdisc netem 6f74: root refcnt 2 limit 1000 delay 50ms"
+LEGACY_ROOT = "qdisc netem 8001: root refcnt 2 limit 1000 delay 50ms"
 FOREIGN_ROOT = "qdisc tbf 8002: root refcnt 2 rate 1Mbit burst 10Kb lat 50ms"
 
 
@@ -364,6 +366,39 @@ def test_every_suite_owned_namespace_is_residual_whatever_came_before():
 )
 def test_residual_qdiscs_are_classified_by_the_impairers_own_parser(reads, expected):
     assert residual_dirt(_snap(qdiscs={"eth2": reads})) == expected
+
+
+@pytest.mark.parametrize(
+    ("reads", "on_link", "kind"),
+    [
+        (QdiscReads(NETEM_ROOT), False, "whole"),
+        (QdiscReads(NETEM_ROOT), True, "whole"),
+        (QdiscReads(LEGACY_ROOT), True, "whole"),
+        (QdiscReads(LEGACY_ROOT), False, "foreign"),
+        (QdiscReads(QDISC_SCOPED_ONE, FILTER_SCOPED_ONE), False, "scoped"),
+        (QdiscReads(FOREIGN_ROOT), True, "foreign"),
+        (None, False, "clean"),
+    ],
+    ids=[
+        "marked-elsewhere",
+        "marked-on-link",
+        "legacy-on-link",
+        "legacy-elsewhere",
+        "scoped",
+        "foreign",
+        "absent",
+    ],
+)
+def test_a_marked_root_is_otto_anywhere_an_unmarked_one_only_on_a_link_netdev(reads, on_link, kind):
+    assert qdisc_kind(reads, on_link=on_link) == kind
+
+
+def test_residual_dirt_keeps_a_legacy_root_off_a_link_netdev_as_not_otto():
+    snap = _snap(qdiscs={"eth1.100": QdiscReads(LEGACY_ROOT), "eth2": QdiscReads(LEGACY_ROOT)})
+    assert residual_dirt(snap, link_netdevs=frozenset({"eth1.100"})) == [
+        f"eth1.100: otto qdisc (whole): {LEGACY_ROOT!r}",
+        f"eth2: foreign qdisc (not otto's, kept): {LEGACY_ROOT!r}",
+    ]
 
 
 def test_the_residual_report_names_the_host_and_counts():

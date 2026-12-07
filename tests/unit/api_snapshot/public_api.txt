@@ -5009,9 +5009,10 @@ member	otto.link:ScopedState.clean	classmethod	sync	-
 member	otto.link:ScopedState.foreign	classmethod	sync	-
 member	otto.link:ScopedState.from_selectors	classmethod	sync	KO:selectors:-
 member	otto.link:ScopedState.kind	field
+member	otto.link:ScopedState.legacy	field
 member	otto.link:ScopedState.selectors	field
 member	otto.link:ScopedState.whole	field
-member	otto.link:ScopedState.whole_link	classmethod	sync	KO:params:-
+member	otto.link:ScopedState.whole_link	classmethod	sync	KO:params:- KO:legacy:B:false
 abstract	otto.link:ScopedState	@final @manifest:subclass=false
 name	otto.link:Selector	class
 mro	otto.link:Selector	-

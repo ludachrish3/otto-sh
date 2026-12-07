@@ -444,6 +444,22 @@ def _kind(reads: "QdiscReads | None") -> str:
     return "clean" if reads is None else parse_scoped_outputs(reads.qdisc, reads.filters).kind
 
 
+def qdisc_kind(reads: "QdiscReads | None", *, on_link: bool) -> str:
+    """Whose tree one netdev holds: ``clean``, ``whole``, ``scoped`` or ``foreign``.
+
+    A netem root with otto's handle is otto's wherever it is found. A netem
+    root without it is the legacy form: otto's only when *on_link* (the netdev
+    is one a lab link resolves to), and ``foreign`` elsewhere, so the reap
+    reports it and leaves it alone.
+    """
+    if reads is None:
+        return "clean"
+    state = parse_scoped_outputs(reads.qdisc, reads.filters)
+    if state.legacy and not on_link:
+        return "foreign"
+    return state.kind
+
+
 def format_hygiene_report(element: str, leftovers: list) -> str:
     lines = "\n  ".join(leftovers)
     return (
@@ -457,7 +473,9 @@ def _orphan_named(name_line: str) -> bool:
     return any(fragment in name_line for fragment in ORPHAN_FRAGMENTS)
 
 
-def residual_dirt(snapshot: HygieneSnapshot) -> list[str]:
+def residual_dirt(
+    snapshot: HygieneSnapshot, *, link_netdevs: frozenset[str] = frozenset()
+) -> list[str]:
     """Everything on the host that is the test suite's to remove: the ABSOLUTE predicate.
 
     :func:`diff_snapshots` is new-only (the chaos bracket must never blame a
@@ -469,7 +487,8 @@ def residual_dirt(snapshot: HygieneSnapshot) -> list[str]:
     the suite's by the oracle's definition); every docker container and
     network whose name carries an orphan fragment; every e2e-labelled image;
     and, per netdev, a qdisc tree otto placed (``whole`` or ``scoped`` by the
-    classifier ``netem.py`` already has). A ``foreign`` tree is reported too,
+    classifier ``netem.py`` already has, through :func:`qdisc_kind`, with
+    *link_netdevs* the netdevs a lab link resolves to). A ``foreign`` tree is reported too,
     marked as such: the reap never deletes what otto did not create, but a
     bed is not clean while it is there. A ``clean`` netdev is silent.
     """
@@ -490,7 +509,7 @@ def residual_dirt(snapshot: HygieneSnapshot) -> list[str]:
         found.extend(f"{label}: {item}" for item in sorted(items) if _orphan_named(item))
     for dev in sorted(snapshot.qdiscs):
         reads = snapshot.qdiscs[dev]
-        kind = _kind(reads)
+        kind = qdisc_kind(reads, on_link=dev in link_netdevs)
         if kind in ("whole", "scoped"):
             found.append(f"{dev}: otto qdisc ({kind}): {reads.qdisc.strip()!r}")
         elif kind == "foreign":

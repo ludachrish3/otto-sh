@@ -19,6 +19,7 @@ from unittest import mock
 
 import pytest
 
+from otto.link.model import Link, LinkEndpoint
 from scripts import bed_lease, bed_reap
 from tests._fixtures import bed_hygiene
 from tests._fixtures.bed_hygiene import HygieneSnapshot, QdiscReads
@@ -33,6 +34,9 @@ ME = os.getpid()
 CLEAN_ROOT = "qdisc noqueue 0: root refcnt 2"
 FOREIGN_ROOT = "qdisc tbf 8002: root refcnt 2 rate 1Mbit burst 10Kb lat 50ms"
 """A handle that is not the kernel default and a discipline otto never places: foreign."""
+LEGACY_ROOT = "qdisc netem 8001: root refcnt 2 limit 1000 delay 50ms"
+"""A whole netem root without otto's handle: otto's only on a netdev a lab link resolves to."""
+MARKED_ROOT = "qdisc netem 6f74: root refcnt 2 limit 1000 delay 50ms"
 
 
 @dataclass
@@ -50,6 +54,7 @@ class FakeHost:
 @dataclass
 class FakeLab:
     hosts: dict
+    links: list = dataclasses.field(default_factory=list)
 
 
 def _snap(**over) -> HygieneSnapshot:
@@ -1127,3 +1132,49 @@ def test_a_lease_record_written_before_the_guest_counts_reads_as_no_look_yet(cel
     record = bed_lease.read_record(cell)
     assert record is not None
     assert record.guest_restarts is None
+
+
+def _edge() -> Link:
+    return Link(
+        a=LinkEndpoint(host="test1", interface="eth1.100", ip="10.10.201.11"),
+        b=LinkEndpoint(host="test3", interface="eth1.200", ip="10.10.202.13"),
+        name="edge",
+    )
+
+
+def test_a_legacy_root_on_a_link_netdev_is_cleared(cell, doubles, lab, capsys):
+    lab.links.append(_edge())
+    dirty = _snap(qdiscs={"eth1.100": QdiscReads(LEGACY_ROOT)})
+    doubles.snapshots["test1"] = [dirty, _snap()]
+    status, out = _reap(cell, capsys)
+    assert status == 0, out
+    assert ("clear_qdisc", "test1", "eth1.100") in doubles.calls
+    assert "bed-reap: removed test1: otto qdisc on eth1.100 (whole)" in out
+
+
+def test_a_legacy_root_off_every_link_netdev_is_kept_and_keeps_the_bed_dirty(
+    cell, doubles, lab, capsys
+):
+    lab.links.append(_edge())
+    legacy = _snap(qdiscs={"eth2": QdiscReads(LEGACY_ROOT)})
+    doubles.snapshots["test1"] = [legacy, legacy]
+    status, out = _reap(cell, capsys)
+    assert status == bed_reap.EXIT_DIRTY
+    assert "clear_qdisc" not in _names(doubles)
+    assert f"eth2: foreign qdisc (not otto's, kept): {LEGACY_ROOT!r}" in out
+
+
+def test_a_marked_root_is_cleared_wherever_it_is(cell, doubles, lab, capsys):
+    dirty = _snap(qdiscs={"eth2": QdiscReads(MARKED_ROOT)})
+    doubles.snapshots["test3"] = [dirty, _snap()]
+    status, out = _reap(cell, capsys)
+    assert status == 0, out
+    assert ("clear_qdisc", "test3", "eth2") in doubles.calls
+
+
+def test_link_netdevs_are_the_endpoint_netdevs_lab_data_places_on_a_host(lab):
+    lab.links.append(_edge())
+    lab.links.append(Link(a=_edge().a, b=_edge().b, name="dataplane", impair="test3"))
+    assert bed_reap.link_netdevs(lab, "test1") == frozenset({"eth1.100"})
+    assert bed_reap.link_netdevs(lab, "test3") == frozenset({"eth1.200"})
+    assert bed_reap.link_netdevs(lab, "hopped") == frozenset()
