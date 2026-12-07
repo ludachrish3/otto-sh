@@ -9,6 +9,7 @@ counts work — no wall-clock waits.
 """
 
 import asyncio
+import gc
 import signal
 
 import pytest
@@ -391,6 +392,13 @@ def test_an_interrupt_after_a_forced_abandon_still_runs_the_force_hooks(before_s
         code = _exit_code_of(body(), ctrl)
     finally:
         unregister()
+        # The second interrupt lands while asyncio.run is cancelling the
+        # loop's tasks, so the boundary's release is abandoned mid-cancel, as
+        # it is in a real forced exit. Collect it here: left for a later
+        # automatic GC, its "Task was destroyed but it is pending!" log lands
+        # in whatever test runs then and fails one that asserts an empty
+        # caplog (#1750).
+        gc.collect()
     assert code == 130
     assert ctrl.forced is True
     assert hook_ran == [True]
