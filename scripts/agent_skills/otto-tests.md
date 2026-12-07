@@ -21,23 +21,25 @@ functions and `Test` classes. `tests/test_local_host.py`:
 <!-- skill:file docs/examples/agent-skills/tests/test_local_host.py -->
 
 <!-- skill:fact no-asyncio-marker -->
-<!-- skill:derived docs/setup/test-reference.md#event-loops sha=78209c014e61 -->
+<!-- skill:derived docs/setup/test-reference.md#event-loops sha=76cf149b980a -->
 An `async def` test or fixture needs no `@pytest.mark.asyncio`: otto runs
 pytest-asyncio in auto mode, on one event loop for the whole run, so a host
 connects on first use and later tests reuse the connection.
 <!-- skill:end-derived -->
 
 <!-- skill:fact hosts-not-from-ctx -->
-<!-- skill:derived docs/setup/writing-tests.md#hosts-in-a-test sha=d25a2320872c -->
+<!-- skill:derived docs/setup/writing-tests.md#hosts-in-a-test sha=4c2b8807c5e3 -->
 Hosts are not from `ctx` and are not fixtures: a test or fixture calls
 `get_host(id)` for one device or `all_hosts()` for a group, both from `otto.lab`.
 `all_hosts()` leaves out `local`; `get_host("local")` always works.
 `(await host.run(cmd)).only.output` is a command's text, and a result is truthy
-when it succeeded, so `assert await host.run(cmd)` checks the exit status.
+when it succeeded, so `assert await host.run(cmd)` checks the exit status. Call the
+two inside a test or fixture, never at module level or in a `parametrize` list:
+`--list-tests` and TAB completion collect without loading the lab.
 <!-- skill:end-derived -->
 
 <!-- skill:fact fixtures -->
-<!-- skill:derived docs/setup/test-reference.md#what-every-test-gets sha=8a9cfc87b3bd -->
+<!-- skill:derived docs/setup/test-reference.md#what-every-test-gets sha=d7cc9dd2b894 -->
 otto's fixtures, by name in the signature:
 
 | Fixture | Scope | What it is |
@@ -72,7 +74,7 @@ and import it into the test. `verbs=["test"]` puts it on `otto test` only;
 
 <!-- skill:fact async-fixtures -->
 <!-- skill:fact classmethod-fixture -->
-<!-- skill:derived docs/setup/writing-tests.md#setup-and-teardown-as-fixtures sha=a0a094e486c4 -->
+<!-- skill:derived docs/setup/writing-tests.md#setup-and-teardown-as-fixtures sha=25e5c7fa3fb0 -->
 Setup and teardown are pytest fixtures: code before `yield` is setup, after it
 teardown. An async fixture uses `@pytest_asyncio.fixture`. A class-scoped fixture
 defined on a test class is a `@classmethod`, the fixture decorator on top. A

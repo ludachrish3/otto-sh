@@ -93,7 +93,7 @@ must_contain = "EmptySelectionError"
 id = "run-vs-exec"
 skill = "otto-instructions"
 text = "run is the persistent shell; exec is independent and safe to gather"
-source = "derived:docs/extend/async-patterns.md#when-to-use-run-vs-exec"
+source = "derived:docs/extend/async-patterns.md#choose-between-run-and-exec"
 must_contain = "asyncio.gather"
 
 [[fact]]
@@ -138,7 +138,7 @@ id = "tests-cannot-register"
 skill = "otto-projects"
 text = "test files and conftest.py cannot register anything"
 source = "fragment:settings-fields"
-must_contain = "may not register anything"
+must_contain = "must not register anything"
 
 [[fact]]
 id = "relative-paths"

@@ -49,21 +49,21 @@ Fix: `async def`, even with nothing to await.
 
 <!-- skill:fact no-blocking -->
 <!-- skill:fact result-exit-code -->
-<!-- skill:derived docs/setup/writing-instructions.md#defining-an-instruction sha=c0c8246378ee -->
+<!-- skill:derived docs/setup/writing-instructions.md#defining-an-instruction sha=63c348d0459f -->
 **Mistake: blocking the event loop.** `async def` is not enough: a bare
 `subprocess.run(...)` or `time.sleep(...)` freezes the run and Ctrl-C does nothing
 until it ends. Lab commands go through `await host.run(...)`; local blocking work
 goes in `await asyncio.to_thread(fn, *args)`.
 
-Return `None`, or a `Result` (what `host.run` returns): a returned `Result`
-sets the exit code, so a failed one makes `otto run` exit non-zero. `None` prints
-nothing.
+Return `None`, a `Result` (or the `Results` `host.run` returns), or a plain
+value: a returned `Result` sets the exit code, so a failed one makes `otto run`
+exit non-zero. `None` prints nothing; any other value is printed.
 <!-- skill:end-derived -->
 
 ### 3. Reach hosts
 
 <!-- skill:fact host-accessors -->
-<!-- skill:derived docs/setup/writing-instructions.md#accessing-hosts sha=15d114418cca -->
+<!-- skill:derived docs/setup/writing-instructions.md#accessing-hosts sha=a87bebaf3802 -->
 Hosts come from `otto.lab`, never from a parameter: `get_host("router1")` for one
 host by id, `all_hosts()` for every host in the run's fleet, narrowed with
 `all_hosts(filter=lambda h: h.id.startswith("router"))` or `pattern=re.compile(...)`
@@ -71,7 +71,7 @@ host by id, `all_hosts()` for every host in the run's fleet, narrowed with
 <!-- skill:end-derived -->
 
 <!-- skill:fact local-not-in-fleet -->
-<!-- skill:derived docs/setup/selecting-hosts.md#what-the-fleet-holds sha=0399c5dc3f2a -->
+<!-- skill:derived docs/setup/selecting-hosts.md#what-the-fleet-holds sha=090fc817cb2f -->
 **Mistake: expecting `local` from `all_hosts()`.** The fleet helpers (`all_hosts`,
 `run_on_all_hosts`, `do_for_all_hosts`, all in `otto.lab`) leave out `local` and
 container hosts; pass `include_local=True` to add `local`. `get_host("local")`
@@ -79,7 +79,7 @@ always works.
 <!-- skill:end-derived -->
 
 <!-- skill:fact empty-walk -->
-<!-- skill:derived docs/setup/selecting-hosts.md#allow-empty sha=771d82f5a4c5 -->
+<!-- skill:derived docs/setup/selecting-hosts.md#allow-empty sha=a5ca6828d4d1 -->
 **Mistake: assuming a selection found something.** A filter or pattern that matches
 no host is not an error: the loop body never runs and the fan-out helpers return
 `{}`. When the step needs at least one host, pass `allow_empty=False`; the walk then
@@ -87,16 +87,18 @@ raises `EmptySelectionError` (from `otto.lab`) naming what emptied it.
 <!-- skill:end-derived -->
 
 <!-- skill:fact run-vs-exec -->
-<!-- skill:derived docs/extend/async-patterns.md#when-to-use-run-vs-exec sha=ae33f0144b7f -->
+<!-- skill:derived docs/extend/async-patterns.md#choose-between-run-and-exec sha=50374d39e463 -->
 `await host.run(cmd)` uses the host's one persistent shell: `cd` and exported
 variables carry over to the next `run`, and a list of commands runs in order. It is
-not safe to run concurrently on one host. `await host.exec(cmd)` takes a session of
-its own with no shell state carried over, so independent commands can go through
-`asyncio.gather(host.exec("a"), host.exec("b"))`.
+not safe to run concurrently on one host. `await host.exec(cmd)` runs exactly one
+command on a pooled session of its own with no shell state carried over, so
+independent commands can go through `asyncio.gather(host.exec("a"), host.exec("b"))`.
+A single-console host (an embedded board) has no pool: there `exec` shares the one
+session and is not safe to run concurrently either.
 <!-- skill:end-derived -->
 
 <!-- skill:fact result-only-truthiness -->
-<!-- skill:derived docs/overview.md#results sha=ff4fb0699af8 -->
+<!-- skill:derived docs/overview.md#results sha=1178a7fd0a3e -->
 `host.run(...)` returns `Results`, one entry per command: `.only` is the single
 entry (an error if more than one command ran), so `(await host.run("uname -r")).only.output`
 is its text. A result is truthy when it succeeded, whatever its output: `if not result:`
@@ -106,7 +108,7 @@ is the failure check. `host.exec(...)` returns one result, read as `.output`.
 ### 4. Add flags
 
 <!-- skill:fact options-three-ways -->
-<!-- skill:derived docs/setup/writing-instructions.md#options sha=2afb512042d1 -->
+<!-- skill:derived docs/setup/writing-instructions.md#options sha=c3038808d8fb -->
 Flags reach an instruction three ways:
 
 - **Its own parameters**: `async def hello(name: str = "world")` takes `--name`.
@@ -116,7 +118,8 @@ Flags reach an instruction three ways:
   filled instance to the parameter annotated `MyOpts`.
 - **A registered options class**: `@otto.options(verbs=[...])` in an init module; the
   instruction takes `ctx: OttoContext` and reads `ctx.options(Cls)` (without a `ctx`,
-  `otto.get_options(Cls)`). `verbs=otto.EVERY_VERB` puts the flags on every command.
+  `otto.get_options(Cls)`), or takes a parameter annotated `Cls` and is handed the
+  instance. `verbs=otto.EVERY_VERB` puts the flags on every command.
 <!-- skill:end-derived -->
 
 The example's registered class, on `otto test` and on `otto run acme-disk` only:
@@ -126,7 +129,7 @@ The example's registered class, on `otto test` and on `otto run acme-disk` only:
 <!-- skill:fragment options-rule -->
 
 <!-- skill:fact flag-names -->
-<!-- skill:derived docs/setup/options-classes.md#a-project-wide-option sha=12d7943cad6b -->
+<!-- skill:derived docs/setup/options-classes.md#a-project-wide-option sha=2b2b6c97c4c2 -->
 A parameter or field `show_env` is the flag `--show-env`: underscores turn into
 dashes, and a `bool` becomes the pair `--show-env/--no-show-env`.
 <!-- skill:end-derived -->

@@ -115,29 +115,30 @@ paths = ["lab_data"]
 lab_patterns = ["bench"]      # labs this project applies to
 ```
 
-`name` and `version` are required (`version` a string such as `"0.1.0"`); every
-other key is optional.
+`name` and `version` are required (`version` a `MAJOR.MINOR.PATCH` string such as
+`"0.1.0"`; `"1.0"` is refused); every other key is optional.
 
-libs
-: List of Python package directories to add to `sys.path` at startup.
-  This is where you put your instruction modules, shared options, and helper
-  libraries.  Defaults to `[]`.
+`libs`
+: List of paths. Default `[]`. Python package directories otto adds to
+  `sys.path` at startup: where your instruction modules, shared options and
+  helper libraries live.
 
-tests
-: The project's test directories.  `otto test` hands them to pytest, one session
-  per project, and pytest collects them the way it always does: `test_*.py` files
-  at any depth, each directory's `conftest.py`, `norecursedirs` honored.  otto
-  imports test files only inside a pytest session: `otto test`'s own, and the
-  background collection that fills test-name completion.  No other command
-  imports them, so a test file or conftest may not register anything;
-  registrations belong in `init`.  Defaults to `[]`.
+`tests`
+: List of paths. Default `[]`. The project's test directories. `otto test`
+  hands them to pytest, one session per project, and pytest collects them the
+  way it always does: `test_*.py` files at any depth, each directory's
+  `conftest.py`, `norecursedirs` honored. otto imports test files only inside
+  a pytest session: `otto test`'s own, and the background collection that
+  fills test-name completion. No other command imports them, so a test file or
+  `conftest.py` must not register anything; registrations belong in `init`.
 
-init
-: List of Python module names (dot-separated) to import at startup.  Use
-  this to register instructions (`@instruction()`) and shared option classes.
-  These modules must be importable from a `libs` directory or `sys.path`.
-  Defaults to `[]`; omitted or `[]` means the project has no init modules, which
-  is legitimate (`otto init` reports the instructions area as not present).
+`init`
+: List of dot-separated Python module names. Default `[]`. Modules otto
+  imports at startup, after adding `libs` to `sys.path`: the place to register
+  instructions (`@instruction()`), options classes, host classes, product
+  kinds and backends. Each must be importable from a `libs` directory or
+  `sys.path`. An empty list is legitimate: the project registers nothing
+  (`otto init` reports the instructions area as not present).
 
 Paths in the file expand `~`, and a relative path resolves against the project root
 (the directory holding `.otto/`), never the current directory:
@@ -195,10 +196,10 @@ under a `libs` directory, or add its directory to `libs`.
 
 Every `otto` command starts the same way: it reads `OTTOPATH`, reads each project's
 `.otto/settings.toml`, adds its `libs` to `sys.path` and imports its `init` modules
-(in `OTTOPATH` order), then loads the lab named by `--lab` or `OTTO_LAB` from every
-project's `[[lab.sources]]`. Test files are imported only by `otto test`. So an init
-module that fails to import breaks every command, and it cannot use a host at
-import time: do that inside an instruction.
+(in dependency order), then loads the lab named by `--lab` or `OTTO_LAB` from every
+project's `[[lab.sources]]`. Test files are imported only by `otto test`. A project
+that fails to load is a warning and is left out; the others keep working. An init
+module cannot use a host at import time: do that inside an instruction.
 
 ### 4. Scope the project to its labs
 
@@ -213,8 +214,8 @@ host_patterns = ["devbox", "gw-\\d+"] # hosts it targets in them (default [".*"]
 Both are Python regexes matched against the whole name (`bench` does not match
 `bench2`; write `bench.*`). `lab_patterns` has no default: a `[project]` table
 without it applies to no lab at all. With no `[project]` table the project applies
-to every lab. A project that declares `[[products]]` or `[[dev_tools]]` must have
-a `[project]` table.
+to every lab. A project that declares `[[products]]` or `[[dev_tools]]`, or
+registers a product or dev-tool provider, must have a `[project]` table.
 
 **Mistake: the lab's name matches no `lab_patterns`.** The project sits that lab out:
 `otto --list-labs` does not list it, and `otto --lab <lab> run <name>` says the

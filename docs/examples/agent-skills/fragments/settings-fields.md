@@ -11,7 +11,7 @@
   a pytest session: `otto test`'s own, and the background collection that
   fills test-name completion. No other command imports them, so a test file or
   `conftest.py` must not register anything; registrations belong in `init`.
-  See {doc}`../cli/test/index`.
+  See {doc}`otto test <../cli/test/index>`.
 
 `init`
 : List of dot-separated Python module names. Default `[]`. Modules otto

@@ -172,8 +172,9 @@ another entry in `elements`:
 ```
 
 A host reached through a jump host names it in `"hop"`, the jump host's id. otto
-tunnels through it for every connection to that host. Hops chain (a hop may have
-its own `hop`), and a hop needs no entry in the lab's `links`. A board behind
+tunnels through it for every connection to that host, always over SSH, so the
+hop host needs SSH creds even for a telnet target. Hops chain (a hop may have its
+own `hop`), and a hop needs no entry in the lab's `links`. A board behind
 `devbox`:
 
 ```json

@@ -24,7 +24,7 @@ prompting: settings, schemas, an example lab, tests and an init module. Then
 <!-- skill:fragment ottopath -->
 
 <!-- skill:fact two-clones -->
-<!-- skill:derived docs/overview.md#projects-project-roots-and-ottopath sha=0129d1cd6949 -->
+<!-- skill:derived docs/overview.md#projects-project-roots-and-ottopath sha=33b2c01c25fe -->
 **Mistake: two clones in `OTTOPATH`.** A project's identity is its `name`. When two
 project roots in `OTTOPATH` have the same `name` (two clones of one project, say a
 checkout and a copy), neither loads, and otto names both roots: keep one.
@@ -37,9 +37,9 @@ checkout and a copy), neither loads, and otto names both roots: keep one.
 <!-- skill:file docs/examples/agent-skills/.otto/settings.toml -->
 
 <!-- skill:fact name-version-required -->
-<!-- skill:derived docs/configuration/settings.md#field-reference sha=963f57cda392 -->
-`name` and `version` are required (`version` a string such as `"0.1.0"`); every
-other key is optional.
+<!-- skill:derived docs/configuration/settings.md#field-reference sha=992bd946e144 -->
+`name` and `version` are required (`version` a `MAJOR.MINOR.PATCH` string such as
+`"0.1.0"`; `"1.0"` is refused); every other key is optional.
 <!-- skill:end-derived -->
 
 <!-- skill:fact libs-tests-init -->
@@ -47,7 +47,7 @@ other key is optional.
 <!-- skill:fragment settings-fields -->
 
 <!-- skill:fact relative-paths -->
-<!-- skill:derived docs/configuration/settings.md#path-resolution sha=62aa4758b12e -->
+<!-- skill:derived docs/configuration/settings.md#path-resolution sha=6417fe08797f -->
 Paths in the file expand `~`, and a relative path resolves against the project root
 (the directory holding `.otto/`), never the current directory:
 `libs = ["../shared/pylib"]` is `<project root>/../shared/pylib`.
@@ -99,19 +99,19 @@ under a `libs` directory, or add its directory to `libs`.
 (rule 3 above). Instructions and options classes go in `init` modules only.
 
 <!-- skill:fact startup-order -->
-<!-- skill:derived docs/configuration/settings.md#what-happens-at-startup sha=34eb6ab58f43 -->
+<!-- skill:derived docs/configuration/settings.md#what-happens-at-startup sha=4d7ef78c87da -->
 Every `otto` command starts the same way: it reads `OTTOPATH`, reads each project's
 `.otto/settings.toml`, adds its `libs` to `sys.path` and imports its `init` modules
-(in `OTTOPATH` order), then loads the lab named by `--lab` or `OTTO_LAB` from every
-project's `[[lab.sources]]`. Test files are imported only by `otto test`. So an init
-module that fails to import breaks every command, and it cannot use a host at
-import time: do that inside an instruction.
+(in dependency order), then loads the lab named by `--lab` or `OTTO_LAB` from every
+project's `[[lab.sources]]`. Test files are imported only by `otto test`. A project
+that fails to load is a warning and is left out; the others keep working. An init
+module cannot use a host at import time: do that inside an instruction.
 <!-- skill:end-derived -->
 
 ### 4. Scope the project to its labs
 
 <!-- skill:fact project-scope -->
-<!-- skill:derived docs/configuration/settings.md#field-reference sha=963f57cda392 -->
+<!-- skill:derived docs/configuration/settings.md#field-reference sha=992bd946e144 -->
 The optional `[project]` table says which labs and hosts this project targets:
 
 ```toml
@@ -123,8 +123,8 @@ host_patterns = ["devbox", "gw-\\d+"] # hosts it targets in them (default [".*"]
 Both are Python regexes matched against the whole name (`bench` does not match
 `bench2`; write `bench.*`). `lab_patterns` has no default: a `[project]` table
 without it applies to no lab at all. With no `[project]` table the project applies
-to every lab. A project that declares `[[products]]` or `[[dev_tools]]` must have
-a `[project]` table.
+to every lab. A project that declares `[[products]]` or `[[dev_tools]]`, or
+registers a product or dev-tool provider, must have a `[project]` table.
 <!-- skill:end-derived -->
 
 **Mistake: the lab's name matches no `lab_patterns`.** The project sits that lab out:
@@ -133,7 +133,7 @@ project is inactive for the loaded lab and offers `-l <a matching lab>` or
 `-I <project>`. Fix the pattern or pick a matching lab.
 
 <!-- skill:fact user-settings -->
-<!-- skill:derived docs/configuration/settings.md#user-level-settings sha=99ab36724859 -->
+<!-- skill:derived docs/configuration/settings.md#user-level-settings sha=04b6e3d851be -->
 What belongs to the person or the machine, not the project, goes in the user-level
 `~/.otto/settings.toml` (`[inventory]`, `[creds]`, `[cache]`, and `[[lab.sources]]`
 entries, each with a unique `name`). A project uses such a lab source with an entry

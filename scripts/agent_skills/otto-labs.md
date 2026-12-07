@@ -46,7 +46,7 @@ Unix host, probe it and paste the pin it prints into its entry (step 5):
 `otto --lab bench host devbox probe`.
 <!-- skill:end-derived -->
 
-<!-- skill:derived docs/configuration/lab/host-identity.md#host-identity sha=bbfc744958a2 -->
+<!-- skill:derived docs/configuration/lab/host-identity.md#host-identity sha=c5ecb70ac80b -->
 An element with several hosts sets a `board` (and optionally a `slot`) on each, and
 the id joins them: element `test1`, board `bb`, slot `0` is `test1-bb-0`. Names are
 slugged: lower case, every run of other characters one `-`.
@@ -78,10 +78,11 @@ another entry in `elements`:
 <!-- skill:file docs/examples/agent-skills/lab_more/lab.json lines=15-26 -->
 
 <!-- skill:fact hop -->
-<!-- skill:derived docs/configuration/lab/hops-and-embedded.md#hops sha=d4788a6392f5 -->
+<!-- skill:derived docs/configuration/lab/hops-and-embedded.md#hops sha=cc9d2c889958 -->
 A host reached through a jump host names it in `"hop"`, the jump host's id. otto
-tunnels through it for every connection to that host. Hops chain (a hop may have
-its own `hop`), and a hop needs no entry in the lab's `links`. A board behind
+tunnels through it for every connection to that host, always over SSH, so the
+hop host needs SSH creds even for a telnet target. Hops chain (a hop may have its
+own `hop`), and a hop needs no entry in the lab's `links`. A board behind
 `devbox`:
 <!-- skill:end-derived -->
 
@@ -110,7 +111,7 @@ lab to match, or widen `lab_patterns` in `[project]` (regexes, whole-name match)
 
 ### 5. Probe and pin
 
-<!-- skill:derived docs/configuration/lab/probing-hosts.md#the-step sha=1b63ad149eca -->
+<!-- skill:derived docs/configuration/lab/probing-hosts.md#the-step sha=64ab15d07f44 -->
 Once the host answers, `otto --lab bench host devbox probe` prints each capability
 it measured, then a pin to paste: JSON members such as `"command_frame": "bash"` and
 `"userland_options": {...}`. Paste them into that host's entry in the lab file, then
@@ -135,7 +136,7 @@ Fix `ip`, `ssh_options.port`, `creds` or `hop`, and probe again.
 ### 6. More than one lab, and templates
 
 <!-- skill:fact combine-labs -->
-<!-- skill:derived docs/overview.md#labs sha=f54bb3b41ac8 -->
+<!-- skill:derived docs/overview.md#labs sha=cfe7e4c86159 -->
 `--lab bench+rig` loads both labs at once, their hosts combined.
 <!-- skill:end-derived -->
 
