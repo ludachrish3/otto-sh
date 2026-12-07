@@ -340,6 +340,38 @@ def test_a_fifo_at_the_destination_is_refused_before_it_is_opened(
     assert "is not a regular file" in done.stderr
 
 
+class TestCopyRegular:
+    """A ``get --user <account>`` copy is never readable by others, not even before its chmod.
+
+    Issue #1780: the bed test stats the copy after the step's own ``chmod
+    600``, so only running the step without that ``chmod`` shows the mode
+    ``cp`` itself gave it.
+    """
+
+    _TRAILING_CHMOD = 'exec chmod 600 -- "$2"'
+
+    def test_the_copy_is_0600_from_the_moment_cp_makes_it(self, tmp_path: Path):
+        script = elevated_transfer._COPY_REGULAR
+        assert script.count(self._TRAILING_CHMOD) == 1
+        src = tmp_path / "src"
+        src.write_text("x")
+        src.chmod(0o644)
+        dst = tmp_path / "copy"
+        done = _sh("umask 000; " + script.replace(self._TRAILING_CHMOD, ":"), str(src), str(dst))
+        assert done.returncode == 0, done.stderr
+        assert stat.S_IMODE(dst.stat().st_mode) == 0o600
+
+    def test_the_whole_step_leaves_it_0600(self, tmp_path: Path):
+        src = tmp_path / "src"
+        src.write_text("x")
+        src.chmod(0o644)
+        dst = tmp_path / "copy"
+        done = _sh("umask 000; " + elevated_transfer._COPY_REGULAR, str(src), str(dst))
+        assert done.returncode == 0, done.stderr
+        assert stat.S_IMODE(dst.stat().st_mode) == 0o600
+        assert dst.read_text() == "x"
+
+
 _FAKE_SU = """#!/bin/sh
 [ "$1 $2 $4" = "-s /bin/sh -c" ] || exit 99
 exec /bin/sh -c "$5"
