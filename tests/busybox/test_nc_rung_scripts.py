@@ -12,6 +12,7 @@ BusyBox ships no ``ss``: its rows use a stand-in printing canned iproute2
 output, so they test the filter under each version's helpers.
 """
 
+import errno
 import socket
 from pathlib import Path
 
@@ -65,14 +66,48 @@ DRIVEN = _rows_for_each_driver()
 
 @pytest.fixture
 def held_port():
-    """A port held by one IPv4 listener on loopback."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        sock.bind(("127.0.0.1", 0))
-        sock.listen(1)
-        yield sock.getsockname()[1]
-    finally:
-        sock.close()
+    """A port held by one IPv4 listener, and by nothing else on this machine.
+
+    The scripts read the machine's real ``netstat``, which every xdist worker
+    shares, and count each listener on the port number, whatever its address.
+    A listener on ``127.0.0.1`` alone leaves the number free on every other
+    address (``127.0.0.2``, an interface's own), so another test can listen on
+    it too and the count reads 2 (#1402). Bound on the wildcard address, no
+    IPv4 socket can bind the number while it is held, and the kernel never
+    hands out a number already bound on any IPv4 address. An IPv6-only socket
+    bound (not listening, so ``netstat -l`` never lists it) on ``[::]`` keeps
+    the number out of IPv6 too, where the kernel has IPv6; a number some IPv6
+    socket already holds is given back and another one taken.
+    """
+    for _ in range(20):
+        held = []
+        try:
+            four = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            held.append(four)
+            four.bind(("0.0.0.0", 0))
+            four.listen(1)
+            port = four.getsockname()[1]
+            try:
+                six = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+            except OSError as e:
+                if e.errno != errno.EAFNOSUPPORT:
+                    raise
+            else:
+                held.append(six)
+                six.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                try:
+                    six.bind(("::", port))
+                except OSError as e:
+                    if e.errno == errno.EADDRINUSE:
+                        continue
+                    if e.errno != errno.EADDRNOTAVAIL:
+                        raise
+            yield port
+            return
+        finally:
+            for s in held:
+                s.close()
+    pytest.fail("no port number free on every address in 20 tries")
 
 
 def _applets(applet_dir, release, extra=()):
