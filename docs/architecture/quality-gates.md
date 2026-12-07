@@ -371,7 +371,8 @@ both. Every other required context is a certificate that needs
 `gate-admission`, so none turns green without the gate. The lanes wait on
 `ci-admission`, which verifies the same status on a pull request that is
 ready for review, or on a fork's, and lets the lanes of a draft from a
-branch of this repository start at once, beside the local gate ([CI beside the gate](../contributing.md#ci-beside-the-gate)). A
+branch of this repository start at once, beside the local gate
+({ref}`CI beside the gate <ci-beside-the-gate>`). A
 required lane runs under a `-lane` name and its required name is a row of
 the `lane-certificate` job. See
 [Gating a branch before it lands](../contributing.md#gating-a-branch-before-it-lands)

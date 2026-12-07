@@ -621,8 +621,8 @@ The flow, from a branch whose commits are ready:
    every pull request, and every other required check is a certificate that
    needs it, so none turns green on a head nobody gated. `ci-admission` is
    what the lanes wait for: on a pull request that is ready for review it
-   verifies the same status first, so no lane spends a runner on an ungated
-   head; on a draft it lets them start at once. A missing or mismatched
+   verifies the same status first, so no lane spends a runner on a head
+   nobody gated; on a draft it lets them start at once. A missing or mismatched
    status fails the admissions with the remedy: `make gate-tip` on this
    head, then `make gate-status`. A pull request Dependabot opened is
    admitted without the wait, and CI posts its `local-gate` status when it
@@ -700,7 +700,7 @@ gh pr ready         # once gate-admission and the hostless checks are green
   `owner-approval` and the
   maintainer's merge are as before. A pull request that is ready for review
   holds its lanes until the gate as before, so push to one with `make land`,
-  not `GATE_DRAFT_PUSH=1`. A fork's draft gets no ungated run either: CI
+  not `GATE_DRAFT_PUSH=1`. A fork's draft gets no run before its gate either: CI
   cannot tell a fork's gate from none until the maintainer gates it.
 - **Ready for review.** Marking the pull request ready starts no run. The
   draft's run stands, and its certificates pass only once `gate-admission`
