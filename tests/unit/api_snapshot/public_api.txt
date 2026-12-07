@@ -1992,6 +1992,7 @@ member	otto.host:ConnectionManager.ip	property:g--
 member	otto.host:ConnectionManager.keeps_console_shell	method	sync	KO:term:N
 member	otto.host:ConnectionManager.login_target	property:g--
 member	otto.host:ConnectionManager.login_target_for	method	sync	KO:protocol:-
+member	otto.host:ConnectionManager.open_tunnel	method	coroutine	-
 member	otto.host:ConnectionManager.proxy_hops	property:g--
 member	otto.host:ConnectionManager.release_allowance	method	sync	KO:term:N
 member	otto.host:ConnectionManager.retries_failed_open	method	sync	KO:term:N

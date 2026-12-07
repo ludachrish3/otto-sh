@@ -92,7 +92,12 @@ from typing import TYPE_CHECKING
 from ..result import CommandResult, Result
 from ..utils import Status
 from .connections import teardown_step
-from .errors import PasswordRefusedError, StagingRefusedError, UnsupportedOnUserlandError
+from .errors import (
+    PasswordRefusedError,
+    StagingRefusedError,
+    UnsupportedOnUserlandError,
+    cause_chain,
+)
 from .host import exec_own, is_dry_run, refuse_declined_fact, run_own
 from .identity import is_root
 from .privilege import elevating_with
@@ -110,6 +115,9 @@ logger = logging.getLogger(__name__)
 
 ROOT_ALREADY = "root"
 """:func:`transfer_elevation`'s answer when the login is root: nothing to elevate."""
+
+_REFUSAL_DEPTH = 8
+"""How far down the cause chain a refused root login is looked for."""
 
 _PROBE_TIMEOUT_S = 10.0
 """Seconds each ``sudo``/``su`` usability question may take, its one password answer included."""
@@ -172,8 +180,13 @@ async def elevates_now(host: "UnixHost", user: str | None) -> bool:
     host._claim_loop()  # noqa: SLF001 — intra-package: a stale loop's connections are rebuilt first
     works = host._root_login_works  # noqa: SLF001 — intra-package: the host's own cache
     if works is None:
+        # Read again: claiming the loop may have rebuilt the connections.
+        connections = host._connections  # noqa: SLF001 — intra-package: the host's own creds
+        # The hop first, outside the refusal check: a hop refusing its own
+        # login raises as itself and is never read as root's being refused.
+        await connections.open_tunnel()
         try:
-            await host._connections.ssh_as(user="root")  # noqa: SLF001 — intra-package: the host's own creds
+            await connections.ssh_as(user="root")
         except Exception as exc:
             if not _refused_login(exc):
                 raise
@@ -191,20 +204,19 @@ async def elevates_now(host: "UnixHost", user: str | None) -> bool:
 def _refused_login(exc: BaseException) -> bool:
     """Whether *exc* is the server refusing the credential: asyncssh's ``PermissionDenied``.
 
-    Looked for down the cause chain, since the connection layer re-raises
-    it wrapped. Nothing else is read as a refused login: a reset, a host-key
-    refusal or an unreachable host is raised, and nothing is remembered.
+    Looked for down the cause chain (:func:`~otto.host.errors.cause_chain`),
+    since the connection layer re-raises it wrapped; a context suppressed
+    with ``from None`` is not part of it. Nothing else is read as a refused
+    login: a reset, a host-key refusal or an unreachable host is raised, and
+    nothing is remembered. The hop is already open when this is asked
+    (:func:`elevates_now`), so a refusal here is the target's.
     """
     from ._asyncssh import asyncssh  # function-local: off the host import path
 
-    seen: BaseException | None = exc
-    for _ in range(8):
-        if seen is None:
-            return False
-        if isinstance(seen, asyncssh.PermissionDenied):
-            return True
-        seen = seen.__cause__ or seen.__context__
-    return False
+    return any(
+        isinstance(link, asyncssh.PermissionDenied)
+        for link in cause_chain(exc, depth=_REFUSAL_DEPTH)
+    )
 
 
 def require_login_name(host: "UnixHost", user: str) -> None:

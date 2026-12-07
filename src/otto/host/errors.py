@@ -181,6 +181,27 @@ class KnownHostsError(OttoError, ConnectionError):
     """
 
 
+def cause_chain(exc: BaseException, *, depth: int) -> "list[BaseException]":
+    """*exc* and up to *depth* of its causes and contexts, outermost first: the one chain walk.
+
+    Follows ``__cause__``, else ``__context__`` unless the exception
+    suppressed it (``raise ... from None``), the way a traceback reads the
+    chain, and stops at a cycle. Whoever classifies a failure by what it
+    wraps (a login survey, the elevated transfer's root-login probe) walks
+    this, so a context the code deliberately cut off is never read as the
+    cause.
+    """
+    seen: list[BaseException] = []
+    current: BaseException | None = exc
+    while current is not None and len(seen) < depth:
+        if any(current is held for held in seen):
+            break
+        seen.append(current)
+        context = None if current.__suppress_context__ else current.__context__
+        current = current.__cause__ or context
+    return seen
+
+
 def forget_key_command(host_id: str) -> str:
     """Return ``otto host <id> forget-key``, the command that removes *host_id*'s entries.
 
