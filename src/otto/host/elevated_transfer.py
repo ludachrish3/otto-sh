@@ -96,8 +96,10 @@ from .errors import PasswordRefusedError, StagingRefusedError, UnsupportedOnUser
 from .host import exec_own, is_dry_run, refuse_declined_fact, run_own
 from .identity import is_root
 from .privilege import elevating_with
+from .recursive_transfer import _ENTRIES_OF_1, dir_entries
 from .shell_quote import path_operand
 from .transfer import aggregate_transfer, chmod_command, parse_file_mode
+from .transfer.base import mkdir_p_command
 from .transfer.registry import connection_protocol
 
 if TYPE_CHECKING:
@@ -432,20 +434,18 @@ default ACL on ``/tmp`` grants nobody more than the mode does. Half made is
 removed again (root made every part of it, so nothing there is anyone
 else's)."""
 
-_EMPTY_DIR = 'cd -- "$1" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'
+_EMPTY_DIR = f'cd -- "$1" 2>/dev/null || exit 0; rm -rf -- {dir_entries(".")}; exit 0'
 """Remove everything in ``$1``, run as the directory's own owner: their permissions, not root's."""
 
 _REMOVE_ROOT_DIR = (
     '[ -n "$(find "$1" -prune -type d -user 0 2>/dev/null)" ] || exit 0; '
     'chown -h 0:0 -- "$1/in" 2>/dev/null; chmod 0700 -- "$1/in" 2>/dev/null; '
     "left=; "
-    "for d in in hold new; do "
-    'for e in "$1/$d"/* "$1/$d"/.[!.]* "$1/$d"/..?*; do '
+    f"unlink_all() {{ for e in {_ENTRIES_OF_1}; do "
     '[ -e "$e" ] || [ -L "$e" ] || continue; '
     'if [ -d "$e" ] && [ ! -L "$e" ]; then left="$left $e"; else rm -f -- "$e"; fi; '
-    "done; "
-    'rmdir -- "$1/$d" 2>/dev/null; '
-    "done; "
+    "done; }; "
+    'for d in in hold new; do unlink_all "$1/$d"; rmdir -- "$1/$d" 2>/dev/null; done; '
     'rmdir -- "$1" && exit 0; '
     'echo "left behind:${left:- (unknown)}" >&2; exit 1'
 )
@@ -894,25 +894,22 @@ async def mkdir_all(host: "UnixHost", paths: list[Path], *, user: str) -> Result
     if not paths:
         return Result(status=Status.Success)
     how = await transfer_elevation(host)
-    made = await run_as(host, how, user, f"mkdir -p -- {' '.join(path_operand(p) for p in paths)}")
+    made = await run_as(host, how, user, mkdir_p_command(paths))
     return Result(status=made.status, msg=made.output)
 
 
 def walker(host: "UnixHost", user: str) -> "Callable[[Path], Awaitable[RemoteListing]]":
     """Return a tree walk that lists as *user*: a recursive get's listing of their tree."""
-    from .recursive_transfer import (  # function-local: off the host import path
-        ListingError,
-        parse_listing,
-        walk_script,
-    )
+    from .recursive_transfer import walk_with  # function-local: off the host import path
 
     async def walk(path: Path) -> "RemoteListing":
         how = await transfer_elevation(host)
-        script = walk_script(path_operand(path))
-        ran = await run_as(host, how, user, f"sh -c {shlex.quote(script)}", timeout=_UNBOUNDED)
-        refuse_declined_fact(ran, asked=f"walk({str(path)!r})")
-        if not ran.status.is_ok:
-            raise ListingError(f"{path}: tree listing as {user!r} failed: {ran.output}")
-        return parse_listing(ran.output, path)
+        return await walk_with(
+            lambda script: run_as(
+                host, how, user, f"sh -c {shlex.quote(script)}", timeout=_UNBOUNDED
+            ),
+            path,
+            who=user,
+        )
 
     return walk

@@ -230,6 +230,19 @@ def chmod_command(*, mode: int, paths: list[Path]) -> str:
     return f"chmod {mode:o} -- {quoted}"
 
 
+def mkdir_p_command(paths: "list[Path]") -> str:
+    """Build one ``mkdir -p`` command creating every directory in *paths*, missing parents too.
+
+    The one spelling of a recursive put's skeleton, whichever route runs it
+    (the login, a direct-cred user, or an elevated transfer's step as the
+    named user). Each path is quoted by
+    :func:`~otto.host.shell_quote.path_operand`, so none reads as an option.
+    """
+    from ..shell_quote import path_operand  # function-local: see chmod_command
+
+    return "mkdir -p -- " + " ".join(path_operand(p) for p in paths)
+
+
 SSHD_DEFAULT_MAX_SESSIONS = 10
 """``MaxSessions`` of a default OpenSSH server: the channels one CONNECTION may
 hold at once. sshd enforces it by REFUSING the excess channel (``open
