@@ -7,6 +7,13 @@ VM's build trees — see the `Vagrantfile`). The apply loop globs
 version it targets, and `git apply --reverse --check` makes re-provisioning
 idempotent.
 
+Both provisioners clone each version at the release tag the `Vagrantfile`
+pins (`v2.7.6`, `v3.7.2`, `v4.4.1`), never an LTS branch. Verified
+2026-12-07 in the dev VM: on a pristine shallow clone of each tag, every
+`${ZVER}-*.patch` applies in the loop's glob order and then passes the
+reverse check (two on `v2.7.6`, four on `v3.7.2`; `v4.4.1` has none).
+Re-run that check when a pin moves.
+
 otto's default is **stock Zephyr** (Kconfig/devicetree overlays only, no
 firmware code). Every patch here is a deliberate, documented exception.
 

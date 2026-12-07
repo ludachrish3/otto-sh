@@ -60,6 +60,53 @@ def zephyr_sdk_install(toolchain, versions)
   SHELL
 end
 
+# Puts one Zephyr west workspace at its pinned release, for both version tables
+# (zephyr_workspace_matrix below and the zephyr VM's ZEPHYR_VERSIONS loop).
+# Returns an inline shell snippet that reads ZWORKSPACE (the workspace dir) and
+# ZREF (the release tag) from the caller's loop, with west on PATH and cwd
+# outside the workspace:
+#   - .west present, zephyr/ exactly at ZREF -> kept as it is.
+#   - .west present at any other ref (cloned from an LTS branch before the
+#     tags were pinned, from an older pin, or a zephyr/ checkout gone missing)
+#     -> the WHOLE workspace is removed and re-cloned, local work included. It
+#     prints what it removes first: the ref it was at, the uncommitted changes
+#     in zephyr/ (otto's own patches from tests/firmware/zephyr/patches/ show
+#     there too, and are re-applied after), and the workspace's top-level
+#     entries, so anything kept there by hand shows up in the provision log.
+#   - no .west -> shallow-clone Zephyr at ZREF and `west init -l` it. `west
+#     init` creates .west only on success, so a provision that died between
+#     the clone and the init left a zephyr/ checkout and no .west; that partial
+#     checkout (re-fetchable, never a healthy workspace) is wiped first so the
+#     clone does not fail on an existing directory.
+# The shallow clone + `west init -l` + the caller's `west update --narrow
+# -o=--depth=1` is Zephyr CI's fast path, about ten times faster than a full
+# `west init`/`west update`.
+def zephyr_workspace_at_ref
+  <<-SHELL
+    if [ -d "${ZWORKSPACE}/.west" ]; then
+        ZHAVE="$(git -C "${ZWORKSPACE}/zephyr" describe --tags --exact-match 2>/dev/null || true)"
+        if [ "${ZHAVE}" != "${ZREF}" ]; then
+            ZWAS="$(git -C "${ZWORKSPACE}/zephyr" describe --tags --always 2>/dev/null || echo '(no zephyr/ checkout)')"
+            ZDIRTY="$(git -C "${ZWORKSPACE}/zephyr" status --short 2>/dev/null || true)"
+            echo "=== ${ZWORKSPACE} is at ${ZWAS}, not ${ZREF}: removing the whole workspace and re-cloning ==="
+            echo "    uncommitted changes in zephyr/ (otto's own patches are re-applied below):"
+            echo "${ZDIRTY:-(none)}" | sed 's/^/      /'
+            echo "    top-level entries removed:"
+            ls -A "${ZWORKSPACE}" | sed 's/^/      /'
+            rm -rf "${ZWORKSPACE}"
+        fi
+    fi
+    if [ ! -d "${ZWORKSPACE}/.west" ]; then
+        rm -rf "${ZWORKSPACE}/zephyr"
+        mkdir -p "${ZWORKSPACE}"
+        git clone --depth 1 --branch "${ZREF}" \
+            https://github.com/zephyrproject-rtos/zephyr.git \
+            "${ZWORKSPACE}/zephyr"
+        west init -l "${ZWORKSPACE}/zephyr"
+    fi
+  SHELL
+end
+
 # Per-version Zephyr workspaces for *building/testing* against each
 # otto-supported Zephyr version. 3.7 + 4.4 build the project3 coverage product
 # (.llext); 2.7 is for testing only (it predates LLEXT, so it can't do
@@ -102,23 +149,9 @@ def zephyr_workspace_matrix
         # 2.7's build scripts still import it). Harmless for 3.7/4.4.
         pip install --quiet setuptools west
 
-        # Shallow + narrow workspace init (Zephyr CI's fast path).
-        # Idempotent on .west; a partial checkout self-heals, and a workspace
-        # at any other ref (cloned from a branch, or from an older pin) is
-        # re-cloned at this one.
-        if [ -d "${ZWORKSPACE}/.west" ] && \
-           [ "$(git -C "${ZWORKSPACE}/zephyr" describe --tags --exact-match 2>/dev/null)" != "${ZREF}" ]; then
-            echo "=== ${ZWORKSPACE} is not at ${ZREF}; re-cloning ==="
-            rm -rf "${ZWORKSPACE}"
-        fi
-        if [ ! -d "${ZWORKSPACE}/.west" ]; then
-            rm -rf "${ZWORKSPACE}/zephyr"
-            mkdir -p "${ZWORKSPACE}"
-            git clone --depth 1 --branch "${ZREF}" \
-                https://github.com/zephyrproject-rtos/zephyr.git \
-                "${ZWORKSPACE}/zephyr"
-            west init -l "${ZWORKSPACE}/zephyr"
-        fi
+        # Shallow + narrow workspace at the pinned tag; a workspace at any
+        # other ref is removed and re-cloned (see zephyr_workspace_at_ref).
+#{zephyr_workspace_at_ref}
         cd "${ZWORKSPACE}"
         # Retry west update: it fetches ~90 modules per workspace from
         # github.com, and across three workspaces in one provision an
@@ -814,46 +847,13 @@ Vagrant.configure("2") do |config|
                 # Harmless for 3.7, whose scripts no longer use distutils.
                 pip install --quiet setuptools west
 
-                # Initialize the Zephyr workspace via the shallow + narrow
-                # fast path. Default `west init`/`west update` clones Zephyr's
-                # full history plus every module in the manifest (every vendor
-                # HAL — atmel, espressif, nordic, st, xtensa, ...) at full
-                # depth, which can take 10+ minutes. The pattern below is what
-                # Zephyr's own CI uses and is roughly an order of magnitude
-                # faster:
-                #   1. shallow-clone Zephyr itself at the pinned release tag,
-                #   2. `west init -l` to register that local clone as the
-                #      workspace's manifest source,
-                #   3. `west update --narrow -o=--depth=1` to fetch each
-                #      module as a shallow clone of just the manifest-pinned
-                #      commit (--narrow skips other branches/tags).
-                # `.west` presence keeps the step idempotent across re-provisions.
-                # A workspace at any other ref (cloned from an LTS branch before
-                # the tags were pinned, or from an older pin) would keep it
-                # forever, so it is re-cloned at this one; the per-config builds
-                # below are -p always, so they follow.
-                if [ -d "${ZWORKSPACE}/.west" ] && \
-                   [ "$(git -C "${ZWORKSPACE}/zephyr" describe --tags --exact-match 2>/dev/null)" != "${ZREF}" ]; then
-                    echo "=== ${ZWORKSPACE} is not at ${ZREF}; re-cloning ==="
-                    rm -rf "${ZWORKSPACE}"
-                fi
-                if [ ! -d "${ZWORKSPACE}/.west" ]; then
-                    # The guard keys on .west, which `west init` only creates
-                    # on success. A prior provision that died between
-                    # `git clone` and `west init` (e.g. the cwd/ZEPHYR_BASE
-                    # bug) leaves a populated zephyr/ checkout but no .west —
-                    # the clone below would then fail with "destination path
-                    # already exists and is not an empty directory". Wipe the
-                    # partial checkout first so re-provisioning self-heals.
-                    # Only the re-fetchable git clone is removed; this branch
-                    # never runs against a healthy workspace (.west present).
-                    rm -rf "${ZWORKSPACE}/zephyr"
-                    mkdir -p "${ZWORKSPACE}"
-                    git clone --depth 1 --branch "${ZREF}" \
-                        https://github.com/zephyrproject-rtos/zephyr.git \
-                        "${ZWORKSPACE}/zephyr"
-                    west init -l "${ZWORKSPACE}/zephyr"
-                fi
+                # Initialize the Zephyr workspace at the pinned release tag via
+                # the shallow + narrow fast path (Zephyr CI's; a full `west
+                # init`/`west update` takes 10+ minutes). A workspace at any
+                # other ref is removed and re-cloned, and what it held is printed
+                # first: see zephyr_workspace_at_ref. The per-config builds below
+                # are -p always, so they follow a re-clone.
+#{zephyr_workspace_at_ref}
                 cd "${ZWORKSPACE}"
                 # Retry west update: it fetches ~90 modules per workspace from
                 # github.com, and across three workspaces in one provision an
