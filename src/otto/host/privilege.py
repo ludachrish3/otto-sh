@@ -111,10 +111,14 @@ _logger = logging.getLogger(__name__)
 _ELEVATING_MECHANISMS = frozenset({"sudo", "su"})
 """The resolved ``Userland.elevation`` values that elevate; any other (``"none"``) cannot."""
 
-_FORCED_ELEVATION: "ContextVar[tuple[int, str] | None]" = ContextVar(
+_FORCED_ELEVATION: "ContextVar[tuple[object, str] | None]" = ContextVar(
     "otto_forced_elevation", default=None
 )
-"""The mechanism :func:`elevating_with` chose for one host, read by ``_elevate``."""
+"""The host :func:`elevating_with` chose a mechanism for, and that mechanism, read by ``_elevate``.
+
+The host object itself, compared by identity, not its ``id()``: an ``id`` can
+be reused by another host once the first is collected, and holding the
+object keeps it alive for as long as the override is visible."""
 
 
 @contextmanager
@@ -126,11 +130,13 @@ def elevating_with(host: object, mechanism: str) -> Generator[None, None, None]:
     root work under this, instead of the resolved
     :attr:`~otto.host.userland.Userland.elevation`, which says only which
     mechanism is installed. Scoped to the current task and to *host* alone,
-    so no other caller's elevation changes, on this host or any other.
+    so no other caller's elevation changes, on this host or any other. A task
+    started inside the block copies the context and keeps the override, as
+    any ``ContextVar`` does: start one there only for the block's own work.
     """
     if mechanism not in _ELEVATING_MECHANISMS:
         raise ValueError(f"no elevation mechanism {mechanism!r}")
-    token = _FORCED_ELEVATION.set((id(host), mechanism))
+    token = _FORCED_ELEVATION.set((host, mechanism))
     try:
         yield
     finally:
@@ -643,7 +649,7 @@ class PosixPrivilege(UserlandHost):
                 exists to remove, on the path where guessing is most expensive.
         """
         forced = _FORCED_ELEVATION.get()
-        if forced is not None and forced[0] == id(self):
+        if forced is not None and forced[0] is self:
             elevation = forced[1]
         else:
             userland = self._userland()
