@@ -1,0 +1,5 @@
+$ otto --lab bench --list-hosts
+INFO     fleet of interest: 1 of 2 lab hosts (1 project(s), 0 excluded)
+
+• devbox
+• local

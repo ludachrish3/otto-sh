@@ -46,6 +46,7 @@ SUBCOMMAND_HELP = [
     ["lab", "render", "--help"],
     ["link", "impair", "--help"],
     ["schema", "export", "--help"],
+    ["skill", "install", "--help"],
     ["tunnel", "add", "--help"],
 ]
 

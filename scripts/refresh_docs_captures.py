@@ -501,7 +501,8 @@ def _ordered(doc: dict[str, Any], path: Path, caps: list[Capture]) -> list[str]:
     """Parse the ``[ordered]`` sets: projects whose captures must be selected whole.
 
     Each name must be a project some capture runs, so a typo fails at load
-    rather than silently leaving a set unguarded.
+    rather than silently leaving a set unguarded. A set's captures are all
+    labless or none is, so ``--labless`` selects a set whole or not at all.
     """
     raw = doc.get("ordered", {})
     shape = f"manifest {path}: [ordered] sets is a list of project names"
@@ -514,6 +515,11 @@ def _ordered(doc: dict[str, Any], path: Path, caps: list[Capture]) -> list[str]:
     for name in sets:
         if name not in projects:
             raise CaptureError(f"manifest {path}: [ordered] set: no capture runs project {name!r}")
+        if len({cap.labless for cap in caps if cap.project == name}) > 1:
+            raise CaptureError(
+                f"manifest {path}: [ordered] set {name!r} mixes labless and bed captures: "
+                "--labless would run part of it"
+            )
     return list(sets)
 
 

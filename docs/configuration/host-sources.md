@@ -128,17 +128,7 @@ A `jsonnet` user source must state `import_paths` (`[]` is allowed):
 
 ### A source declared in the project
 
-An entry with a `backend` declares a source in the project itself. Here it is
-the built-in `json` backend reading the lab files committed beside the code,
-which is what `otto init` scaffolds by default:
-
-```toml
-name = "my_project"
-version = "1.0.0"
-
-[[lab.sources]]
-backend = "json"
-paths = ["lab_data"]
+```{include} ../examples/agent-skills/fragments/lab-source.md
 ```
 
 Every entry, in a project or in the user file, takes two otto-owned keys:

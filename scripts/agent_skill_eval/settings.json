@@ -1,0 +1,47 @@
+{
+  "permissions": {
+    "defaultMode": "acceptEdits",
+    "allow": ["Bash"],
+    "deny": [
+      "WebFetch",
+      "WebSearch",
+      "Agent",
+      "Read(/${REAL_HOME}/**)",
+      "Read(/${CHECKOUT}/**)",
+      "Read(/${CONFIG_DIR}/**)",
+      "Read(/${TMP}/**)",
+      "Read(/${VAR_TMP}/**)",
+      "Read(/${DEV_SHM}/**)",
+      "Grep(/${REAL_HOME}/**)",
+      "Grep(/${CHECKOUT}/**)",
+      "Grep(/${CONFIG_DIR}/**)",
+      "Grep(/${TMP}/**)",
+      "Grep(/${VAR_TMP}/**)",
+      "Grep(/${DEV_SHM}/**)",
+      "Glob(/${REAL_HOME}/**)",
+      "Glob(/${CHECKOUT}/**)",
+      "Glob(/${CONFIG_DIR}/**)",
+      "Glob(/${TMP}/**)",
+      "Glob(/${VAR_TMP}/**)",
+      "Glob(/${DEV_SHM}/**)",
+      "Edit(/${REAL_HOME}/**)",
+      "Edit(/${CONFIG_DIR}/**)",
+      "Write(/${REAL_HOME}/**)",
+      "Write(/${CONFIG_DIR}/**)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "autoAllowBashIfSandboxed": true,
+    "network": {
+      "allowedDomains": ["127.0.0.1", "localhost"]
+    },
+    "filesystem": {
+      "allowWrite": ["${RUN_ROOT}"],
+      "denyRead": ["${REAL_HOME}", "${CHECKOUT}", "${CONFIG_DIR}", "${TMP}", "${VAR_TMP}", "${DEV_SHM}", "${SCRATCH}"],
+      "allowRead": ["${RUN_ROOT}"]
+    }
+  }
+}

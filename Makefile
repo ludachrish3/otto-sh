@@ -9,7 +9,7 @@
 # on -j.
 .NOTPARALLEL:
 
-.PHONY: help quick quick-guards gate-scope gate-tip gate-status land lock-check check-vocabulary all ci nox nox-release budget-delta nox-full nox-unit nox-integration nox-unix nox-embedded nox-hostless validate validate-python validate-ts clean-dist dev build coverage coverage-stamp-start coverage-python coverage-unit coverage-integration coverage-unix coverage-embedded coverage-bed coverage-hostless coverage-hostless-fold coverage-ts coverage-ts-unit docs docs-lint docs-prose docs-html docs-inventories docs-media docs-captures docs-captures-check doctest doctest-src typecheck typecheck-python typecheck-ts lint lint-python lint-ts lint-arch check check-python check-ts format format-python format-ts schema monitor-fixtures clean changelog release release-preflight release-tag release-campaign stability stability-unit stability-cut-sweep stability-unix stability-tunnel stability-embedded console-release-bed chaos chaos-embedded repeat vm-health lab-reachability qemu-restart console-logout bed-status bed-lease bed-release bed-reap import-snapshot api-snapshot check-api-snapshot check-api-teaching api-surface-report check-breaking profile unit-outliers browsers dashboard dashboard-all dashboard-soak busybox busybox-preflight busybox-cache busybox-drift conformance conformance-bed shell-transcripts kmodcov kmodcov-matrix release-kmodcov-matrix support-matrix web-install web web-dev test-ts wheel-check wheel-smoke check-api-keywords check-jsonnet-markers
+.PHONY: help quick quick-guards gate-scope gate-tip gate-status land lock-check check-vocabulary all ci nox nox-release budget-delta nox-full nox-unit nox-integration nox-unix nox-embedded nox-hostless validate validate-python validate-ts clean-dist dev build coverage coverage-stamp-start coverage-python coverage-unit coverage-integration coverage-unix coverage-embedded coverage-bed coverage-hostless coverage-hostless-fold coverage-ts coverage-ts-unit docs docs-lint docs-prose docs-html docs-inventories docs-media docs-captures docs-captures-check agent-skills doctest doctest-src typecheck typecheck-python typecheck-ts lint lint-python lint-ts lint-arch check check-python check-ts format format-python format-ts schema monitor-fixtures clean changelog release release-preflight release-tag release-campaign stability stability-unit stability-cut-sweep stability-unix stability-tunnel stability-embedded console-release-bed chaos chaos-embedded repeat vm-health lab-reachability qemu-restart console-logout bed-status bed-lease bed-release bed-reap import-snapshot api-snapshot check-api-snapshot check-api-teaching api-surface-report check-breaking profile unit-outliers browsers dashboard dashboard-all dashboard-soak busybox busybox-preflight busybox-cache busybox-drift conformance conformance-bed shell-transcripts kmodcov kmodcov-matrix release-kmodcov-matrix support-matrix web-install web web-dev test-ts wheel-check wheel-smoke check-api-keywords check-jsonnet-markers
 
 # git-cliff's conventional-commit census decides the bump by default (see
 # scripts/release_bump.py); BUMP= only RAISES it, never lowers it. Override
@@ -844,7 +844,7 @@ test-ts: $(WEB_NODE_MODULES) ## (Dev) Run the web/ vitest suite once — no cove
 # recipe line (see the release: warning above for what happens when that rule
 # is violated).
 # NOTE: prerequisites assume serial execution; do not run wheel-check under make -j.
-wheel-check: clean-dist $(DASHBOARD_DIST) $(COVAPP_DIST) build ## (Build & Release) Build the wheel from the dist rule's dashboard and coverage-app outputs (rebuilt only when stale; the release forces a rebuild through clean-web-assets) and assert the wheel embeds both src/otto/_webassets/{monitor/dist,covapp}/ artifacts (air-gap requirement), the PEP 561 py.typed marker and the reserved Jsonnet library otto/templating/otto.libsonnet
+wheel-check: clean-dist $(DASHBOARD_DIST) $(COVAPP_DIST) build ## (Build & Release) Build the wheel from the dist rule's dashboard and coverage-app outputs (rebuilt only when stale; the release forces a rebuild through clean-web-assets) and assert the wheel embeds both src/otto/_webassets/{monitor/dist,covapp}/ artifacts (air-gap requirement), the PEP 561 py.typed marker, the reserved Jsonnet library otto/templating/otto.libsonnet and the four agent skills under otto/.agents/skills/
 	@$(SAY) "asserting dist/*.whl embeds the web assets"
 	@for entry in monitor/dist/index.html covapp/index.html; do \
 		dir="otto/_webassets/$${entry%%/*}/"; \
@@ -901,6 +901,13 @@ wheel-check: clean-dist $(DASHBOARD_DIST) $(COVAPP_DIST) build ## (Build & Relea
 		exit 1; \
 	fi; \
 	echo "wheel-check: OK — otto/kmodcov/build.sh stored executable (0o755)."
+	@for name in otto-instructions otto-labs otto-projects otto-tests; do \
+		if ! unzip -l dist/*.whl | grep -q "otto/\.agents/skills/$$name/SKILL\.md$$"; then \
+			echo "wheel-check: FAIL — otto/.agents/skills/$$name/SKILL.md missing from dist/*.whl; otto skill install would have no $$name skill to copy." >&2; \
+			exit 1; \
+		fi; \
+	done; \
+	echo "wheel-check: OK — otto/.agents/skills/ (the four agent skills) embedded."
 
 wheel-smoke: wheel-check ## (Build & Release) Install the checked wheel over otto's RUNTIME dependencies only (no dev group, no editable src/), once locked and once with every direct dependency pinned to its declared floor (#1181), and smoke it from outside the checkout: every module imports, every third-party import statement in otto's source runs (function-local ones too), and the hostless CLI lists and runs tests with pytest's plugin autoload on and off (scripts/wheel_smoke.py, #593)
 	@$(SAY) "wheel smoke: dist/*.whl over runtime dependencies only, locked then at their floors"
@@ -2205,6 +2212,8 @@ docs-lint:
 	@uv run python scripts/check_docs_wheel_matrix.py
 	@$(SAY) "docs example captures: labless drift check"
 	@uv run python scripts/refresh_docs_captures.py --check --labless
+	@$(SAY) "agent skills: generated SKILL.md drift check"
+	@uv run python scripts/gen_agent_skills.py --check
 	@$(SAY) "docs examples: hostless check"
 	@uv run python scripts/check_docs_examples.py
 
@@ -2276,6 +2285,10 @@ doctest-src:
 # output ("Got nothing"). Both pinned
 # by tests/unit/test_doctest_lane_hermeticity.py, as is the nox `docs` twin.
 	@env $(foreach v,$(filter OTTO_% OTTOPATH,$(.VARIABLES)),-u $(v)) uv run pytest -p no:cacheprovider -o addopts="--doctest-modules -p no:tach" -o log_cli=false src/otto
+
+agent-skills: ## (Docs) Regenerate src/otto/.agents/skills from scripts/agent_skills
+	@$(SAY) "agent skills: regenerate from scripts/agent_skills"
+	@uv run python scripts/gen_agent_skills.py
 
 docs-captures: ## (Docs) Refresh EVERY docs example capture, bed included (needs the lab VMs)
 	$(call bed_acquire,docs-captures)

@@ -22,25 +22,7 @@ declares the sources it reads lab data from, see {doc}`host-sources`.
 
 ## A minimal lab
 
-One lab, one element, one host:
-
-```json
-{
-    "labs": {"bench": {}},
-    "elements": [
-        {
-            "name": "devbox",
-            "labs": ["bench"],
-            "hosts": [
-                {
-                    "ip": "10.0.0.5",
-                    "os_type": "unix",
-                    "creds": [{"login": "dev", "password": "secret"}]
-                }
-            ]
-        }
-    ]
-}
+```{include} ../examples/agent-skills/fragments/minimal-lab.md
 ```
 
 The `labs` table declares the lab `bench`; the element `devbox` joins it, and

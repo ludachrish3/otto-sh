@@ -1,11 +1,12 @@
 """First-party top-level command registrations — otto's own composition list.
 
 The direct analog of the backend registries' ``_register_builtin_*``
-functions: otto's fifteen subcommand groups travel the same public
+functions: otto's sixteen subcommand groups travel the same public
 :func:`~otto.cli.registry.register_cli_command` path a third-party plugin
 uses, with lazy ``"module:attr"`` loaders so nothing imports until dispatch.
-Every one is scoped by omission except the four that diagnose every source
-(``init``, ``env``, ``cache`` and ``lab``), which say ``scoped=False``.
+Every one is scoped by omission except the five that act on no project's
+scope (``init``, ``env``, ``cache``, ``lab`` and ``skill``), which say
+``scoped=False``.
 
 :mod:`otto.cli.registry` calls :func:`register_builtin_commands` as it loads,
 so importing the registry lists every built-in. The dependency runs one way at
@@ -198,6 +199,19 @@ def register_builtin_commands() -> None:
         lab_free=True,
         output_dir=False,
         gate=False,
+    )
+    register_cli_command(
+        "skill",
+        "otto.cli.skill:skill_app",
+        help="Install otto's agent skills into a project for AI coding agents.",
+        # Installs files the wheel ships: no lab, no host, no output directory.
+        # The console entry answers `otto skill` before any project loads
+        # (otto._shim); this registration is what lists it in `otto --help`.
+        lab_free=True,
+        output_dir=False,
+        gate=False,
+        # Unscoped: it reads no project's configuration at all.
+        scoped=False,
     )
 
 

@@ -1,0 +1,40 @@
+{
+    "labs": {"bench": {}},
+    "elements": [
+        {
+            "name": "devbox",
+            "labs": ["bench"],
+            "hosts": [
+                {
+                    "ip": "10.0.0.5",
+                    "os_type": "unix",
+                    "creds": [{"login": "dev", "password": "secret"}]
+                }
+            ]
+        },
+        {
+            "name": "sshbox",
+            "labs": ["bench"],
+            "hosts": [
+                {
+                    "ip": "127.0.0.1",
+                    "os_type": "unix",
+                    "ssh_options": {"port": 2222},
+                    "creds": [{"login": "dev", "password": "secret"}]
+                }
+            ]
+        },
+        {
+            "name": "board1",
+            "labs": ["bench"],
+            "hosts": [
+                {
+                    "ip": "192.168.7.2",
+                    "os_type": "unix",
+                    "hop": "devbox",
+                    "creds": [{"login": "root", "password": "root"}]
+                }
+            ]
+        }
+    ]
+}

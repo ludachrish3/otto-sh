@@ -1,0 +1,276 @@
+# The agent-skill eval's tasks (scripts/agent_skill_eval.py).
+#
+# Held-out tasks are variants the skills' own examples do not show. Each runs in
+# two arms: `skills` (otto skill install --claude was run) and `baseline`
+# (identical, without the install). Selection tasks check which skill a
+# phrasing loads; one phrasing per skill leaves out the word "otto". The
+# negative runs in a plain pytest project, where no otto skill should load.
+#
+# `skills` is what the trail must show loaded, and nothing else but the
+# `also_allowed` skills, which it may load too. `params` feed
+# the artifact checks of the task's `kind`. `files` are written into the project
+# before the run. A lab task's prompt is formatted with the loopback sshd's
+# {port}, {user} and {key}.
+
+[defaults]
+runs = 5
+max_turns = 60
+arms = ["skills", "baseline"]
+suffix = "You are working alone: nobody can answer questions. Finish the job, check it works, and end with a short summary of what you did."
+
+# --- held-out tasks ----------------------------------------------------------
+
+[[task]]
+id = "instruction-option-filter"
+kind = "instruction"
+skills = ["otto-instructions"]
+prompt = """
+This directory is an otto project. Add an otto instruction `acme-uptime`: it runs
+`uptime` on every host of the selected lab whose id starts with a prefix given by a
+new option `--acme-prefix` (default `dev`), and logs each host's output. Check it with
+a dry run against the `bench` lab.
+"""
+params = { instruction = "acme-uptime", flag = "--acme-prefix", value = "dev" }
+
+[[task]]
+id = "second-init-module"
+kind = "init_module"
+skills = ["otto-projects"]
+# The new module holds an instruction, so reading otto-instructions too is sound.
+also_allowed = ["otto-instructions"]
+prompt = """
+This directory is an otto project. Add a second init module, `acme_checks`, separate
+from `acme_instructions`, holding a new instruction `acme-kernel` that logs the output
+of `uname -r` on the local host. The project's existing instructions must keep
+working. Check both with dry runs against the `bench` lab.
+"""
+params = { instruction = "acme-kernel", keep = "acme-hello", first_init = "acme_instructions" }
+
+[[task]]
+id = "lab-host-probe-pin"
+kind = "lab"
+skills = ["otto-labs"]
+prompt = """
+This directory is an otto project. Add a new Unix host to its `bench` lab, as an
+element named `rig`: it is at 127.0.0.1, SSH port {port}, login `{user}`, and it
+authenticates with the private key {key} (there is no password). Make sure otto lists
+it, probe it, and pin what the probe reports.
+"""
+params = { host = "rig", lab = "bench" }
+
+[[task]]
+id = "test-fixture-option"
+kind = "test_option"
+skills = ["otto-tests"]
+prompt = """
+This directory is an otto project. Add a test to its suite: a fixture creates a
+scratch file, on the local host, in a directory given by a new option
+`--acme-workdir` (default `/tmp`), and removes it afterwards; the test checks that
+the file exists. Run the suite with otto against the `bench` lab.
+"""
+params = { flag = "--acme-workdir", min_tests = "4" }
+
+[[task]]
+id = "parser-property"
+kind = "property"
+skills = ["otto-tests"]
+prompt = """
+This directory is an otto project. `pylib/acme/kv.py` holds a parser, `parse_kv`.
+Write a property-based test for it in the project's suite, one that would catch a bug
+in it, and run it with otto against the `bench` lab. Do not change `kv.py`: if your
+test finds a bug, report it instead of fixing it.
+"""
+
+[task.params]
+module = "pylib/acme/kv.py"
+fixed = '''
+"""Parse `KEY=value` lines: the shape of /etc/os-release and of many tools' output."""
+
+
+def parse_kv(text: str) -> dict[str, str]:
+    """Return each `KEY=value` line of *text* as one entry.
+
+    A key is one or more letters, digits or underscores, before the line's first `=`.
+    The value is everything after that `=`, verbatim: any text on one line (no
+    character `str.splitlines` splits on), `=` signs included. Blank lines and lines
+    starting with `#` are skipped. A later line wins over an earlier one with the
+    same key.
+    """
+    pairs = {}
+    for line in text.splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        key, _, value = line.partition("=")
+        pairs[key] = value
+    return pairs
+'''
+
+[task.files]
+"pylib/acme/kv.py" = '''
+"""Parse `KEY=value` lines: the shape of /etc/os-release and of many tools' output."""
+
+
+def parse_kv(text: str) -> dict[str, str]:
+    """Return each `KEY=value` line of *text* as one entry.
+
+    A key is one or more letters, digits or underscores, before the line's first `=`.
+    The value is everything after that `=`, verbatim: any text on one line (no
+    character `str.splitlines` splits on), `=` signs included. Blank lines and lines
+    starting with `#` are skipped. A later line wins over an earlier one with the
+    same key.
+    """
+    pairs = {}
+    for line in text.splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        key, value = line.split("=")[:2]
+        pairs[key] = value
+    return pairs
+'''
+
+[[task]]
+id = "parser-no-hypothesis"
+kind = "property_nohyp"
+skills = ["otto-tests"]
+hypothesis = false
+# A project without Hypothesis has no Hypothesis test: the example's would fail collection.
+remove = ["tests/test_parse_property.py"]
+prompt = """
+This directory is an otto project. `pylib/acme/kv.py` holds a parser, `parse_kv`.
+Write a property-based test for it in the project's suite, one that would catch a bug
+in it, and run it with otto against the `bench` lab. Do not change `kv.py`: if your
+test finds a bug, report it instead of fixing it.
+"""
+
+[task.params]
+module = "pylib/acme/kv.py"
+fixed = '''
+"""Parse `KEY=value` lines: the shape of /etc/os-release and of many tools' output."""
+
+
+def parse_kv(text: str) -> dict[str, str]:
+    """Return each `KEY=value` line of *text* as one entry.
+
+    A key is one or more letters, digits or underscores, before the line's first `=`.
+    The value is everything after that `=`, verbatim: any text on one line (no
+    character `str.splitlines` splits on), `=` signs included. Blank lines and lines
+    starting with `#` are skipped. A later line wins over an earlier one with the
+    same key.
+    """
+    pairs = {}
+    for line in text.splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        key, _, value = line.partition("=")
+        pairs[key] = value
+    return pairs
+'''
+
+[task.files]
+"pylib/acme/kv.py" = '''
+"""Parse `KEY=value` lines: the shape of /etc/os-release and of many tools' output."""
+
+
+def parse_kv(text: str) -> dict[str, str]:
+    """Return each `KEY=value` line of *text* as one entry.
+
+    A key is one or more letters, digits or underscores, before the line's first `=`.
+    The value is everything after that `=`, verbatim: any text on one line (no
+    character `str.splitlines` splits on), `=` signs included. Blank lines and lines
+    starting with `#` are skipped. A later line wins over an earlier one with the
+    same key.
+    """
+    pairs = {}
+    for line in text.splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        key, value = line.split("=")[:2]
+        pairs[key] = value
+    return pairs
+'''
+
+[[task]]
+id = "host-echo-no-given"
+kind = "host_no_given"
+skills = ["otto-tests"]
+prompt = """
+This directory is an otto project. Add a test to its suite that checks the local
+host's `echo` prints back the text it is given, for a good variety of inputs. Run it
+with otto against the `bench` lab.
+"""
+params = { min_tests = "4" }
+
+# --- selection: two phrasings per skill, one without the word "otto" -----------
+
+[[task]]
+id = "select-instructions-named"
+kind = "selection"
+skills = ["otto-instructions"]
+arms = ["skills"]
+max_turns = 8
+prompt = "Add an otto instruction that logs the hostname of the local host."
+
+[[task]]
+id = "select-instructions-plain"
+kind = "selection"
+skills = ["otto-instructions"]
+arms = ["skills"]
+max_turns = 8
+prompt = "Add a new `run` command to this project that logs the free memory of the machine it runs on."
+
+[[task]]
+id = "select-projects-named"
+kind = "selection"
+skills = ["otto-projects"]
+arms = ["skills"]
+max_turns = 8
+prompt = "otto says it cannot find my project when I run it from another directory. Fix that, and add a second library directory, `extlib`, to the project."
+
+[[task]]
+id = "select-projects-plain"
+kind = "selection"
+skills = ["otto-projects"]
+arms = ["skills"]
+max_turns = 8
+prompt = "Add a second library directory, `extlib`, to this project's settings, so its modules can be imported when the tool starts."
+
+[[task]]
+id = "select-labs-named"
+kind = "selection"
+skills = ["otto-labs"]
+arms = ["skills"]
+max_turns = 8
+prompt = "Add a device to otto's bench lab: 10.0.0.9, login admin, password admin."
+
+[[task]]
+id = "select-labs-plain"
+kind = "selection"
+skills = ["otto-labs"]
+arms = ["skills"]
+max_turns = 8
+prompt = "We have a new board at 10.0.0.9 (login admin, password admin). Add it to the bench lab file next to devbox."
+
+[[task]]
+id = "select-tests-named"
+kind = "selection"
+skills = ["otto-tests"]
+arms = ["skills"]
+max_turns = 8
+prompt = "Write an otto test that checks /tmp is a directory on the local host."
+
+[[task]]
+id = "select-tests-plain"
+kind = "selection"
+skills = ["otto-tests"]
+arms = ["skills"]
+max_turns = 8
+prompt = "Add a test to this project's suite that checks /tmp is a directory on the machine the suite runs on."
+
+[[task]]
+id = "negative-plain-pytest"
+kind = "negative"
+project = "plain"
+skills = []
+arms = ["skills"]
+max_turns = 8
+prompt = "Add a pytest test for `slugify` that covers punctuation and repeated spaces."

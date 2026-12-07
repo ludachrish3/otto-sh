@@ -1,0 +1,2 @@
+$ env -u OTTOPATH otto --list-labs
+error: no otto project found: OTTOPATH is unset and /tmp/otto-gs is not a project root (otto finds projects only through OTTOPATH, never the current directory); set OTTOPATH to your project root, the directory holding .otto/settings.toml

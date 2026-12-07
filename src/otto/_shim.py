@@ -23,6 +23,9 @@ rides along to ``entry()`` so THIS TAB repairs the cache and the next one is
 answered from here again. A test-name TAB answered from a table whose files
 moved starts the collect child detached, after its answer is written.
 
+``otto skill ...`` is dispatched here as well, to ``otto.cli.skill`` alone: it
+installs files the wheel ships, so it must run when no project loads.
+
 Imports nothing from otto at module scope.
 """
 
@@ -97,7 +100,7 @@ def _drop_script_dir() -> None:
 
 
 def main() -> None:
-    """Answer ``--version`` or a bash TAB directly; otherwise hand off to the full CLI."""
+    """Answer ``--version``, a bash TAB or ``otto skill`` here; else hand off to the full CLI."""
     _drop_script_dir()
 
     # Exact match, never membership: `otto host put --version` is a real
@@ -173,6 +176,16 @@ def main() -> None:
     # LOAD-BEARING: Rich reads COLUMNS once, in `Console.__init__`, so this
     # runs before the CLI graph can build its first console.
     _apply_columns_default()
+
+    # `otto skill` installs files that ship in the wheel; it needs no project,
+    # and the agent fixing a project that fails to load is the one that runs
+    # it. So it is answered here, before the full CLI bootstraps every project
+    # on OTTOPATH: no project, and no project code, is ever imported for it.
+    # Exact first word, like --version: `otto --lab x skill` takes the full path.
+    if sys.argv[1:2] == ["skill"]:
+        from .cli.skill import run_standalone
+
+        run_standalone(sys.argv[2:])
 
     from .cli.main import entry
 

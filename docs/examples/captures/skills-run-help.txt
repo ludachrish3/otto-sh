@@ -1,0 +1,31 @@
+$ otto run --help
+                                                __  __
+                                         ____  / /_/ /_____
+                                        / __ \/ __/ __/ __ \
+                                       / /_/ / /_/ /_/ /_/ /
+                                       \____/\__/\__/\____/
+
+
+ Usage: otto run [OPTIONS] COMMAND [ARGS]...
+
+ Run a registered instruction on the lab; `--list-instructions` shows what is available.
+
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --list-instructions          <bool>  List available instructions and exit.                       │
+│ --help               -h      <bool>  Show this message and exit.                                 │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
+│ install          Install every project's products, dependencies first, stopping at the first     │
+│                  failure.                                                                        │
+│ uninstall        Uninstall every project in reverse order (best-effort), then sweep debug logs   │
+│                  once. Dev tools stay installed: `uninstall-tools` or `cleanup` removes them.    │
+│ cleanup          Clean the whole lab, not one project: every project, debug logs, the toolchain, │
+│                  impairments, tunnels.                                                           │
+│ get-logs         Gather every project's product logs (best-effort), then sweep debug logs once.  │
+│ install-tools    Install every project's dev tools, then (when asked) the host toolchains.       │
+│ uninstall-tools  Remove every project's dev tools, then (when asked) the host toolchains.        │
+│ status           Report each project's install state, and the lab's: exit 0 installed, 1         │
+│                  uninstalled, 2 partial.                                                         │
+│ acme-disk        Log the free space under --acme-mount on the machine otto runs on.              │
+│ acme-hello       Log a greeting. The parameter `name` is the flag --name.                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

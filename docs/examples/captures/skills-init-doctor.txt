@@ -1,0 +1,45 @@
+$ otto init --path /tmp/otto-gs/skills-doctor
+                            otto init — /tmp/otto-gs/skills-doctor
+┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ area          ┃ status      ┃ detail                                                       ┃
+┡━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ settings      │ ✓           │                                                              │
+│ schemas       │ ✓           │                                                              │
+│ lab           │ ✓           │                                                              │
+│ tests         │ ✓           │                                                              │
+│ instructions  │ ✓           │                                                              │
+│ kmodcov       │ not present │ no kmodcov dev tool declared and no vendored library         │
+│ embedded-gcov │ not present │ no embedded-gcov patch under third_party/embedded-gcov-patch │
+└───────────────┴─────────────┴──────────────────────────────────────────────────────────────┘
+╭─ Next steps ───────────────────────────────────────────────────────────────╮
+│                                                                            │
+│  1. Activate otto in this shell:                                           │
+│                                                                            │
+│          export OTTOPATH=/tmp/otto-gs/skills-doctor                        │
+│          otto --install-completion                                         │
+│          source ~/.bash_completions/otto.sh                                │
+│                                                                            │
+│  2. Activate otto in future shells:                                        │
+│                                                                            │
+│     ~/.bashrc                                                              │
+│        Step 1's `otto --install-completion` adds the `source` line to      │
+│        ~/.bashrc, so completion needs nothing more there. Add only:        │
+│                                                                            │
+│          export OTTOPATH=/tmp/otto-gs/skills-doctor                        │
+│                                                                            │
+│     ~/.profile  (if your login shell reads it instead of ~/.bashrc)        │
+│        Add both lines yourself:                                            │
+│                                                                            │
+│          export OTTOPATH=/tmp/otto-gs/skills-doctor                        │
+│          source ~/.bash_completions/otto.sh                                │
+│                                                                            │
+│        Never put `otto --install-completion` itself in a startup file: it  │
+│        rewrites ~/.bashrc every time it runs.                              │
+│                                                                            │
+│        Shared lab data? otto init --lab-source NAME=PATH                   │
+│                                                                            │
+│  3. Try it:                                                                │
+│                                                                            │
+│          otto test --list-tests                                            │
+│                                                                            │
+╰────────────────────────────────────────────────────────────────────────────╯

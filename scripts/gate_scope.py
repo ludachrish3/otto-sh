@@ -280,6 +280,9 @@ UNIT_TREES = {
     "reservations": ["tests/unit/reservations"],
     "testing": ["tests/unit/testing"],
     "_webassets": ["tests/unit/monitor", "tests/e2e/monitor"],
+    # the agent skills the wheel ships, and the private library that installs them
+    "_agent_skills": ["tests/unit/skill"],
+    ".agents": ["tests/unit/skill"],
     # top-level modules, used everywhere: the whole unit tree, plus the bed tree their
     # stem names
     "console": ["tests/unit", "tests/e2e/console"],

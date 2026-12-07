@@ -718,6 +718,8 @@ CURRENT_LANDING = "P9b"
 # makes it 81. otto.lab_view (the whole-lab read past any project scope, a
 # foundation leaf that imports no otto module) makes it 82. otto.pre_lab_scope (the
 # tier-P scope rule, a stdlib-only foundation leaf the shim reads) makes it 83.
+# otto._agent_skills (the bundled agent skills' install and check, a foundation
+# leaf over otto.errors) makes it 84.
 LAYERED_AT = {
     "P1a": 19,
     "P1b": 35,
@@ -729,7 +731,7 @@ LAYERED_AT = {
     "P7": 55,
     "P8": 56,
     "P9a": 62,
-    "P9b": 83,
+    "P9b": 84,
 }
 CYCLE_AT = {
     "P1a": 22,
@@ -1234,10 +1236,10 @@ def test_the_landing_anchor_allows_a_landing_in_progress_only() -> None:
     assert landing_problems(43, 13, "P4") == []
     assert "bump CURRENT_LANDING to P5" in landing_problems(48, 11, "P3")[0]
     assert landing_problems(70, 0, "P9a") == []
-    assert "bump CURRENT_LANDING to P9b" in landing_problems(83, 0, "P9a")[0]
-    assert landing_problems(83, 0, "P9b") == []
-    for counts in [[82, 0], [84, 0], [83, 1]]:
-        assert "the last landing, has exactly [83, 0]" in landing_problems(*counts, "P9b")[0]
+    assert "bump CURRENT_LANDING to P9b" in landing_problems(84, 0, "P9a")[0]
+    assert landing_problems(84, 0, "P9b") == []
+    for counts in [[83, 0], [85, 0], [84, 1]]:
+        assert "the last landing, has exactly [84, 0]" in landing_problems(*counts, "P9b")[0]
     assert "'P0' is not one of LANDINGS" in landing_problems(19, 22, "P0")[0]
 
 

@@ -1,0 +1,3 @@
+$ env OTTOPATH=/tmp/otto-gs/skills-sync otto --lab bench run acme-disk
+warning: project root /tmp/otto-gs/skills-sync: failed to load acme_instructions: TypeError("instruction 'sync' must be `async def`: the leaf-invoke bridge detects the COROUTINE a leaf returns, so a plain `def` registers and runs but never enters the command lifecycle — hosts it opens are not swept, and SIGINT/SIGTERM are not turned into a clean exit. A body with nothing to await is still correct as `async def`; a wrapper around an async function should itself be `async def` and await it.")
+Cannot run commands while a project fails to load (see warnings above).

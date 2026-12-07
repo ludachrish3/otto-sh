@@ -30,6 +30,7 @@ coverage
 selecting-hosts
 writing-tests
 writing-instructions
+ai-agents
 options-classes
 test-recipes
 host-scopes

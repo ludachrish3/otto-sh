@@ -1,0 +1,68 @@
+$ env OTTOPATH=/tmp/otto-gs/skills-probe otto --lab bench host devbox probe
+INFO     fleet of interest: 1 of 2 lab hosts (1 project(s), 0 excluded)
+                 userland
+╭─────────────────┬────────────┬─────────╮
+│ capability      │ value      │ source  │
+├─────────────────┼────────────┼─────────┤
+│ applet_base64   │ present    │ assumed │
+│ applet_nc       │ present    │ assumed │
+│ applet_poweroff │ present    │ assumed │
+│ applet_scp      │ present    │ assumed │
+│ applet_shutdown │ present    │ assumed │
+│ applet_uudecode │ present    │ assumed │
+│ applet_uuencode │ present    │ assumed │
+│ base64_flag     │ absent     │ assumed │
+│ checksum        │ absent     │ assumed │
+│ command_frame   │ bash       │ assumed │
+│ elevation       │ sudo       │ assumed │
+│ stat_size       │ stat       │ assumed │
+│ sudo_form       │ unmeasured │ assumed │
+│ timeout_style   │ absent     │ assumed │
+╰─────────────────┴────────────┴─────────╯
+
+declared = already pinned in this host's entry in its lab file or template, and never re-probed.
+probed = the device answered, so this one is worth pinning. assumed = otto could not ask, so the
+value is only what otto did before it asked anything -- and it is left out of the pin for that
+reason, because inside a JSON payload a guess is indistinguishable from a measurement.
+
+sudo_form is unmeasured, so it is not pinned: the question could not be asked
+(ConnectionRefusedError).
+
+Nothing settled, so there is nothing to pin: all 14 values above are guesses, and recording one
+would make it permanent. otto abandons a resolution after 30s and refuses the next attempt for 60s
+once one has left anything unasked, so an empty pin says otto measured nothing this round -- not
+that the device has nothing. Run this again outside that window.
+
+                                             protocols
+╭──────────┬──────────┬──────┬────────────┬─────────┬─────────────┬────────────────────────────────╮
+│ protocol │ kind     │ port │ state      │ tier    │ vantage     │ detail                         │
+├──────────┼──────────┼──────┼────────────┼─────────┼─────────────┼────────────────────────────────┤
+│ ssh      │ term     │ 9    │ closed     │ login   │ controller  │ connection refused             │
+│ telnet   │ term     │ 9    │ closed     │ dial    │ controller  │ connection refused             │
+│ ftp      │ transfer │ 9    │ closed     │ dial    │ controller  │ connection refused             │
+│ nc       │ transfer │ 9    │ no-session │ session │ session:ssh │ needs a term session; tried    │
+│          │          │      │            │         │             │ ssh, telnet                    │
+│ scp      │ transfer │ 9    │ no-session │ session │ session:ssh │ needs a term session; tried    │
+│          │          │      │            │         │             │ ssh, telnet                    │
+│ sftp     │ transfer │ 9    │ no-session │ session │ session:ssh │ needs a term session; tried    │
+│          │          │      │            │         │             │ ssh, telnet                    │
+│ shell    │ transfer │ 9    │ no-session │ session │ session:ssh │ needs a term session; tried    │
+│          │          │      │            │         │             │ ssh, telnet                    │
+│ snmp     │ monitor  │ 9    │ timeout    │ dial    │ controller  │ no reply from :9 (no agent, or │
+│          │          │      │            │         │             │ the community was refused: v2c │
+│          │          │      │            │         │             │ agents drop a wrong community  │
+│          │          │      │            │         │             │ silently)                      │
+╰──────────┴──────────┴──────┴────────────┴─────────┴─────────────┴────────────────────────────────╯
+not applicable to this family: console, tftp
+no term logged in: inventory not run
+                                 drift
+╭──────────┬──────────┬───────────────────┬───────────────────────────╮
+│ protocol │ kind     │ drift             │ detail                    │
+├──────────┼──────────┼───────────────────┼───────────────────────────┤
+│ ssh      │ term     │ declared-but-dead │ closed on declared port 9 │
+│ telnet   │ term     │ declared-but-dead │ closed on declared port 9 │
+│ ftp      │ transfer │ declared-but-dead │ closed on declared port 9 │
+╰──────────┴──────────┴───────────────────┴───────────────────────────╯
+
+valid_terms = []
+valid_transfers = ["scp", "sftp", "nc"]

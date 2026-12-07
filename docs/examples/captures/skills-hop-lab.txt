@@ -1,0 +1,16 @@
+$ env OTTOPATH=/tmp/otto-gs/skills-hop otto --lab bench --show-lab
+INFO     fleet of interest: 3 of 4 lab hosts (1 project(s), 0 excluded)
+╭───────────────────────────────────────────╮
+│ lab bench                                 │
+│ ├── devbox  UnixHost                      │
+│ │   ├── address: 10.0.0.5                 │
+│ │   └── transports: ssh, scp              │
+│ ├── sshbox  UnixHost                      │
+│ │   ├── address: 127.0.0.1                │
+│ │   └── transports: ssh, scp              │
+│ ├── board1  UnixHost                      │
+│ │   ├── address: 192.168.7.2 (via devbox) │
+│ │   └── transports: ssh, scp              │
+│ └── local  LocalHost                      │
+│     └── address: this machine             │
+╰───────────────────────────────────────────╯

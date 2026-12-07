@@ -1,0 +1,13 @@
+name = "acme"
+version = "0.1.0"
+
+tests = ["tests"]             # where test discovery happens
+libs = ["pylib"]              # added to sys.path at startup
+init = ["acme_instructions"]  # imported at startup: registers instructions and options
+
+[[lab.sources]]
+backend = "json"
+paths = ["lab_data"]
+
+[project]
+lab_patterns = ["bench"]      # labs this project applies to
