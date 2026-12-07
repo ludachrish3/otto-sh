@@ -22,7 +22,7 @@ Skip hop tests::
 """
 
 import gc
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import suppress
 from pathlib import Path
 from uuid import uuid4
@@ -693,12 +693,12 @@ def _creds_of(ne: str, login: str) -> Cred:
 
 
 _WRONG_ROOT = Cred(login="root", password="not-the-root-password")
-"""The issue's root cred: present, so the old code authenticated as root, and wrong, so
-nothing in these tests can pass by logging in as root (stock sshd refuses root anyway)."""
+"""The issue's root cred: present, so root's own login is tried first, and refused (wrong,
+and stock sshd refuses a root password anyway), so these tests elevate."""
 
 
 class TestUserRootElevates:
-    """``put``/``get --user root`` reach root by elevating, never by an SSH login as root.
+    """``put``/``get --user root`` elevate when root's own SSH login is refused.
 
     The issue's repro, live: test2's sshd is stock (``PermitRootLogin
     prohibit-password``), the host has a ``root`` cred, and the transfer goes
@@ -763,6 +763,7 @@ class TestUserRootElevates:
                 f"a relative source is read from root's home: {relative.msg}"
             )
             assert h._connections._user_ssh_conns == {}, "an SSH connection as root was opened"
+            assert h._root_login_works is False, "root's own login was not tried first"
             leftovers = await self._as_root(h, "ls -d /tmp/otto-xfer-* 2>/dev/null || true")
             assert leftovers == "", f"staging directories left behind: {leftovers!r}"
         finally:
@@ -806,4 +807,117 @@ class TestUserRootElevates:
             staged = (await h.run("ls -d /tmp/otto-xfer-test-* 2>/dev/null || true")).only
             assert staged.output == "", f"a stage was made before the refusal: {staged.output!r}"
         finally:
+            await h.close()
+
+
+class TestAnotherUserKeepsTheirPermissions:
+    """``--user <a user with no direct cred>`` reads and lands with that user's permissions.
+
+    The maintainer's ruling on #1747: root's permissions come from ``--user
+    root`` only. Each test makes a throwaway account on test2 (no cred of its
+    own, so it is reached by root's ``su``) and removes it again.
+    """
+
+    @pytest_asyncio.fixture
+    async def account(self) -> "AsyncIterator[tuple[UnixHost, str]]":
+        h = TestUserRootElevates._host("test2", "vagrant", hop="test1")
+        name = f"o1634{uuid4().hex[:8]}"
+        try:
+            await TestUserRootElevates._as_root(h, f"useradd -m -s /bin/sh {name}")
+            yield h, name
+        finally:
+            with suppress(Exception):
+                await h.run(f"userdel -r {name}", sudo=True)
+            await h.close()
+
+    @pytest.mark.asyncio
+    @pytest.mark.hops
+    async def test_put_lands_owned_by_the_user_with_the_mode_they_set(
+        self, account: "tuple[UnixHost, str]", tmp_path: Path
+    ):
+        h, name = account
+        src = tmp_path / "landed.txt"
+        src.write_text("theirs")
+        put = await transfer_with_retry(lambda: h.put([src], Path(), user=name, mode="640"))
+        assert put.status == Status.Success, f"put --user {name} failed: {put.msg}"
+        landed = await TestUserRootElevates._as_root(h, f"stat -c %U:%G:%a /home/{name}/landed.txt")
+        assert landed == f"{name}:{name}:640", landed
+
+    @pytest.mark.asyncio
+    @pytest.mark.hops
+    async def test_a_symlinked_parent_the_user_controls_does_not_reach_roots_files(
+        self, account: "tuple[UnixHost, str]", tmp_path: Path
+    ):
+        """``~user/conf -> <a root-owned directory>``: the write is the user's, and refused."""
+        h, name = account
+        target = f"/etc/otto-1634-{uuid4().hex}"
+        src = tmp_path / "env.sh"
+        src.write_text("echo owned")
+        try:
+            await TestUserRootElevates._as_root(h, f"mkdir -m 0755 {target}")
+            await TestUserRootElevates._as_root(h, f"ln -s {target} /home/{name}/conf")
+            await TestUserRootElevates._as_root(h, f"chown -h {name}: /home/{name}/conf")
+            put = await h.put([src], Path("conf"), user=name)
+            assert put.status == Status.Error, "the user wrote into a root-owned directory"
+            assert f"as {name!r} failed" in put.value[src].msg, put.value[src].msg
+            inside = await TestUserRootElevates._as_root(h, f"ls -A {target}")
+            assert inside == "", f"something landed in {target}: {inside!r}"
+        finally:
+            with suppress(Exception):
+                await h.run(f"rm -rf {target}", sudo=True)
+
+    @pytest.mark.asyncio
+    @pytest.mark.hops
+    async def test_get_reads_with_the_users_permissions(
+        self, account: "tuple[UnixHost, str]", tmp_path: Path
+    ):
+        h, name = account
+        shadow = await h.get([Path("/etc/shadow")], tmp_path, user=name)
+        assert shadow.status == Status.Error, "the user read /etc/shadow"
+        assert f"copying it as {name!r} failed" in shadow.value[Path("/etc/shadow")].msg
+        assert not (tmp_path / "shadow").exists()
+
+        await TestUserRootElevates._as_root(h, f"touch /home/{name}/mine")
+        await TestUserRootElevates._as_root(h, f"chown {name}: /home/{name}/mine")
+        mine = await transfer_with_retry(lambda: h.get([Path("mine")], tmp_path, user=name))
+        assert mine.status == Status.Success, f"get --user {name} of their own file: {mine.msg}"
+        assert (tmp_path / "mine").exists()
+
+    @pytest.mark.asyncio
+    @pytest.mark.hops
+    async def test_a_get_copy_is_never_readable_by_others(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """A 0644 file in root's 0700 home: its copy in root's directory is 0600 from the start.
+
+        Each copy is stat'ed in the inbox before root takes it, so this sees the
+        mode ``cp`` gave it, before any chmod.
+        """
+        from otto.host import elevated_transfer
+
+        h = TestUserRootElevates._host("test2", "vagrant", hop="test1")
+        name = f"otto-1634-{uuid4().hex}"
+        seen: list[str] = []
+        take = elevated_transfer._take
+
+        async def stat_then_take(host: UnixHost, how: str, root_dir: Path, copy: str):
+            ran = await elevated_transfer.run_elevated(
+                host, how, f"stat -c %a:%U {root_dir}/in/{copy} {root_dir}/in {root_dir}"
+            )
+            seen.append(ran.output)
+            return await take(host, how, root_dir, copy)
+
+        monkeypatch.setattr(elevated_transfer, "_take", stat_then_take)
+        try:
+            await TestUserRootElevates._as_root(h, f"touch /root/{name}")
+            await TestUserRootElevates._as_root(h, f"chmod 0644 /root/{name}")
+            got = await transfer_with_retry(
+                lambda: h.get([Path(f"/root/{name}")], tmp_path, user="root")
+            )
+            assert got.status == Status.Success, f"get --user root failed: {got.msg}"
+            assert seen, "no copy was stat'ed"
+            assert seen[-1].split() == ["600:root", "700:root", "711:root"], seen
+        finally:
+            with suppress(Exception):
+                await h.run(f"rm -f /root/{name}", sudo=True)
             await h.close()
