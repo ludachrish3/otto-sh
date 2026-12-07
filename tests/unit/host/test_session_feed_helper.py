@@ -8,6 +8,9 @@ was chosen against its motivating defect's shape (review §3.4):
   the session never wrote; the symptom was an unrelated-looking read timeout.
 - drift guard: the family has FOUR doubles in four files; a fifth copy that
   reverts to sleep-ordering must not appear silently.
+- answer inside the write (#1339): a command under a sub-second timeout must
+  find its output there when it reads, with no step of the test between its
+  write and its read; every family double's ``write_transport`` honours it.
 """
 
 import asyncio
@@ -91,20 +94,21 @@ async def test_then_hook_runs_after_the_chunks_under_the_same_ordering():
     assert idle.fed == []
 
 
+_FAMILY = [
+    ("tests.unit.host.test_session", "MockSession"),
+    ("tests.unit.host.test_session_logging", "MockSession"),
+    ("tests.unit.host.test_session_output_buffering", "FrameMockSession"),
+    ("tests.unit.host.test_zephyr", "MockZephyrSession"),
+]
+"""The ShellSession doubles that inherit :class:`FeedAfterWriteMixin` (closed-world, see below)."""
+
+
 # Drift guard: every ShellSession-double in the family must inherit the mixin
 # (red until each file's double is wired — the wave's structural t0). The
 # list is closed-world: an AST scan at review time found no other class in
 # tests/ defining the feed()/written pair, so a FIFTH double is caught by
 # review convention (extend this list when adding one), not by this guard.
-@pytest.mark.parametrize(
-    ("modname", "clsname"),
-    [
-        ("tests.unit.host.test_session", "MockSession"),
-        ("tests.unit.host.test_session_logging", "MockSession"),
-        ("tests.unit.host.test_session_output_buffering", "FrameMockSession"),
-        ("tests.unit.host.test_zephyr", "MockZephyrSession"),
-    ],
-)
+@pytest.mark.parametrize(("modname", "clsname"), _FAMILY)
 def test_every_family_double_uses_the_shared_feed_ordering(modname, clsname):
     import importlib
 
@@ -113,3 +117,55 @@ def test_every_family_double_uses_the_shared_feed_ordering(modname, clsname):
         f"{modname}.{clsname} does not inherit FeedAfterWriteMixin — a family "
         "double has drifted back to wall-clock feeder ordering"
     )
+
+
+def test_an_armed_answer_is_fed_inside_the_write_it_answers_and_only_once():
+    d = _Double()
+    d.answer_next_write("chunk-1", "chunk-2", then=lambda: d.fed.append("then"))
+    assert d.fed == [], "fed before any write"
+    d._record_write("the command")
+    # Synchronously, inside the write: no task, no poll, nothing of the test after it.
+    assert d.fed == ["chunk-1", "chunk-2", "then"]
+    d._record_write("the next command")
+    assert d.fed == ["chunk-1", "chunk-2", "then"], "an answer fired twice"
+    assert d.written == ["the command", "the next command"]
+
+
+def test_when_picks_the_write_an_answer_is_for_and_answers_fire_in_arming_order():
+    d = _Double()
+    d.answer_next_write("probe-reply", when=lambda w: w == "probe")
+    d.answer_next_write("begin")
+    d._record_write("command")
+    assert d.fed == ["begin"], "the unconditional answer is the command's"
+    d._record_write("\x03")
+    assert d.fed == ["begin"], "the probe's answer fired on another write"
+    d._record_write("probe")
+    assert d.fed == ["begin", "probe-reply"]
+
+    # One answer per write, the earliest armed first.
+    d2 = _Double()
+    d2.answer_next_write("first")
+    d2.answer_next_write("second")
+    d2._record_write("a")
+    assert d2.fed == ["first"]
+    d2._record_write("b")
+    assert d2.fed == ["first", "second"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("modname", "clsname"), _FAMILY)
+async def test_every_family_double_answers_a_write_inside_the_write(modname, clsname):
+    """The guard above checks the inheritance; this checks each double's own ``write_transport``
+    records through the mixin, so an armed answer is there when it returns."""
+    import importlib
+
+    d = getattr(importlib.import_module(modname), clsname)()
+    fed: list[str] = []
+    d.feed = fed.append
+    d.answer_next_write("answer")
+    await d.write_transport(data="the command")
+    assert fed == ["answer"], (
+        f"{modname}.{clsname}.write_transport does not record through "
+        "FeedAfterWriteMixin._record_write — answer_next_write cannot hold on it"
+    )
+    assert d.written == ["the command"]

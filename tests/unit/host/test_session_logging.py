@@ -39,7 +39,7 @@ class MockSession(FeedAfterWriteMixin, ShellSession):
         self._out_reader = asyncio.StreamReader()
 
     async def write_transport(self, data: str) -> None:
-        self.written.append(data)
+        self._record_write(data)
 
     async def _take_unread(self) -> str:
         return ""
@@ -741,25 +741,36 @@ async def test_a_sink_failing_on_the_held_line_never_replaces_a_shell_command_s_
         stopped.append(how)
 
     monkeypatch.setattr(s, "_stop_under_bound", stop)
+    sunk: list[str] = []
+
+    def sink(line: str) -> None:
+        sunk.append(line)
+        _failing_sink(line)
+
     # A blank first line is held: it may be the whole of an empty value.
-    s.starved.clear()
-    run = asyncio.create_task(
-        s.run_cmd(cmd="hang", timeout=0.2 if how == "timeout" else 60, on_output=_failing_sink)
-    )
-    await wait_for_async(
-        lambda: len(s.written) > 0, 5, interval=0.005, on_timeout="the command was never written"
-    )
-    s.starved.clear()
-    s.feed(f"{s._begin_marker}\r\n\r\n")
-    await asyncio.wait_for(s.starved.wait(), 5)
+    held = f"{s._begin_marker}\r\n\r\n"
     if how == "timeout":
-        result = await run
+        # Fed inside the command's write, so it is read before the 0.2 s
+        # timeout: no step of the test sits inside the timeout (#1339).
+        s.answer_next_write(held)
+        result = await s.run_cmd(cmd="hang", timeout=0.2, on_output=sink)
         assert result.timed_out
     else:
+        run = asyncio.create_task(s.run_cmd(cmd="hang", timeout=60, on_output=sink))
+        await wait_for_async(
+            lambda: len(s.written) > 0,
+            5,
+            interval=0.005,
+            on_timeout="the command was never written",
+        )
+        s.starved.clear()
+        s.feed(held)
+        await asyncio.wait_for(s.starved.wait(), 5)
         run.cancel()
         with pytest.raises(asyncio.CancelledError):
             await run
     assert stopped == [how]
+    assert sunk, "the failing sink was never reached"
 
 
 _LF_MAPPINGS = {
@@ -844,11 +855,9 @@ async def test_a_timed_out_shell_command_logs_the_complete_lines_it_held(
     s = scripted_session
     s._terminal = _MAPPINGS["unknown"]
     logged: list[str] = []
-    feed_task = asyncio.create_task(
-        s.feed_after_write(f"{s._begin_marker}\r\none\r\ntwo\r\nunfini")
-    )
+    # Fed inside the command's write, so it is read before the 0.1 s timeout (#1339).
+    s.answer_next_write(f"{s._begin_marker}\r\none\r\ntwo\r\nunfini")
     result = await s.run_cmd(cmd="long", timeout=0.1, on_output=logged.append)
-    await feed_task
     assert result.timed_out
     assert logged == ["one\r", "two\r"]
 
