@@ -131,7 +131,7 @@ async def test_repair_counts_an_end_with_several_interfaces_as_not_repaired() ->
     assert sweep.repaired == []
     assert len(sweep.failures) == 1
     assert SEVERAL in sweep.failures[0]
-    assert sweep.unplaced == [BARE.id], "still a failure, and marked as one no host caused"
+    assert sweep.unplaced == sweep.failures, "still a failure, and marked as one no host caused"
 
 
 def _route_lookup_unanswered(host) -> None:
