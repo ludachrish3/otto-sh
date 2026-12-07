@@ -38,7 +38,12 @@ from tests.integration._probe_listener import (
     listeners_of,
 )
 
-pytestmark = [pytest.mark.timeout(150), pytest.mark.xdist_group(NETCAT_GUEST_GROUP)]
+# `bed_guests`: the guest is ubu2404, behind test4 (#1769)
+pytestmark = [
+    pytest.mark.timeout(150),
+    pytest.mark.xdist_group(NETCAT_GUEST_GROUP),
+    pytest.mark.bed_guests,
+]
 
 _GUEST_IMPLEMENTATIONS = [
     cell for cell in NC_IMPLEMENTATION_CELLS if cell[0] in NETCAT_ONLY_ELEMENTS

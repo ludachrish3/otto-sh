@@ -79,6 +79,8 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if _BED_ROOT in item.path.parents:
             item.add_marker(pytest.mark.xdist_group(BUSYBOX_BED_GROUP))
+            # every item here drives a guest: coverage-bed-guests, never -unix (#1769)
+            item.add_marker(pytest.mark.bed_guests)
 
 
 @pytest.fixture(autouse=True, scope="module")

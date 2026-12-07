@@ -112,6 +112,26 @@ def pytest_collection_modifyitems(config, items) -> None:  # type: ignore[no-unt
         return m.args[0] if (m and m.args) else None
 
     items.sort(key=lambda it: _frontload_key(_group_of(it)))
+    _guard_the_unix_half(items)
+
+
+def _guard_the_unix_half(items) -> None:  # type: ignore[no-untyped-def]
+    """Refuse a bed item that reaches a guest outside the unix lab unmarked (#1769).
+
+    Here, in the ROOT hook, because LIFO runs it after every deeper conftest's stamp
+    (the ``bed_guests`` stamps are in tests/integration's), and before pytest's own
+    ``-m`` deselection, so ``make collect-check`` checks the whole tree. The tokens and
+    groups this module owns are passed in; the lab file's are read there.
+    """
+    from tests._fixtures.bed_guests import guard, report
+
+    problems = guard(
+        items,
+        extra_tokens=BUSYBOX_PARAM_TOKENS | frozenset(EMBEDDED_BACKENDS),
+        guest_groups=GUEST_XDIST_GROUPS,
+    )
+    if problems:
+        raise pytest.UsageError(report(problems))
 
 
 import os
@@ -1832,6 +1852,14 @@ BUSYBOX_BED_GROUP = "busybox_bed"
 # test there today is also `serial_timing` and runs in a lane's -n0 pass, so
 # the group only acts on a test added to that file without that mark.
 NETCAT_GUEST_GROUP = "netcat_guest"
+
+# Every xdist group that is a lab guest's lock: an item in one reaches that guest, so
+# tests/_fixtures/bed_guests.py's guard reads membership as evidence (#1769). The
+# Zephyr device groups are the backend ids; the LLEXT boards and the fan-out share one
+# each.
+GUEST_XDIST_GROUPS: frozenset[str] = frozenset(
+    {BUSYBOX_BED_GROUP, NETCAT_GUEST_GROUP, ZEPHYR_LLEXT_GROUP, "zephyr_fanout", *EMBEDDED_BACKENDS}
+)
 
 
 def embedded_param_id(backend_id: str) -> str:

@@ -452,6 +452,7 @@ markers = [
     "integration: requires running Vagrant VMs (deselect with -m 'not integration')",
     "hops: multi-hop integration tests requiring 3 Vagrant VMs (deselect with -m 'not hops')",
     "embedded: requires Zephyr QEMU under the zephyr Vagrant VM (deselect with -m 'not embedded')",
+    "bed_guests: a bed test that reaches a lab guest outside the unix lab (the BusyBox guests, test4, ubu2404) and is not `embedded`; `make coverage-bed-guests` runs it, `make coverage-bed-unix` never does (#1769). Stamped by directory and parameter in the bed conftests, declared by hand elsewhere; tests/conftest.py's guard fails an unmarked one",
     "hostless: e2e test that needs no test bed (no Vagrant VMs, no docker daemon, no Zephyr) — deselect with -m 'not hostless'",
     "interpreter_agnostic: the test's subject is the repository, its build files or a generated corpus — not otto running under THIS interpreter — so it proves the same thing on every Python. It runs ONCE per gate set, on the PRIMARY interpreter (noxfile.py PRIMARY_PYTHON, the 3.10 floor, where `make coverage` also runs it instrumented); every other interpreter deselects it (the *_NONPRIMARY_* and HOSTLESS_CANARY_*/HOSTLESS_MIDDLE_* bundles). Declared at MODULE level (pytestmark) under tests/unit, never per function — pinned by tests/unit/test_python_matrix_tiering.py",
     "browser: needs a Playwright browser binary (make browsers) — additive resource refinement, deselect with -m 'not browser'",

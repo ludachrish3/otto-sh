@@ -209,6 +209,7 @@ def test_templated_lab_lists_renders_explains_and_fails_scoped(project: _Templat
 
 
 @pytest.mark.integration
+@pytest.mark.bed_guests  # its DUT, edge-r1, is test4 (#1769)
 def test_templated_lab_dispatches_and_a_failed_source_spares_bench(
     project: _TemplatedProject,
 ) -> None:

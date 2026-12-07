@@ -430,9 +430,11 @@ def pytest_collection_modifyitems(config, items) -> None:
         # An `embedded` item is handled above even if it somehow also named a
         # guest: losing the busybox family group costs TCG throughput, while
         # losing a Zephyr device group costs the device.
-        if item.get_closest_marker("xdist_group") is not None:
+        if not _references_busybox(item):
             continue
-        if _references_busybox(item):
+        # A guest row is coverage-bed-guests', never -unix's (#1769), whatever its group.
+        item.add_marker(pytest.mark.bed_guests)
+        if item.get_closest_marker("xdist_group") is None:
             item.add_marker(pytest.mark.xdist_group(_BUSYBOX_GROUP))
 
 
