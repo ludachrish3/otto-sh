@@ -1250,7 +1250,8 @@ refuses and says which, as in:
 gate-tip: refusing refs/heads/ssh-retry (3f9a1c2d4e5b) — its gate is not stamped on tree 7b0c91ae2d44 (range 9e1d4b7a0c33..3f9a1c2d4e5b):
   make coverage-bed: no stamp
 run: make gate-tip   (on commit 3f9a1c2d4e5b), then push again.
-git push --no-verify skips this check; the local-gate status then stays absent and gate-admission holds the pull request's CI.
+git push --no-verify skips this check; the local-gate status then stays absent and gate-admission, which every required check needs, refuses the head.
+a draft pull request's branch may push before its gate: GATE_DRAFT_PUSH=1 git push (CI runs its hostless jobs; gate-admission waits for make gate-tip, then make gate-status)
 ```
 
 Each lane's reason is one of `no stamp`, `the lane went red on this tree (…)`, `unreadable stamp`, `command mismatch (…)`, `stamped for tree …, which differs from the tip's (…)` or `stamped for a different path list (…)`; the last is the moved-`main` case below. `make gate-status` refuses with the same lines, `gate-status: refusing HEAD …`.
@@ -1260,10 +1261,14 @@ range the push really carries, so a `main` that moved after your gate
 (someone else landed) can make the list longer than the one you stamped.
 `make gate-tip` fetches the same `main`, so the remedy is to run it again.
 
-There are two ways out of a refusal: stamp the tip, or `git push --no-verify`.
-The second is honest about what it skips: `make gate-status` posts no
-`local-gate` status for an unstamped tip, so the pull request's
-`gate-admission` fails and holds its CI, and the pull
+There are three ways out of a refusal: stamp the tip, push a draft pull
+request's branch with `GATE_DRAFT_PUSH=1` and gate it afterwards ([CI beside
+the gate](#ci-beside-the-gate)), or `git push --no-verify`. The last two are
+honest about what they skip: `make gate-status` posts no `local-gate` status
+for an unstamped tip, so the pull request's `gate-admission`, which every
+required check needs, fails. A pull request ready for review also gets no
+lane run, since `ci-admission` holds its lanes; a draft's lanes run either
+way, because the hook is not what admits them. Without the gate the pull
 request cannot land without [the hotfix](#hotfix)'s bypass. (The
 test-isolation guard is not on that list: nightly's `unit-repeat` job runs it.)
 

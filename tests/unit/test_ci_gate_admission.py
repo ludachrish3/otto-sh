@@ -10,6 +10,7 @@ and waits for the status on any other pull request
 """
 
 import json
+import re
 
 import pytest
 import yaml
@@ -119,14 +120,26 @@ def test_gate_admission_waits_longer_on_the_same_draft_test_and_within_its_limit
     """
     job = CI["jobs"][GATE]
     assert job["env"]["DRAFT_WAIT"] == f"${{{{ {DRAFT_HERE} }}}}"
-    assert job["timeout-minutes"] == f"${{{{ ({DRAFT_HERE}) && 110 || 8 }}}}"
+    limits = re.fullmatch(
+        rf"\$\{{\{{ \({re.escape(DRAFT_HERE)}\) && (\d+) \|\| (\d+) \}}\}}", job["timeout-minutes"]
+    )
+    assert limits, job["timeout-minutes"]
+    draft_limit, ready_limit = map(int, limits.groups())
     (polling,) = [s for s in job["steps"] if "local_gate_status.py await" in s.get("run", "")]
     run = polling["run"]
-    assert 'wait="--attempts 30 --interval 10"' in run
-    assert 'if [ "$DRAFT_WAIT" = true ]; then wait="--attempts 100 --interval 60"; fi' in run
+    waits = re.fullmatch(
+        r'(?s)\s*wait="--attempts (\d+) --interval (\d+)"\n'
+        r'if \[ "\$DRAFT_WAIT" = true \]; then wait="--attempts (\d+) --interval (\d+)"; fi\n.*',
+        run,
+    )
+    assert waits, run
+    ready_polls, ready_every, draft_polls, draft_every = map(int, waits.groups())
     assert run.rstrip().endswith(" $wait")
-    assert 100 * 60 / 60 + 5 <= 110
-    assert 30 * 10 / 60 + 2 <= 8
+    # minutes of polling, plus room for checkout, uv, Python and the last gh call
+    assert draft_polls * draft_every / 60 + 5 <= draft_limit
+    assert ready_polls * ready_every / 60 + 2 <= ready_limit
+    assert draft_every >= 60, "a long wait at 10 s would spend the token's API budget"
+    assert (ready_polls, ready_every) == (30, 10), "a ready pull request waits as before"
 
 
 def test_every_lane_needs_ci_admission_and_only_the_certificates_need_gate_admission():

@@ -2141,11 +2141,11 @@ land: ## (Quality) The landing in one command, from a feature branch: gate-tip, 
 	@gh pr view --json url -q .url >/dev/null 2>&1 || gh pr create --draft --fill
 	@$(MAKE) gate-status
 
-land-draft: ## (Quality) The landing with CI beside the gate, from a feature branch: push before the gate (GATE_DRAFT_PUSH=1 lets the pre-push hook pass the unstamped tip), a DRAFT pull request (an existing draft is left alone; a pull request already ready for review is refused: use `make land`), so CI runs the hostless lanes now, then gate-tip and gate-status. Mark the pull request ready once gate-admission and its checks are green
+land-draft: ## (Quality) The landing with CI beside the gate, from a feature branch: push before the gate (GATE_DRAFT_PUSH=1 lets the pre-push hook pass the unstamped tip), a DRAFT pull request (an open draft is left alone; an open pull request already ready for review is refused: use `make land`; a merged or closed one gets a new draft), so CI runs the hostless lanes now, then gate-tip and gate-status. Mark the pull request ready once gate-admission and its checks are green
 	@b="$$(git branch --show-current)"; [ -n "$$b" ] && [ "$$b" != main ] || { echo "land-draft: run on a feature branch (main takes no direct push)" >&2; exit 1; }
-	@[ "$$(gh pr view --json isDraft -q .isDraft 2>/dev/null)" != false ] || { echo "land-draft: this branch's pull request is ready for review, and CI holds a ready pull request's lanes until its gate: run make land" >&2; exit 1; }
+	@[ "$$(gh pr view --json isDraft,state -q 'select(.state == "OPEN") | .isDraft' 2>/dev/null)" != false ] || { echo "land-draft: this branch's pull request is ready for review, and CI holds a ready pull request's lanes until its gate: run make land" >&2; exit 1; }
 	@GATE_DRAFT_PUSH=1 git push -u origin "$$(git branch --show-current)"
-	@gh pr view --json url -q .url >/dev/null 2>&1 || gh pr create --draft --fill
+	@[ "$$(gh pr view --json state -q .state 2>/dev/null)" = OPEN ] || gh pr create --draft --fill
 	@$(MAKE) gate-tip
 	@$(MAKE) gate-status
 

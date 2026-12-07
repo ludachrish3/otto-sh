@@ -22,7 +22,8 @@
 # the variable; the refusal names it.
 #
 # Escape hatch: `git push --no-verify` (a mirror, an emergency); the local-gate
-# status then stays absent and the pull request's gate-admission holds its CI.
+# status then stays absent, and gate-admission, which every required check
+# needs, refuses the head.
 #
 # Installed by `make dev` via: git config core.hooksPath .githooks
 set -euo pipefail
