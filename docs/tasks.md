@@ -1,10 +1,12 @@
 # I want to…
 
-This page indexes the docs by goal: find the task you have in mind, and each
-line links to the one place that answers it.
+This page indexes the docs by goal. Find the task you have in mind; each line
+links to the one place that answers it. For the ideas behind otto, start with
+the {doc}`overview`.
 
 ## Get started
 
+- understand what otto is and how its parts fit together — {doc}`overview`
 - install otto — [Quick install](installation.md#quick-install)
 - get TAB completion for otto's commands — {ref}`Enabling tab completion <enabling-tab-completion>`
 - pin otto as a dependency of my project — [Recommended: manage otto as a project dependency](installation.md#recommended-manage-otto-as-a-project-dependency)

@@ -62,6 +62,12 @@ host
   host answers the same calls, such as `run` and `exec`. See
   [Hosts](overview.md#hosts).
 
+host family
+  The kinds of host otto drives, one host class each: `UnixHost`,
+  `LocalHost`, `EmbeddedHost` (with `ZephyrHost`) and
+  `DockerContainerHost`. A family declares how it answers `run`, `exec`,
+  `put` and `get`. See {doc}`cli/host/families`.
+
 host id
   The name otto knows a host by: its element's name, then its board and slot
   when set, each slugged and joined with `-` (`test1-bb-0`). Patterns,
@@ -87,8 +93,9 @@ instruction
 
 kind
   The `kind` key of a product or dev tool entry: what drives its install,
-  uninstall and check. otto has four built in (`shell`, which runs the
-  entry's command strings, `embedded`, `kmod` and `docker_image`), and a
+  uninstall and check. Products have five built-in kinds (`shell`, which
+  runs the entry's command strings, `kmod`, `docker_image`, `docker_compose`
+  and `embedded`) and dev tools three (`shell`, `kmod` and `kmodcov`), and a
   project can register its own. A {term}`coverage tier` has a separate `kind`
   (`e2e`, `unit` or `manual`). "Hosts by kind" in these docs is plain English
   for the host's class, such as `UnixHost`. See
@@ -109,6 +116,11 @@ local host
   The built-in host `local`, the machine otto runs on. Every lab has it with no
   configuration, and fleet walks leave it out unless asked. See
   {ref}`The local host <overview-local-host>`.
+
+monitor
+  otto's live metrics collector and web dashboard: `otto monitor --live`
+  charts CPU, memory, disk and network on a lab's hosts, and a test can start
+  one through the `monitor` fixture. See {doc}`cli/monitor/index`.
 
 options class
   A class decorated with `@otto.options(verbs=[...])` or
