@@ -523,10 +523,13 @@ async def compose_up(
     # Claimed before anything is staged and held until this start has ended,
     # so another start's rollback keeps these files while this start is
     # under way, whichever claimed first (#1659).
-    from .staging import claim_compose_dir, release_compose_claim
+    from .staging import claim_compose_dir, new_claim_token, release_compose_claim
 
-    claim = await claim_compose_dir(parent_host, proj)
+    # The token is taken first, so the release below holds it even when this
+    # start is cancelled while its claim is being written.
+    claim = new_claim_token()
     try:
+        await claim_compose_dir(parent_host, proj, claim)
         remote_files = await stage_compose_files(
             parent_host, proj, list(settings.composes), trusted_refs=trusted
         )

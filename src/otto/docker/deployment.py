@@ -73,6 +73,7 @@ from .staging import (
     claim_compose_dir,
     image_archive_path,
     image_build_dir,
+    new_claim_token,
     release_compose_claim,
     stage_use_case,
     staged_use_case,
@@ -1067,8 +1068,11 @@ async def deploy(
                 await _build_for(_built_units(acting), parent_host)
             # Claimed before anything is staged and held until this call has
             # ended, so another start's rollback keeps these files meanwhile.
-            claim = await claim_compose_dir(parent_host, proj)
+            # Recorded before the claim is written, so the release below
+            # holds its token even when this call is cancelled meanwhile.
+            claim = new_claim_token()
             claims.append((parent_host, proj, claim))
+            await claim_compose_dir(parent_host, proj, claim)
             staged = await stage_use_case(
                 parent_host,
                 proj,

@@ -589,7 +589,18 @@ def start_claim_path(root: Path, project: str, token: str) -> Path:
     return start_claims_dir(root, project) / token
 
 
-async def claim_compose_dir(parent: Host, project: str) -> str:
+def new_claim_token() -> str:
+    """Return a fresh token for :func:`claim_compose_dir`.
+
+    A start takes its token BEFORE it claims, so the ``finally`` that
+    releases the claim holds the token even when the start is cancelled
+    while the claim is being written: a claim nobody holds the token of
+    would stay behind as a stale one.
+    """
+    return secrets.token_hex(8)
+
+
+async def claim_compose_dir(parent: Host, project: str, token: "str | None" = None) -> str:
     """Add a claim for a start of *project* that is about to stage; return its token.
 
     Every start adds its own claim file under :func:`start_claims_dir` BEFORE
@@ -602,18 +613,23 @@ async def claim_compose_dir(parent: Host, project: str) -> str:
     (#1659). A start that crashed with its claim in place leaves the files
     staged for good: the safe way to fail, until cleanup removes the tree.
 
+    *token* is the start's own, from :func:`new_claim_token`; a fresh one
+    is made when it is omitted.
+
     The claim is made a second time if the first one lost the directory to
-    a rollback's ``rmdir`` between the ``mkdir`` and the write.
+    a rollback's ``rmdir`` between the ``mkdir`` and the write. The file is
+    made with ``touch``, not a ``:`` redirection: a failed redirection on
+    a special builtin ends a POSIX ``sh`` (dash, ash) before the retry.
 
     Raises:
         HostCommandError: the claim could not be written; staging would
             not have fared better.
     """
     root = await ensure_private_root(parent)
-    token = secrets.token_hex(8)
+    token = token or new_claim_token()
     claim = start_claim_path(root, project, token)
-    once = f"{make_dir_command(claim.parent)} && : > {path_operand(claim)}"
-    written = await exec_own(parent, f"{once} 2>/dev/null || {{ {once}; }}")
+    once = f"{make_dir_command(claim.parent)} && touch {path_operand(claim)}"
+    written = await exec_own(parent, f"{{ {once}; }} 2>/dev/null || {{ {once}; }}")
     if not written.status.is_ok:
         raise _staging_failure(
             written, f"failed to claim the compose staging of {project}: {written.output}"

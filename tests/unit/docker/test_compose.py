@@ -2861,12 +2861,90 @@ async def test_a_successful_compose_up_releases_its_claim(tmp_path):
     root = parent_staging_root(parent)
     key = get_user_compose_project(project_name="project1")
     claims_dir = str(start_claims_dir(root, key))
-    (claim,) = [c for c in sent if f"{claims_dir}/" in c and ": >" in c]
-    token = claim.split(f"{claims_dir}/", 1)[1].split()[0]
+    (claim,) = [c for c in sent if f"{claims_dir}/" in c and "touch " in c]
+    token = claim.split(f"{claims_dir}/", 1)[1].split()[0].rstrip(";")
     up_at = next(i for i, c in enumerate(sent) if " up -d" in c)
     released = sent.index(rm_f_command(start_claim_path(root, key, token)))
     assert released > up_at
     assert not [c for c in sent if "rmdir" in c], "a successful start rolls nothing back"
+
+
+@pytest.mark.asyncio
+async def test_a_start_cancelled_while_claiming_still_releases_its_claim(tmp_path, monkeypatch):
+    """The token is taken before the claim is written, so a cancelled claim leaves no stale one."""
+    import otto.docker.staging as staging_mod
+
+    project = _make_project(tmp_path)
+    lab = _make_lab()
+    register_declared_container_hosts(lab, [project])
+    claimed: list[str] = []
+    released: list[str] = []
+
+    async def claim(_parent, _project, token=None):
+        claimed.append(token)
+        raise asyncio.CancelledError  # the claim file may be on the host by now
+
+    async def release(_parent, _project, token):
+        released.append(token)
+
+    async def exec_side_effect(cmd, *_, **__):
+        return await _ids_by_service(cmd)
+
+    lab.hosts["test3"].exec.side_effect = exec_side_effect  # type: ignore[union-attr]
+    monkeypatch.setattr(staging_mod, "claim_compose_dir", claim)
+    monkeypatch.setattr(staging_mod, "release_compose_claim", release)
+    with pytest.raises(asyncio.CancelledError):
+        await compose_up(project=project, lab=lab)
+    assert claimed
+    assert claimed[0]
+    assert released == claimed
+
+
+def test_a_claim_is_made_again_under_a_posix_sh_when_the_first_write_fails(tmp_path, monkeypatch):
+    """dash ends on a failed redirection of ``:``; the claim's ``touch`` lets the retry run.
+
+    The first ``touch`` fails, as it would when a peer's rollback removed the
+    claims directory between the ``mkdir`` and the write.
+    """
+    import shutil
+    import subprocess
+
+    import otto.docker.staging as staging_mod
+
+    dash = shutil.which("dash")
+    if dash is None:
+        pytest.skip("dash is not installed")
+    shim = tmp_path / "bin"
+    shim.mkdir()
+    once = tmp_path / "failed-once"
+    real_touch = shutil.which("touch")
+    (shim / "touch").write_text(
+        f'#!/bin/sh\nif [ ! -e "{once}" ]; then : > "{once}"; exit 1; fi\nexec {real_touch} "$@"\n'
+    )
+    (shim / "touch").chmod(0o755)
+
+    def run(command: str) -> CommandResult:
+        done = subprocess.run(
+            [dash, "-c", command],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={"PATH": f"{shim}:/usr/bin:/bin"},
+        )
+        return (_ok if done.returncode == 0 else _fail)(done.stdout + done.stderr)
+
+    async def exec_own(_parent, command, **_):
+        return run(command)
+
+    async def ensure_private_root(_parent):
+        return tmp_path
+
+    monkeypatch.setattr(staging_mod, "exec_own", exec_own)
+    monkeypatch.setattr(staging_mod, "ensure_private_root", ensure_private_root)
+    token = asyncio.run(staging_mod.claim_compose_dir(_LocalParent(), "p", "c0ffee"))
+    assert token == "c0ffee"
+    assert once.exists(), "the first touch failed"
+    assert start_claim_path(tmp_path, "p", "c0ffee").exists(), "the retry made the claim"
 
 
 @pytest.mark.asyncio
@@ -2999,10 +3077,10 @@ async def test_a_failed_compose_up_rolls_back_through_its_staged_files_and_keeps
     key = get_user_compose_project(project_name="project1")
     # the start claimed its staging before it staged anything
     claims_dir = str(start_claims_dir(root, key))
-    claims = [i for i, c in enumerate(sent) if f"{claims_dir}/" in c and ": >" in c]
+    claims = [i for i, c in enumerate(sent) if f"{claims_dir}/" in c and "touch " in c]
     assert len(claims) == 1, "the start never claimed its staging"
     assert claims[0] < next(i for i, c in enumerate(sent) if "/compose/0" in c)
-    token = sent[claims[0]].split(f"{claims_dir}/", 1)[1].split()[0]
+    token = sent[claims[0]].split(f"{claims_dir}/", 1)[1].split()[0].rstrip(";")
     # only the compose files this start wrote, under its own claim: the key's
     # build inputs stay
     assert [c for c in after_up if "rm -rf" in c] == [rolled_back_staging_command(root, key, token)]
