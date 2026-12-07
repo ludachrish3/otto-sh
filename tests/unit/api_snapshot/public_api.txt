@@ -4874,6 +4874,15 @@ name	otto.link:FlowDirection	enum
 mro	otto.link:FlowDirection	-
 enum	otto.link:FlowDirection	A_TO_B	S:"a->b"
 enum	otto.link:FlowDirection	B_TO_A	S:"b->a"
+name	otto.link:Guard	class
+mro	otto.link:Guard	-
+call	otto.link:Guard	sync	KO:source_ports:Z:[] KO:destination_ports:Z:[]
+member	otto.link:Guard.__eq__	method	sync	PK:other:-
+member	otto.link:Guard.__hash__	method	sync	-
+member	otto.link:Guard.describe	method	sync	-
+member	otto.link:Guard.destination_ports	field
+member	otto.link:Guard.source_ports	field
+abstract	otto.link:Guard	@final @manifest:subclass=false
 name	otto.link:HostAddressing	class
 mro	otto.link:HostAddressing	-
 call	otto.link:HostAddressing	sync	KO:ip:- KO:interfaces:O

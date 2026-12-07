@@ -53,6 +53,7 @@ from .params import (
     Selector,
 )
 from .placement import (
+    ADDR_SHOW_COMMAND,
     BOTH_DIRECTIONS,
     FlowDirection,
     Placement,
@@ -85,7 +86,7 @@ if TYPE_CHECKING:
     from ..lab_view import LabView
 
 _BOTH = BOTH_DIRECTIONS
-_ADDR_SHOW_COMMAND = "ip -o addr show"
+_ADDR_SHOW_COMMAND = ADDR_SHOW_COMMAND
 
 
 @final

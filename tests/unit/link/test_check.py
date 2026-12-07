@@ -143,6 +143,19 @@ class TestRefusalAndDryRun:
         assert not any("listeners" in line for line in report.dry_run_plan)
 
     @pytest.mark.asyncio
+    async def test_check_dry_run_names_protected_traffic_as_not_checked(self) -> None:
+        lab, *_ = bed()
+        with active_context(dry_run=True):
+            report = await check_link(lab=lab, ident="edge")
+        assert report.dry_run_plan[-2:] == [
+            (
+                "not checked: which traffic each interface keeps unimpaired: otto's session and "
+                "the paths of hosts behind this one are read from the host"
+            ),
+            "no device was contacted — nothing was measured",
+        ]
+
+    @pytest.mark.asyncio
     async def test_dry_run_in_path_says_placement_is_resolved_at_run_time(self) -> None:
         lab, test1, test2, test3 = bed()
         with active_context(dry_run=True):
@@ -155,7 +168,7 @@ class TestRefusalAndDryRun:
             "would fingerprint test3 (one read-only command) and check it can become root"
             in report.dry_run_plan
         )
-        assert not any("impair" in line for line in report.dry_run_plan)
+        assert not any(line.startswith("would impair") for line in report.dry_run_plan)
 
 
 class TestPlacement:
@@ -611,7 +624,9 @@ class TestSections:
             "iproute2 6.1.0 · kernel 6.8.0-86-generic · aarch64 · gnu · elevated"
         )
         assert section.subheadings == [
-            "proven range: iproute2 within · kernel within · aarch64 within · gnu within"
+            "proven range: iproute2 within · kernel within · aarch64 within · gnu within",
+            "otto's session arrives at 10.10.200.11:22 (from the session)",
+            "eth1.100 keeps unimpaired: nothing, no connection otto depends on uses it",
         ]
         assert section.columns == ["sandbox"]
         assert section.legend == []
@@ -624,6 +639,55 @@ class TestSections:
         assert section.columns == ["sandbox", "live"]
         assert section.legend == [NA_LEGEND]
         assert [row.cells[1] for row in section.rows] == [None, None]
+
+    @pytest.mark.asyncio
+    async def test_check_reports_management_address_and_exempt_rows(self) -> None:
+        # test2's session arrives on the very device the link's b->a leaves by.
+        lab, _, test2, _ = bed()
+        test2.addr = "3: eth1.200    inet 10.10.200.12/24 brd 10.10.200.255 scope global x\n"
+        test2.links = "3: eth1: <UP> mtu 1500 qlen 1000\n4: eth1.200@eth1: <UP> mtu 1500\n"
+        report = await check_link(lab=lab, ident="edge", features=["read-back"])
+        test1_host, test2_host = report.hosts
+        assert test1_host.management == "10.10.200.11:22 (from the session)"
+        assert test1_host.protected == {"eth1.100": []}
+        assert test2_host.protected == {
+            "eth1.200": [
+                "TCP source port 22",
+                "ARP",
+                "DHCP (UDP 67, 68)",
+                "ICMP destination-unreachable",
+                "IPv4 packets with options",
+            ]
+        }
+        assert "ip -o link show" in test2.commands
+        reads = ["ip -o addr show", "ip -o link show", "ip route get 10.10.200.1 from 10.10.200.12"]
+        assert all(read in test2.commands for read in reads)
+        assert not set(reads) & set(test2.sudo_commands), "every protect read is plain"
+        section = link_sections(report)[1]
+        assert section.subheadings[1:] == [
+            "otto's session arrives at 10.10.200.12:22 (from the session)",
+            (
+                "eth1.200 keeps unimpaired: TCP source port 22, ARP, DHCP (UDP 67, 68), "
+                "ICMP destination-unreachable, IPv4 packets with options"
+            ),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_check_reports_a_refused_interface(self) -> None:
+        lab, _, test2, _ = bed()
+        test2.addr = "3: eth1.200    inet 10.10.200.12/24 brd 10.10.200.255 scope global x\n"
+        test2.links = "3: eth1: <UP> mtu 1500 qlen 1000\n4: eth1.200@eth1: <UP> mtu 1500\n"
+        broken = Link(a=EDGE.a, b=dataclasses.replace(EDGE.b, interface="eth1"), name="lower")
+        lab.links.append(broken)
+        report = await check_link(lab=lab, ident="lower", features=["read-back"], from_host="test2")
+        [host] = report.hosts
+        refusal = (
+            "refusing to impair 'eth1' on 'test2': it is a lower device of 'eth1.200', which "
+            "carries otto's session (TCP port 22); a guard cannot be trusted beneath it"
+        )
+        assert host.protected == {"eth1": [f"refused: {refusal}"]}
+        [section] = link_sections(report)
+        assert section.subheadings[-1] == f"eth1 cannot be impaired: {refusal}"
 
     @pytest.mark.asyncio
     async def test_a_host_with_both_placements_lists_each(self) -> None:

@@ -406,6 +406,41 @@ FIRST_SELECTOR_BAND = 4
 MAX_SELECTORS = 8
 """Per-netdev selector cap (bands 4..11 inside the fixed 11-band prio root)."""
 
+_FIXED_EXEMPTIONS = (
+    "ARP",
+    "DHCP (UDP 67, 68)",
+    "ICMP destination-unreachable",
+    "IPv4 packets with options",
+)
+"""What every guard keeps unimpaired, whatever its ports."""
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Guard:
+    """What a guarded tree sends to its unimpaired band, beyond the fixed exemptions.
+
+    A guard keeps otto's own connections through an interface working while
+    the interface is impaired. Its ports are TCP ports. On traffic leaving the
+    interface, ``source_ports`` are matched in the packet's source port field
+    (a listener on the host answering) and ``destination_ports`` in its
+    destination port field (the host dialling out). ARP, DHCP, ICMP
+    destination-unreachable and IPv4 packets with options are always exempt.
+    """
+
+    source_ports: frozenset[int] = frozenset()
+    """TCP ports of the host's listeners otto depends on."""
+    destination_ports: frozenset[int] = frozenset()
+    """TCP ports the host dials for otto."""
+
+    def describe(self) -> list[str]:
+        """Return one line per kind of traffic this guard keeps unimpaired, ports first."""
+        return [
+            *(f"TCP source port {port}" for port in sorted(self.source_ports)),
+            *(f"TCP destination port {port}" for port in sorted(self.destination_ports)),
+            *_FIXED_EXEMPTIONS,
+        ]
+
 
 @final
 @dataclass(frozen=True, slots=True)

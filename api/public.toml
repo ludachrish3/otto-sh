@@ -3201,6 +3201,9 @@ subclass = false
 construct = false
 subclass = false
 
+[symbols."otto.link:Guard"]
+subclass = false
+
 [symbols."otto.link:ImpairmentParams"]
 subclass = false
 

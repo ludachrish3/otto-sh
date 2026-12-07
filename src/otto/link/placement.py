@@ -9,7 +9,7 @@ host as an endpoint.
 import enum
 from collections.abc import Collection
 from dataclasses import dataclass
-from ipaddress import IPv4Interface, ip_address, ip_interface
+from ipaddress import IPv4Interface, IPv6Interface, ip_address, ip_interface
 from typing import Any
 
 from typing_extensions import final
@@ -19,6 +19,12 @@ from .model import Link, LinkEndpoint
 
 # `ip -o addr show` field count for an addressed line: index, netdev, "inet", cidr, ...
 _MIN_ADDR_FIELDS = 4
+
+ADDR_SHOW_COMMAND = "ip -o addr show"
+"""The read of a host's address table, one line per address."""
+
+LINK_SHOW_COMMAND = "ip -o link show"
+"""The read of a host's devices, one line per device."""
 
 
 class FlowDirection(enum.Enum):
@@ -52,6 +58,87 @@ def parse_ip_addr(output: str) -> dict[str, list[IPv4Interface]]:
                 ip_interface(fields[3])  # ty: ignore[invalid-argument-type]
             )
     return table
+
+
+def parse_ip6_addr(output: str) -> dict[str, list[IPv6Interface]]:
+    """Parse the ``inet6`` lines of ``ip -o addr show`` output into netdev -> interfaces.
+
+    The IPv6 twin of :func:`parse_ip_addr`, which reads only the IPv4 lines.
+    """
+    table: dict[str, list[IPv6Interface]] = {}
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) >= _MIN_ADDR_FIELDS and fields[2] == "inet6":
+            table.setdefault(fields[1], []).append(IPv6Interface(fields[3]))
+    return table
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LinkInfo:
+    """One device of ``ip -o link show``: what it is stacked on, and its queue length."""
+
+    name: str
+    """The device's name, without the ``@lower`` suffix."""
+    lower: str | None
+    """The device it sits on, ``eth0`` for ``eth0.100@eth0``, or ``None``."""
+    master: str | None
+    """The bond or bridge it is enslaved to, or ``None``."""
+    qlen: int
+    """Its transmit queue length, or 0 when the line names none."""
+
+
+def parse_ip_link(output: str) -> dict[str, LinkInfo]:
+    """Parse ``ip -o link show`` output into device name -> :class:`LinkInfo`.
+
+    ``-o`` joins a device's lines with a backslash, which can touch the
+    ``qlen`` value, so only the text before the first backslash is read.
+    """
+    links: dict[str, LinkInfo] = {}
+    for line in output.splitlines():
+        fields = line.split("\\", 1)[0].split()
+        if len(fields) < 2:  # noqa: PLR2004 — index and name
+            continue
+        name, _, lower = fields[1].rstrip(":").partition("@")
+        links[name] = LinkInfo(
+            name=name,
+            lower=lower if lower and lower != "NONE" else None,
+            master=_token_after(fields, "master"),
+            qlen=int(_token_after(fields, "qlen") or 0),
+        )
+    return links
+
+
+def _token_after(fields: list[str], key: str) -> str | None:
+    """Return the field after *key* in *fields*, or ``None`` when *key* is absent or last."""
+    return fields[fields.index(key) + 1] if key in fields[:-1] else None
+
+
+def stacked_below(netdev: str, upper: str, links: dict[str, LinkInfo]) -> bool:
+    """Whether *netdev* lies beneath *upper*, so traffic on *upper* also crosses it.
+
+    True when *netdev* is, directly or through other devices, the lower device
+    of *upper* (the parent of a VLAN), or is enslaved to *upper* or to a device
+    beneath it (a bond slave, a bridge port). A device is not beneath itself.
+    """
+    below: set[str] = set()
+    pending = [upper]
+    while pending:
+        current = pending.pop()
+        info = links.get(current)
+        under = [info.lower] if info is not None and info.lower is not None else []
+        under += [name for name, dev in links.items() if dev.master == current]
+        for name in under:
+            if name not in below and name != upper:
+                below.add(name)
+                pending.append(name)
+    return netdev in below
+
+
+def route_dev(output: str) -> str | None:
+    """Read the device ``ip route get`` names (``… dev <name> …``); ``None`` if it names none."""
+    fields = output.split()
+    return fields[fields.index("dev") + 1] if "dev" in fields[:-1] else None
 
 
 def origin_end(link: Link, direction: FlowDirection) -> LinkEndpoint:
