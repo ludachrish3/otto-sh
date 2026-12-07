@@ -1090,29 +1090,14 @@ def _deadline(seconds: float, on_expiry: Callable[[], None]) -> "Generator[None,
     """Call *on_expiry* from ``SIGALRM`` if the body is still running after *seconds*.
 
     A timer already armed (an outer caller's) is put back afterwards with
-    what it had left. Off the main thread, or with no ``SIGALRM``, the body
-    runs unbounded.
+    what it had left after the body's time is charged to it
+    (:func:`otto.utils.nested_alarm`). Off the main thread, or without
+    ``signal.setitimer``, the body runs unbounded.
     """
-    import signal
+    from ..utils import nested_alarm
 
-    alarm = getattr(signal, "SIGALRM", None)
-    try:
-        previous = signal.signal(alarm, lambda _signum, _frame: on_expiry()) if alarm else None
-    except ValueError:  # not the main thread
-        previous, alarm = None, None
-    if alarm is None:
+    with nested_alarm(seconds, lambda _signum, _frame: on_expiry(), charge_elapsed=True):
         yield
-        return
-    started = time.monotonic()
-    outer = signal.setitimer(signal.ITIMER_REAL, seconds)
-    try:
-        yield
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(alarm, previous)
-        if outer[0]:
-            left = max(outer[0] - (time.monotonic() - started), 0.001)
-            signal.setitimer(signal.ITIMER_REAL, left, outer[1])
 
 
 def _expire_collect_child(lock: Path) -> None:
