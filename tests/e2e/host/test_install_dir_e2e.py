@@ -17,7 +17,9 @@ kernel half is built by ``ensure_kmod_artifacts`` when stale.
 
 Every test cleans up after itself through ``otto host exec --sudo``, not
 through the verbs under test: a failed run leaves no module loaded and no
-file behind. The ONE thing left on the host is the ``install_dir`` directory
+file behind. Cleanup runs as :data:`SHARED_BED_CLEANUP`, without its
+lab-wide impairment reset and tunnel reap: the bed is shared with other
+xdist groups (#1735). The ONE thing left on the host is the ``install_dir`` directory
 (``/opt/otto-e2e-install``), on purpose: ``otto run cleanup`` never removes an
 ``install_dir`` (``/usr/local/bin`` is not otto's), so the test asserts that
 the directory survives cleanup and then removes it itself.
@@ -38,7 +40,7 @@ import pytest
 from tests._fixtures._host_pool import lease_unix_host
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.project_scaffold import make_project
-from tests.e2e._otto_subprocess import run_otto
+from tests.e2e._otto_subprocess import SHARED_BED_CLEANUP, run_otto
 from tests.e2e.cov._project5_build import BUILD, DEMO_SRC, KMODCOV, ensure_kmod_artifacts
 
 pytestmark = [pytest.mark.integration, pytest.mark.xdist_group("coverage_e2e")]
@@ -270,7 +272,7 @@ def test_shell_product_installs_into_install_dir_and_cleanup_keeps_the_directory
         "the file is still in stage_dir: staging copies, the move must take it"
     )
 
-    _otto_ok(project, xdir, "run", "cleanup")
+    _otto_ok(project, xdir, *SHARED_BED_CLEANUP)
 
     assert not _exists(sweeper, xdir, host_id, final), f"cleanup left {final}"
     assert _exists(sweeper, xdir, host_id, INSTALL_DIR), (
@@ -304,7 +306,7 @@ def test_kmod_product_loads_from_install_dir_and_keeps_its_ko(
     assert not _loaded(sweeper, xdir, host_id, KMOD), f"{KMOD} still loaded after uninstall"
     assert _exists(sweeper, xdir, host_id, final), "uninstall removed the .ko: it only unloads"
 
-    _otto_ok(project, xdir, "run", "cleanup")
+    _otto_ok(project, xdir, *SHARED_BED_CLEANUP)
 
     assert not _exists(sweeper, xdir, host_id, final), f"cleanup left {final}"
     assert not _exists(sweeper, xdir, host_id, library_stage), f"cleanup left {library_stage}"
@@ -339,7 +341,7 @@ def test_module_coverage_stages_and_keeps_the_library(
     assert _exists(sweeper, xdir, host_id, library_ko), "uninstall-tools removed the library's .ko"
     assert _exists(sweeper, xdir, host_id, demo_ko), "uninstall removed the demo's .ko"
 
-    _otto_ok(project, xdir, "run", "cleanup")
+    _otto_ok(project, xdir, *SHARED_BED_CLEANUP)
 
     for ko in (library_ko, demo_ko):
         assert not _exists(sweeper, xdir, host_id, ko), f"cleanup left {ko}"

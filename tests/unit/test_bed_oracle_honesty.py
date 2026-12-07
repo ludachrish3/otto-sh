@@ -588,6 +588,97 @@ def test_no_unbracketed_pattern_kills_across_the_tests_tree():
 
 
 # ---------------------------------------------------------------------------
+# A bed test's `otto run cleanup` leaves the lab's tunnels and impairments alone.
+# ---------------------------------------------------------------------------
+# Cleanup's last two steps reset every impairment and reap every otto tunnel in
+# the lab, whoever placed them, and other xdist groups use the bed at the same
+# time: test_install_dir_e2e's plain cleanup reaped the tunnels test_tunnel_e2e
+# was asserting on (#1735). The scan reads string-literal argv: a list or tuple
+# anywhere in a file (so a hoisted constant is read where it is written), and a
+# call's own positional arguments. Stated blind spots: argv assembled from
+# variables or one shell string, and the in-process ``otto.project.cleanup()``.
+# ``tunnel remove --all`` and ``link repair --all`` are out of scope: the
+# exclusive chaos lane runs them on purpose.
+
+_BED_TREES = ("e2e", "integration")
+_CLEANUP_OPT_OUTS = frozenset({"--no-reset-impairments", "--no-remove-tunnels"})
+_DRY_RUN = frozenset({"-n", "--dry-run"})
+
+
+def _string_runs(tree: ast.AST) -> "list[tuple[int, list[str]]]":
+    """Each string-constant argv the file spells: list/tuple literals and call arguments."""
+    runs = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.List, ast.Tuple)):
+            elements = node.elts
+        elif isinstance(node, ast.Call):
+            elements = node.args
+        else:
+            continue
+        words = [
+            e.value for e in elements if isinstance(e, ast.Constant) and isinstance(e.value, str)
+        ]
+        runs.append((node.lineno, words))
+    return runs
+
+
+def _lab_wide_cleanup_offenders(tree: ast.AST) -> "list[int]":
+    """Lines whose argv runs ``run cleanup`` with a lab-wide step left on."""
+    return [
+        line
+        for line, words in _string_runs(tree)
+        if any(words[i : i + 2] == ["run", "cleanup"] for i in range(len(words) - 1))
+        and not set(words) >= _CLEANUP_OPT_OUTS
+        and not _DRY_RUN & set(words)
+    ]
+
+
+def test_lab_wide_cleanup_scan_positive_control():
+    def flags(src: str) -> bool:
+        return bool(_lab_wide_cleanup_offenders(ast.parse(src)))
+
+    assert flags('_otto_ok(project, xdir, "run", "cleanup")'), "positional argv must flag"
+    assert flags('otto(["run", "cleanup"], timeout=900)'), "a list argv must flag"
+    assert flags('ARGV = ("run", "cleanup", "--no-remove-tunnels")'), "one opt-out is not enough"
+    assert not flags('ARGV = ("run", "cleanup", "--no-reset-impairments", "--no-remove-tunnels")')
+    assert not flags("_otto_ok(project, xdir, *SHARED_BED_CLEANUP)")
+    assert not flags('run_otto(["-E", "p1", "-n", "run", "cleanup"], lab="x")'), (
+        "dry run reaps nothing"
+    )
+    assert not flags('run_otto(["--dry-run", "run", "cleanup"])')
+    assert not flags('otto(["host", "test1", "cleanup"])'), "host cleanup is host-scoped"
+
+
+def test_bed_tests_never_run_a_lab_wide_cleanup():
+    sources = [
+        (path, tree)
+        for path, tree in _all_test_sources()
+        if path.relative_to(TESTS_ROOT).parts[0] in _BED_TREES
+    ]
+    offenders = [
+        f"{path.relative_to(TESTS_ROOT)}:{line}"
+        for path, tree in sources
+        for line in _lab_wide_cleanup_offenders(tree)
+    ]
+    assert not offenders, (
+        "a bed test runs `otto run cleanup` with its lab-wide impairment reset or "
+        "tunnel reap left on: it takes down what concurrent xdist groups placed "
+        "(#1735). Use tests.e2e._otto_subprocess.SHARED_BED_CLEANUP "
+        f"(see docs/cli/run/taking-a-lab-down.md): {offenders}"
+    )
+    # Anti-vacuity: the shared argv itself is a literal this scan reads.
+    seen = {
+        tuple(words)
+        for _path, tree in sources
+        for _line, words in _string_runs(tree)
+        if words[:2] == ["run", "cleanup"]
+    }
+    assert any(set(words) >= _CLEANUP_OPT_OUTS for words in seen), (
+        "the scan no longer sees SHARED_BED_CLEANUP's literal -- moved out of tests/e2e?"
+    )
+
+
+# ---------------------------------------------------------------------------
 # unix_link_id's skip-unresolvable loop: ValueError records only.
 # ---------------------------------------------------------------------------
 

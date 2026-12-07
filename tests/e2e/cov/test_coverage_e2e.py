@@ -44,7 +44,13 @@ from otto.coverage.capture.model import Capture
 from otto.coverage.store.model import CoverageStore, FileRecord
 from tests._fixtures.labdata import tech1_lab_source
 from tests._fixtures.project_scaffold import make_project
-from tests.e2e._otto_subprocess import PREPARATION_TIMEOUT, PROJECT1, output_dirs, run_otto
+from tests.e2e._otto_subprocess import (
+    PREPARATION_TIMEOUT,
+    PROJECT1,
+    SHARED_BED_CLEANUP,
+    output_dirs,
+    run_otto,
+)
 
 PRODUCT_DIR = PROJECT1 / "product"
 
@@ -961,9 +967,7 @@ class TestCleanupRemovesCoverage:
             dirty = otto(["host", host, "coverage-dirs-clean"])
             assert dirty.returncode == 1, f"{host}: {said(dirty)}"
 
-        cleanup = otto(
-            ["run", "cleanup", "--no-reset-impairments", "--no-remove-tunnels"], timeout=900
-        )
+        cleanup = otto(list(SHARED_BED_CLEANUP), timeout=900)
         assert cleanup.returncode == 0, said(cleanup)
 
         for host in hosts:

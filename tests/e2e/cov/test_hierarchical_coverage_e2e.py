@@ -51,7 +51,7 @@ from otto.coverage.capture.model import Capture
 from otto.coverage.store.model import CoverageStore, FileRecord
 from otto.host.product import ShellProduct
 from tests._fixtures.paths import CHECKOUT_ROOT
-from tests.e2e._otto_subprocess import output_dirs, run_otto
+from tests.e2e._otto_subprocess import SHARED_BED_CLEANUP, output_dirs, run_otto
 from tests.e2e.cov._project5_build import _hits, _line_of
 
 PROJECT_HIER = CHECKOUT_ROOT / "tests" / "project_hier"
@@ -205,7 +205,7 @@ def passes(built, tmp_path_factory):
         teardown.mkdir()
         # The lab's tunnels and impairments belong to the other groups using
         # it at the same time; this teardown removes only what this flow placed.
-        _run(["run", "cleanup", "--no-reset-impairments", "--no-remove-tunnels"], xdir=teardown)
+        _run(list(SHARED_BED_CLEANUP), xdir=teardown)
 
 
 def _record(store: CoverageStore, rel: str) -> FileRecord:

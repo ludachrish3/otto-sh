@@ -37,7 +37,7 @@ from otto import layout
 from otto.coverage.capture.model import Capture
 from otto.coverage.store.model import CoverageStore
 from tests._fixtures._host_pool import docker_host_lease
-from tests.e2e._otto_subprocess import PROJECT5, run_otto
+from tests.e2e._otto_subprocess import PROJECT5, SHARED_BED_CLEANUP, run_otto
 from tests.e2e.cov._project5_build import (
     DOCKER3_LAB,
     LISTING_ENV,
@@ -222,9 +222,7 @@ class TestDockerImageCoverage:
             assert dirty.returncode == 1, _said(dirty)
             assert unelevated_probe in flat(dirty), _said(dirty)
 
-            cleanup = otto(
-                ["run", "cleanup", "--no-reset-impairments", "--no-remove-tunnels"], timeout=900
-            )
+            cleanup = otto(list(SHARED_BED_CLEANUP), timeout=900)
             assert cleanup.returncode == 0, _said(cleanup)
             assert "coverage removal on test3: 0 plain, 2 elevated" in flat(cleanup), _said(cleanup)
 
