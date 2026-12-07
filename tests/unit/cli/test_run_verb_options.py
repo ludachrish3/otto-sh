@@ -1153,11 +1153,11 @@ def test_an_out_of_scope_projects_flags_leave_run_and_test(argv, back, tmp_path)
 
 
 def test_run_install_help_keeps_the_flag_order_of_0_20_0(run_cli):
-    """``otto run install --help`` lists its flags in 0.20.0's order, installers included.
+    """``otto run install --help`` lists its flags in 0.20.0's order, without the installers.
 
     ``docs/examples/captures/run-install-help.txt``: the body class's flags,
-    then a flag registered for the command, then Typer's completion
-    installers, then ``--help``. The attached flags take the place the
+    then a flag registered for the command, then ``--help``. Typer's
+    completion installers are the root app's alone (#1383). The attached flags take the place the
     function's own parameters had; whatever Typer appends stays after them.
     """
 
@@ -1172,8 +1172,6 @@ def test_run_install_help_keeps_the_flag_order_of_0_20_0(run_cli):
         "--ensure",
         "--recover-partial",
         "--variant",
-        "--install-completion",
-        "--show-completion",
         "--help",
     ]
     positions = [result.output.find(flag) for flag in flags]
@@ -1291,7 +1289,7 @@ def test_the_0_20_0_tutorial_shape_gives_one_variant_on_each_command(run_cli, ot
 
 
 def test_a_standalone_instructions_help_keeps_the_flag_order_of_0_20_0(run_cli):
-    """Own fields, then plain parameters, then a covering class's flags, then Typer's, then help."""
+    """Own fields, then plain parameters, then a covering class's flags, then help (#1383)."""
 
     @options
     class Shape:
@@ -1315,8 +1313,6 @@ def test_a_standalone_instructions_help_keeps_the_flag_order_of_0_20_0(run_cli):
         "--depth",
         "--label",
         "--level",
-        "--install-completion",
-        "--show-completion",
         "--help",
     ]
     positions = [result.output.find(flag) for flag in flags]

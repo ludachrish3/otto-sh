@@ -17,6 +17,7 @@ import pytest
 
 from tests._fixtures.generated_project import generate_project
 from tests._fixtures.warm_tab import (
+    INSTALLERS,
     TYPER_ENTRY,
     cli_env,
     cold_tab,
@@ -24,7 +25,6 @@ from tests._fixtures.warm_tab import (
     shim_tab,
     tab_env,
     typer_tab,
-    without_installers,
 )
 
 _PLUGIN_INIT = '''
@@ -744,7 +744,7 @@ def test_a_cold_tab_and_a_warm_tab_give_the_same_flags_under_a_selection(tmp_pat
     for selection, words in lines.items():
         warm = typer_tab(env, words)
         assert every & set(warm) == _SELECTED[selection], (selection, warm)
-        assert without_installers(warm) == without_installers(cold[selection]), selection
+        assert warm == cold[selection], selection
 
 
 def _one_class_on_two_bodies(tmp_path: Path) -> "tuple[dict, list[str]]":
@@ -782,8 +782,7 @@ _REUSE_WORLDS = {
 def test_a_reused_class_is_offered_warm_on_every_command_that_uses_it(tmp_path, reuse):
     """Each command that uses one class offers its flags, warm through the shim and the fast path.
 
-    Each answer equals the cold TAB's, Typer's completion installers aside
-    (see the note in the body). A ``run`` instruction prepares its own
+    Each answer equals the cold TAB's. A ``run`` instruction prepares its own
     options, so its flags are its node's own; a plugin command takes them from
     the cache's recorded candidates.
     """
@@ -793,13 +792,9 @@ def test_a_reused_class_is_offered_warm_on_every_command_that_uses_it(tmp_path, 
     for words in lines:
         warm = typer_tab(env, words)
         assert "--reach" in warm, (words, warm)
-        # On a project's new `run` instruction the three answers disagree on
-        # Typer's own --install-completion and --show-completion: a
-        # difference that exists without options classes, held apart here
-        # until it is fixed. Refs #1383
         shim = shim_tab(env, words)
-        assert without_installers(shim) == without_installers(cold[words]), words
-        assert without_installers(warm) == without_installers(cold[words]), words
+        assert shim == cold[words], words
+        assert warm == cold[words], words
 
 
 _REPEATED_SWITCH = "import dataclasses\n" + _COVERING_INIT.replace(
@@ -824,8 +819,8 @@ def test_a_repeated_switch_is_offered_again_after_it_is_given_on_every_path(tmp_
     cold = cold_tab(env, tmp_path / "cold-home", words)
     assert {"--feature", "--no-feature"} <= set(cold), cold
     run_otto(env, "--help")  # seed
-    assert without_installers(typer_tab(env, words)) == without_installers(cold)
-    assert without_installers(shim_tab(env, words)) == without_installers(cold)
+    assert typer_tab(env, words) == cold
+    assert shim_tab(env, words) == cold
 
 
 _OPTED_OUT_INSTRUCTION = '''
@@ -873,9 +868,27 @@ def test_an_instruction_that_does_not_accept_is_offered_no_registered_flag_on_ev
     assert "--reach" not in cold, cold
     assert "--reach" in cold_tab(env, tmp_path / "cold-home-heat", "otto run heat --")
     run_otto(env, "--help")  # seed
-    # Typer's completion installers stay apart on a `run` leaf. Refs #1383
-    assert without_installers(typer_tab(env, words)) == without_installers(cold)
-    assert without_installers(shim_tab(env, words)) == without_installers(cold)
+    assert typer_tab(env, words) == cold
+    assert shim_tab(env, words) == cold
+
+
+@pytest.mark.parametrize("instruction", ["heat", "cool"])
+def test_a_run_instruction_offers_no_completion_installer_on_any_path(tmp_path, instruction):
+    """``otto run <instruction> --`` gives one answer cold, from the shim and warm, installers none.
+
+    Typer's ``--install-completion`` and ``--show-completion`` are the root
+    app's alone: an instruction's leaf never carries them (#1383).
+    """
+    project = generate_project(tmp_path, files=2, dirs=1)
+    _armed(project, _OPTED_OUT_INSTRUCTION)
+    env = cli_env(project, tmp_path / "home")
+    words = f"otto run {instruction} --"
+    cold = cold_tab(env, tmp_path / "cold-home", words)
+    assert not set(INSTALLERS) & set(cold), cold
+    assert "--help" in cold, cold
+    run_otto(env, "--help")  # seed
+    assert shim_tab(env, words) == cold
+    assert typer_tab(env, words) == cold
 
 
 KINDS = {

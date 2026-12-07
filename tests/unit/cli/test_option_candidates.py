@@ -39,7 +39,6 @@ from tests._fixtures.entry_runner import bash_tab
 from tests._fixtures.fake_project import fake_project
 from tests._fixtures.paths import TESTS_ROOT
 from tests._fixtures.scope_worlds import B_FLAGS
-from tests._fixtures.warm_tab import INSTALLERS
 
 
 class Mode(enum.Enum):
@@ -157,10 +156,9 @@ def _assert_names_its_bodies(
 
     The cache answers as the live offer does, which attaches a project
     instruction's body classes (``OwnOptions.bodies``) for each invocation.
-    Typer's completion installers are left out: a ``run`` leaf carries them
-    whatever its options (Refs #1383).
+    Typer's completion installers are the root app's alone (#1383).
     """
-    own = [p["name"] for p in node["params"] if not set(p["flags"]) & set(INSTALLERS)]
+    own = [p["name"] for p in node["params"]]
     assert own == ["help"]
     named = _named(node, found)
     assert [use for use in bodies if use in named] == list(bodies)

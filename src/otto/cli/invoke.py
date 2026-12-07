@@ -4643,7 +4643,12 @@ def make_registry_group(
                 self._child_cache_revision = revision
             cache = self._child_cache
             if cmd_name not in cache:
-                converted: Any = typer.main.get_command(app_of(child_registry.get(cmd_name)))
+                from .registry import command_without_completion
+
+                # Completion's installers belong to the root app alone, as on
+                # every other registered command: a child's leaf never offers
+                # them, on any TAB path (#1383).
+                converted: Any = command_without_completion(app_of(child_registry.get(cmd_name)))
                 cache[cmd_name] = (
                     converted.commands[cmd_name]
                     if hasattr(converted, "commands") and cmd_name in converted.commands
