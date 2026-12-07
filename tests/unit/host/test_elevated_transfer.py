@@ -1260,3 +1260,26 @@ class TestStagingCleanup:
 
 _EMPTY_MARK = shlex.quote(elevated_transfer._EMPTY_DIR)
 _REMOVE_MARK = shlex.quote(elevated_transfer._REMOVE_ROOT_DIR)
+
+
+@pytest.mark.asyncio
+async def test_an_inbox_that_cannot_be_emptied_still_has_roots_removal_attempted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Issue #1781: the inbox step raising does not skip root's removal of its directory."""
+    host = _host()
+    box = Box()
+    box.install(monkeypatch, host)
+    _staged_put(monkeypatch, host)
+    login_exec = elevated_transfer.exec_own
+
+    async def exec_own(h: Any, cmd: str, **kw: Any) -> CommandResult:
+        if _EMPTY_MARK in cmd:
+            raise PasswordRefusedError("su refused the password")
+        return await login_exec(h, cmd, **kw)
+
+    monkeypatch.setattr(elevated_transfer, "exec_own", exec_own)
+    result = await host.put(_src(tmp_path), Path("/root"), user="root")
+
+    assert result.status is Status.Success, result.msg
+    assert box.roots()[-1] == _rm(box.root_dir()), box.roots()

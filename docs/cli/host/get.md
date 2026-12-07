@@ -34,7 +34,11 @@ sources as you typed them. A source that is not a regular file (a device, a
 FIFO) is refused, and two sources with the same name are refused rather than
 one overwriting the other. Every file is copied into `/tmp` on the way and
 fetched from there, so the transfer needs room in `/tmp` for the whole batch
-(often a `tmpfs`, held in memory) until it is fetched.
+(often a `tmpfs`, held in memory) until it is fetched. The copies are
+removed afterwards on the same terms as a put's
+({ref}`put-user-elevation`): within the teardown deadline, and with a
+directory left behind, named in a warning, when the inbox's owner put one
+there or could not remove one.
 
 ```bash
 otto --lab my_lab host router1 get --user root /etc/shadow ./backup/

@@ -73,7 +73,9 @@ keeps :attr:`~otto.host.userland.Userland.elevation`.
 ``/tmp``, so the transfer needs room there for the whole batch (often a
 tmpfs), twice a file's size for a moment while ``--user root``'s fresh copy
 is made, and the last step is a copy or move across filesystems. Root's directory is removed
-when the call ends, success, failure or interrupt.
+when the call ends, once made, success, failure or interrupt, within the
+interrupt's teardown deadline; a directory in the inbox that its owner did
+not remove is left (root never recurses), and nothing reaps one later.
 
 **A relative destination** (or the default) lands in the named user's home,
 or under the host's ``default_dest_dir`` when that is set; a relative
@@ -520,11 +522,15 @@ async def _remove_root_dir(
     remove = f"sh -c {shlex.quote(_REMOVE_ROOT_DIR)} sh {path_operand(root_dir)}"
 
     async def cleanup() -> None:
-        with teardown_step(host.name, "root staging-dir removal"):
+        # Two steps, each guarded on its own: an inbox that could not be
+        # emptied (a refused su password, say) still has root's removal
+        # attempted, so a get's copies in hold/ do not stay.
+        with teardown_step(host.name, "staging inbox emptying"):
             if inbox_owner is None:
                 await exec_own(host, inbox)
             else:
                 await run_as(host, how, inbox_owner, inbox)
+        with teardown_step(host.name, "root staging-dir removal"):
             removed = await run_elevated(host, how, remove)
             if not removed.status.is_ok:
                 logger.warning(
