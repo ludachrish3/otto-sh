@@ -596,9 +596,27 @@ Vagrant.configure("2") do |config|
             # emulation + five resident guests need headroom beyond the
             # 1552 MB test-VM default (a provider block later in the
             # define wins over provision_test_vm's).
+            #
+            # OTTO_TEST1_NESTED_VIRT opts test1 into VirtualBox nested
+            # virtualization (issue #1729), which gives it /dev/kvm, so the
+            # BusyBox guests run on KVM instead of TCG and conformance-bed
+            # can narrow their shared-CPU lock. `1` turns it on, `0` turns it
+            # off, and unset leaves the VM's current setting alone:
+            # VirtualBox keeps it across boots (a fresh VM starts off), and a
+            # customize step only runs on `vagrant up` / `vagrant reload`.
+            # Opt-in and test1-only on purpose: VirtualBox's nested SVM
+            # crashed the zephyr VM (guru meditation VERR_SVM_UNKNOWN_EXIT)
+            # once its `-cpu max` chaos guest ran under KVM. Never give it to
+            # zephyr.
             if name == "test1"
                 node.vm.provider "virtualbox" do |vb|
                     vb.memory = 2560
+                    case ENV.fetch("OTTO_TEST1_NESTED_VIRT", "")
+                    when "1" then vb.customize ["modifyvm", :id, "--nested-hw-virt", "on"]
+                    when "0" then vb.customize ["modifyvm", :id, "--nested-hw-virt", "off"]
+                    when "" then nil
+                    else raise "OTTO_TEST1_NESTED_VIRT must be 1, 0 or unset, not #{ENV["OTTO_TEST1_NESTED_VIRT"].inspect}"
+                    end
                 end
                 provision_busybox_bed(node)
             end
@@ -1994,8 +2012,13 @@ EOF
     # so they can reach their /30 peer and nothing else: unlike slirp, this
     # arrangement gives them NO egress.
     #
-    # The guests are x86 and run under TCG, the arrangement the zephyr VM
-    # already uses; on an arm64 host the host VM is aarch64. The guest kernel
+    # The guests are x86. Their launchers ask QEMU for KVM first and TCG
+    # second (`-accel kvm -accel tcg`): QEMU falls back to TCG by itself when
+    # /dev/kvm is absent or unusable, so one launcher serves both. test1 has
+    # /dev/kvm only when OTTO_TEST1_NESTED_VIRT opted it into nested
+    # virtualization (see the test1 define); without it the guests run
+    # under TCG, the arrangement the zephyr VM uses. On an arm64 host the
+    # host VM is aarch64 and the guests are always TCG. The guest kernel
     # is Ubuntu's amd64 generic vmlinuz (through foreign-arch apt on an arm64
     # host, the stock archive on an x86_64 one; one kernel serves i686
     # userlands too via IA32 emulation) plus its e1000.ko, decompressed at
@@ -2005,6 +2028,20 @@ EOF
             set -e
             export DEBIAN_FRONTEND=noninteractive
             apt -y install qemu-system-x86 zstd bzip2 curl
+
+            # The guests' QEMU runs as vagrant, and /dev/kvm (present only
+            # under nested virtualization) may be root:kvm 0660. A unit takes
+            # its groups when it starts, so joining the group restarts every
+            # guest below.
+            if [ -e /dev/kvm ]; then
+                echo "busybox-qemu: /dev/kvm present, the guests run on KVM"
+            else
+                echo "busybox-qemu: no /dev/kvm (nested virtualization off), the guests run on TCG"
+            fi
+            if getent group kvm >/dev/null && ! id -nG vagrant | grep -qw kvm; then
+                usermod -aG kvm vagrant
+                kvm_group_added=1
+            fi
 
             BED=/home/vagrant/busybox-bed
             mkdir -p "$BED"
@@ -2176,10 +2213,13 @@ EOF
                     console_serial="-serial telnet:127.0.0.1:${cport},server,nowait "
                 fi
 
-                cat > /home/vagrant/run-busybox-qemu-${ver}.sh <<EOF
+                wrapper=/home/vagrant/run-busybox-qemu-${ver}.sh
+                cat > "${wrapper}.new" <<EOF
 #!/usr/bin/env bash
 # Launch the BusyBox ${ver} bed guest on TAP ${tap} (telnet ${gip}:23).
-# TCG, so the same script runs on any host. -no-reboot + panic=-1 turn a guest
+# KVM when this VM has /dev/kvm (nested virtualization, OTTO_TEST1_NESTED_VIRT),
+# else TCG: QEMU tries each -accel in order, so the same script runs on any
+# host. -no-reboot + panic=-1 turn a guest
 # kernel panic — or any in-guest reboot — into a qemu EXIT instead of an
 # endless in-place reset. That exit carries status 0: qemu forces a
 # failure status only for host errors and for a pvpanic-reported panic
@@ -2201,6 +2241,7 @@ EOF
 # the guest-visible device set is otherwise identical either way.
 set -euo pipefail
 exec qemu-system-x86_64 \\
+    -accel kvm -accel tcg \\
     -m 96 \\
     -display none \\
     -parallel none \\
@@ -2212,8 +2253,18 @@ exec qemu-system-x86_64 \\
     -append "console=ttyS0 rdinit=/init panic=-1" \\
     -nic tap,model=e1000,script=no,downscript=no,ifname=${tap}
 EOF
-                chown vagrant:vagrant /home/vagrant/run-busybox-qemu-${ver}.sh
-                chmod +x /home/vagrant/run-busybox-qemu-${ver}.sh
+                # Replace the wrapper only when its text changed, and restart
+                # that guest below when it did: a launcher change (the -accel
+                # pair, say) must reach a running guest, and an unchanged one
+                # must not bounce it.
+                if cmp -s "${wrapper}.new" "${wrapper}"; then
+                    rm -f "${wrapper}.new"
+                else
+                    mv "${wrapper}.new" "${wrapper}"
+                    guests_changed="${guests_changed:-} ${ver}"
+                fi
+                chown vagrant:vagrant "${wrapper}"
+                chmod +x "${wrapper}"
 
                 ssh_note=""
                 if [ "$sshd" = dropbear ]; then ssh_note=", ssh ${gip}:22"; fi
@@ -2221,7 +2272,8 @@ EOF
                 console_note=""
                 if [ "$cport" != "-" ]; then console_note=", console 127.0.0.1:${cport}"; fi
 
-                cat > /etc/systemd/system/busybox-qemu-${ver}.service <<EOF
+                unit=/etc/systemd/system/busybox-qemu-${ver}.service
+                cat > "${unit}.new" <<EOF
 [Unit]
 Description=BusyBox ${ver} bed guest under QEMU on ${tap} (telnet ${gip}:23${ssh_note}${console_note})
 After=network.target
@@ -2238,14 +2290,24 @@ RestartSec=2
 [Install]
 WantedBy=multi-user.target
 EOF
+                # The same restart-on-change rule as the wrapper's above.
+                if cmp -s "${unit}.new" "${unit}"; then
+                    rm -f "${unit}.new"
+                else
+                    mv "${unit}.new" "${unit}"
+                    guests_changed="${guests_changed:-} ${ver}"
+                fi
             done
 
             systemctl daemon-reload
             for entry in "1.16.1" "1.21.1" "1.28.1" "1.31.0" "1.35.0"; do
                 systemctl enable busybox-qemu-${entry}.service
-                # Restart when the image changed or the unit is not
-                # running; leave healthy unchanged guests alone (spec §6).
+                # Restart when the image, the wrapper or the unit changed,
+                # when vagrant just joined the kvm group, or when the unit is
+                # not running; leave healthy unchanged guests alone (spec §6).
                 if grep -qx "${entry}" "$BED/changed.txt" 2>/dev/null \
+                    || case " ${guests_changed:-} " in *" ${entry} "*) true ;; *) false ;; esac \
+                    || [ -n "${kvm_group_added:-}" ] \
                     || ! systemctl is-active --quiet busybox-qemu-${entry}.service; then
                     systemctl restart busybox-qemu-${entry}.service
                 fi
