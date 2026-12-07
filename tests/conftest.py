@@ -119,6 +119,13 @@ import sys
 import tempfile
 from pathlib import Path
 
+# The environment pytest was launched with, before anything below changes it (the
+# OTTO_* strip included): `make gate-tip` replays it when it retries a red lane's
+# failed tests once. Inert unless the gate asked; see tests/_fixtures/_gate_record.py.
+from tests._fixtures import _gate_record
+
+_gate_record.capture_launch_env(os.environ)
+
 
 # ---------------------------------------------------------------------------
 # Bytecode hermeticity: NO test process writes __pycache__ into src/otto.
@@ -339,6 +346,7 @@ def pytest_runtest_call(item: pytest.Item):
 
 
 def pytest_configure(config):  # type: ignore[no-untyped-def]
+    _gate_record.register(config)  # the gate's retry record (controller, once)
     _install_sigint_traceback_dump()
     _install_loop_origin_tracker()
     install_transport_tracker(lambda: _current_test)

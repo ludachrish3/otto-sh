@@ -361,6 +361,10 @@ and a digest of its lanes. `check-breaking` is the one live goal, never
 stamped, because it depends on the pushed range: the pre-push hook runs it
 over the landing range, and CI's `lint-python` over the pull request's. See
 [the landing's gate is stamped](../contributing.md#the-landings-gate-is-stamped).
+When a pytest lane goes red, `make gate-tip` re-runs its failed tests once, as a
+diagnostic: the lane stays red, and the red marker records which tests passed
+on the retry (flaky) and which failed again (reproduced). See
+{ref}`a red lane's retry <a-red-lanes-retry>`.
 The one exception is a Dependabot pull request: no local gate runs on it,
 and CI posts its `local-gate` status once the hostless lanes pass (see
 {ref}`Dependency updates <dependency-updates>`).

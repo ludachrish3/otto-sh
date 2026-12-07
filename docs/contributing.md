@@ -1096,6 +1096,70 @@ lists the lanes without running them and `--force` re-runs lanes that are
 already stamped. Every run ends with a timing table, and each stamp records
 what its lane cost: see [What a gate costs](#what-a-gate-costs).
 
+(a-red-lanes-retry)=
+
+**A red lane's retry.** When a pytest lane goes red, `make gate-tip` re-runs
+that lane's failed tests once, to tell an intermittent test from a real
+failure without a second gate. The retry is a diagnostic. The lane stays red
+whatever it finds: the run exits 1, the red marker is written before the retry
+starts, no stamp is written, and a `local-gate` success on `HEAD` is still
+flipped to failure. The gate prints the verdict per test:
+
+```text
+gate-tip: [1/1] make coverage-bed … RED (exit 1, 412 s)
+gate-tip: RETRY: re-running 2 failed test(s) once (up to 460 s)
+gate-tip: RETRY make coverage-bed: 2 failed → 1 flaky (passed on retry), 1 reproduced
+gate-tip:   flaky         tests/integration/host/test_tunnel.py::test_reconnects
+gate-tip:   reproduced    tests/integration/host/test_exec.py::test_contract[telnet]
+gate-tip: RETRY make coverage-bed: the lane stays red; the retry is a diagnostic only
+```
+
+A test that is neither (skipped on the retry, not collected, or the retry was
+killed) is counted as `inconclusive`. The lane's red marker keeps the same
+verdict under `retry` (the failed count, the `flaky`, `reproduced` and
+`inconclusive` node ids, and `not_retried` with its reason when nothing was
+re-run), and the timing table and `--timings` show it, as in
+`red (1 flaky, 1 reproduced)`.
+
+How it works: `make gate-tip` gives each lane run a scratch directory in
+`OTTO_GATE_RECORD`, and every pytest run of the lane that loads
+`tests/conftest.py` writes an invocation record there
+(`tests/_fixtures/_gate_record.py`): its interpreter and arguments, its
+invocation directory and rootdir, the variables it has that the gate's
+environment lacks or holds otherwise (the gate's own values are never
+written), and each test's outcome. `scripts/gate_retry.py` replays each run
+that had failures with its own interpreter, options, markers and environment,
+with the failed node ids in place of its path arguments. It drops the run's
+report, coverage, cache and stop-early options (`--junitxml`, `--cov*`,
+`--lf`, `--ff`, `-x`, `--maxfail` and the like) and adds `--no-cov -p
+no:cacheprovider`, so the lane's own reports and pytest's cache stay as the
+lane left them, and it sends the conformance suite's observation records to
+its scratch directory. A run with three or fewer failed tests is retried
+serially (`-n0`); a larger one keeps the run's workers. So "flaky" means
+"passed when re-run on its own": an order- or load-dependent failure reads as
+flaky too.
+
+A bed lane's retry runs inside the gate's own lease hold, before the lease is
+released. The bed is reaped before the re-run (the lane's recipe reaped only
+its guests on the way out) and again after it. When a reap does not come back
+clean (it fails, is refused, raises or is interrupted), nothing more is
+re-run and the lease is kept for `make bed-reap`. An interrupt during the
+retry ends the retry alone: the run still exits 1 and posts its failure, as
+the red run it already was. A second interrupt that leaves the retry's
+processes running ends the run as an interrupted lane does: exit 130, the
+lease kept, nothing posted. Not retried, and said so
+in the `RETRY` line: a lane with more than 20 failed tests (that many is not a
+flake), a lane whose pytest runs recorded no failed test (it failed outside
+its tests, as a matrix verification or a killed run does), and `make chaos`,
+`make chaos-embedded` and `make kmodcov`, whose re-runs would draw a fresh
+chaos seed or write matrix observations the collation folds. A lane that runs
+no pytest (`make check-python`, `make docs-captures-check`) prints no `RETRY`
+line; a pytest lane with nothing to re-run (`make collect-check` fails on
+collection errors) prints one that says why. A retry of k tests is killed
+after `min(60 + 200·k, 1800)` seconds (`timeout(1)`; without it on `PATH` the
+`RETRY` line says the retry is unbounded). A test that was still running when
+the retry was killed counts as inconclusive.
+
 **Suspended lanes.** The owner can hold a lane back without touching the
 oracle: `SUSPENDED_LANES` in `scripts/gate_scope.py` maps a lane key to its
 reason, and that table is the one place that decides. The oracle still names

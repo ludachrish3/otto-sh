@@ -16,6 +16,13 @@ lease's one owner: a walk that ends, green or red, releases it before anything i
 published; an interrupt whose lanes are gone reaps the bed, then releases; an interrupt
 whose lanes would not drain keeps it (the bed is not idle: ``make bed-reap`` once it is).
 
+The retry: a lane that goes red is marked red first; then, still inside the lease hold
+(after a reap of the bed for a bed lane), ``gate_retry.retry`` re-runs the failed tests its
+pytest runs recorded (``tests/_fixtures/_gate_record.py``) once, and the verdict per test
+(flaky, reproduced, inconclusive) is printed and added to the red marker under ``retry``.
+A diagnostic only: the lane stays red, and the exit status and the status post are those of
+a red lane whatever the retry found.
+
 The status: a green run posts the ``local-gate`` commit status on HEAD, whose
 description (``local_gate_status.expected``) names the tree, the base and the stamped
 lanes; a red run flips a success HEAD already carries to failure. Neither ever changes
@@ -48,6 +55,7 @@ the other in the same process.
 """
 
 import argparse
+import dataclasses
 import hashlib
 import json
 import os
@@ -64,7 +72,7 @@ from typing import Any, TextIO, TypeVar
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
-from scripts import gate_scope  # noqa: E402
+from scripts import gate_retry, gate_scope  # noqa: E402
 from scripts.bed_lease import LEASE_BUDGET_KNOBS  # noqa: E402
 from scripts.gate_scope import (  # noqa: E402
     LIVE_GOALS,  # noqa: F401 -- the runner's goal census reads the classes through this module
@@ -245,6 +253,20 @@ class Red:
     """The base commit the lane went red against; None for a marker written without one."""
     timing: "dict | None" = None
     """What the red lane cost (``lane_timing``); None when it never ran (a framing error)."""
+    retry: "dict | None" = None
+    """What the retry of the lane's failed tests found (``gate_retry.Verdict.record``); None
+    when none ran. A diagnostic: the marker is red whatever it says."""
+
+
+def _retry_from(data: dict) -> "dict | None":
+    """Return the marker's ``retry`` object, or None when it is not one with an int ``failed``.
+
+    A report, never evidence: a malformed one is dropped, and the marker stays readable.
+    """
+    retry = data.get("retry")
+    if not isinstance(retry, dict) or not isinstance(retry.get("failed"), int):
+        return None
+    return dict(retry)
 
 
 def _red_from(data: "dict | None", path: Path) -> "Red | None":
@@ -264,6 +286,7 @@ def _red_from(data: "dict | None", path: Path) -> "Red | None":
         path=path,
         base=base,
         timing=_timing_from(data),
+        retry=_retry_from(data),
     )
 
 
@@ -305,6 +328,23 @@ def write_red(
     write_atomically(path, json.dumps(record, indent=2, sort_keys=True) + "\n")
     _write_sidecar(repo, base, tree, sidecar(path))
     return path
+
+
+def add_retry(path: Path, written_at: str, checkout: str, retry: dict) -> bool:
+    """Add *retry* to the red marker at *path* when it is still the one this run wrote.
+
+    This run's marker: written at *written_at* from *checkout*. Called under the store lock
+    after a lane's retry; a marker that another run replaced meanwhile (a peer worktree's
+    stamp or marker for the same tree) is left alone: False. The patch sidecar is untouched.
+    """
+    data = _read_record(path)
+    if data is None or data.get("red") is not True:
+        return False
+    if data.get("written_at") != written_at or data.get("checkout") != checkout:
+        return False
+    data["retry"] = retry
+    write_atomically(path, json.dumps(data, indent=2, sort_keys=True) + "\n")
+    return True
 
 
 def _write_sidecar(repo: "Path | None", base: "str | None", tree: str, patch: Path) -> None:
@@ -1022,6 +1062,8 @@ class _Run:
     red_keys: "list[str]" = field(default_factory=list)
     """The lanes that left a red marker in this run: what a failure status names."""
     rows: "list[Row]" = field(default_factory=list)
+    marker: "tuple[Path, str] | None" = None
+    """The red marker this run wrote last, and its ``written_at``: what a retry annotates."""
 
     @property
     def tree(self) -> str:
@@ -1216,7 +1258,7 @@ def _measure(
 def _mark_red(ctx: _Run, key: str, timing: "dict | None") -> None:
     """Count a red lane and leave its red marker, so nothing promotes to this tree for it."""
     with store_lock(ctx.root):
-        write_red(
+        path = write_red(
             ctx.root,
             tree=ctx.tree,
             key=key,
@@ -1225,6 +1267,8 @@ def _mark_red(ctx: _Run, key: str, timing: "dict | None") -> None:
             timing=timing,
             repo=ctx.opts.repo,
         )
+        data = _read_record(path) or {}
+    ctx.marker = (path, str(data.get("written_at", "")))
     ctx.red += 1
     ctx.red_keys.append(key)
     ctx.rows.append(Row(key, "red", timing["elapsed_s"] if timing else None))
@@ -1277,11 +1321,112 @@ def _stamp_lane(ctx: _Run, label: str, key: str) -> bool:
         _acquire_lease(ctx)
     invalidate(ctx.opts.repo, ctx.root, key, tree=ctx.tree)
     _say(ctx.opts, f"{label} …")
-    started_at, before, started = utc_now(), junit_snapshot_or_none(ctx.opts.repo), time.monotonic()
-    status = ctx.opts.runner(key, ctx.opts.repo, ctx.env).status
-    elapsed = int(time.monotonic() - started)
-    timing = _measure(ctx, label, started_at, before, elapsed)
-    return _after_lane(ctx, label, key, status, timing)
+    # Each pytest run of the lane leaves an invocation record here, for the retry; deleted
+    # with the lane, whatever ends it.
+    # (a straggler still writing a record must not turn an unwind into an OSError)
+    with tempfile.TemporaryDirectory(
+        prefix="gate-tip-record-", ignore_cleanup_errors=True
+    ) as records:
+        env = gate_retry.prepare(Path(records), ctx.env)
+        started_at = utc_now()
+        before, started = junit_snapshot_or_none(ctx.opts.repo), time.monotonic()
+        status = ctx.opts.runner(key, ctx.opts.repo, env).status
+        elapsed = int(time.monotonic() - started)
+        timing = _measure(ctx, label, started_at, before, elapsed)
+        stamped = _after_lane(ctx, label, key, status, timing)
+        if status != 0:  # marked red first: an interrupted retry still leaves the marker
+            _retry_lane(ctx, key, Path(records))
+    return stamped
+
+
+def _reap_for_retry(ctx: _Run, key: str, when: str) -> "str | None":
+    """Reap the bed around a bed lane's retry, under the run's own hold; why it failed, or None.
+
+    Before: the red lane's recipe reaped its guests only, and the retry must not inherit a
+    session or tunnel the lane left. After: the retry ran pytest outside the lane's recipe,
+    whose epilogue would have reaped. A reap that does not come back clean (a dirty bed, a
+    refusal, an exception, an interrupt) leaves the bed unknown: the lease is detached from
+    the run, so ``run`` keeps it for ``make bed-reap`` instead of releasing it, and nothing
+    more is re-run. The run itself goes on as the red run it is.
+    """
+    lease = ctx.lease
+    if not is_bed(key) or lease is None:
+        return None
+    from scripts import bed_reap
+
+    try:
+        status = bed_reap.reap(lease.cell, lease.pid)
+    except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001 -- the bed is unknown either way
+        why = f"the bed reap {when} the retry did not finish ({exc!r})"
+    else:
+        if status in (0, bed_reap.EXIT_GUEST_RESTARTED):
+            return None
+        why = f"the bed reap {when} the retry exited {status}"
+    ctx.lease = None  # kept: run() releases only a lease the run still holds
+    _say(ctx.opts, f"RETRY {key}: {why}; the lease is kept — run `make bed-reap`")
+    return why
+
+
+def _retry_lane(ctx: _Run, key: str, records: Path) -> None:
+    """Re-run the red lane's failed tests once and report what they did; never a verdict.
+
+    Inside the lease hold (``run`` releases only after the walk). The lane is already marked
+    red and counted; the retry adds its verdict to the marker and the timing table, and
+    changes nothing else. A failure of the retry is reported and ignored. An interrupt
+    during the retry ends the retry alone: the run carries on as the red run it already is
+    (exit 1, the failure posted). A second interrupt that leaves the retry's processes
+    running raises ``UndrainedError``, which propagates as a lane's does, with the lease
+    kept. A bed lane is reaped before the re-run and again after it
+    (:func:`_reap_for_retry`).
+    """
+    opts = ctx.opts
+    reran: "list[bool]" = []
+
+    def run_line(line: str, cwd: Path, env: "dict[str, str]") -> int:
+        reran.append(True)
+        return opts.runner(line, cwd, env).status
+
+    try:
+        verdict = gate_retry.retry(
+            gate_retry.read_records(records),
+            run_line,
+            base=ctx.env,
+            goals=goals(key),
+            before=lambda: _reap_for_retry(ctx, key, "before"),
+            say=lambda text: _say(opts, text),
+        )
+    except UndrainedError:
+        raise
+    except KeyboardInterrupt:
+        # the runner drained the retry's group first; the lane is red already, so the run
+        # goes on as a red run (exit 1, the failure posted), not as an interrupted one
+        _say(opts, f"RETRY {key}: interrupted; the lane stays red")
+        verdict = None
+    except Exception as exc:  # noqa: BLE001 -- a diagnostic must never decide or break the run
+        _say(opts, f"RETRY {key}: the retry failed ({exc!r}); the lane stays red")
+        verdict = None
+    if verdict is not None:
+        _record_verdict(ctx, key, verdict)
+    if reran:
+        _reap_for_retry(ctx, key, "after")
+
+
+def _record_verdict(ctx: _Run, key: str, verdict: "gate_retry.Verdict") -> None:
+    """Print the RETRY block, add the verdict to this run's red marker and the timing row."""
+    for line in verdict.lines(key):
+        _say(ctx.opts, line)
+    record = verdict.record()
+    stored = False
+    if ctx.marker is not None:
+        path, written_at = ctx.marker
+        with store_lock(ctx.root):
+            stored = add_retry(path, written_at, str(ctx.opts.repo), record)
+    if not stored:
+        _say(
+            ctx.opts, f"RETRY {key}: another run replaced the red marker; the verdict is not stored"
+        )
+    if ctx.rows and ctx.rows[-1].lane == key:
+        ctx.rows[-1] = dataclasses.replace(ctx.rows[-1], outcome=gate_retry.summary(record))
 
 
 def _walk(ctx: _Run) -> None:
@@ -1693,7 +1838,7 @@ def timings(repo: Path, root: Path, rev: str) -> "list[str]":
     rows: "list[Row]" = []
     for entry in sorted(entries, key=lambda e: e.written_at):
         if isinstance(entry, Red):
-            outcome = "red"
+            outcome = gate_retry.summary(entry.retry)
         elif entry.promoted_from:
             outcome = "promoted"
         else:
