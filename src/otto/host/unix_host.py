@@ -101,6 +101,7 @@ from .host import (
     exec_own,
     is_dry_run,
     own_exec_needs_shell,
+    refuse_declined_fact,
     runs_stock_exec,
 )
 from .interact import run_ssh_login, run_telnet_login
@@ -134,10 +135,13 @@ from .userland import (
 from .value_reader import AbsolutePath, read_value
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     # `otto.host.console` stays off the CLI startup import graph: the console
     # branches import it lazily, so the names are for annotations only.
     from .connections import TelnetTarget
     from .console import ConsoleClient, ConsoleState
+    from .recursive_transfer import RemoteListing
 
 logger = logging.getLogger(__name__)
 
@@ -1221,6 +1225,20 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                 concurrent=concurrent,
             )
         if recursive:
+            if user is not None:
+                from .recursive_transfer import get_tree  # function-local: off the host import path
+
+                # Listed on the user's own connection, as their reads are.
+                with SuppressCommandOutput(host=cast("Host", self)):
+                    return await get_tree(
+                        self,
+                        src_files,
+                        dest_dir,
+                        user=user,
+                        show_progress=show_progress,
+                        concurrent=concurrent,
+                        walk=self._walker_as(user),
+                    )
             with SuppressCommandOutput(host=cast("Host", self)):
                 return await self._get_tree(
                     src_files,
@@ -1334,6 +1352,28 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                 mode=mode,
                 concurrent=concurrent,
             )
+
+    def _walker_as(self, user: str) -> "Callable[[Path], Awaitable[RemoteListing]]":
+        """Return a tree walk run as *user* on their own connection: a direct-cred recursive get.
+
+        The login's own walk (:meth:`~otto.host.file_ops.PosixFileOps._walk_remote`)
+        would list with the login's permissions, and a relative source from the
+        login's home, not *user*'s.
+        """
+        from .recursive_transfer import (  # function-local: off the host import path
+            ListingError,
+            parse_listing,
+            walk_script,
+        )
+
+        async def walk(path: Path) -> "RemoteListing":
+            result = await exec_own(self, walk_script(self._q(path)), user=user)
+            refuse_declined_fact(result, asked=f"walk({str(path)!r})")
+            if not result.status.is_ok:
+                raise ListingError(f"{path}: tree listing as {user!r} failed: {result.output}")
+            return parse_listing(result.output, path)
+
+        return walk
 
     async def _put_elevated(
         self,

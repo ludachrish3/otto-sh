@@ -130,7 +130,7 @@ def _take(root_dir: str, name: str) -> str:
     """Root's rename out of the inbox, keeping a regular file with one link only."""
     return (
         f"sh -c {shlex.quote(elevated_transfer._TAKE_OWN_FILE)} sh "
-        f"{root_dir}/in/{name} {root_dir}/{name}"
+        f"{root_dir}/in/{name} {root_dir}/hold/{name}"
     )
 
 
@@ -142,6 +142,24 @@ def _as(user: str, command: str) -> str:
 def _cp(src: str, dst: str) -> str:
     """The copy otto types (as the named user): a regular file only, under umask 077."""
     return f"sh -c {shlex.quote(elevated_transfer._COPY_REGULAR)} sh {src} {dst}"
+
+
+def _fresh(root_dir: str, name: str) -> str:
+    """--user root's fresh copy: a file the login never had a handle on."""
+    return (
+        f"sh -c {shlex.quote(elevated_transfer._FRESH_COPY)} sh "
+        f"{root_dir}/hold/{name} {root_dir}/new/{name}"
+    )
+
+
+def _rm(root_dir: str) -> str:
+    """Root's removal of its directory: never recursing into another account's."""
+    return f"sh -c {shlex.quote(elevated_transfer._REMOVE_ROOT_DIR)} sh {root_dir}"
+
+
+def _empty(root_dir: str) -> str:
+    """The inbox's owner emptying it, with their own permissions."""
+    return f"sh -c {shlex.quote(elevated_transfer._EMPTY_DIR)} sh {root_dir}/in"
 
 
 def _write(src: str, dst: str) -> str:
@@ -459,6 +477,88 @@ class TestRootLogin:
         assert host._root_login_works is None
 
     @pytest.mark.asyncio
+    async def test_a_wrapped_refusal_is_still_a_refused_login(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """The connection layer re-raises asyncssh's refusal wrapped: it is found in the chain."""
+        from otto.host._asyncssh import asyncssh
+        from otto.host.errors import SessionSetupError
+
+        host = _host(Cred(login=LOGIN, password="v"), Cred(login="root", password="r"))
+        Box().install(monkeypatch, host)
+        _staged_put(monkeypatch, host)
+
+        refused = asyncssh.PermissionDenied("Permission denied")
+
+        async def ssh_as(*, user: str) -> Any:
+            raise SessionSetupError("box: ssh as 'root' failed") from refused
+
+        monkeypatch.setattr(host._connections, "ssh_as", ssh_as)
+        result = await host.put(_src(tmp_path), Path("/opt"), user="root")
+        assert result.status is Status.Success, result.msg
+        assert host._root_login_works is False
+
+    @pytest.mark.parametrize(
+        "failure",
+        [ConnectionResetError("reset by peer"), RuntimeError("unexpected"), TimeoutError()],
+    )
+    @pytest.mark.asyncio
+    async def test_a_failure_that_is_not_a_refusal_is_raised_and_not_remembered(
+        self, failure: BaseException, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        host = _host(Cred(login=LOGIN, password="v"), Cred(login="root", password="r"))
+        box = Box()
+        box.install(monkeypatch, host)
+
+        async def ssh_as(*, user: str) -> Any:
+            raise failure
+
+        monkeypatch.setattr(host._connections, "ssh_as", ssh_as)
+        with pytest.raises(type(failure)):
+            await host.put(_src(tmp_path), Path("/opt"), user="root")
+        assert box.root_runs == []
+        assert host._root_login_works is None
+
+    @pytest.mark.asyncio
+    async def test_a_recursive_get_on_roots_own_login_lists_as_root(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """The tree is listed on root's connection, not the login's, so root's tree is walked."""
+        host = _host(Cred(login=LOGIN, password="v"), Cred(login="root", password="r"))
+        Box().install(monkeypatch, host)
+        walked: list[tuple[str, Any]] = []
+
+        async def ssh_as(*, user: str) -> Any:
+            return object()
+
+        async def exec_own(h: Any, cmd: str, **kw: Any) -> CommandResult:
+            walked.append((cmd, kw.get("user")))
+            return _ok(cmd, "t d\nf /root/cfg/k\nn 1\n")
+
+        async def no_login_walk(_path: Any) -> Any:
+            raise AssertionError("the tree was listed as the login")
+
+        class Direct:
+            async def get_files(self, *, src_files, dest_dir, show_progress, concurrent):
+                return Result(
+                    status=Status.Success,
+                    value={
+                        f: Result(status=Status.Success, value=dest_dir / f.name) for f in src_files
+                    },
+                )
+
+        monkeypatch.setattr(host._connections, "ssh_as", ssh_as)
+        monkeypatch.setattr("otto.host.unix_host.exec_own", exec_own)
+        monkeypatch.setattr(host, "_walk_remote", no_login_walk)
+        monkeypatch.setattr(host, "_transfer_for", lambda user: Direct())
+
+        result = await host.get(Path("/root/cfg"), tmp_path, user="root", recursive=True)
+
+        assert result.status is Status.Success, result.msg
+        assert walked
+        assert all(user == "root" for _, user in walked)
+
+    @pytest.mark.asyncio
     async def test_no_root_cred_elevates_without_asking(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
@@ -502,13 +602,14 @@ class TestElevatedPut:
         assert box.roots() == [
             _make(rd, 1000),
             _take(rd, "f.txt"),
-            f"chown -h 0:0 -- {rd}/f.txt",
-            _mv(f"{rd}/f.txt", "/usr/local/f.txt"),
-            f"rm -rf -- {rd}",
+            _fresh(rd, "f.txt"),
+            f"chown -h 0:0 -- {rd}/new/f.txt",
+            _mv(f"{rd}/new/f.txt", "/usr/local/f.txt"),
+            _rm(rd),
         ], "taken into root's own directory, owned there, then moved: nothing else is chowned"
         assert all(m == "sudo" for c, s, m in box.root_runs if s)
-        assert box.login_runs == ["id -u root && id -g root && printf '%s\\n' ~root"], (
-            "the login makes and removes nothing of its own"
+        assert box.login_runs[-1] == _empty(rd), (
+            "the login makes no stage of its own: it only empties the inbox it was given"
         )
 
     @pytest.mark.asyncio
@@ -526,11 +627,12 @@ class TestElevatedPut:
 
         assert result.status is Status.Success, result.msg
         rd = box.root_dir()
-        assert box.roots()[3:-1] == [
-            f"chown -h 0:0 -- {rd}/a {rd}/b",
-            f"chmod 4755 -- {rd}/a {rd}/b",
-            _mv(f"{rd}/a", "/opt/bin/a"),
-            _mv(f"{rd}/b", "/opt/bin/b"),
+        assert box.roots()[4:-1] == [
+            _fresh(rd, "b"),
+            f"chown -h 0:0 -- {rd}/new/a {rd}/new/b",
+            f"chmod 4755 -- {rd}/new/a {rd}/new/b",
+            _mv(f"{rd}/new/a", "/opt/bin/a"),
+            _mv(f"{rd}/new/b", "/opt/bin/b"),
         ]
 
     @pytest.mark.asyncio
@@ -552,11 +654,12 @@ class TestElevatedPut:
         assert box.roots() == [
             _make(rd, 1000),
             _take(rd, "a"),
-            f"chmod 600 -- {rd}/a",
-            f"chown -h 1001:1001 -- {rd}/a",
-            _as("alice", _write(f"{rd}/a", "/opt/bin/a")),
+            f"chmod 600 -- {rd}/hold/a",
+            f"chown -h 1001:1001 -- {rd}/hold/a",
+            f"chmod 0711 -- {rd}/hold",
+            _as("alice", _write(f"{rd}/hold/a", "/opt/bin/a")),
             _as("alice", "chmod 4750 -- /opt/bin/a"),
-            f"rm -rf -- {rd}",
+            _rm(rd),
         ], "no root command names a path outside root's own directory"
 
     @pytest.mark.asyncio
@@ -669,7 +772,8 @@ class TestElevatedPut:
 
         assert result.value[src].msg == "scp: write failed"
         rd = box.root_dir()
-        assert box.roots() == [_make(rd, 1000), f"rm -rf -- {rd}"]
+        assert box.roots() == [_make(rd, 1000), _rm(rd)]
+        assert box.login_runs[-1] == _empty(rd)
 
     @pytest.mark.asyncio
     async def test_an_interrupted_put_still_removes_roots_directory(
@@ -686,7 +790,7 @@ class TestElevatedPut:
         monkeypatch.setattr(host._file_transfer, "put_files", put_files)
         with pytest.raises(asyncio.CancelledError):
             await host.put(_src(tmp_path), Path("/opt"), user="root")
-        assert box.roots()[-1] == f"rm -rf -- {box.root_dir()}"
+        assert box.roots()[-1] == _rm(box.root_dir())
 
     @pytest.mark.asyncio
     async def test_an_untrusted_tmp_stages_nothing(
@@ -786,7 +890,7 @@ class TestElevatedPut:
         assert result.status is Status.Error
         assert "root did not take it from the staging directory" in result.value[src].msg
         assert not any(c.startswith(("chown", "chmod", "mv ")) for c in box.roots())
-        assert box.roots()[-1] == f"rm -rf -- {box.root_dir()}"
+        assert box.roots()[-1] == _rm(box.root_dir())
 
     @pytest.mark.asyncio
     async def test_two_uploads_with_one_name_are_refused_not_overwritten(
@@ -806,6 +910,31 @@ class TestElevatedPut:
         assert f"has the same name as {a}" in result.value[b].msg
         [(files, _)] = asked
         assert files == [a]
+
+    @pytest.mark.parametrize("user", ["root", "alice"])
+    @pytest.mark.asyncio
+    async def test_a_file_named_like_roots_own_directories_lands(
+        self, user: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """``in``, ``hold`` and ``new`` are directories of root's, never a held file's name."""
+        host = _host()
+        box = Box()
+        box.install(monkeypatch, host)
+        _staged_put(monkeypatch, host)
+        files = [_src(tmp_path, name) for name in ("in", "hold", "new")]
+
+        result = await host.put(files, Path("/opt"), user=user)
+
+        assert result.status is Status.Success, result.msg
+        rd = box.root_dir()
+        assert _take(rd, "in") in box.roots()
+        assert f"{rd}/in/in {rd}/hold/in" in _take(rd, "in")
+
+    def test_root_never_removes_recursively(self):
+        """A recursive rm as root can be steered by whoever owns the tree; root unlinks only."""
+        assert "rm -r" not in elevated_transfer._REMOVE_ROOT_DIR
+        assert 'rm -f -- "$e"' in elevated_transfer._REMOVE_ROOT_DIR
+        assert 'chmod 0700 -- "$1/in"' in elevated_transfer._REMOVE_ROOT_DIR
 
     @pytest.mark.asyncio
     async def test_sudo_without_a_password_never_waits_on_a_prompt(
@@ -864,16 +993,18 @@ class TestElevatedGet:
         assert result.value[rel].value == tmp_path / ".bashrc"
         [staged] = fetched
         rd = box.root_dir()
-        assert staged == [Path(rd) / "shadow", Path(rd) / ".bashrc"]
+        assert staged == [Path(rd) / "hold" / "shadow", Path(rd) / "hold" / ".bashrc"]
         assert box.roots() == [
             _make(rd, 0),
             _cp("/etc/shadow", f"{rd}/in/shadow"),
             _take(rd, "shadow"),
             _cp("/root/.bashrc", f"{rd}/in/.bashrc"),
             _take(rd, ".bashrc"),
-            f"chmod 600 -- {rd}/shadow {rd}/.bashrc",
-            f"chown -h 1000 -- {rd}/shadow {rd}/.bashrc",
-            f"rm -rf -- {rd}",
+            f"chmod 600 -- {rd}/hold/shadow {rd}/hold/.bashrc",
+            f"chown -h 1000 -- {rd}/hold/shadow {rd}/hold/.bashrc",
+            f"chmod 0711 -- {rd}/hold",
+            _empty(rd),
+            _rm(rd),
         ], "the copy keeps the source's mode, so the login (by UID) is given read of it"
         assert not any(c.startswith(("rm", "mkdir")) for c in box.login_runs), (
             "the login fetches from root's directory: it stages nothing of its own"
@@ -882,6 +1013,9 @@ class TestElevatedGet:
     def test_the_copy_is_never_readable_by_others(self):
         """``cp`` keeps a 0644 source's mode: under umask 077 the copy is 0600 at most."""
         assert elevated_transfer._COPY_REGULAR.startswith("umask 077; ")
+        assert elevated_transfer._COPY_REGULAR.endswith('exec chmod 600 -- "$2"'), (
+            "a default ACL makes umask moot: the explicit chmod also sets the ACL mask"
+        )
 
     @pytest.mark.asyncio
     async def test_another_user_reads_with_their_own_permissions(
@@ -901,9 +1035,11 @@ class TestElevatedGet:
             _make(rd, 1001),
             _as("alice", _cp("/etc/hosts", f"{rd}/in/hosts")),
             _take(rd, "hosts"),
-            f"chmod 600 -- {rd}/hosts",
-            f"chown -h 1000 -- {rd}/hosts",
-            f"rm -rf -- {rd}",
+            f"chmod 600 -- {rd}/hold/hosts",
+            f"chown -h 1000 -- {rd}/hold/hosts",
+            f"chmod 0711 -- {rd}/hold",
+            _as("alice", _empty(rd)),
+            _rm(rd),
         ]
 
     @pytest.mark.asyncio
@@ -952,7 +1088,7 @@ class TestElevatedGet:
 
         assert result.value[a].status is Status.Success
         assert "has the same name as /a/log" in result.value[b].msg
-        assert [c for c in box.roots() if "exec cp" in c] == [
+        assert [c for c in box.roots() if c.startswith(_cp("", "").split(" sh ")[0])] == [
             _cp("/a/log", f"{box.root_dir()}/in/log")
         ]
 
