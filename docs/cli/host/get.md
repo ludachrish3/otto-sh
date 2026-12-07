@@ -19,11 +19,12 @@ Arguments mirror {doc}`put` — see its argument table.
 
 `--user root` whose own login is refused, or `--user` naming a login with no
 direct credential, reads by elevating, as `put` does
-({ref}`put-user-elevation`), and the read is *that user's*, with their
-permissions: `get --user alice /etc/shadow` fails as it would for alice. The
-user copies each source (a regular file only) into an inbox only they can
-write, inside a fresh directory only root can write (the login can reach into
-it but not list it), with `umask 077` and then mode 0600, so no copy is ever
+({ref}`put-user-elevation`): only the server refusing root's credential
+elevates, and any other failure to log in as root fails the get. The read
+is *that user's*, with their permissions: `get --user alice /etc/shadow`
+fails as it would for alice. The user copies each source (a regular file
+only) into an inbox only they can write, inside a fresh directory only root
+can write (the login can reach into it but not list it), with `umask 077` and then mode 0600, so no copy is ever
 readable by anyone else. Root then takes each copy out of the inbox, gives it to the login with
 mode 0600, and the login fetches it from there. `-r` lists the tree as that
 user.

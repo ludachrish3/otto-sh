@@ -431,9 +431,10 @@ async def run_as(
     """Run *command* as *user*: as root itself, else through root's ``su`` to them.
 
     Root's ``su`` asks no password, and ``-s /bin/sh`` reaches an account
-    whose login shell is ``nologin`` all the same (PAM's account step still
-    refuses an expired or locked account, even for root, and the transfer
-    then fails with ``su``'s own error). *command* runs with *user*'s
+    whose login shell is ``nologin`` all the same. Not an expired or locked
+    one where ``su`` runs PAM (util-linux, shadow): PAM's account step
+    refuses it even for root, and the transfer then fails with ``su``'s own
+    error. BusyBox's ``su`` has no PAM. *command* runs with *user*'s
     permissions, as it would on their own login, and with no terminal
     (:data:`_DETACHED_AS`).
     """
