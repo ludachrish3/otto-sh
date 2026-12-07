@@ -2,25 +2,25 @@
 
 *Reference.*
 
-The frame otto wraps each `exec` in, the commands otto runs as its own, how a
-session closes, and the hooks a new session transport implements. Using named
-sessions is in {doc}`sessions`.
+The rules for the frame otto wraps around each `exec`, for the commands otto
+runs as its own, for how a session closes, and for the hooks a new session
+transport implements. To open and use named sessions, see {doc}`sessions`.
 
 (exec-frame)=
 
 ## The exec frame
 
-Every `exec` is typed into a shell: a **pooled shell**, a shell session otto
-keeps for `exec` beside the one `run` uses, or on a console or an embedded
-host the host's one session. Which one each host's `exec` takes, and what it
-shares with `run`, is {ref}`exec-session`.
+Every `exec` is typed into a shell. On most hosts that is a **pooled
+shell**, a shell session otto keeps for `exec` beside the one `run` uses; on a
+console or an embedded host it is the host's one session. Which one each
+host's `exec` takes, and what it shares with `run`, is in {ref}`exec-session`.
 
 When otto types an `exec` into a shell, it wraps the command in an **exec
-frame**: a line that runs the command in a subshell (where the frame
-isolates; a Zephyr shell's does not), then restores the
-terminal and prints otto's **end record**, a marker line carrying the
-command's exit status that tells otto the command is over. Which shells each
-rule below was measured on is {ref}`exec-frame-measured-shells`.
+frame**: one line that runs the command in a subshell (except on a Zephyr
+shell, whose frame does not isolate), then restores the terminal and prints
+otto's **end record**, a marker line that carries the command's exit status
+and tells otto the command is over. The shells each rule below was measured on
+are listed in {ref}`exec-frame-measured-shells`.
 
 ### What the command reads on stdin
 
@@ -291,11 +291,11 @@ closed, which the CLI does as it exits.
 (session-transport-hooks)=
 ## Implementing a session transport
 
-A new way to reach a shell (a transport other than ssh, telnet or a local
+A new way to reach a shell (a transport other than SSH, telnet or a local
 process) is a {class}`~otto.host.session.ShellSession` subclass. The session
-owns the framing, the handshake and recovery; the subclass implements the
-transport's hooks, and the class cannot be constructed until each one marked
-required is implemented:
+class owns the framing, the handshake and recovery; your subclass implements
+the transport's hooks. Every hook is a coroutine (`async def`), and the class
+cannot be constructed until each hook marked required is implemented:
 
 | Hook | What it does |
 |------|--------------|
@@ -311,10 +311,30 @@ required is implemented:
 the match starts in it, and the pattern's named groups that took part. A
 command's read uses the match to tell which part of its pattern ended each read
 (a line end, the end record, an expected prompt, an application's prompt).
-Import it beside the session class:
+Import it beside the session class. A transport's outline looks like this:
 
 ```python
+import re
+
+from pydantic import SecretStr
+
 from otto.host import ReadMatch, ShellSession
+
+
+class SerialSession(ShellSession):
+    async def open_transport(self) -> None:
+        ...  # open the serial port
+
+    async def write_transport(self, *, data: str | SecretStr) -> None:
+        ...  # write the text; reveal a SecretStr only here
+
+    async def read_transport_match(self, *, pattern: re.Pattern[str]) -> ReadMatch:
+        ...  # read until pattern matches; return ReadMatch.from_match(match)
+
+    # ...and the required hook that returns unread text, described below.
+
+    async def close(self) -> None:
+        ...  # close the serial port
 ```
 
 A class implements one of the two hooks, and the other comes with it. A class

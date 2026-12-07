@@ -3,11 +3,15 @@
 *How-to guide.*
 
 Drive a program that has a prompt of its own (a database shell, a vendor CLI,
-`python3`) from a test: start it, type a line, get back what it printed, typed
-into objects if you like, then quit it and read the status it ended with. An
-{class}`~otto.host.app_shell.AppShell` subclass declares the program once; for
-a program with no prompt to wait for, type text and wait for a pattern
-yourself with `send` and `expect` ({doc}`sessions`).
+`python3`) from a test or a script: start it, type a line, get back what it
+printed, then quit it and read the status it ended with. For a program with no
+prompt to wait for, send text and wait for a pattern yourself instead
+({doc}`sessions`).
+
+You describe the program once, as an **application shell**: a subclass of
+{class}`~otto.host.app_shell.AppShell` that names the command that starts the
+program, a pattern for its prompt and the line that quits it. otto then types
+each line for you and hands back only the program's answer.
 
 ## Drive an application in a few lines
 
@@ -56,6 +60,9 @@ a script):
   the application printed between your line and its next prompt, made the
   way a `run()`'s `output` is: one trailing line end removed, everything
   else kept ({ref}`the command output contract <command-output-contract>`).
+  The result also carries `command` (the line you sent), `status` and `msg`,
+  and `raise_for_status()` raises when it is not ok, as a command's result
+  does.
 - `parse=` turns that text into a typed object in `result.parsed`. A
   {class}`~otto.host.app_shell.Parsed` model is a compiled `pattern` whose
   named groups fill the fields of the same names, converted to their types.
@@ -73,6 +80,7 @@ calls directly; the test does not close the host
 ({doc}`../setup/host-scopes`):
 
 ```python
+from otto.examples.app_shell import PyRepl
 from otto.lab import get_host
 
 
@@ -84,7 +92,27 @@ async def test_python_answers():
 ```
 
 In a script, put the calls in an `async def main()`, run it with
-`asyncio.run(main())`, and close the host at the end, as the example does.
+`asyncio.run(main())`, and close the host at the end, as the example does:
+
+```python
+import asyncio
+
+from otto.examples.app_shell import PyRepl
+from otto.host import LocalHost
+
+
+async def main() -> None:
+    host = LocalHost()
+    try:
+        async with PyRepl(host) as py:
+            result = await py.cmd("print(2 ** 10)")
+        print(result.output)  # 1024
+    finally:
+        await host.close()
+
+
+asyncio.run(main())
+```
 
 ### Colour in the output
 
@@ -171,8 +199,8 @@ the application as you wrote it.
   line break in a value or an argument, and `args` given as one string
   instead of a list.
 - Values are plain strings. A secret value (`SecretStr`) in `env` is not
-  supported yet ([#1688](https://github.com/ludachrish3/otto-sh/issues/1688))
-  and is refused with `TypeError` when you construct the application.
+  supported yet, and is refused with `TypeError` when you construct the
+  application.
 
 ## Write the prompt pattern
 
@@ -330,7 +358,7 @@ try:
     async with PyRepl(session) as py:
         ...
 except AppShellLaunchError as e:
-    print(e.retcode, e.output)  # e.g. 127, "bash: python3: command not found"
+    print(e.retcode, e.output)  # for example: 127 bash: python3: command not found
 ```
 
 A failed launch is reported at once on sessions whose shell is bash or ash

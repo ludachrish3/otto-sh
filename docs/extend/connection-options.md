@@ -3,71 +3,63 @@
 *How-to guide.*
 
 Tune how otto connects over each protocol, with recipes for a non-standard SSH
-port, host-key checking, port forwards, FTPS, SCP block size, Telnet resize and
-per-call overrides. For every field each options table takes in `lab.json`, see
-{doc}`../configuration/host-options`.
+port, host-key checking, port forwards, FTPS, SCP block size, telnet window
+resizing and one-off overrides from Python. For every field that each options
+table takes in `lab.json`, see {doc}`../configuration/host-options`.
 
-Each network protocol otto speaks — SSH, Telnet, SFTP, SCP, FTP,
-netcat — has a dedicated options dataclass in
-{mod}`otto.host.options`.  The default
-constructor of each class matches how otto connects with no options set,
-so dropping an options object onto an existing `UnixHost` never changes
-how it connects.
+Each protocol otto speaks (SSH, telnet, SFTP, SCP, FTP and netcat) has its own
+options class in {mod}`otto.host.options`: `SshOptions`, `TelnetOptions`,
+`SftpOptions`, `ScpOptions`, `FtpOptions` and `NcOptions`. A default-built
+options object matches how otto connects when nothing is configured, so adding
+one to a host never changes how it connects until you set a field.
 
-Options can be set in four places, layered lowest-to-highest:
+## Where options come from
 
-1. **Hardcoded dataclass defaults** in `otto.host.options` — what you
-   get when nothing else is configured.
-2. **Per-host values** in `lab.json` under the matching `*_options`
-   table — the lab's own definition of what the host needs.
-3. **Product preferences** in `.otto/settings.toml` under
-   `[host_preferences."<selector>".<protocol>_options]` — applied to
-   every host whose id matches the selector regex.  Product values **win
-   over** the host's own `lab.json` values.  Best for conventions
-   shared across the whole product.
-4. **Per-call overrides** passed to `get_host()` / `all_hosts()` —
-   transient, scoped to a single lookup.  Best for one-off test-time
-   tuning that shouldn't pollute the lab definition.
+otto builds a host's options from four layers, lowest to highest:
 
-Merging between layers (1)–(3) is per-key, so each layer fills in only
-the fields it sets.  Layer (4) **replaces** the matching `*_options`
-field on the returned host wholesale, so the caller is responsible for
-constructing the full options instance they want.
+1. **The class defaults** in `otto.host.options`: what you get when nothing
+   else is set.
+2. **The host's own entry** in `lab.json`, under the matching `*_options`
+   table: what the lab says this host needs.
+3. **Project preferences** in `.otto/settings.toml`, under
+   `[host_preferences."<selector>".<protocol>_options]`, applied to every host
+   whose id matches the selector. These values **win over** the host's own
+   `lab.json` values. Use them for conventions that the whole project shares.
+4. **One-off overrides** that you pass to `get_host()` or `all_hosts()` in
+   Python. They last for that one lookup and never change the lab. Use them for
+   tuning a single test.
 
-## Product-wide preferences
+Layers 1 to 3 merge key by key, so each layer changes only the fields it sets.
+Layer 4 **replaces** the whole `*_options` object on the host it returns, so
+you build the complete options object you want
+({ref}`per-call-overrides`).
 
-When every host in a product needs the same handful of tweaks (a longer
-SSH connect timeout, a larger telnet column count, an alternate `nc`
-binary), set them once in `.otto/settings.toml` under
-`[host_preferences]` and let `lab.json` stay focused on what's
-actually different per host.
+## Set options for every host in a project
 
-The selector (e.g. `".*"`) is a Python regex matched against the host
-**id**; `".*"` applies to all hosts.  Option tables under each selector
-are per-key overrides that **win over** any value in `lab.json`.
+When every host in a project needs the same few changes (a longer SSH connect
+timeout, a wider telnet window, another `nc` binary), set them once in
+`.otto/settings.toml` under `[host_preferences]`, and keep `lab.json` for what
+is really different per host.
 
-> **Migration note:** `[host_defaults]` was removed; its option tables
-> move under `[host_preferences."<selector>".<opt>]`.
+The selector is a Python regular expression matched against the host **id**:
+`".*"` applies to every host. The option tables under a selector win over the
+values in `lab.json`, key by key:
 
 ```toml
 # .otto/settings.toml
 
-# Selector = regex matched against host id; ".*" = all hosts.
-# Option tables (ssh_options, …) win over lab.json values per-key.
 [host_preferences.".*"]
 ssh_options = { connect_timeout = 5.0, keepalive_interval = 30 }
 telnet_options = { cols = 200 }
 nc_options = { exec_name = "ncat", port_strategy = "proc" }
 
-# A narrower selector can overlay specific host groups.
+# A narrower selector overlays one group of hosts.
 [host_preferences."router.*"]
 telnet_options = { port = 9023 }
 ```
 
-Per-host `*_options` tables in `lab.json` are merged per-key with
-the hardcoded defaults first, then the product preferences layer is
-applied on top.  A host that sets only `port` in `lab.json` still
-picks up `connect_timeout` from the product preference:
+A host that sets only `port` in `lab.json` still gets `connect_timeout` from
+the project preference:
 
 ```json
 {
@@ -83,17 +75,24 @@ picks up `connect_timeout` from the product preference:
 }
 ```
 
-The resolved `SshOptions` for this host has `port=2222`,
-`connect_timeout=5.0`, and `keepalive_interval=30`.
+The resulting `SshOptions` for this host has `port=2222`,
+`connect_timeout=5.0` and `keepalive_interval=30`.
 
-When several projects are loaded simultaneously (`OTTOPATH=...`),
-their `[host_preferences]` selectors are applied in list order — later
-projects overlay earlier ones.  Within a project, selectors are applied in
-definition order (later selector wins on the same key).  This makes one
-project a "base" for shared conventions and others its overlays.
+When several projects are loaded together (through `OTTOPATH`), their
+`[host_preferences]` are applied in the order the projects are listed, so later
+projects overlay earlier ones. Within one project, selectors apply in the order
+they are written, and a later selector wins on the same key. One project can
+hold the shared conventions and others overlay it.
 
-## Non-standard SSH port
+```{note}
+The older `[host_defaults]` table has been removed. Move its option tables
+under `[host_preferences."<selector>".<protocol>_options]`.
+```
 
+## Connect SSH on a non-standard port
+
+::::{tab-set}
+:::{tab-item} Python
 ```{doctest}
 >>> from otto.host import Element, UnixHost
 >>> from otto.host.login_proxy import Cred
@@ -107,9 +106,10 @@ project a "base" for shared conventions and others its overlays.
 >>> host.ssh_options.port
 2222
 ```
-
-Equivalent `lab.json` element — the constructor's `Element` carries the
-element's `name`, and the rest is its one host entry:
+:::
+:::{tab-item} lab.json
+The constructor's `Element` carries the element's `name`; the rest is its one
+host entry:
 
 ```json
 {
@@ -124,26 +124,31 @@ element's `name`, and the rest is its one host entry:
     ]
 }
 ```
+:::
+::::
 
-## Turning host-key checking off for a lab host
+## Turn off host-key checking for a lab host
 
-otto checks host keys by default, against `~/.ssh/known_hosts` keyed by
-host ID (see {ref}`host-key-settings`, which also shows the `lab.json` and
-`settings.toml` forms). For a host where you do not want the check, from
-Python:
+otto checks SSH host keys by default, against `~/.ssh/known_hosts`, keyed by
+host id rather than by address ({ref}`host-key-settings` shows the `lab.json`
+and `settings.toml` forms). To turn the check off for one host from Python:
 
 ```python
+from otto.host.options import SshOptions
+
 ssh_options = SshOptions(verify_host_key=False)
 ```
 
 To keep checking a host whose key changed on purpose, remove its old entry
 instead ({ref}`forget-key`).
 
-## Persistent local port forward through a host
+## Forward a local port through a host
 
-Open a tunnel to an internal web service every time the SSH
-connection is created:
+Open a tunnel to an internal web service every time the SSH connection to a
+host opens:
 
+::::{tab-set}
+:::{tab-item} Python
 ```{doctest}
 >>> from otto.host.options import LocalPortForward, SshOptions
 >>> ssh_options = SshOptions(
@@ -157,14 +162,11 @@ connection is created:
 >>> ssh_options.local_forwards[0].dest_port
 80
 ```
-
-After any session on this host opens, `curl localhost:8080` on the
-local machine reaches `web.internal:80` through the host.
-
-The same forward expressed on a `lab.json` host entry (one entry of its
-element's `hosts` array) — `local_forwards`, `remote_forwards`, and
-`socks_forwards` are lists of plain dicts whose keys mirror the dataclass
-fields:
+:::
+:::{tab-item} lab.json
+`local_forwards`, `remote_forwards` and `socks_forwards` are lists of plain
+objects whose keys match the forward's fields. This is one entry of an
+element's `hosts` array:
 
 ```json
 {
@@ -189,13 +191,18 @@ fields:
     }
 }
 ```
+:::
+::::
 
-Each entry maps directly onto an asyncssh `forward_*_port` call when
-the SSH connection is established. The forwards persist for the
-lifetime of the connection and tear down automatically when the host
-closes.
+Once any session on this host opens, `curl localhost:8080` on your machine
+reaches `web.internal:80` through the host. otto opens each forward when the
+SSH connection is established; the forwards last as long as the connection and
+close with the host.
 
-## FTPS instead of plain FTP
+## Use FTPS instead of plain FTP
+
+Pass an `ssl.SSLContext` as `ssl` to choose exactly how the server's
+certificate is checked:
 
 ```{doctest}
 >>> import ssl
@@ -206,16 +213,27 @@ closes.
 990
 ```
 
-Or, for a lab-grade "just accept whatever" context:
+`ssl=True` asks for TLS with Python's default context
+(`ssl.create_default_context()`), which verifies the server against the
+certificate authorities your machine trusts. For a lab server with a
+self-signed certificate, build a context that trusts that certificate and pass
+it instead:
 
 ```python
-ftp_options = FtpOptions(ssl=True)
+import ssl
+
+from otto.host.options import FtpOptions
+
+ftp_options = FtpOptions(ssl=True)  # verify against the machine's trusted CAs
+
+lab_ctx = ssl.create_default_context(cafile="lab-ftp-server.pem")
+lab_ftp_options = FtpOptions(ssl=lab_ctx, port=990)  # trust the lab's own certificate
 ```
 
-## Tuning SCP block size for slow links
+## Tune the SCP block size for slow links
 
-The default 16 KiB block size is fine for most links.  On high-latency
-or very high-bandwidth links, a larger block size is a measurable win:
+The default block size of 16 KiB suits most links. On a link with high
+latency or very high bandwidth, a larger block size is measurably faster:
 
 ```{doctest}
 >>> from otto.host.options import ScpOptions
@@ -223,12 +241,12 @@ or very high-bandwidth links, a larger block size is a measurable win:
 262144
 ```
 
-## Telnet with live terminal resize
+## Resize a telnet window with your terminal
 
-Interactive telnet sessions can opt in to ssh-like window-resize
-propagation.  When `auto_window_resize=True` and stdin is a TTY, otto
-installs a SIGWINCH handler that sends a NAWS update to the remote
-side on every local resize, so remote TUIs reflow:
+An interactive telnet session can pass your terminal's size changes on to the
+device, as SSH does. With `auto_window_resize=True` and a terminal on standard
+input, otto sends the new size to the device every time you resize your
+window, so full-screen programs there redraw to fit:
 
 ```{doctest}
 >>> from otto.host.options import TelnetOptions
@@ -236,50 +254,51 @@ side on every local resize, so remote TUIs reflow:
 True
 ```
 
-Leave it off (the default) for automated runs so captured output stays
-deterministic regardless of the controlling terminal's width.
+Leave it off (the default) for automated runs, so captured output stays the
+same whatever the width of the terminal otto runs in.
 
 (per-call-overrides)=
 
 ## Per-call overrides on `get_host()` / `all_hosts()`
 
-For genuinely transient overrides — a single test that needs to
-connect on a different port, a one-off command run with a tighter
-timeout — pass an `*_options=` keyword to `get_host()` or
-`all_hosts()` instead of editing the lab definition:
+For a change that should last only for one lookup, such as a single test that
+connects on another port or a run with a tighter timeout, pass an
+`*_options=` keyword to `get_host()` or `all_hosts()` instead of editing the
+lab:
 
 ```python
-from otto.lab import get_host, all_hosts
 from otto.host.options import SshOptions, TelnetOptions
+from otto.lab import all_hosts, get_host
 
-# A single host with a one-off SSH override.
+# One host with a one-off SSH override.
 host = get_host(
     "router1",
-    ssh_options=SshOptions(
-        port=9999,
-        connect_timeout=2.0,
-    ),
+    ssh_options=SshOptions(port=9999, connect_timeout=2.0),
 )
 
-# Every host yielded by all_hosts() with a wider telnet window.
+# Every host all_hosts() yields, with a wider telnet window.
 for h in all_hosts(telnet_options=TelnetOptions(cols=300)):
     ...
 ```
 
-A returned override host is a fresh copy of the stored host built with
-the override options: it opens its own connection on first use, and the
-stored host (and any connection it owns) is untouched.
+The keywords are `ssh_options`, `telnet_options`, `sftp_options`,
+`scp_options`, `ftp_options`, `nc_options`, `userland_options` and
+`reboot_options`, plus `term` and `transfer`, which switch the protocol the
+host uses for commands and for file transfers.
 
-When no `*_options=` kwarg is passed, `get_host()` returns the stored
-instance unchanged so identity (`get_host("x") is get_host("x")`) is
-preserved for non-override callers.
+The host you get back is a fresh copy of the stored host, built with your
+options: it opens its own connection on first use, and the stored host, with
+any connection it already owns, is left alone. A keyword that does not apply
+to a host is dropped for that host; for example, `ssh_options` is ignored for
+an embedded board, which only has `telnet_options`. Without any override,
+`get_host()` returns the stored host itself, so `get_host("x") is
+get_host("x")` holds.
 
-The same kwargs are accepted by `do_for_all_hosts()` and
-`run_on_all_hosts()`:
+`do_for_all_hosts()` and `run_on_all_hosts()` take the same keywords:
 
 ```python
-from otto.lab import run_on_all_hosts
 from otto.host.options import SshOptions
+from otto.lab import run_on_all_hosts
 
 results = await run_on_all_hosts(
     "uname -a",
@@ -288,33 +307,33 @@ results = await run_on_all_hosts(
 ```
 
 ```{note}
-Per-call overrides **replace** the corresponding `*_options` field
-wholesale on the returned copy.  If you want to keep some of the
-stored or project-default values, construct the full `SshOptions` (etc.)
-instance you want — there is no per-key merge at this layer.
+An override **replaces** the whole `*_options` object on the copy it returns.
+To keep some of the stored or project values, build the complete `SshOptions`
+(or other options object) you want: there is no key-by-key merge at this
+layer.
 ```
 
-`UnixHost.hop` names another lab host (by host ID) to use as an SSH jump
-host: connections to the target are tunneled through the hop's SSH
-connection, and file transfers ride the same tunnel.  Hops chain — if the
-hop host itself declares a `hop`, the whole chain is tunneled outward-in
-(circular chains are detected and rejected).  See
+### Overrides and hop hosts
+
+`UnixHost.hop` names another lab host, by host id, to use as an SSH jump host:
+connections to the target are tunnelled through the hop's SSH connection, and
+file transfers ride the same tunnel. Hops chain: when the hop host declares a
+`hop` of its own, the whole chain is tunnelled, from the outermost hop in, and
+a circular chain is refused. See
 {doc}`Connections in the host guide <../cli/host/connections>` for details.
 
-```{note}
-Hop hosts (`UnixHost.hop`) are resolved internally via `get_host()`.
-A per-call override on the parent host does **not** flow into hop
-resolution.
-```
+otto looks up hop hosts itself, through `get_host()`. An override that you pass
+for the target host does **not** reach its hops.
 
-## Escape hatch: the `post_connect` hook
+## Run your own code after an SSH connection opens
 
-For anything that isn't a kwarg on `asyncssh.connect()` or a standard
-port forward — UNIX-socket forwards, X11, custom subsystems — build
-the `SshOptions` in Python and supply a `post_connect` coroutine:
+For anything that is neither a keyword of `asyncssh.connect()` nor a standard
+port forward, such as a UNIX-socket forward, X11 or a custom subsystem, build
+the `SshOptions` in Python and give it a `post_connect` coroutine:
 
 ```python
 from asyncssh import SSHClientConnection
+
 from otto.host.options import SshOptions
 
 
@@ -325,11 +344,17 @@ async def setup(conn: SSHClientConnection) -> None:
 ssh_options = SshOptions(post_connect=setup)
 ```
 
-The hook runs on a freshly opened connection, right after the
-structured forwards have been applied, before the session is handed to
-any caller.  It can't be expressed in JSON, so hosts that need it must
-be constructed in Python rather than loaded from `lab.json`.
+The hook runs on each newly opened connection, right after the forwards are
+applied and before any session uses the connection. A function cannot be
+written in JSON, so a host that needs the hook is built in Python rather than
+loaded from `lab.json`.
 
-`post_connect` runs against the SSH *connection* and never touches a shell.
-Setup that belongs in the shell — an export, an application to enter — is a
+Any other keyword of `asyncssh.connect()` goes in `extra`, which otto passes
+on as given, for example `SshOptions(extra={"proxy_command": "corkscrew ..."})`.
+A key that names a field of `SshOptions`, or `password`, `passphrase`,
+`host_key_alias` or `client_factory`, is refused when the options are built:
+passwords come from the host's creds, and a key passphrase from `passphrase`.
+
+`post_connect` works on the SSH *connection* and never touches a shell. Setup
+that belongs in the shell, such as an `export` or entering an application, is a
 {ref}`session setup <per-host-session-setup>`.

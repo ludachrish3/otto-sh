@@ -1,8 +1,14 @@
 # Extend otto
 
-Advanced usage: teach otto new products, hosts, metrics and backends, or drive
-it from Python. To configure a project without writing code, see
-{doc}`../configuration/index`.
+Teach otto new products, hosts, metrics and backends, or drive hosts, tests
+and coverage from your own Python code. To configure a project without writing
+code, see {doc}`../configuration/index`.
+
+The how-to guides walk through one task each: start with {doc}`python-library`
+to use otto from a script, {doc}`async-patterns` to run commands concurrently,
+and {doc}`custom-host-classes` or {doc}`product-providers` to add a kind of
+host or product. The reference pages list the contracts a backend or a command
+must meet.
 
 ```{toctree}
 :caption: How-to guides

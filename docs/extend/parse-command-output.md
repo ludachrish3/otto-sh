@@ -2,18 +2,21 @@
 
 *How-to guide.*
 
-Turn what a command prints into typed objects with `parse=`, on `run`, `exec`,
-a named session's `run` and an app shell's `cmd`. The result keeps the text in
-`output` and puts the objects in `parsed`; the result's other fields are on
-{ref}`command-result-fields`.
+Turn what a command prints into typed Python objects with `parse=`, on `run`,
+`exec`, a named session's `run` and an application shell's `cmd`. To read the
+other fields a result carries, see {ref}`command-result-fields`.
 
-## One object from a model
+The result keeps the text in `output` and puts the objects in `parsed`. You
+describe the objects once, as a **`Parsed` model**: a class with a compiled
+regular expression whose named groups fill the fields of the same names,
+converted to the field types.
 
-Write a {class}`~otto.host.app_shell.Parsed` model: a compiled `pattern` whose
-named groups fill the fields of the same name, converted to the field types.
-Pass the model as `parse=`, and read the object from the result's `parsed`.
-`run` returns one result for each command it ran, and `.only` is the result of
-the one command here:
+## Parse one object
+
+Write a {class}`~otto.host.app_shell.Parsed` subclass with a `pattern` and one
+typed field for each named group, pass the class as `parse=`, and read the
+object from the result's `parsed`. `run` returns one result for each command it
+ran, and `.only` is the result of the one command here:
 
 ```{doctest}
 >>> import re
@@ -35,16 +38,15 @@ the one command here:
 (Row(id=1, name='ann'), '1 ann')
 ```
 
-A model takes the first match in the output. A field typed as another
-`Parsed` model, or a list of one, is parsed from the text its group captured,
-so a table and the summary line after it can come back as one object.
+A model takes the first match in the output. The group `id` became the integer
+`1` because the field is typed `int`.
 
-## Every match as a list
+## Parse every row of a table
 
 Pass `list[Row]` to get one object for each match. Text the pattern does not
-match, such as a header line or a row in another form, is left out of the
-list without an error, so write the pattern to fit every row you want. Output
-with no match at all gives the empty list, which is a good answer and not a
+match, such as a header line or a row in another form, is left out of the list
+without an error, so write the pattern to fit every row you want. Output with
+no match at all gives an empty list, which is a valid answer and not a
 failure:
 
 ```{doctest}
@@ -60,10 +62,39 @@ failure:
 ([Row(id=1, name='ann'), Row(id=2, name='bob')], [], True)
 ```
 
-## A plain function
+## Parse a table and its summary together
 
-Any other callable is called with the output text, and what it returns is
-`parsed`. An exception it raises counts as a mismatch (below):
+A field typed as another `Parsed` model, or a list of one, is parsed from the
+text its group captured. That lets a table and the summary line after it come
+back as one object:
+
+```{doctest}
+>>> class Iface(Parsed):
+...     pattern = re.compile(r"(?m)^(?P<name>\w+)\s+(?P<mtu>\d+)$")
+...     name: str
+...     mtu: int
+>>> class IfaceTable(Parsed):
+...     pattern = re.compile(r"(?ms)(?P<rows>.*?)^total (?P<count>\d+)$")
+...     rows: list[Iface]
+...     count: int
+>>> async def table():
+...     host = LocalHost()
+...     try:
+...         result = await host.exec(
+...             "printf 'eth0 1500\\nlo 65536\\ntotal 2\\n'", parse=IfaceTable
+...         )
+...         return result.parsed
+...     finally:
+...         await host.close()
+>>> run(table())
+IfaceTable(rows=[Iface(name='eth0', mtu=1500), Iface(name='lo', mtu=65536)], count=2)
+```
+
+## Parse with a plain function
+
+Any other callable is called with the output text, and what it returns becomes
+`parsed`. An exception it raises counts as a mismatch
+([below](#when-the-output-does-not-match)):
 
 ```{doctest}
 >>> async def a_number():
@@ -76,14 +107,15 @@ Any other callable is called with the output text, and what it returns is
 42
 ```
 
-`exec` returns one result, so there is no `.only` to read.
+`exec` returns one result, so there is no `.only` to read. A function suits
+output that is not line-shaped, such as JSON: `parse=json.loads`.
 
-## A spec per command
+## Give each command its own parser
 
-When one call runs several commands, give each its own spec with
+When one call runs several commands, give each command its own spec with
 {class}`~otto.host.ShellCommand`. A command's `parse` wins over the call's
-`parse=`, and a command with neither has `parsed` `None`. The `Results` lists
-each field in the order of the commands:
+`parse=`, and a command with neither has `parsed` set to `None`. The
+`Results` lists each field in the order of the commands:
 
 ```{doctest}
 >>> from otto.host import ShellCommand
@@ -105,8 +137,8 @@ each field in the order of the commands:
 Output that a model does not match, or that a function raises on, makes the
 result `Failed`. Its `parsed` is `None`, its `output` keeps the text, and its
 `msg` says what did not match, unless the command had already failed with a
-message of its own. `raise_for_status()` turns that into an
-exception, and returns the result when it is ok:
+message of its own. `raise_for_status()` turns that into an exception, and
+returns the result when it is ok:
 
 ```{doctest}
 >>> async def no_match():
@@ -123,7 +155,8 @@ otto.result.HostCommandError: 'echo nope' failed: Row: no match for pattern ...
 ```
 
 A command that fails is parsed all the same, since many commands print their
-answer and then return a non-zero status. Its result stays `Failed` either way:
+answer and then exit with a non-zero status. Its result stays `Failed` either
+way:
 
 ```{doctest}
 >>> async def failed_command():
@@ -138,16 +171,27 @@ answer and then return a non-zero status. Its result stays `Failed` either way:
 ```
 
 A command that timed out, or that never ran, is not parsed: its output is not
-the command's answer, so its `parsed` is `None` and its status is what it
-was. Under a dry run a command is not run at all, and reading its `output` or
-`parsed` raises ({doc}`dry-run-contract`).
+the command's answer, so its `parsed` is `None` and its status stays what it
+was. Under a dry run no command runs at all, and reading a result's `output`
+or `parsed` raises ({doc}`dry-run-contract`).
+
+## Parse an application's answers
+
+An application shell's `cmd()` takes the same `parse=` and returns a
+{class}`~otto.result.ShellResult` with the same `output` and `parsed`:
+
+```python
+version = await py.cmd("import sys; print(sys.version_info[0])", parse=int)
+assert version.parsed == 3
+```
+
+{doc}`drive-an-application` shows the whole example.
 
 ## On your own host class
 
-A host class that replaces `run` or `exec` gets parsing only when its
-override accepts `parse` and passes it to `super()`. Until it does, a call
-that passes `parse=` raises `TypeError`, and every other call works as
-before.
+A host class that replaces `run` or `exec` gets parsing only when its override
+accepts `parse` and passes it on to `super()`. Until it does, a call that
+passes `parse=` raises `TypeError`, and every other call works as before.
 
 A session class that builds its own {class}`~otto.result.CommandResult` is
 judged by the return code: a result with return code `-1` is taken as a
@@ -158,5 +202,5 @@ command that never ran, so it is not parsed. The full rule is in
 
 - {doc}`sessions` and {doc}`drive-an-application`: named sessions and
   application shells, whose `run` and `cmd` take the same `parse=`.
-- {ref}`command-result-fields`: `output`, `parsed` and `raise_for_status()`
-  on every result.
+- {ref}`command-result-fields`: `output`, `parsed` and `raise_for_status()` on
+  every result.
