@@ -481,6 +481,16 @@ async def _make_root_dir(host: "UnixHost", how: str, root_dir: Path, *, inbox_ow
 
     Root's chown, chmod, rename, copy and move name only paths inside it, so
     no other account can swap what they reach.
+
+    Returns only once the directory is made: its caller removes it only
+    then. A directory this call did not make (one another account planted at
+    the name first, so ``mkdir`` failed) is never cleaned up: emptying its
+    inbox would act on whatever that account put there, as the inbox's owner,
+    who is root for ``get --user root``. A call interrupted while the
+    directory is being made leaves it in place, empty.
+
+    Raises:
+        ~otto.host.errors.StagingRefusedError: the directory was not made.
     """
     made = await run_elevated(
         host,
@@ -500,8 +510,9 @@ async def _remove_root_dir(
 
     The inbox is emptied first as its owner (*inbox_owner*, ``None`` for the
     login), then root removes what is left without recursing
-    (``_REMOVE_ROOT_DIR``). Safe to call for a directory that was never
-    made. A directory that cannot be removed is a warning, naming what is left.
+    (``_REMOVE_ROOT_DIR``). Only for a directory :func:`_make_root_dir`
+    made: the inbox step acts on what is in it as the inbox's owner. A
+    directory that cannot be removed is a warning, naming what is left.
     """
     from ..lifecycle import compensate  # function-local: off the host import path
 
@@ -606,8 +617,10 @@ async def put(
     who = await account(host, user)
     login_uid = await _trusted_tmp_uid(host)
     root_dir = _new_root_dir()
+    made = False
     try:
         await _make_root_dir(host, how, root_dir, inbox_owner=login_uid)
+        made = True
         staged = await host.put(
             sending, root_dir / _INBOX, show_progress=show_progress, concurrent=concurrent
         )
@@ -640,7 +653,8 @@ async def put(
             )
         return aggregate_transfer(per_file={f: per_file[f] for f in files})
     finally:
-        await _remove_root_dir(host, how, root_dir, inbox_owner=None)
+        if made:
+            await _remove_root_dir(host, how, root_dir, inbox_owner=None)
 
 
 async def _land_as_root(
@@ -805,8 +819,10 @@ async def get(
     login_uid = await _trusted_tmp_uid(host)
     per_file = _same_names(files, dest_dir, "fetch")
     root_dir = _new_root_dir()
+    made = False
     try:
         await _make_root_dir(host, how, root_dir, inbox_owner=who.uid)
+        made = True
         staged: list[Path] = []
         for f in files:
             if f in per_file:
@@ -860,7 +876,8 @@ async def get(
                     per_file[f] = by_copy.get(root_dir / _HOLD / f.name, fallback)
         return aggregate_transfer(per_file={f: per_file[f] for f in files})
     finally:
-        await _remove_root_dir(host, how, root_dir, inbox_owner=user)
+        if made:
+            await _remove_root_dir(host, how, root_dir, inbox_owner=user)
 
 
 _TAKE_OWN_FILE = (
