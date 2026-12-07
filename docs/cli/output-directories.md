@@ -3,13 +3,25 @@
 
 *Reference.*
 
-Where a run writes its logs and artifacts, and the layout inside a run directory.
+Find the logs and artifacts a run wrote, and read the layout of a run
+directory. To find where otto keeps its rebuildable caches instead, see
+{doc}`workspace-home`.
 
-Most commands create a per-invocation output directory under the xdir
-before the command body runs; the run's log files and artifacts are
-written there, and the path is printed at the end of the run
-(`Output directory: ...`). Every run's directory sits under its command's
-directory in the xdir:
+## Where a run's directory is
+
+Most commands create a fresh *run directory* before they start work, write
+their log files and artifacts into it, and print its path as the last line:
+
+```console
+$ otto --lab example_lab host local exec "echo hi"
+INFO     @localhost   | echo hi
+INFO     @localhost > | hi
+
+Output directory: /home/you/.otto/otto-xdir/host/20261207_043519_348_exec
+```
+
+Every run directory sits under its command's directory in the *xdir*, the one
+tree that holds all of your runs:
 
 ```text
 <xdir>/<command>/<timestamp>[_<subcommand>]/
@@ -20,36 +32,66 @@ either it is `$OTTO_HOME/otto-xdir` (`~/.otto/otto-xdir` by default), one tree
 for every project you run, outside them all. Library calls with no output
 directory of their own write into the same tree — see
 [Where a library call writes its output](../extend/python-library.md#where-a-library-call-writes-its-output).
+
+```console
+$ ls ~/.otto/otto-xdir/host
+20261207_043507_169_exec  20261207_043519_348_exec  20261207_043520_576_exec
+```
+
 To keep a run's output in the project instead, pass `--xdir .`: the runs then
-land in `./test/`, `./host/` and so on, beside the project's own files, so add
-a line to the project's `.gitignore` (and to its `.dockerignore` if it builds
-images with the project root as the context) for each command directory you
-run, such as `/test/` or `/run/`.
+land in `./test/`, `./host/` and so on, beside the project's own files.
 
-- `<command>` is the top-level subcommand (`run`, `test`, `host`, ...)
-  and `<subcommand>` is the leaf — the instruction name or {doc}`host verb <host/index>`.
-  Commands with no distinct leaf (`test`, `monitor`) omit the suffix:
-  `test/<timestamp>/`.
-- `<timestamp>` is UTC with millisecond precision
-  (`YYYYMMDD_HHMMSS_mmm`), so directories sort chronologically.
-- Hyphens in command names become underscores (`write-file` →
-  `write_file`).
-- Every run directory otto creates holds an empty marker file, `.otto-run`.
-  Log retention (`--log-days`) deletes a directory only when it has a run's
-  name AND that marker and is older than the limit, so a project's own
-  `test/20200101_000000_000/` under `--xdir .` is never touched. It never
-  follows a symbolic link, and an entry it cannot read is skipped. Run
-  directories made before otto wrote the marker (including any old
-  `otto-output/` tree) carry none and are never pruned: delete them by hand.
+```console
+$ otto --xdir . --lab example_lab test TestExample
+```
 
-Read-only commands create no directory: `otto reservation`, `otto inventory`,
-`otto schema`, and `otto init` opt out entirely, as do `otto cov clean` and
-read-only {doc}`host verbs <host/index>` such as `ls`, `exists`, `read-file`,
-`is-installed`, and `is-uninstalled`.  `otto cov get` and `otto cov report` both write into it —
-`get` retrieves counters and stages them there, and `report` (absent an
-explicit `--dir`) renders its HTML report to `cov_report/` underneath it, the
-same as `otto test --cov-report`.  Third-party commands control this with the
-`output_dir=` flag at registration — see
+Add a line to the project's `.gitignore` (and to its `.dockerignore` if it
+builds images with the project root as the context) for each command directory
+you run, such as `/test/` or `/run/`.
+
+## How run directories are named
+
+- `<command>` is the top-level command (`run`, `test`, `host` and so on), and
+  `<subcommand>` is the leaf: the instruction name or the
+  {doc}`host verb <host/index>`. Commands with no separate leaf (`test`,
+  `monitor`) leave the suffix off: `test/<timestamp>/`.
+- `<timestamp>` is the start time in UTC, to the millisecond
+  (`YYYYMMDD_HHMMSS_mmm`), so directories sort in the order they ran.
+- Hyphens in command names become underscores: `write-file` becomes
+  `write_file`.
+
+For example, `otto run install` started at 09:15:02.481 UTC on
+December 7, 2026 writes into `<xdir>/run/20261207_091502_481_install/`.
+
+## How old runs are removed
+
+Every run directory otto creates holds an empty marker file, `.otto-run`. At
+the start of a run, log retention (`--log-days`, 30 days by default) deletes
+the run directories that are older than the limit, and only those that have a
+run's name **and** that marker. So a project's own
+`test/20200101_000000_000/` under `--xdir .` is never touched. Retention never
+follows a symbolic link, and skips an entry it cannot read. Run directories
+made before otto wrote the marker (including any old `otto-output/` tree)
+carry none and are never removed: delete them by hand.
+
+```console
+$ otto --log-days 7 --lab example_lab host local exec true
+```
+
+## Which commands create one
+
+Read-only commands create no run directory: `otto reservation`,
+`otto inventory`, `otto schema` and `otto init`, as well as `otto cov clean`
+and the read-only {doc}`host verbs <host/index>` such as `ls`, `exists`,
+`read-file`, `is-installed` and `is-uninstalled`.
+
+`otto cov get` and `otto cov report` both write into the run directory. `get`
+stages the counters it retrieves there, and `report` (unless you pass
+`--dir`) renders its HTML report to `cov_report/` underneath it, the same as
+`otto test --cov-report`.
+
+A command from a project or plugin chooses with the `output_dir=` flag when it
+is registered — see
 [Metadata](../extend/extending-cli-reference.md#metadata).
 
 (run-tree)=
@@ -122,9 +164,26 @@ writes:
 - `verbose.log`: every log record at INFO and above (DEBUG too with
   `--log-level DEBUG`), including the ones the console hid.
 
+```console
+$ cd ~/.otto/otto-xdir/host/20261207_043520_576_exec
+$ ls -A
+.otto-run  command  console.log  verbose.log
+$ cat command
+OTTOPATH=/work/acme OTTO_HOME=/home/you/.otto otto --lab example_lab -t host local exec 'echo hi'
+```
+
+To repeat a run a colleague left you, paste the `command` line into a shell.
+
 When a command fails, both log files keep its traceback, with every frame's
 local variables, whatever `--log-level` is: a crash's full traceback, the
 one the console printed, and the frames of a failure the console showed as
 a single `error:` line. The local variables of the libraries that handle
 passwords (asyncssh, telnetlib3, aioftp and a few others) are left out, in
 the files as on the console.
+
+## See also
+
+- {doc}`global-options`: `--xdir`, `--log-days` and the logging options.
+- {doc}`workspace-home`: what else lives under `OTTO_HOME`.
+- [Where a run's files go](test/index.md#where-a-runs-files-go): the
+  per-test directories of an `otto test` run.

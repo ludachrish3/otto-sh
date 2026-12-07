@@ -4,9 +4,15 @@
 
 See what a command would do without running anything on a device, and check
 with `--probe` whether its hosts would answer. To check which of otto's
-features work in your lab, see {doc}`check-verdicts`.
+features work in your lab instead, see {doc}`check-verdicts`.
 
-By default a dry run validates and stops at the CLI seam, and a command may
+```console
+$ otto --lab bench --dry-run run install
+$ otto --lab bench -n test TestDevice
+$ otto --lab bench -n --probe host router1 exec "make install"
+```
+
+By default a dry run validates and stops before the command runs, and a command may
 opt in to a deeper, configuration-only preview; neither contacts a device.
 Read {ref}`dry-run-probe` before using `--probe`: it opens, and logs in over, a
 connection to each host the command names, and runs no command.
@@ -28,12 +34,22 @@ the command exists to do: an instruction, the tests, a host command):
 - it prints what would run: the command, its target, and the arguments you gave
 
 ```console
-$ otto --lab my_lab -n host dut1 exec "systemctl restart nginx"
-[DRY RUN] Commands and file transfers will be skipped. No device will be contacted.
+$ otto --lab example_lab -n host example-device exec uptime
+INFO     [DRY RUN] Commands and file transfers will be skipped. No device will
+         be contacted.
 dry run: no command body was run and no device was contacted
-  would run: otto host dut1 exec 'systemctl restart nginx'
-  lab: my_lab (3 hosts); references resolve: host 'dut1'
+  would run: otto host example-device exec uptime
+  options:
+    ProjectOptions: acme_message='hello from acme'
+  lab: example_lab (2 hosts); references resolve: host 'example-device'
+
+Output directory: /home/you/.otto/otto-xdir/host/20261207_043507_169_exec
 ```
+
+The `[DRY RUN]` banner is logged first, at `INFO`. The block that follows says
+what would run, which options it would get ([below](#commands-build-and-show-their-options)),
+and which lab and references resolved. The examples further down leave out the
+banner and the `Output directory:` line where they add nothing.
 
 No body executes, so nothing a body might do can happen. A command gets this
 behavior without doing anything itself.
@@ -43,13 +59,18 @@ printed *after* the references resolve, so a dry run never reports that a
 command "would run" against a host that does not exist:
 
 ```console
-$ otto --lab my_lab -n host nosuchbox exec "uptime"
-No host with ID 'nosuchbox'.
+$ otto --lab example_lab -n host nosuch exec uptime
+INFO     [DRY RUN] Commands and file transfers will be skipped. No device will
+         be contacted.
+No host with ID 'nosuch'.
 Available hosts:
-  - router1
-  - dut1
+  - example-device
   - local
+
+Output directory: /home/you/.otto/otto-xdir/host/20261207_043507_773_exec
 ```
+
+That dry run exits 1, as the real command would.
 
 `otto -n test` is the same rule, plus one listing: after the block it prints
 the tests the run would run, from the run's own pytest collection with
@@ -123,9 +144,9 @@ under `-n` exactly as above. So does every class that covers a command that
 accepts registered options, `otto cov`, `otto docker` and a plugin's command
 included ([Naming commands](../setup/options-advanced.md#naming-commands)).
 
-## The stop is uniform, and that will surprise you once
+## Lab-free commands stop too
 
-The seam applies to **lab-free** commands too. These print the block and exit 0
+The stop applies to **lab-free** commands too. These print the block and exit 0
 **without doing their work**:
 
 ```console
@@ -150,7 +171,7 @@ dry run: no command body was run and no device was contacted
   lab: not loaded (lab-free command)
 ```
 
-So `otto schema export -n` writes no schemas and `otto init -n` scaffolds
+So `otto -n schema export` writes no schemas and `otto -n init` scaffolds
 nothing.
 
 One thing is still written. A command that keeps a run directory, such as
@@ -188,7 +209,7 @@ A host that answers is reported `reachable (connect <N> ms)` instead, and the
 dry run exits 0 either way — **reachability is information, not a gate.**
 
 - **A connection, never a command.**  `--probe` opens **and authenticates** the
-  connection(s) this invocation would use, and no command follows.
+  connections this invocation would use, and no command follows.
 - **`--probe` requires `--dry-run`.**  On its own it is a usage error (exit 2).
 
 With the full dry-run banner, the same probe reads:
@@ -211,11 +232,13 @@ was contacted".
 On its own:
 
 ```console
-$ otto --lab my_lab --probe link list
+$ otto --lab example_lab --probe host local exec uptime
+Usage: otto [OPTIONS] COMMAND [ARGS]...
+Try 'otto -h' for help.
 ╭─ Error ──────────────────────────────────────────────────────────────────────╮
 │ Invalid value for --probe: --probe requires --dry-run/-n: it opens a         │
-│ connection to each host the command names, which is only safe because a      │
-│ dry run runs no command afterwards.                                          │
+│ connection to each host the command names, which is only safe because a dry  │
+│ run runs no command afterwards.                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -241,7 +264,7 @@ console's own login (its `login_timeout` waits) before it gives up.
 transport the command would have dialed rather than the host's configured
 default.
 
-### Three states, not two
+### What a probe reports
 
 | state | meaning |
 | ----- | ------- |
@@ -256,18 +279,24 @@ The built-in `local` host is reachable without a socket — otto is already
 running there — and says so:
 
 ```console
-$ otto --lab my_lab -n --probe host local exec "uptime"
+$ otto --lab example_lab -n --probe host local exec uptime
+INFO     [DRY RUN] Commands and file transfers will be skipped. --probe will
+         open a connection to each named host, and run no command.
 probe: a connection only -- no command was run
   local: reachable -- no transport to open
 dry run: no command body was run and no device was contacted
   would run: otto host local exec uptime
-  lab: my_lab (3 hosts); references resolve: host 'local'
+  options:
+    ProjectOptions: acme_message='hello from acme'
+  lab: example_lab (2 hosts); references resolve: host 'local'
+
+Output directory: /home/you/.otto/otto-xdir/host/20261207_043510_427_exec
 ```
 
 The headline stayed at "no device was contacted", because none was: the block
 counts **sockets, not rows**.
 
-### The limit
+### Link and tunnel commands dial nothing
 
 **No link or tunnel command lends the probe a reference resolver today.** Only
 `otto host` does. So `--probe` on a link or tunnel command dials nothing, and
@@ -392,7 +421,7 @@ already installed" check, each product's installed check (which decides whether
 with its name. A kernel-module load shows `sudo` only for a host whose
 configured login user is not root, the same test the real `load` applies. A gap that holds for the whole lab prints
 once, under the first project it applies to. `status`, the other first-party
-instructions and every user-defined instruction keep the seam default.
+instructions and every user-defined instruction keep the default stop.
 
 `otto.project`'s verbs — what `otto run install` and the `ensure` marker's
 steps call — compose the host verbs above, and inherit their answers. Two of
@@ -427,10 +456,16 @@ For `up` that is the exact `up` command, carrying `--force-recreate` and
 `compose build` preview the exact `docker build` per image, as
 {doc}`docker/build` describes under its dry run.
 
-`otto docker use-cases` opts out of the seam's generic stop as well, because it
+`otto docker use-cases` opts out of the default stop as well, because it
 is already a configuration-only inventory: under `--dry-run` it prints the same
 tables, displacement lines and parent problems as without, and exits with
 the same code. `otto docker image ls` (and its alias `images`), `image rm` and
 `image prune` preview the exact docker command on each host they would run on,
-and ask no daemon; see {doc}`docker/image/rm`. `otto docker ps` keeps the seam
-default.
+and ask no daemon; see {doc}`docker/image/rm`. `otto docker ps` keeps the
+default stop.
+
+## See also
+
+- {doc}`global-options`: `--dry-run` and `--probe` among the root options.
+- {doc}`../extend/dry-run-contract`: making your own command preview its work.
+- [Dry run](test/index.md#dry-run): what `otto -n test` lists.

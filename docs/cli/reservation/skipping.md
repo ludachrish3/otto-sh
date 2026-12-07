@@ -2,58 +2,98 @@
 
 *Reference.*
 
-Bypass the reservation check for one run with `-R`, or disable it for a whole
-team. To run the check on its own, see {doc}`check`.
+Bypass the reservation check for one run with `-R`, or turn it off for a whole
+project. To run the check on its own, see {doc}`check`.
 
-```bash
-otto -R run some_instruction
-otto --skip-reservation-check test TestSmoke
+## Synopsis
+
+```text
+otto -R <command> ...
+otto --skip-reservation-check <command> ...
 ```
 
-`-R` / `--skip-reservation-check` bypasses the check entirely, and says so:
+| Option | Type | Default | Description |
+| ------ | ---- | ------- | ----------- |
+| `--skip-reservation-check`, `-R` | flag | off | Bypass the reservation check entirely. Intended only for emergencies. A top-level option, so it goes before the command. |
 
-- A bold-red WARNING is printed naming the user, lab, and required
-  resources.
-- A WARNING-level log line records the same details, so after-the-fact
-  log review can find the runs that skipped.
+## Examples
+
+```console
+$ otto -R run some_instruction
+$ otto --skip-reservation-check test TestSmoke
+```
+
+`-R` bypasses the check and says so, twice: once as a log line that records
+who skipped what, so a later review of the logs can find the runs that
+skipped, and once in bold red on the console. Here with `-n`, so nothing is
+contacted:
+
+```console
+$ otto -n -R --lab example_lab tunnel list
+INFO     [DRY RUN] Commands and file transfers will be skipped. No device will be contacted.
+WARN     Reservation check skipped for user 'chris' on lab 'example_lab'. Required: ['example-device']
+⚠  Reservation check SKIPPED for user 'chris' on lab 'example_lab'. Required resources: ['example-device']
+dry run — no device was contacted, so no host was scanned; otto cannot say which tunnels are live, which are degraded, or which hosts are unreachable
+```
+
+The warning names the resources the run would have required. It prints
+whatever the backend, `none` included, because `-R` skips the check before
+any backend is consulted.
+
+## When to use it
 
 `-R` exists for two realistic situations:
 
-1. **Reservation-system outage** — scheduler is down, you need to keep
-   working.
-2. **Data mistakes** — your name is spelled wrong in the booking tool,
-   or the entry got dropped, and you can't wait for it to be fixed.
+1. **Reservation-system outage.** The scheduler is down and you need to keep
+   working. With `-R` otto does not even build the backend, so a scheduler
+   that hangs cannot block you.
+2. **Data mistakes.** Your name is spelled wrong in the booking tool, or the
+   entry got dropped, and you cannot wait for it to be fixed.
 
-It is *not* a normal path.  If your team runs with `-R` routinely, the
-check is miscalibrated — fix the data instead.
+It is *not* a normal path. If your team runs with `-R` routinely, the check is
+miscalibrated: fix the data instead.
+
+`-R` does not change `otto reservation check` or `whoami`, which always run
+the check or build the backend, since that is their job.
 
 ## Which error messages mention `-R`
 
-When the reservation check fails because you don't hold something, the
-error message lists the missing resources and their current holders and
-stops there — it does not mention `--skip-reservation-check`.
+Only one kind does: a gated command that cannot build the backend, such as
+an unregistered backend name, an unreachable scheduler or bad credentials. It
+ends with:
 
-The one exception is backend-unreachable errors (network down, file
-corrupt).  There, `-R` is shown as a suggestion because the user
-otherwise has no way to proceed.
+```text
+Pass --skip-reservation-check / -R to proceed without the check.
+```
 
-## Disabling the check team-wide
+Every other failure stops without the hint:
 
-Teams that don't have a scheduler yet, or who run against isolated
-sandbox labs, can disable the check entirely:
+- a resource you do not hold, where the message lists what is missing and
+  who holds it;
+- an error raised while the backend answers, such as a JSON reservation file
+  that is missing, malformed or invalid (see {doc}`json-backend`).
+
+## Turning the check off for a project
+
+A team with no scheduler yet, or one that runs only isolated sandbox labs, can
+turn the check off:
 
 ```toml
 [reservations]
 backend = "none"
 ```
 
-This is the default when no `[reservations]` section exists, so a project
-with no reservations config behaves the same as `backend = "none"`.
-The `NullReservationBackend` short-circuits the check to a no-op — no
-banner, no warning, no error.
+A project with no `[reservations]` table behaves the same way: `whoami`
+reports the backend as `none`. When the table is present, `backend` is
+required. The `none` backend is never queried. A gated command runs with no
+line, warning or error, and `otto reservation check` lists the required
+resources with `n/a` in the `held` column and passes.
 
-Omit `[reservations]` or set `backend = "none"` for labs that nobody
-else is using, while keeping `backend = "json"` (or your custom
-backend) on the production labs.  There is currently one
-`[reservations]` section per project, so the backend cannot be varied by
+There is one `[reservations]` table per project, so the backend cannot vary by
 lab.
+
+## See also
+
+- {doc}`index`, for what the gate checks and its fail-closed behavior.
+- {doc}`check`, to run the check by hand.
+- {doc}`identity`, when the booking is in someone else's name.

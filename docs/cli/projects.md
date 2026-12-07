@@ -9,6 +9,34 @@ a project targets, see {doc}`../configuration/lab/project-scope`.
 A project that is not active for an invocation is not walked, cannot have its
 instructions dispatched, and cannot fail your run by being broken.
 
+## Common tasks
+
+Run a command for one project only, by switching the others off:
+
+```console
+$ otto --lab bench -E radio-fw,radio-app run install
+```
+
+Run a project's instruction under a lab its `lab_patterns` do not match:
+
+```console
+$ otto --lab bench -I radio-fw run flash-radio
+```
+
+See which labs each project applies to:
+
+```console
+$ otto --list-labs
+```
+
+Run without a broken project you are not using: switch it off, and unless an
+active project requires it, its load error becomes a warning
+([below](#a-broken-project-you-are-not-using-is-a-warning-not-a-failure)).
+
+```console
+$ otto --lab bench -E fleet-tools run status
+```
+
 ## The model
 
 Resolution order, stated once and consulted by every enforcement point:
@@ -352,3 +380,10 @@ lists `flash-radio`, though running it there is refused: with the empty-scope
 refusal when no other project puts a host in play, else naming the patterns
 ([the third shape](#instruction-dispatch-refuses-and-tells-you-how-to-undo-it)).
 The rest of what help and TAB offer is in {ref}`project-scope-help`.
+
+## See also
+
+- {doc}`../configuration/lab/project-scope`: declaring the labs and hosts a
+  project targets.
+- {doc}`global-options`: `-I`, `-E` and the other root options.
+- {doc}`selecting-a-lab`: choosing and combining labs.

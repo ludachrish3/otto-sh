@@ -2,34 +2,38 @@
 
 *Reference.*
 
-How otto drives an embedded host: its classes, command frames, filesystems and
-file transfer. For the
-lab fields an embedded host takes, see
-{doc}`../../configuration/lab/hops-and-embedded`.
+How otto drives an embedded host: its classes, command frames, filesystems,
+file transfer and binary loading. For the lab fields an embedded host takes,
+see {doc}`../../configuration/lab/hops-and-embedded`.
 
-An embedded host is a firmware or RTOS target reached over a serial console —
-typically via a telnet connection, often through an SSH hop.  Shell I/O is
-wrapped in a *command frame* that encodes each command and parses the
-output/return-code back from the plain telnet byte stream.
+An *embedded host* is a firmware or RTOS target, such as a Zephyr board, that
+otto reaches over its device shell: usually a Telnet connection, often through
+an SSH hop. Each command is wrapped in a *command frame* that marks where the
+command's output starts and ends, and reads its output and return code back
+from the plain byte stream.
 
-Embedded hosts expose the same `Host` API as Unix hosts (`run` / `exec` /
-`send` / `expect` / `put` / `get`), so test code does not branch on host type.
-The key differences are:
+## What is different on an embedded host
 
-- **One console.** An embedded target exposes a single shell.  There is no
-  second channel to run commands out-of-band, so `exec` shares the
-  persistent session with `run` and is **not** concurrency-safe.
-- **No bash.** No `$?`, no command substitution, no `scp`/`ftp`/`nc`.  Command
-  framing and file transfer use a device-shell protocol, not Unix tools.
-- **Telnet or console, never SSH.** The shell is reached over telnet at the
-  device's own address (optionally through an SSH hop), or over the
-  `console` term, through the telnet server fronting its serial port
-  ({ref}`console-term`). Either way there is no login step: an embedded
-  host always runs with `login` off.
+Embedded hosts offer the same host API as Unix hosts (`run`, `exec`, `send`,
+`expect`, `put`, `get`), so test code does not branch on the kind of host. The
+differences are underneath:
+
+- **One console.** An embedded target has a single shell. There is no second
+  channel to run commands on, so `exec` shares the persistent session with
+  `run` and is **not** safe to run concurrently.
+- **No bash.** There is no `$?`, no command substitution, and no `scp`, `ftp` or
+  `nc`. Command framing and file transfer use the device shell's own commands,
+  not Unix tools.
+- **Telnet or console, never SSH.** The shell is reached over Telnet at the
+  device's own address, optionally through an SSH hop, or over the `console`
+  term, through the Telnet server in front of its serial port
+  ({ref}`console-term`). Either way there is no login step: an embedded host
+  always runs with `login` off.
+- **No other user.** `--user` and `--sudo` are refused, under a dry run too
+  ({doc}`families`).
 - **Output, exit codes and line length.** Which promises about a command's
-  output, exit code and timeout hold on a Zephyr board or a BusyBox device,
-  and the longest command line each accepts, are on
-  {ref}`Command contracts <command-contracts>`.
+  output, exit code and timeout hold on a Zephyr board, and the longest command
+  line each target accepts, are on {ref}`Command contracts <command-contracts>`.
 
 ## Host class taxonomy
 
@@ -46,14 +50,14 @@ Host (Protocol) / BaseHost (ABC)
 
 ## Selecting an embedded host
 
-Set `os_type` in the host's `lab.json` entry to select the host class:
+The `os_type` field of the host's `lab.json` entry selects the class:
 
-- `os_type: "zephyr"` builds a `ZephyrHost` with Zephyr-specific defaults
-  (the `zephyr` command frame, `os_name: "Zephyr"`).  Use `os_version` to record
-  the exact kernel version, e.g. `"2.7"`, `"3.7"` or `"4.4"`.
-- `os_type: "embedded"` builds a bare `EmbeddedHost` with no OS-specific
-  defaults.  Because `EmbeddedHost` carries no default `command_frame`, it
-  **fails loud** at construction if none is supplied:
+| `os_type` | Class | Defaults |
+| --------- | ----- | -------- |
+| `"zephyr"` | `ZephyrHost` | The `zephyr` command frame and `os_name: "Zephyr"`. Record the exact kernel version in `os_version`, for example `"2.7"`, `"3.7"` or `"4.4"`. |
+| `"embedded"` | `EmbeddedHost` | None. A bare embedded host has no default `command_frame`, so you must supply one. |
+
+A bare `embedded` host with no frame **fails loud** when it is built:
 
 ```text
 EmbeddedHost '<name>' has no command_frame. A bare 'embedded' host carries no
@@ -61,36 +65,34 @@ shell-framing dialect. Set os_type to a profile that supplies one (e.g.
 "zephyr"), or pass an explicit command_frame.
 ```
 
-Supply a frame via a profile (see {doc}`../../configuration/os-profiles`), or by setting
-`command_frame` directly in the host entry.
-
-
+Supply the frame through an OS profile ({doc}`../../configuration/os-profiles`)
+or set `command_frame` directly on the host entry.
 
 ## Command frames
 
-A command frame is a small stateless strategy object that:
+A command frame is a small, stateless object that:
 
-1. wraps each command in unique sentinels (BEGIN/END markers, a return-code
-   probe), and
-2. parses the echoed byte stream back into `(output, retcode)`.
+1. wraps each command in unique markers (a BEGIN marker, an END marker and a
+   return-code probe), and
+2. parses the echoed byte stream back into the command's output and return
+   code.
 
-How the wrapping and parsing work differs per target OS — that variation is the
-frame's dialect.
+How the wrapping and parsing work differs from one target OS to another; that
+variation is the frame's *dialect*.
 
 ### Built-in frames
 
 | Name | Class | Notes |
 |------|-------|-------|
-| `zephyr` | `ZephyrFrame` | Stock Zephyr `retval` shell (3.7 / 4.4 LTS).  Default for `ZephyrHost`. |
-| `zephyr-serial` | `ZephyrSerialFrame` | Same framing as `zephyr`; differs only in handshake.  For a UART shell behind a telnet bridge — QEMU `-serial telnet:` or a console server — rather than the in-guest `SHELL_BACKEND_TELNET`. |
-| `bash` | `BashFrame` | POSIX bash; used internally by SSH/telnet Unix sessions. |
-| `ash` | `AshFrame` | BusyBox `ash`.  Uses `BashFrame`'s framing unchanged. |
-| `raw` | `RawFrame` | landing-only, no handshake and no framing, for a console whose landing state answers no frame; only valid as `landing_frame` with a `session_setup` hook; see {ref}`per-host-session-setup`. |
+| `zephyr` | `ZephyrFrame` | The stock Zephyr `retval` shell (3.7 and 4.4 LTS). The default for `ZephyrHost`. |
+| `zephyr-serial` | `ZephyrSerialFrame` | The same framing as `zephyr`, with a different handshake. For a UART shell behind a Telnet bridge, such as QEMU `-serial telnet:` or a console server, rather than the in-guest `SHELL_BACKEND_TELNET`. |
+| `bash` | `BashFrame` | POSIX bash; used internally by SSH and Telnet Unix sessions. |
+| `ash` | `AshFrame` | BusyBox `ash`. Uses `BashFrame`'s framing unchanged. |
+| `raw` | `RawFrame` | Landing only: no handshake and no framing, for a console whose landing state answers no frame. Valid only as `landing_frame` together with a `session_setup` hook; see {ref}`per-host-session-setup`. |
 
-Declare a frame by name on the host entry, inside its element. This is a
-Zephyr target whose UART shell QEMU bridges to port 2325 on `test4`,
-reached over the `console` term — the frame and the term are chosen
-separately:
+Declare a frame by name on the host entry, inside its element. This Zephyr
+target's UART shell is bridged by QEMU to port 2325 on `test4`, and reached over
+the `console` term. The frame and the term are chosen separately:
 
 ```json
 {
@@ -113,46 +115,101 @@ separately:
 }
 ```
 
-`write_chunk_size` / `write_chunk_delay` pace long writes so the UART's
-receive buffer does not overrun (see {ref}`console-term`).
+`write_chunk_size` and `write_chunk_delay` pace long writes so the UART's
+receive buffer does not overrun ({ref}`console-term`).
 
 ## Embedded filesystems
 
-The `filesystem` field declares the on-device filesystem variant.  It controls
-the mount path, the optional `fs mount` command issued before the first
-transfer, and the command-formation hooks the file transfer code drives.
+The `filesystem` field names the filesystem on the device. It sets the mount
+path, the optional `fs mount` command sent before the first transfer, and how
+the file commands are formed.
 
 ### Built-in filesystems
 
 | Name | Class | Mount path | Notes |
 |------|-------|------------|-------|
-| `none` | `NoFileSystem` | — | No filesystem.  Transfer and disk metrics short-circuit to a clear no-op / error. |
-| `fat-ram` | `FatRamFileSystem` | `/RAM:` | FAT on a RAM disk.  Otto issues `fs mount fat /RAM:` on first transfer (Zephyr 3.7 LTS does not auto-mount FAT). |
-| `littlefs` | `LittleFsFileSystem` | `/lfs` | LittleFS on simulated flash.  Auto-mounted at boot via `zephyr,fstab`; no mount command needed. |
+| `none` | `NoFileSystem` | none | No filesystem; the default when `filesystem` is absent. Transfers and disk metrics stop at once with a clear error or no-op, rather than hanging. |
+| `fat-ram` | `FatRamFileSystem` | `/RAM:` | FAT on a RAM disk. otto sends `fs mount fat /RAM:` before the first transfer, because Zephyr 3.7 LTS does not mount FAT automatically. |
+| `littlefs` | `LittleFsFileSystem` | `/lfs` | LittleFS on simulated flash. Mounted at boot through `zephyr,fstab`, so no mount command is needed. |
 
-The `max_filename_len` field caps the basename length (including extension)
-accepted by the target filesystem.  Defaults to `255`.  Override per-host
-when the firmware enforces a tighter limit — for example `32` for a build with
+The `max_filename_len` field caps the length of a file's base name, extension
+included, that the target filesystem accepts. It defaults to `255`. Lower it for
+firmware that enforces a tighter limit, for example `32` for a build with
 `CONFIG_FS_FATFS_MAX_LFN=32` or `CONFIG_FS_LITTLEFS_NAME_MAX=32`.
 
-Registering a dialect or a filesystem otto does not ship is a Python
-author's job — see {doc}`../../extend/extending-embedded`.
+Registering a dialect or a filesystem that otto does not ship is a Python
+author's job; see {doc}`../../extend/extending-embedded`.
 
 ## File transfer
 
-The `transfer` field selects the file-transfer backend for an embedded host:
+The `transfer` field selects the file transfer backend:
 
 | Value | Description |
 |-------|-------------|
-| `console` | Default.  Drives the device shell's `fs` commands (`fs write`, `fs read`). Requires a real filesystem (not `none`). |
-| `tftp` | Not supported. |
+| `console` | The default. Drives the device shell's `fs` commands (`fs write`, `fs read`). Needs a real filesystem, not `none`. |
+| `tftp` | Registered, but not implemented: both directions raise `NotImplementedError`. |
 
-This is distinct from the Unix transfer set (`scp`, `sftp`, `ftp`, `nc`), which
-are unavailable on embedded hosts — they require a POSIX shell.
+The Unix protocols (`scp`, `sftp`, `ftp`, `nc`, `shell`) are not available on
+embedded hosts, because they need a POSIX shell.
+
+`put` and `get` on an embedded host move one file at a time, so `--concurrent`
+has no effect, and they refuse `-r`, `--user` and `--mode`:
+
+```console
+$ otto --lab embedded host zephyr37_fat put ./config.bin /RAM:
+$ otto --lab embedded host zephyr37_fat get /RAM:/config.bin ./out
+```
+
+## File operations
+
+An embedded host supports the subset of file operations its device shell
+offers:
+
+| Verb | On an embedded host |
+| ---- | ------------------- |
+| `exists` | Runs `fs ls` on the path. |
+| `ls` | Lists entry names with `fs ls`; `--all` has no effect. |
+| `rm` | Removes the path with `fs rm`; `--recursive` and `--force` have no effect. |
+| `mkdir`, `cp`, `mv`, `read-file`, `write-file`, `glob` | Not available. Use `get` and `put` to read and write files. |
+
+```console
+$ otto --lab embedded host zephyr37_fat ls /RAM:
+$ otto --lab embedded host zephyr37_fat rm /RAM:/old.bin
+```
+
+From Python, the unavailable operations raise `NotImplementedError` with
+`<name>() is not supported on embedded host '<host>'; the device shell has no
+equivalent. Use get()/put() for reads/writes.`
+
+## Loading binaries into the device runtime
+
+An embedded host's `load` and `unload` push a binary into the target's runtime
+loader, such as Zephyr LLEXT's `llext load_hex`, rather than writing a file to
+its filesystem. They share their names with the Unix kernel-module verbs
+({doc}`capabilities/modules`) but take different arguments:
+
+| Method | Behaviour |
+| ------ | --------- |
+| `await host.load(file, name=...)` | Read *file*, format it into the device command through the host's loader, and send it. `name` is required: the name to register the binary under. The encoded payload is sent with logging set to `never`, so it does not flood the console or the logs. |
+| `await host.unload(name)` | Unload *name*, repeating the loader's unload command until the binary is fully gone. Unloading a binary that is not loaded succeeds. |
+
+Both need a binary loader on the host: set the `loader` field, for example
+`"llext-hex"`, in the host's entry or profile
+({doc}`../../configuration/lab/hops-and-embedded`). Without one they raise
+`ValueError`: `EmbeddedHost '<name>' has no binary loader.`
+
+```python
+from pathlib import Path
+
+result = await board.load(Path("build/hello.llext"), name="hello")
+if not result:
+    print(result.msg)          # the device's failure text
+await board.unload("hello")
+```
 
 ## Example
 
-A Zephyr element, annotated — one element, one host entry inside it:
+A Zephyr element, annotated: one element, with one host entry inside it.
 
 ```json
 {
@@ -185,27 +242,29 @@ A Zephyr element, annotated — one element, one host entry inside it:
 }
 ```
 
-Key fields:
+| Field | What it does |
+| ----- | ------------ |
+| `labs: ["embedded"]` | Lab membership belongs to the *element*, so every host it holds joins the same labs. What lab `embedded` reserves is declared in the file's `labs` table, not here; see {doc}`../../configuration/lab-config`. |
+| `os_type: "zephyr"` | Builds a `ZephyrHost`, with the `zephyr` command frame and `os_name: "Zephyr"`. |
+| `os_version: "3.7"` | Recorded on the host; selects version-specific behaviour, for example the coverage SDK version. |
+| `transfer: "console"` | File input and output over the device's `fs` shell commands. |
+| `filesystem: "fat-ram"` | FAT on a RAM disk, mounted at `/RAM:`. |
+| `max_filename_len: 32` | The firmware's `CONFIG_FS_FATFS_MAX_LFN` ceiling. |
+| `hop: "test4"` | Every connection goes through the `test4` jump host. |
+| `snmp` | Turns on SNMP metric collection, on a channel separate from the Telnet console. |
 
-- `labs: ["embedded"]` — membership belongs to the *element*, so every host it
-  holds joins the same labs.  What lab `embedded` reserves is declared in the
-  file's `labs` table, not here; see
-  {doc}`../../configuration/lab-config`.
-- `os_type: "zephyr"` — builds `ZephyrHost` with the `zephyr` command frame and
-  `os_name: "Zephyr"`.
-- `os_version: "3.7"` — recorded on the host; selects the correct test paths
-  (e.g. coverage SDK version).
-- `transfer: "console"` — file I/O over the device's `fs` shell commands.
-- `filesystem: "fat-ram"` — FAT on RAM disk, mounted at `/RAM:`.
-- `max_filename_len: 32` — firmware `CONFIG_FS_FATFS_MAX_LFN` ceiling.
-- `hop: "test4"` — all connections route through the `test4` jump host.
-- `snmp` block — enables SNMP-based metric collection alongside the telnet
-  console (a separate channel).
+With that element in the lab, the usual verbs work:
+
+```console
+$ otto --lab embedded host zephyr37_fat exec "kernel version"
+$ otto --lab embedded host zephyr37_fat put ./data.bin /RAM:
+$ otto --lab embedded host zephyr37_fat reboot --wait
+```
 
 ## See also
 
-- {doc}`../../configuration/lab-config` — full `lab.json` schema reference
-- {doc}`../../configuration/os-profiles` — custom host classes and data profile bundles
-- {doc}`../../extend/extending-embedded` — writing custom command frames and filesystems
-- {doc}`../cov/index` — cross-toolchain configuration for embedded coverage
-- {doc}`../monitor/index` — SNMP monitoring configuration
+- {doc}`../../configuration/lab-config`: the full `lab.json` schema.
+- {doc}`../../configuration/os-profiles`: custom host classes and data profile bundles.
+- {doc}`../../extend/extending-embedded`: writing custom command frames and filesystems.
+- {doc}`../cov/index`: cross-toolchain configuration for embedded coverage.
+- {doc}`../monitor/index`: SNMP monitoring configuration.

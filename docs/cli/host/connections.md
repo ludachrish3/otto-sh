@@ -2,43 +2,64 @@
 
 *Reference.*
 
-The flags that change how otto reaches a host for one invocation: `--hop`
-through SSH jump hosts, and `--term` and `--transfer` for another protocol.
-For persistent connection tuning in `lab.json`, see
+The `otto host` options that change how otto reaches a host for one
+invocation: `--hop` through an SSH jump host, and `--term` and `--transfer`
+for another protocol. For lasting connection settings in `lab.json`, see
 {doc}`../../configuration/host-options`.
+
+All three are options of the `otto host` group, so they go after `host` and
+apply to whichever verb follows:
+
+```text
+otto [GLOBAL OPTIONS] host [--hop ID] [--term TYPE] [--transfer TYPE] HOST_ID VERB ...
+```
+
+| Option | Values | Default | Description |
+| ------ | ------ | ------- | ----------- |
+| `--hop ID` | any host ID in the loaded lab | the host's `hop` field | Reach the target through this host as an SSH jump host. |
+| `--term TYPE` | a name in the host's `valid_terms` | the host's `term` | Use this terminal protocol for this invocation. |
+| `--transfer TYPE` | a name in the host's `valid_transfers` | the host's `transfer` | Use this file transfer protocol for this invocation. |
 
 ## Reaching hosts through hops
 
-To change the final hop before a target host, use `--hop` to choose an
-intermediate SSH jump host:
+A *hop* is an intermediate host that otto connects to first and tunnels
+through to reach the target, the way `ssh -J` does. Use `--hop` to choose the
+last hop before the target for one invocation:
 
-```bash
-otto --lab my_lab host --hop jumpbox target-seed exec "uname -a"
+```console
+$ otto --lab bench1 host --hop jumpbox target-seed exec "uname -a"
 ```
 
-The hop host must support SSH. The target host can use SSH or telnet --
-otto tunnels the connection through the hop automatically. The `console`
-term is the exception: it reaches a console *server*, through that
-server's own hop chain, so the target's `hop` (and `--hop`) does not
-apply to it ({ref}`console-term`).
+The hop host must speak SSH. The target can use SSH or Telnet: otto tunnels
+the connection through the hop either way. The `console` term is the exception.
+It reaches a console *server*, through that server's own hop chain, so the
+target's `hop` field and `--hop` do not apply to it ({ref}`console-term`).
 
-Hops can be chained: if the hop host itself has a `hop` configured,
-otto builds a recursive tunnel chain
-(`otto -> hop1 -> hop2 -> ... -> target`).  Circular references are
-detected and rejected at connection time.
+`--hop` works with every verb:
 
-How a hop's SSH host key is checked, and how to clear one that changed,
-is in {ref}`host-key-settings` and {ref}`forget-key`.
-
-The `--hop` option works with all subcommands:
-
-```bash
-otto --lab my_lab host --hop jumpbox target-seed put firmware.bin /tmp/
-otto --lab my_lab host --hop jumpbox target-seed get /var/log/syslog ./logs/
+```console
+$ otto --lab bench1 host --hop jumpbox target-seed put firmware.bin /tmp
+$ otto --lab bench1 host --hop jumpbox target-seed get /var/log/syslog ./logs
+$ otto --lab bench1 host --hop jumpbox target-seed login
 ```
 
-For persistent hop configuration, set the `hop` field on the host entry in
-`lab.json` (see {doc}`../../configuration/lab-config` for the full schema):
+### Hop chains
+
+When the hop host has a `hop` of its own, otto builds a chain of tunnels,
+`otto -> hop1 -> hop2 -> ... -> target`. A chain that leads back to a host
+already in it is refused when otto connects, with
+`Circular hop detected: '<id>' already in chain [...]`.
+
+The `--hop` host need not be in your run's scope: any host in the loaded lab
+can be a hop. Its reservation is still checked
+([Which hosts you can name](index.md#which-hosts-you-can-name)). How a hop's SSH
+host key is checked, and how to clear one that changed, is in
+{ref}`host-key-settings` and {ref}`forget-key`.
+
+### A lasting hop
+
+To route a host through a hop every time, set the `hop` field on its entry in
+`lab.json` ({doc}`../../configuration/lab-config` has the full schema):
 
 ```json
 {
@@ -49,69 +70,95 @@ For persistent hop configuration, set the `hop` field on the host entry in
 }
 ```
 
-### File transfer protocols through hops
+`--hop` replaces that field for one invocation.
 
-All file transfer protocols work through SSH hops:
+### File transfers through hops
 
-- **SCP** (PUT and GET) — native SSH tunnel, no port forwarding needed.
-- **SFTP** (PUT and GET) — piggybacks on the tunneled SSH connection.
-- **FTP** (PUT and GET) — control and PASV data ports are forwarded
-  automatically through the tunnel.
-- **Netcat** (PUT and GET) — see {doc}`netcat`.
+Every file transfer protocol works through SSH hops:
 
-Embedded hosts using the **console** transfer backend are also hop-capable:
-the telnet console session is tunnelled through the SSH hop in the same way
-as any other telnet connection. See {doc}`embedded` for a worked example.
+| Protocol | How it crosses the hop |
+| -------- | ---------------------- |
+| SCP | Runs over the tunnelled SSH connection; no port forwarding is needed. |
+| SFTP | Runs as a subsystem of the tunnelled SSH connection. |
+| FTP | The control port and the passive-mode data ports are forwarded through the tunnel automatically. |
+| Netcat | Uses SSH port forwarding; see {doc}`netcat`. |
 
-## Overriding protocol for a single session
+Embedded hosts that use the `console` transfer are hop-capable too: the Telnet
+console session is tunnelled through the SSH hop like any other Telnet
+connection. {doc}`embedded` has a worked example.
 
-Use `--term` to override the terminal protocol and `--transfer` to override
-the file transfer protocol for a single invocation without editing `lab.json`:
+## Overriding the protocol for one invocation
 
-```bash
-otto --lab my_lab host --term telnet router1 exec "show version"
-otto --lab my_lab host --transfer sftp router1 put firmware.bin /tmp/
+Use `--term` to change the terminal protocol and `--transfer` to change the
+file transfer protocol for a single invocation, without editing `lab.json`:
+
+```console
+$ otto --lab bench1 host --term telnet router1 exec "show version"
+$ otto --lab bench1 host --transfer sftp router1 put firmware.bin /tmp
 ```
 
-Both options can be combined:
+The two combine, and combine with `--hop`:
 
-```bash
-otto --lab my_lab host --term telnet --transfer ftp router1 put config.txt /etc/
+```console
+$ otto --lab bench1 host --term telnet --transfer ftp router1 put config.txt /etc
+$ otto --lab bench1 host --hop jumpbox --transfer sftp router1 get /var/log/syslog ./logs
 ```
 
-Term backends registered via `register_term_backend` complete the same way
-built-ins do — a project-registered backend behaves identically to `ssh` or
-`telnet` at the prompt:
+The override lasts for this invocation only. To make the change permanent,
+set the host's `term` or `transfer` field in `lab.json`.
+
+### Accepted values
+
+The built-in protocols are:
+
+| Host family | `--term` | `--transfer` |
+| ----------- | -------- | ------------ |
+| Unix | `ssh`, `telnet`, `console` | `scp`, `sftp`, `ftp`, `nc`, `shell` |
+| Embedded | `telnet`, `console` | `console` (`tftp` is registered but not implemented) |
+
+The value must also be in the host's own menu, its `valid_terms` or
+`valid_transfers` field in `lab.json` ({doc}`../../configuration/lab-config`).
+A value outside the menu is a usage error, exit 2:
+
+```console
+$ otto --lab example_lab host --transfer ftp example-device exec true
+╭─ Error ──────────────────────────────────────────────────────────────────────────────────────────╮
+│ Invalid value for --transfer: transfer 'ftp' is not in this host's transfer menu ['scp', 'sftp'] │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+A project can register additional backends with `register_term_backend` and
+`register_transfer_backend` ({doc}`../../extend/extending-backends`). To select
+one, list it in the host's menu. A project's term backends complete at the
+prompt exactly as the built-in ones do:
 
 ```{raw} html
 :file: ../../_static/generated/termynal/complete-term-backends.html
 ```
 
-Valid values for the built-in backends (UnixHost):
+`--transfer` completes only to backends that serve unix hosts.
 
-- `--term`: `ssh`, `telnet`, `console`
-- `--transfer`: `scp`, `sftp`, `ftp`, `nc`
+### The `console` term
 
-`console` reaches the device's serial console through a telnet server on
-another lab host, named with its port in the host's `console_options`;
-`dial: "ssh"` (the default) tunnels into that server and `dial: "direct"`
-connects to its address. {ref}`console-term` is the reference: what the
-term is for, both dial modes, its options and its errors. It serves one
-client at a time, so `exec` runs its command on that one session, one
-call at a time, and `nc` cannot run over it:
-`--term console` alone on a host whose transfer is `nc` takes the next
-transfer in the host's `valid_transfers` order (it does not see
-`[host_preferences]`); add `--transfer` to choose.
+`console` reaches the device's serial console through a Telnet server on
+another lab host, named with its port in the host's `console_options`.
+`dial: "ssh"` (the default) tunnels into that server, and `dial: "direct"`
+connects to its address. {ref}`console-term` is the reference: what the term is
+for, both dial modes, its options and its errors.
 
-The accepted values are validated against the host's configured menu
-(`valid_terms` / `valid_transfers` fields in `lab.json`); out-of-menu
-selections are rejected at invocation time. See {doc}`../../configuration/lab-config` for
-those fields. Projects can also register additional backends via
-`register_term_backend` / `register_transfer_backend`; see
-{doc}`../../extend/extending-backends`.
+A console serves one client at a time, so `exec` runs its command on that one
+session, one call at a time, and `nc` cannot run over it. `--term console`
+alone on a host whose transfer is `nc` therefore switches to the next transfer
+in the host's `valid_transfers` order (it does not consult
+`[host_preferences]`). Add `--transfer` to choose one yourself:
 
-Embedded hosts use the `console` / `tftp` transfer backends instead — see
-{doc}`embedded`.
+```console
+$ otto --lab bench1 host --term console --transfer scp router1 put app.bin /tmp
+```
 
-The override applies only to the current invocation. To persist the change,
-update the `term` or `transfer` field in `lab.json`.
+## See also
+
+- {doc}`../../configuration/host-options`: per-protocol settings.
+- {doc}`netcat`: the netcat transfer backend.
+- {doc}`embedded`: transfers on embedded hosts.
+- {doc}`index`: every `otto host` option.

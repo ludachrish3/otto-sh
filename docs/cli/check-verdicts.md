@@ -11,6 +11,14 @@ work there. There are two, {doc}`otto link check <link/check>` for one link's
 impairments and {doc}`otto tunnel check <tunnel/check>` for one tunnel path,
 and they answer in the same words.
 
+```console
+$ otto --lab unix link check edge --report check.json
+$ otto --lab unix tunnel check --hosts test1@eth2,test2@eth2,test3@eth2 --port 15300 --report check.json
+```
+
+Run a check, read each row's verdict, and act on the ones that fail. Pass
+`--report` to keep everything the check found for a bug report.
+
 ## Verdicts
 
 Every row of a check's table carries exactly one verdict:
@@ -39,7 +47,7 @@ is printed alone.
 | --- | --- | --- |
 | `missing-tool` | A tool the measurement needs isn't installed. The detail names it, and the host. | Install it and run again. |
 | `noisy-baseline` | Before measuring, otto takes a baseline with nothing impaired. That baseline lost packets or varied too much to compare against. The detail shows the loss and spread otto saw. | Run again when the host or path is quieter. If it keeps happening, look for what is loading the host or dropping packets on the path. |
-| `no-reply-oracle` | The target runs nothing of otto's that could answer, so a UDP payload cannot be confirmed. `otto tunnel check` reports it for UDP to a `--dest` that gets the [split proof](tunnel/check.md#checking-a---dest). | Nothing on your side. This is a known gap in what otto can prove ([#440](https://github.com/ludachrish3/otto-sh/issues/440)). `otto link check` never reports it. |
+| `no-reply-oracle` | The target runs nothing of otto's that could answer, so a UDP payload cannot be confirmed. `otto tunnel check` reports it for UDP to a `--dest` that gets the [split proof](tunnel/check.md#checking-a---dest). | Nothing on your side: this is a known gap in what otto can prove. `otto link check` never reports it. |
 | `no-clock` | A timed probe printed no elapsed time. For a socat probe that means the host's bash has no `$EPOCHREALTIME` (bash older than 5.0). In `otto tunnel check` only the `rtt` row needs the clock, so the payload verdicts still stand. | `otto link check`: install python3 on the host (otto prefers it), or a newer bash. `otto tunnel check`: bash 5.0 or newer on the path's first hop. |
 
 `unmeasured` and `skipped` never fail a run. They mean "no evidence", not
@@ -56,7 +64,7 @@ same renderer, so both read the same way:
   `fail` or `unsupported` names. A detail that only repeats the measurement
   isn't said twice. An `unmeasured` row leads with its [reason
   code](#why-a-row-is-unmeasured) instead, whatever else it carries. When a
-  multi-column row's columns disagree (e.g. differing tcp/udp byte counts),
+  multi-column row's columns disagree (for example, differing tcp/udp byte counts),
   each cell's own text prints on its own line, starting with its column's
   name; the first stays on the row, the rest print beneath it, before any
   `ran:`/`said:`/`hint:` evidence.
@@ -216,3 +224,9 @@ covers your host. Any report is welcome, and one from a host that reads
 `older`, `newer` or `outside` is especially useful, even when every row
 passed, because that is how the proven range grows. `unknown` alone is
 common: it often means otto has nothing recorded for that component yet.
+
+## See also
+
+- {doc}`link/check` and {doc}`tunnel/check`: the two checks.
+- {doc}`known-good`: the versions otto has been proven on.
+- {doc}`exit-codes`: the exit codes of every other command.

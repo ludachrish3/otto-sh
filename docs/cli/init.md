@@ -15,41 +15,187 @@ again after upgrading otto to refresh the generated editor schemas.
 ## Synopsis
 
 ```text
-otto init [--all | --schemas | --lab | --tests | --instructions] [--inline-hosts]
-          [--lab-source NAME=PATH] [--name NAME] [--version X.Y.Z] [--path DIR]
-          [--kmodcov [--kmodcov-dir DIR]] [--embedded-gcov [--embedded-gcov-dir DIR]]
+Usage: otto init [OPTIONS]
 ```
 
-`otto init` is **lab-free**: it needs no `--lab` and no `OTTOPATH`, and
-it never creates an output directory.
+`otto init` needs no `--lab` and no `OTTOPATH`, and it never creates a run
+directory.
 
-| Option | Default | Description |
-| ------ | ------- | ----------- |
-| `--all` | `False` | Scaffold every missing area without prompting |
-| `--schemas` | `False` | Scaffold (or refresh, if present) the schemas area: `.otto/schemas` + editor wiring + generated snippets |
-| `--lab` | `False` | Scaffold the lab area (`lab_data/lab.json` + `inventory.json` + `creds.json` + README) |
-| `--inline-hosts` | `False` | Scaffold the lab area as one `lab_data/lab.json` whose hosts carry their own `ip` and `creds`, with no `inventory.json` or `creds.json`. It implies `--lab`, and never prompts. `lab.json` is written with mode 0600, because it holds creds. A `settings.toml` written in the same run has its `[inventory]` and `[creds]` tables commented out; an existing one is kept as is, and init prints a notice to comment out its live tables. On a present lab area it changes nothing. Separate files are the preferred layout |
-| `--lab-source NAME=PATH` | none | Reference the user lab source `NAME` instead of scaffolding example lab files, and declare it in `~/.otto/settings.toml` as a `json` source reading `PATH` when that file has no source `NAME`. See {ref}`init-lab-source` |
-| `--tests` | `False` | Scaffold the tests area (example tests + conftest), plus the instructions area when it is missing; never overwrites an existing file |
-| `--instructions` | `False` | Scaffold the instructions area (the init module; `pylib/<name>_instructions/` in a fresh project) |
-| `--kmodcov` | `False` | Scaffold (or refresh) the kmodcov area: vendor the `otto_kmodcov` library at `--kmodcov-dir` (default `third_party/otto_kmodcov`), write a consumer starter beside it, and append a commented `[[dev_tools]]` entry to `.otto/settings.toml` when it has none. Never scaffolded by `--all` or the prompts |
-| `--kmodcov-dir DIR` | `third_party/otto_kmodcov` | Where `--kmodcov` vendors the library (project-relative) |
-| `--embedded-gcov` | `False` | Scaffold (or refresh) the embedded-gcov area: write otto's embedded-gcov runtime patch at `--embedded-gcov-dir` (default `third_party/embedded-gcov-patch`), write a consumer starter beside it, and append a commented `[coverage.embedded]` block to `.otto/settings.toml` when it has none. Never scaffolded by `--all` or the prompts |
-| `--embedded-gcov-dir DIR` | `third_party/embedded-gcov-patch` | Where `--embedded-gcov` writes the patch (project-relative) |
-| `--name NAME` | directory name | Product name for `settings.toml` |
-| `--version X.Y.Z` | `0.1.0` | Product version for `settings.toml` |
-| `--path DIR` | current dir | Project root to operate on (must already exist) |
+:::{dropdown} Full `otto init --help` output
+```text
+ Usage: otto init [OPTIONS]
 
-With no flags, `otto init` runs interactively: it asks every question first
-(which missing areas to scaffold, and `--name`/`--version` only when
-`.otto/settings.toml` itself is missing) and writes nothing until the last
-answer is in. `--all` scaffolds every missing area with no prompts. Passing
-one or more of `--lab`/`--tests`/`--instructions` scaffolds those areas when
-missing, plus their prerequisites (below). `settings` is a prerequisite of every other area, so it is scaffolded
-whenever any other area is, and `otto init` says so. `--kmodcov` and
-`--embedded-gcov` are **opt-in**: neither is ever scaffolded by `--all` or
-offered by the interactive prompt, only by its own flag, and the two flags
-compose (`--kmodcov --embedded-gcov` writes both).
+ Scaffold a new otto project or validate an existing one.
+
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --all                         <bool>     Scaffold every missing area without prompting.          │
+│ --schemas                     <bool>     Scaffold (or refresh, if present) the schemas area:     │
+│                                          .otto/schemas + editor wiring.                          │
+│ --lab                         <bool>     Scaffold the lab area (lab_data/lab.json +              │
+│                                          inventory.json + creds.json).                           │
+│ --inline-hosts                <bool>     Scaffold the lab area as one lab_data/lab.json (mode    │
+│                                          0600) whose hosts carry their own address and creds: no │
+│                                          inventory.json or creds.json, and the settings'         │
+│                                          [inventory] and [creds] tables commented out. Separate  │
+│                                          files are the preferred layout.                         │
+│ --lab-source                  NAME=PATH  Reference the user lab source NAME from                 │
+│                                          ~/.otto/settings.toml instead of scaffolding example    │
+│                                          lab files, declaring it there as a json source reading  │
+│                                          PATH when the user file has no source NAME. A relative  │
+│                                          PATH is taken from the current directory.               │
+│ --tests                       <bool>     Scaffold the tests area (example tests + conftest),     │
+│                                          plus the instructions area when missing: its init       │
+│                                          module declares the options the tests read.             │
+│ --instructions                <bool>     Scaffold the instructions area (the init module, under  │
+│                                          the first libs dir).                                    │
+│ --kmodcov                     <bool>     Scaffold (or refresh, if present) the kmodcov area:     │
+│                                          vendor the otto_kmodcov library, a commented            │
+│                                          [[dev_tools]] entry, and a consumer starter.            │
+│ --kmodcov-dir                 <str>      Where --kmodcov vendors the library (relative to the    │
+│                                          project root).                                          │
+│                                          [default: third_party/otto_kmodcov]                     │
+│ --embedded-gcov               <bool>     Scaffold (or refresh, if present) the embedded-gcov     │
+│                                          area: write otto's embedded-gcov runtime patch, a       │
+│                                          consumer starter, and a commented [coverage.embedded]   │
+│                                          block.                                                  │
+│ --embedded-gcov-dir           <str>      Where --embedded-gcov writes the patch (relative to the │
+│                                          project root).                                          │
+│                                          [default: third_party/embedded-gcov-patch]              │
+│ --name                        <str>      Product name for settings.toml (default: directory      │
+│                                          name).                                                  │
+│ --version                     <str>      Product version for settings.toml. [default: 0.1.0]     │
+│ --path                        <dir>      Project root to operate on. [default: .]                │
+│ --install-completion          <bool>     Install completion for the current shell.               │
+│ --show-completion             <bool>     Show completion for the current shell, to copy it or    │
+│                                          customize the installation.                             │
+│ --help                -h      <bool>     Show this message and exit.                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+:::
+
+## Options
+
+| Option | Value | Default | What it does |
+| ------ | ----- | ------- | ------------ |
+| `--all` | flag | off | Scaffold every missing area without prompting |
+| `--schemas` | flag | off | Scaffold the schemas area, or refresh it when present: `.otto/schemas/`, the editor wiring and the generated snippets |
+| `--lab` | flag | off | Scaffold the lab area: `lab_data/lab.json`, `inventory.json`, `creds.json` and a `README.md` |
+| `--inline-hosts` | flag | off | Scaffold the lab area as one `lab_data/lab.json` whose hosts carry their own `ip` and `creds`, with no `inventory.json` or `creds.json` ([details below](#what-it-scaffolds-lab-files)) |
+| `--lab-source` | `NAME=PATH` | none | Reference the user lab source `NAME` instead of scaffolding example lab files, declaring it in `~/.otto/settings.toml` when that file has no source `NAME`. See {ref}`init-lab-source` |
+| `--tests` | flag | off | Scaffold the tests area (example tests and a conftest), plus the instructions area when it is missing. Never overwrites an existing file |
+| `--instructions` | flag | off | Scaffold the instructions area: the init module, `pylib/<name>_instructions/` in a fresh project |
+| `--kmodcov` | flag | off | Scaffold or refresh the kmodcov area ([below](#kmodcov)). Never part of `--all` or the prompts |
+| `--kmodcov-dir` | directory | `third_party/otto_kmodcov` | Where `--kmodcov` vendors the library, relative to the project root |
+| `--embedded-gcov` | flag | off | Scaffold or refresh the embedded-gcov area ([below](#embedded-gcov)). Never part of `--all` or the prompts |
+| `--embedded-gcov-dir` | directory | `third_party/embedded-gcov-patch` | Where `--embedded-gcov` writes the patch, relative to the project root |
+| `--name` | text | the directory's name | Product name for `settings.toml` |
+| `--version` | `X.Y.Z` | `0.1.0` | Product version for `settings.toml` |
+| `--path` | directory | `.` | The project root to work on. It must already exist |
+| `--install-completion`, `--show-completion` | flag | | The same as the root options of that name ({doc}`shell-completion`) |
+| `--help`, `-h` | flag | | Print help and exit |
+
+### How the flags combine
+
+- **No flags**: `otto init` runs interactively. It asks every question first
+  (which missing areas to scaffold, and `--name` and `--version` only when
+  `.otto/settings.toml` itself is missing) and writes nothing until the last
+  answer is in.
+- **`--all`**: scaffolds every missing area with no prompts.
+- **`--lab`, `--tests`, `--instructions`**: scaffold those areas when missing,
+  plus their prerequisites. `settings` is a prerequisite of every other area,
+  so it is scaffolded whenever any other area is, and `otto init` says so.
+- **`--kmodcov` and `--embedded-gcov`** are opt-in: neither is scaffolded by
+  `--all` or offered by the prompts, only by its own flag. The two combine
+  (`--kmodcov --embedded-gcov` writes both).
+
+## Examples
+
+Scaffold a complete new project in the current directory, without prompts:
+
+```console
+$ mkdir acme && cd acme
+$ otto init --all --name acme
+created .otto/settings.toml
+created .otto/schemas/unix-host.schema.json
+...
+created lab_data/lab.json
+created lab_data/inventory.json
+created lab_data/creds.json
+created lab_data/README.md
+created tests/test_example.py
+created tests/conftest.py
+created pylib/acme_instructions/__init__.py
+                                otto init — /work/acme
+┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ area          ┃ status      ┃ detail                                                       ┃
+┡━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ settings      │ scaffolded  │                                                              │
+│ schemas       │ scaffolded  │                                                              │
+│ lab           │ scaffolded  │                                                              │
+│ tests         │ scaffolded  │                                                              │
+│ instructions  │ scaffolded  │                                                              │
+│ kmodcov       │ not present │ no kmodcov dev tool declared and no vendored library         │
+│ embedded-gcov │ not present │ no embedded-gcov patch under third_party/embedded-gcov-patch │
+└───────────────┴─────────────┴──────────────────────────────────────────────────────────────┘
+```
+
+The run ends with a "Next steps" panel ([below](#next-steps)).
+
+Refresh the editor schemas after upgrading otto:
+
+```console
+$ otto init --schemas
+refreshed .otto/schemas/unix-host.schema.json
+...
+kept .vscode/settings.json
+kept .vscode/extensions.json
+refreshed .vscode/otto.code-snippets
+```
+
+Validate an existing project. When no area is missing, `otto init` asks
+nothing and changes nothing; it only reports:
+
+```console
+$ otto init --path /work/acme
+                         otto init — /work/acme
+┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ area          ┃ status      ┃ detail                                         ┃
+┡━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ settings      │ ✓           │                                                │
+│ schemas       │ ✓           │                                                │
+│ lab           │ ✓           │                                                │
+│ tests         │ ✓           │                                                │
+│ instructions  │ ✓           │                                                │
+│ kmodcov       │ not present │ no kmodcov dev tool declared and no vendored   │
+│               │             │ library                                        │
+│ embedded-gcov │ not present │ no embedded-gcov patch under                   │
+│               │             │ third_party/embedded-gcov-patch                │
+└───────────────┴─────────────┴────────────────────────────────────────────────┘
+inventory: json:/work/acme/lab_data/inventory.json
+creds:     json:/work/acme/lab_data/creds.json
+```
+
+Scaffold a project whose lab data lives in a shared lab repository:
+
+```console
+$ otto init --all --lab-source site-labs=~/src/acme-labs/labs
+```
+
+Add kernel-module coverage support to an existing project:
+
+```console
+$ otto init --kmodcov
+```
+
+A bad flag value stops before anything is written, with exit code 2:
+
+```console
+$ otto init --kmodcov --kmodcov-dir ../x
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ Invalid value for --kmodcov-dir: '../x' must be a relative path strictly     │
+│ inside the project root (/work/acme); it resolves to /work/x                 │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
 
 ## What gets written, and what is never touched
 
@@ -91,7 +237,7 @@ files. The summary table gives each area one status:
 | ------ | ------- |
 | `✓` | present and loadable |
 | `✗` | present, and something the loader would refuse (the detail says what) |
-| `scaffolded` | written in this run, and the result validates |
+| `scaffolded` | written in this run, or refreshed by an explicit flag such as `--schemas`, and the result validates |
 | `not present` | nothing there; the detail says what is missing |
 | `blocked` | cannot be judged yet: `lab` when the settings do not compile, `instructions` when the settings are not valid TOML or `init` is not a list of strings — the settings row already shows that error once |
 
@@ -99,7 +245,7 @@ files. The summary table gives each area one status:
 | --------- | ------- |
 | `0` | no area failed |
 | `1` | at least one area is `✗` |
-| `2` | a bad flag value: `--path` is not a directory, `--kmodcov-dir` or `--embedded-gcov-dir` is not strictly inside the project root (`.` and an empty value are refused too) |
+| `2` | a bad flag value: `--path` is not a directory; `--kmodcov-dir` or `--embedded-gcov-dir` is not strictly inside the project root (`.` and an empty value are refused too); or a `--lab-source` value is refused ([below](#referencing-a-user-lab-source)) |
 
 The name used for areas scaffolded on a later run is read from the existing
 `settings.toml`'s `name` field, falling back to the directory name.
@@ -365,8 +511,6 @@ Two more findings are warnings, never problems:
   unused records: the records a template reads are known only by rendering it
   ([Warnings](../configuration/inventory.md#warnings)).
 
-<!-- Doctor parity for a project outside the active ones is tracked as #1213. -->
-
 A `.jsonnet` inventory file
 ([A Jsonnet inventory file](../configuration/inventory.md#a-jsonnet-inventory-file))
 is not rendered either: the inventory checks leave it unchecked, with one
@@ -479,3 +623,10 @@ config = InitConfig.for_project(Path("."), name="acme")
 report = scaffold(config, areas=scaffold_candidates(config.root, all_areas=True))
 assert check_project(config.root).ok
 ```
+
+## See also
+
+- {doc}`../setup/shared-setup`: setting up a first project step by step.
+- {doc}`schema/export` and {doc}`schema/editors`: the schemas `otto init`
+  writes, and wiring them into an editor.
+- {doc}`../configuration/settings`: every key in `settings.toml`.

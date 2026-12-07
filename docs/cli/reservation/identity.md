@@ -5,48 +5,71 @@
 Which user otto checks reservations as, and how to act as someone else with
 `--holder`. To print the identity otto resolved, see {doc}`whoami`.
 
-By default otto queries the backend using `getpass.getuser()` — i.e.
-your shell login.  Pass `--holder` on the top-level callback to query
-as someone else:
-
-```bash
-otto --holder alice test TestSmoke
-otto --holder alice host router1 exec "uname -a"
-```
-
-When `--holder` is on the command line, otto prints a bold-magenta
-banner before the command runs:
+## Synopsis
 
 ```text
-[reservations] acting as alice (--holder)
+otto --holder USERNAME <command> ...
 ```
 
-The banner fires only in that one case.  On a normal run (no
-`--holder`) there is no banner — you already know who you are.
+`--holder` is a top-level option, so it goes before the command:
 
-## Username tab-completion
+| Option | Type | Default | Description |
+| ------ | ---- | ------- | ----------- |
+| `--holder` | `USERNAME` | your login name | Check reservations as `USERNAME` instead of the current user. An empty value counts as not given. |
 
-If your backend can enumerate its users, otto offers them as `--holder`
-tab-completion values. A backend opts in by implementing the optional
-[`SupportsUsernameCompletion`](../../api/reservations.rst) capability — a single
-`list_usernames() -> list[str]` method. Otto detects it structurally; backends
-that can't list users simply omit it and `--holder` still accepts free-form
-input.
+## Where the default name comes from
 
-The values are cached with the same policy as host ids (otto's completion cache,
-invalidated by the settings fingerprint and `otto cache clear`), except that a
-project that configures a reservation backend gets a short cache lifetime
-(minutes, not a day). A missing or expired cache is rebuilt by the next TAB
-(or root `otto --help`), which asks the backend once; a backend that fails
-to list users yields no suggestions rather than an error.
+Without `--holder`, otto asks the backend about your login name. It takes the
+first of the `LOGNAME`, `USER`, `LNAME` and `USERNAME` environment variables
+that is set, then the account name of your user id, and `anon` if neither
+names anyone. `whoami` reports this source as `$USER`, whichever of them
+supplied the name. There is no setting or dedicated environment variable for
+the identity: `--holder` is the only override.
+
+## Acting as someone else
+
+```console
+$ otto --holder alice test TestSmoke
+$ otto --holder alice host router1 exec "uname -a"
+```
+
+When `--holder` is given, otto logs one line before the command runs, in bold
+magenta:
+
+```text
+INFO     [reservations] acting as 'alice' (--holder)
+```
+
+On a normal run, with no `--holder`, there is no such line: you already know
+who you are.
 
 Real situations where `--holder` is the right tool:
 
-- A teammate has a shared rack booked under their name; you need to run
+- A teammate has a shared rack booked under their name, and you need to run
   a one-off `otto host` command against it without rebooking.
-- Oncall takes over from someone else mid-incident; the booking is in
-  the original person's name.
-- A CI job needs to run against a rack booked under a service account.
+- On-call takes over from someone else mid-incident, and the booking is in the
+  original person's name.
+- A CI job runs against a rack booked under a service account.
 
-If your process never hits these, you can just leave the flag alone —
-otto will always operate as `$USER`.
+If your process never hits these, leave the option alone: otto then always
+checks as you.
+
+## Username tab-completion
+
+If your backend can list its users, otto offers them as `--holder`
+completion values. A backend opts in by implementing the optional
+[`SupportsUsernameCompletion`](../../api/reservations.rst) capability, a single
+`list_usernames() -> list[str]` method. otto detects it structurally. A backend
+that cannot list users leaves it out, and `--holder` still accepts any name.
+
+The values are cached like host ids, in otto's completion cache, cleared by a
+change to the settings and by `otto cache clear`, except that the list lives
+only 5 minutes rather than a day. A missing or expired cache is rebuilt by the
+next TAB, or by a root `otto --help`, which asks the backend once. A backend
+that fails to list users yields no suggestions rather than an error.
+
+## See also
+
+- {doc}`whoami`, to print the identity otto resolved.
+- {doc}`check`, to check a lab as that identity.
+- {doc}`../../extend/reservation-backends`, for the completion capability.

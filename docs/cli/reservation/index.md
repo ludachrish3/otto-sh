@@ -2,21 +2,17 @@
 
 *Reference.*
 
-The gate that stops a command touching lab hardware you do not hold. otto only
-reads who holds what from your team's own scheduler; to connect that scheduler,
-see {doc}`../../extend/reservation-backends`. The rules and walkthroughs for
-`otto reservation` are under `otto reservation` in {doc}`../topics`.
+The gate that stops a command touching lab hardware booked by someone else,
+and the two commands that show what it sees. otto only reads who holds what
+from your team's own scheduler; to connect one, see
+{doc}`../../extend/reservation-backends`.
 
-Otto runs commands against real lab hardware.  If two people kick off
-work against the same rack at the same time, the results of both runs
-are compromised.  The reservation subsystem is a gate that refuses to
-start commands which touch hardware the current user does not hold —
-pulling the "who has what reserved" answer from whatever scheduler your
-team already uses (Jira, a homegrown booking tool, a shared JSON file).
-
-Otto is strictly a consumer of reservation data.  It never creates,
-edits, or releases a reservation — the external scheduler remains
-authoritative.
+Two people running against the same rack at once spoil both runs. So every
+command that contacts lab hardware first asks the configured backend whether
+you hold the resources the lab declares, and refuses to start if you do not.
+otto never creates, edits or releases a reservation: the scheduler stays
+authoritative. The rules and walkthroughs are under `otto reservation` in
+{doc}`../topics`.
 
 ```{note}
 Wiring up reservations is a one-time, team-level decision. See the
@@ -24,8 +20,8 @@ Wiring up reservations is a one-time, team-level decision. See the
 ```
 
 See {doc}`../../architecture/subsystems/reservations` for what makes
-`reservation` unique among the first-party commands — lab-free identity,
-`check` as the preamble's gate standalone, and the break-glass design.
+`reservation` unique among the first-party commands: lab-free identity,
+`check` as the preamble's gate run on its own, and the break-glass design.
 
 ```{raw} html
 :file: ../../_static/generated/termynal/help-reservation.html
@@ -33,19 +29,70 @@ See {doc}`../../architecture/subsystems/reservations` for what makes
 
 ## Synopsis
 
+```text
+Usage: otto reservation [OPTIONS] COMMAND [ARGS]...
+
 Inspect and verify lab reservations.
+```
 
 ```text
-otto reservation whoami
-otto reservation check
+otto [--holder USERNAME] reservation whoami
+otto --lab LAB [--holder USERNAME] reservation check
 ```
 
 ## Subcommands
 
 | Subcommand | Description |
 | ---------- | ----------- |
-| `whoami` | Show the resolved reservation identity and backend |
-| `check` | Verify the current reservation for the loaded lab |
+| {doc}`whoami` | Show the resolved reservation identity and backend (no lab required). |
+| {doc}`check` | Check the reservations the selected lab requires, and report. |
+
+## Options
+
+`otto reservation` and its subcommands take only `-h` / `--help`. The options
+that steer the gate belong to the top-level `otto` command, so they go before
+the subcommand and apply to every gated command too:
+
+| Option | Type | Default | Description |
+| ------ | ---- | ------- | ----------- |
+| `--holder` | `USERNAME` | your login name | Check reservations as `USERNAME` instead of the current user. See {doc}`identity`. |
+| `--skip-reservation-check`, `-R` | flag | off | Bypass the reservation check entirely, with a warning. Intended only for emergencies. See {doc}`skipping`. |
+| `--lab` | lab name | `OTTO_LAB` | The lab whose requirements `check` reads. `whoami` needs none. |
+
+## Examples
+
+Confirm who otto checks as, and against which backend:
+
+```console
+$ otto reservation whoami
+username: chris
+source:   $USER
+backend:  none
+lab:      <none>
+```
+
+Check a lab before a long run. Here the project uses the
+{doc}`json backend <json-backend>` and someone else holds the lab's one
+resource, so the command exits 1:
+
+```console
+$ otto --lab example_lab reservation check
+ reservations required by lab example_lab for
+           chris (1 host(s) in play)
+╭────────────────┬───────┬─────────────┬──────╮
+│ resource       │ level │ owner       │ held │
+├────────────────┼───────┼─────────────┼──────┤
+│ example-device │ lab   │ example_lab │ no   │
+╰────────────────┴───────┴─────────────┴──────╯
+User 'chris' does not hold all resources required by lab 'example_lab'. Missing:
+  example-device  lab example_lab  (held by: alice until 16:00)
+```
+
+Check as the person whose booking you are borrowing:
+
+```console
+$ otto --lab example_lab --holder alice reservation check
+```
 
 ## What gets checked, and where
 
@@ -195,49 +242,71 @@ for the mapping and the checklist.
 
 ## Fail-closed behavior
 
-If backend construction raises (scheduler unreachable, bad credentials), otto
-exits before running the requested command — and the error message *does*
-mention `-R` (see {doc}`skipping`).
+If otto cannot build the backend (an unregistered name, a scheduler that is
+unreachable, bad credentials), a gated command exits 1 before it runs, and
+the message names `-R`:
 
-Passing `-R` / `--skip-reservation-check` goes further: otto does **not construct
-the backend at all**, so a scheduler that fails or even hangs in its
-constructor can never block lab access. (The introspection subcommands
-`otto reservation whoami` / `check` still build the backend on demand when you
-ask them to.)
+```text
+Reservation backend unavailable: reservation backend 'jira' (not registered; configured in /…/.otto/settings.toml): lookup failed: Unknown reservation backend 'jira'. Registered: none, json. Custom entries can be added via otto.reservations.register_reservation_backend().
+Pass --skip-reservation-check / -R to proceed without the check.
+```
 
-All other failures (the user genuinely doesn't hold the resource) exit via the
-normal `MissingReservationError` path, which does not mention `-R`.
+`otto reservation whoami` and `check` print the same first line without the
+hint, since checking is their whole job.
+
+Passing `-R` / `--skip-reservation-check` goes further: otto does **not
+construct the backend at all**, so a scheduler that fails, or even hangs, in
+its constructor can never block lab access. The two `otto reservation`
+subcommands still build the backend when you run them.
+
+Every other failure exits 1 without the `-R` hint. That covers a resource
+you do not hold, and also an error the backend raises while it answers, such
+as a JSON file that cannot be read.
+
+## Exit codes
+
+| Code | Meaning |
+| ---- | ------- |
+| `0` | `whoami` printed the identity; `check` found every required resource held, or nothing required. |
+| `1` | A required resource is not held, or the backend could not be built or could not answer. A gated command refused by the gate also exits 1. |
+| `2` | A usage error, such as an unknown option. |
 
 ## Troubleshooting
 
-`"User $USER does not hold all resources required by lab ..."`
-: Expected when the check is working correctly.  One line follows per
-  missing identifier and the level and owner that required it — read it as
-  "reserve *this* thing" rather than "reserve the lab".  Either reserve the
-  listed resources in your scheduler, pass `--holder` if the booking
-  is in someone else's name, or (if you're certain the data is wrong)
-  use `-R` for one command.
+`User '<name>' does not hold all resources required by lab ...`
+: Expected when the check is working. One line follows per missing
+  identifier, with the level and owner that required it: read it as "reserve
+  *this* thing" rather than "reserve the lab". Reserve the listed resources in
+  your scheduler, pass `--holder` if the booking is in someone else's name, or,
+  if you are certain the data is wrong, use `-R` for one command.
 
-`"... lookup failed: Unknown reservation backend '...'"`
-: `[reservations] backend` names a backend that was never registered.  The
-  message also names the settings file the table came from. Check the
-  name, and confirm the `init` module that calls
+`... lookup failed: Unknown reservation backend '...'`
+: `[reservations] backend` names a backend that was never registered. The
+  message lists the registered names and the settings file the table came
+  from. Check the name, and confirm that the `init` module that calls
   `register_reservation_backend(...)` is listed in `init = [...]`.
 
-`"Failed to read reservation file ..."`
-: The JSON backend can't open the file.  Check `path` in
-  `[reservations.json]`, file permissions, and that the path is correct
-  relative to the project root (or absolute).
+`Failed to read reservation file ...`
+: The JSON backend cannot open the file. Check `path` in
+  `[reservations.json]`, the file's permissions, and that a relative path is
+  right relative to the project root.
 
-`"Reservation file ... has unsupported version ..."`
-: The JSON file's `version` field is something other than `1`.  This
-  is reserved for future breaking schema changes; keep `"version": 1`.
+`Invalid reservation file ...: version: Input should be 1`
+: The JSON file's `version` is something other than `1`, the only version
+  otto reads. See {doc}`json-backend`.
 
 Check passes locally but fails in CI
-: CI runs under a different username (often a service account).  Either
-  reserve resources under that service account, or pass
-  `--holder SERVICE_USER` in the CI invocation so otto queries the
-  scheduler under the right identity.
+: CI runs under a different user name, often a service account. Either
+  reserve resources under that account, or pass `--holder SERVICE_USER` in
+  the CI invocation so otto asks the scheduler about the right person.
+
+## See also
+
+- {doc}`identity`, for who otto checks as.
+- {doc}`skipping`, for `-R` and turning the check off.
+- {doc}`json-backend`, the built-in file backend.
+- {doc}`windows`, for the expiry warning.
+- {doc}`../../extend/reservation-backends`, to connect your own scheduler.
 
 ```{toctree}
 :caption: Subcommands

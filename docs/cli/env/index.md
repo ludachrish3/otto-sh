@@ -56,6 +56,11 @@ Activate it with:
   source ~/.otto/134b91c0-project1-project4/env/bin/activate
 ```
 
+The report has one line per discovered project: `installed (editable):` for
+a package, `installed dependencies (virtual, not built):` for a virtual
+project, and `skipped, <reason>:` for a project with nothing to install.
+`sync` prints the same report under `synced`.
+
 (env-what-goes-in)=
 
 ## What goes in

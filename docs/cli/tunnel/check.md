@@ -6,19 +6,18 @@ Find out whether a tunnel can be built on one path, and whether TCP and UDP
 payloads get through it intact in both directions. To build the tunnel, see
 {doc}`add`.
 
+## Synopsis
+
 ```text
-otto tunnel check --hosts <h0[@if],h1[@if],...,hn-1[@if]> --port <P> [--protocol tcp|udp|both]
+Usage: otto tunnel check [OPTIONS]
+
+Build a throwaway tunnel on this path and prove TCP/UDP payloads flow end to end.
+```
+
+```text
+otto tunnel check --hosts <h0[@if],h1[@if],...> --port <P> [--protocol tcp|udp|both]
                   [--dest <host[@if]>] [--carrier <name>] [--report <path>] [--verbose]
 ```
-
-```bash
-otto --lab unix tunnel check --hosts test1@eth2,test2@eth2,test3@eth2 --port 15300 --report check.json
-otto --lab unix tunnel check --hosts test1@eth2,test2@eth2 --port 15300 --dest test3 --protocol tcp
-otto -n --lab unix tunnel check --hosts test1@eth2,test2@eth2,test3@eth2 --port 15300
-```
-
-Nothing is written unless you pass `--report`, so pass it the first time:
-the file is what you attach if a row turns out to need a report.
 
 `otto tunnel check` takes the same arguments as [`otto tunnel add`](add.md),
 so a path that checks clean can then be built for real with the same command line.
@@ -50,15 +49,56 @@ that: on otto's bed, checking both protocols over three hops takes about 7.5
 seconds, and the whole command, with otto starting up and connecting to the
 hosts, about 9.
 
-| Option | Description |
-| ------ | ----------- |
-| `--hosts` | Ordered, comma-separated `host[@iface]` path, two or more hosts, exactly as for [`otto tunnel add`](add.md). The first and last are the tunnel's endpoints. `@iface` picks which of a host's interfaces the tunnel uses. |
-| `--port` | The service port you intend to tunnel. It is checked on the first and last hop, and never bound. See [The service port and the scratch port](#the-service-port-and-the-scratch-port). |
-| `--protocol` | `tcp`, `udp`, or `both` (the default, unlike `tunnel add`'s `tcp`). `both` checks TCP, then UDP. Anything else is a usage error (exit 2). |
-| `--dest` | Deliver the far end's traffic to this host instead, as with `tunnel add`. How much of that last leg can be proven depends on the host: see [Checking a `--dest`](#checking-a---dest). |
-| `--carrier` | The carrier the throwaway tunnel is built with; default `socat`. See [Custom carriers](../../extend/network-api.md#custom-tunnel-carriers). |
-| `--report` | Also write the full result as JSON to this path. See {doc}`../check-verdicts`. |
-| `--verbose`, `-v` | Also print every probe's raw output. |
+## Examples
+
+Check a three-hop path for both TCP and UDP, and keep the full result:
+
+```console
+$ otto --lab unix tunnel check --hosts test1@eth2,test2@eth2,test3@eth2 --port 15300 --report check.json
+```
+
+Nothing is written unless you pass `--report`, so pass it the first time: the
+file is what you attach if a row turns out to need a report.
+
+Check only TCP, delivering to a third host as `--dest` would:
+
+```console
+$ otto --lab unix tunnel check --hosts test1@eth2,test2@eth2 --port 15300 --dest test3 --protocol tcp
+```
+
+Check a UDP service's path, with every probe's raw output:
+
+```console
+$ otto --lab unix tunnel check --hosts test1@eth2,test2@eth2 --port 161 --protocol udp -v
+```
+
+Preview the plan without contacting a host:
+
+```console
+$ otto -n --lab unix tunnel check --hosts test1@eth2,test2@eth2,test3@eth2 --port 15300
+```
+
+Check the path, then build the real tunnel with the same arguments:
+
+```console
+$ otto --lab unix tunnel check --hosts test1@eth2,test3@eth2,test2@eth2 --port 8080 --protocol tcp \
+    && otto --lab unix tunnel add --hosts test1@eth2,test3@eth2,test2@eth2 --port 8080
+```
+
+## Options
+
+| Option | Type | Default | Description |
+| ------ | ---- | ------- | ----------- |
+| `--hosts` | `host[@iface],...` | required | Ordered, comma-separated path, two or more hosts, exactly as for [`otto tunnel add`](add.md). The first and last are the tunnel's ends. `@iface` picks which of a host's interfaces the tunnel uses. |
+| `--port` | integer | required | The service port you intend to tunnel: one port, not a list. It is checked on the first and last hop, and never bound. See [The service port and the scratch port](#the-service-port-and-the-scratch-port). |
+| `--protocol` | `tcp`, `udp` or `both` | `both` | Which protocols to check. `both` checks TCP, then UDP. Note the default differs from `tunnel add`'s `tcp`. Anything else is a usage error (exit 2). |
+| `--dest` | `host[@iface]` | none | Deliver the far end's traffic to this host instead, as with `tunnel add`. How much of that last leg can be proven depends on the host: see [Checking a `--dest`](#checking-a---dest). |
+| `--carrier` | carrier name | `socat` | The carrier the throwaway tunnel is built with. See [Custom carriers](../../extend/network-api.md#custom-tunnel-carriers). |
+| `--report` | path | none | Also write the full result as JSON to this path. See {doc}`../check-verdicts`. |
+| `--verbose`, `-v` | flag | off | Also print every probe's raw output. |
+
+`check` takes no `--idle-timeout`, `--exist-ok` or `--ensure`: those change
+how a real tunnel is kept, not whether the path can carry one.
 
 Each row of the result is a verdict: `pass`, `fail`, `unsupported`,
 `unmeasured` or `skipped`. What each means, the exit codes, the report file,
@@ -219,9 +259,9 @@ not measured`. Otto does not yet prove the payload on that last leg.
 This is `otto --lab unix tunnel check --hosts test1@eth2,test2@eth2,test3@eth2
 --port 15300`, on a path where everything works:
 
-% Captured from a real bed run on 2026-09-26: check_tunnel over the unix bed's
-% eth2 data plane (test1, test2, test3), rendered by tunnel_sections +
-% render_sections at width 120 with no colour, trailing spaces trimmed, never
+% Captured from a real bed run on 2026-09-26: `check_tunnel` over the unix bed's
+% eth2 data plane (test1, test2, test3), rendered by `tunnel_sections` +
+% `render_sections` at width 120 with no colour, trailing spaces trimmed, never
 % typed by hand, with proven.json at revision 2026-09-26.
 
 ```text
@@ -566,14 +606,51 @@ When to send one, and how, is on the known-good page:
 also holds the scratch port it built on, which proof a `--dest` got, and the
 sentence its `proven:` line printed.
 
+## Exit codes
+
+| Code | Meaning |
+| ---- | ------- |
+| `0` | Nothing failed: every cell is `pass`, `unmeasured` or `skipped`. A run where a hop lacks a tool exits 0 with every row `unmeasured`, so read the `proven:` line too. A dry run of a path otto accepts also exits 0. |
+| `1` | A cell is `fail` or `unsupported`, the path was refused (`cannot check tunnel …`), a host stopped answering mid-check, or `--report` could not be written. |
+| `2` | A usage error, such as an unknown `--protocol` or a malformed `--hosts` or `--dest`. Nothing was contacted. |
+
+```console
+$ otto --lab unix tunnel check --hosts test1@eth2,test2@eth2 --port 6001 --protocol sctp
+unknown protocol 'sctp'; valid: tcp, udp, both
+```
+
 ## From Python
 
-`otto.tunnel.check_tunnel(lab, hosts, port=P, protocol="both", dest=None,
-carrier="socat")` runs the same check and returns the `TunnelCheckReport` the
-CLI renders and `--report` writes. `hosts` is a list of `(host_id, iface)`
-pairs, with `None` for no interface, and `dest` is one such pair. Use it to
-check many paths from one script, one after another or concurrently: runs
-on hosts they share are safe (see [Cleanup and
+`check_tunnel` runs the same check and returns the `TunnelCheckReport` the CLI
+renders and `--report` writes. Its arguments are keyword-only. `hosts` is a
+list of `(host_id, iface)` pairs, with `None` for no interface, and `dest` is
+one such pair:
+
+```python
+from otto.lab import get_lab
+from otto.tunnel import check_tunnel
+
+report = await check_tunnel(
+    lab=get_lab(),
+    hosts=[("test1", "eth2"), ("test2", "eth2"), ("test3", "eth2")],
+    port=15300,
+    protocol="both",
+    dest=None,
+    carrier="socat",
+)
+print(report.ok)
+```
+
+Use it to check many paths from one script, one after another or
+concurrently: runs on hosts they share are safe (see [Cleanup and
 leftovers](#cleanup-and-leftovers)), and may share a `Lab` (see [Leftovers
 and concurrent checks](../check-verdicts.md#leftovers-and-concurrent-checks)).
 See the {doc}`API reference <../../api/tunnel>`.
+
+## See also
+
+- {doc}`add`, to build the tunnel once the path checks clean.
+- {doc}`endpoints`, for what each hop needs.
+- {doc}`../check-verdicts`, for the verdicts, the report file and the
+  proven-range labels.
+- {doc}`../link/check`, the same kind of survey for impairing a link.

@@ -74,15 +74,24 @@ that env (for example, the project's own .venv)
 Exit code 1. Run the command with an otto installed somewhere else, for example
 your project's own `.venv/` from the
 [recommended setup](../../installation.md#with-uv-recommended).
-{doc}`sync` refuses the same way, for the same reason. The error is
-`otto.env.EnvSelfRebuildError`.
+{doc}`sync` refuses the same way, for the same reason.
 
 ## `--dry-run` builds nothing
 
-`otto env create -n` validates and exits 0 without creating a virtualenv, the
-same way `otto init -n` scaffolds nothing. `env` is a lab-free command, and the
-dry-run seam stops lab-free commands before the command body runs — see
-{doc}`../dry-run`.
+`--dry-run` (`-n`) is a global option, so it goes before `env`:
+
+```console
+$ otto -n env create
+dry run: no command body was run and no device was contacted
+  would run: otto env create
+  lab: not loaded (lab-free command)
+```
+
+It exits 0 without creating a virtualenv, the same way `otto -n init`
+scaffolds nothing. `env` is a lab-free command, and the dry-run seam stops
+lab-free commands before the command body runs ({doc}`../dry-run`).
+`otto env create -n` is refused: `-n` after the subcommand is not one of its
+options.
 
 ## What it installs
 

@@ -60,8 +60,14 @@ $ otto env sync --otto '>=0.19,<0.20'
 - A version, such as `0.19.0`, means exactly that release.
 - A specifier, such as `'>=0.19,<0.20'`, lets uv pick the newest release that
   matches. Quote it, so the shell does not read `<` and `>`.
-- Anything else is refused before the environment is touched. That includes
-  `===`, a URL, a path, and a name such as `latest`.
+- Anything else is refused before the environment is touched, and the
+  command exits 1. That includes `===`, a URL, a path, and a name such as
+  `latest`:
+
+  ```console
+  $ otto env sync --otto latest
+  error: --otto 'latest' is not a version or a version specifier — give a version such as 0.19.0, or a specifier such as '>=0.19,<0.20'
+  ```
 
 The projects are installed as usual; only the otto step changes. The release
 comes from wherever uv looks, so the `--` arguments apply to it too: an

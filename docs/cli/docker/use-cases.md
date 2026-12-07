@@ -6,19 +6,22 @@ How projects declare a use-case, a named deployment they each contribute
 fragments to, and how otto merges the fragments into one compose stack. To
 deploy a first image step by step, see {doc}`first-deploy`.
 
-"Bring up `integration`" is one command whatever combination of projects is currently active. `otto docker
-compose up`, `compose down` and `compose build` all speak use-cases, and so
+A **use-case** is a name, such as `integration`, that several projects can
+deploy under together. "Bring up `integration`" is one command, whatever
+combination of projects is active: `otto docker compose up`, `compose down`,
+`compose build`, `compose ps` and `compose logs` all take a use-case, and so
 does the library API that instructions and tests import.
 
-The unit a project declares is not the whole use-case — it is a **fragment** of
-one. Every active project contributes the fragments it declares under the name,
-otto decides which fragments take part, assembles one env mapping, and runs
-**one** `docker compose up` on the parent over the merged file set. Which lab
-host the parent is, is {ref}`Which host <docker-which-host>`.
+What one project declares is not the whole use-case but a **fragment** of it.
+Every active project contributes the fragments it declares under the name.
+otto then decides which fragments take part, assembles one set of environment
+variables, and runs **one** `docker compose up` on the parent over the merged
+set of compose files. Which lab host the parent is, is described in
+{ref}`Which host <docker-which-host>`.
 
 The smallest declaration, one image, one compose file and one use-case, is
 shown in {ref}`First deploy <docker-first-deploy>`. A project that joins a
-cross-project use-case declares the same three tables, with the comments here:
+cross-project use-case declares the same three tables:
 
 ```toml
 # project-a/.otto/settings.toml
@@ -52,12 +55,42 @@ this page states how otto acts on them.
 
 ## Seeing what is declared before deploying anything
 
-`otto docker use-cases` is the inventory view. It contacts nothing, starts
-nothing, and creates no output directory, so it prints the same under
-`--dry-run` (see {doc}`../dry-run`). Like every `otto docker` verb it
-needs a lab selected (`--lab` or `OTTO_LAB`); without one it exits 2 before
-listing anything. The host column is the parent the rule picks in that lab
-({ref}`Which host <docker-which-host>`):
+`otto docker use-cases` lists the declared use-cases: each fragment, what it
+provides, the host it would land on, and the names of its environment
+variables.
+
+```text
+Usage: otto docker use-cases [OPTIONS] [use_case]
+```
+
+| Name | Type | Default | Description |
+| ---- | ---- | ------- | ----------- |
+| `USE_CASE` | text | every declared use-case | Show only this use-case. A name no active project declares exits 1, listing the declared ones. |
+| `-h`, `--help` | flag | | Show the help and exit. |
+
+It contacts nothing, starts nothing, and creates no output directory, so it
+prints the same under `--dry-run` (see {doc}`../dry-run`), and it does not run
+the reservation gate. Like every `otto docker` command it needs a lab
+(`--lab` or `OTTO_LAB`); without one it exits 2 before listing anything. The
+host column is the parent the rule picks in that lab
+({ref}`Which host <docker-which-host>`).
+
+For the {doc}`deliverable` example project, one fragment with four
+environment variables:
+
+```console
+$ otto --lab example_lab docker use-cases
+INFO     fleet of interest: 3 of 4 lab hosts (1 project(s), 0 excluded)
+                                        use-case deliverable
+┏━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┓
+┃ fragment                ┃ provides ┃ host        ┃ env keys                             ┃ status ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━┩
+│ docker-deliverable[api] │ -        │ docker-host │ EDGE_ADDR, EDGE_DATA_ADDR,           │        │
+│                         │          │             │ EDGE_VLAN, PARENT_ADDR               │        │
+└─────────────────────────┴──────────┴─────────────┴──────────────────────────────────────┴────────┘
+```
+
+A use-case with two projects competing to provide `edge`:
 
 ```console
 $ otto --lab unix docker use-cases integration
@@ -74,16 +107,19 @@ $ otto --lab unix docker use-cases integration
 docker: edge goes to project1 (priority 10); project2 (priority 0) stands down
 ```
 
-A `<project>[<handles>]` cell names one fragment: the project that declared it and
-the compose handles it contributes. Omit the argument to list every declared
-use-case.
+A `<project>[<handles>]` cell names one fragment: the project that declared it
+and the compose handles it contributes. A fragment that lost a provider
+competition is marked `displaced`, and the sentence under the table says who
+won.
 
-Env **key names** are listed, never values — a value can be a secret pulled
-from your shell.
+Environment variable **names** are listed, never values, because a value can be
+a secret taken from your shell. A name copied from your shell with `pass_env`
+is marked `(shell)`.
 
-The verb reports rather than raises: a lab whose parent the rule cannot pick
-prints its refusal in place of the host on every use-case (the refusal is
-lab-wide), and the listing still exits 0.
+The command reports rather than refuses: a lab whose parent the rule cannot
+pick prints its refusal under every use-case (the refusal is lab-wide), and
+the listing still exits 0. With no use-case declared at all, it says so and
+exits 0.
 
 ## Env templating: the compose side and the otto side
 
@@ -378,8 +414,7 @@ launcher: a `down` that names services (`stop` and `rm`), `otto docker compose
 ps` and `logs`, the label-only `down` when the staging is gone, otto's own
 `docker` probes and the `docker exec` behind each container host. A
 `DOCKER_HOST` or `DOCKER_CONTEXT` in the mapping therefore moves only the
-commands above it; everything else talks to the parent's default daemon
-([#749](https://github.com/ludachrish3/otto-sh/issues/749)).
+commands above it; everything else talks to the parent's default daemon.
 
 otto passes no `--env-file`, so compose falls back to its own `.env` lookup,
 below the mapping, exactly as compose typed by hand on the parent would:
@@ -767,20 +802,16 @@ would run under, not a description of them. The launcher shows each key with
 its value replaced by `<redacted>`: the preview is printed and logged, and the
 mapping can carry secrets.
 
-```console
-$ otto --lab unix --dry-run docker compose up integration
-'deploy(integration)' was not run on host 'test3': this is a dry run, which
-contacts no device. … Resolved plan: test3 <- project1[core,edge], project2[core].
-Displaced: edge goes to project1 (priority 10); project2 (priority 0) stands down.
-Fragment env keys: ['EDGE_ADDR']. No image was built, no file was staged and
-no container was started. The adapters ran (plain data; the only thing one may
-write is its own scratch dir), so this is the command itself, not a
-description of it. On test3, with the env launcher `exec env
-'EDGE_ADDR=<redacted>' "$@"` (values redacted), would run: sh
-/tmp/otto-docker-vagrant/unix-integration-vagrant/compose/otto-env.sh docker
-compose -p unix-integration-vagrant -f …/core.yml -f …/edge.yml -f …/core.yml
-up -d --remove-orphans
+This is the preview for the {doc}`deliverable` example project:
+
+```{literalinclude} ../../examples/docker-deliverable/output/compose-up-dry-run.txt
+:language: console
 ```
+
+The plan reads in this order: the fragments placed on each host
+(`docker-host <- docker-deliverable[api]`), a `Displaced:` sentence when a
+provider competition excluded a fragment, the environment variable names, and
+then the env launcher and the compose command.
 
 `otto docker use-cases` answers a different question — what is *declared* —
 and this answers what *would happen*.

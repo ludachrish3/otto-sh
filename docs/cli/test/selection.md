@@ -3,7 +3,8 @@
 *Reference.*
 
 How `otto test` picks the tests to run from its names and `-m`, across every
-project in the run. For which projects take part, see {doc}`../projects`.
+project in the run. For the command's options, see {doc}`index`; for which
+projects take part, see {doc}`../projects`.
 
 A project that does not take part in the run is not searched and not
 listed; [what the command says about it](../projects.md#tests-and-listings-search-only-the-active-projects)
@@ -21,10 +22,24 @@ collects them:
 | `TestDevice::test_reboot` | `test_reboot` in every class named `TestDevice` |
 
 ```bash
-otto test test_login                    # every test named test_login
-otto test TestB::test_login test_plain  # one class's test_login, and a plain function
-otto test TestDevice -m slow            # TestDevice's tests that are marked slow
-otto test -m "not integration"          # every test the marker expression selects
+otto --lab my_lab test test_login                    # every test named test_login
+otto --lab my_lab test TestB::test_login test_plain  # one class's test_login, and a plain function
+otto --lab my_lab test TestDevice -m slow            # TestDevice's tests that are marked slow
+otto --lab my_lab test -m "not slow"                 # every test the marker expression selects
+```
+
+To check what a selection runs before you run it, give the same names to
+`--list-tests`, which needs no lab. In a project made with `otto init`, a
+class name selects both of its tests:
+
+```console
+$ otto test --list-tests TestExample
+demo 0.1.0
+└── test_example.py
+    └── TestExample
+        ├── test_logs_message
+        └── test_expect_and_artifacts
+no lab selected, showing every project; -l <lab> narrows
 ```
 
 - **Parametrized tests match by their base name.** `test_interface_up`
@@ -39,8 +54,10 @@ otto test -m "not integration"          # every test the marker expression selec
   silent empty run:
 
   ```text
-  Invalid value for NAMES: no collected test matches: 'test_rebot' (did you mean: test_reboot?)
+  Invalid value for NAMES: no collected test matches: 'TestExampel' (did you mean: TestExample?)
   ```
+
+  It exits 2, and no test runs in any project.
 
 File paths and full pytest test IDs are not names.
 
@@ -203,3 +220,9 @@ How the cache and the background process work is on
 {doc}`../../architecture/subsystems/completion-cache` ("The test-names cache").
 For the exact, fully expanded list of what a selection runs,
 `otto test --list-tests` prints every collected test.
+
+## See also
+
+- {doc}`index`: every `otto test` option, exit codes and errors.
+- {doc}`../projects`: which projects take part in a run.
+- {doc}`../cache/index`: the caches otto keeps, and how to clear them.

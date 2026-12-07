@@ -2,9 +2,9 @@
 
 *Reference.*
 
-Run your projects' pytest tests, chosen by name or by marker expression. To
-write a test, see {doc}`../../setup/writing-tests`. More on `otto test`:
-{doc}`selection`.
+Run your projects' pytest tests, chosen by name, by marker expression or all
+at once. To write a test, see {doc}`../../setup/writing-tests`; for how names
+match, see {doc}`selection`.
 
 Each [project](../../overview.md#projects-project-roots-and-ottopath)
 keeps a `.otto/settings.toml` at its project root, and its **test
@@ -14,7 +14,8 @@ always does: by default every `test_*.py` file in them, with its
 `Test`-prefixed classes and `test_`-prefixed functions.
 
 `otto test` is one command: the tests to run are positional name
-arguments, and `--list-tests` lists what they select.
+arguments, `--all` runs every test, and `--list-tests` shows what a selection
+would run.
 
 ## `otto test --help`
 
@@ -29,8 +30,15 @@ The capture comes from the docs' example project, `acme`, so its flags are
 ## Synopsis
 
 ```text
-otto test [OPTIONS] [NAMES...]
-otto test --all [OPTIONS]
+otto test [OPTIONS] [NAMES...]...
+```
+
+In practice you use one of these forms:
+
+```text
+otto --lab LAB test [OPTIONS] NAMES...
+otto --lab LAB test [OPTIONS] -m EXPR [NAMES...]
+otto --lab LAB test --all [OPTIONS]
 otto test --list-tests [NAMES...] [--markers EXPR]
 otto test --list-markers
 ```
@@ -49,7 +57,8 @@ otto test --list-markers
   `otto test --firmware 2.1 TestDevice` are the same command.
 - **`--help` and the `--list-*` flags** answer and exit before that check, so
   they need no name. `--list-tests` and `--list-markers` also need no
-  `--lab`: they read what pytest collects from the test files. Without one
+  `--lab`: they read what pytest collects from the test files. A run does
+need `--lab`. Without one
   they show every project that `-E` has not switched off and say so ({ref}`project-scope-active`); with
   `--lab` they show only the projects active for that lab and contact no host.
 - **Global options go before `test`.** `--lab`, `-n` (dry run) and
@@ -124,11 +133,11 @@ under Extend.
 | `--list-tests` | | List what the names and `--markers` select, grouped by project, module and class, and exit |
 | `--list-markers` | | List each project's own markers, then otto's built-in markers and pytest's and its plugins', and exit |
 | `--all` | | Run every test of every project that takes part; takes no names and no `--markers` ({ref}`run-every-test`) |
-| `--markers, -m EXPR` | `""` | Pytest marker expression (e.g. `"not integration"`). Narrows the named tests, or selects on its own when no name is given |
-| `--random / --no-random` | on | Shuffle test order (pytest-randomly); the seed is logged at session start. `--no-random` runs tests in collection order |
+| `--markers, -m EXPR` | `""` | Pytest marker expression, such as `"not slow"`. Narrows the named tests, or selects on its own when no name is given |
+| `--random / --no-random` | on | Shuffle test order (pytest-randomly); the seed is logged at session start. `--no-random` runs tests in source order |
 | `--seed N` | drawn | Fix the random-order seed to reproduce a previous run's order (implies `--random`; refused with `--no-random`) |
 | `--iterations, -i N` | `0` | Repeat each test N times in one setup/teardown cycle |
-| `--duration, -d SECONDS` | `0` | Repeat tests for SECONDS in one setup/teardown cycle |
+| `--duration, -d N` | `0` | Repeat tests for SECONDS in one setup/teardown cycle |
 | `--threshold FLOAT` | `100.0` | Minimum per-test pass rate percent when repeating with `--iterations`/`--duration` (0-100) |
 | `--results PATH` | auto | JUnit XML output path |
 | `--cov / --no-cov` | auto | Collect gcov coverage from remotes after the run; with neither flag, on when a product built with coverage counters is found ({ref}`coverage-tristate`) |
@@ -161,18 +170,26 @@ class's validation stops the run with exit code 2 before any test runs.
 the names and `--markers` select, grouped by project, module and class. Each
 parametrization is listed:
 
-```text
-$ otto test --list-tests TestDevice
-project1 1.0.0
-└── test_device.py
-    └── TestDevice
-        ├── test_device_reachable
-        ├── test_firmware_version
-        ├── test_management_plane
-        ├── test_interface_state
-        ├── test_interface_up[eth0]
-        ├── test_interface_up[eth1]
-        └── test_interface_up[mgmt0]
+```console
+$ otto test --list-tests
+demo 0.1.0
+└── test_example.py
+    ├── TestExample
+    │   ├── test_logs_message
+    │   └── test_expect_and_artifacts
+    └── test_example_function
+no lab selected, showing every project; -l <lab> narrows
+```
+
+Give names to see what they select. A bare test name matches it in any class:
+
+```console
+$ otto test --list-tests test_logs_message
+demo 0.1.0
+└── test_example.py
+    └── TestExample
+        └── test_logs_message
+no lab selected, showing every project; -l <lab> narrows
 ```
 
 With no names and no `--markers` it lists every collected test of the
@@ -194,25 +211,22 @@ the registered options exactly as a real run would, so a bad value fails the
 same way, and prints what the run would do, then the tests the run would
 run:
 
-```text
-$ otto --lab unix -n test -m integration TestDevice
+```console
+$ otto --lab example_lab -n test TestExample
+INFO     [DRY RUN] Commands and file transfers will be skipped. No device will be
+         contacted.
 dry run: no command body was run and no device was contacted
-  would run: otto test TestDevice --markers integration
+  would run: otto test TestExample
   options:
-    ProjectOptions: device_type='router', lab_env='staging'
-    DeviceTestOptions: firmware='latest', check_interfaces=True
-  lab: unix (7 hosts)
+    ProjectOptions: demo_message='hello from demo'
+    SuiteOptions: demo_note='message.txt'
+  lab: example_lab (2 hosts)
 dry run: pytest collected these tests; nothing ran
-project1 1.0.0
-└── test_device.py
-    └── TestDevice
-        ├── test_device_reachable
-        ├── test_firmware_version
-        ├── test_management_plane
-        ├── test_interface_state
-        ├── test_interface_up[eth0]
-        ├── test_interface_up[eth1]
-        └── test_interface_up[mgmt0]
+demo 0.1.0
+└── test_example.py
+    └── TestExample
+        ├── test_logs_message
+        └── test_expect_and_artifacts
 ```
 
 The test list is the run's own pytest collection, with `--collect-only`: the
@@ -245,7 +259,7 @@ otto --lab my_lab test --no-random TestDevice      # collection order
 ```
 
 `--seed` implies `--random`; combining it with `--no-random` is a usage
-error.
+error (exit 2).
 
 ### Where a run's files go
 
@@ -407,6 +421,44 @@ two panels, one above the other, for the markers no project owns:
   with provide, such as `parametrize`, `skipif` and `asyncio`, once however
   many projects know them.
 
+In a project made with `otto init`, which registers no markers of its own,
+the listing looks like this. The **pytest and plugins** panel depends on the
+plugins installed in your environment, so yours differs:
+
+```console
+$ otto test --list-markers
+ ╭────────────── demo 0.1.0 ──────────────╮  ╭─────────── otto (built in) ────────────╮
+ │                                        │  │                                        │
+ │ (none of its own)                      │  │ • ensure(*steps): converge the lab     │
+ │                                        │  │ through STEPS, in order, before        │
+ ╰────────────────────────────────────────╯  │ the test body — steps: installed,      │
+                                             │ uninstalled, clean; or the single      │
+                                             │ step none (touch nothing). The         │
+                                             │ closest marker (test, then class,      │
+                                             │ then module) replaces the whole        │
+                                             │ path; an unmarked test converges       │
+                                             │ nothing.                               │
+                                             │ • retry(n): re-run a failed test       │
+                                             │ body until it passes, n TOTAL          │
+                                             │ attempts (retry(2) = one retry);       │
+                                             │ the body must be idempotent            │
+                                             │                                        │
+                                             ╰────────────────────────────────────────╯
+                                             ╭────────── pytest and plugins ──────────╮
+                                             │                                        │
+                                             │ • anyio                                │
+                                             │ • asyncio                              │
+                                             │ • parametrize                          │
+                                             │ • skip                                 │
+                                             │ • skipif                               │
+                                             │ • timeout                              │
+                                             │ • xfail                                │
+                                             │   ...                                  │
+                                             ╰────────────────────────────────────────╯
+
+no lab selected, showing every project; -l <lab> narrows
+```
+
 The listing reads what pytest recorded when it last collected each project's
 tests. When a project's test-name cache must be collected whole (the first
 time, for instance; see [What the cache can't follow](selection.md#what-the-cache-cant-follow)),
@@ -435,3 +487,76 @@ run:
 : Run a test, class or module on an event loop of its own (`"class"`,
   `"module"` or `"function"`) instead of the run's one loop; see
   {doc}`../../setup/host-scopes`.
+
+## Exit codes
+
+| Code | Meaning |
+| ---- | ------- |
+| `0` | Every selected test passed, or a listing, dry run or `--help` finished. |
+| `1` | A test failed, or a setup or teardown errored. |
+| `2` | A usage error: no name, `-m` or `--all`; `--all` with names or `-m`; an unknown test name; `--seed` with `--no-random`; a bad option value; or no `--lab`. |
+| `3` | A repeated run (`--iterations` or `--duration`) fell below `--threshold` ([Repeating a test](#repeating-a-test)). |
+| `4` | pytest's usage-error code, which `--monitor` and `--monitor-hosts` also use when nothing can be sampled ([Monitoring a run](#monitoring-a-run)). |
+| `5` | pytest collected no tests. |
+| `130`, `143` | Stopped by `Ctrl+C` (SIGINT) or SIGTERM. |
+
+{doc}`../exit-codes` lists the codes every command shares.
+
+## Common errors
+
+A bare `otto test` runs nothing:
+
+```console
+$ otto --lab example_lab test
+Usage: otto test [OPTIONS] [NAMES...]...
+Try 'otto test -h' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────────────╮
+│ otto test needs a test name, -m EXPR, or --all to run every test (see otto test      │
+│ --help)                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+`--all` takes no names and no `-m`:
+
+```console
+$ otto --lab example_lab test --all -m slow
+Usage: otto test [OPTIONS] [NAMES...]...
+Try 'otto test -h' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────────────╮
+│ --all runs every test: give it no test names and no -m                               │
+╰──────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+A name that matches no collected test is refused, with a suggestion when one
+is close:
+
+```console
+$ otto --lab example_lab -n test TestExampel
+...
+Usage: otto test [OPTIONS] [NAMES...]...
+Try 'otto test -h' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────────────╮
+│ Invalid value for NAMES: no collected test matches: 'TestExampel' (did you mean:     │
+│ TestExample?)                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+`--seed` with `--no-random` is refused:
+
+```console
+$ otto --lab example_lab test --seed 3 --no-random --all
+Usage: otto test [OPTIONS] [NAMES...]...
+Try 'otto test -h' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────────────╮
+│ Invalid value: --seed cannot be combined with --no-random: a --seed with nothing to  │
+│ --seed                                                                               │
+╰──────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+## See also
+
+- {doc}`selection`: how names and `-m` select tests, and how names complete.
+- {doc}`../../setup/writing-tests`: write a test.
+- {doc}`../exit-codes`: what each exit code means.
+- {doc}`../monitor/index`: review a `--monitor` capture.
+- {doc}`../dry-run`: what a dry run shows.

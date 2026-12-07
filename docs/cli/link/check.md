@@ -6,20 +6,18 @@ Find out which of otto's impairment features work on the hosts that would
 impair one link, in a sandbox or on the link itself. To apply an impairment,
 see {doc}`impair`.
 
+## Synopsis
+
+```text
+Usage: otto link check [OPTIONS] {link}
+
+Survey this link's hosts' netem support (sandbox pass; --live adds the real link).
+```
+
 ```text
 otto link check <link> [--live] [--feature <name>[,<name>...]] [--from <host>]
-                        [--report <path>] [--verbose]
+                       [--report <path>] [--verbose]
 ```
-
-```bash
-otto --lab unix link check edge --report check.json
-otto --lab unix link check edge --from test1 --live
-otto --lab unix link check edge --feature "delay,port range"
-otto -n --lab unix link check edge --live
-```
-
-Nothing is written unless you pass `--report`, so pass it the first time:
-the file is what you attach if a row turns out to need a report.
 
 A link is a route between two lab hosts, declared in `lab.json` (see
 {doc}`index`); `otto link list` shows every link and its id. otto impairs a
@@ -35,20 +33,57 @@ measures whether the feature did what it should. Your interfaces are not
 touched. `--live` then repeats the features a real interface can change on
 the link itself.
 
-It's a survey of one link, not a CI gate. It takes host time, runs privileged
-commands, and a busy host can leave rows `unmeasured`: no evidence either
-way (see {doc}`../check-verdicts`). The
-sandbox pass spends about 20 seconds per host pinging, transferring and
-waiting on the `expire` row, plus a round trip for every command otto sends.
+It is a survey of one link, not a CI gate. It takes host time, runs
+privileged commands, and a busy host can leave rows `unmeasured`: no evidence
+either way (see {doc}`../check-verdicts`). The sandbox pass spends about
+20 seconds per host pinging, transferring and waiting on the `expire` row,
+plus a round trip for every command otto sends.
 
-| Option | Description |
-| ------ | ----------- |
-| `<link>` (argument) | Link id or name. Tab-completes from the loaded lab. |
-| `--live` | After the sandbox, run a short real impair, measure, repair cycle on the link. See [Checking the real link](#checking-the-real-link---live). |
-| `--feature` | Check only these features, comma-separated: `read-back`, `delay`, `jitter`, `loss`, `duplicate`, `reorder`, `corrupt`, `rate`, `port range`, `side`, `expire`. Quote the list if it contains `port range`. `read-back` always runs, because every other verdict depends on otto reading back what it wrote. An unknown name is a usage error (exit 2). |
-| `--from` | Check only the direction that starts at this host, which must be one of the link's two endpoints. Both directions by default. |
-| `--report` | Also write the full result as JSON to this path. See {doc}`../check-verdicts`. |
-| `--verbose`, `-v` | Also print every probe's raw output. |
+## Examples
+
+Survey both directions of `edge` and keep the full result:
+
+```console
+$ otto --lab unix link check edge --report check.json
+```
+
+Nothing is written unless you pass `--report`, so pass it the first time: the
+file is what you attach if a row turns out to need a report.
+
+Check one direction, then also impair, measure and repair the real link:
+
+```console
+$ otto --lab unix link check edge --from test1 --live
+```
+
+Check only two features (quote the list when it contains `port range`):
+
+```console
+$ otto --lab unix link check edge --feature "delay,port range"
+```
+
+Show every probe's raw output under each row:
+
+```console
+$ otto --lab unix link check edge --feature rate -v
+```
+
+Preview the plan, including the scratch resources it would use:
+
+```console
+$ otto -n --lab unix link check edge --from test1 --live --feature delay,rate
+```
+
+## Arguments and options
+
+| Option | Type | Default | Description |
+| ------ | ---- | ------- | ----------- |
+| `<link>` | text | required | Link id or name. Tab-completes from the selected lab. |
+| `--live` | flag | off | After the sandbox, run a short real impair, measure, repair cycle on the link. See [Checking the real link](#checking-the-real-link---live). |
+| `--feature` | comma-separated names | every feature | Check only these features: `read-back`, `delay`, `jitter`, `loss`, `duplicate`, `reorder`, `corrupt`, `rate`, `port range`, `side`, `expire`. Quote the list if it contains `port range`. `read-back` always runs, because every other verdict depends on otto reading back what it wrote. |
+| `--from` | host id | both directions | Check only the direction that starts at this host, which must be one of the link's two endpoints. |
+| `--report` | path | none | Also write the full result as JSON to this path. See {doc}`../check-verdicts`. |
+| `--verbose`, `-v` | flag | off | Also print every probe's raw output. |
 
 Each row of the result is a verdict: `pass`, `fail`, `unsupported`,
 `unmeasured` or `skipped`. What each means, the exit codes, the report
@@ -65,9 +100,22 @@ when the link names an in-path middlebox, on that middlebox (see
 `--from`), and an in-path link checks only the middlebox. `--live` also runs
 probes on the link's two endpoints.
 
-If otto can't impair the link at all, the check stops there and reports the
-refusal as its result (exit 1). One case is an end with no interface whose
-route otto cannot read (see
+Every host the check runs a command on must be marked `"netem_capable":
+true` in `lab.json` (see
+[Which hosts otto impairs](index.md#which-hosts-otto-impairs)). For the
+sandbox pass that is each host it checks; `--live` also runs commands on both
+endpoints, so it needs both flagged, even on an in-path link.
+
+If otto can't impair the link at all, the check stops there, reports the
+refusal as its result, writes it to `--report` if you asked for one, and
+exits 1:
+
+```console
+$ otto --lab unix link check edge --live
+cannot check link edge: host 'test2' is not marked netem_capable; add "netem_capable": true to its entry in lab 'unix'
+```
+
+Another case is an end with no interface whose route otto cannot read (see
 [When otto cannot pick](index.md#when-otto-cannot-pick)); the hint says to
 declare the link in `lab.json` with an interface on each endpoint (see
 {ref}`lab-links` in {doc}`../../configuration/lab-config`).
@@ -412,17 +460,17 @@ lines appear only when a requested row needs them (`rate`, `port range`,
 `side`).
 
 For an in-path link the plan can't name the middlebox's interfaces, since
-they're resolved from its live address table, and it says so
-(`<resolved at run time>`). An end placed by its route reads
-`<route netdev>`, and a line says the lookup was not run:
+they're resolved from its live address table, and it says so (`placement on
+middlebox test3: resolved from its live address table at run time`). An end
+placed by its route reads `<route netdev>`, and a line says the lookup was not
+run:
 
 ```text
   placement a->b on test1/<route netdev>
   not checked: a->b on test1: interface not checked: it is resolved from 'ip route get 10.10.202.12' on the host, which a dry run does not run
 ```
 
-A refused link is still refused, because
-refusal needs no device. `--report` writes nothing in a dry run, and the
+A refused link is still refused, because refusal needs no device. `--report` writes nothing in a dry run, and the
 output says so. See {doc}`../dry-run` for what every command's dry run
 promises.
 
@@ -551,11 +599,44 @@ wrong. [Send a report](#sending-a-report).
 When to send one, and how, is on the known-good page:
 [Sending a report](../known-good.md#sending-a-report).
 
+## Exit codes
+
+| Code | Meaning |
+| ---- | ------- |
+| `0` | Nothing failed: every cell is `pass`, `unmeasured` or `skipped`. Read the `unmeasured` and `skipped` cells anyway (see {doc}`../check-verdicts`). A dry run of a link otto accepts also exits 0. |
+| `1` | A cell is `fail` or `unsupported`, the link was refused (the refusal is the result, in a dry run too), a host stopped answering mid-check, `--report` could not be written, or the link or `--from` host is unknown. |
+| `2` | A usage error: an unknown `--feature` name, or a `--feature` that names nothing. |
+
+An unknown feature names the valid ones:
+
+```console
+$ otto --lab unix link check edge --feature bogus
+unknown feature(s) 'bogus'; valid: read-back, delay, jitter, loss, duplicate, reorder, corrupt,
+rate, port range, side, expire
+```
+
 ## From Python
 
-`otto.link.check_link(lab, "edge", live=False, features=None,
-from_host=None)` runs the same check and returns the `LinkCheckReport` the
-CLI renders and `--report` writes. To run several at once, give each its
-own `Lab` (see [Leftovers and concurrent
+`check_link` runs the same check and returns the `LinkCheckReport` the CLI
+renders and `--report` writes. Its arguments are keyword-only:
+
+```python
+from otto.lab import get_lab
+from otto.link import check_link
+
+report = await check_link(lab=get_lab(), ident="edge", live=False, features=["delay", "rate"])
+print(report.ok)
+```
+
+`from_host="test1"` checks one direction, as `--from` does. To run several
+checks at once, give each its own `Lab` (see [Leftovers and concurrent
 checks](../check-verdicts.md#leftovers-and-concurrent-checks)). See the
 {doc}`API reference <../../api/link>`.
+
+## See also
+
+- {doc}`impair`, to apply what the check proved works.
+- {doc}`../check-verdicts`, for the verdicts, the report file and the
+  proven-range labels.
+- {doc}`../known-good`, for the versions otto has been proven on.
+- {doc}`../tunnel/check`, the same survey for a tunnel path.
