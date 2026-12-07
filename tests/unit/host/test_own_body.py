@@ -28,7 +28,13 @@ from tests._fixtures.interactive_shell import SHELLS
 from tests.unit.host.test_frame_shell_portability import FRAME_EDGE_CASES
 
 M = SessionMarkers.for_session(session_id="0" * 12)
-W = "( \\unalias -a 2>&- || :; \\eval '{}' )"
+W = (
+    r"( \unalias -a 2>&- || :; "
+    r"case ${BASH_VERSION-}${ZSH_VERSION-}${KSH_VERSION-} in '') "
+    r"""\trap '\trap - INT; \kill -INT $(exec sh -c "echo \$PPID")' INT;; esac; """
+    r"\eval '{}' )"
+)
+"""The own-command wrapper, spelled out; ``{}`` is the quoted body (filled by ``replace``)."""
 
 _ALIASES = "alias rm='rm -i'; alias ls='LS_COLORS=di=1 ls --color=always'\n"
 _EXEC = ExecInput(stdin_eof=True, restore=ExecRestore.BASELINE)
@@ -47,12 +53,12 @@ _EXEC = ExecInput(stdin_eof=True, restore=ExecRestore.BASELINE)
     ],
 )
 def test_the_bash_frames_wrap_an_own_command_in_a_quoted_eval(frame, cmd, body):
-    assert frame.own_body(cmd=cmd) == W.format(body)
+    assert frame.own_body(cmd=cmd) == W.replace("{}", body)
 
 
-def test_the_wrapper_costs_35_plus_3_per_quote():
+def test_the_wrapper_costs_166_plus_3_per_quote():
     for cmd in ("x", "a'b", "''", "it's 'q'"):
-        assert len(BashFrame().own_body(cmd=cmd)) - len(cmd) == 35 + 3 * cmd.count("'")
+        assert len(BashFrame().own_body(cmd=cmd)) - len(cmd) == 166 + 3 * cmd.count("'")
 
 
 @pytest.mark.parametrize("frame", [ZephyrFrame(), RawFrame()])
@@ -267,3 +273,39 @@ def test_a_shell_whose_unalias_fails_carries_on(name, tmp_path):
         first="unalias() { return 127; }\n",
     )
     assert _result(frame, out) == ("ok", 0)
+
+
+_WAITS_FOR_ITS_COMMAND = frozenset({"bash", "zsh", "ksh", "mksh"})
+"""The shells :data:`~otto.host.command_frame.OWN_INT_REARM` leaves alone (#1717)."""
+
+
+def _rearms(name: str, home: Path) -> bool:
+    """Whether shell *name* is one the rearm applies to: none of its version variables is set."""
+    probe = 'echo "<${BASH_VERSION-}${ZSH_VERSION-}${KSH_VERSION-}>"\n'
+    return "<>" in _piped(name, home, probe, first="")
+
+
+def test_the_rearm_skips_exactly_the_shells_that_wait_for_their_command(tmp_path):
+    """The gate's spelling reads each shell of the matrix as the frame's docstring says."""
+    for name in _NAMES:
+        expected = name not in _WAITS_FOR_ITS_COMMAND
+        if name != "sh":  # /bin/sh is whichever shell the runner links there
+            assert _rearms(name, tmp_path) is expected, name
+
+
+@pytest.mark.parametrize("exec_", [False, True], ids=["run", "exec"])
+@pytest.mark.parametrize("name", _NAMES)
+def test_an_owned_command_sees_the_int_rearm_only_where_it_applies(name, exec_, tmp_path):
+    """Inside the wrapper the INT trap is set where the rearm applies; the session never gets it."""
+    frame = _frame_for(name)
+    out = _piped(
+        name,
+        tmp_path,
+        _payload(frame, "trap", exec_=exec_, owned=True),
+        _payload(frame, "trap", exec_=exec_, owned=False),
+    )
+    inside, code = _result(frame, out, exec_=exec_)
+    assert code == 0
+    assert ("kill -INT $(exec sh" in inside) is _rearms(name, tmp_path), inside
+    after = out[frame.end_pattern(M).search(out).end() :]
+    assert "kill -INT $(exec sh" not in after, after
