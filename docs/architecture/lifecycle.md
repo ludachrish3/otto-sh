@@ -43,15 +43,21 @@ digraph lifecycle {
 }
 ```
 
-The teardown node's "exit code derived from the Result" is newer than the
-rest of that picture: a command's return value became the process exit code
-only once the leaf-invoke wrapper took over rendering. The seam is
+The teardown node's "exit code derived from the Result" happens at one seam,
 `render_leaf_value` in `otto/cli/invoke.py`, which runs on the value the
-lifecycle bridge awaited. A returned `Result` supplies its own `exit_code`.
-`None` — what every side-effect-only first-party leaf returns — renders
-**nothing** and exits `0`, unless the leaf installed a `RenderPolicy` with a
-`none_message`; a `bool` prints and exits `0`/`1` for `True`/`False`, and any
-other value prints as-is and exits `0` ({ref}`cli-return-values`).
+lifecycle bridge awaited:
+
+| The leaf returns | The CLI prints | Exit code |
+| --- | --- | --- |
+| a `Result` that is ok | the result | `0` |
+| a `Result` that failed | the failure | its `exit_code` ({doc}`utilities/results`) |
+| a `Result` whose status is `NotRun` (a dry run declined the command) | a note that the command was not run | `0`, though `NotRunResult.exit_code` is `255` |
+| a `CliReport` | its `__otto_cli_report__()` text, as plain text | `0` |
+| `None` (every side-effect-only first-party leaf) | nothing, or the `none_message` of the leaf's `RenderPolicy` | `0` |
+| a `bool` | the value | `0` for `True`, `1` for `False` |
+| any other value | the value as it is | `0` |
+
+{ref}`cli-return-values` has the user-facing version of this table.
 
 The front door looks like this — and every terminal block in these docs is
 **captured from the real CLI at build time** (a scaffolded demo project, real

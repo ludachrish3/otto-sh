@@ -5,27 +5,26 @@ pipeline that observes the lab rather than commanding it, careful about two
 hazards: polluting the logs it observes through, and writing a database onto
 a filesystem that can't take it.
 
-```{admonition} Frontend: React, not vanilla JS
+```{admonition} The pieces at a glance
 :class: note
 
-The monitor backend was reworked behind a stable
-{class}`~otto.monitor.collector.MetricCollector` facade: the collector
-decomposes into `store`/`db`/`broadcast` modules — joined by `session` (a
-run's identity and lab snapshot) and `export` (the `format:1` producer) —
-dashboard metadata is typed `TabSpec`/`ChartSpec` models — each chart
-carrying an optional `max_series` cap (default 8 series; `None` uncaps it,
-as the CPU chart does) — reshaped into each session's `SessionMeta` for the
-`GET /api/monitor_sessions`/`GET /api/stream` wire (spec 2026-07-12
-monitor-live-streaming), and a project-level `register_parsers()` joins the
-per-host registry. The dashboard itself was ported from a single vanilla-JS
-file to a React + Vite
-+ TypeScript single-page app (`web/`, built to `static/dist/`) behind the
-same observable surface, and later gained a real live producer: both live
-and review boot through the same `/api/monitor_sessions` endpoint, and a
-live tab keeps growing via `/api/stream` SSE fragments rather than
-reloading. See {doc}`../../contributing` for the frontend dev workflow
-(`make web-dev`) — `tests/e2e/monitor/dashboard/` pins the exact
-ids/classes/behaviors that must survive any further change to either side.
+The backend sits behind one facade,
+{class}`~otto.monitor.collector.MetricCollector`, which delegates to the
+`store`, `db` and `broadcast` modules, joined by `session` (a run's identity
+and lab snapshot) and `export` (the `format:1` producer). Dashboard metadata
+is typed: `TabSpec` and `ChartSpec` models, each chart carrying an optional
+`max_series` cap (`DEFAULT_MAX_SERIES_PER_CHART`, 8 series; `None` uncaps it,
+as the CPU chart does), reshaped into each session's `SessionMeta` for the
+`GET /api/monitor_sessions` and `GET /api/stream` wire. Parsers register per
+host (`register_host_parsers`) or project-wide (`register_parsers`).
+
+The dashboard is a React + Vite + TypeScript single-page app (`web/`, built
+to `static/dist/`). Live and review mode boot through the same
+`/api/monitor_sessions` endpoint, and a live tab keeps growing through
+`/api/stream` server-sent-event (SSE) fragments rather than reloading. See
+{doc}`../../contributing` for the frontend development workflow
+(`make web-dev`); `tests/e2e/monitor/dashboard/` pins the ids, classes and
+behaviors that must survive any change to either side.
 ```
 
 ```{graphviz}
@@ -52,8 +51,8 @@ digraph monitor {
 **One library.** `otto monitor`, `otto test --monitor` and the `monitor`
 fixture all go through {class}`~otto.monitor.session.MonitorSession`, which
 owns a run's identity, lab snapshot, collector and archive; the CLI leaf
-modules only parse, call the library and translate its errors to exit codes. {func}`~otto.monitor.live.run_live`
-is the lab-aware `otto monitor --live`, {func}`~otto.monitor.review.serve_review`
+modules only parse, call the library and translate its errors to exit codes.
+{func}`~otto.monitor.live.run_live` is the lab-aware `otto monitor --live`, {func}`~otto.monitor.review.serve_review`
 the review path, and {func}`~otto.monitor.tls.resolve_monitor_tls` the TLS
 resolution. The package quick start is the worked example.
 
@@ -92,7 +91,7 @@ human sets, and otto's own tests drive it as fast as 0.01 s against fake
 hosts.
 
 **Events.** Tests stamp markers onto the same timeline, so "CPU spiked" and
-"test_load started" correlate. Under `otto test --monitor`, every test, class
+"`test_load` started" correlate. Under `otto test --monitor`, every test, class
 or plain function, gets a start and an end mark automatically; a test marks
 its own moments with `monitor.event(...)` through the `monitor` fixture
 ({class}`~otto.suite.monitor_fixture.MonitorHandle`), which can also start a
@@ -111,8 +110,8 @@ document's `format`. The server stamps its own clock as `observed_at` on every
 fragment, on each session of the live snapshot and, as the
 `X-Otto-Observed-At` header, on every event-mutation response and every
 `/api/monitor_sessions` answer, in both modes (only a live stamp moves the
-dashboard's horizon; a review stamp orders event changes). That answer also names the source it was read from by its
-token (`X-Otto-Source`, also reported by `GET /api/mode`), and every event
+dashboard's horizon; a review stamp orders event changes). That answer also
+names the source it was read from by its token (`X-Otto-Source`, also reported by `GET /api/mode`), and every event
 write sends the token back: a live write without it, or with another, is
 refused as `source_changed`. The refusal carries the source the server serves
 now, and the tab moves onto it (`admitSource` in `web/src/data/source.ts`),
@@ -131,8 +130,9 @@ server from a real one that refused the first stream; see
 that opened is an otto server, so a `GET /api/mode` or a snapshot that fails
 is retried through the stream's reconnect, with Import withheld until a mode
 answers. Once `/api/mode` has answered, the source it names decides Import (a
-live or `.db` URL never offers it) even before its snapshot installs. With `--db`, each run's
-samples persist as one session in a SQLite archive — WAL journaling on local
+live or `.db` URL never offers it) even before its snapshot installs.
+
+With `--db`, each run's samples persist as one session in a SQLite archive — WAL journaling on local
 disks, DELETE on network filesystems ({doc}`data-boundary`); running against
 the same `--db` path again appends another session rather than overwriting the
 archive. The positional `otto monitor <source>` form instead replays a saved
@@ -149,22 +149,21 @@ saved `<source>` reads a local file and is gate-exempt by design
 `async with session:` calls) awaits `init_db()`, and `spawn()` refuses until
 it has, so the task that collects never exists before the archive does.
 {meth}`~otto.monitor.collector.MetricCollector.run` **refuses** an unopened DB
-too — it raises a loud precondition rather than opening lazily in-task. That
-refusal is the fix for a five-issue flake wave (#136/#137/#142-#144): an
+too — it raises a loud precondition rather than opening lazily in-task. An
 in-task open can be cancelled mid-schema, leaving a partial archive that
 `finalize()` then silently no-ops on, and its failures die inside a task whose
-supervising `gather(return_exceptions=True)` swallows them. The ordering used
-to be a comment repeated at every call site; now one class owns it with the
+supervising `gather(return_exceptions=True)` swallows them (a family of flaky
+failures, #136, #137 and #142 to #144). One class owns the ordering, with the
 precondition behind it, so a caller that bypasses it fails at once instead of
 racing. Under `otto test --monitor` the session opens once, when the test
 session starts, and a class-scoped fixture restarts `run()` for each test
 class.
 
-**Bounded live buffers.** Both live-side buffers have ceilings, because a
-multi-day run previously grew without one. Each SSE subscriber queue is
+**Bounded live buffers.** Both live-side buffers have ceilings, so a
+multi-day run cannot grow memory without bound. Each SSE subscriber queue is
 bounded (`SUBSCRIBER_QUEUE_MAX`, 1024 payloads), so a tab that stops draining
 — frozen renderer, half-dead connection — can no longer grow memory at the
-live bed's ~90 fragments per tick; each
+live bed's roughly 90 fragments per tick; each
 {class}`~otto.monitor.store.MetricStore` series is a `deque` capped at
 `_SERIES_POINTS_MAX` (50,000 points, roughly 27 hours at two-second ticks).
 What happens at the queue's bound is a **lapse, not a drop**: the queue is
@@ -173,12 +172,11 @@ the `/api/stream` route ends that subscriber's response when it reads it, and
 the browser's `EventSource` reports the close as `onerror` — which runs the
 client's existing reconnect path (`web/src/data/stream.ts`): it reopens the
 stream and, once the new connection is subscribed, re-hydrates from `GET
-/api/monitor_sessions` (`syncFromServer` in `web/src/data/source.ts`). The
-first cut dropped the oldest frame instead, on the argument that the reconnect
-resync would recover the gap; an eviction never causes a reconnect, so nothing
-ever resynced, and a tab that lost the once-emitted `chart_map` frame drew
-ungrouped charts until reload. A gap is now announced, then recovered by
-resync, never replayed. The cost is deliberate: a tab that is alive but
+/api/monitor_sessions` (`syncFromServer` in `web/src/data/source.ts`).
+Dropping the oldest frame instead would not work: an eviction never causes a
+reconnect, so nothing would resync, and a tab that lost the once-emitted
+`chart_map` frame would draw ungrouped charts until reload. A gap is
+announced, then recovered by resync, never replayed. The cost is deliberate: a tab that is alive but
 sustainedly slower than the stream lapses, resyncs and lapses again rather
 than silently showing stale data. Only the live view and live exports age out
 — the DB keeps everything, so a review opened from a `.db` archive is always
@@ -233,12 +231,11 @@ every fragment applied meanwhile (`beginResync` in
 `web/src/data/reviewStore.ts`) and replays, through `applyFragment`, the ones
 stamped strictly after the capture, metric rows included; one stamped at or
 before it is already in the snapshot and is dropped. A session's
-server-observed horizon never moves back. Undo leans on this ordering (spec
-`docs/superpowers/specs/2026-11-07-event-undo-design.md`, section 4); what
+server-observed horizon never moves back. Undo leans on this ordering; what
 undo does for a user is in [the dashboard
 guide](../../cli/monitor/dashboard.md#undo-and-redo).
 
-**Event writes are serialised on the server, in both modes.** Every change or
+**Event writes are serialized on the server, in both modes.** Every change or
 delete runs one sequence, `event_ops.mutate_under_lock`: under the collector's
 `mutation_lock`, read the event as it stands, resolve the new record (a
 PATCH's merge or `/end`'s "already ended" refusal happens here, on the latest
@@ -276,7 +273,7 @@ released in the caller's own step: no other mutation can run and publish
 before the caller's response takes its stamp.
 
 **Streams end when the server drains.** An open `/api/stream` response
-never finishes on its own, and sse_starlette notices a shutdown only through
+never finishes on its own, and `sse_starlette` notices a shutdown only through
 uvicorn's signal handlers, which the server removes so that otto's lifecycle
 owns Ctrl-C. So the server ends its own streams: the moment its graceful
 drain begins (`stop()`, or the first Ctrl-C cancelling `serve()`), it refuses

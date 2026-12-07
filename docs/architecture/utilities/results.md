@@ -1,9 +1,9 @@
 # Results and exit codes
 
-Every host verb — and, through the CLI, every command built on one — speaks
-one vocabulary for "what happened": the {mod}`otto.result` family. There is
-no separate exit-code logic anywhere in the CLI to drift out of sync; codes
-are *derived* from results.
+Every host verb reports what happened through one family of classes, defined
+in {mod}`otto.result`. The command line does not keep exit-code logic of its
+own: it derives each process exit code from the result a verb returned, so the
+two can never disagree.
 
 ## The Result family
 
@@ -11,64 +11,128 @@ are *derived* from results.
 :parts: 1
 ```
 
-- {class}`~otto.result.Result` — status + optional payload (`value`) + human
-  diagnostic (`msg`). Truthiness follows {attr}`~otto.result.Result.is_ok`
-  (Success or Skipped), never the payload — `if result:` always asks "did it
-  work?".
-- {class}`~otto.result.CommandResult` — one shell command: adds the `command`
-  string, the shell `retcode`, and `timed_out`. `retcode -1` no longer implies
-  "never ran" on its own — it is shared by "never ran", "timed out", and
-  "skipped: cumulative budget exhausted". `timed_out` is how a caller tells a
-  timeout apart from an ordinary failure, since `retcode` alone cannot.
-  Everything a timed-out command's result holds is under
-  {ref}`Timed out <timed-out-command-result>` below.
-- {class}`~otto.result.Results` — the aggregate `run()` returns: a `Result`
-  that is also a `Sequence[CommandResult]`. Its status is the first non-ok
-  entry's status; `only` asserts exactly one command ran and returns it;
-  `first_failure` finds the culprit in a batch. Transfer verbs aggregate
-  per-file results the same way. Build one with
-  {meth}`~otto.result.Results.collect`, the one place the aggregate is decided.
-  When it is not given a `msg` and a command failed, `collect` writes one that
-  names each failure, from the failing result's own `msg` or, when that is
-  empty, from its command, how it ended and its output's first line
-  (`` `cp a b` exit 1: cp: cannot stat 'a' ``). One command's failure is named
-  alone; several read `2 of 5 commands failed: <first>; <second>`. A product
-  hook's outcome line and a project action's failure reason quote this message.
-  An explicit `msg=` is kept as
-  given, and an aggregate with nothing failed (all ok, or only a dry run's
-  declines) keeps an empty `msg`. The command line prints each failing
-  command's own message once, never the derived summary on top of them.
-- {class}`~otto.result.NotRunResult` — a `CommandResult` for a command a dry
-  run declined to issue. The one member of the family that is deliberately
-  *not* data: reading `output` or `parsed` raises
-  {class}`~otto.result.CommandNotRunError` naming the command and the host,
-  so the always-wrong class of caller — the one that parses a device's answer
-  — breaks at the line that mistook a non-measurement for a measurement,
-  while `status`, `retcode`, `timed_out` and `command` stay plain reads for
-  fire-and-forget callers.
+| Class | What it describes | Fields beyond `Result`'s | `raise_for_status()` |
+| --- | --- | --- | --- |
+| {class}`~otto.result.Result` | the outcome of any verb | none: `status`, `value`, `msg` | no |
+| {class}`~otto.result.CommandResult` | one shell command | `output`, `parsed`, `command`, `retcode`, `timed_out` | yes |
+| {class}`~otto.result.NotRunResult` | a command a dry run declined to issue | `host_name` | yes, always raises |
+| {class}`~otto.result.ShellResult` | one line sent to an application shell | `command`, `output`, `parsed` | yes |
+| {class}`~otto.result.Results` | every command one `run()` issued | none; it is a sequence of `CommandResult` | yes |
 
-The shared vocabulary is {class}`~otto.utils.Status`: `Success`, `Failed`,
-`Error`, `Unstable`, `Skipped`, `NotRun`. `Skipped` is ok and `NotRun` is not,
-and the split is load-bearing: `Skipped` marks a *genuine* skip (a test step,
-a transfer fold) that callers should sail past, so it cannot be made non-ok;
-`NotRun` means a dry run declined to contact a device, and every `is_ok`
-branch must take its failure arm rather than proceed on a fiction.
+{class}`~otto.result.Result`
+: The base class, with three fields: `status` (a {class}`~otto.utils.Status`),
+  `value` (an optional, verb-specific payload) and `msg` (a human-readable
+  diagnostic, empty on success). It adds two read-only properties:
+  {attr}`~otto.result.Result.is_ok`, true when the status is `Success` or
+  `Skipped`, and {attr}`~otto.result.Result.exit_code`, `0` when the result is
+  ok and the status's integer value otherwise. Truthiness follows `is_ok`,
+  never the payload: `if result:` always asks "did it work?", so an empty but
+  successful result is true and a failed result that carries a payload is
+  false. A plain `Result` has no `raise_for_status()`.
+
+{class}`~otto.result.CommandResult`
+: One shell command. It adds `output` (the command's text,
+  {ref}`exactly as defined below <command-output-contract>`), `parsed` (what
+  the call's `parse=` made of that text, else `None`), `command` (the command
+  string), `retcode` (the shell's status, `-1` by default) and `timed_out`.
+  A `retcode` of `-1` does not mean "never ran" on its own: it is shared by a
+  command that never ran, one that timed out, and one skipped because a
+  cumulative budget ran out. `timed_out` is how you tell a timeout apart from
+  an ordinary failure. Everything a timed-out result holds is described under
+  {ref}`Timed out <timed-out-command-result>`.
+
+{class}`~otto.result.NotRunResult`
+: The `CommandResult` a dry run returns for a command it declined to send. It
+  is the one member of the family that is deliberately not data: reading
+  `output`, `parsed` or `value`, or calling `raise_for_status()`, raises
+  {class}`~otto.result.CommandNotRunError`, which names the command and the
+  host. A caller that tries to parse a device's answer therefore fails at the
+  line that mistook a non-measurement for a measurement. `status` (`NotRun`),
+  `retcode`, `timed_out`, `command` and `host_name` stay plain reads, and
+  `repr()`, `str()`, equality and hashing never raise, so logging and
+  fire-and-forget callers keep working.
+
+{class}`~otto.result.ShellResult`
+: The result of {meth}`~otto.host.app_shell.AppShell.cmd`: `command` (the
+  line sent), `output` (what the application printed before its next prompt)
+  and `parsed`.
+
+{class}`~otto.result.Results`
+: The aggregate `run()` returns. It is a `Result` and also a
+  `Sequence[CommandResult]`, in execution order. Build one with
+  {meth}`~otto.result.Results.collect`, which sets the status to `Success`
+  when every entry is ok and otherwise to the first non-ok entry's status.
+  `only` returns the single entry and raises `ValueError` unless exactly one
+  command ran; `first_failure` returns the first non-ok entry, or `None`.
+  Its `exit_code` is `0` when every entry is ok, otherwise the first failing
+  entry's `exit_code`. An empty `Results` is ok, and therefore true.
+
+  When `collect` is not given a `msg` and a command failed, it writes one
+  that names each failure: the failing result's own `msg` or, when that is
+  empty, its command, how it ended and its output's first line
+  (`` `cp a b` exit 1: cp: cannot stat 'a' ``). One failure is named alone;
+  several read `2 of 5 commands failed: <first>; <second>`. A product hook's
+  outcome line and a project action's failure reason quote this message. An
+  explicit `msg=` is kept as given, and an aggregate with nothing failed (all
+  ok, or only a dry run's declines) keeps an empty `msg`. The command line
+  prints each failing command's own message once, never the derived summary
+  on top of them.
+
+Transfer verbs (`put`, `get`) return a plain `Result`, not a `Results`.
+
+### Status values
+
+The shared vocabulary is {class}`~otto.utils.Status`:
+
+| Status | Value | `is_ok` |
+| --- | --- | --- |
+| `Success` | 0 | yes |
+| `Failed` | 1 | no |
+| `Error` | 2 | no |
+| `Unstable` | 3 | no |
+| `Skipped` | 4 | yes |
+| `NotRun` | 5 | no |
+
+The split between `Skipped` and `NotRun` matters. `Skipped` marks a genuine
+skip, such as a test step or a transfer that had nothing to do, which callers
+should pass over, so it stays ok. `NotRun` means a dry run declined to contact
+a device, so every branch on `is_ok` takes its failure arm instead of going on
+with an answer that was never measured.
 
 (command-result-fields)=
 
 ### A command's text and parsed answer
 
 - {class}`~otto.result.CommandResult` and {class}`~otto.result.ShellResult`
-  (an app shell's `cmd`) have `output`, the command's text, always, and
-  `parsed`, what the call's `parse=` made of that text, else `None`
+  always have `output`, the command's text, and `parsed`, what the call's
+  `parse=` made of that text, else `None`
   ({doc}`../../extend/parse-command-output`).
-- A {class}`~otto.result.Results` is the sequence of its commands' results,
-  and its `output` and `parsed` are lists of theirs, in order.
-- `raise_for_status()` returns the result when it is ok and raises
-  {class}`~otto.result.HostCommandError` when it is not. On a `Results` it
-  raises for the first failure.
-- A {class}`~otto.result.NotRunResult` refuses `output`, `parsed` and
-  `raise_for_status()` with {class}`~otto.result.CommandNotRunError`.
+- A {class}`~otto.result.Results` is the sequence of its commands' results;
+  its `output` and `parsed` properties are lists of theirs, in order.
+- `raise_for_status()` exists on `CommandResult`, `ShellResult` and
+  `Results`, not on a plain `Result`. It returns the result itself when it is
+  ok and otherwise raises {class}`~otto.result.HostCommandError` (or the
+  exception class you pass as `error=`), with the message
+  `'<command>' failed on '<host>': <msg or output>`; the host part appears
+  only when you pass `host=`. On a `Results` it raises for the first failing
+  command.
+- A {class}`~otto.result.NotRunResult` refuses `output`, `parsed`, `value`
+  and `raise_for_status()` with {class}`~otto.result.CommandNotRunError`.
+
+```python
+from otto.result import HostCommandError
+
+results = await host.run("systemctl is-active sshd")
+if not results:
+    failure = results.first_failure
+    print(failure.command, failure.retcode, failure.output)
+
+# Or let the result raise, and keep the happy path flat:
+try:
+    state = (await host.run("cat /proc/loadavg")).raise_for_status(host="router1").only.output
+except HostCommandError as error:
+    print(error)
+```
 
 (command-output-contract)=
 
@@ -409,17 +473,35 @@ Whether one `exec` changes the state the next one sees:
 
 ## Exit codes
 
-`Result.exit_code` is `0` when ok, else the status value.
-`CommandResult.exit_code` follows the ssh convention users already know
+`Result.exit_code` is `0` when the result is ok and the status's integer
+value otherwise (`1` for `Failed`, `2` for `Error`, and so on).
+`CommandResult.exit_code` follows the convention `ssh` users already know
 (on which hosts it holds is on each command's page under
-{ref}`Command contracts <command-contracts>`):
+{ref}`Command contracts <command-contracts>`). The rules are checked in this
+order:
 
 | Situation | Exit code |
 | --- | --- |
-| Command succeeded | `0` |
-| Command ran and failed | the shell's own `retcode` |
-| Command never ran (connection/timeout) | `255` |
-| Failed without a retcode | the `Status` value |
+| The result is ok | `0` |
+| The command never ran, timed out or was skipped (`retcode` is `-1`) | `255` |
+| The command ran and exited non-zero | the shell's own `retcode` |
+| The command exited `0`, but otto marked it failed (for example, an expected prompt never appeared) | the status's integer value |
+
+`Results.exit_code` is the first failing command's `exit_code`, or `0` when
+every command is ok.
+
+```{doctest}
+>>> from otto.result import CommandResult, Results
+>>> from otto.utils import Status
+>>> CommandResult(status=Status.Failed, command="false", retcode=1).exit_code
+1
+>>> CommandResult(status=Status.Error, command="sleep 99", retcode=-1, timed_out=True).exit_code
+255
+>>> CommandResult(status=Status.Failed, command="true", retcode=0).exit_code
+1
+>>> Results.collect(items=[]).exit_code
+0
+```
 
 On a Zephyr board the shell's own `retcode` is the firmware's return value,
 in negative-errno style, so a failed command's `exit_code` is negative (`-8`
@@ -428,9 +510,13 @@ is also how otto records a command that never ran, so a firmware command that
 returns `-1` (`-EPERM`) reads as `exit_code` `255`, and `status` and
 `timed_out` are what tell the two apart.
 
-A `@cli_exposed` host verb returning any `Result` gets these semantics on the
-CLI for free; returning a `bool` exits `0`/`1` for `True`/`False`, and any
-other plain value exits `0` ({ref}`cli-return-values`). See
+A `@cli_exposed` host verb that returns any `Result` gets these semantics on
+the command line without extra code; returning a `bool` exits `0` or `1` for
+`True` or `False`, and any other plain value exits `0`
+({ref}`cli-return-values`). One exception: a result whose status is `NotRun`
+(a dry run's decline) is announced and exits `0`, although its `exit_code`
+is `255`, because to the person at the terminal a dry run that declined a
+command has not failed. See
 {doc}`../subsystems/hosts` for how verbs become CLI commands.
 
 (command-ends-abnormally)=
@@ -590,10 +676,10 @@ Public otto API says what happened in exactly one of three ways:
    accessor verbs (`exists`, `is_installed`, `is_uninstalled`, `ls`,
    `read_file`) plus `login` (which returns `None`) are the whole list.
 
-The naming, not the raising, is what the convention governs: of otto's 330
-bare stdlib raises, 152 sit in a public function today, and `except
-OttoError` is a question about otto's *named* failures rather than a
-catch-all. {mod}`otto.errors` says what each clause does and does not reach.
+The naming, not the raising, is what the convention governs: many public
+functions raise a bare standard-library exception for a bad argument, and
+`except OttoError` asks about otto's *named* failures rather than catching
+everything. {mod}`otto.errors` says what each clause does and does not reach.
 
 The extension surfaces follow it too: a {class}`~otto.host.product.Product`'s
 `stage` / `install` / `uninstall` return a `Result` — usually the one

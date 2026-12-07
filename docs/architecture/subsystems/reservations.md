@@ -18,7 +18,8 @@ starting a run.
   required set the preamble does, asks the backend what the effective user
   holds, and reports what is missing and *who holds it* (a capable backend
   answers `holders` with a list of reservations — resources can have multiple
-  concurrent holders, and each row carries when it frees up). A one-second pre-flight before a twenty-minute `otto test`.
+  concurrent holders, and each row carries when it frees up). It is a
+one-second pre-flight before a twenty-minute `otto test`.
 - **Break-glass stays honest.** Under `-R` / `--skip-reservation-check` the
   backend is never even constructed — a hanging scheduler cannot block lab
   access — but a factory is kept so `reservation` subcommands can still
@@ -50,7 +51,7 @@ starting a run.
   `SupportsUsernameCompletion`; a scheduler that answers only per-user queries
   omits it and degrades only the refusal message. Completion uses the booking
   edges to invalidate its cached reservation answer the moment a boundary
-  passes. Owner ruling: that cache is completion-only — command execution
+  passes. That cache is completion-only by design — command execution
   always queries the backend live, because stale reservation data is an
   acceptable trade for a deliberate TAB and never for a recalled command. A
   unit test enforces that boundary by AST-scanning the tree: nothing but
@@ -98,8 +99,8 @@ hold.
 
 The set is computed over the **fleet of interest**, not the whole lab:
 {meth}`~otto.context.OttoContext.admissible_ids` — the same set every fleet
-walk starts from, public since this work precisely so the gate and the walks
-cannot disagree about which hosts a run may touch. One definition, two
+walk starts from, and public precisely so the gate and the walks cannot
+disagree about which hosts a run may touch. One definition, two
 readers. A declared fleet that admits no host in the loaded lab is **zero
 hosts in play**, not a refusal: the requirement narrows to the lab's own set
 and every reservation reader passes `require_nonempty=False` to say so.
@@ -111,9 +112,9 @@ gate makes and the walks do not: the built-in `local` host is subtracted.
 context. The gate
 calls it on the active run ({func}`~otto.invocation.require_run`, installed by
 `otto.context.set_context`; see {doc}`../lifecycle`), so
-`otto.reservations` imports nothing of `otto.config`. Otto can always run on
-the machine it is running on, so requiring a slot to reach it would be a
-footgun with no upside. The subtraction is by host identity, not by the id
+`otto.reservations` imports nothing of `otto.config`. otto can always run on
+the machine it is running on, so requiring a slot to reach it would only
+lock users out of their own workstation. The subtraction is by host identity, not by the id
 string (`otto.host.builtin_hosts.is_builtin_host`) — a lab that declares its
 own `local` entry suppresses the built-in host altogether, and that entry's
 `resources` are enforced like any other's. All four reservation readers — the
@@ -123,8 +124,8 @@ go through that function, so none can drift from the others.
 
 The
 fleet-shaped `ProjectScopeError` stays with the WALK — a run that walks still
-aborts on it, with the same message, exactly where it did before this gate
-existed — so the gate never becomes a new abort surface. Completion's gate
+aborts on it, with the same message, at the walk — so the gate never
+becomes a new abort surface. Completion's gate
 builds a temporary context and passes that context's ids, so a TAB and a run
 agree about what is needed.
 

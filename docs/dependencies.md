@@ -2,30 +2,38 @@
 
 *Reference.*
 
-otto's runtime dependencies and the platform facts they carry. Installing
-otto is in {doc}`installation`.
+This page lists the packages otto installs with it, the versions otto
+accepts, and the platform facts some of them carry. To install otto, see
+{doc}`installation`.
 
 ## Direct runtime dependencies
 
-Otto's direct runtime dependencies (declared in `pyproject.toml` under
-`[project] dependencies`). Otto is tested at every minimum below: each
-release installs otto on Python 3.10 with every one of these packages at
-exactly its minimum version and runs it. Otto is not supported below a
-minimum, and below several it does not work (below pydantic 2.10.4 it fails
-at import), so if your project pins an older version, raise that pin rather
-than overriding otto's requirement.
+These are the packages `pyproject.toml` declares under `[project]
+dependencies`. Each has a minimum version (the "Min version" column) and an
+upper bound (the "Below" column).
 
-Every package also has an upper bound, the "Below" column. Every otto release
-is tested at each minimum and at one newer version, the one in otto's
-lockfile. Other versions under the bound are admitted because the package's
-own versioning says they should not break, but they are not each tested. A
-version at or above the bound is not admitted.
+**Minimums are tested.** Each release installs otto on Python 3.10 with every
+package below at exactly its minimum version, and runs it. otto is not
+supported below a minimum, and below several it does not work at all (below
+pydantic 2.10.4 it fails at import). If your project pins an older version,
+raise that pin rather than overriding otto's requirement.
 
-A bound can sit below a version already on PyPI until a pull request widens
-it. If your project needs such a version, keep the older version of that
-package, wait for the otto release that admits the newer one, or open an
-issue. How the bounds are chosen and widened is in
+**Bounds are promises, not tests.** Every release is tested at each minimum
+and at one newer version, the one in otto's lockfile. Other versions under the
+bound are admitted because the package's own versioning says they should not
+break, but they are not each tested. A version at or above the bound is not
+admitted.
+
+A bound can sit below a version that is already on PyPI until a pull request
+widens it. If your project needs such a version, keep the older version of
+that package, wait for the otto release that admits the newer one, or open an
+issue. How bounds are chosen and widened is in
 {ref}`Dependency updates <dependency-bounds>`.
+
+For example, the `typer` row below is the entry `"typer>=0.29,<0.30"` in
+`pyproject.toml`: otto accepts every `typer` release from 0.29 up to, but not
+including, 0.30. A project that also asks for `typer>=0.30` has no solution,
+and its resolver says so.
 
 | Package | Min version | Below | Purpose |
 | ------- | ----------- | ----- | ------- |
@@ -108,10 +116,10 @@ Because `per-version` wheels exist, {ref}`Step 1 of the air-gapped installation 
 over interpreters instead of downloading once: a bundle built only for 3.12 carries exactly one of
 `pydantic-core`'s five wheels.
 
-Dev dependencies (pytest plugins for otto's own tests, sphinx, ruff, etc.) are
-declared in the `[dependency-groups] dev` section of `pyproject.toml` and are **not**
-included in the otto wheel.  They are only installed by `uv sync` in a clone of the
-otto repository, for development purposes.
+otto's development dependencies (the pytest plugins its own suite uses, Sphinx,
+Ruff and the rest) are declared in the `[dependency-groups] dev` section of
+`pyproject.toml`. The otto wheel does **not** depend on them: only `uv sync` in a
+clone of the otto repository installs them.
 
 (jsonnet-known-gaps)=
 

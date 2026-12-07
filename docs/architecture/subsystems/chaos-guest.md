@@ -179,13 +179,13 @@ no `reboot.target`, and no OpenSSH, which is what the reboot scenarios prove. A 
 cannot stand in either: its warm reset runs through VirtualBox's firmware, which is the
 failure (#978). The guest keeps what the lane proves (the sudo reboot path, systemd's
 stop ordering with sshd still answering, OpenSSH, netem, socat, bash from the archive)
-and removes the hypervisor from the reboot. Re-enabling the chaos lanes on it is #985.
+and removes the hypervisor from the reboot.
 
 ## The declared link and the `embedded` lab
 
 The guest is declared in its own lab, `chaos`, with a link `test4--ubu2404-qemu` between
 `test4:ubeth-data` and `ubu2404-qemu:eth2`. `test4` belongs to both `chaos` and
 `embedded`, but the guest belongs only to `chaos`, so from `embedded`'s side that link has
-one end outside the lab. Its `link repair --all` reports the dangling end by design (the
-#473 shape). That is why the chaos lab exists: `embedded` is the Zephyr matrix, and the
+one end outside the lab, and `link repair --all` there reports the dangling end by
+design. That is why the chaos lab exists: `embedded` is the Zephyr matrix, and the
 guest is in no other lab, including the `unix` pool the lease draws from.

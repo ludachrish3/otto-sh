@@ -145,7 +145,7 @@ The order is not incidental; the last step depends on it.
    when the tree is dirty the renderer reads edited on-disk source, so
    `load_dirty_capture_into_store` remaps each file HEAD→worktree through
    the same `-U0` diff and `LineRemapper` the manual chain uses, dropping
-   hits on locally-modified lines rather than misaligning everything past
+   hits on locally modified lines rather than misaligning everything past
    the edit.
 3. **Unit harvest.** `_harvest_unit_tiers` captures each `kind ==
    "unit"` tier's `products` views out of the *current* build tree (relative
@@ -181,9 +181,9 @@ then is `store.json` written.
 The filter's position in that sequence is load-bearing: it sits after every
 fold above, so one pass covers all four sources, and before attribution, so
 an excluded line never reaches per-ticket coverage
-({doc}`../../../cli/cov/exclusions`). The
-save coming last no longer is — rendering has no store side effect left for
-it to capture ({doc}`renderer`).
+({doc}`../../../cli/cov/exclusions`). The save's position at the end is
+not load-bearing: rendering changes nothing in the store for the save to
+capture ({doc}`renderer`).
 
 The `preprocessor` exclusion rule never evaluates a condition. It does not
 need to know which arm the preprocessor selected, because a dead arm has no

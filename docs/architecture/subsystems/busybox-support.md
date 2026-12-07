@@ -252,7 +252,7 @@ identically.
 `tests/integration/busybox_bed/test_applet_userland.py` records `False` for that
 row and `tests/integration/busybox_bed/test_shell_codec.py` records a `None`
 decode flag, while 1.21.1 and every later matrix row decode with `-d`. The same
-module puts and gets a multi-chunk payload through each guest's own codec — uu
+module puts and gets a multi-chunk payload through each guest's own codec — `uuencode`
 on 1.16.1, base64 on the rest — and compares the bytes that come back.
 
 **Queued for:** nothing. The *pty* path that used to be queued here is measured:
@@ -321,9 +321,9 @@ truncated, and is refused on the same terms — it would still write nothing.
 `absent` — the device answered both decode probes, or the lab entry declared it
 in `userland_options`. Unlike the other two refusals this one is **probed**, so
 the first `read_file`/`write_file` on a host pays one userland resolution
-(cached per host object thereafter, and up to 30s on a host that will not answer
+(cached per host object thereafter, and up to 30 s on a host that will not answer
 at all — see {meth}`~otto.host.userland.Userland.resolve`). There is no declared
-`base64` fact to key on instead, and the `busybox` os_profile deliberately
+`base64` fact to key on instead, and the `busybox` OS profile deliberately
 declares none, because a declaration would skip the probe and a wrong guess
 would be unfixable from the device.
 
@@ -398,7 +398,7 @@ session into the pinned BusyBox root fails with
 the host's shell. Then otto's own backend against that same dropbear rig, 2026-08-14 —
 `UnixHost.put` on a host built with `transfer: sftp` raised
 `asyncssh.sftp.SFTPConnectionLost: 0 bytes read on a total of 4 expected bytes`
-in 22ms, moved no bytes and left nothing behind on either side. That message is
+in 22 ms, moved no bytes and left nothing behind on either side. That message is
 what this record now replaces: it names no subsystem, no device and no
 alternative, and it reads like a dropped connection.
 
@@ -431,7 +431,7 @@ BusyBox userland has none. Same caveat as [`sftp-transfer`](#sftp-transfer): the
 daemon is not the authority, the device's userland is. Use the `shell` backend.
 
 Three things worth knowing if you operate one of these devices. **The refusal is
-about your device and never about its profile:** the `busybox` os_profile keeps
+about your device and never about its profile:** the `busybox` OS profile keeps
 `scp` in `valid_transfers` deliberately, so a BusyBox box with a real `scp`
 installed alongside can put `scp` first in its `valid_transfers` (or pin
 `transfer: scp`) and it keeps working ({ref}`the selection rule <selection-rule>`) — only the
@@ -505,7 +505,7 @@ link is left as it was found.
 timers with a `ps` scan and `kill`, and never launches one.
 
 **Which hosts are refused.** Those declaring `has_bash=False` — the `busybox`
-os_profile sets it, and any `unix` lab entry may set it directly. It is the
+OS profile sets it, and any `unix` lab entry may set it directly. It is the
 *absence of bash* that matters, not BusyBox specifically: a dash-only host
 cannot run this wrapper either and is refused for the same reason. Nothing is
 probed to decide this, so the refusal costs no connection.
@@ -670,7 +670,7 @@ an over-long command is refused there too — split it. The `shell` transfer is 
 refused, because it sizes its lines by the exec frame's typed budget.
 
 **Which hosts are refused.** Those whose declared shell dialect is `ash` — the
-`busybox` os_profile sets `command_frame: "ash"`, and a lab entry may set it
+`busybox` OS profile sets `command_frame: "ash"`, and a lab entry may set it
 directly. Not every BusyBox-userland host and not every host without bash: the
 bound is measured only on ash, and bash reads its line through readline in raw
 mode, which the terminal's line buffer does not bound.

@@ -24,7 +24,7 @@ The artifact is `capture.model.Capture` (schema v4, pydantic
 `otto.coverage.formats`): tier, `base_commit`,
 `dirty_remap`, `captured_at`, tester, ticket, note, labs, board,
 and per file a `{blob, lines, branches}` record in
-**base_commit coordinates**. Two of those fields are what make it proof
+**`base_commit` coordinates**. Two of those fields are what make it proof
 rather than a number:
 
 - **`base_commit`** — `build_capture` anchors to `gitio.head_commit` at
@@ -68,7 +68,7 @@ git diff -M -w -U0 --relative <base_commit> -- .
   copy (`-C` is deliberately not passed), has to be re-proved by a new
   session.
 - **no normalization beyond `-w`** — anything else git reports as a modified
-  line revokes that line, a text-mode re-encode (a BOM, a mostly-ASCII
+  line revokes that line, a text-mode re-encode (a BOM, a mostly ASCII
   transcode) included: it revokes exactly the lines whose bytes differ. The
   exception is a conversion that trips git's *binary* heuristic — UTF-16, or
   anything introducing NUL bytes — which git reports as `Binary files ...
@@ -80,7 +80,7 @@ Per line, the outcome is: `LineRemapper` maps the capture's OLD coordinates
 to the working tree's NEW ones; a line with a NEW position keeps its hits
 (credited under the capture's tier exactly like fresh data), while a line
 with no NEW position and a nonzero count is recorded stale at its own
-*base_commit* line number — a nearby-enough anchor for a human to find — and
+`base_commit` line number — a nearby-enough anchor for a human to find — and
 the run's id is appended to `LineRecord.stale_runs`. The stale *state* is
 only written when nothing else already covers that line ({doc}`merging`),
 but the revoked-run record is unconditional. A later capture that validly
@@ -110,7 +110,7 @@ metadata over the wire.
 tree-wide `git diff -M -w -U0 --relative <base_commit> -- .` against the
 working tree. When that resolves — the common case — it answers every
 file at once: a path absent from the diff is unchanged (unless it is also
-absent from the working tree, e.g. a capture carried over from a different
+absent from the working tree, for example a capture carried over from a different
 repository, in which case it is unverifiable), a path present is modified or
 renamed (`-M` is git's rename tracking, taken as policy), and a path with
 no `new_path` was deleted. When `base_commit` itself cannot be resolved —

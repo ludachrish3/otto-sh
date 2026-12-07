@@ -16,11 +16,11 @@ the shape bootstrap expects to compose.
 
 ## Areas, not a monolith
 
-The command is organized around six **areas** — `settings`
+The command is organized around seven **areas** — `settings`
 (`.otto/settings.toml`), `schemas` (`.otto/schemas/`), `lab`
-(`lab_data/lab.json`), `tests`, `instructions`, and the opt-in `kmodcov`.
-Each has a detect and a scaffold function in `otto.init.areas` and a check in
-`otto.init.doctor`:
+(`lab_data/lab.json`), `tests`, `instructions`, and the opt-in `kmodcov` and
+`embedded-gcov`. Each has a detect and a scaffold function in `otto.init.areas`
+(listed, in report order, by `AREA_NAMES`) and a check in `otto.init.doctor`:
 
 - detect — does this area already exist here?
 - validate — is what exists actually loadable? (the check)
@@ -39,7 +39,8 @@ models bootstrap uses** — settings validate through the settings spec model,
 host entries through the same validator lab loading uses
 ({doc}`data-boundary`). `otto init` cannot drift from what otto actually
 accepts, because there is no second validator to drift: the doctor calls
-`compile_settings`, the loader's own compile, and resolves init modules with
+`validate_settings`, which runs `compile_settings`, the loader's own compile;
+and it resolves init modules with
 `find_init_module`, which is not called by the loader but asks the same
 `PathFinder` in the loader's search order. A project that passes `otto init`
 loads, by construction.
@@ -129,8 +130,9 @@ builds it. Its choices:
   {mod}`otto.config.project`, below the root, and runs no user code; its
   {class}`~otto.config.project.DiscoveryResult` carries three fields — `env`,
   `projects`, and the `errors` for projects whose settings would not parse — which
-  phase 2 folds into the {class}`~otto.bootstrap.BootstrapResult` alongside
-  its own. {func}`~otto.bootstrap.invalidate` drops every cached result and
+  phase 2 folds into the {class}`~otto.bootstrap.BootstrapResult` (defined in
+  {mod}`otto.declared` and re-exported here) alongside its own.
+  {func}`~otto.bootstrap.invalidate` drops every cached result and
   is the supported recovery path for a long-lived embedder: fix the project or
   the environment, invalidate, bootstrap again. That is also why the errors
   ride the cached result rather than a parallel module global — recomputing
@@ -154,7 +156,7 @@ builds it. Its choices:
   {func}`~otto.bootstrap.invalidate` clears it. The error types the root
   re-exports, {class}`~otto.config.scope.BootstrapError` and its kin, are
   defined in {mod}`otto.config.scope`, below every layer that raises or
-  catches them
+  catches them.
 - {mod}`otto.declared` — the declared products and dev tools core; it also
   holds the composed state, which the layers below the root read instead of
   importing it: the published results, the initiator, and the readers over
@@ -177,11 +179,11 @@ builds it. Its choices:
   composes through the initiator), while {func}`~otto.suite.run.run_tests`,
   {func}`~otto.suite.prepare_run`, the coverage entry points,
   {func}`~otto.session.install_logging` and the `otto.testing` host checks
-  load it on the call that reads the projects
+  load it on the call that reads the projects.
 - `otto.init` — the `otto init` doctor and scaffolder over the areas
-  (settings, schemas, lab, tests, instructions, kmodcov): detect / validate /
+  (settings, schemas, lab, tests, instructions, kmodcov, embedded-gcov): detect / validate /
   scaffold, reusing bootstrap's own ingestion code; `otto.cli.init` only
-  renders it
+  renders it.
 
 **A process that never imports the root composes nothing.** Take a library
 process that registers a product or dev-tool provider through the public

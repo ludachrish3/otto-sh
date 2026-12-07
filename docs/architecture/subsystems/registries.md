@@ -128,7 +128,7 @@ command, derived from `PROJECT_INSTRUCTIONS` (itself a view over
 | `SESSION_SETUPS` | session setup hook | `otto.host.session_setup.register_session_setup` | — |
 | `PRODUCT_KINDS` | settings-declared product kind | `otto.host.product.register_product_kind` | `shell`, `kmod`, `embedded`, `docker_image` |
 | `DEV_TOOL_KINDS` | settings-declared dev tool kind | `otto.host.dev_tool.register_dev_tool_kind` | `shell`, `kmod`, `kmodcov` |
-| `LAB_REPOSITORIES` | lab repository (host source) | {func}`otto.labs.register_lab_repository` | `json` |
+| `LAB_REPOSITORIES` | lab repository (host source) | {func}`otto.labs.register_lab_repository` | `json`, `jsonnet` (yields its name to a project's own `jsonnet`) |
 | `INVENTORY_BACKENDS` | inventory backend | `otto.inventory.register_inventory_backend` | `json`, `netbox` |
 | `RESERVATION_BACKENDS` | reservation backend | `otto.reservations.registry.register_reservation_backend` | `json`, `none` |
 | `CREDS_BACKENDS` | creds store | `otto.creds.register_creds_backend` | `json` |
@@ -319,12 +319,12 @@ That is what lets `otto host` and every other command stay free of options
 modules registered by string.
 
 - **The key is the class's `module:qualname`,** and the registry's
-  *validate* refuses a record whose class has another key. A class
+  `validate` refuses a record whose class has another key. A class
   therefore has one key, by object or by string, and registering it again
   follows the engine's [duplicate rule](#the-engine); `overwrite=True`
   replaces the entry list. A string that resolves to a re-export (a
   class whose own `module:qualname` differs) is refused by the registry's
-  *check_resolved* when it is resolved, since it would otherwise be a
+  `check_resolved` when it is resolved, since it would otherwise be a
   second key for one class.
 - **An entry is an `OptionVerb`**: a command path of one or two command
   names joined by one space (`"run"`, `"run install"`, a plugin's
@@ -435,8 +435,8 @@ The top-level CLI is itself registry-backed. A
   string* `"pkg.mod:attr"` that is imported only on dispatch.
 - `help` — the one-liner for `otto --help`, rendered without importing the
   command's module.
-- `lab_free` — the command never needs a lab (e.g. `schema`), so the preamble
-  skips lab loading entirely.
+- `lab_free` — the command never needs a lab (for example `schema`), so the
+  preamble skips lab loading entirely.
 - `output_dir` / `gate` — whether invocations create a per-command output
   directory and run the reservation gate.
 
@@ -496,7 +496,8 @@ option values ({doc}`../../cli/host/connections`), and `--lab`
 The consistent rule behind all of them: a keystroke answered from the cache
 **never runs user code**, and one that finds the cache missing or stale runs
 it once, to rebuild the cache. Registry names come from the completion cache
-({doc}`completion-cache`); host ids and lab names are read from `lab.json` data;
+({doc}`completion-cache`); host ids and lab names come from the configured host
+sources, through {func}`otto.labs.host_summaries`, and are cached the same way;
 test names come from each project's per-file table of what pytest last
 collected, which runs and listings keep up to date. Test names are the one
 case that genuinely needs a live pytest collection, and it is handled without

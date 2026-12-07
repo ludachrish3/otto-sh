@@ -57,7 +57,7 @@ consistent CLI flags ({doc}`../../setup/options-classes`).
   per-registry validation as a plugin's entries, so the seams are exercised
   by otto itself on every run ({doc}`registries`).
 - **Conformance helpers.** For contract-shaped seams, `otto.testing`
-  ships `assert_*_conforms` functions (e.g.
+  ships `assert_*_conforms` functions (for example
   {func}`~otto.testing.assert_reservation_backend_conforms`) — one pytest
   test per backend catches every contract violation in one report.
   `otto.examples` holds small, copyable reference implementations that
@@ -74,9 +74,10 @@ consistent CLI flags ({doc}`../../setup/options-classes`).
 
 ### Contract changes worth re-reading
 
-Four rules tightened after these seams were first written, and a third-party
-author who last read this page before then should know all four — each one
-converts a mistake that used to pass quietly into one that says so:
+Four rules are stricter than when these seams were first published. A
+third-party author who wrote a plugin against the older rules should check
+all four; each turns a mistake that used to pass quietly into one that says
+so:
 
 - A {class}`~otto.host.product.Product`'s `stage`, `install`, and `uninstall`
   return a {class}`~otto.result.Result` where they used to return a
@@ -87,10 +88,11 @@ converts a mistake that used to pass quietly into one that says so:
   `TypeError` on a plain `def` rather than registering a leaf that would run
   outside the command lifecycle.
 - A `@cli_command()` handler must be `async def` too, unless it is registered
-  `lab_free=True` — and that exemption means "I drive the lifecycle myself",
-  not "I touch no hosts".
+  `lab_free=True`. That exemption is for a command that never needs the lab:
+  otto loads no lab and opens no session for it, so there are no hosts to
+  sweep and a plain `def` is exactly right.
 - A registered command's returned `Result` now derives the process exit code
-  (`cli/invoke.render_leaf_value`); it used to be discarded, so a command
+  (`render_leaf_value` in `otto.cli.invoke`); it used to be discarded, so a command
   that returned a failing `Result` still exited `0`
   ({doc}`../lifecycle`).
 

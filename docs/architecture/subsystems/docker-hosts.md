@@ -218,8 +218,9 @@ same one.
 
 Container host id = `<parent_id>.<usecase>.<service>`, lowercased.
 
-- **Parent id** is whatever `UnixHost._generateId()` produces (e.g.
-  `test3`, or `test3-rack-1` if the lab encodes `board`/`slot`).
+- **Parent id** is whatever `RemoteHost._generate_id()` produces
+  (`make_host_id` in `otto.host.remote_host`): for example `test3`, or
+  `test3-rack-1` when the lab entry sets `board` and `slot`.
 - **Use-case** is the `[[docker.use_cases]]` `name` — the deployment, not
   the project, because a use-case is cross-project by construction. A project whose
   fragment is named after the project keeps its pre-use-case container ids
@@ -227,7 +228,7 @@ Container host id = `<parent_id>.<usecase>.<service>`, lowercased.
 - **Service** is the compose service name.
 
 The verbose form prevents collisions when multiple deployments on the
-same parent declare a service of the same name (e.g. two use-cases each have
+same parent declare a service of the same name (for example two use-cases each have
 an `api`). Tab-completion already does prefix matching, so typing
 `test3.` narrows naturally to the containers on a given parent.
 

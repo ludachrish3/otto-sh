@@ -24,7 +24,7 @@ What each layer adds:
 | {class}`~otto.host.unix_host.UnixHost` | SSH/Telnet sessions, file ops, privilege, kernel modules, toolchains |
 | {class}`~otto.host.embedded_host.EmbeddedHost` | console-only exec semantics, binary load/unload, on-device filesystems |
 | {class}`~otto.host.embedded_host.ZephyrHost` | Zephyr RTOS defaults |
-| {class}`~otto.host.local_host.LocalHost` | bash sessions on the machine otto runs on; `exec` opens one per call |
+| {class}`~otto.host.local_host.LocalHost` | bash sessions on the machine otto runs on: a persistent one for `run`, pooled ones for `exec` |
 | {class}`~otto.host.docker_host.DockerContainerHost` | `docker exec` via a parent `UnixHost` |
 
 {class}`~otto.host.local_host.LocalHost` exists so instructions can mix local
@@ -107,7 +107,7 @@ it is independent of the persistent session *and* of other concurrent
 console and an embedded host have one session for both. Which session each
 family's `exec` takes, and whether it has a terminal, is {ref}`exec-session`. On ssh the pooled shell is the user's
 login shell, so the login profile has been read; on the local host it is
-`bash`, started with no profile and no rc file, from the Python process's
+`bash`, started with no profile and no `rc` file, from the Python process's
 current directory and environment.
 
 What a terminal changes, and how to ask for one or refuse it, is
@@ -477,9 +477,13 @@ that calls back into its own host (`run`, `exec`, `send`, `expect`, or an
 embedded host's file operations, transfers and loader) would wait for the
 session it is opening (and, on a shared line, for the turn its caller
 holds) forever. otto refuses that call at once instead, with a
-{class}`~otto.host.errors.SessionSetupError` that says so: "session_setup
-called host.exec() while the session it sets up is opening (directly or
-through another host's hook); use the session handle the hook receives".
+{class}`~otto.host.errors.SessionSetupError` that says so, naming the host
+and the verb:
+
+```text
+dut1: session_setup called host.exec() while the session it sets up is opening (directly or through another host's hook); use the session handle the hook receives
+```
+
 The same holds for any host still opening above the hook: host A's hook
 calls host B, whose hook calls A, and the call into A is refused rather
 than deadlocking. A task the hook starts is refused the same way while the
@@ -626,7 +630,7 @@ Which backend a host actually uses is resolved from three inputs:
 3. **Per-invocation overrides** — `--transfer` / `--term` on the CLI, or
    keyword overrides on `get_host()`, have the final word.
 
-The same mechanism resolves per-protocol option tables (e.g. `ssh_options`),
+The same mechanism resolves per-protocol option tables (for example `ssh_options`),
 so "prefer netcat on this board family, with these ports" is data, not code.
 See {doc}`../../configuration/host-options` for the user-facing rules.
 

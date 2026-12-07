@@ -1,23 +1,39 @@
 # SSH algorithm matrix
 
-Every algorithm otto's SSH stack can negotiate, from the asyncssh release
-the lock pins — key exchange, host key, cipher, MAC and compression.
-{doc}`support-matrix` answers "can otto do X against a device like mine"
-from runs against real targets; this page answers the same question for the
-SSH handshake, but pinned by the unit suite against the locked
-asyncssh/cryptography rather than measured by the bed. "Stock" means a host
-with no `ssh_options` (see
-[Legacy SSH servers](../configuration/settings.md#legacy-ssh-servers) for
-the TOML shape) already offers it; every other row needs the matching
-`ssh_options` list added to the host, or to a `[host_preferences]` block
-covering it. Every row on this page is pinned by the unit suite against the
-*installed* asyncssh and cryptography — that it is registered, that "Stock"
-matches what asyncssh offers by default — and, for every row whose *Needs*
-column is empty (or names a library this interpreter has), that an
-in-process handshake can actually negotiate it; rows needing a Kerberos
-credential or a FIDO key are pinned as registered and stock only — so a
-dependency bump that drops one fails the suite before any device notices,
-for every row the suite can actually drive a handshake over.
+This page lists every algorithm otto's SSH stack can negotiate with the
+asyncssh release the lock file pins: key exchange, host key, cipher, MAC and
+compression. {doc}`support-matrix` answers "can otto do X against a device
+like mine" from runs against real targets; this page answers the same
+question for the SSH handshake alone.
+
+How to read the tables:
+
+- **Stock** `yes` means a host with no `ssh_options` already offers the
+  algorithm. Every other row needs the matching list added to the host's
+  `ssh_options`, or to a `[host_preferences]` block that covers the host
+  ([Legacy SSH servers](../configuration/settings.md#legacy-ssh-servers) shows
+  the TOML).
+- **Needs** names what the client must have before the algorithm can be
+  negotiated: a native library, Kerberos credentials or a FIDO security key.
+
+A list you set replaces asyncssh's default list for that category, so name
+the modern algorithms you still want first and the legacy ones after them.
+For example, to let the host `legacy-switch` fall back to a CBC cipher and
+SHA-1 key exchange:
+
+```toml
+[host_preferences."legacy-switch".ssh_options]
+encryption_algs = ["aes128-ctr", "aes128-cbc"]
+kex_algs = ["diffie-hellman-group14-sha256", "diffie-hellman-group1-sha1"]
+```
+
+The unit suite pins every row against the *installed* asyncssh and
+cryptography: that the algorithm is registered, and that **Stock** matches
+asyncssh's default list. For every row whose **Needs** column is empty, or
+names a library the interpreter has, it also negotiates the algorithm in an
+in-process handshake. Rows that need Kerberos credentials or a FIDO key are
+pinned as registered and stock only. A dependency upgrade that drops an
+algorithm therefore fails the suite before any device notices.
 
 ## Optional native libraries
 
