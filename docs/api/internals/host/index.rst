@@ -65,5 +65,6 @@ host internals
    embedded_filesystem
    login_proxy
    options
+   owned_items
    product
    session_setup

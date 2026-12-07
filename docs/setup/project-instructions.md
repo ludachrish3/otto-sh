@@ -65,7 +65,9 @@ Two things that example relies on:
 - **`super()` keeps every default.** Override the one method that needs
   changing and call up for the rest; a subclass may also mix custom sequencing
   with the per-host verbs (`await host.install()` for chosen hosts) — nothing in
-  the defaults is privileged.
+  the defaults is privileged. `self.products()` says which of the project's
+  products land on which hosts, so a body can choose those hosts
+  ([Which of my products go on which hosts](customizing-project-instructions.md#which-of-my-products-go-on-which-hosts)).
 - **`self.project` and `self.ctx` are provided.** `self.project.name` is the owner
   scope, and `self.ctx` is this project's *view* of the live context —
   `self.ctx.all_hosts()` and `self.ctx.do_for_all_hosts(...)` are the fleet and

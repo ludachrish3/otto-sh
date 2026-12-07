@@ -243,8 +243,10 @@ name	otto.context:ProjectContextView	class
 mro	otto.context:ProjectContextView	-
 call	otto.context:ProjectContextView	sync	@manifest:construct=false
 member	otto.context:ProjectContextView.all_hosts	method	sync	VP:args:- KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:kwargs:-
+member	otto.context:ProjectContextView.dev_tools	method	sync	-
 member	otto.context:ProjectContextView.do_for_all_hosts	method	coroutine	PK:method:- VP:args:- KO:with_owner:B:true KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:kwargs:-
 member	otto.context:ProjectContextView.options	method	sync	PK:cls:-
+member	otto.context:ProjectContextView.products	method	sync	-
 member	otto.context:ProjectContextView.run_on_all_hosts	method	coroutine	VP:args:- KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:kwargs:-
 abstract	otto.context:ProjectContextView	@final @manifest:subclass=false
 name	otto.context:RunPolicy	class
@@ -1824,6 +1826,8 @@ member	otto.host:BaseHost.logout	method	coroutine	-
 member	otto.host:BaseHost.name	field
 member	otto.host:BaseHost.netem_capable	field
 member	otto.host:BaseHost.open_session	method	sync	PK:name:- KO:terminal:N
+member	otto.host:BaseHost.owned_dev_tools	method	sync	KO:owner:-
+member	otto.host:BaseHost.owned_products	method	sync	KO:owner:-
 member	otto.host:BaseHost.power	method	coroutine	PK:state:N
 member	otto.host:BaseHost.power_control	field
 member	otto.host:BaseHost.probe_bound	method	sync	KO:timeout:F:0x1.4000000000000p+3
@@ -2126,6 +2130,8 @@ member	otto.host:DockerContainerHost.mv	method	coroutine	PK:src:- PK:dst:-
 member	otto.host:DockerContainerHost.name	field
 member	otto.host:DockerContainerHost.netem_capable	field
 member	otto.host:DockerContainerHost.open_session	method	sync	PK:name:- KO:terminal:N
+member	otto.host:DockerContainerHost.owned_dev_tools	method	sync	KO:owner:-
+member	otto.host:DockerContainerHost.owned_products	method	sync	KO:owner:-
 member	otto.host:DockerContainerHost.parent	field
 member	otto.host:DockerContainerHost.parent_path	method	sync	PK:container_path:-
 member	otto.host:DockerContainerHost.power	method	coroutine	PK:state:N
@@ -2314,6 +2320,8 @@ member	otto.host:EmbeddedHost.open_session	method	sync	PK:name:- KO:terminal:N
 member	otto.host:EmbeddedHost.os_name	field
 member	otto.host:EmbeddedHost.os_type	field
 member	otto.host:EmbeddedHost.os_version	field
+member	otto.host:EmbeddedHost.owned_dev_tools	method	sync	KO:owner:-
+member	otto.host:EmbeddedHost.owned_products	method	sync	KO:owner:-
 member	otto.host:EmbeddedHost.power	method	coroutine	PK:state:N
 member	otto.host:EmbeddedHost.power_control	field
 member	otto.host:EmbeddedHost.probe	method	coroutine	KO:user:N KO:scan_ports:N
@@ -2906,6 +2914,8 @@ member	otto.host:LocalHost.mv	method	coroutine	PK:src:- PK:dst:-
 member	otto.host:LocalHost.name	field
 member	otto.host:LocalHost.netem_capable	field
 member	otto.host:LocalHost.open_session	method	sync	PK:name:- KO:terminal:N
+member	otto.host:LocalHost.owned_dev_tools	method	sync	KO:owner:-
+member	otto.host:LocalHost.owned_products	method	sync	KO:owner:-
 member	otto.host:LocalHost.power	method	coroutine	PK:state:N
 member	otto.host:LocalHost.power_control	field
 member	otto.host:LocalHost.probe	method	coroutine	KO:user:N KO:scan_ports:N
@@ -3010,6 +3020,18 @@ name	otto.host:OsType	class
 mro	otto.host:OsType	-
 call	otto.host:OsType	sync	@builtin:builtins.str
 abstract	otto.host:OsType	-
+name	otto.host:OwnedItems	class
+mro	otto.host:OwnedItems	-
+call	otto.host:OwnedItems	sync	@manifest:construct=false
+member	otto.host:OwnedItems.__contains__	method	sync	PK:host:-
+member	otto.host:OwnedItems.__iter__	method	sync	-
+member	otto.host:OwnedItems.__len__	method	sync	-
+member	otto.host:OwnedItems.for_host	method	sync	PK:host:-
+member	otto.host:OwnedItems.hosts	method	sync	-
+member	otto.host:OwnedItems.hosts_for	method	sync	PK:name:-
+member	otto.host:OwnedItems.items	method	sync	-
+member	otto.host:OwnedItems.names	method	sync	-
+abstract	otto.host:OwnedItems	@final @manifest:subclass=false
 name	otto.host:Pass	class
 mro	otto.host:Pass	-
 call	otto.host:Pass	sync	-
@@ -3256,6 +3278,8 @@ member	otto.host:RemoteHost.open_session	method	sync	PK:name:- KO:terminal:N
 member	otto.host:RemoteHost.os_name	field
 member	otto.host:RemoteHost.os_type	field
 member	otto.host:RemoteHost.os_version	field
+member	otto.host:RemoteHost.owned_dev_tools	method	sync	KO:owner:-
+member	otto.host:RemoteHost.owned_products	method	sync	KO:owner:-
 member	otto.host:RemoteHost.power	method	coroutine	PK:state:N
 member	otto.host:RemoteHost.power_control	field
 member	otto.host:RemoteHost.probe_bound	method	sync	KO:timeout:F:0x1.4000000000000p+3
@@ -3694,6 +3718,8 @@ member	otto.host:UnixHost.open_session	method	sync	PK:name:- KO:terminal:N
 member	otto.host:UnixHost.os_name	field
 member	otto.host:UnixHost.os_type	field
 member	otto.host:UnixHost.os_version	field
+member	otto.host:UnixHost.owned_dev_tools	method	sync	KO:owner:-
+member	otto.host:UnixHost.owned_products	method	sync	KO:owner:-
 member	otto.host:UnixHost.power	method	coroutine	PK:state:N
 member	otto.host:UnixHost.power_control	field
 member	otto.host:UnixHost.probe	method	coroutine	KO:user:N KO:scan_ports:N
@@ -4021,6 +4047,8 @@ member	otto.host:ZephyrHost.open_session	method	sync	PK:name:- KO:terminal:N
 member	otto.host:ZephyrHost.os_name	field
 member	otto.host:ZephyrHost.os_type	field
 member	otto.host:ZephyrHost.os_version	field
+member	otto.host:ZephyrHost.owned_dev_tools	method	sync	KO:owner:-
+member	otto.host:ZephyrHost.owned_products	method	sync	KO:owner:-
 member	otto.host:ZephyrHost.power	method	coroutine	PK:state:N
 member	otto.host:ZephyrHost.power_control	field
 member	otto.host:ZephyrHost.probe	method	coroutine	KO:user:N KO:scan_ports:N
@@ -5995,6 +6023,7 @@ name	otto.project:ProjectActions	class
 mro	otto.project:ProjectActions	-
 call	otto.project:ProjectActions	sync	KO:project:- KO:ctx:-
 member	otto.project:ProjectActions.cleanup	method	coroutine	PK:opts:-
+member	otto.project:ProjectActions.dev_tools	method	sync	-
 member	otto.project:ProjectActions.get_logs	method	coroutine	PK:opts:-
 member	otto.project:ProjectActions.install	method	coroutine	PK:opts:-
 member	otto.project:ProjectActions.install_tools	method	coroutine	PK:opts:-
@@ -6002,6 +6031,7 @@ member	otto.project:ProjectActions.is_clean	method	coroutine	-
 member	otto.project:ProjectActions.is_uninstalled	method	coroutine	-
 member	otto.project:ProjectActions.out_of_date	method	coroutine	-
 member	otto.project:ProjectActions.owns_products	property:g--
+member	otto.project:ProjectActions.products	method	sync	-
 member	otto.project:ProjectActions.status	method	coroutine	PK:opts:-
 member	otto.project:ProjectActions.uninstall	method	coroutine	PK:opts:-
 member	otto.project:ProjectActions.uninstall_tools	method	coroutine	PK:opts:-
@@ -7055,6 +7085,7 @@ name	otto:ProjectActions	class
 mro	otto:ProjectActions	-
 call	otto:ProjectActions	sync	KO:project:- KO:ctx:-
 member	otto:ProjectActions.cleanup	method	coroutine	PK:opts:-
+member	otto:ProjectActions.dev_tools	method	sync	-
 member	otto:ProjectActions.get_logs	method	coroutine	PK:opts:-
 member	otto:ProjectActions.install	method	coroutine	PK:opts:-
 member	otto:ProjectActions.install_tools	method	coroutine	PK:opts:-
@@ -7062,6 +7093,7 @@ member	otto:ProjectActions.is_clean	method	coroutine	-
 member	otto:ProjectActions.is_uninstalled	method	coroutine	-
 member	otto:ProjectActions.out_of_date	method	coroutine	-
 member	otto:ProjectActions.owns_products	property:g--
+member	otto:ProjectActions.products	method	sync	-
 member	otto:ProjectActions.status	method	coroutine	PK:opts:-
 member	otto:ProjectActions.uninstall	method	coroutine	PK:opts:-
 member	otto:ProjectActions.uninstall_tools	method	coroutine	PK:opts:-

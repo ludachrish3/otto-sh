@@ -338,6 +338,9 @@ _INTERNAL_ALIASES = {
     # otto.labs.registry: register_lab_repository's signature names the
     # configuration TypeVar it imports from otto.registry, bare.
     "C": "otto.registry.C",
+    # otto.host.owned_items: OwnedItems is generic over this TypeVar, which
+    # autodoc renders bare in its signature and method annotations.
+    "ItemT": "otto.host.owned_items.ItemT",
     # otto.init's package docstring names its two entry points bare, relative
     # to the package; the pages document them under their defining modules.
     "check_project": "otto.init.doctor.check_project",

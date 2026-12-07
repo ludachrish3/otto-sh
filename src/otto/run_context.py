@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from .config.project import Project
     from .config.scope import ProjectScope, ProjectScopeError, ScopeSelection
     from .declared import BootstrapResult
+    from .host.dev_tool import DevTool
     from .host.host import Host
     from .host.options import (
         FtpOptions,
@@ -44,6 +45,8 @@ if TYPE_CHECKING:
         TelnetOptions,
         UserlandOptions,
     )
+    from .host.owned_items import OwnedItems
+    from .host.product import Product
     from .host.remote_host import RemoteHost
     from .host.unix_host import UnixHost
     from .lab_view import LabView, ScopedLab
@@ -1744,6 +1747,29 @@ class ProjectContextView:
         here.
         """
         return getattr(self._ctx, name)
+
+    def products(self) -> "OwnedItems[Product]":
+        """Return which of this project's products land on which fleet hosts.
+
+        One entry per host of :meth:`all_hosts` (fleet order) that carries a
+        product this project attached, with those products in declaration
+        order: the hosts and products the default ``install`` and ``uninstall``
+        bodies act on. ``products().hosts_for("agent")`` is the other
+        direction. Configuration only: no host is contacted.
+        """
+        from .host.owned_items import owned_products_of  # function-scope: import-light
+
+        return owned_products_of(self.all_hosts(), self._project_name)
+
+    def dev_tools(self) -> "OwnedItems[DevTool]":
+        """Return which of this project's dev tools land on which fleet hosts.
+
+        The twin of :meth:`products`, over the hosts' ``dev_tools``: what the
+        default ``install_tools`` and ``uninstall_tools`` bodies act on.
+        """
+        from .host.owned_items import owned_dev_tools_of  # function-scope: import-light
+
+        return owned_dev_tools_of(self.all_hosts(), self._project_name)
 
     def options(self, cls: "type[T]") -> "T":
         """Return the option values for options class *cls* — :meth:`OttoContext.options`, typed.
