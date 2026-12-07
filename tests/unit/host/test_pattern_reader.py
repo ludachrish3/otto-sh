@@ -10,6 +10,7 @@ and characters searched, never in seconds.
 
 import asyncio
 import re
+import warnings
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock
@@ -27,7 +28,7 @@ from otto.host.output_codec import (
     bounded_pattern,
     match_ending_at_end,
 )
-from otto.host.session import LocalSession, SshSession, TelnetSession
+from otto.host.session import LocalSession, ReplyEnd, SshSession, TelnetSession
 from otto.host.telnet import ReadGate
 from tests.unit.host._telnet_fakes import stream_client
 
@@ -640,6 +641,118 @@ def test_a_pattern_compiled_verbose_scopes_its_leading_flags_past_filler(caller)
         part = combined.search(text)
         got = part.group() if part is not None and part.lastgroup == "expect_0" else None
         assert got == (found.group() if found is not None else None), text
+
+
+def _numbered(last: int) -> str:
+    """Groups 2 to *last*, each matching its own number: ``(2)(3)...``."""
+    return "".join(f"({i})" for i in range(2, last + 1))
+
+
+_BACKREF_TEXTS = [
+    "aa",
+    "a",
+    "ab",
+    "bb",
+    "abab",
+    "aba",
+    "xa1",
+    "aa1",
+    "a\x01",
+    "aaa\x01",
+    "aa-",
+    "-",
+    "a" + _numbered(11).replace("(", "").replace(")", "") + "a11",
+    "a" + _numbered(18).replace("(", "").replace(")", "") + "187",
+    "aa٢",
+    "aa\xb2",
+    "aa]",
+    "aa\\",
+    "aaA",
+    "aac",
+]
+
+
+@pytest.mark.parametrize(
+    "caller",
+    [
+        pytest.param(r"(a)\1", id="one-digit"),
+        pytest.param(r"(a|b)x?\1", id="alternation"),
+        pytest.param(r"(a)\1(b)\2", id="two-groups"),
+        pytest.param(r"(a)\1[\1]", id="octal-in-a-set"),
+        pytest.param(r"(a)\1\01", id="octal-escape"),
+        pytest.param(r"(a)\1(?#\1 names no group)", id="inline-comment"),
+        pytest.param(r"(a)?(?(1)\1|-)", id="conditional"),
+        pytest.param(r"(?P<q>a)(?P=q)\1", id="named-group-by-number-and-name"),
+        pytest.param(re.compile(r"(a) \1  # \1 is a comment", re.VERBOSE), id="verbose"),
+        pytest.param(re.compile("(a)(?x: \\1 # \\2\n)"), id="local-verbose-group"),
+        pytest.param(re.compile(r"(?x)(a)(?-x:\1)"), id="local-verbose-off"),
+        pytest.param(re.compile(r"(\w)\1", re.IGNORECASE), id="flags"),
+        pytest.param("(a)" + _numbered(11) + r"\1\11", id="two-digits"),
+        # \18 then 7: moved up, \2x7 must not be read as one octal escape.
+        pytest.param("(a)" + _numbered(18) + r"\187", id="two-digits-then-a-digit"),
+        # Python reads ASCII digits only: \1 then a non-ASCII digit, and \² a literal.
+        pytest.param("(a)\\1٢", id="non-ascii-digit-after"),
+        pytest.param("(a)\\1\\\xb2", id="escaped-non-ascii-digit"),
+        pytest.param(r"(a)\1[]a]", id="set-opening-with-bracket"),
+        pytest.param(r"(a)\1[^]a]?", id="negated-set-opening-with-bracket"),
+        pytest.param(r"(a)\1[\]\\]", id="escapes-in-a-set"),
+        pytest.param(r"(a)\1\101", id="three-digit-octal"),
+        # An escaped pair does not end a comment: \99 inside names no group.
+        pytest.param(r"(a)(?# \) \99 )\1", id="escaped-paren-in-inline-comment"),
+        pytest.param(
+            re.compile("(a)\\1 # c \\\n \\99 \n", re.VERBOSE), id="escaped-newline-in-comment"
+        ),
+        pytest.param(r"(a)?(?(+1)\1|c)", id="conditional-int-spelling"),
+    ],
+)
+@pytest.mark.parametrize("before", [0, 1, 3])
+def test_a_callers_numbered_backreference_names_its_own_group(caller, before) -> None:
+    r"""#1577, #1683: with a prompt's and earlier expects' groups before it, ``\1`` is its own."""
+    session = LocalSession()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        try:
+            alone = re.compile(caller) if isinstance(caller, str) else caller
+        except (re.error, DeprecationWarning):
+            pytest.skip("this Python refuses the pattern alone")  # (?(+1)...) past 3.10
+    # Expects before it, each with groups of its own, which never match the texts.
+    expects = [(f"(z)(z{i})\\2", "0\n") for i in range(before)]
+    plain = session._build_combined_pattern([*expects, (caller, "1\n")])
+    prompted = session._build_combined_pattern(
+        [*expects, (caller, "1\n")], ReplyEnd(prompt=re.compile(r"(P)(R)\2"))
+    )
+    for combined in (plain, prompted):
+        for text in _BACKREF_TEXTS:
+            found = alone.search(text)
+            part = combined.search(text)
+            mine = part is not None and part.lastgroup == f"expect_{before}"
+            got = part.group() if mine else None
+            assert got == (found.group() if found is not None else None), (text, combined.pattern)
+
+
+def test_a_backreference_otto_cannot_move_names_a_named_group_instead() -> None:
+    many = "".join(f"(g{i})" for i in range(1, 99)) + r"(a)\99"
+    with pytest.raises(ValueError, match=r"\(\?P<q>\.\.\.\)\(\?P=q\)"):
+        LocalSession()._build_combined_pattern([(many, "1\n")])
+
+
+def test_a_backreference_moved_to_group_99_is_kept() -> None:
+    # One group before it (expect_0's own): \98 becomes \99, the highest a backslash names.
+    caller = "".join(f"(g{i})" for i in range(1, 98)) + r"(a)\98"
+    combined = LocalSession()._build_combined_pattern([(caller, "1\n")])
+    text = "".join(f"g{i}" for i in range(1, 98)) + "aa"
+    part = combined.search(text)
+    alone = re.search(caller, text)
+    assert part is not None
+    assert part.lastgroup == "expect_0"
+    assert alone is not None
+    assert part.group() == alone.group()
+
+
+def test_a_backreference_to_a_group_the_pattern_lacks_is_refused_as_alone() -> None:
+    # #1683: (a)\2 once matched "aa" through otto's own expect group.
+    with pytest.raises(ValueError, match=r"is not a valid pattern"):
+        LocalSession()._build_combined_pattern([(r"(a)\2", "1\n")])
 
 
 def test_leading_whitespace_without_verbose_still_ends_the_start() -> None:

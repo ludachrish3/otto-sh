@@ -308,10 +308,17 @@ _HANDSHAKE_RETRY_BACKOFF = 2.0
 _GLOBAL_FLAG = re.compile(r"\(\?([aiLmsux]+)\)")
 """One global inline flag group such as ``(?i)``, which :func:`scoped_source` scopes."""
 
-_INLINE_COMMENT = re.compile(r"\(\?#[^)]*\)")
-"""An inline comment, ``(?#...)``, which matches nothing wherever it sits."""
+_INLINE_COMMENT = re.compile(r"\(\?#(?:\\.|[^\\)])*\)", re.DOTALL)
+r"""An inline comment, ``(?#...)``, which matches nothing wherever it sits.
 
-_VERBOSE_FILLER = re.compile(r"\s+|#[^\n]*(?:\n|\Z)")
+Python reads an escaped pair as one character there, so ``\)`` does not end it."""
+
+_VERBOSE_COMMENT = re.compile(r"#(?:\\.|[^\\\n])*", re.DOTALL)
+r"""A VERBOSE ``#`` comment up to its line end.
+
+An escaped pair (``\`` and a new line) does not end it."""
+
+_VERBOSE_FILLER = re.compile(r"\s+|#(?:\\.|[^\\\n])*(?:\n|\Z)", re.DOTALL)
 """Whitespace or a ``#`` comment, which a VERBOSE pattern ignores."""
 
 
@@ -357,7 +364,130 @@ with ``a``. ``L`` is invalid for a str pattern, and ``re.DEBUG`` changes no
 match."""
 
 
-def scoped_source(pattern: str | re.Pattern[str]) -> str:
+_FLAGGED_GROUP = re.compile(r"\(\?([aiLmsux]*)(?:-([imsx]*))?:")
+"""The opening of a group that sets its own flags, ``(?x:`` or ``(?-x:``."""
+
+_CONDITION = re.compile(r"\(\?\(([^)]*)\)")
+"""The opening of a conditional, ``(?(1)`` or ``(?(name)``."""
+
+
+def _condition_group(name: str) -> int | None:
+    """Return the group number a conditional's *name* gives, as Python reads it, else ``None``.
+
+    Python 3.10 reads any ``int()`` spelling (``+1``, ``01``); later releases
+    refuse those, and so does the compile of the pattern alone.
+    """
+    if name.isidentifier():
+        return None
+    try:
+        return int(name)
+    except ValueError:
+        return None
+
+
+_ESCAPE = re.compile(r"\\(?:[0-7]{3}|([1-9][0-9]?)|.)", re.DOTALL)
+r"""One escape outside a set, as Python's parser reads it: three octal digits are
+an octal escape (``\0`` starts one too), else one or two digits name a group (group 1)."""
+
+_MAX_NUMBERED_REF = 99
+r"""The highest group a ``\N`` reference can name: Python reads three digits as an octal escape."""
+
+
+def _escape_ref(source: str, at: int) -> tuple[int, int | None]:
+    r"""Read the escape at ``source[at]``, a backslash outside a set: (its end, its group).
+
+    The group is ``None`` for any escape but a numbered backreference.
+    """
+    escape = _ESCAPE.match(source, at)
+    if escape is None:  # a lone backslash at the end, which the compile refuses
+        return len(source), None
+    number = escape.group(1)
+    return escape.end(), None if number is None else int(number)
+
+
+def _set_end(source: str, at: int) -> int:
+    """Return where the set opening at ``source[at]`` (a ``[``) ends, past its ``]``.
+
+    A ``]`` first in the set, after an optional ``^``, is a member, and an
+    escape is two characters, as Python reads a set.
+    """
+    at += 1
+    if source[at : at + 1] == "^":
+        at += 1
+    if source[at : at + 1] == "]":
+        at += 1
+    while at < len(source) and source[at] != "]":
+        at += 2 if source[at] == "\\" else 1
+    return at + 1
+
+
+def _shifted_group_refs(source: str, by: int, *, verbose: bool) -> str:
+    r"""Return *source* with each reference to a group by its number moved up *by*.
+
+    For a pattern placed after *by* capturing groups of a larger regex:
+    its ``\N`` and ``(?(N)...)`` then still name its own groups (#1577,
+    #1683). A ``\N`` becomes ``(?:\M)``, so a digit after it is never read
+    into the number. Sets, ``(?#...)`` comments and, where VERBOSE is on
+    (*verbose*, or a ``(?x:`` group), ``#`` comments are copied unchanged,
+    since a number there names no group. A reference by name needs no change.
+
+    Raises:
+        ValueError: a ``\N`` would have to name a group above 99, which a
+            backslash reference cannot; a named group can (``(?P=q)``).
+    """
+    if by == 0:
+        return source
+    out: list[str] = []
+    stack: list[bool] = []
+    at = 0
+    while at < len(source):
+        char = source[at]
+        if char == "\\":
+            end, group = _escape_ref(source, at)
+            if group is None:
+                out.append(source[at:end])
+            elif group + by > _MAX_NUMBERED_REF:
+                raise ValueError(
+                    f"expects pattern {source!r}: its backreference \\{group} would name "
+                    f"group {group + by} where otto places it, above the {_MAX_NUMBERED_REF} "
+                    f"a backslash reference can name; refer to a named group instead "
+                    f"((?P<q>...)(?P=q)), named apart from the other expects' groups"
+                )
+            else:
+                out.append(f"(?:\\{group + by})")
+            at = end
+        elif char == "[":
+            end = _set_end(source, at)
+            out.append(source[at:end])
+            at = end
+        elif comment := _INLINE_COMMENT.match(source, at) or (
+            _VERBOSE_COMMENT.match(source, at) if verbose else None
+        ):
+            out.append(comment.group())
+            at = comment.end()
+        elif condition := _CONDITION.match(source, at):
+            stack.append(verbose)
+            number = _condition_group(condition.group(1))
+            out.append(condition.group() if number is None else f"(?({number + by})")
+            at = condition.end()
+        elif char == "(":
+            stack.append(verbose)
+            if flagged := _FLAGGED_GROUP.match(source, at):
+                if "x" in flagged.group(1):
+                    verbose = True
+                elif "x" in (flagged.group(2) or ""):
+                    verbose = False
+            out.append(char)
+            at += 1
+        else:
+            if char == ")" and stack:
+                verbose = stack.pop()
+            out.append(char)
+            at += 1
+    return "".join(out)
+
+
+def scoped_source(pattern: str | re.Pattern[str], *, groups_before: int = 0) -> str:
     r"""Render *pattern* as one group that matches as *pattern* alone does, whatever surrounds it.
 
     A caller's ``expects`` pattern joins otto's framing parts in one regex
@@ -367,12 +497,16 @@ def scoped_source(pattern: str | re.Pattern[str]) -> str:
     3.11+ rejects it and 3.10 applies it to every part. So the flags, from the
     source and the compile alike, become the group's own: ``(?i:...)``. A
     VERBOSE pattern's group closes on a new line, so a trailing ``#`` comment
-    cannot swallow the ``)``.
+    cannot swallow the ``)``. *groups_before* is how many capturing groups
+    precede the pattern in the regex it joins: its references to its own
+    groups by number are moved up by as many (``_shifted_group_refs``),
+    so ``(a)\1`` still means "``a`` twice".
 
     Raises:
-        ValueError: *pattern* is invalid alone, carries ``re.TEMPLATE``, or
-            has a global inline flag anywhere but at its start, which no
-            group can scope (Python 3.10 only warns about one alone).
+        ValueError: *pattern* is invalid alone, carries ``re.TEMPLATE``, has
+            a global inline flag anywhere but at its start, which no group
+            can scope (Python 3.10 only warns about one alone), or a
+            numbered backreference that cannot be moved up *groups_before*.
     """
     source = pattern.pattern if isinstance(pattern, re.Pattern) else pattern
     with warnings.catch_warnings():
@@ -383,10 +517,15 @@ def scoped_source(pattern: str | re.Pattern[str]) -> str:
             if flags & getattr(re, "TEMPLATE", 0):
                 raise ValueError(f"expects pattern {source!r}: re.TEMPLATE cannot be scoped")
             letters = "".join(letter for flag, letter in _SCOPED_LETTERS if flags & flag)
-            close = "\n)" if flags & re.VERBOSE else ")"
-            body = _without_leading_flags(source, verbose=bool(flags & re.VERBOSE))
+            verbose = bool(flags & re.VERBOSE)
+            close = "\n)" if verbose else ")"
+            body = _shifted_group_refs(
+                _without_leading_flags(source, verbose=verbose), groups_before, verbose=verbose
+            )
             scoped = f"(?{letters}:{body}{close}"
-            re.compile(scoped)
+            # Compiled after as many groups as precede it where it joins, so
+            # each moved reference is checked against the group it now names.
+            re.compile("()" * groups_before + scoped)
         except (re.error, DeprecationWarning) as exc:
             # An invalid pattern, or a global inline flag past its start
             # (open it with the flag, or scope it as `(?i:...)`).
@@ -4240,8 +4379,9 @@ class ShellSession(ABC, _ReadHookGuard):
         (:func:`~otto.host.output_codec.bounded_pattern`).
 
         Each caller pattern joins as :func:`scoped_source` renders it, so it
-        matches with its own flags, as it would alone under ``re.search``,
-        and lends none of them to otto's parts or to another caller's. The
+        matches with its own flags and its numbered backreferences name its
+        own groups, as it would alone under ``re.search``, and it lends
+        none of its flags to otto's parts or to another caller's. The
         prompt comes first and in no group of otto's, so its own group
         numbers, backreferences and names are what they are alone; a prompt
         that defines a group named as one of otto's parts is refused.
@@ -4260,10 +4400,17 @@ class ShellSession(ABC, _ReadHookGuard):
                     f"a name otto's own read uses"
                 )
             parts.append(scoped_source(prompt))
+        # The capturing groups before the next part: a caller pattern's
+        # numbered references are moved up by them (scoped_source).
+        groups = 0 if prompt is None else prompt.groups
         if expects:
             for i, expect in enumerate(expects):
                 pattern = expect.pattern if isinstance(expect, CredentialExpect) else expect[0]
-                parts.append(f"(?P<expect_{i}>{scoped_source(pattern)})")
+                # Its own expect_<i> group comes first.
+                groups += 1
+                scoped = scoped_source(pattern, groups_before=groups)
+                parts.append(f"(?P<expect_{i}>{scoped})")
+                groups = re.compile("()" * groups + scoped).groups
         if end is None or end.record:
             parts.append(f"(?P<sentinel>{self._end_pattern.pattern})")
         parts.append(r"(?P<newline>\n)")
