@@ -333,7 +333,13 @@ play ({ref}`fleet-of-interest`).
   `ctx.do_for_all_hosts(...)` and `ctx.run_on_all_hosts(...)` iterate the
   declared universe rather than the whole loaded lab
   ({ref}`project-scope-hosts`); {ref}`fleet-of-interest` has the walk
-  semantics.
+  semantics.  A walk's own `pattern=`, `filter=` or membership flags then
+  narrow that universe, and a narrowing that selects no host yields nothing
+  (the two async walks return `{}`).  Pass `allow_empty=False` to make that
+  case raise `otto.lab.EmptySelectionError` instead, before the first host.
+  A universe that is empty because the declarations admit no host is
+  different: it is a configuration error, and still raises
+  ({ref}`project-scope-empty`).
 - **Listings and `otto test` show only the projects that take part**; see
   {ref}`project-scope-active`.  `otto --list-labs` lists only the labs
   `lab_patterns` admit ({ref}`listing-labs`).
@@ -505,8 +511,25 @@ hosts:
   `OttoError`.  Neither message is quoted the way `KeyError` quotes: `str()`
   of either is the sentence itself.
 - `ctx.projects` and `ctx.ordered_projects` hold the projects that take part.
-- The fleet walks (`ctx.all_hosts()` and the rest) walk the fleet of interest,
-  as before.
+- The fleet walks (`ctx.all_hosts()` and the rest) walk the fleet of interest.
+  A walk that selects no host yields nothing unless you pass
+  `allow_empty=False`:
+
+  ```python
+  import re
+
+  from otto.lab import EmptySelectionError, all_hosts
+
+  # Runs for each BusyBox host in scope, and not at all when there is none.
+  for host in all_hosts(filter=lambda h: h.os_type == "busybox"):
+      print(host.id)
+
+  # A selection the user typed: refuse an empty one before the first host.
+  try:
+      routers = list(all_hosts(pattern=re.compile("router-.*"), allow_empty=False))
+  except EmptySelectionError as exc:
+      print(exc)
+  ```
 
 The scope is judged from the projects, composed on first use: the first
 `get_host`, read of `ctx.lab.hosts` or fleet walk on a context you built by

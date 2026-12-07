@@ -2,117 +2,219 @@
 
 *Reference.*
 
-The fields of a host entry inside its element. For the element's own fields,
-see {doc}`elements`.
+Every field a host entry inside an element accepts, with its type, default
+and meaning, including the per-host option tables. For the element's own
+fields, see {doc}`elements`.
+
+## A complete host entry
+
+A host entry is one addressable part of its element: a board, a console, a
+management interface. Only `ip` is required. This element holds one Unix host
+that sets most of the common fields:
+
+```json
+{
+    "name": "test1",
+    "labs": ["unix"],
+    "hosts": [
+        {
+            "ip": "10.10.200.11",
+            "os_type": "unix",
+            "board": "cpu",
+            "slot": 1,
+            "creds": [
+                {"login": "vagrant", "password": "vagrant"},
+                {"login": "root", "password": "Password1"}
+            ],
+            "valid_terms": ["ssh", "telnet"],
+            "valid_transfers": ["scp", "sftp", "ftp", "nc"],
+            "site": "austin",
+            "rack": "B4",
+            "shelf": 2,
+            "is_virtual": true,
+            "docker_capable": true,
+            "netem_capable": true,
+            "default_dest_dir": "/var/tmp/otto",
+            "debug_log_globs": ["/var/log/syslog", "/var/log/app/*.log"],
+            "resources": ["test1-slot1"],
+            "metadata": {"asset_tag": "AT-00412"},
+            "interfaces": {
+                "eth0": "10.10.200.11",
+                "eth1": {"ip": "192.168.1.11", "subnet": "192.168.1.0/24"}
+            },
+            "ssh_options": {"connect_timeout": 10},
+            "command_frame": "bash",
+            "userland_options": {"elevation": "sudo", "timeout_style": "coreutils"}
+        }
+    ]
+}
+```
+
+Its id is `test1-cpu-1` ({ref}`host-identity`). The sections below list
+every field it uses, and the rest.
 
 ## Per-host fields
 
-A host entry is one addressable endpoint of its element.  `element`,
-`element_id`, and `labs` are not host fields: the first is the element's
-`name`, the second its `id`, and `labs` its membership.  A host entry
-carrying any of them fails the load naming the key.  `resources` *is* a
-host field — the third reservation level, beside the
-[labs table](files-and-membership.md#the-labs-table)'s and the [element](elements.md#elements)'s.
+`element`, `element_id` and `labs` are not host fields: they are the
+element's `name`, its `id` and its membership ({doc}`elements`). A host entry
+that carries one fails the load, naming the key:
+
+```text
+element 'devbox': hosts[0] carries 'element', which now lives on the element, not the host entry
+```
+
+`resources`, on the other hand, *is* a host field: the third reservation
+level, beside the [labs table](files-and-membership.md#the-labs-table)'s and
+the [element](elements.md#elements)'s. Any key that begins with `_` is a
+comment, and any other key not listed on this page fails the load.
+
+Some fields belong to one host family only. A **Unix** host is any `os_type`
+built on the Unix host class (`unix`, `busybox` and profiles based on them);
+an **embedded** host is one built on the embedded class (`embedded`,
+`zephyr`). A field marked "Unix only" below is refused on an embedded host,
+and the embedded-only fields are on {doc}`hops-and-embedded`.
 
 ### Required
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `ip` | string | IP address or DNS hostname otto will connect to; see {ref}`host-ip-field` for what it accepts. |
+| `ip` | string | The IP address or DNS hostname otto connects to; {ref}`host-ip-field` gives what it accepts. On a host that references an inventory record, the inventory may supply it instead ({doc}`inventory-references`). |
 
 (host-ip-field)=
 #### What `ip` accepts
 
 `ip` takes an IPv4 or IPv6 address, or a DNS hostname: dot-separated labels
 of letters, digits, `_` and inner hyphens, such as `router1.lab` or
-`dc_01.corp.example`, with at most one trailing dot. A last label made only of
-digits is refused, because `10.0.0.256` is a mistyped address, not a name. A
-link-local IPv6 address may carry a scope ID, which must be an interface name
-(`fe80::1%eth0`: 1 to 15 of letters, digits, `_`, `.`, `:`, `@` and `-`, not
-starting with `-`). Anything else, such
-as a space, a quote or a `;`, fails the load, and the error names the field.
-The same rule holds for an inventory record's `ip`, including one NetBox
-supplies, and for `snmp.address`. An interface's `ip` takes an address
-only, never a hostname.
+`dc_01.corp.example`, with at most one trailing dot. A last label made only
+of digits is refused, because `10.0.0.256` is a mistyped address, not a name.
+A link-local IPv6 address may carry a scope ID, which must be an interface
+name (`fe80::1%eth0`: 1 to 15 of letters, digits, `_`, `.`, `:`, `@` and `-`,
+not starting with `-`). Anything else, such as a space, a quote or a `;`,
+fails the load, and the error names the field. The same rule holds for an
+inventory record's `ip`, including one NetBox supplies, and for
+`snmp.address`. An interface's `ip` takes an address only, never a hostname.
 
 ### Common optional
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `creds` | array of objects | Ordered list of `{"login": ..., "password": ...}` entries — a protocol logs in as the first entry that applies to it ({ref}`cred-protocols`).  Usually present, but optional.  With none, otto by default authenticates with an empty login (an ssh login can instead come from `username`/`password` in [`ssh_options.extra`](../host-options.md#ssh)): ssh is refused by the far end (the error names the address, not the otto host), and telnet and `console` still run their login step unless that term's `login` is `false` (see `login` under [Telnet](../host-options.md#telnet) and {ref}`Console <console-term>`).  So by default a host needs no creds only when its term has no login step and sets `login: false`, and even then file transfers (scp, sftp, ftp) authenticate on their own transport, so a `put` can still fail.  Embedded hosts always skip the login step (RTOS telnet shells typically have none).  A referenced host may instead get its creds from the inventory or the creds store.  An entry may also carry `proxy`/`via`/`params` to describe a login-proxy hop, or `protocols` to scope it to the services it is for.  On a **referenced** host the list layers over the inventory's and the creds store's entries by identity (login plus `protocols` scope); its order is the login order (see {ref}`credentials-layered`).  Defaults to empty. |
-| `name` | string | Display-name override.  Otto derives a label from the element name, `board`, and `slot`, exactly as written; setting `name` replaces that label entirely.  It does **not** change the host id. |
-| `metadata` | object | Opaque user data — the home for custom fields; any other unknown key fails the load.  Otto never interprets it; a use-case's {ref}`fact references <docker-fact-references>` can pass its values to a container.  Surfaces as `host.metadata`; the element's as `host.element.metadata`; the lab's as `host.lab_info.metadata`. |
-| `resources` | array of strings | This host's own reservation identifiers — a slot.  Combined with the element's and the lab's; see {doc}`../../cli/reservation/index`.  Defaults to empty. |
-| `board` | string | Board type, included in the host id when set. |
-| `term` | string | Terminal protocol lab pin — must be in the host's `valid_terms` menu; a pin outside it is refused when the lab file is validated (`otto init`'s doctor, host listing, load).  Product `[host_preferences]` and CLI `--term` can override; see the precedence chain in {ref}`host-preferences`. |
-| `transfer` | string | File-transfer protocol lab pin — must be in the host's `valid_transfers` menu; a pin outside it is refused when the lab file is validated (`otto init`'s doctor, host listing, load).  Product `[host_preferences]` and CLI `--transfer` can override; see the precedence chain in {ref}`host-preferences`.  On a `console` term `nc` is never chosen: its remote listener needs a second command channel, and a console serves one client.  An `nc` entry in `[host_preferences]` falls through to the next one, and a pin of `nc` (or a menu holding only `nc`) fails the load. |
-| `impairer` | string | Link-impairment backend lab pin: it chooses the backend, and `netem_capable` decides whether otto impairs the host at all. It must be in the host's `valid_impairers` menu (Unix hosts only); a pin outside it is refused when the lab file is validated (`otto init`'s doctor, host listing, load).  Product `[host_preferences]` can override.  See {doc}`../../cli/link/index`. |
-| `valid_terms` | array of strings | Ordered list of term backends that may be selected for this host (gates `--term` and `[host_preferences]`).  Its first entry is the default term ({ref}`the selection rule <selection-rule>`).  Defaults to `["ssh", "telnet"]` for Unix hosts and `["telnet"]` for embedded hosts.  Custom backends registered via `register_term_backend` also appear. |
-| `valid_transfers` | array of strings | Ordered list of transfer backends that may be selected for this host (gates `--transfer` and `[host_preferences]`).  Its first entry is the default transfer ({ref}`the selection rule <selection-rule>`).  Defaults to `["scp", "sftp", "ftp", "nc"]` for Unix hosts, `["shell", "scp", "sftp", "ftp", "nc"]` under the `busybox` profile, and `["console"]` for embedded hosts.  Custom backends registered via `register_transfer_backend` also appear. |
-| `valid_impairers` | array of strings | Ordered list of impairer backends that may be selected for this host (gates `impairer` and `[host_preferences]`).  It chooses among backends; `netem_capable` decides whether otto impairs the host at all.  Unix hosts only; defaults to `["netem"]`.  Custom impairers registered via `register_impairer` are valid entries too. |
-| `slot` | integer | Physical slot number of the board to which this host belongs.  Appended to the host id, but only when `board` is also set — see {ref}`host-identity`. |
-| `site` | integer or string | Site the host is installed at — a name or a number (a digit-only string like `"3"` reads as `3`).  Not part of the host id. |
-| `rack` | integer or string | Rack within the site — a name or a number, coerced the same way as `site`.  Not part of the host id. |
-| `shelf` | integer | Shelf / rack position.  Not part of the host id. |
-| `hop` | string | Host id of an intermediate SSH jump host.  Otto opens an SSH tunnel through it and routes all subsequent connections automatically.  Hops can chain. |
-| `inventory` | string | Key of the inventory record this host is resolved from — see [Referencing the inventory](inventory-references.md#referencing-the-inventory) and {doc}`../inventory`.  Inventory-owned fields must then be absent here. |
-| `default_dest_dir` | string | Directory an empty or relative `put`/`get` destination resolves against.  Defaults to empty — SCP/SFTP then land in the login user's home directory (or the `--user` user's home when `--user` is given), and an embedded host with a mounted filesystem falls back to its mount point; the `shell` transfer on a console resolves it against the directory `run()` left ({ref}`console-term`).  It doubles as the staging directory for a product or dev tool that declares no `stage_dir` of its own ({doc}`../declared-products-tools`), and in THAT role it must be **absolute**: staging has to name one directory to both the transfer that puts the artifact and the command that installs it afterwards, so a relative value is refused. Leave it empty and the login user's home is used instead. |
-| `max_filename_len` | integer | Longest basename the host's filesystem accepts.  Defaults to `255` (the Linux `NAME_MAX`, and the typical LittleFS ceiling); lower it where the firmware enforces a tighter limit — e.g. `32` on a Zephyr build with a short-name FAT. |
-| `debug_log_globs` | array of strings | Remote log paths `get_debug_logs` fetches off this host.  A pattern (`*`, `?`, `[`) is expanded on the device itself, so embedded hosts — which have no shell to expand with — declare concrete paths.  See {doc}`../../cli/host/capabilities/index`. |
-| `is_virtual` | boolean | `true` when the host is a VM or emulator. |
-| `log` | string | Standing log disposition for this host's command I/O, named by its `LogMode`: `"normal"` (the default) logs everywhere, `"quiet"` keeps it in `verbose.log` but off the console, `"never"` redacts it from every sink.  Composed with each command's own mode, the more restrictive winning.  Booleans are no longer accepted — write the mode name. |
-| `docker_capable` | boolean | `true` when this host can run Docker containers (Unix hosts only). |
-| `docker_priority` | integer | Lab intent: ranks this host as the docker verbs' default parent ({ref}`Which host <docker-which-host>`). Defaults to `0`. Strictly an integer (`true` is refused), and the key is allowed only on a docker-capable host, even as `0`. A host is docker-capable when `docker_capable` is set, or when the host class's own default says so. |
-| `netem_capable` | boolean | `true` when otto may impair links through this host. Defaults to `false`: otto sends no impairment command to a host without it, and `otto link impair` names this field. A host class's or profile's own default may turn it on; the entry's value wins. Refused on a host family with no impairer (embedded hosts). See {doc}`../../cli/link/index`. |
-| `has_bash` | boolean | `true` when the host has a working `bash` to `exec -a`-tag processes through. Gates which hosts can host or be scanned for `otto tunnel` tunnels — see {doc}`../../cli/tunnel/index`. Defaults to `true` for Unix hosts (including `local` and Docker containers), `false` for embedded hosts. |
-| `shell_history` | boolean | Whether otto's own commands are recorded in this host's shell history (Unix hosts only). Defaults to `false` — otto neutralizes `HISTFILE` on each shell it opens so automation traffic doesn't bury a human's history. Set `true` where otto's commands should stay visible in the history file. See {ref}`per-host-shell-history`. |
-| `init_timeout` | number | Seconds a newly opened shell has to answer otto's readiness probe (Unix hosts only). A number greater than 0; leave it out for the default (`OTTO_INIT_TIMEOUT` when set, else 10 s). Raise it for a slow login or a heavily loaded lab. See {ref}`per-host-init-timeout`. |
-| `command_frame` | string | Shell-framing dialect (e.g. `"bash"`, `"ash"`, `"zephyr"`, `"zephyr-serial"`). On a Unix host, `otto host <id> probe` prints the shell it measured as this key ({doc}`probing-hosts`). `"raw"` is refused here — it is a landing-only dialect, valid only as `landing_frame`. On an embedded host it is required unless the `os_type`'s host class supplies one (`zephyr` does). See {ref}`per-host-session-setup`. |
-| `session_setup` | string or object | A registered session-setup hook that runs once on every shell session, after the readiness handshake and every login-proxy hop, with a real session handle: export variables, provision through an app shell, or manoeuvre into the application the `command_frame` describes. A string names the hook; an object names it in `type` and passes every other key as the hook's params. See {ref}`per-host-session-setup`. |
-| `landing_frame` | string | Dialect of the shell otto *lands* in when it is not the shell `command_frame` describes — `"bash"` for a Linux login shell in front of a vendor CLI, `"raw"` for a landing that answers no frame at all (a boot menu). Only valid with `session_setup`, which does the manoeuvring; with a proxied cred the landing must be bash-family. See {ref}`per-host-session-setup`. |
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `creds` | array of objects | `[]` | The logins otto may use, in order: `[{"login": "dev", "password": "secret"}, ...]`. A protocol logs in as the first entry that applies to it ({ref}`cred-protocols`). An entry may carry `protocols` to scope it to some services, or `proxy`, `via` and `params` to describe a login-proxy hop. On a host that references an inventory record, this list layers over the inventory's and the creds store's entries by login and `protocols` scope, and its order is the login order ({ref}`credentials-layered`). See {ref}`host-fields-no-creds` for a host with none. |
+| `name` | string | derived | A display-name override. otto otherwise builds the label from the element name, `board` and `slot`, exactly as written. Setting `name` replaces that label; it never changes the host id. |
+| `metadata` | object | `{}` | Your own data, and the place for custom fields: otto never reads it. Reached as `host.metadata`; the element's as `host.element.metadata`, the lab's as `host.lab_info.metadata`. A docker use case's {ref}`fact references <docker-fact-references>` can pass its values to a container. |
+| `resources` | array of strings | `[]` | This host's own reservation identifiers: a slot. Combined with the element's and the lab's ({doc}`../../cli/reservation/index`). Each entry must be a non-empty string. |
+| `board` | string | none | The board type. Part of the host id when set; it must contain at least one letter or digit. |
+| `slot` | integer | none | The physical slot of the board. Part of the host id, but only when `board` is set ({ref}`host-identity`). Must be `0` or more. |
+| `site` | integer or string | none | The site the host is installed at, as a name or a number. A digit-only string such as `"3"` reads as the number `3`. Not part of the host id. |
+| `rack` | integer or string | none | The rack within the site, read the same way as `site`. Not part of the host id. |
+| `shelf` | integer | none | The shelf or rack position. Must be `0` or more. Not part of the host id. |
+| `hop` | string | none | The host id of a jump host otto connects through to reach this one. Hops chain. See {ref}`lab-hops`. |
+| `inventory` | string or object | none | The inventory record this host is resolved from, as a bare key or `{"name": ..., "key": ...}`. The fields the inventory supplies must then be absent here. See [Referencing the inventory](inventory-references.md#referencing-the-inventory). `null` means no reference; an empty string is refused. |
+| `term` | string | first of `valid_terms` | The terminal backend this lab pins for the host. It must be in `valid_terms`, or the lab file is refused when it is validated (`otto init`'s doctor, host listings, load). `[host_preferences]` and `--term` can override it ({ref}`the selection rule <selection-rule>`). |
+| `transfer` | string | first of `valid_transfers` | The file-transfer backend this lab pins for the host, checked against `valid_transfers` the same way. `[host_preferences]` and `--transfer` can override it. On a `console` term otto never picks `nc`, whose listener needs a second command channel: an `nc` entry in `[host_preferences]` falls through to the next, and a pin of `nc` (or a menu holding only `nc`) fails the load. |
+| `impairer` | string | first of `valid_impairers` | Unix only. The link-impairment backend this lab pins for the host, checked against `valid_impairers`. It chooses *which* backend; `netem_capable` decides whether otto impairs through the host at all. `[host_preferences]` can override it. See {doc}`../../cli/link/index`. |
+| `valid_terms` | string or array of strings | `["ssh", "telnet"]` (Unix), `["telnet"]` (embedded) | The terminal backends that may be selected for the host, in order; the first is the default. A single string is read as a one-entry list, and an empty list is refused. Allowed: `ssh`, `telnet`, `console` on a Unix host; `telnet`, `console` on an embedded host; and any backend registered with `register_term_backend` for that family. |
+| `valid_transfers` | string or array of strings | `["scp", "sftp", "ftp", "nc"]` (Unix), `["shell", "scp", "sftp", "ftp", "nc"]` (`busybox`), `["console"]` (embedded) | The transfer backends that may be selected, in order; the first is the default. Allowed: `scp`, `sftp`, `ftp`, `nc`, `shell` on a Unix host; `console`, `tftp` on an embedded host; and any backend registered with `register_transfer_backend` for that family. |
+| `valid_impairers` | string or array of strings | `["netem"]` | Unix only. The impairment backends that may be selected, in order. Allowed: `netem`, and any impairer registered with `register_impairer`. |
+| `netem_capable` | boolean | `false` | Whether otto may impair links through this host. Without it, otto sends the host no impairment command (no `tc`, no `ip`, no probe), `otto link impair` refuses with a sentence naming this field, and the cleanup and status sweeps pass the host over. A host class's or profile's own default may turn it on; the entry's value wins. Refused on an embedded host, which has no impairer. See {ref}`lab-links-impairment`. |
+| `default_dest_dir` | string | `"."` | The directory an empty or relative `put` or `get` destination resolves against. Left at `"."`, SCP and SFTP land in the login user's home directory (or the `--user` account's), and an embedded host with a mounted filesystem uses its mount point. On a `console` term, the `shell` transfer resolves it against the directory `run()` left ({ref}`console-term`). It is also the staging directory for a product or dev tool with no `stage_dir` of its own ({doc}`../declared-products-tools`), and in that role it must be absolute. |
+| `max_filename_len` | integer | `255` | The longest file name (basename) the host's filesystem accepts: Linux's `NAME_MAX` and the usual LittleFS limit. Lower it where the firmware is stricter, such as `32` on a Zephyr build with a short-name FAT filesystem. |
+| `debug_log_globs` | array of strings | `[]` | Remote log paths `get_debug_logs` fetches from this host. A pattern (`*`, `?`, `[`) is expanded on the device, so an embedded host, which has no shell to expand it, lists exact paths. See {doc}`../../cli/host/capabilities/index`. |
+| `is_virtual` | boolean | `false` | `true` when the host is a virtual machine or an emulator. |
+| `log` | string | `"normal"` | How this host's command input and output is logged: `"normal"` logs everywhere, `"quiet"` keeps it in `verbose.log` but off the console, `"never"` removes it from every log. Each command's own mode is combined with it, and the more restrictive wins. `true` and `false` are refused: write the mode name. |
+| `docker_capable` | boolean | `false` | Unix only. `true` when the host can run Docker containers. See {doc}`docker`. |
+| `docker_priority` | integer | `0` | Unix only. Ranks this host as the docker commands' default parent: highest wins ({ref}`Which host <docker-which-host>`). Strictly an integer (`true` is refused), and allowed only on a docker-capable host, even as `0`. |
+| `has_bash` | boolean | `true` (Unix), `false` (embedded and `busybox`) | Whether the host has a working `bash` to tag processes through with `exec -a`. Decides which hosts can carry, or be scanned for, `otto tunnel` tunnels ({doc}`../../cli/tunnel/index`). |
+| `shell_history` | boolean | `false` | Unix only. Whether otto's own commands are recorded in the host's shell history. By default otto neutralizes `HISTFILE` on each shell it opens, so automation does not bury a person's history. See {ref}`per-host-shell-history`. |
+| `init_timeout` | number | none | Unix only. Seconds a newly opened shell has to answer otto's readiness check. Must be greater than `0`. Left out, otto uses `OTTO_INIT_TIMEOUT` when it is set, else 10 seconds. Raise it for a slow login or a loaded lab. See {ref}`per-host-init-timeout`. |
+| `command_frame` | string | from the host class | The shell dialect otto frames commands in: `bash`, `ash`, `zephyr` or `zephyr-serial`, or one a project registers. `otto host <id> probe` prints the one it measured on a Unix host ({doc}`probing-hosts`). `raw` is refused here; it is valid only as `landing_frame`. An embedded host needs one unless its `os_type` supplies it (`zephyr` does). See {ref}`per-host-session-setup`. |
+| `session_setup` | string or object | none | A registered session-setup hook that runs once on every shell session, after the readiness check and every login-proxy hop: it can export variables or move into the application `command_frame` describes. A string names the hook; an object names it in `type` and passes its other keys to the hook. See {ref}`per-host-session-setup`. |
+| `landing_frame` | string | none | The dialect of the shell otto first lands in, when it is not the one `command_frame` describes: `"bash"` for a Linux login shell in front of a vendor CLI, `"raw"` for a landing that answers no frame at all, such as a boot menu. Valid only with `session_setup`. With a proxied cred, it must be a bash-family dialect. See {ref}`per-host-session-setup`. |
+| `power_control` | string or object | none | The host's power controller. See {doc}`power`. |
+| `interfaces` | object | `{}` | The host's named network devices and their addresses. See {doc}`network-interfaces`. |
+| `snmp` | object | none | SNMP polling for `otto monitor`. See {doc}`snmp`. |
+| `toolchain` | object | see page | The coverage toolchain and the tools otto installs on the host. See {doc}`coverage-toolchain` and {doc}`toolchain-tools`. |
 
-The host field `roles` is removed and refused by name; which host runs docker is `--parent` or `docker_priority` ({ref}`Which host <docker-which-host>`).
+The field `roles` was removed and is refused by name: choose the docker host
+with `--parent` or `docker_priority` ({ref}`Which host <docker-which-host>`).
+The field `user` was removed too: order `creds` instead, because a protocol
+logs in as the first entry that applies to it.
+
+(host-fields-no-creds)=
+#### A host with no `creds`
+
+`creds` is usually present but optional. With none, otto authenticates with
+an empty login (an SSH login can instead come from `username` and `password`
+in [`ssh_options.extra`](../host-options.md#ssh)):
+
+- SSH is refused by the far end, and the error names the address.
+- Telnet and `console` still run their login step unless that term's `login`
+  option is `false` ([Telnet](../host-options.md#telnet),
+  {ref}`Console <console-term>`).
+- File transfers (SCP, SFTP, FTP) authenticate on their own connection, so a
+  `put` can still fail.
+
+So a host needs no creds only when its term has no login step and sets
+`login: false`. Embedded hosts always skip the login step, since an RTOS
+shell usually has none. A host that references an inventory record may get
+its creds from the inventory or the creds store instead.
 
 ### Host type / OS
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `os_type` | string | Profile selector.  The built-in values are `"unix"` (the default), `"busybox"`, `"embedded"` and `"zephyr"`.  Resolves to a registered host class and optional defaults bundle — see {doc}`../os-profiles`. |
-| `os_name` | string | Human-readable OS name (e.g. `"Linux"`, `"Zephyr"`). |
-| `os_version` | string | OS or kernel version string (e.g. `"3.7"`, `"4.4"`). |
-| `hw_version` | string | Free-form hardware version description.  Informational — otto never parses it. |
-| `sw_version` | string | Free-form software version description — what the host is *declared* to run, never what a probe observed.  Informational — otto never parses it. |
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `os_type` | string | `"unix"` | The profile that picks the host class and its defaults. Built in: `"unix"`, `"busybox"`, `"embedded"` and `"zephyr"`; a project can register more ({doc}`../os-profiles`). |
+| `os_name` | string | none | A readable OS name, such as `"Linux"` or `"Zephyr"`. |
+| `os_version` | string | none | The OS or kernel version, such as `"3.7"` or `"6.8"`. |
+| `hw_version` | string | none | A free-form hardware version. otto never parses it. |
+| `sw_version` | string | none | A free-form software version: what the host is declared to run, never what a probe found. otto never parses it. |
+
+`busybox` is a Unix host with a BusyBox userland: it frames commands for
+`ash`, has no `bash`, and lists the `shell` transfer first. `zephyr` is an
+embedded host that supplies the `zephyr` command frame.
 
 ### Option tables
 
-Each of the following keys accepts an object that overrides individual
-fields.  They merge per-key with hardcoded dataclass defaults;
-product `[host_preferences]` values are then applied on top (product wins
-over the host's own values).  See {doc}`../host-options` for the full
-connection-options reference.
+Each of these keys takes an object that sets some fields of one connection
+option table. otto merges them field by field: the built-in default, then this
+entry's value, then any `[host_preferences]` value ({doc}`host-preferences`),
+which wins over the entry. {doc}`../host-options` lists every field of every
+table, with its default.
 
-| Key | Covers |
-|-----|----------|
-| `ssh_options` | SSH (term and hop) |
-| `telnet_options` | Telnet (term, and the embedded console) |
-| `console_options` | Console (term; addresses the telnet server fronting a serial console, not this host).  Read from this entry only — not a `[host_preferences]` table |
-| `sftp_options` | SFTP transfer |
-| `scp_options` | SCP transfer |
-| `ftp_options` | FTP transfer |
-| `nc_options` | Netcat transfer |
-| `userland_options` | The device's own userland (see below) |
-| `reboot_options` | The bounds of `reboot(wait=True)`, on every host family (see {ref}`reboot-options-reference`) |
+| Key | Covers | Families |
+|-----|--------|----------|
+| `ssh_options` | SSH, as the term and for a hop | Unix only |
+| `telnet_options` | Telnet, as the term and for the embedded console | both |
+| `console_options` | The `console` term: the telnet server in front of a serial console, not this host. Read from this entry only, never from `[host_preferences]` | both |
+| `sftp_options` | The SFTP transfer | Unix only |
+| `scp_options` | The SCP transfer | Unix only |
+| `ftp_options` | The FTP transfer | Unix only |
+| `nc_options` | The netcat transfer | Unix only |
+| `userland_options` | The device's own userland (below) | Unix only |
+| `reboot_options` | How long `reboot(wait=True)` waits ({ref}`reboot-options-reference`) | both |
 
-`userland_options` is the odd one out: it names no protocol.  It carries
-declared answers about the *device* — which elevation mechanism it has,
-which `timeout` calling convention its applet speaks, and so on — that otto
-otherwise probes for again in each command that needs them.  Every key
-defaults to "probe it", so the table is only worth writing to skip a probe or
-to correct one.  Run `otto host <id> probe` and otto prints the answers it
-settled as a `userland_options` object ready to paste in, with the shell it
-measured beside it as `command_frame` — see
-{doc}`probing-hosts` and {ref}`userland-capabilities`.
+A numeric field takes a number, never a string or a boolean
+({ref}`numeric fields take a number <option-number-fields>`). An unknown field
+fails the load.
 
 ```json
-"userland_options": { "elevation": "su", "timeout_style": "dash-t" }
+{
+    "ip": "10.10.200.20",
+    "valid_terms": ["telnet"],
+    "telnet_options": {"port": 2323, "cols": 200},
+    "reboot_options": {"timeout": 900, "down_timeout": 60}
+}
+```
+
+`userland_options` is the exception: it names no protocol. It records
+answers about the *device*, such as which elevation mechanism it has or which
+`timeout` calling convention its applet speaks, that otto would otherwise
+probe for again in each command that needs them. Every key defaults to
+"probe it", so write the table only to skip a probe or to correct one. Run
+`otto host <id> probe` and otto prints the answers it settled as a
+`userland_options` object ready to paste, with the shell it measured beside it
+as `command_frame` ({doc}`probing-hosts`, {ref}`userland-capabilities`):
+
+```json
+"command_frame": "ash",
+"userland_options": {"elevation": "su", "timeout_style": "dash-t"}
 ```

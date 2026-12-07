@@ -8,6 +8,12 @@ Record each Unix host's userland once, so later commands need not probe it
 again. For what each recorded capability means, see
 {doc}`../../cli/host/capabilities/userland`.
 
+A host's **userland** is the set of tools and conventions its shell offers:
+which elevation command it has (`sudo` or `su`), which `timeout` calling
+convention its applet speaks, whether it has `base64`, and so on. otto asks
+the host when a command needs one of these answers. A **pin** records the
+answers in the host's lab entry so otto does not ask again.
+
 Run `otto --lab <lab> host <id> probe` once for every Unix host, BusyBox
 included, and paste what it prints into the host's entry. Probe once the host
 answers its first command.
@@ -23,8 +29,8 @@ counts against the account's lockout; {ref}`userland-when-otto-asks` and
 
 Once a Unix host answers its first command, probe it:
 
-```bash
-otto --lab <lab> host <id> probe
+```console
+$ otto --lab bench host devbox probe
 ```
 
 It prints every capability with its value and its source, then the settled
@@ -45,7 +51,29 @@ looks like this:
 
 Paste both members into the host's entry (see
 [Where the pins go](#where-the-pins-go)), then probe again: the pasted values
-now read `declared`. The survey's menu lines print as `valid_terms = [...]`
+now read `declared`. A pinned entry in a lab file:
+
+```json
+{
+    "name": "devbox",
+    "labs": ["bench"],
+    "hosts": [
+        {
+            "ip": "10.0.0.5",
+            "creds": [{"login": "dev", "password": "secret"}],
+            "command_frame": "bash",
+            "userland_options": {
+                "elevation": "sudo",
+                "sudo_form": "shell",
+                "timeout_style": "coreutils",
+                "applet_base64": "present"
+            }
+        }
+    ]
+}
+```
+
+ The survey's menu lines print as `valid_terms = [...]`
 and `valid_transfers = [...]`; in a JSON lab file, write each as a JSON
 member, such as `"valid_terms": ["ssh"]`. {doc}`../../cli/host/capabilities/protocols`
 shows the survey's whole pin and when it prints one.
@@ -71,7 +99,8 @@ among them ({doc}`../host-options`).
 
 After a software or image change on the host, remove the affected
 declarations from its `userland_options` first, and its `command_frame` if the
-shell changed, because a declared value is never measured again. Then probe and paste again.
+shell changed, because otto never measures a declared value again. Then probe and paste
+again.
 
 ## Hosts that need no userland pin
 
