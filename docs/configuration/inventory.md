@@ -617,7 +617,7 @@ the same steps a dashboard viewer uses — see step 2 of
 away with no settings change. On Linux without root, set `SSL_CERT_FILE` to
 the certificate (or `SSL_CERT_DIR` to a hashed directory); these are
 OpenSSL's own overrides and `curl`, `git` and otto all honour them — on
-macOS and Windows the platform store is the only source, so the CA must be
+macOS the platform store is the only source, so the CA must be
 installed there.
 
 The token is read at the **first fetch**, not at construction. A project that

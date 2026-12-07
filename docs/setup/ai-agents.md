@@ -55,9 +55,9 @@ Claude Code looks for skills in `.claude/skills/` instead. Add `--claude`:
 
 The skills are still copied once, into `.agents/skills/`; `--claude` adds a
 link to each one in `.claude/skills/`, so both places always hold the same
-version. Where your system cannot make symbolic links (Windows without
-Developer Mode), the command refuses before changing anything and says how to
-fix it; install without `--claude` there.
+version. Where your system cannot make symbolic links, the command refuses
+before changing anything and says how to fix it; install without `--claude`
+there.
 
 ### Agents that load no skills
 
@@ -88,7 +88,7 @@ Commit `.agents/skills/` (and `.claude/skills/` if you used `--claude`) beside
 the file that pins your project's otto version (see
 [Recommended: manage otto as a project dependency](../installation.md#recommended-manage-otto-as-a-project-dependency)).
 Everyone who clones the project then gets skills that match the otto it runs,
-and so does their agent. On Windows, Git's `core.autocrlf` rewrites the
+and so does their agent. If Git's `core.autocrlf` is `true`, it rewrites the
 skills' line endings on checkout, and `--check` then reports each one `stale`;
 a `.gitattributes` line `.agents/skills/** -text` keeps them byte for byte.
 

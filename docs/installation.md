@@ -13,9 +13,47 @@ working without internet access, or managing otto alongside other Python depende
 ## Requirements
 
 - **Python 3.10 or later** (otto supports CPython 3.10 through 3.14).
-- Linux, Apple Silicon macOS, or Windows.
+- Linux or Apple Silicon macOS.
 - Internet access to PyPI — or one of the offline sources described under
   [Air-gapped installation](#air-gapped-installation).
+- The system tools below, for the features you use.
+
+(system-requirements)=
+### System tools
+
+Installing otto installs its Python dependencies ({doc}`dependencies`), but not
+the programs it runs. Install each one below from your system's packages
+before you use the feature that needs it. otto does not check their versions:
+below a minimum, the feature fails, or gives wrong results where the table
+says so.
+
+**On the machine that runs otto:**
+
+| Tool | Needed for | Minimum version |
+|------|------------|-----------------|
+| `bash` | Commands otto runs on this machine itself, such as coverage captures | any |
+| `git` | Coverage, which anchors every capture to a commit ({doc}`cli/cov/index`) | 2.15. From 2.10 to 2.14, coverage runs but treats a shallow clone as a full one; below 2.10 it fails |
+| `lcov` | Coverage captures | 2.0. lcov 1.x is not supported: its captures lose branch counts, and a unit tier's capture stops with `unknown argument for --ignore-errors` ([Prerequisites](cli/cov/index.md#prerequisites)) |
+| `gcov` or `gcov-<major>` | Coverage of a product built with GCC | the same major version as the GCC that built the product ({ref}`coverage-gcov-resolution`) |
+| `llvm-cov` | Coverage of a product built with Clang | one that reads the coverage format of the Clang that built the product |
+| `objcopy` | `otto cov embedded-gcov finish` only | any; you give its path |
+| `ip` | The monitor dashboard's list of this machine's addresses | any; optional |
+
+**On lab hosts:**
+
+| Tool | Needed for | Minimum version |
+|------|------------|-----------------|
+| Docker | A docker parent: container hosts, Docker images and Compose stacks ([Where docker runs](cli/docker/index.md#where-docker-runs)) | Engine and CLI 20.10; CLI 25 or newer for otto to remove root-owned staging files |
+| Docker Compose, the `docker compose` plugin | Compose stacks. otto never runs the older `docker-compose` command | 2.19. Before 2.19, rolling back a deploy that named its services fails; `--pull` needs 2.8 and teardown of named services 2.4 |
+| `tc` with the `sch_netem` kernel module | `otto link` impairments | iproute2's `tc`; BusyBox's is not enough |
+| `ip` with `ip netns`, `ping`, and python3 or `socat` | `otto link check` ([What each host needs](cli/link/check.md#what-each-host-needs)) | any |
+| `socat` | Tunnels with the default carrier, on every hop ({doc}`cli/tunnel/endpoints`) | 1.7; otto's own tests run 1.8 |
+| `bash` | Tunnels (every hop), `otto link check`, and `otto link impair --expire` | any; 5.0 for timed socat probes, which report `no-clock` with older bash ({doc}`cli/check-verdicts`) |
+| `insmod`, `rmmod` | Kernel-module products | any |
+| `tar`, `mktemp` | Fetching coverage data from the host | any |
+
+For everything else otto runs on a host, such as `base64`, `sudo` or `timeout`,
+otto finds out what the host has and adapts ({ref}`userland-capabilities`).
 
 ## Quick install
 
