@@ -276,17 +276,19 @@ class RepairAllReport:
     not impairable."""
 
     unplaced: list[str] = dc_field(default_factory=list)
-    """The ids of the links in :attr:`failures` whose only miss is an end otto
-    could not place (:attr:`RepairReport.unresolved`). Either its host
-    declares several interfaces and the end names none, or its route named no
-    netdev. Every host answered, so the miss is not a live one.
+    """The entries of :attr:`failures`, exactly as filed there, whose only miss
+    is an end otto could not place (:attr:`RepairReport.unresolved`). Either
+    the end names no interface on a host that declares several, or its route
+    named no netdev. Every host answered, so the miss is not a live one.
 
-    A subset of :attr:`failures`, not a bucket of its own. Each link listed
-    here is still a failure and still sets the exit code, because otto cleared
+    A subset of :attr:`failures`, not a bucket of its own. Each entry here is
+    still a failure and still sets the exit code, because otto cleared
     nothing on that end. The field is for a caller that clears every netdev
     of a host itself and judges the host afterwards, such as the bed reap
     (``scripts/bed_reap.py``, #1771), which already covers such an end. A
-    link that also has an unreachable end is not listed here."""
+    link that also has an unreachable end is not listed here. The entries
+    are kept whole rather than as link ids, because two links between the
+    same two hosts share an id."""
 
 
 @final
@@ -1398,10 +1400,11 @@ async def repair_all(*, lab: "LabView") -> RepairAllReport:
                 # An end otto could not look at is not repaired, whatever the
                 # other end's outcome: a sweep that counted it would report
                 # a clean lab over an impairment it never saw.
-                report.failures.append(f"{link.id}: {'; '.join(missed)}")
+                failure = f"{link.id}: {'; '.join(missed)}"
+                report.failures.append(failure)
                 if missed == outcome.unresolved:
                     # Every miss is an end otto could not place: no host failed to answer.
-                    report.unplaced.append(link.id)
+                    report.unplaced.append(failure)
                 continue
             if outcome.outside:
                 # Not `repaired` (an end is still unexamined) and not `skipped`
