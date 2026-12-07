@@ -1448,6 +1448,27 @@ own setting, described under
 an issue. The unit tests of the readiness default ignore `OTTO_INIT_TIMEOUT`,
 so they still check the 10 s otto ships with.
 
+More workers is not a slower machine, and none of these needs raising for it.
+With more workers, more tests wait their turn for the same lab host
+(`lease_unix_host`, in `tests/_fixtures/_host_pool.py`). That wait does not
+count against `PYTEST_TIMEOUT`: the lease stops the test's clock while it
+queues and restarts it, with what it had left, once it holds the host, so only
+the test's own work is timed. The queue has its own bound, `BED_LOCK_WAIT`
+(default 1200 s). A test that waits that long fails, naming the host and the
+test that holds it, because each holder writes its test id and pid into the
+lock file. The scripts that take a host lease (`scripts/bed_reap.py`,
+`scripts/refresh_docs_captures.py`) wait under the same bound. A test that
+queues past pytest's `faulthandler_timeout` (300 s) also prints its threads'
+stacks once, as a diagnostic, and carries on waiting. Raise the bound in the
+dev VM's `~/.bashrc` only if a deep queue really needs more:
+
+```bash
+export BED_LOCK_WAIT=1800            # how long a test may queue for a lab host (default 1200)
+```
+
+It is not `BED_LEASE_WAIT`, which is how long a whole lane waits for the bed
+({ref}`bed-lease`).
+
 (bed-lease)=
 
 ### The bed lease

@@ -12,13 +12,14 @@ import sys
 import tempfile
 import textwrap
 import time
-from contextlib import ExitStack
+import xml.etree.ElementTree as ET
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from types import SimpleNamespace
 from typing import NamedTuple
 
 import pytest
 
+from otto.errors import OttoError
 from otto.utils import WaitTimeoutError, wait_for
 from scripts.process_group import drain_after_kill, group_alive
 from tests._fixtures import _host_pool
@@ -29,9 +30,16 @@ from tests._fixtures._host_pool import (
     docker_host_lease,
     lease_unix_host,
 )
-from tests._fixtures.bed_locks import BED_LOCK_ROOT_ENV, bed_lock_root
+from tests._fixtures.bed_locks import (
+    BED_LOCK_ROOT_ENV,
+    BED_LOCK_WAIT_ENV,
+    DEFAULT_BED_LOCK_WAIT,
+    bed_lock_root,
+    bed_lock_wait,
+)
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.process_group import abort_group_in_turn, start_dumping_group
+from tests._fixtures.root_conftest_pytester import outer_session_free_env
 
 
 def test_lease_yields_a_pool_member(tmp_path: Path) -> None:
@@ -61,8 +69,9 @@ def _hold(lock_dir: str, secs: float, q) -> None:
         time.sleep(secs)
 
 
-def test_lease_is_cross_process(tmp_path: Path) -> None:
+def test_lease_is_cross_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A second process blocks until the first releases (cross-process safety)."""
+    monkeypatch.setenv(BED_LOCK_WAIT_ENV, "60")  # far past the hold, whatever the run set
     q = mp.Queue()
     p = mp.Process(target=_hold, args=(str(tmp_path), 0.5, q))
     p.start()
@@ -235,6 +244,7 @@ def test_two_sessions_with_different_basetemps_contend_for_one_host(tmp_path: Pa
         "BED_LOCK_ROOT": str(tmp_path / "locks"),
         "HOLD_LOG": str(tmp_path / "log"),
         "HOLD_BARRIER": str(tmp_path / "barrier"),
+        "BED_LOCK_WAIT": "60",  # far past the hold, whatever the run set
         "PYTHONPATH": str(CHECKOUT_ROOT),
     }
     base = [
@@ -405,16 +415,18 @@ def test_the_lock_call_scanner_sees_the_shapes_it_judges() -> None:
 
 
 def _refuse_polling(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make a lease that would poll fail at once, rather than wait for pytest-timeout.
+    """Make a lease that would poll fail at once, rather than wait for its bound.
 
-    ``time.sleep`` between rounds is the lease loop's only use of ``time``, and
-    it is reached only when every candidate it tried was busy.
+    The lease polls through ``wait_for``. This stand-in probes once, as
+    ``wait_for``'s first probe does, and fails if that probe found every
+    candidate busy.
     """
-    monkeypatch.setattr(
-        _host_pool,
-        "time",
-        SimpleNamespace(sleep=lambda _s: pytest.fail("the lease polled on a busy host")),
-    )
+
+    def probe_once(predicate, _timeout, **_kwargs) -> None:
+        if not predicate():
+            pytest.fail("the lease polled on a busy host")
+
+    monkeypatch.setattr(_host_pool, "wait_for", probe_once)
 
 
 def test_a_lease_of_a_host_this_process_holds_raises_at_once(
@@ -463,3 +475,250 @@ def test_the_chaos_bed_never_draws_the_docker_host(monkeypatch: pytest.MonkeyPat
             held.enter_context(lease_unix_host([element]))
         with pytest.raises(SelfLeaseError), leased_bed():
             pass
+
+
+def _hold_as(path: Path, holder: str) -> int:
+    """Hold *path*'s flock on a descriptor of its own, as another holder would; return the fd.
+
+    A flock belongs to the open file description, so this conflicts with a
+    lease in this very process, while the process's own record (``_HELD``)
+    knows nothing of it: to the lease it is someone else's hold.
+    """
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    os.write(fd, f"{holder}\n".encode())
+    return fd
+
+
+def test_the_holder_is_recorded_while_held_and_cleared_on_release(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYTEST_CURRENT_TEST", "tests/e2e/test_x.py::test_y (call)")
+    lock = tmp_path / "unix_pool.test1"
+    with lease_unix_host(["test1"], lock_dir=tmp_path):
+        assert lock.read_text() == f"tests/e2e/test_x.py::test_y (call) (pid {os.getpid()})\n"
+    assert lock.read_text() == ""
+
+
+def test_a_holder_outside_pytest_is_recorded_by_its_caller(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    with lease_unix_host(["test1"], lock_dir=tmp_path):
+        recorded = (tmp_path / "unix_pool.test1").read_text()
+    assert recorded.startswith("test_a_holder_outside_pytest_is_recorded_by_its_caller (")
+    assert recorded.endswith(f"(pid {os.getpid()})\n")
+
+
+def test_a_wait_past_the_bound_names_the_host_and_its_holder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(BED_LOCK_WAIT_ENV, "0.3")
+    fd = _hold_as(tmp_path / "unix_pool.test2", "tests/e2e/test_z.py::test_holds (call) (pid 4242)")
+    try:
+        with (
+            pytest.raises(WaitTimeoutError) as raised,
+            lease_unix_host(["test2"], lock_dir=tmp_path),
+        ):
+            pytest.fail("leased a host another holder has")
+    finally:
+        os.close(fd)
+    message = str(raised.value)
+    assert "waited 0.3s (BED_LOCK_WAIT)" in message
+    assert "test2 held by tests/e2e/test_z.py::test_holds (call) (pid 4242)" in message
+    with lease_unix_host(["test2"], lock_dir=tmp_path) as element:  # nothing left claimed
+        assert element == "test2"
+
+
+def test_a_holder_that_wrote_nothing_is_named_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(BED_LOCK_WAIT_ENV, "0.1")
+    fd = os.open(tmp_path / "unix_pool.test1", os.O_RDWR | os.O_CREAT, 0o644)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        with (
+            pytest.raises(WaitTimeoutError, match="test1 held by an unknown holder"),
+            lease_unix_host(["test1"], lock_dir=tmp_path),
+        ):
+            pass
+    finally:
+        os.close(fd)
+
+
+def test_a_signal_as_the_clock_resumes_still_releases_the_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A timeout that fires the moment the suspended timer is put back leaves no host held.
+
+    The restore is where a nearly spent per-test budget fires: the host is
+    already claimed then, and the lease must still release it.
+    """
+
+    class Expired(BaseException):
+        pass
+
+    @contextmanager
+    def fires_on_resume(**_kwargs):
+        yield True
+        raise Expired
+
+    monkeypatch.setattr(_host_pool, "suspended_alarm", fires_on_resume)
+    with pytest.raises(Expired), lease_unix_host(["test1"], lock_dir=tmp_path):
+        pytest.fail("the lease reached its body past the timeout")
+    assert not _host_pool._HELD
+    monkeypatch.undo()
+    _refuse_polling(monkeypatch)
+    with lease_unix_host(["test1"], lock_dir=tmp_path) as element:
+        assert element == "test1"
+
+
+def test_the_queue_bound_defaults_and_reads_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(BED_LOCK_WAIT_ENV, raising=False)
+    assert bed_lock_wait() == DEFAULT_BED_LOCK_WAIT == 1200
+    monkeypatch.setenv(BED_LOCK_WAIT_ENV, "")
+    assert bed_lock_wait() == DEFAULT_BED_LOCK_WAIT
+    monkeypatch.setenv(BED_LOCK_WAIT_ENV, "2.5")
+    assert bed_lock_wait() == 2.5
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "abc", "inf", "nan"])
+def test_a_queue_bound_that_is_not_finite_and_positive_is_refused(
+    value: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(BED_LOCK_WAIT_ENV, value)
+    with pytest.raises(OttoError, match=rf"^BED_LOCK_WAIT={value!r} is not a number of seconds"):
+        bed_lock_wait()
+
+
+def test_reading_a_holder_never_blocks_on_a_fifo(tmp_path: Path) -> None:
+    """The expiry message reads each holder with the timer set aside: a FIFO must not hang it."""
+    fifo = tmp_path / "unix_pool.test1"
+    os.mkfifo(fifo)
+    assert _host_pool._holder_of(fifo).startswith("an unknown holder (")
+
+
+# One child session, pytest-timeout's signal method timing the call phase as
+# pyproject.toml's settings do. Each test holds the lock itself before it
+# leases, so the lease is contended however long the session took to start,
+# and a timer thread releases it.
+_CLOCK = textwrap.dedent("""
+    import fcntl, os, threading, time
+    import pytest
+    from tests._fixtures._host_pool import lease_unix_host
+    from tests._fixtures.bed_locks import bed_lock_root
+
+    def _held_for(seconds):
+        fd = os.open(bed_lock_root() / "unix_pool.test1", os.O_RDWR | os.O_CREAT, 0o644)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        threading.Timer(seconds, os.close, [fd]).start()
+
+    @pytest.mark.timeout(2)
+    def test_queueing_past_the_timeout_passes():
+        _held_for(4)
+        start = time.monotonic()
+        with lease_unix_host(["test1"]):
+            assert time.monotonic() - start >= 3.5  # it really queued, past its 2 s
+
+    @pytest.mark.timeout(3)
+    def test_the_queue_resumes_the_budget_it_left():
+        time.sleep(1.5)
+        _held_for(3)
+        with lease_unix_host(["test1"]):
+            time.sleep(2.5)  # 1.5 + 2.5 is past the 3 s budget
+
+    @pytest.mark.timeout(2)
+    def test_work_under_the_lease_is_timed():
+        with lease_unix_host(["test1"]):
+            time.sleep(6)
+""")
+
+
+@pytest.mark.serial_timing
+def test_queueing_is_off_the_per_test_clock_and_the_work_is_on_it(tmp_path: Path) -> None:
+    """A test that queues past its timeout passes; a test whose leased work hangs still fails."""
+    (tmp_path / "test_clock.py").write_text(_CLOCK)
+    env = {
+        **outer_session_free_env(),
+        "BED_LOCK_ROOT": str(tmp_path / "locks"),
+        "BED_LOCK_WAIT": "120",  # far past the 4 s hold, whatever the outer run set
+        "PYTHONPATH": str(CHECKOUT_ROOT),
+    }
+    cmd = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-p",
+        "no:cacheprovider",
+        "-p",
+        "no:randomly",
+        "-o",
+        "addopts=",
+        "-o",
+        "timeout_method=signal",
+        "-o",
+        "timeout_func_only=true",
+        "-n0",
+        "--junitxml",
+        str(tmp_path / "clock.xml"),
+        "--rootdir",
+        str(tmp_path),
+        str(tmp_path / "test_clock.py"),
+    ]
+    with ExitStack() as stack:
+        runs = [_start_session(cmd, env=env, cwd=tmp_path, log=tmp_path / "clock.out", stack=stack)]
+        exit_codes = _wait_for_sessions(runs, 120)
+    out = _outputs(runs)
+    assert exit_codes == [1], out  # tests failed: no usage, collection or internal error
+    junit = ET.parse(tmp_path / "clock.xml")  # noqa: S314 — the JUnit file the child wrote
+    cases = {case.get("name"): case for case in junit.iter("testcase")}
+    assert cases.keys() == {
+        "test_queueing_past_the_timeout_passes",
+        "test_the_queue_resumes_the_budget_it_left",
+        "test_work_under_the_lease_is_timed",
+    }, out
+    outcomes = {name: [child.tag for child in case] for name, case in cases.items()}
+    assert not any(tag in ("skipped", "error") for tags in outcomes.values() for tag in tags), out
+    assert "failure" not in outcomes["test_queueing_past_the_timeout_passes"], out
+    failures = {name: case.find("failure") for name, case in cases.items()}
+    # Each timeout fired in the work under the lease, not in the queue for it.
+    for name, line in (
+        ("test_the_queue_resumes_the_budget_it_left", "time.sleep(2.5)"),
+        ("test_work_under_the_lease_is_timed", "time.sleep(6)"),
+    ):
+        failure = failures[name]
+        assert failure is not None, out
+        assert "Timeout" in failure.get("message", ""), out
+        assert f">           {line}" in (failure.text or ""), out
+
+
+def test_a_lock_file_that_is_a_link_is_never_written_through(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A planted symlink at a lock path makes the lease fail; its target is left untouched."""
+    _refuse_polling(monkeypatch)
+    target = tmp_path / "precious"
+    target.write_text("keep me\n")
+    (tmp_path / "unix_pool.test1").symlink_to(target)
+    refused = pytest.raises(OSError, match="Too many levels of symbolic links")  # ELOOP
+    with refused, lease_unix_host(["test1"], lock_dir=tmp_path):
+        pytest.fail("leased through a symlink")
+    assert target.read_text() == "keep me\n"
+
+
+def test_a_lock_file_with_a_second_link_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hard link to another file at a lock path is refused before anything is written."""
+    _refuse_polling(monkeypatch)
+    target = tmp_path / "precious"
+    target.write_text("keep me\n")
+    os.link(target, tmp_path / "unix_pool.test1")
+    with (
+        pytest.raises(_host_pool.LockFileError, match="single-link"),
+        lease_unix_host(["test1"], lock_dir=tmp_path),
+    ):
+        pytest.fail("leased through a hard link")
+    assert target.read_text() == "keep me\n"
