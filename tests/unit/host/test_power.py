@@ -20,6 +20,7 @@ from otto.host.power import (
 )
 from otto.result import CommandResult, Result
 from otto.utils import Status
+from tests._fixtures.clock import LONG_DEADLINE, stepped_loop_clock
 
 
 def _fake_command_result(command: str, output: str, status: Status, retcode: int) -> CommandResult:
@@ -493,16 +494,24 @@ async def test_probe_less_remote_subclass_fails_with_a_named_error():
 
 @pytest.mark.asyncio
 async def test_wait_until_up_returns_true_when_reachable(monkeypatch):
+    """Bounded by its two probes, not a clock (#1681): a third fails at once.
+
+    The wait runs on a frozen loop clock, so its deadline cannot pass while
+    the runner is slow: only the scripted probes decide the outcome.
+    """
     from otto.host.local_host import LocalHost
 
     host = LocalHost()
-    seq = iter([False, True])
+    seq = [False, True]
 
     async def fake(self, *, timeout=10.0, fresh=False):
-        return next(seq)
+        assert seq, "the up wait probed again after the host was reachable"
+        return seq.pop(0)
 
     monkeypatch.setattr(type(host), "is_reachable", fake)
-    assert await host.wait_until_up(timeout=5.0, interval=0.0) is True
+    with stepped_loop_clock(frozen=True):
+        assert await host.wait_until_up(timeout=LONG_DEADLINE, interval=0.0) is True
+    assert seq == []
 
 
 @pytest.mark.asyncio
@@ -520,16 +529,24 @@ async def test_wait_until_up_times_out(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_wait_until_down_returns_true_when_unreachable(monkeypatch):
+    """Bounded by its two probes, not a clock (#1681): a third fails at once.
+
+    The wait runs on a frozen loop clock, so its deadline cannot pass while
+    the runner is slow: only the scripted probes decide the outcome.
+    """
     from otto.host.local_host import LocalHost
 
     host = LocalHost()
-    seq = iter([True, False])
+    seq = [True, False]
 
     async def fake(self, *, timeout=10.0, fresh=False):
-        return next(seq)
+        assert seq, "the down wait probed again after the host was unreachable"
+        return seq.pop(0)
 
     monkeypatch.setattr(type(host), "is_reachable", fake)
-    assert await host.wait_until_down(timeout=5.0, interval=0.0) is True
+    with stepped_loop_clock(frozen=True):
+        assert await host.wait_until_down(timeout=LONG_DEADLINE, interval=0.0) is True
+    assert seq == []
 
 
 @pytest.mark.asyncio

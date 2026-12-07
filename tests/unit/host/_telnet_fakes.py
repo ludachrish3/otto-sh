@@ -20,6 +20,23 @@ from otto.host.options import ConsoleOptions, TelnetOptions
 from otto.host.telnet import TelnetClient, _register_console_transport
 
 
+def close_returns_without_waiting(client: Any) -> None:
+    """Assert ``client.close()`` returns without once yielding to the loop.
+
+    For a close that must not wait for a release that never comes (it is
+    blocked, or there is none): driven by hand, its first step must finish
+    the coroutine. A close that waits suspends there instead, whatever the
+    machine's speed, so no clock judges it (#1681).
+    """
+    coro = client.close()
+    try:
+        coro.send(None)
+    except StopIteration:
+        return
+    coro.close()
+    raise AssertionError("close() suspended: it waits for a release")
+
+
 def loopback_socket_pair() -> tuple[socket.socket, socket.socket]:
     """A connected TCP socket pair on 127.0.0.1.
 
