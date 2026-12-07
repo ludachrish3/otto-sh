@@ -830,10 +830,9 @@ def _live_refusals(lab: "Lab", skipped: "list[str]") -> "list[str]":
 
     ``repair_all`` files every refusal in one bucket, and two very different
     facts land there. A link ``repair_all`` COULD NEVER HAVE REPAIRED -- every
-    implicit hop edge is one, because
-    :func:`~otto.link.derive.implicit_links` builds endpoints with no named
-    interface -- was refused before any device was asked, and there is nothing
-    for a cleanup to say about it: the lab is not dirtier for having hop edges.
+    hop edge to the local host is one -- was refused before any device was
+    asked, and there is nothing for a cleanup to say about it: the lab is not
+    dirtier for having hop edges.
     A link whose placement hosts are not marked ``netem_capable`` is the same
     kind of fact: lab data says otto never impairs it, and the sweep asks no
     host about it.
@@ -843,14 +842,14 @@ def _live_refusals(lab: "Lab", skipped: "list[str]") -> "list[str]":
 
     "COULD NEVER HAVE REPAIRED" IS NOT "COULD NEVER HAVE BEEN IMPAIRED", and
     the line is drawn where the sweep draws it. ``repair_all`` clears through
-    the clearing resolution, which drops a direction whose origin names no
-    interface or lacks the flag and keeps the rest, so a link with a named
-    interface on ONE end is acted on at that end. A decline there (a foreign
+    the clearing resolution, which drops a direction whose origin lacks the
+    flag and keeps the rest (an end with no interface is placed by route), so
+    a link with ONE flagged end is acted on at that end. A decline there (a foreign
     root qdisc on the named end) is a live one and is reported. A skip is
     dropped only when that same resolution leaves no site at all.
 
     Reporting both would make ``cleanup`` unable to return Success on any real
-    lab -- an N-host lab resolves at least N implicit ids -- which would drain
+    lab -- every hop-less host has a hop edge to the local host -- which would drain
     the decline of its meaning exactly when it carries the most: a genuine
     foreign-qdisc refusal would be status-indistinguishable from the standing
     noise, and every message would carry N lines nobody can act on.
@@ -1041,10 +1040,10 @@ async def cleanup(*, opts: "CleanupOptions | OptionsSource | None" = None) -> Re
     is reported WITHOUT failing the run: the result comes back
     ``Status.Skipped`` naming each one, which is ``is_ok`` and is deliberately
     not ``Status.Success``, because something otto did not take off is still
-    there. A link that could never have been impaired at all -- every implicit
-    hop edge -- is dropped from that report instead, because a lab is not
-    dirtier for having hop edges and reporting them would leave ``cleanup``
-    unable to answer Success on any real lab.
+    there. A link that could never have been impaired at all -- every hop
+    edge to the local host -- is dropped from that report instead, because a
+    lab is not dirtier for having hop edges and reporting them would leave
+    ``cleanup`` unable to answer Success on any real lab.
 
     WHEN NO HOST IS IN PLAY (:meth:`~otto.context.OttoContext.empty_scope_refusal`
     has a refusal), cleanup still runs, because it is the recovery verb. The
@@ -1544,10 +1543,11 @@ async def _impairment_items(ctx: "OttoContext") -> "list[CleanlinessItem]":
     ANY LINK OTTO REFUSED TO IMPAIR GETS NO ROW AT ALL, which is WIDER than
     the structural refusals :func:`_live_refusals` drops from ``cleanup``'s own
     report. ``read_link_states`` clears ``impairable`` for both kinds: the
-    structural ones, decided from lab data (every implicit hop edge -- no named
-    interface --, any link with the local host as an endpoint, and any link
-    whose placement hosts are not marked ``netem_capable``), and the LIVE
-    ones only a scan can find (an in-path placement that would not resolve).
+    structural ones, decided from lab data (any link with the local host as an
+    endpoint, and any link whose placement hosts are not marked
+    ``netem_capable``), and the LIVE ones only a scan can find (an in-path
+    placement that would not resolve). An end placed by route whose route
+    names no netdev is not a refusal: its link gets an unreadable row.
 
     Skipping both is deliberate, and the first reason applies to every refused
     link: a refusal is answered BEFORE the read, so ``by_direction`` comes back
@@ -1558,13 +1558,17 @@ async def _impairment_items(ctx: "OttoContext") -> "list[CleanlinessItem]":
     lab's shape rather than about what is left on it.
 
     Beyond that they are dropped for different reasons. The structural ones are
-    standing noise: an N-host lab resolves at least N implicit hop edges, none
+    standing noise: every hop-less host has a hop edge to the local host, none
     with any state to read or to remove, and N rows saying so would bury the
     handful that mean something. The live ones have a better place to be said,
     and ``cleanup`` says it: they are exactly the bucket ``_live_refusals``
     KEEPS, so a declined in-path link comes back named in cleanup's own
     ``Skipped`` message, from the verb that declined it, rather than as a status
     row that could only repeat the refusal without the action behind it.
+
+    A tree of otto's that no link places (a route that moved after
+    ``impair``) is reported as an unreadable row too
+    (:func:`otto.link.manage.unaccounted_sites`): cleanup does not clear it.
 
     A link whose state could not be READ becomes an unreadable row.
     ``read_link_states`` promises never to raise per link -- it reports the
@@ -1579,11 +1583,14 @@ async def _impairment_items(ctx: "OttoContext") -> "list[CleanlinessItem]":
         LinkHostUnreachableError,
         LinkNotMeasuredError,
         read_link_states,
+        unaccounted_sites,
     )
 
     kind = CleanlinessKind.IMPAIRMENT
     items: "list[CleanlinessItem]" = []
-    for state in await read_link_states(ctx.unscoped.lab):
+    lab = ctx.unscoped.lab
+    states = await read_link_states(lab)
+    for state in states:
         link_id = state.link.id
         if not state.impairable:
             continue
@@ -1611,6 +1618,16 @@ async def _impairment_items(ctx: "OttoContext") -> "list[CleanlinessItem]":
                     "a placement host could not be reached",
                 )
             )
+        elif state.unresolved:
+            why = "; ".join(state.unresolved.values())
+            items.append(
+                _unreadable(
+                    kind,
+                    link_id,
+                    LinkCommandFailedError(f"link {link_id!r}: an end could not be placed: {why}"),
+                    f"an end could not be placed: {why}",
+                )
+            )
         elif state.read_errors:
             why = "; ".join(sorted(state.read_errors.values()))
             items.append(
@@ -1628,6 +1645,14 @@ async def _impairment_items(ctx: "OttoContext") -> "list[CleanlinessItem]":
                 if shape is not None and (shape.whole is not None or shape.scoped)
             )
             items.append(_row(kind, link_id, not impaired, detail=", ".join(impaired)))
+    for site in await unaccounted_sites(lab, states):
+        # Reported, never counted dirty: cleanup does not clear a tree no link
+        # places, so a dirty row would send every converge into a cleanup that
+        # cannot change it.
+        where = f"{site.host_id}/{site.netdev}"
+        items.append(
+            _unreadable(kind, where, LinkCommandFailedError(site.describe()), site.describe())
+        )
     return items
 
 

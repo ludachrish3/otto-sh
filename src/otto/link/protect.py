@@ -34,9 +34,9 @@ from .placement import (
     parse_ip6_addr,
     parse_ip_addr,
     parse_ip_link,
-    route_dev,
     stacked_below,
 )
+from .route import route_device
 
 if TYPE_CHECKING:
     from ipaddress import IPv4Interface, IPv6Interface
@@ -339,15 +339,6 @@ def _reply_key(client: str, server: str) -> str:
     return f"{client} from {server}"
 
 
-async def _route(host: Any, destination: str) -> str | None:
-    """Return the device ``ip route get`` names on *host*, or ``None`` when the lookup failed."""
-    try:
-        result = await exec_read(host, f"ip route get {destination}")
-    except LinkCommandFailedError:
-        return None
-    return route_dev(result.output)
-
-
 async def _resolve(host: Any, name: str) -> str | None:
     """Return the IPv4 address *name* resolves to on *host*, or ``None`` when otto cannot be sure.
 
@@ -389,7 +380,7 @@ async def gather_host_facts(
                 continue  # no literal pair to ask about: the leg then counts as using every device
             key = _reply_key(client, leg.address)
             if key not in routes:
-                routes[key] = await _route(host, key)
+                routes[key] = await route_device(host, key)
             continue
         destination: str | None = leg.address
         if _family(leg.address) is None:
@@ -397,7 +388,7 @@ async def gather_host_facts(
                 resolved[leg.address] = await _resolve(host, leg.address)
             destination = resolved[leg.address]
         if destination is not None and destination not in routes:
-            routes[destination] = await _route(host, destination)
+            routes[destination] = await route_device(host, destination)
     return replace(known, routes=routes, resolved=resolved)
 
 

@@ -32,6 +32,7 @@ from otto.link.manage import describe_out_of_scope, impair_link, repair_all, rep
 from otto.link.model import Link, LinkEndpoint
 from otto.link.netem import NetEmImpairer
 from otto.link.params import Guard, ImpairmentParams
+from otto.link.sentinel import IMPAIR_PS_COMMAND
 
 from ._tc_render import LabKernelHost
 from .test_manage_impair import TEST1_ADDR, FakeHost, FakeLab
@@ -324,22 +325,255 @@ class TestRepairReachesWhatItCan:
         report = await repair_link(lab, ident="half-named")
 
         assert [p.netdev for p in report.cleared] == ["bbeth-1350"]
-        # Not reported unreachable: a bare endpoint could never have been
-        # impaired, so there is provably nothing there to be unsure about.
+        # The bare end's route names no netdev, so it is reported as
+        # unresolved: not unreachable, and not silently dropped.
         assert report.unreachable == []
+        assert report.unresolved == [
+            (
+                "'bb1350-qemu' declares no interface and 'ip route get 198.51.100.18' gave no "
+                "device there; declare interfaces on 'bb1350-qemu'"
+            )
+        ]
 
     @pytest.mark.asyncio
-    async def test_a_link_with_no_named_interface_at_all_is_still_skipped(self) -> None:
-        """The preserved half. Nothing could be impaired anywhere on such a
-        link, so there is no repair to attempt and `repair --all` still declines
-        it BY NAME rather than reporting a vacuous success."""
+    async def test_a_link_no_route_places_is_not_repaired(self) -> None:
+        """Neither end names an interface and neither has an address to route to.
+
+        Each end is placed by route, so the sweep tries both, and both are
+        reported unresolved: the link is counted as not repaired rather than
+        as a vacuous success."""
         bare = Link(a=LinkEndpoint(host="test1"), b=LinkEndpoint(host="bb1350-qemu"), name="bare")
         lab, test1, _ = _bed(see_the_guest=True, link=bare)
 
         sweep = await repair_all(lab=lab)
 
         assert sweep.repaired == []
-        assert sweep.failures == []
-        assert len(sweep.skipped) == 1
-        assert "no endpoint names an interface" in sweep.skipped[0]
+        assert sweep.skipped == []
+        (failure,) = sweep.failures
+        assert failure.startswith("bare: 'test1' declares no interface")
         assert test1.sudo_commands == []
+
+
+# ── compatibility pins ───────────────────────────────────────────────────────
+#
+# A link whose ends name their interfaces sends the same commands and prints
+# the same reports whatever otto does for an end that names none. The strings
+# below were captured from this tip before that work began, so a change to
+# them is a change to a named-end link's behaviour.
+
+
+def _golden_run() -> dict[str, object]:
+    """Impair, list, repair and dry-run a named-end link through the CLI; return what it did."""
+    from unittest.mock import patch
+
+    from otto.cli.link import link_app
+    from tests._fixtures.dispatch import DispatchRunner
+    from tests.conftest import active_context
+
+    from .test_manage_impair import DELAY_50_TEXT, _bed
+
+    runner = DispatchRunner()
+    lab, test1, test2, test3 = _bed()
+    test1.qdisc_texts = ["", DELAY_50_TEXT, DELAY_50_TEXT, DELAY_50_TEXT, ""]
+    test2.qdisc_texts = ["", DELAY_50_TEXT, DELAY_50_TEXT, DELAY_50_TEXT, ""]
+    out: dict[str, object] = {}
+    with active_context(lab):
+        out["impair"] = runner.invoke(link_app, ["impair", "edge", "--delay", "50"]).output
+        with patch("otto.fleet.get_lab", return_value=lab):
+            out["list"] = runner.invoke(link_app, ["list"]).output
+        out["repair"] = runner.invoke(link_app, ["repair", "edge"]).output
+    with active_context(lab, dry_run=True):
+        out["impair-dry"] = runner.invoke(link_app, ["impair", "edge", "--delay", "50"]).output
+        out["repair-dry"] = runner.invoke(link_app, ["repair", "edge"]).output
+    out["test1"] = list(test1.commands)
+    out["test2"] = list(test2.commands)
+    out["test3"] = list(test3.commands)
+    return out
+
+
+def test_named_end_commands_and_reports_unchanged() -> None:
+    """A link with named ends: the commands sent and every report, unchanged at this tip."""
+    assert _golden_run() == GOLDEN
+
+
+def _recorder_bed(link: Link):
+    """The usual bed, test1 pinned to a registered legacy impairer that answers ``ip route get``."""
+    from typing import ClassVar
+
+    from otto.link.impairer import register_impairer
+    from otto.link.params import LinkImpairer
+    from otto.result import CommandResult, Status
+
+    from .test_manage_impair import FakeHost
+    from .test_manage_impair import _bed as _manage_bed
+
+    class _Recorder(LinkImpairer):
+        host_families: ClassVar[frozenset[str]] = frozenset({"unix"})
+
+        def apply_command(self, netdev: str, *, params: ImpairmentParams) -> str:
+            return f"FAKE-APPLY {netdev} {params.describe()}"
+
+        def read_command(self, netdev: str) -> str:
+            return f"FAKE-READ {netdev}"
+
+        def clear_command(self, netdev: str) -> str:
+            return f"FAKE-CLEAR {netdev}"
+
+        def parse_read(self, output: str) -> ImpairmentParams | None:
+            return ImpairmentParams(delay_ms=50.0) if "APPLIED" in output else None
+
+    register_impairer("symmetry-recorder", _Recorder, overwrite=True)
+    lab, test1, *_ = _manage_bed(link=link)
+    test1.impairer = "symmetry-recorder"
+    reads = ["", "APPLIED"]
+
+    def _result(cmd: str) -> CommandResult:
+        if cmd.startswith("FAKE-READ"):
+            text = reads.pop(0) if len(reads) > 1 else reads[0]
+            return CommandResult(status=Status.Success, output=text, command=cmd)
+        if cmd == "ip route get 10.10.210.12":
+            out = "10.10.210.12 dev eth2 src 10.10.210.11 uid 0\n    cache\n"
+            return CommandResult(status=Status.Success, output=out, command=cmd)
+        return FakeHost._result(test1, cmd)
+
+    test1._result = _result  # type: ignore[method-assign]
+    return lab, test1
+
+
+@pytest.mark.asyncio
+async def test_custom_impairer_and_term_unchanged() -> None:
+    """A registered impairer on a host whose term reports no session ends works as before.
+
+    A named end sends exactly the commands it sent before. An unnamed end is
+    placed by route with the far end's lab ``ip``, since no host here has
+    ``session_ends``.
+    """
+    from .test_manage_impair import LINK
+
+    lab, test1 = _recorder_bed(LINK)
+    assert not hasattr(test1, "session_ends")
+    await impair_link(lab, ident="edge", params=ImpairmentParams(delay_ms=50.0), from_host="test1")
+    assert test1.sudo_commands == ["FAKE-APPLY eth1.100 delay 50ms"]
+    assert test1.commands == [
+        "ip -o addr show",
+        "ip -o link show",
+        IMPAIR_PS_COMMAND,
+        "FAKE-READ eth1.100",
+        "FAKE-APPLY eth1.100 delay 50ms",
+        "FAKE-READ eth1.100",
+    ]
+
+    bare = Link(
+        a=LinkEndpoint(host="test1", ip="10.10.210.11"),
+        b=LinkEndpoint(host="test2", ip="10.10.210.12"),
+        name="bare",
+    )
+    lab, test1 = _recorder_bed(bare)
+    report = await impair_link(
+        lab, ident="bare", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
+    )
+    assert [a.placement.describe() for a in report.applied] == ["test1/eth2 (resolved)"]
+    assert test1.sudo_commands == ["FAKE-APPLY eth2 delay 50ms"]
+    assert test1.commands[0] == "ip route get 10.10.210.12"
+
+
+GOLDEN: dict[str, object] = {
+    "impair": "impaired edge a->b on test1/eth1.100: delay 50ms\n"
+    "impaired edge b->a on test2/eth1.200: delay 50ms\n",
+    "impair-dry": "dry run edge: no device was contacted — nothing was read and nothing was "
+    "changed\n"
+    "  would: a->b on test1/eth1.100: tc qdisc replace dev eth1.100 root "
+    "handle 6f74: netem delay 50ms\n"
+    "  would: b->a on test2/eth1.200: tc qdisc replace dev eth1.200 root "
+    "handle 6f74: netem delay 50ms\n"
+    "  not checked: what is CURRENTLY applied to the netdev. A real run "
+    "merges the given parameters over it per-param, so any command line above "
+    "is the one a CLEAN netdev would get and nothing else — re-impairing a "
+    "link that already carries an impairment produces a different command\n"
+    "  not checked: which traffic each placement must keep unimpaired. On an "
+    "interface otto depends on (its own session, or the path to a host behind "
+    "this one) a real run builds a guarded tree instead of the command shown: "
+    "a prio root whose first band carries otto's login port, ARP, DHCP, ICMP "
+    "destination-unreachable and IPv4 packets with options unimpaired, and "
+    "the impairment on the band behind it. That, and the refusals it can "
+    "bring (an IPv6 session, an unknown port, a lower device of such an "
+    "interface, an impairer without a guard, a queue length of 0), are read "
+    "off the host\n"
+    "  not checked: the netdev's current SHAPE, which carries two more "
+    "refusals — a foreign qdisc otto did not create is never touched, and "
+    "whole-link and port-scoped impairment never mix on one netdev. Both are "
+    "read off the device, so either could turn this call into a refusal\n"
+    "  not checked: live expire timers (a real run scans `ps` on each host "
+    "and cancels this link's own before mutating) and the post-apply verify "
+    "(a real run re-reads the netdev and fails loudly, rolling everything "
+    "back, if the impairment did not take)\n",
+    "list": "edge  test1@eth1.100 <-> test2@eth1.200  via -  a->b: delay 50ms  b->a: delay 50ms\n",
+    "repair": "repaired edge: cleared test1/eth1.100, test2/eth1.200, timers cancelled 0\n",
+    "repair-dry": "dry run edge: no device was contacted — nothing was read and nothing was "
+    "changed\n"
+    "  would: test1/eth1.100: tc qdisc del dev eth1.100 root (only if the "
+    "netdev carries otto impairment)\n"
+    "  would: test1/eth1.100: cancel every live expire timer for this link\n"
+    "  would: test2/eth1.200: tc qdisc del dev eth1.200 root (only if the "
+    "netdev carries otto impairment)\n"
+    "  would: test2/eth1.200: cancel every live expire timer for this link\n"
+    "  not checked: whether any of these placements carries an impairment at "
+    "all. A bare repair SKIPS a netdev that is already clean, so the clears "
+    "above are conditional and the count a real run reports cannot be known "
+    "here\n"
+    "  not checked: how many expire timers are live. The count comes from a "
+    "`ps` scan on each placement host, so a dry run reporting `timers "
+    "cancelled 0` would be claiming a scan it never ran\n"
+    "  not checked: the refusals. A netdev that turns out to carry a foreign "
+    "qdisc is REFUSED — this repair would fail rather than run, and only a "
+    "device read decides that\n",
+    "test1": [
+        "ip -o addr show",
+        "ip -o link show",
+        (
+            "{ ps -ww -eo pid= -eo etime= -eo args= 2>/dev/null || ps -eo pid= -eo etime= "
+            "-eo args= 2>/dev/null; } | \\grep -a ' otto-impair:' || true"
+        ),
+        "tc qdisc show dev eth1.100",
+        "tc filter show dev eth1.100 parent 1: 2>/dev/null || true",
+        "tc qdisc replace dev eth1.100 root handle 6f74: netem delay 50ms",
+        "tc qdisc show dev eth1.100",
+        "tc filter show dev eth1.100 parent 1: 2>/dev/null || true",
+        "tc qdisc show dev eth1.100",
+        "tc filter show dev eth1.100 parent 1: 2>/dev/null || true",
+        (
+            "{ ps -ww -eo pid= -eo etime= -eo args= 2>/dev/null || ps -eo pid= -eo etime= "
+            "-eo args= 2>/dev/null; } | \\grep -a ' otto-impair:' || true"
+        ),
+        "tc qdisc show dev eth1.100",
+        "tc filter show dev eth1.100 parent 1: 2>/dev/null || true",
+        "tc qdisc del dev eth1.100 root",
+        "tc qdisc show dev eth1.100",
+        "tc filter show dev eth1.100 parent 1: 2>/dev/null || true",
+    ],
+    "test2": [
+        "ip -o addr show",
+        "ip -o link show",
+        (
+            "{ ps -ww -eo pid= -eo etime= -eo args= 2>/dev/null || ps -eo pid= -eo etime= "
+            "-eo args= 2>/dev/null; } | \\grep -a ' otto-impair:' || true"
+        ),
+        "tc qdisc show dev eth1.200",
+        "tc filter show dev eth1.200 parent 1: 2>/dev/null || true",
+        "tc qdisc replace dev eth1.200 root handle 6f74: netem delay 50ms",
+        "tc qdisc show dev eth1.200",
+        "tc filter show dev eth1.200 parent 1: 2>/dev/null || true",
+        "tc qdisc show dev eth1.200",
+        "tc filter show dev eth1.200 parent 1: 2>/dev/null || true",
+        (
+            "{ ps -ww -eo pid= -eo etime= -eo args= 2>/dev/null || ps -eo pid= -eo etime= "
+            "-eo args= 2>/dev/null; } | \\grep -a ' otto-impair:' || true"
+        ),
+        "tc qdisc show dev eth1.200",
+        "tc filter show dev eth1.200 parent 1: 2>/dev/null || true",
+        "tc qdisc del dev eth1.200 root",
+        "tc qdisc show dev eth1.200",
+        "tc filter show dev eth1.200 parent 1: 2>/dev/null || true",
+    ],
+    "test3": [],
+}

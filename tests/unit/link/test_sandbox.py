@@ -155,6 +155,8 @@ async def test_failed_setup_yields_the_failure_and_still_tears_down() -> None:
     [
         ("198.18.0.6 dev ockffffff src 198.18.0.5 uid 0\n    cache\n", "ockffffff"),
         ("RTNETLINK answers: Network is unreachable\n", "nothing otto could read"),
+        ("198.18.0.6 via 10.0.0.1 dev eth0 src 10.0.0.9 uid 0\n    cache\n", "eth0"),
+        ("local 198.18.0.6 dev lo table local src 10.0.0.9 uid 0\n    cache\n", "lo"),
     ],
 )
 async def test_a_sandbox_address_routed_elsewhere_is_a_clash(said: str, via: str) -> None:

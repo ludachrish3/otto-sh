@@ -179,12 +179,13 @@ def _fake_lab(links=()):
 def _link(link_id="core", *, impairable=True):
     """One static link — interfaced on both ends, or the shape no command can act on.
 
-    ``impairable=False`` is the implicit-hop-edge shape:
-    :func:`~otto.link.derive.implicit_links` builds endpoints with no named
-    interface, which is exactly what ``impairment_refusal`` refuses.
+    ``impairable=False`` is a hop-less host's implicit edge:
+    :func:`~otto.link.derive.implicit_links` roots it at the local host, which
+    ``impairment_refusal`` refuses as otto's own path to the bed.
     """
-    iface = "eth1" if impairable else None
-    return Link(a=LinkEndpoint("h0", iface), b=LinkEndpoint("h1", iface), id=link_id)
+    if not impairable:
+        return Link(a=LinkEndpoint("local"), b=LinkEndpoint("h1"), id=link_id)
+    return Link(a=LinkEndpoint("h0", "eth1"), b=LinkEndpoint("h1", "eth1"), id=link_id)
 
 
 class _FakeCtx:
@@ -782,7 +783,9 @@ async def test_impairment_reset_judges_its_skips_against_the_unscoped_lab(monkey
     monkeypatch.setattr(
         OttoContext, "unscoped", property(lambda _ctx: SimpleNamespace(lab=whole)), raising=False
     )
-    _wire_infra(monkeypatch, [], repair=RepairAllReport(skipped=[f"{bare.id}: no named interface"]))
+    _wire_infra(
+        monkeypatch, [], repair=RepairAllReport(skipped=[f"{bare.id}: local host as an endpoint"])
+    )
     result = await _reset_impairments(OttoContext(lab=_fake_lab()))
     assert result.status is Status.Success, result.msg
 
@@ -882,14 +885,14 @@ async def test_cleanup_says_nothing_about_a_link_that_could_never_be_impaired(mo
     # unactionable lines, and leave a genuine foreign-qdisc refusal
     # indistinguishable from standing noise.
     #
-    # The link declared here is the implicit shape (no named interface), which
-    # `impairment_refusal` refuses without asking a device.
+    # The link declared here is a hop-less host's implicit edge to the local
+    # host, which `impairment_refusal` refuses without asking a device.
     _wire(
         monkeypatch,
         projects=["app"],
         hosts=1,
         links=[_link("h0--h1", impairable=False)],
-        repair=RepairAllReport(skipped=["h0--h1: 'h0', 'h1' has no named interface"]),
+        repair=RepairAllReport(skipped=["h0--h1: 'local' is otto's own path to the bed"]),
     )
     result = await project.cleanup()
     assert result.status is Status.Success  # kills: reporting structural refusals
@@ -906,11 +909,20 @@ def test_live_refusals_keeps_a_decline_on_the_named_end_of_a_half_named_link():
     assert _live_refusals(_fake_lab([half]), skipped) == skipped
 
 
-def test_live_refusals_drops_a_link_with_no_named_end():
+def test_live_refusals_drops_a_link_to_the_local_host():
     from otto.project.orchestrator import _live_refusals
 
     bare = _link("bare", impairable=False)
-    assert _live_refusals(_fake_lab([bare]), ["bare: no named interface"]) == []
+    assert _live_refusals(_fake_lab([bare]), ["bare: local host as an endpoint"]) == []
+
+
+def test_live_refusals_keeps_a_decline_on_a_link_with_no_named_end():
+    """Its ends are placed by route, so a decline filed against it is live."""
+    from otto.project.orchestrator import _live_refusals
+
+    bare = Link(a=LinkEndpoint("h0"), b=LinkEndpoint("h1"), id="bare")
+    skipped = ["bare: h0/eth2 has a foreign qdisc otto did not create"]
+    assert _live_refusals(_fake_lab([bare]), skipped) == skipped
 
 
 @pytest.mark.asyncio
@@ -972,7 +984,7 @@ async def test_cleanup_a_project_failure_outranks_a_refused_impairment(monkeypat
         projects=["app"],
         hosts=1,
         failing=("app", "cleanup"),
-        repair=RepairAllReport(skipped=["core: no named interface"]),
+        repair=RepairAllReport(skipped=["core: local host as an endpoint"]),
     )
     result = await project.cleanup()
     assert not result.is_ok
@@ -1480,7 +1492,7 @@ def _state(*, link_id="core", impairable=True, direction=FlowDirection.A_TO_B, *
     """
     link = _link(link_id)
     if not impairable:
-        return LinkState(link, {}, impairable=False, refusal="no named interface")
+        return LinkState(link, {}, impairable=False, refusal="local host as an endpoint")
     # BUILT IN PLACEMENT ORDER (a->b, then b->a) whichever direction carries
     # the shape, exactly as `endpoint_placements` walks it. Keying the impaired
     # direction in first would put it at the head of the dict in both cases,
@@ -1599,6 +1611,18 @@ async def test_is_clean_raises_when_a_links_impairment_state_was_not_read(monkey
         _wire(monkeypatch, projects=["app"], hosts=1, states=[state])
         with pytest.raises(RuntimeError, match="core"):
             await project.is_clean()
+
+
+@pytest.mark.asyncio
+async def test_is_clean_raises_when_a_link_end_could_not_be_placed(monkeypatch):
+    # An end no route places is unknown: not clean, and not dropped as an
+    # unimpairable link either.
+    link = Link(a=LinkEndpoint("h0"), b=LinkEndpoint("h1"), id="bare")
+    unplaced = "'h0' declares no interface and 'h1' has no address otto can route to"
+    state = LinkState(link, {}, unresolved={FlowDirection.A_TO_B: unplaced})
+    _wire(monkeypatch, projects=["app"], hosts=1, states=[state])
+    with pytest.raises(RuntimeError, match="an end could not be placed"):
+        await project.is_clean()
 
 
 @pytest.mark.asyncio

@@ -175,6 +175,16 @@ def _resolve_endpoint(
     return LinkEndpoint(host=host_id, interface=None, ip=addressing.ip)
 
 
+def declared_interface(host_id: str, addressing: HostAddressing) -> str | None:
+    """Return the interface a link end naming none lands on, from the host's declarations alone.
+
+    The rule a declared link's endpoint is resolved by: the one interface a
+    host declares, or ``None`` when it declares none. Several declared is
+    the same :class:`ValueError` a declared link raises at load.
+    """
+    return _resolve_endpoint(host_id, None, {host_id: addressing}, tuple).interface
+
+
 def _validate_impair(
     impair: str | None, a: LinkEndpoint, b: LinkEndpoint, hosts: Mapping[str, HostAddressing]
 ) -> None:

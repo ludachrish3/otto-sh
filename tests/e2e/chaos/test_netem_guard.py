@@ -149,8 +149,12 @@ def _sport_key(port: int) -> str:
 
 
 @contextlib.asynccontextmanager
-async def _mgmt_site(term: str):
+async def _mgmt_site(term: str, *, named_ends: bool = True):
     """Yield a :class:`_MgmtSite` with test2's safety timer armed; repair and disarm on exit.
+
+    With *named_ends* false the link's ends name no interface and the hosts
+    declare none, so otto places each end on the netdev ``ip route get``
+    names toward the other end's management address: the same netdev.
 
     The safety timer is armed BEFORE anything is impaired, through the test's
     own root shell (``tests/_fixtures/guard_safety.py``): if the guard is
@@ -185,11 +189,20 @@ async def _mgmt_site(term: str):
             lab = Lab(name=f"guard_e2e_{term}")
             lab.add_host(test1)
             lab.add_host(test2)
-            link = Link(
-                a=LinkEndpoint(host=_TEST2, interface=netdev, ip=test2.ip),
-                b=LinkEndpoint(host=_TEST1, interface=test1_dev, ip=test1.ip),
-                name=f"mgmt-guarded-{term}",
-            )
+            if named_ends:
+                link = Link(
+                    a=LinkEndpoint(host=_TEST2, interface=netdev, ip=test2.ip),
+                    b=LinkEndpoint(host=_TEST1, interface=test1_dev, ip=test1.ip),
+                    name=f"mgmt-guarded-{term}",
+                )
+            else:
+                for host in (test1, test2):
+                    assert not getattr(host, "interfaces", None), f"{host.id} declares interfaces"
+                link = Link(
+                    a=LinkEndpoint(host=_TEST2, ip=test2.ip),
+                    b=LinkEndpoint(host=_TEST1, ip=test1.ip),
+                    name=f"mgmt-unnamed-{term}",
+                )
             lab.links.append(link)
             port = test2.ssh_options.port if term == "ssh" else test2.telnet_options.port
             site = _MgmtSite(
@@ -374,3 +387,104 @@ async def _scoped_selector_case() -> None:
         assert site.session_port in kernel.guard.source_ports, kernel
         assert kernel.guard.describe() == direction.exempt, (kernel, direction)
         assert _sport_key(site.session_port) in filter_text, filter_text
+
+
+@pytest.mark.no_hygiene_bracket  # pins test1 + test2; checks its own leftovers
+def test_unnamed_end_on_the_management_path_is_guarded() -> None:
+    """A link with no interfaces between management addresses lands on the management netdev.
+
+    Neither host declares interfaces, so otto asks test2 which netdev
+    reaches test1's management address. That netdev carries otto's session,
+    so the 100% loss goes behind the guard: the placement is marked
+    resolved, the session's port is exempt, and a fresh login still works.
+    """
+    asyncio.run(_unnamed_management_case())
+
+
+async def _unnamed_management_case() -> None:
+    async with _mgmt_site("ssh", named_ends=False) as site:
+        report = await impair_link(
+            site.lab,
+            ident=site.link_id,
+            params=ImpairmentParams(loss_pct=100.0),
+            from_host=_TEST2,
+            expire=_GUARD_EXPIRE_S,
+        )
+        [applied] = report.applied
+        assert applied.placement.resolved, applied.placement
+        assert applied.placement.describe() == f"{_TEST2}/{site.netdev} (resolved)"
+        assert f"TCP source port {site.session_port}" in applied.exempt, applied.exempt
+
+        await _fresh_login_runs_sudo_tc("ssh", site.netdev)
+        direction = await _direction_state(site)
+        assert direction.exempt == applied.exempt, direction
+        assert direction.placement is not None, direction
+        assert direction.placement.resolved, direction
+
+        repaired = await repair_link(site.lab, ident=site.link_id)
+        assert repaired.unresolved == [], repaired.unresolved
+        assert f"{_TEST2}/{site.netdev} (resolved)" in [p.describe() for p in repaired.cleared]
+        _qdisc, _filters, cleared = await _kernel_read(site.test2, site.netdev)
+        assert cleared == ScopedState.clean(), cleared
+
+
+_LOOKUP_DELAY_MS = 20.0
+
+
+@pytest.mark.no_hygiene_bracket  # pins test1 + test2; checks its own leftovers
+def test_unnamed_end_lookup_failure_reports_and_other_end_clears() -> None:
+    """test1's lookup fails at repair: that end is reported not placed, test2's end is cleared.
+
+    The failure is made deterministic with an ``unreachable`` host route for
+    test2's address on test1, so ``ip route get`` there fails rather than
+    falling through to a default route. The route is added after the
+    impairment and removed in ``finally``.
+    """
+    asyncio.run(_lookup_failure_case())
+
+
+async def _lookup_failure_case() -> None:
+    async with _mgmt_site("ssh", named_ends=False) as site:
+        report = await impair_link(
+            site.lab,
+            ident=site.link_id,
+            params=ImpairmentParams(delay_ms=_LOOKUP_DELAY_MS),
+            from_host=_TEST2,
+            expire=_GUARD_EXPIRE_S,
+        )
+        [applied] = report.applied
+        assert applied.placement.describe() == f"{_TEST2}/{site.netdev} (resolved)"
+
+        blackhole = f"unreachable {site.test2.ip}/32"
+        added = await exec_own(
+            site.test1,
+            f"ip route add {blackhole}",
+            sudo=True,
+            timeout=_HOST_CMD_TIMEOUT,
+            log=LogMode.QUIET,
+        )
+        assert added.is_ok, f"adding {blackhole!r} on test1 failed: {added.output!r}"
+        try:
+            repaired = await repair_link(site.lab, ident=site.link_id)
+        finally:
+            await exec_own(
+                site.test1,
+                f"ip route del {blackhole} 2>/dev/null || true",
+                sudo=True,
+                timeout=_HOST_CMD_TIMEOUT,
+                log=LogMode.QUIET,
+            )
+        expected = (
+            f"'{_TEST1}' declares no interface and 'ip route get {site.test2.ip}' gave no "
+            f"device there; declare interfaces on '{_TEST1}'"
+        )
+        assert repaired.unresolved == [expected], repaired.unresolved
+        assert [p.describe() for p in repaired.cleared] == [f"{_TEST2}/{site.netdev} (resolved)"], (
+            repaired.cleared
+        )
+        _qdisc, _filters, cleared = await _kernel_read(site.test2, site.netdev)
+        assert cleared == ScopedState.clean(), cleared
+        routes = await exec_own(
+            site.test1, "ip route show", timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET
+        )
+        assert "unreachable" not in routes.output, routes.output

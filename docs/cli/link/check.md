@@ -66,10 +66,15 @@ when the link names an in-path middlebox, on that middlebox (see
 probes on the link's two endpoints.
 
 If otto can't impair the link at all, the check stops there and reports the
-refusal as its result (exit 1). The usual case is a link otto derived from a host's
-`hop`, which has no named interface to impair; the hint says to declare the
-link in `lab.json` with an interface on each endpoint (see {ref}`lab-links`
-in {doc}`../../configuration/lab-config`).
+refusal as its result (exit 1). One case is an end with no interface whose
+route otto cannot read (see
+[When otto cannot pick](index.md#when-otto-cannot-pick)); the hint says to
+declare the link in `lab.json` with an interface on each endpoint (see
+{ref}`lab-links` in {doc}`../../configuration/lab-config`).
+
+An end on a host that declares no interfaces is checked on the netdev its
+route names, the same one `impair` would use (see
+[Which interface otto impairs](index.md#which-interface-otto-impairs)).
 
 ## What each host needs
 
@@ -199,7 +204,9 @@ qdiscs, be a VLAN sub-interface or a bond, or have a NIC that offloads
 segmentation, and otto may place an impairment on the wrong host, interface
 or direction. `--live` checks what the sandbox can't: after the sandbox pass,
 it impairs the link itself for a few seconds per step, measures, and repairs
-it.
+it. An end otto cannot place (see
+[When otto cannot pick](index.md#when-otto-cannot-pick)) counts as a state
+otto could not read, and the live cycle does not run on it.
 
 It re-checks six features:
 
@@ -406,7 +413,15 @@ lines appear only when a requested row needs them (`rate`, `port range`,
 
 For an in-path link the plan can't name the middlebox's interfaces, since
 they're resolved from its live address table, and it says so
-(`<resolved at run time>`). A refused link is still refused, because
+(`<resolved at run time>`). An end placed by its route reads
+`<route netdev>`, and a line says the lookup was not run:
+
+```text
+  placement a->b on test1/<route netdev>
+  not checked: a->b on test1: interface not checked: it is resolved from 'ip route get 10.10.202.12' on the host, which a dry run does not run
+```
+
+A refused link is still refused, because
 refusal needs no device. `--report` writes nothing in a dry run, and the
 output says so. See {doc}`../dry-run` for what every command's dry run
 promises.
@@ -495,10 +510,12 @@ couldn't tell which interfaces to name; the row shows what it printed.
 `tc` accepted the impairment, but reading it back failed. The `ran:` line is
 the read, and `-v` shows what it printed.
 
-**The link is refused.** otto can't impair a link without a named interface
-on the endpoint each direction starts from, and the links otto derives from
-`hop` never have one. Declare the link in `lab.json`'s `links` section with
-an interface on each endpoint (see {ref}`lab-links` in
+**The link is refused with "declare interfaces".** An end names no
+interface, its host declares none, and otto could not read which netdev the
+route to the other end uses (see
+[When otto cannot pick](index.md#when-otto-cannot-pick)). Declare
+`interfaces` on the host, or declare the link in `lab.json`'s `links`
+section with an interface on each endpoint (see {ref}`lab-links` in
 {doc}`../../configuration/lab-config`), then check it by its new name.
 
 **`rate` passes in the sandbox but fails live.** Real NICs segment traffic

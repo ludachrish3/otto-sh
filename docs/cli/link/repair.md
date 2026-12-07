@@ -20,8 +20,8 @@ selector instead of the whole placement — see
 [Repairing one selector](#repairing-one-selector).
 
 `repair --all` walks every static link in the lab and never raises: a link
-that structurally can't be impaired (neither endpoint names an interface, the
-local-host refusal, a foreign qdisc; see [Refusals](safety.md#refusals)) is
+that structurally can't be impaired (the local-host refusal, a foreign
+qdisc; see [Refusals](safety.md#refusals)) is
 skipped and named, since it was never impairable in the first place. The
 refusals about the connections otto depends on do not apply to a clear (see
 [Clearing is not creating](safety.md#clearing-is-not-creating)). A link
@@ -62,6 +62,49 @@ wire's other end, so that end is not a failure of the sweep. `otto run cleanup`
 reports the same link as declined when it cleared something on the loaded
 end, and says nothing of it when it cleared nothing: the link was never
 impaired from this scope.
+
+## When the route moves
+
+An end on a host that declares no interfaces is placed on the netdev its
+route names (see
+[Which interface otto impairs](index.md#which-interface-otto-impairs)).
+`repair` looks the route up again and clears the netdev it names now.
+
+If the route changed between `impair` and `repair`, the earlier impairment
+is on a netdev the route no longer names, and `repair` does not find it.
+Three things still reach it:
+
+- An `--expire` timer set at `impair` still clears it.
+- `otto link list` reports it on its own line, with the command that clears
+  it (see [Impairments no link places](list.md#impairments-no-link-places)).
+- Declaring `interfaces` on the host avoids the case: the end then always
+  lands on the same netdev.
+
+If the lookup gives no device at repair time, that end is reported as not
+placed. otto still clears the other end, the headline reads
+`partially repaired`, and the command exits 1:
+
+```text
+partially repaired half: cleared test1/eth1.100, timers cancelled 0
+  not placed: 'test2' declares no interface and 'ip route get 10.10.201.11' gave no device there; declare interfaces on 'test2'
+```
+
+An end on a `hop` connection whose host declares several interfaces is
+reported the same way (see
+[When otto cannot pick](index.md#when-otto-cannot-pick)).
+
+`repair --all` and `otto run cleanup` count such a link as not repaired.
+
+## When one end fails
+
+`repair` tries every end of the link, even when one fails, for example on a
+root qdisc otto did not create or a clear that did not take. It reports the
+failure after it has tried the other end, and exits 1. When both ends fail,
+the message names both:
+
+```text
+repair failed on test1/eth1.100: impairment still present; also: repair failed on test2/eth1.200: impairment still present
+```
 
 ## Repairing one selector
 

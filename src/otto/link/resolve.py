@@ -1,7 +1,9 @@
 """Which placements lab data alone gives a link.
 
-One function, :func:`lab_placements`, answers the question for every caller
-that has no device to read: the real run, the dry run and ``otto link check``.
+One function, :func:`lab_endpoint_plan`, answers the question for every
+caller: the real run, the dry run and ``otto link check``. An end whose host
+declares no interface is left for the route lookup, which only a real run
+makes.
 Nothing here contacts a host. The lab is read for one fact only, whether each
 placement host is marked ``netem_capable``, and that is judged here, ahead of
 every host command. An in-path link, whose placements only the middlebox's
@@ -12,13 +14,15 @@ own reading.
 from collections.abc import Collection
 from typing import Any
 
+from .derive import addressing_of_host, declared_interface
 from .model import Link
 from .placement import (
     BOTH_DIRECTIONS,
+    EndpointPlan,
     FlowDirection,
     LocalRole,
     Placement,
-    endpoint_placements,
+    endpoint_plan,
     ensure_not_local_link,
     first_unflagged_host,
     is_netem_capable,
@@ -27,37 +31,8 @@ from .placement import (
     not_netem_capable,
     origin_end,
     placement_host_ids,
-    unnamed_origins,
+    unnamed_end_error,
 )
-
-
-def clearable_directions(
-    link: Link, directions: Collection[FlowDirection]
-) -> frozenset[FlowDirection]:
-    """Narrow *directions* to those whose origin endpoint names an interface.
-
-    A bare endpoint could never have been impaired —
-    :func:`~otto.link.placement.endpoint_placements` refuses to place there —
-    so the direction provably holds no otto state and dropping it loses
-    nothing. Dropping rather than raising is what lets a clear finish the
-    OTHER direction: ``impair --from <the named end>`` against a link whose far
-    end is bare is explicitly supported (:func:`~otto.link.placement.impairment_refusal`
-    documents it), and a bare far end used to make the resulting impairment
-    unrepairable — ``repair`` resolves both directions and died on the one that
-    could hold nothing.
-
-    When NO direction survives there is nothing to clear anywhere, and the link
-    is refused as before so ``repair --all`` still skips it and names it.
-    """
-    unnamed = unnamed_origins(link, directions)
-    named = frozenset(directions) - frozenset(unnamed)
-    if not named:
-        bare = ", ".join(repr(origin_end(link, d).host) for d in unnamed)
-        raise ValueError(
-            f"link {link.id!r}: no endpoint names an interface ({bare}) — "
-            "nothing could have been impaired here (spec §4)"
-        )
-    return named
 
 
 def _flagged_for_clearing(
@@ -65,9 +40,8 @@ def _flagged_for_clearing(
 ) -> frozenset[FlowDirection]:
     """Narrow *directions* to those a clear may contact: their placement host is flagged.
 
-    An endpoint direction whose origin host lacks ``netem_capable`` is dropped,
-    as a bare origin is dropped by :func:`clearable_directions`: otto never
-    impairs such a host, so it is never asked. A direction whose origin the
+    An endpoint direction whose origin host lacks ``netem_capable`` is
+    dropped: otto never impairs such a host, so it is never asked. A direction whose origin the
     lab cannot resolve is kept, so the caller reports that end as it does
     today. When no direction is left the link is refused with the sentence
     naming the first unflagged host. An in-path link clears on its middlebox
@@ -97,10 +71,10 @@ def _flagged_for_clearing(
     return frozenset(kept)
 
 
-def lab_placements(
+def lab_endpoint_plan(
     lab: Any, link: Link, directions: Collection[FlowDirection], *, clearing: bool = False
-) -> list[Placement] | None:
-    """Placements *link* gets from lab data alone, or ``None`` when only a device could say.
+) -> EndpointPlan | None:
+    """Where lab data places *link*, and which ends only the host can place, or ``None`` in-path.
 
     The local-host refusal runs first, so every caller refuses a local link
     for the same reason and with the same message. Then the gate: every
@@ -111,13 +85,20 @@ def lab_placements(
 
     An in-path link (``link.impair`` set) returns ``None``: which of the
     middlebox's interfaces faces each endpoint is decided by subnet-matching
-    its live address table, and guessing is not available. Every other link
-    is placed on the interface each direction's origin endpoint declares.
+    its live address table, and guessing is not available.
+
+    Every other link is placed on the interface each direction's origin
+    endpoint names. An origin that names none lands on the one interface its
+    host declares. When its host declares several, otto cannot place the end
+    and files the sentence saying so in
+    :attr:`~otto.link.placement.EndpointPlan.refused`, so a change refuses it
+    and a clear or a read reports it. When its host declares none, the
+    direction is left in :attr:`~otto.link.placement.EndpointPlan.unnamed`
+    for the route lookup (:func:`otto.link.route.resolve_unnamed_end`).
 
     *clearing* marks a call that removes state: a direction whose origin host
-    lacks the flag, or whose origin endpoint names no interface, is dropped
-    rather than refused (:func:`clearable_directions`), because otto could
-    never have impaired it. Only when nothing is left is the link refused.
+    lacks the flag is dropped rather than refused, because otto never
+    impairs it. Only when nothing is left is the link refused.
     """
     ensure_not_local_link(link)
     if clearing:
@@ -128,20 +109,76 @@ def lab_placements(
             raise ValueError(not_netem_capable(unflagged, lab=lab))
     if link.impair:
         return None
-    return endpoint_placements(
-        link, clearable_directions(link, directions) if clearing else directions
-    )
+    plan = endpoint_plan(link, directions)
+    placements = list(plan.placements)
+    unnamed: list[FlowDirection] = []
+    refused: dict[FlowDirection, str] = {}
+    for direction in plan.unnamed:
+        try:
+            interface = _declared_on_origin(lab, link, direction)
+        except _SeveralDeclaredError as several:
+            refused[direction] = str(several)
+            continue
+        if interface is None:
+            unnamed.append(direction)
+        else:
+            placements.append(Placement(origin_end(link, direction).host, interface, direction))
+    order = list(FlowDirection)
+    placements.sort(key=lambda p: order.index(p.direction))
+    return EndpointPlan(placements=placements, unnamed=unnamed, refused=refused)
+
+
+class _SeveralDeclaredError(ValueError):
+    """An origin naming no interface on a host that declares several."""
+
+
+def _declared_on_origin(lab: Any, link: Link, direction: FlowDirection) -> str | None:
+    """Return the one interface *direction*'s origin host declares, or ``None`` for none.
+
+    A host the lab cannot resolve gives ``None``: the live half then raises
+    the lab's own reason for it.
+    """
+    host_id = origin_end(link, direction).host
+    try:
+        host = lab_host(lab, host_id)
+    except ValueError:
+        return None
+    try:
+        return declared_interface(host_id, addressing_of_host(host))
+    except ValueError as several:
+        raise _SeveralDeclaredError(
+            f"{several}; declare the link with the interface it uses"
+        ) from several
+
+
+def lab_placements(
+    lab: Any, link: Link, directions: Collection[FlowDirection], *, clearing: bool = False
+) -> list[Placement] | None:
+    """Placements *link* gets from lab data alone, or ``None`` when only a device could say.
+
+    :func:`lab_endpoint_plan`, for a caller with no host to ask: an end whose
+    host declares no interface raises, since only a route lookup could place
+    it.
+    """
+    plan = lab_endpoint_plan(lab, link, directions, clearing=clearing)
+    if plan is None:
+        return None
+    if plan.refused:
+        raise ValueError(next(iter(plan.refused.values())))
+    if plan.unnamed:
+        raise ValueError(unnamed_end_error(link, plan.unnamed[0]))
+    return plan.placements
 
 
 def clears_no_site(lab: Any, link: Link) -> bool:
     """Whether a clear of *link* in both directions acts on no site, judged from lab data.
 
-    Asked through the clearing resolution itself (:func:`lab_placements` with
-    ``clearing=True``), the one a repair sweep places through, so a sweep and
-    anything that filters its refusals cannot disagree about which links it
-    could have acted on. A link with one named end, or one flagged end, keeps
-    that end and is not "no site"; a local link, a link with no flagged
-    placement host, or one whose ends name no interface is. A placement host
+    Asked through the clearing resolution itself (:func:`lab_endpoint_plan`
+    with ``clearing=True``), the one a repair sweep places through, so a sweep
+    and anything that filters its refusals cannot disagree about which links
+    it could have acted on. A link with one flagged end keeps that end and is
+    not "no site", whether the end names its interface or is placed by route;
+    a local link, or a link with no flagged placement host, is. A placement host
     *lab* cannot resolve answers False: otto could not look, which is not the
     same as nothing of otto's being there.
     """
@@ -151,7 +188,7 @@ def clears_no_site(lab: Any, link: Link) -> bool:
     except ValueError:
         return False
     try:
-        lab_placements(lab, link, BOTH_DIRECTIONS, clearing=True)
+        lab_endpoint_plan(lab, link, BOTH_DIRECTIONS, clearing=True)
     except ValueError:
         return True
     return False

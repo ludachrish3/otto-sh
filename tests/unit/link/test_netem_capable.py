@@ -456,7 +456,8 @@ def test_clears_no_site_asks_the_clearing_resolution():
     flagged = _lab(_flagged("test1"), _flagged("test2"))
     assert clears_no_site(flagged, LINK) is False
     assert clears_no_site(flagged, HALF_NAMED) is False
-    assert clears_no_site(flagged, UNNAMED) is True
+    # Its ends are placed by route, so it has a site to clear.
+    assert clears_no_site(flagged, UNNAMED) is False
     assert clears_no_site(_unflagged_lab()[0], LINK) is True
     assert clears_no_site(_half_lab()[0], LINK) is False
 
@@ -475,17 +476,22 @@ async def test_cleanup_names_a_foreign_qdisc_on_the_named_end_of_a_half_named_li
     result = await _reset_impairments(_ctx(monkeypatch, lab))
     assert result.status is Status.Skipped, result.msg
     assert HALF_NAMED.id in result.msg
-    assert test2.commands == []
+    # test2's end names no interface: each sweep asks its route, and nothing more.
+    assert set(test2.commands) == {"ip route get 10.10.201.11"}
 
 
 @pytest.mark.asyncio
-async def test_cleanup_says_nothing_of_a_link_with_no_named_end(monkeypatch):
-    """The sweep acts on no interface of an unnamed link, so its refusal is not a decline."""
+async def test_cleanup_fails_a_link_whose_unnamed_ends_have_no_route(monkeypatch):
+    """Each end of an unnamed link is placed by route; one no route places is not repaired."""
     from otto.project.orchestrator import _reset_impairments
     from otto.result import Status
 
     test1, test2 = _flagged("test1"), _flagged("test2")
     lab = _lab(test1, test2, links=[UNNAMED])
     result = await _reset_impairments(_ctx(monkeypatch, lab))
-    assert result.status is Status.Success, result.msg
-    assert (test1.commands, test2.commands) == ([], [])
+    assert result.status is Status.Failed, result.msg
+    assert "declare interfaces on 'test1'" in result.msg
+    assert (test1.commands, test2.commands) == (
+        ["ip route get 10.10.202.12"],
+        ["ip route get 10.10.201.11"],
+    )

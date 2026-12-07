@@ -214,9 +214,14 @@ class _Scope:
                 f"repair_link {link.id}" + (f" {selector.describe()}" if selector else "")
             )
             try:
-                await repair_link(self.live.lab, ident=link.id, selector=selector)
+                report = await repair_link(self.live.lab, ident=link.id, selector=selector)
             except (ValueError, LinkCommandFailedError) as e:
                 self.live.halted = self.live.halted or f"repair failed: {e}"
+                continue
+            missed = [*report.unresolved, *report.unreachable] if report is not None else []
+            if missed:
+                # A partial repair left an end unexamined: not repaired.
+                self.live.halted = self.live.halted or f"repair failed: {'; '.join(missed)}"
 
     def close(self, result: FeatureResult) -> FeatureResult:
         """Add the repair calls to *result*'s evidence."""
@@ -535,8 +540,10 @@ def _occupied(link: Link, state: LinkState) -> str | None:
         )
     if not state.impairable:
         return state.refusal or f"link {link.id} cannot be impaired"
-    if state.unreachable or state.read_errors or None in shapes:
-        errors = "; ".join(dict.fromkeys(state.read_errors.values())) or "a host did not answer"
+    if state.unreachable or state.read_errors or state.unresolved or None in shapes:
+        # An end no route places is unread, exactly like one whose host did not answer.
+        reasons = [*state.read_errors.values(), *state.unresolved.values()]
+        errors = "; ".join(dict.fromkeys(reasons)) or "a host did not answer"
         return f"could not read link {link.id}'s impairment state: {errors}"
     return None
 

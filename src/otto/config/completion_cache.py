@@ -2780,13 +2780,13 @@ def collect_link_ids(
     and under ``-l <lab>`` completion offers links ``find_link`` will refuse.
 
     IMPLICIT links are deliberately NOT offered, though ``find_link`` accepts
-    them: they are unimpairable by construction, so offering them would be
-    offering guaranteed errors. ``implicit_links`` builds endpoints with no
-    named interface, which ``endpoint_placements`` refuses ("not impairable,
-    spec §4"), and a hop-less host's edge is to ``local``, which
-    ``ensure_not_local_link`` refuses outright as otto's own path to the bed.
-    ``repair_all`` skips them for the same reason, and ``otto link list``
-    reports them ``impairable=False``.
+    them: the user did not declare them, and most are guaranteed errors. A
+    hop-less host's edge is to ``local``, which ``ensure_not_local_link``
+    refuses outright as otto's own path to the bed, and ``otto link list``
+    reports it ``impairable=False``. A hop edge between two hosts is placed
+    by route like any end with no interface, and is listed and repaired, but
+    is not offered here: completing it would need the lab's hosts, which this
+    lab-data read does not build.
 
     Lab-data only — no live scan, no host construction: each source's
     declared entries come from the project's bounded enumeration

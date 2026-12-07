@@ -125,12 +125,11 @@ def _print_impair_report(report: "ImpairReport") -> None:
         _row(
             Text.assemble(
                 ("impaired", "green"),
-                f" {report.link_id} {placement.direction.value} "
-                f"on {placement.host_id}/{placement.netdev}: {desc}",
+                f" {report.link_id} {placement.direction.value} on {placement.describe()}: {desc}",
             )
         )
         if applied.exempt:
-            _row(f"  exempt on {placement.host_id}/{placement.netdev}: {', '.join(applied.exempt)}")
+            _row(f"  exempt on {placement.describe()}: {', '.join(applied.exempt)}")
 
 
 @link_app.command()
@@ -232,11 +231,12 @@ def _print_repair_report(report: "RepairReport") -> None:
         # timers cancelled 0` is three claims and none of them was measured.
         print_dry_run_plan(report.link_id, report.plan.would, report.plan.unchecked)
         return
-    cleared = ", ".join(f"{p.host_id}/{p.netdev}" for p in report.cleared)
+    cleared = ", ".join(p.describe() for p in report.cleared)
     # "partially repaired", not a green "repaired" with a warning under it: the
     # headline is the part an operator reads, and a repair that could not look
     # at one end has not repaired the link.
-    headline = ("partially repaired", "yellow") if report.unreachable else ("repaired", "green")
+    partial = report.unreachable or report.unresolved
+    headline = ("partially repaired", "yellow") if partial else ("repaired", "green")
     _row(
         Text.assemble(
             headline,
@@ -246,6 +246,8 @@ def _print_repair_report(report: "RepairReport") -> None:
     )
     for entry in report.unreachable:
         print_error(f"  could not reach {entry}")
+    for entry in report.unresolved:
+        print_error(f"  not placed: {entry}")
 
 
 @link_app.command()
@@ -297,7 +299,8 @@ async def repair(
         sweep = await repair_all(lab=lab)
         if sweep.dry_run:
             # On `sweep.dry_run`, NOT on `sweep.planned` being non-empty: a lab
-            # whose links are all structurally refused (every implicit link is)
+            # whose links are all structurally refused (every hop edge to the
+            # local host is)
             # previews nothing, and keying off the previews would print
             # `repaired 0 link(s)` — true, mute, and byte-identical to a real
             # sweep. `repaired` is empty here by construction.
@@ -343,7 +346,7 @@ async def repair(
     except (ValueError, RuntimeError) as e:
         fail(e)
     _print_repair_report(report)
-    if report.unreachable:
+    if report.unreachable or report.unresolved:
         # Outside the try above on purpose: `typer.Exit` subclasses
         # `RuntimeError` under typer's vendored click fork, so raising it inside
         # would be re-wrapped as a spurious error message instead of exiting.
@@ -375,6 +378,9 @@ def _dir_text(state: "LinkState", direction: FlowDirection) -> str:
         # the other's tc broken it would otherwise claim "?" for both cells.
         if state.not_measured:
             return "not read"
+        if direction in state.unresolved:
+            # Not "-": an end no route places is unknown, never clean.
+            return "unknown"
         if direction in state.read_errors:
             return "!"
         return "?" if state.unreachable else "-"
@@ -411,9 +417,30 @@ def _exempt_rows(state: "LinkState") -> list[str]:
         dstate = state.by_direction.get(direction)
         if dstate is None or not dstate.exempt or dstate.placement is None:
             continue
-        where = f"{dstate.placement.host_id}/{dstate.placement.netdev}"
+        where = dstate.placement.describe()
         rows.append(f"  {direction.value} exempt on {where}: {', '.join(dstate.exempt)}")
     return rows
+
+
+def _end_text(state: "LinkState", direction: FlowDirection) -> str:
+    """Name *direction*'s origin end: ``host@interface``, its routed netdev, or ``host@-``."""
+    end = state.link.a if direction is FlowDirection.A_TO_B else state.link.b
+    if end.interface is not None:
+        return f"{end.host}@{end.interface}"
+    dstate = state.by_direction.get(direction)
+    placement = dstate.placement if dstate is not None else None
+    if placement is not None and placement.resolved:
+        return f"{end.host}@{placement.netdev} (resolved)"
+    return f"{end.host}@-"
+
+
+def _unresolved_rows(state: "LinkState") -> list[str]:
+    """One row per end no route places, a->b first."""
+    return [
+        f"  not placed ({direction.value}): {state.unresolved[direction]}"
+        for direction in (FlowDirection.A_TO_B, FlowDirection.B_TO_A)
+        if direction in state.unresolved
+    ]
 
 
 def _selector_rows(state: "LinkState") -> list[str]:
@@ -439,7 +466,7 @@ async def list_links() -> None:
     from rich.text import Text
 
     from ..fleet import get_lab
-    from ..link.manage import read_link_states
+    from ..link.manage import read_link_states, unaccounted_sites
 
     lab = get_lab()
     states = await read_link_states(lab)
@@ -462,8 +489,8 @@ async def list_links() -> None:
         # set in CI) — long link ids/selector rows would get mangled
         # mid-line without it.
         _row(
-            f"{link.id}  {link.a.host}@{link.a.interface or '-'} <-> "
-            f"{link.b.host}@{link.b.interface or '-'}  via {via}  "
+            f"{link.id}  {_end_text(state, FlowDirection.A_TO_B)} <-> "
+            f"{_end_text(state, FlowDirection.B_TO_A)}  via {via}  "
             f"a->b: {a_text}  b->a: {b_text}"
         )
         if state.refusal:
@@ -473,6 +500,8 @@ async def list_links() -> None:
             # (an in-path middlebox with no facing interface) are full
             # sentences that would be printed twice on one line.
             _row(f"  not impairable: {state.refusal}")
+        for row in _unresolved_rows(state):
+            _row(row)
         for row in _read_error_rows(state):
             # Same treatment as `refusal`, and for the same reason: each is a
             # full sentence naming a host and a command, not a table cell.
@@ -481,6 +510,10 @@ async def list_links() -> None:
             _row(row)
         for row in _exempt_rows(state):
             _row(row)
+    for site in await unaccounted_sites(lab, states):
+        # Found by reading the hosts whose ends are placed by route: a route
+        # that moved since impair leaves a tree repair no longer finds.
+        _row(site.describe())
     unreachable_ids = sorted(state.link.id for state in states if state.unreachable)
     if unreachable_ids:
         # The emphasis is otto's own, so it is a styled span; the ids stay

@@ -82,14 +82,42 @@ class TestFeatureSelection:
 class TestRefusalAndDryRun:
     @pytest.mark.asyncio
     async def test_refused_link_is_the_result(self) -> None:
+        """An end whose route names no netdev is refused, after one lookup and nothing else."""
         lab, test1, test2, test3 = bed()
-        report = await check_link(lab=lab, ident="bare")
-        assert report.refusal is not None
-        assert "no named interface" in report.refusal
+        test1.answer("ip route get", "", ok=False)
+        report = await check_link(lab=lab, ident="bare", from_host="test1")
+        assert report.refusal == (
+            "'test1' declares no interface and 'ip route get 10.10.202.12' gave no device "
+            "there; declare interfaces on 'test1'"
+        )
         assert report.refusal_hint is not None
         assert "lab-links" in report.refusal_hint
         assert report.hosts == []
         assert not report.ok
+        assert test1.commands == ["ip route get 10.10.202.12"]
+        assert test2.commands + test3.commands == []
+
+    @pytest.mark.asyncio
+    async def test_an_unnamed_end_is_checked_on_the_netdev_its_route_names(self) -> None:
+        lab, test1, *_ = bed()
+        report = await check_link(lab=lab, ident="bare", from_host="test1", features=["delay"])
+        assert report.refusal is None
+        (host,) = report.hosts
+        assert [p.describe() for p in host.placements] == ["test1/eth0 (resolved)"]
+        assert "ip route get 10.10.202.12" in test1.commands
+
+    @pytest.mark.asyncio
+    async def test_dry_run_of_an_unnamed_end_says_its_interface_is_not_checked(self) -> None:
+        lab, test1, test2, test3 = bed()
+        with active_context(dry_run=True):
+            report = await check_link(lab=lab, ident="bare", from_host="test1")
+        assert report.dry_run_plan[:2] == [
+            "placement a->b on test1/<route netdev>",
+            (
+                "not checked: a->b on test1: interface not checked: it is resolved from "
+                "'ip route get 10.10.202.12' on the host, which a dry run does not run"
+            ),
+        ]
         assert test1.commands + test2.commands + test3.commands == []
 
     @pytest.mark.asyncio

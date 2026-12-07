@@ -9,10 +9,12 @@ from otto.link.model import Link, LinkEndpoint
 from otto.link.placement import (
     ADDR_SHOW_COMMAND,
     LINK_SHOW_COMMAND,
+    EndpointPlan,
     FlowDirection,
     LinkInfo,
     Placement,
     endpoint_placements,
+    endpoint_plan,
     ensure_not_local_link,
     inpath_placements,
     parse_ip6_addr,
@@ -65,6 +67,26 @@ class TestEndpointPlacements:
         bare = Link(a=LinkEndpoint(host="a-seed"), b=LINK.b)
         with pytest.raises(ValueError, match="no named interface"):
             endpoint_placements(bare, BOTH)
+
+    def test_endpoint_plan_splits_named_and_unnamed(self) -> None:
+        bare = Link(a=LinkEndpoint(host="a-seed"), b=LINK.b)
+        plan = endpoint_plan(bare, BOTH)
+        assert plan == EndpointPlan(
+            placements=[Placement("test2", "eth1.200", FlowDirection.B_TO_A)],
+            unnamed=[FlowDirection.A_TO_B],
+        )
+        assert endpoint_plan(LINK, BOTH).unnamed == []
+
+
+class TestPlacementDescribe:
+    def test_placement_describe_marks_resolved(self) -> None:
+        placement = Placement("test2", "eth1", FlowDirection.B_TO_A, resolved=True)
+        assert placement.describe() == "test2/eth1 (resolved)"
+
+    def test_named_placement_describe_unchanged(self) -> None:
+        placement = Placement("test2", "eth1.200", FlowDirection.B_TO_A)
+        assert placement.describe() == "test2/eth1.200"
+        assert placement.resolved is False
 
 
 class TestInpathPlacements:

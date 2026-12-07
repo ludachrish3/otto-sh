@@ -239,6 +239,8 @@ class LabKernelHost(KernelHost):
     port: int = 22
     hop: str | None = None
     netem_capable: bool = True
+    link_text: str = ""
+    """What ``ip -o link show`` answers, the devices and what they are stacked on."""
 
     def dial_port(self, term: str | None = None) -> int | None:
         return self.port
@@ -252,7 +254,7 @@ class LabKernelHost(KernelHost):
             return self._ok(cmd, self.addr_text)
         if cmd == "ip -o link show":
             self.commands.append(cmd)
-            return self._ok(cmd, "")
+            return self._ok(cmd, self.link_text)
         if cmd.startswith("ip route get "):
             self.commands.append(cmd)
             dev = self.routes.get(cmd.split()[3])

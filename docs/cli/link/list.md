@@ -28,30 +28,37 @@ dataplane  test1@eth1.100 <-> test2@eth1.200  via test3  a->b: -  b->a: -
   states why on its own indented row:
 
   ```text
-  dut--gw  gw@- <-> dut@-  via -  a->b: n/a  b->a: n/a
-    not impairable: 'gw', 'dut' has no named interface
+  local--test1  local@- <-> test1@-  via -  a->b: n/a  b->a: n/a
+    not impairable: 'local' is otto's own path to the bed
   ```
 
-  Every *implicit* link lands here, so on a lab that declares no links of its
-  own this is the entire table. The reason is a refusal that needs no
-  device: no named interface, the local host as an endpoint, or a host not
-  marked `netem_capable`. See [Refusals](safety.md#refusals).
+  The reason is a refusal that needs no device: the local host as an
+  endpoint, or a host not marked `netem_capable`. See
+  [Refusals](safety.md#refusals).
 
   The structural half is also available on its own, as
   `otto.link.placement.impairment_refusal(link=link)` — no lab, no `await`, no live
   address fetch; `find_link` resolving a link does not mean `impair` can act on
   it. It takes the directions you mean, and they matter: a link between one
-  interfaced host and one bare host is refused both ways but accepted for
-  `--from` the interfaced end.
+  host marked `netem_capable` and one host without the flag is refused both ways but accepted for
+  `--from` the flagged end.
 
-  :::{warning}
-  Impairing such a half-interfaced link with `--from` currently strands it.
-  `list` reports the link `n/a` in both columns (it asks about both
-  directions, and one is refused), `repair --all` skips it for the same
-  reason, and `repair <link>` refuses outright — so the impairment is live,
-  invisible, and clearable only by hand with `tc`. Give both endpoints a named
-  interface before impairing them.
-  :::
+An end that names no interface, on a host that declares none, is shown on
+the netdev its route names, marked `(resolved)` (see
+[Which interface otto impairs](index.md#which-interface-otto-impairs)):
+
+```text
+edge  test1@eth2 (resolved) <-> test2@eth2 (resolved)  via -  a->b: delay 50ms  b->a: -
+```
+
+When the route names no netdev, the end reads `host@-`, its direction reads
+`unknown`, and an indented row says why. `unknown` means otto could not
+look. It does not mean the direction is clean:
+
+```text
+edge  test1@- <-> test2@eth2 (resolved)  via -  a->b: unknown  b->a: -
+  not placed (a->b): 'test1' declares no interface and 'ip route get 10.10.210.12' gave no device there; declare interfaces on 'test1'
+```
 
 A direction whose tree has a guard gets one more indented row. It names the
 host, the interface and the traffic that stays unimpaired there (see
@@ -66,6 +73,39 @@ If any link's state came back partial (at least one placement host was
 unreachable), `list` still prints every row it *could* read, then adds a
 trailing `partial scan — could not fully read: <ids>` warning rather than
 silently dropping those links from the picture.
+
+## Impairments no link places
+
+An end with no interface lands where its route points when you impair it.
+If the route changes before you repair, the impairment stays on the old
+netdev and `repair` does not find it (see
+[When the route moves](repair.md#when-the-route-moves)). `list` reports
+such a tree on its own line at the end, with the command that clears it:
+
+```text
+test1/eth2 holds an impairment of otto's that no link places there: clear it with 'sudo tc qdisc del dev eth2 root' on test1, or declare interfaces on the link's hosts
+```
+
+When a link's route on that host could not be looked up, otto cannot rule
+that link out, and the line names it:
+
+```text
+test1/eth2 holds an impairment of otto's that may belong to 'bare', whose route otto could not resolve: clear it with 'sudo tc qdisc del dev eth2 root' on test1, or declare interfaces on the link's hosts
+```
+
+When otto could not read every netdev of such a host, it says so on one
+line, so a missing report does not read as "nothing there". The line has
+this shape:
+
+```text
+<host> could not be fully read for impairments no link places (<netdevs>): <why>
+```
+
+`list` looks for these only on `netem_capable` hosts that have a link end
+with no interface. A lab whose links all name their interfaces sends no
+extra command. An in-path link's middlebox placement and the named end of a
+link with one `netem_capable` host count as placed, so they are never
+reported here.
 
 ## Listing: selector rows
 

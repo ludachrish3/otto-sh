@@ -5009,6 +5009,7 @@ member	otto.link:LinkState.read_errors	field
 member	otto.link:LinkState.read_failed	property:g--
 member	otto.link:LinkState.refusal	field
 member	otto.link:LinkState.unreachable	field
+member	otto.link:LinkState.unresolved	field
 abstract	otto.link:LinkState	@final @manifest:subclass=false
 name	otto.link:NetEmImpairer	class
 mro	otto.link:NetEmImpairer	{otto.link:LinkImpairer}
@@ -5037,9 +5038,11 @@ mro	otto.link:Placement	-
 call	otto.link:Placement	sync	@manifest:construct=false
 member	otto.link:Placement.__eq__	method	sync	PK:other:-
 member	otto.link:Placement.__hash__	method	sync	-
+member	otto.link:Placement.describe	method	sync	-
 member	otto.link:Placement.direction	field
 member	otto.link:Placement.host_id	field
 member	otto.link:Placement.netdev	field
+member	otto.link:Placement.resolved	field
 abstract	otto.link:Placement	@final @manifest:subclass=false
 name	otto.link:Provenance	enum
 mro	otto.link:Provenance	-
@@ -5069,6 +5072,7 @@ member	otto.link:RepairReport.outside	field
 member	otto.link:RepairReport.plan	field
 member	otto.link:RepairReport.timers_cancelled	field
 member	otto.link:RepairReport.unreachable	field
+member	otto.link:RepairReport.unresolved	field
 abstract	otto.link:RepairReport	@final @manifest:subclass=false
 name	otto.link:ScopedState	class
 mro	otto.link:ScopedState	-

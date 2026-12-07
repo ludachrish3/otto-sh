@@ -1895,3 +1895,257 @@ class TestATimerBelongsToItsInterface:
         await repair_link(lab, ident="shared")
         assert "kill 4242 4243" in test1.sudo_commands
         assert not any("4244" in c for c in test1.sudo_commands)
+
+
+# ===========================================================================
+# A link end with no interface: placed on the netdev the route names
+# ===========================================================================
+
+DATA_ADDR = TEST1_ADDR + "5: eth2    inet 10.10.210.11/24 scope global eth2\\  x\n"
+"""test1 with a data netdev, ``eth2``, beside its management ``eth1``."""
+
+BARE_DATA = Link(
+    a=LinkEndpoint(host="test1", ip="10.10.210.11"),
+    b=LinkEndpoint(host="test2", ip="10.10.210.12"),
+    name="bare-data",
+)
+BARE_MGMT = Link(
+    a=LinkEndpoint(host="test1", ip="10.10.200.11"),
+    b=LinkEndpoint(host="test2", ip="10.10.200.12"),
+    name="bare-mgmt",
+)
+DECLARE_FAILED = (
+    "'test1' declares no interface and 'ip route get 10.10.210.12' gave no device there; "
+    "declare interfaces on 'test1'"
+)
+
+
+def _route_bed(
+    link: Link,
+    routes: dict[str, str],
+    *,
+    guard: Guard | None = None,
+    addr_text: str = DATA_ADDR,
+    link_text: str = "",
+) -> tuple[FakeLab, LabKernelHost]:
+    """The usual bed with test1 a kernel-model host answering ``ip route get`` from *routes*."""
+    lab, *_ = _bed(link=link)
+    test1 = LabKernelHost(
+        id="test1",
+        ip="10.10.200.11",
+        addr_text=addr_text,
+        routes=routes,
+        link_text=link_text,
+        watch=imp.guard_filter_commands(netdev="eth1", guard=guard) if guard else [],
+    )
+    lab.hosts["test1"] = test1
+    return lab, test1
+
+
+class TestUnnamedEnd:
+    @pytest.mark.asyncio
+    async def test_unnamed_end_placed_on_route_netdev(self) -> None:
+        lab, test1 = _route_bed(BARE_DATA, {"10.10.210.12": "eth2"})
+        report = await impair_link(
+            lab, ident="bare-data", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
+        )
+        (applied,) = report.applied
+        assert applied.placement.describe() == "test1/eth2 (resolved)"
+        assert test1.sudo_commands == [
+            "tc qdisc replace dev eth2 root handle 6f74: netem delay 50ms"
+        ]
+        assert applied.exempt == []
+        assert test1.commands.count("ip route get 10.10.210.12") == 1
+
+    @pytest.mark.asyncio
+    async def test_lookup_on_management_netdev_is_guarded(self) -> None:
+        """The route names the netdev carrying otto's session: a guarded tree, never a bare one."""
+        lab, test1 = _route_bed(BARE_MGMT, {"10.10.200.12": "eth1"}, guard=SSH_GUARD)
+        report = await impair_link(
+            lab, ident="bare-mgmt", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
+        )
+        (applied,) = report.applied
+        assert applied.placement.describe() == "test1/eth1 (resolved)"
+        assert applied.exempt == SSH_GUARD.describe()
+        assert test1.sudo_commands[0] == imp.guarded_root_command(netdev="eth1", shape="whole")
+
+    @pytest.mark.asyncio
+    async def test_lookup_on_lower_device_is_refused(self) -> None:
+        """The route names a lower device of the session's netdev: refused before any change."""
+        link_text = (
+            "3: eth1: <UP> mtu 1500 qdisc noqueue state UP qlen 1000\\    x\n"
+            "4: eth1.100@eth1: <UP> mtu 1500 qdisc noqueue state UP qlen 1000\\    x\n"
+        )
+        addr = "4: eth1.100    inet 10.10.200.11/24 scope global eth1.100\\  x\n"
+        lab, test1 = _route_bed(
+            BARE_MGMT, {"10.10.200.12": "eth1"}, addr_text=addr, link_text=link_text
+        )
+        with pytest.raises(ValueError, match="lower device") as refused:
+            await impair_link(
+                lab, ident="bare-mgmt", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
+            )
+        assert str(refused.value) == (
+            "refusing to impair 'eth1' on 'test1': it is a lower device of 'eth1.100', which "
+            "carries otto's session (TCP port 22); a guard cannot be trusted beneath it"
+        )
+        assert test1.sudo_commands == []
+
+    @pytest.mark.asyncio
+    async def test_lookup_fails_refuses_with_declare_sentence(self) -> None:
+        lab, test1 = _route_bed(BARE_DATA, {})
+        with pytest.raises(ValueError, match="declares no interface") as refused:
+            await impair_link(
+                lab, ident="bare-data", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
+            )
+        assert str(refused.value) == DECLARE_FAILED
+        assert test1.sudo_commands == []
+        assert not any(c.startswith(("tc ", "{ ps")) for c in test1.commands), test1.commands
+
+    @pytest.mark.asyncio
+    async def test_inpath_link_keeps_facing_subnet_lookup(self) -> None:
+        bare_inpath = Link(
+            a=LinkEndpoint(host="test1", ip="10.10.201.11"),
+            b=LinkEndpoint(host="test2", ip="10.10.202.12"),
+            name="bare-inpath",
+            impair="test3",
+        )
+        lab, test1, test2, test3 = _bed(link=bare_inpath)
+        test3.qdisc_texts = ["", DELAY_50_TEXT, "", DELAY_50_TEXT]
+        report = await impair_link(lab, ident="bare-inpath", params=ImpairmentParams(delay_ms=50.0))
+        assert {a.placement.describe() for a in report.applied} == {
+            "test3/eth1.100",
+            "test3/eth1.200",
+        }
+        sent = test1.commands + test2.commands + test3.commands
+        assert not any(c.startswith("ip route get") for c in sent), sent
+
+    @pytest.mark.asyncio
+    async def test_local_endpoint_still_refused(self) -> None:
+        from otto.host.builtin_hosts import BUILTIN_LOCAL_HOST_ID
+
+        local = Link(
+            a=LinkEndpoint(host=BUILTIN_LOCAL_HOST_ID, ip="10.10.200.1"),
+            b=LinkEndpoint(host="test1", ip="10.10.200.11"),
+            name="to-local",
+        )
+        lab, test1 = _route_bed(local, {"10.10.200.1": "eth1"})
+        with pytest.raises(ValueError, match="local host as an endpoint"):
+            await impair_link(lab, ident="to-local", params=ImpairmentParams(delay_ms=50.0))
+        assert test1.commands == []
+
+    @pytest.mark.asyncio
+    async def test_named_end_sends_no_lookup(self) -> None:
+        lab, test1, *_ = _bed()
+        test1.qdisc_texts = ["", DELAY_50_TEXT]
+        await impair_link(
+            lab, ident="edge", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
+        )
+        assert not any(c.startswith("ip route get") for c in test1.commands)
+
+    @pytest.mark.asyncio
+    async def test_dry_run_unnamed_end_not_checked(self) -> None:
+        lab, test1 = _route_bed(BARE_DATA, {"10.10.210.12": "eth2"})
+        with active_context(dry_run=True):
+            report = await impair_link(
+                lab, ident="bare-data", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
+            )
+        assert report.plan is not None
+        assert report.plan.would == [
+            (
+                "a->b on test1/<route netdev>: tc qdisc replace dev '<route netdev>' root handle "
+                "6f74: netem delay 50ms"
+            )
+        ]
+        assert report.plan.unchecked[0] == (
+            "a->b on test1: interface not checked: it is resolved from "
+            "'ip route get 10.10.210.12' on the host, which a dry run does not run"
+        )
+        assert test1.commands == []
+
+    @pytest.mark.asyncio
+    async def test_dry_run_port_forwarded_end_not_checked(self) -> None:
+        """The far end is port-forwarded: a dry run cannot name the address it would ask for."""
+        forwarded = Link(
+            a=LinkEndpoint(host="test1"), b=LinkEndpoint(host="test2", ip="127.0.0.1"), name="fw"
+        )
+        lab, test1 = _route_bed(forwarded, {})
+        with active_context(dry_run=True):
+            report = await impair_link(
+                lab, ident="fw", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
+            )
+        assert report.plan is not None
+        assert report.plan.unchecked[0] == (
+            "a->b on test1: interface not checked: it is resolved from "
+            "'ip route get <the address of test2>' on the host, which a dry run does not run"
+        )
+        assert test1.commands == []
+
+
+LOWER_LINKS = (
+    "3: eth1: <UP> mtu 1500 qdisc noqueue state UP qlen 1000\\    x\n"
+    "4: eth1.100@eth1: <UP> mtu 1500 qdisc noqueue state UP qlen 1000\\    x\n"
+)
+
+
+STACKED_ADDR = TEST1_ADDR + (
+    "6: eth2.300    inet 10.10.230.11/24 scope global eth2.300\\  x\n"
+    "7: bond0    inet 10.10.240.11/24 scope global bond0\\  x\n"
+)
+STACKED_LINKS = (
+    "3: eth1: <UP> mtu 1500 qdisc noqueue state UP qlen 1000\\    x\n"
+    "5: eth2: <UP> mtu 1500 qdisc noqueue state UP qlen 1000\\    x\n"
+    "6: eth2.300@eth2: <UP> mtu 1500 qdisc noqueue state UP qlen 1000\\    x\n"
+    "7: bond0: <UP> mtu 1500 qdisc noqueue state UP qlen 1000\\    x\n"
+    "8: eth3: <SLAVE,UP> mtu 1500 qdisc noqueue master bond0 state UP qlen 1000\\    x\n"
+)
+
+
+class TestRoutedOntoStackedDevices:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("far_ip", "netdev"), [("10.10.230.12", "eth2.300"), ("10.10.240.12", "bond0")]
+    )
+    async def test_the_route_names_a_vlan_or_a_bond(self, far_ip: str, netdev: str) -> None:
+        link = Link(
+            a=LinkEndpoint(host="test1"), b=LinkEndpoint(host="test2", ip=far_ip), name="stacked"
+        )
+        lab, test1 = _route_bed(
+            link, {far_ip: netdev}, addr_text=STACKED_ADDR, link_text=STACKED_LINKS
+        )
+        report = await impair_link(
+            lab, ident="stacked", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
+        )
+        assert [a.placement.describe() for a in report.applied] == [f"test1/{netdev} (resolved)"]
+        assert test1.sudo_commands == [
+            f"tc qdisc replace dev {netdev} root handle 6f74: netem delay 50ms"
+        ]
+
+
+class TestEveryRefusalComesFirst:
+    @pytest.mark.asyncio
+    async def test_second_end_refused_leaves_first_end_and_its_timer_alone(self) -> None:
+        """The second end's netdev is refused: the first end is not changed, its timer lives."""
+        from otto.link.sentinel import encode_impair_sentinel
+
+        half = Link(
+            a=LinkEndpoint(host="test1", interface="eth1.100", ip="10.10.201.11"),
+            b=LinkEndpoint(host="test2", ip="10.10.200.12"),
+            name="half",
+        )
+        lab, test1, *_ = _bed(link=half)
+        token = encode_impair_sentinel(half.id, "eth1.100")
+        test1.ps_text = f"  4242 05:00 {token} -c sleep 600 && tc qdisc del dev eth1.100 root\n"
+        test1.qdisc_texts = [DELAY_50_TEXT]
+        test2 = LabKernelHost(
+            id="test2",
+            ip="10.10.200.12",
+            addr_text="4: eth1.100    inet 10.10.200.12/24 scope global eth1.100\\  x\n",
+            routes={"10.10.201.11": "eth1"},
+            link_text=LOWER_LINKS,
+        )
+        lab.hosts["test2"] = test2
+        with pytest.raises(ValueError, match="lower device"):
+            await impair_link(lab, ident="half", params=ImpairmentParams(delay_ms=10.0))
+        assert test1.sudo_commands == []
+        assert test2.sudo_commands == []
+        assert not any(c.startswith(("tc ", "{ ps")) for c in test1.commands)

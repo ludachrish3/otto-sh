@@ -709,3 +709,32 @@ class TestEveryCommandSurvivesElevation:
             assert words[0] in ("sh", "bash"), cmd
             assert words[1:2] == ["-c"], cmd
             assert len(words) == 3, f"not one shell word: {cmd!r}"
+
+
+UNPLACED = "'test2' declares no interface and 'ip route get 10.10.201.11' gave no device there"
+
+
+def test_an_unresolved_direction_is_an_unreadable_baseline() -> None:
+    from otto.link.check_live import _occupied
+
+    state = LinkState(EDGE, {A_TO_B: DirectionState()}, unresolved={B_TO_A: UNPLACED})
+    assert _occupied(EDGE, state) == (
+        f"could not read link {EDGE.id}'s impairment state: {UNPLACED}"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_partial_repair_halts_the_live_cycle(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from otto.link.check_live import _Scope
+    from otto.link.manage import RepairReport
+
+    async def partial(_lab: object, *, ident: str, selector: object = None) -> RepairReport:
+        return RepairReport(ident, unresolved=[UNPLACED])
+
+    monkeypatch.setattr(check_live, "repair_link", partial)
+    live = SimpleNamespace(link=EDGE, lab=None, halted=None)
+    scope = _Scope(live, A_TO_B, None, applied=[None])  # ty: ignore[invalid-argument-type]
+    await scope.repair()
+    assert live.halted == f"repair failed: {UNPLACED}"
