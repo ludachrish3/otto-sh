@@ -1,18 +1,27 @@
 """Placement resolution (endpoint + in-path) and the two mandatory refusals."""
 
+from ipaddress import IPv6Interface
+
 import pytest
 
 from otto.host.builtin_hosts import BUILTIN_LOCAL_HOST_ID
 from otto.link.model import Link, LinkEndpoint
 from otto.link.placement import (
+    ADDR_SHOW_COMMAND,
+    LINK_SHOW_COMMAND,
     FlowDirection,
+    LinkInfo,
     Placement,
     endpoint_placements,
     ensure_not_hop_transit,
     ensure_not_local_link,
     ensure_not_mgmt,
     inpath_placements,
+    parse_ip6_addr,
     parse_ip_addr,
+    parse_ip_link,
+    route_dev,
+    stacked_below,
 )
 
 BOTH = {FlowDirection.A_TO_B, FlowDirection.B_TO_A}
@@ -135,3 +144,106 @@ class TestHopTransitRefusal:
     def test_no_dependents_allowed(self) -> None:
         p = Placement("test3", "eth1.200", FlowDirection.A_TO_B)
         ensure_not_hop_transit(p, TEST3_ADDRS, [])
+
+
+# real `ip -o link show` shapes: a bond and its slave, a VLAN on the bond, a
+# bridge port, a device with no lower (`@NONE`), and a container veth with no qlen
+LINK_SHOW = (
+    "1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN mode DEFAULT "
+    "group default qlen 1000\\    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00\n"
+    "2: eth0: <BROADCAST,MULTICAST,SLAVE,UP,LOWER_UP> mtu 1500 qdisc fq_codel master bond0 "
+    "state UP mode DEFAULT group default qlen 1000\\    link/ether 52:54:00:12:34:56 brd ff\n"
+    "3: bond0: <BROADCAST,MULTICAST,MASTER,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP "
+    "mode DEFAULT group default qlen 1000\\    link/ether 52:54:00:12:34:56 brd ff\n"
+    "4: bond0.100@bond0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP "
+    "mode DEFAULT group default qlen 1000\\    link/ether 52:54:00:12:34:56 brd ff\n"
+    "5: eth1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel master br0 state UP "
+    "mode DEFAULT group default qlen 1000\\    link/ether 52:54:00:12:34:57 brd ff\n"
+    "6: br0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT "
+    "group default qlen 1000\\    link/ether 52:54:00:12:34:57 brd ff\n"
+    "7: tunl0@NONE: <NOARP> mtu 1480 qdisc noop state DOWN mode DEFAULT group default "
+    "qlen 1000\\    link/ipip 0.0.0.0 brd 0.0.0.0\n"
+    "8: eth2: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT "
+    "group default \\    link/ether 02:42:ac:11:00:02 brd ff\n"
+    "9: eth2.7@eth2: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP "
+    "mode DEFAULT group default qlen 1000\\    link/ether 02:42:ac:11:00:02 brd ff\n"
+)
+
+
+class TestParseIpLink:
+    def test_a_vlan_names_its_lower_device(self) -> None:
+        links = parse_ip_link(LINK_SHOW)
+        assert links["bond0.100"] == LinkInfo(
+            name="bond0.100", lower="bond0", master=None, qlen=1000
+        )
+        assert links["eth2.7"].lower == "eth2"
+
+    def test_none_is_no_lower_device(self) -> None:
+        assert parse_ip_link(LINK_SHOW)["tunl0"].lower is None
+
+    def test_master_is_read(self) -> None:
+        links = parse_ip_link(LINK_SHOW)
+        assert links["eth0"].master == "bond0"
+        assert links["eth1"].master == "br0"
+        assert links["br0"].master is None
+
+    def test_qlen_is_read_and_absent_is_zero(self) -> None:
+        links = parse_ip_link(LINK_SHOW)
+        assert links["eth0"].qlen == 1000
+        assert links["eth2"].qlen == 0
+
+    def test_every_device_is_listed_once(self) -> None:
+        assert list(parse_ip_link(LINK_SHOW)) == [
+            "lo", "eth0", "bond0", "bond0.100", "eth1", "br0", "tunl0", "eth2", "eth2.7",
+        ]  # fmt: skip
+
+
+class TestStackedBelow:
+    def test_the_parent_of_a_vlan_is_below_it(self) -> None:
+        links = parse_ip_link(LINK_SHOW)
+        assert stacked_below("eth2", "eth2.7", links)
+        assert not stacked_below("eth2.7", "eth2", links)
+
+    def test_a_bond_slave_and_a_bridge_port_are_below_their_master(self) -> None:
+        links = parse_ip_link(LINK_SHOW)
+        assert stacked_below("eth0", "bond0", links)
+        assert stacked_below("eth1", "br0", links)
+
+    def test_a_slave_is_below_a_vlan_on_its_bond(self) -> None:
+        links = parse_ip_link(LINK_SHOW)
+        assert stacked_below("eth0", "bond0.100", links)
+        assert stacked_below("bond0", "bond0.100", links)
+
+    def test_unrelated_devices_and_itself_are_not_stacked(self) -> None:
+        links = parse_ip_link(LINK_SHOW)
+        assert not stacked_below("eth1", "bond0", links)
+        assert not stacked_below("eth0", "eth0", links)
+        assert not stacked_below("eth9", "eth0", links)
+
+
+class TestParseIp6Addr:
+    def test_reads_only_the_inet6_lines(self) -> None:
+        output = (
+            "1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever\n"
+            "1: lo    inet6 ::1/128 scope host \\       valid_lft forever\n"
+            "2: eth0    inet 10.0.0.2/24 brd 10.0.0.255 scope global eth0\\  x\n"
+            "2: eth0    inet6 2001:db8::2/64 scope global \\       valid_lft forever\n"
+            "2: eth0    inet6 fe80::1/64 scope link \\       valid_lft forever\n"
+        )
+        assert parse_ip6_addr(output) == {
+            "lo": [IPv6Interface("::1/128")],
+            "eth0": [IPv6Interface("2001:db8::2/64"), IPv6Interface("fe80::1/64")],
+        }
+        assert set(parse_ip_addr(output)) == {"lo", "eth0"}
+
+
+def test_route_dev_moved_unchanged() -> None:
+    assert route_dev("10.0.0.9 dev eth1 src 10.0.0.2 uid 1000\n    cache\n") == "eth1"
+    assert route_dev("10.0.0.9 from 10.0.0.2 via 10.0.0.1 dev eth0 uid 0\n") == "eth0"
+    assert route_dev("RTNETLINK answers: Network is unreachable\n") is None
+    assert route_dev("trailing dev") is None
+
+
+def test_the_read_commands_are_plain_reads() -> None:
+    assert LINK_SHOW_COMMAND == "ip -o link show"
+    assert ADDR_SHOW_COMMAND == "ip -o addr show"

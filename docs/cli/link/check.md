@@ -269,6 +269,8 @@ low (the likely cause is under
 ```text
 test1  eth1.100 10.10.201.11  (a->b)   iproute2 6.1.0 · kernel 6.1.0-18-arm64 · aarch64 · gnu · elevated
 proven range: iproute2 within · kernel older · aarch64 within · gnu within
+otto's session arrives at 10.10.200.11:22 (from the session)
+eth1.100 keeps unimpaired: nothing, no connection otto depends on uses it
 
 feature     sandbox  live  detail
 read-back   pass     pass
@@ -306,6 +308,10 @@ Each host gets one block:
   [the verdicts page](../check-verdicts.md#proven-range-labels). A label
   never changes a verdict: `kernel older` in the sample only means this
   host's kernel predates every kernel otto has been proven on.
+- **otto's session** comes next: where otto's session arrives on the host,
+  and, for each interface the link would impair there, the traffic an
+  impairment on it keeps unimpaired. See
+  [otto's session](#ottos-session) below.
 - **Sweep lines**, if any, come next. Each names a leftover the sweep found
   before the check started, and says whether otto removed it (`swept …`)
   or left it because it may belong to a check running right now
@@ -333,6 +339,43 @@ cells included: the raw ping replies, the tree `tc` read back, and each
 timed probe's clock readings. In the sample above, `live output:` under
 `rate` would show the two clock readings behind the 380 kbit/s.
 
+### otto's session
+
+otto must not impair the connections it reaches its hosts through. On each
+host it checks, otto works out where its own session arrives, and which of
+its connections each placement interface carries: its session, and the
+connections that host makes or answers for hosts behind it (a `hop`, or a
+console server). The rule is "when in doubt, guard": a connection counts as
+carried unless otto can show it leaves by another interface.
+
+The first line says where the session arrives, and how otto knows:
+
+- `(from the session)`: the host reported it. Over ssh, otto reads the
+  session's own two ends, which stay right behind NAT, a port forward or a
+  hop.
+- `(from the lab's ip)`: the host could not report it (telnet, or a custom
+  term), so otto uses the host's `ip` from the lab, because that address is
+  on the host.
+
+When neither works, the line says otto cannot tell.
+
+Then one line per interface:
+
+- `keeps unimpaired: TCP source port 22, ARP, …` lists what an impairment
+  there would leave alone: the TCP ports of the connections otto depends on,
+  then ARP, DHCP (UDP 67, 68), ICMP destination-unreachable, and IPv4
+  packets with options.
+- `keeps unimpaired: nothing` means otto depends on no connection through
+  that interface.
+- `cannot be impaired:` gives the reason otto could not keep its
+  connections safe there. For example, the interface is the lower device of
+  one that carries otto's session (a bond slave, a bridge port, or the parent
+  of a VLAN), the session arrives over IPv6, or otto cannot tell the address
+  or port a connection uses. A telnet host whose `ip` in the lab is a
+  hostname is the common case: give it as an IPv4 address.
+
+The check only reports these lines; it changes nothing on the interfaces.
+
 ## Previewing: `--dry-run`
 
 The global `--dry-run` (`-n`) contacts no device and prints what a real run
@@ -349,6 +392,7 @@ dry run edge:
   would sweep leftover otto-check processes older than 65 min on test1 and test2; a younger one may be a running check's, and would be left
   would impair edge a->b on test1/eth1.100 for about 7s (read-back, delay, rate), each step with expire 60s
   would run echo listeners on test2 10.10.202.12 tcp 5205, 5211, 5299 for a->b
+  not checked: which traffic each interface keeps unimpaired: otto's session and the paths of hosts behind this one are read from the host
   no device was contacted — nothing was measured
 ```
 

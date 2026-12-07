@@ -64,6 +64,7 @@ from .check_live import (
     run_live,
 )
 from .commands import single_command, site_commands, whole_clear_script
+from .hostio import LinkCommandFailedError
 from .judge import (
     judge_corrupt,
     judge_duplicate,
@@ -77,6 +78,7 @@ from .model import Link
 from .netem import NetEmImpairer
 from .params import FIRST_SELECTOR_BAND, ImpairmentParams, ScopedState, Selector
 from .placement import (
+    ADDR_SHOW_COMMAND,
     FlowDirection,
     Placement,
     far_end,
@@ -90,6 +92,7 @@ from .placement import (
     parse_ip_addr,
 )
 from .probes import PingStats, pick_backend
+from .protect import protected_traffic
 from .resolve import lab_placements
 from .sandbox import (
     SUBNET,
@@ -122,7 +125,7 @@ REFUSAL_HINT = (
     "see https://otto-sh.readthedocs.io/en/stable/configuration/lab/links.html#lab-links"
 )
 
-_ADDR_SHOW_COMMAND = "ip -o addr show"
+_ADDR_SHOW_COMMAND = ADDR_SHOW_COMMAND
 _DELAY_MS = 100.0
 _EXPIRE_S = 3
 _EXPIRE_WAIT_S = 6
@@ -131,6 +134,10 @@ _DUPLICATE_PING = rows.PingPlan(50, 0.01)
 _REORDER_PING = rows.PingPlan(100, 0.01)
 _CORRUPT_PING = rows.PingPlan(100, 0.01)
 _SCOPED_NOT_APPLIED = "port-scoped tree not applied: tc rejected it (see port range)"
+_UNCHECKED_PROTECTION = (
+    "which traffic each interface keeps unimpaired: otto's session and the paths of hosts "
+    "behind this one are read from the host"
+)
 
 
 @dataclass(frozen=True)
@@ -156,6 +163,14 @@ class LinkCheckHost:
     addresses: dict[str, str] = field(default_factory=dict)
     """Placement netdev -> the address that netdev carries on this link; a
     netdev whose address otto does not know is absent, never guessed."""
+    management: str | None = None
+    """Where otto's session arrives on this host and how otto learned it,
+    such as ``10.10.200.12:22 (from the session)``, or ``None`` when otto
+    cannot tell."""
+    protected: dict[str, list[str]] = field(default_factory=dict)
+    """Placement netdev -> the traffic an impairment there keeps unimpaired,
+    one line each, empty when otto depends on nothing there. A netdev that
+    cannot be impaired has one line, ``refused:`` and the reason."""
 
 
 @final
@@ -400,8 +415,70 @@ def _unready(fp: HostFingerprint, elevation: Elevation) -> str | None:
 _CLASH_HINT = "run the check again: a new sandbox draws new addresses"
 
 
+_REFUSED = "refused: "
+_NOT_READ = "not read: "
+
+
+@dataclass(frozen=True)
+class _Protection:
+    """What a host's placement netdevs keep unimpaired, as the report states it."""
+
+    management: str | None
+    protected: dict[str, list[str]]
+
+
+async def _protection(lab: Any, host: Any, placements: list[Placement]) -> _Protection:
+    """Ask :func:`~otto.link.protect.protected_traffic` about each placement netdev of *host*."""
+    management = None
+    protected: dict[str, list[str]] = {}
+    for placement in placements:
+        if placement.netdev in protected:
+            continue
+        try:
+            found = await protected_traffic(lab, host, placement.netdev)
+        except LinkCommandFailedError as exc:
+            protected[placement.netdev] = [f"{_NOT_READ}{exc}"]
+            continue
+        if found.management is not None:
+            management = found.management.describe()
+        protected[placement.netdev] = (
+            [f"{_REFUSED}{found.refusal}"] if found.refusal is not None else found.exempt()
+        )
+    return _Protection(management, protected)
+
+
+def _protection_lines(host: LinkCheckHost) -> list[str]:
+    """Return the lines under a host's heading saying what each placement netdev keeps."""
+    if not host.protected:
+        return []
+    lines = [
+        f"otto's session arrives at {host.management}"
+        if host.management is not None
+        else "otto cannot tell where its session arrives on this host"
+    ]
+    for netdev, said in host.protected.items():
+        if said and said[0].startswith(_REFUSED):
+            lines.append(f"{netdev} cannot be impaired: {said[0].removeprefix(_REFUSED)}")
+        elif said and said[0].startswith(_NOT_READ):
+            lines.append(
+                f"{netdev}: otto could not read which traffic it keeps unimpaired: "
+                f"{said[0].removeprefix(_NOT_READ)}"
+            )
+        elif said:
+            lines.append(f"{netdev} keeps unimpaired: {', '.join(said)}")
+        else:
+            lines.append(
+                f"{netdev} keeps unimpaired: nothing, no connection otto depends on uses it"
+            )
+    return lines
+
+
 async def _check_host(
-    host: Any, placements: list[Placement], addresses: dict[str, str], features: list[str]
+    lab: Any,
+    host: Any,
+    placements: list[Placement],
+    addresses: dict[str, str],
+    features: list[str],
 ) -> LinkCheckHost:
     fp = await probe_fingerprint(host, tools=LINK_TOOLS, versions=LINK_VERSIONS)
     elevation = await probe_elevation(host)
@@ -439,7 +516,19 @@ async def _check_host(
                 )
             else:
                 sandbox = await _sandbox_rows(host, sb, fp, features)
-    return LinkCheckHost(host.id, placements, fp, labels, sandbox, [], swept, addresses)
+    protection = await _protection(lab, host, placements)
+    return LinkCheckHost(
+        host.id,
+        placements,
+        fp,
+        labels,
+        sandbox,
+        [],
+        swept,
+        addresses,
+        management=protection.management,
+        protected=protection.protected,
+    )
 
 
 def _unresolved_host(
@@ -567,6 +656,7 @@ def _dry_run_plan(
                         f"would run echo listeners on {far.host} {far.ip or '<no ip>'} "
                         f"tcp {ports} for {direction.value}"
                     )
+    lines.append(f"not checked: {_UNCHECKED_PROTECTION}")
     lines.append("no device was contacted — nothing was measured")
     return lines
 
@@ -651,6 +741,7 @@ async def check_link(
     # the hosts are checked at once, one command at a time on each.
     hosts = await on_every_host(
         _check_host(
+            lab,
             lab_host(lab, host_id),
             group,
             {p.netdev: resolved.addresses[p] for p in group if p in resolved.addresses},
@@ -728,7 +819,7 @@ def _subheadings(host: LinkCheckHost) -> list[str]:
     fp = host.fingerprint
     if fp is not None:
         lines.append(proven_range_line(fp, host.range_labels, _LABELLED))
-    return lines + host.swept
+    return lines + _protection_lines(host) + host.swept
 
 
 def link_sections(report: LinkCheckReport) -> list[CheckSection]:

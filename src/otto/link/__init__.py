@@ -52,6 +52,7 @@ if TYPE_CHECKING:
     from .model import make_link_id as make_link_id
     from .model import make_static_link_id as make_static_link_id
     from .netem import NetEmImpairer as NetEmImpairer
+    from .params import Guard as Guard
     from .params import ImpairmentParams as ImpairmentParams
     from .params import LinkImpairer as LinkImpairer
     from .params import ScopedState as ScopedState
@@ -97,6 +98,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "make_link_id": "otto.link.model",
     "make_static_link_id": "otto.link.model",
     "NetEmImpairer": "otto.link.netem",
+    "Guard": "otto.link.params",
     "ImpairmentParams": "otto.link.params",
     "LinkImpairer": "otto.link.params",
     "ScopedState": "otto.link.params",
@@ -136,6 +138,7 @@ __all__ = [
     "DirectionState",
     "DryRunPlan",
     "FlowDirection",
+    "Guard",
     "HostAddressing",
     "ImpairReport",
     "ImpairmentParams",

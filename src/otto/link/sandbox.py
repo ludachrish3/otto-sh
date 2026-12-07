@@ -30,6 +30,7 @@ from ..check.fingerprint import check_exec, check_root_run
 from ..check.sweep import left_line, sweepable, swept_note
 from ..host.shell_quote import shell_operand
 from ..result import CommandResult
+from .placement import route_dev
 
 NETNS_DIR = "/var/run/netns"
 """Where ``ip netns add`` puts each namespace's file (a symlink into ``/run`` on
@@ -260,12 +261,6 @@ def route_command(sb: Sandbox) -> str:
     return f"ip route get {sb.ns_ip}"
 
 
-def _route_dev(output: str) -> str | None:
-    """Read the device ``ip route get`` names (``… dev <name> …``); ``None`` if it names none."""
-    fields = output.split()
-    return fields[fields.index("dev") + 1] if "dev" in fields[:-1] else None
-
-
 @dataclass(frozen=True)
 class SandboxProblem:
     """Why a sandbox cannot be used: a setup step failed, or its address routes elsewhere."""
@@ -309,7 +304,7 @@ async def open_sandbox(host: Any, sb: Sandbox) -> AsyncGenerator[SandboxProblem 
 async def _check_route(host: Any, sb: Sandbox) -> SandboxProblem | None:
     """``None`` when *host* routes *sb*'s namespace address through *sb*'s own veth."""
     routed = await check_exec(host, route_command(sb))
-    dev = _route_dev(routed.output) if routed.is_ok else None
+    dev = route_dev(routed.output) if routed.is_ok else None
     if dev == sb.veth:
         return None
     return SandboxProblem(

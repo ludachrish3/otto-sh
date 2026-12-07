@@ -9,7 +9,10 @@ It also keeps the host's routing table for sandbox addresses: the first
 ``ip addr add <a>/30 dev <veth>`` for a ``/30`` owns its route, as the
 kernel's first connected route does, until that veth is deleted; ``ip route
 get`` answers from it. A target no sandbox route covers goes out the host's
-real link device. The namespaces ``ip netns add`` creates show in the
+real link device. It answers the reads that work out which traffic a
+device keeps unimpaired: its address table and devices (:attr:`addr` and
+:attr:`links`, the management ``ip`` on ``eth0`` by default), and otto's
+session, which arrives at its ``ip`` on port 22. The namespaces ``ip netns add`` creates show in the
 sweep's listing, created at the listing's own clock, until ``ip netns del``
 removes them. Explicit ``answer`` rules still win over the model, for
 scripting a rejected apply or a failed setup step.
@@ -24,6 +27,8 @@ from typing import Any
 import pytest
 
 from otto.check.fingerprint import ELEVATION_PROBE
+from otto.host.connections import SSH_CONNECTION_COMMAND, SessionEnds, parse_session_ends
+from otto.host.remote_host import Dial
 from otto.link import _check_rows
 from otto.link import check as link_check
 from otto.link.model import Link, LinkEndpoint
@@ -130,6 +135,21 @@ class SandboxHost(ScriptedHost):
     signal_on: str | None = None
     """A command containing this sets :attr:`signalled` once it has run."""
     signalled: asyncio.Event = field(default_factory=asyncio.Event)
+    term: str = "ssh"
+    addr: str | None = None
+    """What ``ip -o addr show`` answers; ``None`` puts the host's ``ip`` on ``eth0``."""
+    links: str = "2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel qlen 1000\n"
+    """What ``ip -o link show`` answers."""
+
+    def dial_port(self, term: str | None = None) -> int | None:
+        return 22 if (term or self.term) == "ssh" else None
+
+    def session_dials(self) -> list[Dial]:
+        return [Dial(dialer=None, host_id=self.id, address=self.ip, port=22, kind=self.term)]
+
+    async def session_ends(self) -> SessionEnds | None:
+        result = await self.exec(SSH_CONNECTION_COMMAND)
+        return parse_session_ends(result.output) if result.is_ok else None
 
     async def exec(self, cmd: str, timeout: float | None = None, **kw: object) -> CommandResult:
         if self.interleave:
@@ -241,6 +261,9 @@ class SandboxHost(ScriptedHost):
             return self.fingerprint
         if cmd == SWEEP_LIST_COMMAND:
             return self.stale + self._listing()
+        session_read = self._session_read(cmd)
+        if session_read is not None:
+            return session_read
         if cmd.startswith(("tc qdisc show", "tc filter show")):
             named = _DEV_RE.search(cmd)
             dev = self._dev(named["dev"]) if named is not None else Netdev()
@@ -252,6 +275,18 @@ class SandboxHost(ScriptedHost):
         if (m := _SOCAT_PORT_RE.search(cmd) or _PY_PORT_RE.search(cmd)) is not None:
             return self._timed(cmd, int(m["port"]), self._dev_for(m["ip"]))
         return ""
+
+    def _session_read(self, cmd: str) -> str | None:
+        """Answer the reads that judge otto's session, or ``None`` for any other command."""
+        if cmd == "ip -o addr show":
+            if self.addr is not None:
+                return self.addr
+            return f"2: eth0    inet {self.ip}/24 scope global eth0\\  x\n"
+        if cmd == "ip -o link show":
+            return self.links
+        if cmd == SSH_CONNECTION_COMMAND:
+            return f"10.10.200.1 51234 {self.ip} 22\n"
+        return None
 
     def _listing(self) -> str:
         """The live namespaces as the sweep's listing shows them, each just created."""
