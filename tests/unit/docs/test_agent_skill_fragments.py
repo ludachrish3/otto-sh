@@ -2,17 +2,18 @@
 
 The rules the agent skills carry (``docs/examples/agent-skills/fragments``)
 are not copies: each fragment is moved out of the page that teaches it, and
-the page includes it back, so the page and the skill read one text. After
-``make docs`` the built page must show the fragment, which proves the include
-renders rather than only resolving.
+the page includes it back, so the page and the skill read one text. That the
+built page shows the fragment (the include renders, not only resolves) is
+checked where the site exists: ``make docs-html`` runs
+``scripts/check_docs_fragments.py``, tested here against a site in tmp_path.
 """
 
-import html
 import re
 from pathlib import Path
 
 import pytest
 
+from scripts.check_docs_fragments import PAGES, findings, main
 from scripts.docs_tree import docs_sources
 from tests._fixtures.paths import CHECKOUT_ROOT
 
@@ -20,34 +21,6 @@ pytestmark = pytest.mark.interpreter_agnostic
 
 DOCS = CHECKOUT_ROOT / "docs"
 FRAGMENTS = DOCS / "examples" / "agent-skills" / "fragments"
-HTML = DOCS / "_build" / "html"
-
-# fragment -> (the page that includes it, the fragment's first sentence as rendered text)
-PAGES = {
-    "ottopath.md": (
-        "overview.md",
-        (
-            "OTTOPATH lists the project roots otto loads, separated by the OS path "
-            "separator (: on Linux and macOS, ; on Windows), like PATH."
-        ),
-    ),
-    "settings-fields.md": (
-        "configuration/settings.md",
-        "List of Python package directories to add to sys.path at startup.",
-    ),
-    "minimal-lab.md": ("configuration/lab-config.md", "One lab, one element, one host:"),
-    "lab-source.md": (
-        "configuration/host-sources.md",
-        "An entry with a backend declares a source in the project itself.",
-    ),
-    "options-rule.md": (
-        "setup/options-classes.md",
-        (
-            "Put the class in your project's init module, which otto imports at "
-            "startup for every command."
-        ),
-    ),
-}
 
 INCLUDE = re.compile(r"^\s*(?:`{3,}|:{3,})\{include\}\s+(\S+)", re.MULTILINE)
 
@@ -55,17 +28,6 @@ INCLUDE = re.compile(r"^\s*(?:`{3,}|:{3,})\{include\}\s+(\S+)", re.MULTILINE)
 def _plain(text: str) -> str:
     """*text* without Markdown emphasis or code marks, whitespace collapsed."""
     return " ".join(re.sub(r"\*\*|`", "", text).split())
-
-
-def _squashed(text: str) -> str:
-    """*text* with every space removed, so markup's spacing cannot hide a match."""
-    return "".join(text.split())
-
-
-def _rendered(page: Path) -> str:
-    """The visible text of the built HTML *page*, quotes un-smartened, squashed."""
-    text = html.unescape(re.sub(r"<[^>]+>", "", page.read_text(encoding="utf-8")))
-    return _squashed(text.replace("\u2019", "'").replace("\u2018", "'"))
 
 
 def _includers() -> dict[Path, list[Path]]:
@@ -94,9 +56,49 @@ def test_the_first_sentence_is_the_fragments_own(fragment: str) -> None:
     assert sentence in _plain((FRAGMENTS / fragment).read_text(encoding="utf-8"))
 
 
-@pytest.mark.skipif(not HTML.is_dir(), reason="docs/_build/html is absent; run make docs")
+def _site(tmp_path: Path, *, missing: str | None = None) -> Path:
+    """A built site in *tmp_path* whose pages show every fragment but *missing*'s."""
+    (tmp_path / "index.html").write_text("<p>home</p>", encoding="utf-8")
+    for fragment, (page, sentence) in PAGES.items():
+        built = tmp_path / Path(page).with_suffix(".html")
+        built.parent.mkdir(parents=True, exist_ok=True)
+        body = "<p>other text</p>" if fragment == missing else f"<p><em>{sentence}</em></p>"
+        built.write_text(body, encoding="utf-8")
+    return tmp_path
+
+
+def test_a_site_showing_every_fragment_passes(tmp_path: Path, capsys) -> None:
+    assert findings(_site(tmp_path)) == []
+    assert main([str(tmp_path)]) == 0
+    assert "fragments: OK" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("fragment", sorted(PAGES))
-def test_the_built_page_shows_the_fragment(fragment: str) -> None:
-    page, sentence = PAGES[fragment]
-    built = HTML / Path(page).with_suffix(".html")
-    assert _squashed(sentence) in _rendered(built), f"{built} does not show {fragment}"
+def test_a_page_not_showing_its_fragment_fails(tmp_path: Path, fragment: str) -> None:
+    [line] = findings(_site(tmp_path, missing=fragment))
+    assert line.startswith("FAIL ")
+    assert fragment in line
+
+
+def test_a_missing_page_fails(tmp_path: Path) -> None:
+    fragment = min(PAGES)
+    site = _site(tmp_path)
+    (site / Path(PAGES[fragment][0]).with_suffix(".html")).unlink()
+    [line] = findings(site)
+    assert line.startswith("FAIL ")
+    assert "missing" in line
+    assert fragment in line
+
+
+def test_a_site_with_no_build_is_refused(tmp_path: Path, capsys) -> None:
+    assert main([str(tmp_path)]) == 1
+    assert "build the HTML first" in capsys.readouterr().out
+
+
+def test_both_docs_builds_run_the_check() -> None:
+    makefile = (CHECKOUT_ROOT / "Makefile").read_text(encoding="utf-8")
+    rule = makefile[makefile.index("\ndocs-html:") :].split("\n\n", 1)[0]
+    assert "scripts/check_docs_fragments.py docs/_build/html" in rule
+    noxfile = (CHECKOUT_ROOT / "noxfile.py").read_text(encoding="utf-8")
+    session = noxfile[noxfile.index("\ndef docs(") :].split("\n@", 1)[0]
+    assert '"scripts/check_docs_fragments.py", "docs/_build/html"' in session
