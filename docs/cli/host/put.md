@@ -68,7 +68,9 @@ if it is a regular file with one link. Then:
   followed, and the file gets a new owner and mode instead of keeping the
   old ones. A failed copy, chown or chmod leaves nothing in `DEST`, and a
   destination name that is already a directory is refused rather than
-  moved into.
+  moved into. That needs an `mv` with `-T`: on BusyBox before 1.33, which
+  has none, a `--user root` put is refused, saying so, before anything is
+  copied (a `get`, and a put as any other user, work there).
 - For any other user, root gives the file to that user and their primary
   group, readable by them alone, and the user writes it into `DEST`
   themselves (root's `su` to them) and applies `--mode`. Their own

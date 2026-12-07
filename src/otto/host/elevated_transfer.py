@@ -87,7 +87,7 @@ import re
 import shlex
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -102,6 +102,7 @@ from .errors import (
 )
 from .host import exec_own, is_dry_run, refuse_declined_fact, run_own
 from .identity import is_root
+from .login_proxy import _SU_PROMPT
 from .privilege import elevating_with
 from .recursive_transfer import _ENTRIES_OF_1, dir_entries
 from .shell_quote import path_operand
@@ -376,7 +377,24 @@ async def run_elevated(
     else:
         with elevating_with(host, how):
             ran = await run_own(host, command, sudo=True, timeout=timeout)
+        if how == "su" and host._elevation_password("su") is not None:  # noqa: SLF001 — intra-package: the host's own elevation
+            return _without_su_prompt(ran[0])
     return ran[0]
+
+
+_LEADING_SU_PROMPT = re.compile(rf"\A\s*{_SU_PROMPT}[ \t]*(?:\r?\n)?")
+"""``su``'s own prompt at the head of an elevated command's output, and the line break after it."""
+
+
+def _without_su_prompt(ran: CommandResult) -> CommandResult:
+    """*ran* without the ``Password:`` that ``su`` printed before otto answered it.
+
+    ``su`` writes its prompt to the terminal, so it heads the output otto reads
+    back; the steps that parse that output (sizes, listings) would read it as a
+    line of theirs.
+    """
+    output = _LEADING_SU_PROMPT.sub("", ran.output, count=1)
+    return ran if output == ran.output else replace(ran, output=output)
 
 
 async def run_as(
@@ -459,8 +477,24 @@ directory only root can enter."""
 _EMPTY_DIR = f'cd -- "$1" 2>/dev/null || exit 0; rm -rf -- {dir_entries(".")}; exit 0'
 """Remove everything in ``$1``, run as the directory's own owner: their permissions, not root's."""
 
+_LS_FIELDS = 'fields() { set -f; set -- $(ls -ldn "$1"); set +f; echo "$2 $3"; }; '
+"""``fields PATH`` prints PATH's link count and owning UID, from ``ls -ldn``: never followed.
+
+``ls`` is in every userland otto drives; ``find -user``/``-links`` and
+``stat`` are BusyBox build options (issue #1783). Both fields come before
+the name, so no name can shift them, and globbing is off while they are
+split."""
+
+_IS_ROOTS_DIR = (
+    _LS_FIELDS + 'roots_dir() { [ -d "$1" ] && [ ! -L "$1" ] || return 1; '
+    'set -- $(fields "$1"); [ "$2" = 0 ]; }; '
+)
+"""``roots_dir PATH``: true only for a directory (not a link to one) owned by UID 0."""
+
 _REMOVE_ROOT_DIR = (
-    '[ -n "$(find "$1" -prune -type d -user 0 2>/dev/null)" ] || exit 0; '
+    _IS_ROOTS_DIR + '[ -e "$1" ] || [ -L "$1" ] || exit 0; '
+    'roots_dir "$1" || { echo "$1 is not a directory owned by root, so it was left as it is" >&2; '
+    "exit 1; }; "
     'chown -h 0:0 -- "$1/in" 2>/dev/null; chmod 0700 -- "$1/in" 2>/dev/null; '
     "left=; "
     f"unlink_all() {{ for e in {_ENTRIES_OF_1}; do "
@@ -473,7 +507,8 @@ _REMOVE_ROOT_DIR = (
 )
 """Remove root's directory ``$1`` as root, never recursing into anything another account made.
 
-Touches nothing unless ``$1`` is a directory root owns. The inbox is taken
+Touches nothing unless ``$1`` is a directory root owns, and says so (a
+failure the caller warns about) when it is there but is not. The inbox is taken
 back first (root's, 0700), so its owner can change nothing in it from then
 on; each remaining entry is unlinked, a symbolic link as itself, and a
 directory someone else made is left in place and named rather than
@@ -686,7 +721,33 @@ async def _land_as_root(
     The fresh copy is a file the login never had a handle on: a descriptor it
     kept open on its upload, or a link it made to it, reaches only the old
     file, which is removed.
+
+    The landing is ``mv -T``, onto the destination name and never into a
+    directory there, so first root asks whether this host's ``mv`` has
+    ``-T`` (BusyBox before 1.33 does not), in its own empty ``new``; without
+    it nothing is copied or moved, and each file says why.
     """
+    if _held(per_file):
+        probe = await run_elevated(
+            host, how, f"sh -c {shlex.quote(_MV_T_PROBE)} sh {path_operand(root_dir / _NEW)}"
+        )
+        if not probe.status.is_ok and probe.retcode == _PROBE_FILE_NOT_MADE:
+            _flip_landed(
+                per_file,
+                lambda f: (
+                    f"{f}: uploaded, but root could not make a file in its own staging "
+                    f"directory ({_failure(probe)}), so it was not moved into {dest_dir}"
+                ),
+            )
+        elif not probe.status.is_ok:
+            _flip_landed(
+                per_file,
+                lambda f: (
+                    f"{f}: uploaded, but this host's mv has no -T (BusyBox before 1.33), "
+                    f"which --user root needs to land a file onto its name rather than into "
+                    f"a directory there, so it was not moved into {dest_dir}"
+                ),
+            )
     for f, r in list(per_file.items()):
         if r.status is not Status.Success:
             continue
@@ -895,17 +956,34 @@ async def get(
 
 
 _TAKE_OWN_FILE = (
-    'mv -f -T -- "$1" "$2" || exit; '
-    'if [ -n "$(find "$2" -prune -type f -links 1)" ]; then exit 0; fi; '
+    _LS_FIELDS + 'mv -f -- "$1" "$2" || exit; '
+    'if [ -f "$2" ] && [ ! -L "$2" ]; then set -- "$1" "$2" $(fields "$2"); '
+    '[ "$3" = 1 ] && exit 0; fi; '
     'echo "$1 is not a regular file with one link" >&2; '
-    'mv -f -T -- "$2" "$1" 2>/dev/null; exit 3'
+    '[ -d "$2" ] && [ ! -L "$2" ] || rm -f -- "$2"; exit 3'
 )
 """Rename ``$1`` (in the inbox) to ``$2`` (in ``hold``), keeping it only as a regular file.
 
-The rename moves a symbolic link itself, never what it names; ``find -type
-f`` never follows one, and ``-links 1`` refuses a hard link to some other
-file. Whatever was refused is renamed back into the inbox (``-T``: onto that
-name, never into a directory there), where its owner's cleanup removes it."""
+``$2`` is a fresh name in root's own ``hold``, so a plain ``mv`` renames
+onto it (no ``mv -T``, which BusyBox has only from 1.33). The rename moves
+a symbolic link itself, never what it names; ``[ ! -L ]`` and a link count
+of 1 refuse a symbolic link and a hard link to some other file. A refused
+entry is never renamed back: the inbox's owner could by then have put a
+link to a directory at that name, and root's ``mv`` would land in it. It is
+unlinked where it is instead, or, a directory, left for
+:data:`_REMOVE_ROOT_DIR` to name."""
+
+_MV_T_PROBE = (
+    ': > "$1/a" || exit 2; mv -f -T -- "$1/a" "$1/b" 2>/dev/null; r=$?; '
+    'rm -f -- "$1/a" "$1/b"; [ "$r" = 0 ] || exit 1; exit 0'
+)
+"""Exit 0 only when ``mv -T`` renames a file in ``$1`` (root's empty ``new``), as landing needs.
+
+Exit 1 when ``mv`` refuses ``-T``; exit 2, with the shell's own error, when
+the probe's file could not even be made (a full or read-only ``/tmp``)."""
+
+_PROBE_FILE_NOT_MADE = 2
+""":data:`_MV_T_PROBE`'s exit status when its file could not be made: ``mv`` was not asked."""
 
 _FRESH_COPY = 'cp -- "$1" "$2" || exit; exec rm -f -- "$1"'
 """Copy ``$1`` to a new file ``$2`` (both in root's directory), then remove ``$1``."""

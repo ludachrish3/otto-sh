@@ -152,6 +152,11 @@ def _fresh(root_dir: str, name: str) -> str:
     )
 
 
+def _mv_t_probe(root_dir: str) -> str:
+    """Root asking, in its own empty ``new``, whether this host's ``mv`` has ``-T``."""
+    return f"sh -c {shlex.quote(elevated_transfer._MV_T_PROBE)} sh {root_dir}/new"
+
+
 def _rm(root_dir: str) -> str:
     """Root's removal of its directory: never recursing into another account's."""
     return f"sh -c {shlex.quote(elevated_transfer._REMOVE_ROOT_DIR)} sh {root_dir}"
@@ -655,6 +660,7 @@ class TestElevatedPut:
         assert box.roots() == [
             _make(rd, 1000),
             _take(rd, "f.txt"),
+            _mv_t_probe(rd),
             _fresh(rd, "f.txt"),
             f"chown -h 0:0 -- {rd}/new/f.txt",
             _mv(f"{rd}/new/f.txt", "/usr/local/f.txt"),
@@ -680,7 +686,7 @@ class TestElevatedPut:
 
         assert result.status is Status.Success, result.msg
         rd = box.root_dir()
-        assert box.roots()[4:-1] == [
+        assert box.roots()[5:-1] == [
             _fresh(rd, "b"),
             f"chown -h 0:0 -- {rd}/new/a {rd}/new/b",
             f"chmod 4755 -- {rd}/new/a {rd}/new/b",
@@ -933,7 +939,11 @@ class TestElevatedPut:
     ):
         """The inbox is the login's: root keeps only a regular file with one link from it."""
         host = _host()
-        box = Box(root_answers={"find": ("/tmp/r/in/f.txt is not a regular file with one link", 3)})
+        box = Box(
+            root_answers={
+                "with one link": ("/tmp/r/in/f.txt is not a regular file with one link", 3)
+            }
+        )
         box.install(monkeypatch, host)
         _staged_put(monkeypatch, host)
         src = _src(tmp_path)
@@ -1118,7 +1128,7 @@ class TestElevatedGet:
     ):
         """alice swapped a link into her inbox: root refuses it, and hands nothing over."""
         host = _host()
-        box = Box(root_answers={"find": ("is not a regular file with one link", 3)})
+        box = Box(root_answers={"with one link": ("is not a regular file with one link", 3)})
         box.install(monkeypatch, host)
         fetched = _fetch_all(monkeypatch, host)
 
@@ -1283,3 +1293,78 @@ async def test_an_inbox_that_cannot_be_emptied_still_has_roots_removal_attempted
 
     assert result.status is Status.Success, result.msg
     assert box.roots()[-1] == _rm(box.root_dir()), box.roots()
+
+
+@pytest.mark.asyncio
+async def test_a_root_put_where_mv_has_no_dash_t_is_refused_naming_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Issue #1783: BusyBox before 1.33 has no ``mv -T``; nothing is copied or moved."""
+    host = _host()
+    box = Box(root_answers={'mv -f -T -- "$1/a"': ("", 1)})
+    box.install(monkeypatch, host)
+    _staged_put(monkeypatch, host)
+    src = _src(tmp_path)
+
+    result = await host.put(src, Path("/opt"), user="root")
+
+    assert result.status is Status.Error
+    assert "no -T (BusyBox before 1.33)" in result.value[src].msg
+    rd = box.root_dir()
+    assert box.roots() == [_make(rd, 1000), _take(rd, "f.txt"), _mv_t_probe(rd), _rm(rd)]
+
+
+@pytest.mark.asyncio
+async def test_a_root_put_whose_probe_file_cannot_be_made_does_not_blame_mv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A full or read-only ``/tmp`` fails the probe before ``mv`` is asked: say that, not -T."""
+    host = _host()
+    box = Box(root_answers={'mv -f -T -- "$1/a"': ("sh: can't create: No space left on device", 2)})
+    box.install(monkeypatch, host)
+    _staged_put(monkeypatch, host)
+    src = _src(tmp_path)
+
+    result = await host.put(src, Path("/opt"), user="root")
+
+    assert result.status is Status.Error
+    msg = result.value[src].msg
+    assert "No space left on device" in msg, msg
+    assert "no -T" not in msg, msg
+
+
+@pytest.mark.asyncio
+async def test_a_get_and_a_put_as_another_user_never_ask_for_mv_dash_t(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Only ``--user root``'s landing needs ``mv -T``: elsewhere it is not even asked."""
+    host = _host()
+    box = Box()
+    box.install(monkeypatch, host)
+    _staged_put(monkeypatch, host)
+    await host.put(_src(tmp_path), Path("/home/alice"), user="alice")
+    assert not any("mv -f -T" in c for c in box.roots()), box.roots()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("output", "kept"),
+    [
+        ("Password: \n4096\n17", "4096\n17"),
+        ("Password:\r\nt f\nf /srv/x", "t f\nf /srv/x"),
+        ("4096\nPassword: is a word here", "4096\nPassword: is a word here"),
+    ],
+)
+async def test_su_s_answered_prompt_is_not_read_as_output(
+    monkeypatch: pytest.MonkeyPatch, output: str, kept: str
+):
+    """BusyBox ``su`` prints ``Password:`` to the terminal: a size or a listing must not see it."""
+    host = _host(Cred(login=LOGIN, password="v"), Cred(login="root", password="r"))
+
+    async def run_own(h: Any, cmd: str, *, sudo: bool = False, timeout: Any = None):
+        return Results.collect(items=[_ok(cmd, output)])
+
+    monkeypatch.setattr(elevated_transfer, "run_own", run_own)
+    ran = await elevated_transfer.run_elevated(host, "su", "ls -lnLd -- /srv/x")
+    assert ran.output == kept
+    assert ran.status is Status.Success
