@@ -1350,7 +1350,7 @@ class BashFrame(CommandFrame):
         expanded in its place; ``unalias -a`` clears every alias, in the
         subshell only, so the session's own are kept; ``2>&-`` and ``|| :``
         let a shell with no ``unalias`` carry on; the outer ``( )`` is that
-        subshell; ``<rearm>`` is :data:`OWN_INT_REARM`, which on dash and
+        subshell; ``<rearm>`` is ``OWN_INT_REARM``, which on dash and
         BusyBox ash keeps the subshell until its command is gone after a
         ``^C``; the literal is always quoted, even a single word, so a
         shell that rewrites a bare word (zsh's global aliases) leaves it
