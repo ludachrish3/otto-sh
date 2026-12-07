@@ -131,6 +131,31 @@ async def test_repair_counts_an_end_with_several_interfaces_as_not_repaired() ->
     assert sweep.repaired == []
     assert len(sweep.failures) == 1
     assert SEVERAL in sweep.failures[0]
+    assert sweep.unplaced == [BARE.id], "still a failure, and marked as one no host caused"
+
+
+def _route_lookup_unanswered(host) -> None:
+    """Make *host* drop the connection on ``ip route get``: a host that does not answer."""
+    answer = host.exec
+
+    async def exec_(cmd: str, timeout: float | None = None, **kw: object):
+        if cmd.startswith("ip route get"):
+            raise ConnectionError(f"{host.id} is down")
+        return await answer(cmd, timeout, **kw)
+
+    host.exec = exec_
+
+
+@pytest.mark.asyncio
+async def test_an_end_whose_host_does_not_answer_keeps_the_link_out_of_unplaced() -> None:
+    """One end otto cannot place, the other end's route lookup failing: a live miss (#1771)."""
+    lab = _declaring(eth8="10.10.208.11", eth9="10.10.209.11")
+    lab.hosts["test1"].ip = "10.10.201.11"
+    _route_lookup_unanswered(lab.hosts["test2"])
+    sweep = await manage.repair_all(lab=lab)
+    assert len(sweep.failures) == 1
+    assert SEVERAL in sweep.failures[0]
+    assert sweep.unplaced == []
 
 
 @pytest.mark.asyncio
