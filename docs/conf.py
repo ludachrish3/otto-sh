@@ -433,6 +433,9 @@ _EXTERNAL_DOC_LINKS = {
     # typing_extensions.Unpack (the ``**overrides`` of otto.fleet and
     # otto.run_context): the same py:data-vs-py:class mismatch as Self.
     "Unpack": "https://docs.python.org/3/library/typing.html#typing.Unpack",
+    # types.FrameType, the frame a SIGALRM handler receives (otto.utils.nested_alarm's
+    # *on_alarm*): the stdlib inventory carries it as py:data, so the same mismatch.
+    "types.FrameType": "https://docs.python.org/3/library/types.html#types.FrameType",
     # annotated-types ships no Sphinx docs / objects.inv (README-only project).
     # LinkSpec.endpoints (models/link.py) uses ``Field(min_length=2,
     # max_length=2)``, which pydantic renders in the signature as
