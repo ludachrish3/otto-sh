@@ -25,6 +25,7 @@ from otto.coverage.objects import (
     coverage_stems,
 )
 from otto.host.docker_cli import _INSPECT_TEMPLATE
+from tests._fixtures.clock import stepped_loop_clock
 
 ELF = b"\x7fELF"
 
@@ -1686,6 +1687,19 @@ async def test_the_fetch_temp_dir_is_removed_under_cancellation(tmp_path, token)
     assert tail == [_RM_CMD, _RM_SCAN_CMD, _RMI_SCAN_CMD]
 
 
+def _timing_out(clock):
+    """An answer that holds for its whole *timeout* on a frozen loop clock, then times out.
+
+    The step spends exactly its grant, however long the machine really takes.
+    """
+
+    async def answer(cmd, timeout):
+        clock.advance(timeout)
+        raise TimeoutError(f"{cmd}: no answer in {timeout}s")
+
+    return answer
+
+
 def _cleanup_timeouts(host) -> list[float]:
     return [
         host.timeouts[c]
@@ -1712,34 +1726,39 @@ async def test_the_cleanup_steps_share_one_budget(tmp_path, token, monkeypatch, 
         return await real(coro, **kw)
 
     monkeypatch.setattr(lifecycle, "compensate", counting)
-    host = _DockerHost(_TWO, answers={_RM: _honouring(asyncio.Event())})
+    loop = asyncio.get_running_loop()
     cache = ObjectListCache(tmp_path)
-    if path == "snapshot":
-        await _snapshot(host, tmp_path, cache=cache)
-        assert host.issued(_RM_SCAN) == [_RM_SCAN_CMD]
-        assert host.issued(_RMI_SCAN) == [_RMI_SCAN_CMD]
-    else:
-        await cache._scan_container(_RefImg(), host, "img-c")
-        assert host.issued(_RM) == [_RM_CMD]
+    # The budget is spent on a frozen loop clock that only the stalled steps move,
+    # so how much each step is granted never depends on the machine's speed.
+    with stepped_loop_clock(loop, frozen=True) as clock:
+        host = _DockerHost(_TWO, answers={_RM: _timing_out(clock)})
+        if path == "snapshot":
+            await _snapshot(host, tmp_path, cache=cache)
+            assert host.issued(_RM_SCAN) == [_RM_SCAN_CMD]
+            assert host.issued(_RMI_SCAN) == [_RMI_SCAN_CMD]
+        else:
+            await cache._scan_container(_RefImg(), host, "img-c")
+            assert host.issued(_RM) == [_RM_CMD]
     granted = _cleanup_timeouts(host)
     assert granted, host.calls
     assert all(g <= objects._TEARDOWN_STEP_CAP + 1e-9 for g in granted), granted
     assert sum(granted) <= objects.SCAN_TEARDOWN_BUDGET + 1e-9, granted
+    assert granted[0] == pytest.approx(objects._TEARDOWN_STEP_CAP), granted
     assert len(entered) == 1, entered
 
     if path == "exec":
         return
     # Spent before the rmi: the first two steps each hold until their timeout.
     monkeypatch.setattr(objects, "_TEARDOWN_STEP_CAP", 0.2)
-    host = _DockerHost(
-        _TWO,
-        answers={_RM: _honouring(asyncio.Event()), _RM_SCAN: _honouring(asyncio.Event())},
-    )
     caplog.clear()
-    with caplog.at_level("WARNING"):
+    with stepped_loop_clock(loop, frozen=True) as clock, caplog.at_level("WARNING"):
+        host = _DockerHost(
+            _TWO,
+            answers={_RM: _timing_out(clock), _RM_SCAN: _timing_out(clock)},
+        )
         await _snapshot(host, tmp_path)
     granted = _cleanup_timeouts(host)
-    assert sum(granted) <= objects.SCAN_TEARDOWN_BUDGET + 1e-9, granted
+    assert granted == pytest.approx([0.2, 0.1]), granted
     assert host.issued(_RMI_SCAN) == []
     left = [r.getMessage() for r in caplog.records if "left for the expiry sweep" in r.getMessage()]
     assert [m for m in left if f"otto-scan:{_TOKEN}" in m and "budget" in m], left
