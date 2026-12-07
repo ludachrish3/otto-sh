@@ -186,14 +186,10 @@ async def repair_links(lab: Any) -> list[str]:
     from otto.link import repair_all
 
     report = await repair_all(lab=lab)
-    unplaced = tuple(f"{link_id}: " for link_id in report.unplaced)
-    failures: list[str] = []
-    for failure in report.failures:
-        if unplaced and failure.startswith(unplaced):
-            _say(f"not placed, left to the qdisc sweep: {failure}")
-        else:
-            failures.append(failure)
-    return failures
+    for failure in report.unplaced:
+        _say(f"not placed, left to the qdisc sweep: {failure}")
+    unplaced = set(report.unplaced)
+    return [failure for failure in report.failures if failure not in unplaced]
 
 
 def link_netdevs(lab: Any, host_id: str) -> frozenset[str]:
