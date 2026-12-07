@@ -725,15 +725,22 @@ def test_the_launcher_asks_for_kvm_first_and_falls_back_to_tcg():
 
 def test_the_provisioner_restarts_a_guest_whose_launcher_or_unit_changed():
     """A running guest keeps its old command line until restarted, so the -accel
-    pair reaches it only through a restart; an unchanged guest is not bounced."""
+    pair reaches it only through a restart; an unchanged guest is not bounced.
+
+    The pending restarts live in a FILE, cleared only after the restart loop:
+    a run interrupted between the rewrite and the restart leaves them for the
+    next run, whose own compare finds nothing changed.
+    """
     body = _busybox_provisioner_text()
-    assert body.count('guests_changed="${guests_changed:-} ${ver}"') == 2
+    assert 'PENDING="$BED/restart-pending"' in body
+    assert body.count('echo "${ver}" >> "$PENDING"') == 2
     assert 'cmp -s "${wrapper}.new" "${wrapper}"' in body
     assert 'cmp -s "${unit}.new" "${unit}"' in body
-    assert 'case " ${guests_changed:-} " in *" ${entry} "*) true' in body
     # vagrant joining the kvm group reaches a unit only at its next start.
-    assert "usermod -aG kvm vagrant" in body
-    assert '[ -n "${kvm_group_added:-}" ]' in body
+    assert re.search(r'usermod -aG kvm vagrant\n\s*echo all >> "\$PENDING"', body)
+    assert 'grep -qx -e "${entry}" -e all "$PENDING"' in body
+    restart_loop = body.index('grep -qx -e "${entry}" -e all "$PENDING"')
+    assert body.index('rm -f "$PENDING"') > restart_loop, "pending restarts cleared before they ran"
 
 
 def _define_block(text: str, opener: str) -> str:

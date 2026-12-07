@@ -90,7 +90,8 @@ asks each guest's QEMU on `test1` whether it holds KVM vCPUs. When all five
 do, a BusyBox cell takes a lock of its own guest instead of one lock for the
 whole family, and at most as many BusyBox cells run at once as `test1` has
 vCPUs. If any guest runs on TCG, or the probe fails, the cells keep the family
-lock and run one at a time. The run's header names the lock it took. Set
+lock and run one at a time. The run's header names the lock it took, unless
+the run is `-q` or does not start from `tests/conformance` as the lane does. Set
 `OTTO_BUSYBOX_CPU_LOCK=family` in the dev VM to keep the family lock without
 probing. On 2026-12-06 the lane took 984 s with per-guest locks on KVM, against
 about 1280 s on TCG (issue #1729).
