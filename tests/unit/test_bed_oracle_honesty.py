@@ -597,8 +597,11 @@ def test_no_unbracketed_pattern_kills_across_the_tests_tree():
 # anywhere in a file (so a hoisted constant is read where it is written), and a
 # call's own positional arguments. Stated blind spots: argv assembled from
 # variables or one shell string, and the in-process ``otto.project.cleanup()``.
+# A non-string element is dropped before the adjacency check, which errs toward
+# flagging (``["run", step, "cleanup"]`` flags): the fix is SHARED_BED_CLEANUP.
 # ``tunnel remove --all`` and ``link repair --all`` are out of scope: the
-# exclusive chaos lane runs them on purpose.
+# exclusive chaos lane runs them on purpose, and the one other spelling
+# (test_prompt_interrupt_e2e) is hostless and stops at the confirmation.
 
 _BED_TREES = ("e2e", "integration")
 _CLEANUP_OPT_OUTS = frozenset({"--no-reset-impairments", "--no-remove-tunnels"})

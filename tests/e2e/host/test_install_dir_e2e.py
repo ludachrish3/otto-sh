@@ -17,12 +17,13 @@ kernel half is built by ``ensure_kmod_artifacts`` when stale.
 
 Every test cleans up after itself through ``otto host exec --sudo``, not
 through the verbs under test: a failed run leaves no module loaded and no
-file behind. Cleanup runs as :data:`SHARED_BED_CLEANUP`, without its
-lab-wide impairment reset and tunnel reap: the bed is shared with other
-xdist groups (#1735). The ONE thing left on the host is the ``install_dir`` directory
-(``/opt/otto-e2e-install``), on purpose: ``otto run cleanup`` never removes an
-``install_dir`` (``/usr/local/bin`` is not otto's), so the test asserts that
-the directory survives cleanup and then removes it itself.
+file behind. ``otto run cleanup`` runs as ``SHARED_BED_CLEANUP``, without
+its lab-wide impairment reset and tunnel reap, because other xdist groups
+use the bed at the same time (#1735). The ONE thing left on the host is the
+``install_dir`` directory (``/opt/otto-e2e-install``), on purpose: ``otto run
+cleanup`` never removes an ``install_dir`` (``/usr/local/bin`` is not otto's),
+so the test asserts that the directory survives cleanup and then removes it
+itself.
 
 Prerequisites: test1/test2 up with a kernel the dev VM has headers for, as the
 kmod coverage e2e. Pinned to one xdist group with the other kernel-module
