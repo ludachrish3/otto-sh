@@ -3905,7 +3905,8 @@ def _cached_candidates(
     :class:`~otto.params.Registration` per use, whatever its project), its
     class's rows rebuilt as completion stubs
     (``otto.config.completion_stubs.stub_param_from_row``): each parses as the
-    live parameter does and suggests no value. No options class is
+    live parameter does and completes its values from its row's source
+    (``otto.cli.completers.completer_for_source``). No options class is
     imported or resolved; a malformed record gives no candidate, and nothing
     raises.
     """
@@ -3921,13 +3922,14 @@ def _cached_candidates(
     if not uses:
         return []
     from ..config.completion_stubs import stub_param_from_row
+    from .completers import completer_for_source
 
     found = (
         _described(
             use.key,
             use.project,
             use.entries,
-            lambda u=use: [stub_param_from_row(row) for row in rows[u.key]],
+            lambda u=use: [stub_param_from_row(row, completer_for_source) for row in rows[u.key]],
         )
         for use in uses
     )

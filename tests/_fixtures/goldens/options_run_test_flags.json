@@ -462,7 +462,10 @@
           "--monitor-interval ": [],
           "--monitor-output ": [],
           "--monitor-hosts ": [],
-          "--a-flavour ": [],
+          "--a-flavour ": [
+            "mild",
+            "hot"
+          ],
           "--a-token ": [],
           "--b-level ": []
         }
@@ -576,7 +579,10 @@
             "--help"
           ],
           "--times ": [],
-          "--a-flavour ": [],
+          "--a-flavour ": [
+            "mild",
+            "hot"
+          ],
           "--a-run-level ": [],
           "--b-level ": []
         }
@@ -691,7 +697,10 @@
             "--help"
           ],
           "--a-count ": [],
-          "--a-flavour ": [],
+          "--a-flavour ": [
+            "mild",
+            "hot"
+          ],
           "--a-run-level ": [],
           "--b-level ": []
         }
@@ -805,7 +814,10 @@
             "--help"
           ],
           "--label ": [],
-          "--a-flavour ": [],
+          "--a-flavour ": [
+            "mild",
+            "hot"
+          ],
           "--a-run-level ": [],
           "--b-level ": []
         }
@@ -953,7 +965,10 @@
             "--help"
           ],
           "--b-variant ": [],
-          "--a-flavour ": [],
+          "--a-flavour ": [
+            "mild",
+            "hot"
+          ],
           "--a-run-level ": [],
           "--b-level ": []
         }
@@ -1411,7 +1426,10 @@
           "--monitor-interval ": [],
           "--monitor-output ": [],
           "--monitor-hosts ": [],
-          "--a-flavour ": [],
+          "--a-flavour ": [
+            "mild",
+            "hot"
+          ],
           "--a-token ": [],
           "--b-level ": []
         }
@@ -1513,7 +1531,10 @@
             "--help"
           ],
           "--times ": [],
-          "--a-flavour ": [],
+          "--a-flavour ": [
+            "mild",
+            "hot"
+          ],
           "--a-run-level ": [],
           "--b-level ": []
         }
@@ -1616,7 +1637,10 @@
             "--help"
           ],
           "--a-count ": [],
-          "--a-flavour ": [],
+          "--a-flavour ": [
+            "mild",
+            "hot"
+          ],
           "--a-run-level ": [],
           "--b-level ": []
         }
@@ -1718,7 +1742,10 @@
             "--help"
           ],
           "--label ": [],
-          "--a-flavour ": [],
+          "--a-flavour ": [
+            "mild",
+            "hot"
+          ],
           "--a-run-level ": [],
           "--b-level ": []
         }
@@ -1842,7 +1869,10 @@
             "--help"
           ],
           "--b-variant ": [],
-          "--a-flavour ": [],
+          "--a-flavour ": [
+            "mild",
+            "hot"
+          ],
           "--a-run-level ": [],
           "--b-level ": []
         }
@@ -2312,7 +2342,10 @@
           "--monitor-interval ": [],
           "--monitor-output ": [],
           "--monitor-hosts ": [],
-          "--a-flavour ": [],
+          "--a-flavour ": [
+            "mild",
+            "hot"
+          ],
           "--a-token ": [],
           "--b-level ": []
         }
@@ -2426,7 +2459,10 @@
             "--help"
           ],
           "--times ": [],
-          "--a-flavour ": [],
+          "--a-flavour ": [
+            "mild",
+            "hot"
+          ],
           "--a-run-level ": [],
           "--b-level ": []
         }
@@ -2541,7 +2577,10 @@
             "--help"
           ],
           "--a-count ": [],
-          "--a-flavour ": [],
+          "--a-flavour ": [
+            "mild",
+            "hot"
+          ],
           "--a-run-level ": [],
           "--b-level ": []
         }
@@ -2655,7 +2694,10 @@
             "--help"
           ],
           "--label ": [],
-          "--a-flavour ": [],
+          "--a-flavour ": [
+            "mild",
+            "hot"
+          ],
           "--a-run-level ": [],
           "--b-level ": []
         }
@@ -2803,7 +2845,10 @@
             "--help"
           ],
           "--b-variant ": [],
-          "--a-flavour ": [],
+          "--a-flavour ": [
+            "mild",
+            "hot"
+          ],
           "--a-run-level ": [],
           "--b-level ": []
         }
@@ -3261,7 +3306,10 @@
           "--monitor-interval ": [],
           "--monitor-output ": [],
           "--monitor-hosts ": [],
-          "--a-flavour ": [],
+          "--a-flavour ": [
+            "mild",
+            "hot"
+          ],
           "--a-token ": [],
           "--b-level ": []
         }
@@ -3363,7 +3411,10 @@
             "--help"
           ],
           "--times ": [],
-          "--a-flavour ": [],
+          "--a-flavour ": [
+            "mild",
+            "hot"
+          ],
           "--a-run-level ": [],
           "--b-level ": []
         }
@@ -3466,7 +3517,10 @@
             "--help"
           ],
           "--a-count ": [],
-          "--a-flavour ": [],
+          "--a-flavour ": [
+            "mild",
+            "hot"
+          ],
           "--a-run-level ": [],
           "--b-level ": []
         }
@@ -3568,7 +3622,10 @@
             "--help"
           ],
           "--label ": [],
-          "--a-flavour ": [],
+          "--a-flavour ": [
+            "mild",
+            "hot"
+          ],
           "--a-run-level ": [],
           "--b-level ": []
         }
@@ -3692,7 +3749,10 @@
             "--help"
           ],
           "--b-variant ": [],
-          "--a-flavour ": [],
+          "--a-flavour ": [
+            "mild",
+            "hot"
+          ],
           "--a-run-level ": [],
           "--b-level ": []
         }
