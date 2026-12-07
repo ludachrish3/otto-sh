@@ -20,8 +20,9 @@ there was nothing:
    over a fresh connection, snapshotted by the hygiene oracle: the
    otto-tunnel daemons it lists (by id), otto-check echoes (with ``otto
    tunnel check``'s confirmed kill), otto-impair timers, otto-placed
-   qdiscs, nc listeners and ``/tmp/otto*`` staging entries are removed through
-   otto's own removers.
+   qdiscs (a netem root with otto's handle anywhere, one without it only on
+   a netdev a declared link places on), nc listeners and ``/tmp/otto*``
+   staging entries are removed through otto's own removers.
 2. Docker, on the cell's container parents, under each host's own pool lease:
    orphan stacks, e2e-labelled images and expired otto scan snapshots.
 3. The embedded coverage product, local to this machine: a declared build
@@ -176,6 +177,27 @@ async def repair_links(lab: Any) -> list[str]:
 
     report = await repair_all(lab=lab)
     return list(report.failures)
+
+
+def link_netdevs(lab: Any, host_id: str) -> frozenset[str]:
+    """Return the netdevs on *host_id* that a declared link places on, from lab data alone.
+
+    Through the link layer's own clearing resolution, so the reap and a repair
+    agree on where a link lands. An in-path link is left out: only its
+    middlebox's live address table could say which netdev it uses. A link the
+    resolution refuses places nothing.
+    """
+    from otto.link.placement import BOTH_DIRECTIONS
+    from otto.link.resolve import lab_placements
+
+    netdevs: set[str] = set()
+    for link in getattr(lab, "links", ()):
+        try:
+            placements = lab_placements(lab, link, BOTH_DIRECTIONS, clearing=True)
+        except ValueError:
+            continue
+        netdevs.update(p.netdev for p in placements or () if p.host_id == host_id)
+    return frozenset(netdevs)
 
 
 async def clear_qdisc(host: Any, netdev: str) -> None:
@@ -407,12 +429,12 @@ async def _reap_host_state(lab: Any, host: Any, snapshot: "HygieneSnapshot", out
     if entries:
         await remove_staging(host, entries)
         out.removed.extend(f"{host.id}: staging entry {entry}" for entry in entries)
+    on_link = link_netdevs(lab, host.id)
     for dev in sorted(snapshot.qdiscs):
-        reads = snapshot.qdiscs[dev]
-        state = hygiene.parse_scoped_outputs(reads.qdisc, reads.filters)
-        if state.kind in ("whole", "scoped"):
+        kind = hygiene.qdisc_kind(snapshot.qdiscs[dev], on_link=dev in on_link)
+        if kind in ("whole", "scoped"):
             await clear_qdisc(host, dev)
-            out.removed.append(f"{host.id}: otto qdisc on {dev} ({state.kind})")
+            out.removed.append(f"{host.id}: otto qdisc on {dev} ({kind})")
             out.links_touched = True
     # After the removers that cannot leave survivors: a stuck echo raises, and
     # must not keep this host's timers, listeners, staging or qdiscs in place.
@@ -450,10 +472,10 @@ async def _snapshot(host: Any, snapshots: dict) -> None:
     snapshots[host.id] = await _hygiene().snapshot_host(host, link_state=_link_state(host))
 
 
-async def _snapshot_residual(host: Any, out: Outcome) -> None:
+async def _snapshot_residual(lab: Any, host: Any, out: Outcome) -> None:
     hygiene = _hygiene()
     snapshot = await hygiene.snapshot_host(host, link_state=_link_state(host))
-    out.residual[host.id] = hygiene.residual_dirt(snapshot)
+    out.residual[host.id] = hygiene.residual_dirt(snapshot, link_netdevs=link_netdevs(lab, host.id))
 
 
 async def _reap_unix(lab: Any, hosts: list[Any], out: Outcome) -> dict[str, Any]:
@@ -467,11 +489,11 @@ async def _reap_unix(lab: Any, hosts: list[Any], out: Outcome) -> dict[str, Any]
     return snapshots
 
 
-async def _judge_unix(hosts: list[Any], snapshots: dict[str, Any], out: Outcome) -> None:
+async def _judge_unix(lab: Any, hosts: list[Any], snapshots: dict[str, Any], out: Outcome) -> None:
     """Take the after-snapshot of every host that answered, then close every connection."""
     for host in hosts:
         if host.id in snapshots:
-            await _guarded(host, out.unreachable, _snapshot_residual(host, out))
+            await _guarded(host, out.unreachable, _snapshot_residual(lab, host, out))
     for host in hosts:
         with contextlib.suppress(Exception):
             await host.close()
@@ -587,7 +609,7 @@ def _reap_held(cell: Cell, *, full: bool, restart_qemu: bool) -> Outcome:
         if full and await run_lab_health(restart_qemu=restart_qemu) != 0:
             out.failures.append("the console step reported an unhealthy bed")
         out.guest_restarted = _note_guest_restarts(cell, out.notes)
-        await _judge_unix(hosts, snapshots, out)
+        await _judge_unix(lab, hosts, snapshots, out)
 
     asyncio.run(_run())
     for line in out.removed:

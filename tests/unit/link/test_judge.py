@@ -391,3 +391,10 @@ def test_none_ping_stats_is_always_fail_no_ping_replies(make_result) -> None:
     result = make_result()
     assert result.verdict is Verdict.FAIL
     assert result.detail == "no ping replies"
+
+
+def test_a_legacy_read_means_the_same_as_a_marked_target() -> None:
+    """The read-back judge compares parameters; otto's mark is not part of what a tree means."""
+    params = ImpairmentParams(delay_ms=20.0)
+    got = ScopedState.whole_link(params=params, legacy=True)
+    assert judge_readback(ScopedState.whole_link(params=params), got).verdict is Verdict.PASS

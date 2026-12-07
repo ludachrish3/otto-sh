@@ -127,8 +127,8 @@ follows, what the opt-in buys, and `--probe`.
 ```console
 $ otto -n --lab unix link impair edge --delay 50ms
 dry run edge: no device was contacted — nothing was read and nothing was changed
-  would: a->b on test1/eth1.100: tc qdisc replace dev eth1.100 root netem delay 50ms
-  would: b->a on test2/eth1.200: tc qdisc replace dev eth1.200 root netem delay 50ms
+  would: a->b on test1/eth1.100: tc qdisc replace dev eth1.100 root handle 6f74: netem delay 50ms
+  would: b->a on test2/eth1.200: tc qdisc replace dev eth1.200 root handle 6f74: netem delay 50ms
   not checked: what is CURRENTLY applied to the netdev. A real run merges the given
     parameters over it per-param, so any command line above is the one a CLEAN netdev
     would get and nothing else …

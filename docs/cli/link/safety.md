@@ -54,6 +54,13 @@ The local-host refusal still applies to `repair` (otto does not run `tc` on
 its own machine), as does the foreign-qdisc refusal — a root qdisc otto did
 not create is not otto's to delete.
 
+**How otto knows a tree is its own.** A whole-link impairment is a netem
+root qdisc with the handle `6f74:`, which the kernel never assigns by
+itself; a port-scoped one is otto's exact `prio` tree. `tc qdisc show` on
+the host shows the handle. A netem root without it, such as one an earlier
+otto release placed, still counts as otto's on an interface a link places
+on, and the next `impair` rewrites it with the handle.
+
 **Elevation.** `tc qdisc` needs root. `impair`/`repair` mutations run
 through the placement host's elevation mechanism (`sudo` unless the
 connected user is already `root`); reads (`list`, and the pre-mutation

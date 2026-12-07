@@ -27,7 +27,7 @@ from otto.check.fingerprint import ELEVATION_PROBE
 from otto.link import _check_rows
 from otto.link import check as link_check
 from otto.link.model import Link, LinkEndpoint
-from otto.link.netem import netem_args, parse_qdisc_show
+from otto.link.netem import WHOLE_ROOT_HANDLE, netem_args, parse_qdisc_show
 from otto.link.params import ImpairmentParams
 from otto.link.sandbox import SWEEP_LIST_COMMAND, new_sandbox
 from otto.result import CommandResult, Results, Status
@@ -49,7 +49,9 @@ TEST3_ADDR = (
 
 _PING_RE = re.compile(r"ping -c (\d+) -i ([\d.]+).* (?P<ip>\d+\.\d+\.\d+\.\d+)")
 _DEV_RE = re.compile(r"\bdev (?P<dev>[^\s;&|)]+)")
-_WHOLE_RE = re.compile(r"^tc qdisc replace dev \S+ root netem (?P<args>.*)$")
+_WHOLE_RE = re.compile(
+    rf"^tc qdisc replace dev \S+ root handle {WHOLE_ROOT_HANDLE} netem (?P<args>.*)$"
+)
 _BAND_RE = re.compile(
     r"^tc qdisc replace dev \S+ parent 1:(?P<band>[0-9a-f]+) handle \S+ netem (?P<args>.*)$"
 )
@@ -97,6 +99,8 @@ class Netdev:
     scoped: bool = False
     bands: dict[int, ImpairmentParams] = field(default_factory=dict)
     filters: list[str] = field(default_factory=list)
+    legacy: bool = False
+    """A whole root placed without otto's handle (as before otto marked it): rendered ``8001:``."""
 
 
 _NOW = 1_790_000_000
@@ -260,7 +264,8 @@ class SandboxHost(ScriptedHost):
 
     def _qdisc_show(self, dev: Netdev) -> str:
         if dev.whole is not None:
-            return f"qdisc netem 8001: root refcnt 2 limit 1000 {netem_args(dev.whole)}\n"
+            handle = "8001:" if dev.legacy else WHOLE_ROOT_HANDLE
+            return f"qdisc netem {handle} root refcnt 2 limit 1000 {netem_args(dev.whole)}\n"
         if dev.scoped:
             return ROOT_LINE + "".join(
                 f"qdisc netem {band:x}0: parent 1:{band:x} limit 1000 {netem_args(params)}\n"

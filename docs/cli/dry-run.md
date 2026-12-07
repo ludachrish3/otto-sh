@@ -279,7 +279,7 @@ $ otto --lab my_lab -n --probe link impair core --delay 50ms
 connection to each named host, and run no command.
 probe: this command names no host to dial
 dry run core: no device was contacted — nothing was read and nothing was changed
-  would: a->b on router1/eth1: tc qdisc replace dev eth1 root netem delay 50ms
+  would: a->b on router1/eth1: tc qdisc replace dev eth1 root handle 6f74: netem delay 50ms
   …
 ```
 

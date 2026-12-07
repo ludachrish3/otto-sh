@@ -617,6 +617,48 @@ async def test_merge_and_out_of_band_clear(impair_lab: Lab) -> None:
         await repair_link(impair_lab, ident="edge")  # no-op clean: a->b already clear out-of-band
 
 
+async def _dev_qdisc_text(host: UnixHost, dev: str) -> str:
+    """``tc qdisc show dev <dev>`` on *host*, read with the test's own session."""
+    cmd = f"tc qdisc show dev {dev}"
+    result = await exec_own(host, cmd, timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET)
+    assert result.is_ok, f"{cmd} failed on {host.id}: {result.output!r}"
+    return result.output
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_whole_impairment_carries_otto_handle_and_a_legacy_root_is_taken_over(
+    impair_lab: Lab,
+) -> None:
+    """The kernel shows otto's handle on the root otto writes. A root placed
+    without it (the form older otto wrote) on a link's own netdev reads as
+    impaired, and one ``impair_link`` over it leaves a root with the handle."""
+    test1 = impair_lab.hosts[_TEST1]
+    try:
+        await impair_link(
+            impair_lab, ident="edge", params=ImpairmentParams(delay_ms=5.0), from_host=_TEST1
+        )
+        shown = await _dev_qdisc_text(test1, _VLAN100_DEV)
+        assert "netem 6f74: root" in shown, f"otto's handle missing from the root: {shown!r}"
+        await repair_link(impair_lab, ident="edge")
+
+        await _root(test1, f"tc qdisc replace dev {_VLAN100_DEV} root netem delay 5ms")
+        states = await read_link_states(impair_lab)
+        edge_state = next(s for s in states if s.link.id == "edge")
+        legacy = edge_state.by_direction[FlowDirection.A_TO_B]
+        assert legacy is not None, "a->b direction unreadable"
+        assert legacy.whole == ImpairmentParams(delay_ms=5.0), (
+            f"a root without otto's handle on a link netdev must read as impaired: {legacy!r}"
+        )
+
+        await impair_link(
+            impair_lab, ident="edge", params=ImpairmentParams(delay_ms=10.0), from_host=_TEST1
+        )
+        shown = await _dev_qdisc_text(test1, _VLAN100_DEV)
+        assert "netem 6f74: root" in shown, f"the legacy root was not rewritten: {shown!r}"
+    finally:
+        await repair_link(impair_lab, ident="edge")
+
+
 # ---------------------------------------------------------------------------
 # Test 5: management-interface refusal
 # ---------------------------------------------------------------------------

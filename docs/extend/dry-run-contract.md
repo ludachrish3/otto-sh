@@ -46,8 +46,8 @@ What the opt-in buys, from `otto link impair` (abridged):
 ```console
 $ otto --lab my_lab -n link impair core --delay 50ms --loss 2
 dry run core: no device was contacted — nothing was read and nothing was changed
-  would: a->b on router1/eth1: tc qdisc replace dev eth1 root netem delay 50ms loss 2%
-  would: b->a on dut1/eth1: tc qdisc replace dev eth1 root netem delay 50ms loss 2%
+  would: a->b on router1/eth1: tc qdisc replace dev eth1 root handle 6f74: netem delay 50ms loss 2%
+  would: b->a on dut1/eth1: tc qdisc replace dev eth1 root handle 6f74: netem delay 50ms loss 2%
   not checked: what is CURRENTLY applied to the netdev. A real run merges the given
     parameters over it per-param, so any command line above is the one a CLEAN netdev
     would get and nothing else …
