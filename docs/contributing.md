@@ -1552,6 +1552,53 @@ resource `held: yes` to the holder and refuses anyone else, naming the holder.
 otto only reads the file; the lease script (`scripts/bed_lease.py`) is the
 scheduler.
 
+(two-beds)=
+
+### Two beds
+
+The lab can hold a second bed, `bed2`, beside `tech1`, both driven from the one
+`dev` VM, so two gates can use the lab at once. It is opt-in: set `OTTO_BED2`
+for every `vagrant` command on the machine hosting the lab (`setx OTTO_BED2
+slim` on Windows). A **slim** bed2 is `bed2-test1`, `bed2-test2` and
+`bed2-test3` (the `unix` lab, about 4.25 GB). A **full** one adds BusyBox and
+`bed2-zephyr`, like tech1. Unset, the lab is the one described above.
+
+Every bed answers on the **same addresses and hostnames**: bed2's test1 is
+`10.10.200.11` too. tech1 sits on the host-only network. bed2 sits on a
+VirtualBox internal network that no Windows adapter joins. `dev` reaches bed2
+only from inside a network namespace, `otto-bed-bed2`, which
+`scripts/bed_netns.py up bed2` builds on each boot. So a lab file, a fixture
+project, a docs overlay or a capture that names `test1` means whichever bed
+the process runs on, and a process on bed2 cannot reach tech1 at all.
+
+Run anything on bed2 through the namespace:
+
+```bash
+python3 scripts/bed_netns.py exec bed2 -- make gate-tip
+```
+
+`exec` sets `OTTO_BED=bed2`. The Makefile's `LAB_FILE` is
+`tests/_fixtures/lab_data/$(OTTO_BED)/lab.jsonnet`, so bed2 has its own
+[lease](#bed-lease), reap and health check, and its host locks live in a
+directory of their own. The lease refuses a bed from the wrong network:
+bed2 from outside its namespace, and tech1 from inside one.
+
+A bed serves a lane when its lab file declares every lab the lane's tests
+reach (`BED_GOAL_LABS` in `scripts/gate_scope.py`). A slim bed serves
+`stability-tunnel` and `kmodcov`. Every other bed lane also reaches the BusyBox
+guests, test4 or the chaos guest. `make gate-tip` on a bed runs the lanes it
+serves and leaves each other bed lane unstamped. It then ends with the line
+`gate-tip: deferred to another bed: <lanes>` and exit status 3 (`make` reports
+any recipe failure as 2), and publishes nothing. Run the same gate on a bed
+that serves the rest: it skips every lane already stamped.
+`uv run python scripts/beds.py table` prints each bed lane, its labs and the
+beds that serve it.
+
+Two gates share `dev`'s CPUs. Pass `COVERAGE_WORKERS` and
+`PYTEST_XDIST_AUTO_NUM_WORKERS` in the environment (half of `dev`'s CPUs
+each, say) to size their workers. Set this way, the variables do not stop the run
+from being stamped. Run each gate from its own clone.
+
 (bed-reap)=
 
 ### The bed reap

@@ -210,6 +210,13 @@ def load_cell(lab_file: Path, root: Path, *, resources: bool = True) -> Cell:
         raise UsageError(f"no lab file at {lab_file}")
     if not resources:
         return Cell(lab_file.parent.name, lab_file, [], [], root)
+    # what acquires or reaps acts on the hosts at the cell's addresses: only from its network
+    from scripts import bed_registry as beds
+
+    try:
+        beds.check_network(lab_file.parent.name)
+    except beds.BedError as exc:
+        raise UsageError(str(exc)) from exc
     from scripts._lab_document import read_cell_document
 
     try:
@@ -535,8 +542,20 @@ def _try_acquire(cell: Cell, pid: int, purpose: str, ttl_s: int, said: list[str]
 
 
 def acquire(cell: Cell, pid: int, purpose: str) -> int:
-    """Take the lease for *pid*'s run, polling for ``BED_LEASE_WAIT`` seconds while held."""
+    """Take the lease for *pid*'s run, polling for ``BED_LEASE_WAIT`` seconds while held.
+
+    A bed is leased only from its own network (``scripts/beds.py``): every bed answers
+    on the same addresses, so a lease on one bed taken from another's network would
+    run its lane against the other bed's hosts.
+    """
     from otto.utils import WaitTimeoutError, wait_for
+
+    from scripts import bed_registry as beds
+
+    try:
+        beds.check_network(cell.name)
+    except beds.BedError as exc:
+        raise UsageError(str(exc)) from exc
 
     ttl_s = seconds_from_env(TTL_ENV, DEFAULT_TTL_S)
     wait_s = seconds_from_env(WAIT_ENV, 0)

@@ -1101,6 +1101,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: hosts file not found: {args.hosts}", file=sys.stderr)
         return 2
 
+    from scripts import bed_registry as beds  # a cell's hosts are reached only from its own network
+
+    try:
+        beds.check_network(args.hosts.parent.name)
+    except beds.BedError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     hosts = _load_hosts(args.hosts)
     hops = _hop_index(hosts)
 

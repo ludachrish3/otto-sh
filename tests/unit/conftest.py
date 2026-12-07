@@ -169,6 +169,22 @@ def _hermetic_bed_lock_root(_bed_lock_base: Path) -> Iterator[None]:
         yield
 
 
+@pytest.fixture(autouse=True)
+def _on_no_bed() -> Iterator[None]:
+    """Run every tests/unit test as if on tech1's network, whichever bed the run is on.
+
+    A gate on a second bed runs inside that bed's network namespace with ``OTTO_BED``
+    set (``scripts/bed_netns.py exec``). A unit test that leases a ``tech1`` cell, or
+    reads the default lock root, would then see the bed it runs on, not the one it
+    describes. A test of the beds themselves sets both itself.
+    """
+    with pytest.MonkeyPatch.context() as private:
+        # patched, not unset: the strip's own pins read the variable they declare
+        private.setattr("scripts.bed_registry.named_bed", lambda: None)
+        private.setattr("scripts.bed_registry.current_netns", lambda **_kw: None)
+        yield
+
+
 @pytest.fixture
 def purge_tmp_imports(tmp_path_factory):
     """Drop modules a test imported from its tmp dir, so they don't leak onward.

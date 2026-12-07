@@ -15,13 +15,27 @@ import getpass
 import os
 from pathlib import Path
 
+from tests._ambient_env import ambient
+
+BED_ENV = "OTTO_BED"
+"""The bed this run targets (``scripts/beds.py``); declared in ``tests/_ambient_env.py``."""
+DEFAULT_BED = "tech1"
+
 BED_LOCK_ROOT_ENV = "BED_LOCK_ROOT"
 
 
 def bed_lock_root() -> Path:
-    """Return the bed-lock directory, made on first use."""
+    """Return the bed-lock directory of the bed this run targets, made on first use.
+
+    One per bed (``OTTO_BED``, ``scripts/beds.py``): every bed names its hosts alike
+    (``test1`` ..), so a lock on ``test1`` must not hold the other bed's ``test1``. A
+    second bed's runs also have a loopback of their own (its network namespace), so
+    the port locks part with the bed too. tech1 keeps the name it always had.
+    """
     # A literal /tmp, not tempfile.gettempdir(): every session of this user meets here.
-    default = f"/tmp/otto-bed-locks-{getpass.getuser()}"
+    bed = ambient(BED_ENV) or DEFAULT_BED
+    suffix = "" if bed == DEFAULT_BED else f"-{bed}"
+    default = f"/tmp/otto-bed-locks-{getpass.getuser()}{suffix}"
     root = Path(os.environ.get(BED_LOCK_ROOT_ENV) or default)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     return root

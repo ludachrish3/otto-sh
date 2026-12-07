@@ -186,6 +186,100 @@ def uv_install_snippet
   SNIPPET
 end
 
+# The lab beds. A bed is one set of lab VMs: test1, test2, test3 and, in a full
+# bed, the zephyr VM. tech1 is the default bed and is always defined. OTTO_BED2
+# opts in a second one, `bed2`, sharing the one dev VM:
+#
+#   OTTO_BED2=slim  bed2-test1, bed2-test2, bed2-test3: the unix lab only, no
+#                   BusyBox guests on test1 and no zephyr VM (~4.25 GB)
+#   OTTO_BED2=full  bed2-test1/2/3 and bed2-zephyr, built like tech1's four
+#
+# Every bed answers on the SAME addresses, 10.10.200.11 .. .14, so every lab
+# file, fixture project, docs overlay and capture means either bed. tech1's lab
+# network is the host-only 10.10.200.0/24; a second bed's is a VirtualBox
+# *internal* network (`mgmt` below) carrying the same /24, which no Windows
+# adapter joins (no new host-only adapter, no hosts-file edit, no UAC prompt)
+# and which dev joins with one more NIC, left unconfigured, at a pinned MAC.
+# On dev, `sudo python3 scripts/bed_netns.py up bed2` moves that NIC into a
+# network namespace where it is 10.10.200.100, and a run on bed2 is
+# `python3 scripts/bed_netns.py exec bed2 -- <command>` (OTTO_BED=bed2): inside,
+# 10.10.200.11 is bed2's test1 and tech1 cannot be reached at all
+# (docs/contributing.md, "Two beds"; scripts/beds.py).
+#
+# Set OTTO_BED2 for EVERY vagrant command on this machine (`setx OTTO_BED2 slim`
+# on Windows), not just the `vagrant up`: it also gives dev its bed2 NIC, and a
+# `vagrant reload dev` run without it drops that NIC.
+#
+# A second bed's VMs keep tech1's guest hostnames (test1 .. zephyr), so a
+# prompt or a capture reads the same on either bed, and they stay out of every
+# hosts file vagrant-hostmanager writes: two `test1` entries would collide.
+OTTO_BED2 = ENV.fetch("OTTO_BED2", "")
+unless ["", "slim", "full"].include?(OTTO_BED2)
+  raise "Vagrantfile: OTTO_BED2 must be slim, full or unset, got #{OTTO_BED2.inspect}"
+end
+LAB_BEDS = [
+  { name: "tech1", vm_prefix: "", mgmt: nil, dataplane: "otto-dataplane", kind: "full" },
+]
+unless OTTO_BED2.empty?
+  # dev_mac: pinned, because scripts/beds.py finds dev's NIC on this bed by it.
+  LAB_BEDS << { name: "bed2", vm_prefix: "bed2-", mgmt: "otto-bed2", dataplane: "otto-dataplane-bed2",
+                kind: OTTO_BED2, dev_mac: "080027B2ED02" }
+end
+
+# A slim bed's VM sizes (MB). Docker, MySQL, an sshd, a telnetd and vsftpd idle
+# well under a gigabyte; the slack is for the docker builds the docker e2e runs
+# on test1 and test3. test1 carries no BusyBox guests on a slim bed.
+SLIM_BED_MEMORY = { "test1" => 1536, "test2" => 1280, "test3" => 1536 }
+
+# The lab network NIC of a bed VM: the host-only network on tech1, the bed's
+# internal network on a second bed (same address either way).
+def lab_network(vm, bed, ip)
+    if bed[:mgmt]
+        vm.vm.network "private_network", ip: ip, virtualbox__intnet: bed[:mgmt]
+    else
+        vm.vm.network "private_network", ip: ip
+    end
+end
+
+# A second bed's VMs answer on tech1's addresses under tech1's hostnames: keep
+# them out of every hosts file hostmanager writes (an ip_resolver that answers
+# nil drops the machine's entry), and never rewrite the Windows hosts file for
+# them.
+def keep_out_of_hosts_files(vm, bed)
+    return if bed[:mgmt].nil?
+    vm.hostmanager.manage_host = false
+    vm.hostmanager.ip_resolver = proc { |_machine, _resolving_machine| nil }
+end
+
+# A second bed's VM is tech1's twin down to its SSH host keys: dev's
+# known_hosts (and every test's) holds tech1's keys under `test1` .. `zephyr`,
+# so a VM answering at the same address with a key of its own would be refused
+# as a changed key. Export tech1's keys once into the synced folder (this
+# checkout's .vagrant/, never committed) from the host, before the first
+# `vagrant up` of the twin:
+#
+#   vagrant ssh test1 -c "sudo mkdir -p /vagrant/.vagrant/lab-host-keys && sudo tar -C /etc/ssh -czf /vagrant/.vagrant/lab-host-keys/test1.tgz ssh_host_*"
+#
+# (the same for test2, test3 and, for a full bed, zephyr). The twin's
+# provisioner installs them and fails, naming that command, when they are
+# missing.
+def clone_lab_host_keys(vm, bed, name)
+    return if bed[:mgmt].nil?
+    vm.vm.provision "shell", name: "lab host keys (#{name}, from tech1)", keep_color: true, inline: <<-SHELL
+        set -e
+        keys=/vagrant/.vagrant/lab-host-keys/#{name}.tgz
+        if [ ! -f "$keys" ]; then
+            echo "ERROR: $keys is missing: export tech1's #{name} host keys first (Vagrantfile, clone_lab_host_keys):" >&2
+            echo "  vagrant ssh #{name} -c \"sudo mkdir -p /vagrant/.vagrant/lab-host-keys && sudo tar -C /etc/ssh -czf $keys ssh_host_*\"" >&2
+            exit 1
+        fi
+        tar -C /etc/ssh -xzf "$keys"
+        chmod 600 /etc/ssh/ssh_host_*_key
+        chmod 644 /etc/ssh/ssh_host_*_key.pub
+        systemctl restart ssh
+    SHELL
+end
+
 Vagrant.configure("2") do |config|
 
   config.vm.box = "bento/ubuntu-24.04"
@@ -273,8 +367,45 @@ Vagrant.configure("2") do |config|
         # Disable the default SSH forwarding rule and enable a unique one
         dev.vm.network "forwarded_port", guest: 22, host: 5678
 
-        # Private network (shared with test VMs)
+        # Private network (shared with tech1's test VMs). It stays first: it
+        # is the address hostmanager writes for `otto.dev`.
         dev.vm.network "private_network", ip: "10.10.200.100"
+        # Each further bed: one NIC on its internal network, unconfigured
+        # (auto_config false; the address is the bed's namespace's, see
+        # scripts/bed_netns.py) at the MAC scripts/beds.py finds it by.
+        LAB_BEDS.drop(1).each do |bed|
+            dev.vm.network "private_network", ip: "10.10.200.100", auto_config: false,
+                virtualbox__intnet: bed[:mgmt], mac: bed[:dev_mac]
+        end
+        # ... and its network namespace on every boot (scripts/bed_netns.py up).
+        unless LAB_BEDS.drop(1).empty?
+            dev.vm.provision "shell", name: "dev-bed-netns", keep_color: true, inline: <<-SHELL
+                set -e
+                cat > /etc/systemd/system/otto-bed-netns@.service <<'EOF'
+[Unit]
+Description=otto lab bed %i: dev's network namespace on the bed's wire (scripts/bed_netns.py)
+Wants=network-online.target
+After=network-online.target systemd-resolved.service
+RequiresMountsFor=/vagrant
+
+# No ExecStop: tearing the namespace down under a running gate strands it, so
+# `down` is by hand (it refuses while anything runs inside). `up` is idempotent.
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 /vagrant/scripts/bed_netns.py up %i
+
+[Install]
+WantedBy=multi-user.target
+EOF
+                systemctl daemon-reload
+                for bed in #{LAB_BEDS.drop(1).map { |bed| bed[:name] }.join(" ")}; do
+                    systemctl enable "otto-bed-netns@${bed}.service"
+                    # start, never restart: a re-provision must not touch a live namespace
+                    systemctl start "otto-bed-netns@${bed}.service"                         || echo "otto-bed-netns@${bed} did not start: see journalctl -u otto-bed-netns@${bed}" >&2
+                done
+            SHELL
+        end
 
         # Grow the root LV before the Zephyr SDK/workspace downloads below run
         # it out of space — see grow_root_disk's own comment for the why/how.
@@ -564,26 +695,33 @@ Vagrant.configure("2") do |config|
     # `unix` lab host ids they serve. Identical provisioning (SSH + telnet + FTP
     # via provision_test_vm, plus docker via provision_docker), so the test suite
     # can lease whichever is free; only the name and private-network IP differ.
-    # Add a peer = one row here.
+    # Add a peer = one row here. One set per bed (LAB_BEDS, above): a second
+    # bed's VMs are named with its prefix (bed2-test1) and keep the address
+    # and the guest hostname (test1).
+    LAB_BEDS.each do |bed|
     {
-        "test1" => "10.10.200.11",
-        "test2" => "10.10.200.12",
-        "test3" => "10.10.200.13",
-    }.each do |name, ip|
-        config.vm.define name, autostart: false do |node|
-            node.vm.network "private_network", ip: ip
+        "test1" => 11,
+        "test2" => 12,
+        "test3" => 13,
+    }.each do |name, octet|
+        ip = "10.10.200.#{octet}"
+        config.vm.define "#{bed[:vm_prefix]}#{name}", autostart: false do |node|
+            lab_network(node, bed, ip)
             # Dedicated data-plane NIC (eth2). An *internal* network, not
             # host-only: no host adapter joins the wire, so a real
             # 192.168.1.0/24 LAN on the host can't clash and VirtualBox's
             # host-only range whitelist (/etc/vbox/networks.conf) is never
             # consulted. See provision_data_plane below for the full story.
+            # Each bed has its own wire, so both can use 192.168.1.x.
             node.vm.network "private_network",
-                ip: "192.168.1.#{ip.split('.').last}",
-                virtualbox__intnet: "otto-dataplane"
+                ip: "192.168.1.#{octet}",
+                virtualbox__intnet: bed[:dataplane]
             provision_test_vm(node, name)
             provision_data_plane(node, ip)
             provision_docker(node, name)
             provision_mysql(node, name)
+            keep_out_of_hosts_files(node, bed)
+            clone_lab_host_keys(node, bed, name)
 
             # test2's serial console, served by ser2net on test1 over a socat
             # null-modem across the lab network (see provision_console_host).
@@ -595,14 +733,20 @@ Vagrant.configure("2") do |config|
             # per-milestone-version guests behind this VM as hop. TCG
             # emulation + five resident guests need headroom beyond the
             # 1552 MB test-VM default (a provider block later in the
-            # define wins over provision_test_vm's).
-            if name == "test1"
+            # define wins over provision_test_vm's). A slim bed has no
+            # BusyBox guests, and sizes every VM from SLIM_BED_MEMORY.
+            if bed[:kind] == "slim"
+                node.vm.provider "virtualbox" do |vb|
+                    vb.memory = SLIM_BED_MEMORY.fetch(name)
+                end
+            elsif name == "test1"
                 node.vm.provider "virtualbox" do |vb|
                     vb.memory = 2560
                 end
                 provision_busybox_bed(node)
             end
         end
+    end
     end
 
     # Ubuntu VM that hosts a Zephyr instance under QEMU. otto reaches the
@@ -612,8 +756,15 @@ Vagrant.configure("2") do |config|
     # First provisioning is slow (~10+ min): the Zephyr SDK download is large
     # and the toolchain install runs an x86_64-zephyr-elf setup. After that,
     # `vagrant provision zephyr` re-runs only the changed steps.
-    config.vm.define "zephyr", autostart: false do |zephyr|
-        zephyr.vm.network "private_network", ip: "10.10.200.14"
+    #
+    # One per full bed (LAB_BEDS): a second bed's is bed2-zephyr, on its own
+    # internal networks at the same addresses. The body is not re-indented
+    # under the loop, to keep its history readable.
+    LAB_BEDS.select { |bed| bed[:kind] == "full" }.each do |bed|
+    config.vm.define "#{bed[:vm_prefix]}zephyr", autostart: false do |zephyr|
+        lab_network(zephyr, bed, "10.10.200.14")
+        keep_out_of_hosts_files(zephyr, bed)
+        clone_lab_host_keys(zephyr, bed, "zephyr")
 
         # Data-plane NIC (eth2, 192.168.1.14), same wire as the test peers:
         # test4 is the embedded lab's member on the shared data plane, so
@@ -621,7 +772,7 @@ Vagrant.configure("2") do |config|
         # there. Internal network — see the test-VM block's comment.
         zephyr.vm.network "private_network",
             ip: "192.168.1.14",
-            virtualbox__intnet: "otto-dataplane"
+            virtualbox__intnet: bed[:dataplane]
 
         # Standard SSH/telnet/FTP baseline (also sets the hostname). Lets otto
         # use this VM as the SSH hop to reach the Zephyr QEMU instance.
@@ -1511,6 +1662,7 @@ EOF
         SHELL
 
         provision_chaos_guest(zephyr)
+    end
     end
 
     # Lightweight playground VM for testing otto as a *user* would

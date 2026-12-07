@@ -147,6 +147,13 @@ AMBIENT_OPT_INS: "dict[str, str]" = {
         "from KMODCOV_KERNELS_DIR. Stripped, the default "
         "/home/vagrant/build/kmodcov-kernels is used"
     ),
+    "OTTO_BED": (
+        "the lab bed this run targets, `tech1` (default) or a second bed such as "
+        "`bed2` (scripts/beds.py); read by tests/_fixtures/bed_locks.py, which "
+        "keeps one lock directory per bed. Set by `scripts/bed_netns.py exec`, "
+        "which runs a command on a second bed's network. Stripped, a run on bed2 "
+        "would share tech1's host locks and stall behind a gate it cannot see"
+    ),
     "OTTO_INIT_TIMEOUT": (
         "the PRODUCT readiness default of every host family, embedded included "
         "(src/otto/host/session.py, resolve_init_timeout), spared so a "

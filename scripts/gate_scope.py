@@ -347,6 +347,7 @@ BED_SCRIPTS = frozenset(
         "scripts/_lab_document.py",
         "scripts/bed_lease.py",
         "scripts/bed_reap.py",
+        "scripts/bed_registry.py",
         "scripts/build_busybox_guest_images.py",
         "scripts/gate_stamp_common.py",
         "scripts/lab_health.py",
@@ -707,6 +708,28 @@ BED_GOALS = [
 ]
 """The lanes that take the bed lease, stamped: the tip runs the bed half (`coverage-bed`)
 when the diff reaches it (`bed_reach`), plus the diff's bed lanes and bed special rows."""
+_UNIX, _BUSYBOX, _EMBEDDED, _CHAOS = "unix", "busybox", "embedded", "chaos"
+BED_GOAL_LABS: "dict[str, frozenset[str]]" = {
+    # integration + e2e: the unix pool, the BusyBox rows (no marker of their own), the
+    # Zephyr rows and test4 (test_embedded_coverage_e2e, test_templating_e2e), ubu2404
+    # (test_probe_netcat_guest)
+    "coverage-bed": frozenset({_UNIX, _BUSYBOX, _EMBEDDED, _CHAOS}),
+    # tests/conformance/_bed.py: BED_LABS crossed, plus ubu2404 for the netcat contract
+    "conformance-bed": frozenset({_UNIX, _BUSYBOX, _EMBEDDED, _CHAOS}),
+    # test_host_stability_contract's BusyBox rows run beside the unix ones
+    "stability-unix": frozenset({_UNIX, _BUSYBOX}),
+    "stability-tunnel": frozenset({_UNIX}),
+    "stability-embedded": frozenset({_EMBEDDED}),
+    # the probe/monitor bb1350 captures and the quickstart-embedded set (hop test4)
+    "docs-captures-check": frozenset({_UNIX, _BUSYBOX, _EMBEDDED}),
+    "kmodcov": frozenset({_UNIX}),
+    # busybox_chaos_bed (bb1350) and test_reboot_chaos (ubu2404 behind test4)
+    "chaos": frozenset({_UNIX, _BUSYBOX, _CHAOS}),
+    "chaos-embedded": frozenset({_EMBEDDED}),
+}
+"""The labs each bed lane's tests reach: a bed serves the lane when its lab file declares
+every one (`scripts/beds.py`). A lane runs whole or not at all, so a lane that reaches any
+host a slim bed lacks needs a full bed; `make gate-tip` leaves it for one."""
 COMMIT_ONLY_GOALS = [
     "quick",
     "quick-guards",

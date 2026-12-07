@@ -321,7 +321,11 @@ TIMEOUT_CMD := timeout --foreground --kill-after=10s $(LANE_TIMEOUT)
 # its directory is the cell, its `labs` table the labs whose resources the
 # lease renders in otto's reservation format for `otto reservation check`. It is
 # a Jsonnet entry that otto renders (scripts/_lab_document.py), never raw JSON.
-LAB_FILE := tests/_fixtures/lab_data/tech1/lab.jsonnet
+# OTTO_BED names the bed (docs/contributing.md, "Two beds"; scripts/beds.py): tech1 by
+# default, a second bed from the environment of a run inside its network namespace
+# (`scripts/bed_netns.py exec bed2 -- make ...`), which the lease checks.
+OTTO_BED ?= tech1
+LAB_FILE := tests/_fixtures/lab_data/$(OTTO_BED)/lab.jsonnet
 BED_LEASE := uv run python scripts/bed_lease.py --lab $(LAB_FILE)
 bed_acquire = @$(BED_LEASE) acquire --pid $$PPID --purpose "$(1)"
 bed_release = @$(BED_LEASE) release --pid $$PPID $(1)
