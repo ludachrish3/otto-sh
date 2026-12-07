@@ -391,6 +391,35 @@ register_term_backend("my_term", MyTerm, host_families=frozenset({"unix"}), auth
 `TermContext` does not carry `user`; a backend that needs the session
 identity asks the manager it builds for `login_target_for(protocol=ctx.term)`.
 
+### Reporting the session's ends
+
+otto can ask a host where its own session arrives: the host's address and
+port, and the address the session came from. The answer is a
+{class}`~otto.host.SessionEnds`, from
+{meth}`~otto.host.RemoteHost.session_ends`. Behind NAT, a port forward or a
+hop, it differs from the lab's `ip` and port.
+
+A term reports its ends through one optional method,
+{meth}`~otto.host.connections.ConnectionManager.session_ends_command`. It
+returns a shell command, or `None` when the term cannot report them. The
+built-in `ssh` term prints `SSH_CONNECTION`. Every other term, yours
+included, returns `None` unless its class overrides the method, so a custom
+term keeps working without it.
+
+To report the ends, return a command that prints one line of four fields,
+the same form as `SSH_CONNECTION`: the client's address, the client's port,
+the host's address and the host's port.
+
+```python
+class MyTerm(ConnectionManager):
+    def session_ends_command(self) -> str | None:
+        return 'printf "%s\\n" "$MY_SESSION_ENDS"'
+```
+
+otto runs the command in the session's own shell, never with `sudo`, since
+`sudo` and `su` drop such variables. A failed command, an empty line or a
+line it cannot read means the ends are unknown.
+
 ### Proving it
 
 ```python

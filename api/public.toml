@@ -1737,6 +1737,12 @@ implementer = true
 positional = ["ctx"]
 why = "implementer-facing"
 
+[symbols."otto.host:ConnectionManager.session_ends_command"]
+implementer = true
+
+[symbols."otto.host:ConsoleRoute"]
+subclass = false
+
 [symbols."otto.host:Consume"]
 subclass = false
 positional = ["reason"]
@@ -1795,6 +1801,9 @@ why = "implementer-facing"
 # conforms but cannot be registered (docs/extend/custom-host-classes.md:341)
 [symbols."otto.host:ShellTool.resolved_stage_dir"]
 positional = ["host"]
+
+[symbols."otto.host:Dial"]
+subclass = false
 
 [symbols."otto.host:DockerContainerHost"]
 construct = false
@@ -2358,6 +2367,10 @@ subclass = false
 positional = ["match"]
 why = "the match is what the value is built from"
 
+[symbols."otto.host:RemoteHost.dial_port"]
+positional = ["term"]
+why = "the term is the subject the port is asked for"
+
 [symbols."otto.host:RemoteHost.exec"]
 positional = ["cmd"]
 why = "implementer-facing"
@@ -2409,6 +2422,9 @@ construct = false
 subclass = false
 
 [symbols."otto.host:RuntimeOnly"]
+subclass = false
+
+[symbols."otto.host:SessionEnds"]
 subclass = false
 
 [symbols."otto.host:SessionManager"]

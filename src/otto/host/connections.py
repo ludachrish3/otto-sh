@@ -96,6 +96,59 @@ class ConsoleEndpoint:
 
 
 @final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SessionEnds:
+    """The two ends of a host's login session, as the host itself sees them.
+
+    A term that can report them does so through
+    :meth:`ConnectionManager.session_ends_command`. Behind NAT, a port forward
+    or a hop, these differ from the lab's ``ip`` and port: they are where the
+    session really arrives.
+    """
+
+    server_address: str
+    """The host's own address that the session arrived on."""
+
+    server_port: int
+    """The host's port that the session arrived on."""
+
+    client_address: str
+    """The address the session came from, as the host sees it."""
+
+
+SSH_CONNECTION_COMMAND = 'printf "%s\\n" "${SSH_CONNECTION-}"'
+"""The command that prints ``SSH_CONNECTION`` in the session's own shell, or an empty line."""
+
+_SESSION_ENDS_FIELDS = 4
+"""``SSH_CONNECTION`` holds the client address, client port, server address and server port."""
+
+_PORTS = range(1, 65536)
+
+
+def parse_session_ends(output: str) -> SessionEnds | None:
+    """Read the session's ends from *output* in the form of ``SSH_CONNECTION``.
+
+    The form is four fields separated by whitespace: the client address, the
+    client port, the server address and the server port. Anything else, an
+    empty line included, gives ``None``. Both ports must be numbers from 1
+    to 65535. Addresses are kept as written, so an IPv6 pair stays intact.
+    """
+    fields = output.split()
+    if len(fields) != _SESSION_ENDS_FIELDS:
+        return None
+    client_address, client_port, server_address, server_port = fields
+    if not (client_port.isdigit() and server_port.isdigit()):
+        return None
+    if int(client_port) not in _PORTS or int(server_port) not in _PORTS:
+        return None
+    return SessionEnds(
+        server_address=server_address,
+        server_port=int(server_port),
+        client_address=client_address,
+    )
+
+
+@final
 @dataclass(frozen=True)
 class TermContext:
     """Construction inputs a host provides to build its connection backend.
@@ -827,6 +880,17 @@ class ConnectionManager:
     @term.setter
     def term(self, value: str) -> None:
         self._term = value
+
+    def session_ends_command(self) -> str | None:
+        """Return the command that prints this session's two ends, or ``None`` when the term cannot.
+
+        The command runs in the session's own shell, never elevated, and
+        prints one line that :func:`parse_session_ends` reads. Only the ssh
+        term has one: it prints ``SSH_CONNECTION``. Every other term, a custom
+        one registered with :func:`register_term_backend` included, returns
+        ``None`` unless its class overrides this method.
+        """
+        return SSH_CONNECTION_COMMAND if self._term == "ssh" else None
 
     def connect_allowance(self, *, term: str | None = None) -> float:
         """Seconds one session open on *term* waits, bounded, besides the readiness deadline.

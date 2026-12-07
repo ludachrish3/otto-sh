@@ -1995,6 +1995,7 @@ member	otto.host:ConnectionManager.login_target_for	method	sync	KO:protocol:-
 member	otto.host:ConnectionManager.proxy_hops	property:g--
 member	otto.host:ConnectionManager.release_allowance	method	sync	KO:term:N
 member	otto.host:ConnectionManager.retries_failed_open	method	sync	KO:term:N
+member	otto.host:ConnectionManager.session_ends_command	method	sync	-
 member	otto.host:ConnectionManager.sftp	method	coroutine	-
 member	otto.host:ConnectionManager.sftp_as	method	coroutine	KO:user:-
 member	otto.host:ConnectionManager.ssh	method	coroutine	-
@@ -2006,6 +2007,15 @@ member	otto.host:ConnectionManager.term	property:gs-
 member	otto.host:ConnectionManager.transport_cred_for	method	sync	KO:protocol:-
 member	otto.host:ConnectionManager.unforward_port	method	sync	KO:dest_port:-
 abstract	otto.host:ConnectionManager	-
+name	otto.host:ConsoleRoute	class
+mro	otto.host:ConsoleRoute	-
+call	otto.host:ConsoleRoute	sync	KO:server_id:- KO:dial:- KO:port:-
+member	otto.host:ConsoleRoute.__eq__	method	sync	PK:other:-
+member	otto.host:ConsoleRoute.__hash__	method	sync	-
+member	otto.host:ConsoleRoute.dial	field
+member	otto.host:ConsoleRoute.port	field
+member	otto.host:ConsoleRoute.server_id	field
+abstract	otto.host:ConsoleRoute	@final @manifest:subclass=false
 name	otto.host:Consume	class
 mro	otto.host:Consume	-
 call	otto.host:Consume	sync	PK:reason:-
@@ -2050,6 +2060,17 @@ member	otto.host:DevTool.takes_install_dir	attribute
 member	otto.host:DevTool.uninstall	method	coroutine	PK:host:-
 abstract	otto.host:DevTool	install is_installed stage uninstall
 name	otto.host:DevToolProvider	alias
+name	otto.host:Dial	class
+mro	otto.host:Dial	-
+call	otto.host:Dial	sync	KO:dialer:- KO:host_id:- KO:address:- KO:port:- KO:kind:-
+member	otto.host:Dial.__eq__	method	sync	PK:other:-
+member	otto.host:Dial.__hash__	method	sync	-
+member	otto.host:Dial.address	field
+member	otto.host:Dial.dialer	field
+member	otto.host:Dial.host_id	field
+member	otto.host:Dial.kind	field
+member	otto.host:Dial.port	field
+abstract	otto.host:Dial	@final @manifest:subclass=false
 name	otto.host:DockerContainerHost	class
 mro	otto.host:DockerContainerHost	{otto.host:PosixPrivilege} {otto.host:PosixFileOps} {otto.host:BaseHost}
 call	otto.host:DockerContainerHost	sync	@manifest:construct=false
@@ -2237,6 +2258,7 @@ member	otto.host:EmbeddedHost.configured_login_user	method	sync	-
 member	otto.host:EmbeddedHost.connections	property:g--
 member	otto.host:EmbeddedHost.console_endpoint	method	sync	-
 member	otto.host:EmbeddedHost.console_options	field
+member	otto.host:EmbeddedHost.console_route	method	sync	-
 member	otto.host:EmbeddedHost.coverage_dirs_clean	method	coroutine	KO:owner:N
 member	otto.host:EmbeddedHost.cp	method	coroutine	PK:src:- PK:dst:- KO:recursive:B:false
 member	otto.host:EmbeddedHost.creds	field
@@ -2244,6 +2266,7 @@ member	otto.host:EmbeddedHost.current_user	property:g--
 member	otto.host:EmbeddedHost.debug_log_globs	field
 member	otto.host:EmbeddedHost.default_dest_dir	field
 member	otto.host:EmbeddedHost.dev_tools	field
+member	otto.host:EmbeddedHost.dial_port	method	sync	PK:term:N
 member	otto.host:EmbeddedHost.element	field
 member	otto.host:EmbeddedHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:EmbeddedHost.exists	method	coroutine	PK:path:-
@@ -2311,6 +2334,8 @@ member	otto.host:EmbeddedHost.run	method	coroutine	PK:cmds:- KO:expects:N KO:tim
 member	otto.host:EmbeddedHost.run_login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:EmbeddedHost.run_logout	method	coroutine	-
 member	otto.host:EmbeddedHost.send	method	coroutine	PK:text:- KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
+member	otto.host:EmbeddedHost.session_dials	method	sync	-
+member	otto.host:EmbeddedHost.session_ends	method	coroutine	-
 member	otto.host:EmbeddedHost.session_setup	field
 member	otto.host:EmbeddedHost.shadowed_dev_tools	field
 member	otto.host:EmbeddedHost.shadowed_products	field
@@ -3183,12 +3208,14 @@ member	otto.host:RemoteHost.configured_login_user	method	sync	-
 member	otto.host:RemoteHost.connections	property:g--
 member	otto.host:RemoteHost.console_endpoint	method	sync	-
 member	otto.host:RemoteHost.console_options	field
+member	otto.host:RemoteHost.console_route	method	sync	-
 member	otto.host:RemoteHost.coverage_dirs_clean	method	coroutine	KO:owner:N
 member	otto.host:RemoteHost.creds	field
 member	otto.host:RemoteHost.current_user	property:g--
 member	otto.host:RemoteHost.debug_log_globs	field
 member	otto.host:RemoteHost.default_dest_dir	field
 member	otto.host:RemoteHost.dev_tools	field
+member	otto.host:RemoteHost.dial_port	method	sync	PK:term:N
 member	otto.host:RemoteHost.element	field
 member	otto.host:RemoteHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:RemoteHost.expect	method	coroutine	PK:pattern:- KO:timeout:F:0x1.e000000000000p+4
@@ -3246,6 +3273,8 @@ member	otto.host:RemoteHost.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeo
 member	otto.host:RemoteHost.run_login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:RemoteHost.run_logout	method	coroutine	-
 member	otto.host:RemoteHost.send	method	coroutine	PK:text:- KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
+member	otto.host:RemoteHost.session_dials	method	sync	-
+member	otto.host:RemoteHost.session_ends	method	coroutine	-
 member	otto.host:RemoteHost.session_setup	field
 member	otto.host:RemoteHost.shadowed_dev_tools	field
 member	otto.host:RemoteHost.shadowed_products	field
@@ -3307,6 +3336,15 @@ member	otto.host:RuntimeOnly.__hash__	method	sync	-
 member	otto.host:RuntimeOnly.reason	field
 member	otto.host:RuntimeOnly.supplied_by	field
 abstract	otto.host:RuntimeOnly	@final @manifest:subclass=false
+name	otto.host:SessionEnds	class
+mro	otto.host:SessionEnds	-
+call	otto.host:SessionEnds	sync	KO:server_address:- KO:server_port:- KO:client_address:-
+member	otto.host:SessionEnds.__eq__	method	sync	PK:other:-
+member	otto.host:SessionEnds.__hash__	method	sync	-
+member	otto.host:SessionEnds.client_address	field
+member	otto.host:SessionEnds.server_address	field
+member	otto.host:SessionEnds.server_port	field
+abstract	otto.host:SessionEnds	@final @manifest:subclass=false
 name	otto.host:SessionIdentity	enum
 mro	otto.host:SessionIdentity	@builtin:builtins.str
 enum	otto.host:SessionIdentity	as_user_scoped	S:"as_user\u0020scoped"
@@ -3589,6 +3627,7 @@ member	otto.host:UnixHost.configured_login_user	method	sync	-
 member	otto.host:UnixHost.connections	property:g--
 member	otto.host:UnixHost.console_endpoint	method	sync	-
 member	otto.host:UnixHost.console_options	field
+member	otto.host:UnixHost.console_route	method	sync	-
 member	otto.host:UnixHost.coverage_dirs_clean	method	coroutine	KO:owner:N
 member	otto.host:UnixHost.cp	method	coroutine	PK:src:- PK:dst:- KO:recursive:B:false
 member	otto.host:UnixHost.cred	method	sync	KO:login:-
@@ -3598,6 +3637,7 @@ member	otto.host:UnixHost.debug_log_globs	field
 member	otto.host:UnixHost.default_cred	property:g--
 member	otto.host:UnixHost.default_dest_dir	field
 member	otto.host:UnixHost.dev_tools	field
+member	otto.host:UnixHost.dial_port	method	sync	PK:term:N
 member	otto.host:UnixHost.docker_capable	field
 member	otto.host:UnixHost.docker_priority	field
 member	otto.host:UnixHost.element	field
@@ -3676,6 +3716,8 @@ member	otto.host:UnixHost.run_login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:UnixHost.run_logout	method	coroutine	-
 member	otto.host:UnixHost.scp_options	field
 member	otto.host:UnixHost.send	method	coroutine	PK:text:- KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
+member	otto.host:UnixHost.session_dials	method	sync	-
+member	otto.host:UnixHost.session_ends	method	coroutine	-
 member	otto.host:UnixHost.session_setup	field
 member	otto.host:UnixHost.sftp_options	field
 member	otto.host:UnixHost.shadowed_dev_tools	field
@@ -3923,6 +3965,7 @@ member	otto.host:ZephyrHost.configured_login_user	method	sync	-
 member	otto.host:ZephyrHost.connections	property:g--
 member	otto.host:ZephyrHost.console_endpoint	method	sync	-
 member	otto.host:ZephyrHost.console_options	field
+member	otto.host:ZephyrHost.console_route	method	sync	-
 member	otto.host:ZephyrHost.coverage_dirs_clean	method	coroutine	KO:owner:N
 member	otto.host:ZephyrHost.cp	method	coroutine	PK:src:- PK:dst:- KO:recursive:B:false
 member	otto.host:ZephyrHost.creds	field
@@ -3930,6 +3973,7 @@ member	otto.host:ZephyrHost.current_user	property:g--
 member	otto.host:ZephyrHost.debug_log_globs	field
 member	otto.host:ZephyrHost.default_dest_dir	field
 member	otto.host:ZephyrHost.dev_tools	field
+member	otto.host:ZephyrHost.dial_port	method	sync	PK:term:N
 member	otto.host:ZephyrHost.element	field
 member	otto.host:ZephyrHost.exec	method	coroutine	PK:cmd:- KO:expects:N KO:timeout:F:0x1.e000000000000p+4 KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal" KO:sudo:B:false KO:user:N KO:terminal:N KO:parse:N KO:_own:B:false
 member	otto.host:ZephyrHost.exists	method	coroutine	PK:path:-
@@ -3997,6 +4041,8 @@ member	otto.host:ZephyrHost.run	method	coroutine	PK:cmds:- KO:expects:N KO:timeo
 member	otto.host:ZephyrHost.run_login	method	coroutine	KO:user:N KO:force:B:false
 member	otto.host:ZephyrHost.run_logout	method	coroutine	-
 member	otto.host:ZephyrHost.send	method	coroutine	PK:text:- KO:log:E:{otto.logger:LogMode}:NORMAL=S:"normal"
+member	otto.host:ZephyrHost.session_dials	method	sync	-
+member	otto.host:ZephyrHost.session_ends	method	coroutine	-
 member	otto.host:ZephyrHost.session_setup	field
 member	otto.host:ZephyrHost.shadowed_dev_tools	field
 member	otto.host:ZephyrHost.shadowed_products	field
