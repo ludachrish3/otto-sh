@@ -498,6 +498,59 @@ class TestRootLogin:
         assert result.status is Status.Success, result.msg
         assert host._root_login_works is False
 
+    @pytest.mark.asyncio
+    async def test_a_refusal_suppressed_with_from_none_is_not_a_refused_login(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """A timeout raised ``from None`` while a refusal was being handled: the timeout speaks."""
+        from otto.host._asyncssh import asyncssh
+
+        host = _host(Cred(login=LOGIN, password="v"), Cred(login="root", password="r"))
+        box = Box()
+        box.install(monkeypatch, host)
+
+        def refuse() -> None:
+            raise asyncssh.PermissionDenied("an unrelated refusal")
+
+        async def ssh_as(*, user: str) -> Any:
+            try:
+                refuse()
+            except asyncssh.PermissionDenied:
+                raise TimeoutError("root's login timed out") from None
+
+        monkeypatch.setattr(host._connections, "ssh_as", ssh_as)
+        with pytest.raises(TimeoutError):
+            await host.put(_src(tmp_path), Path("/opt"), user="root")
+        assert box.root_runs == []
+        assert host._root_login_works is None
+
+    @pytest.mark.asyncio
+    async def test_a_hop_refusing_its_own_login_is_raised_not_read_as_roots(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """The hop is opened before root's login is tried: its refusal is the hop's."""
+        from otto.host._asyncssh import asyncssh
+
+        host = _host(Cred(login=LOGIN, password="v"), Cred(login="root", password="r"))
+        box = Box()
+        box.install(monkeypatch, host)
+        tried: list[str] = []
+
+        async def open_tunnel() -> None:
+            raise asyncssh.PermissionDenied("the hop refused its login")
+
+        async def ssh_as(*, user: str) -> Any:
+            tried.append(user)
+            return object()
+
+        monkeypatch.setattr(host._connections, "open_tunnel", open_tunnel)
+        monkeypatch.setattr(host._connections, "ssh_as", ssh_as)
+        with pytest.raises(asyncssh.PermissionDenied, match="hop"):
+            await host.put(_src(tmp_path), Path("/opt"), user="root")
+        assert tried == [], "root's login was tried before the hop was up"
+        assert box.root_runs == []
+        assert host._root_login_works is None
+
     @pytest.mark.parametrize(
         "failure",
         [ConnectionResetError("reset by peer"), RuntimeError("unexpected"), TimeoutError()],
