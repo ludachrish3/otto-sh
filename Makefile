@@ -119,17 +119,40 @@ COVERAGE_THRESHOLD := 96
 # at `--cov-fail-under=0`). tests/unit/test_coverage_floors.py pins both.
 CI_COVERAGE_THRESHOLD := 94.75
 
+# Worker count for the parallel leg of every lane that holds the bed lease
+# (#1727): the size of the Unix host pool the tests lease from
+# (tests/_fixtures/_host_pool.py's UNIX_POOL, three hosts) plus two, whatever
+# dev's CPU count. A bed test that leases a pool host in its body waits for it
+# inside the 180 s per-test timeout, so workers past what the bed can serve
+# only queue on the pool's flocks: at 12 vCPUs, `-n 13` timed coverage-bed's
+# test2 tests out. The two extra workers carry the work that holds no pool
+# host (the BusyBox and Zephyr guests' groups, the ungrouped tests). Measured
+# on coverage-bed's parallel leg at 5 workers, two gate runs: 471 s and 475 s,
+# against 1805 s and 1958 s of test time. The leg's largest xdist group,
+# docker_e2e, runs 431-438 s on one worker, so 5 workers already wait on that
+# group, and 4 would not (1805/4 = 451 s at best). conformance-bed is bound by
+# its BusyBox family lock instead (4 workers 1278 s, 12 workers 1371 s), and
+# the other lanes that rode `-n auto` were never measured past 4: at 4 CPUs
+# they go from 4 workers to 5. A lane whose own legs also run hostless tests
+# (coverage, coverage-integration, repeat, the nox lanes) runs them on the same
+# count, because they share the lease; a hostless lane an aggregator runs
+# under its lease (stability's stability-unit) keeps `-n auto`.
+# tests/unit/test_lane_invariants.py pins the number to the pool and every
+# bed lane to the variable. Override on the command line only:
+# `make conformance-bed BED_WORKERS=N` (the environment's value is ignored).
+BED_WORKERS := 5
+
 # Worker count for `make coverage`'s main pytest leg (coverage-python) and for
-# `coverage-bed`'s parallel leg (#797): one more than the CPU count, where
-# pytest's `-n auto` would use exactly the CPU count.
-# Much of that leg's e2e and integration time is spent waiting on lab-VM I/O, so
-# the extra worker overlaps that wait. Measured on a 4-CPU, 7 GB VM, main-leg
+# `coverage-bed`'s parallel leg (#797). Both hold the bed lease, so both run
+# BED_WORKERS; nothing hostless reads this. It was the CPU count plus one, the
+# extra worker overlapping lab-VM I/O: measured on a 4-CPU, 7 GB VM, main-leg
 # wall time over two runs per count: 4 workers 806 s (792/819), 5 workers 763 s
-# (777/749), 6 workers 745 s (749/742) -- but +2 left under 1 GB of RAM free,
-# too thin, so +1. Override with `make coverage COVERAGE_WORKERS=N` (a
-# command-line variable: the run is then not stamped — see `coverage`).
-# CPU count: nproc, else getconf, else sysctl (stock macOS has only the last two), else 1.
-COVERAGE_WORKERS ?= $(shell n=$$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1); echo $$((n + 1)))
+# (777/749), 6 workers 745 s (749/742), but 6 left under 1 GB of RAM free.
+# Override on the command line only, `make coverage COVERAGE_WORKERS=N` (the run
+# is then not stamped — see `coverage`). An exported value is ignored, as for
+# BED_WORKERS: the stamp sees only command-line overrides, and an environment
+# value would resize the run unseen.
+COVERAGE_WORKERS = $(BED_WORKERS)
 
 # Iteration count for `make repeat`. Override on the command line:
 #   make repeat COUNT=50
@@ -579,7 +602,7 @@ nox-integration: ## Run the unit + integration level tiers across all supported 
 	$(call bed_acquire,nox-integration)
 	$(call bed_reap)
 	@$(SAY) "nox: unit + integration tiers, all Pythons (x$(NOX_COUNT))"
-	@uv run nox -s tests_integration -- --count=$(NOX_COUNT) --repeat-scope=session $(call bed_fail)
+	@PYTEST_XDIST_AUTO_NUM_WORKERS=$(BED_WORKERS) uv run nox -s tests_integration -- --count=$(NOX_COUNT) --repeat-scope=session $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 
@@ -587,7 +610,7 @@ nox-unix: ## Run the Unix-VM integration suite (incl. multi-hop) across all supp
 	$(call bed_acquire,nox-unix)
 	$(call bed_reap)
 	@$(SAY) "nox: Unix-VM suite, all Pythons (x$(NOX_COUNT))"
-	@uv run nox -s tests_unix -- --count=$(NOX_COUNT) --repeat-scope=session $(call bed_fail)
+	@PYTEST_XDIST_AUTO_NUM_WORKERS=$(BED_WORKERS) uv run nox -s tests_unix -- --count=$(NOX_COUNT) --repeat-scope=session $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 
@@ -595,7 +618,7 @@ nox-embedded: ## Run the embedded (Zephyr) suite across all supported Pythons. R
 	$(call bed_acquire,nox-embedded)
 	$(call bed_reap)
 	@$(SAY) "nox: embedded/Zephyr suite, all Pythons (x$(NOX_COUNT))"
-	@uv run nox -s tests_embedded -- --count=$(NOX_COUNT) --repeat-scope=session $(call bed_fail)
+	@PYTEST_XDIST_AUTO_NUM_WORKERS=$(BED_WORKERS) uv run nox -s tests_embedded -- --count=$(NOX_COUNT) --repeat-scope=session $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 
@@ -679,7 +702,7 @@ nox: ## Run the full suite on the PRIMARY (3.10, the oldest supported interprete
 	$(call bed_acquire,nox)
 	$(call bed_reap)
 	@$(SAY) "nox: full suite on $(NOX_PRIMARY) + $(NOX_CANARY), trimmed hostless on $(NOX_MIDDLE) (x$(NOX_COUNT))"
-	@uv run nox -s tests_all-$(NOX_PRIMARY) tests_all-$(NOX_CANARY) $(foreach v,$(NOX_MIDDLE),tests_hostless_unit-$(v)) -- --count=$(NOX_COUNT) --repeat-scope=session $(call bed_fail)
+	@PYTEST_XDIST_AUTO_NUM_WORKERS=$(BED_WORKERS) uv run nox -s tests_all-$(NOX_PRIMARY) tests_all-$(NOX_CANARY) $(foreach v,$(NOX_MIDDLE),tests_hostless_unit-$(v)) -- --count=$(NOX_COUNT) --repeat-scope=session $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 
@@ -687,7 +710,7 @@ nox-release: $(COVAPP_DIST) ## (Build & Release) The release's canary bed leg: t
 	$(call bed_acquire,nox-release)
 	$(call bed_reap)
 	@$(SAY) "nox (release): the bed half on $(NOX_CANARY) (x$(NOX_COUNT))"
-	@uv run nox -s tests_bed-$(NOX_CANARY) -- --count=$(NOX_COUNT) --repeat-scope=session $(call bed_fail)
+	@PYTEST_XDIST_AUTO_NUM_WORKERS=$(BED_WORKERS) uv run nox -s tests_bed-$(NOX_CANARY) -- --count=$(NOX_COUNT) --repeat-scope=session $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 
@@ -695,7 +718,7 @@ nox-full: ## Run the FULL test suite (all environments) on 3.10 and every produc
 	$(call bed_acquire,nox-full)
 	$(call bed_reap)
 	@$(SAY) "nox: FULL matrix — every suite on 3.10, every product test on 3.11–3.14 (x$(NOX_COUNT))"
-	@uv run nox -s tests_all -- --count=$(NOX_COUNT) --repeat-scope=session $(call bed_fail)
+	@PYTEST_XDIST_AUTO_NUM_WORKERS=$(BED_WORKERS) uv run nox -s tests_all -- --count=$(NOX_COUNT) --repeat-scope=session $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 
@@ -1125,7 +1148,7 @@ coverage-integration: ## Run the unit + integration level tiers (tests/unit + te
 	$(call bed_acquire,coverage-integration)
 	$(call bed_reap)
 	@$(SAY) "pytest: tests/unit + tests/integration (no gate)"
-	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit tests/integration -m "not stability and not busybox and not conformance and not kmodcov and not release_proof and not serial_timing" $(call junitxml,coverage-integration) $(call bed_fail)
+	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit tests/integration -m "not stability and not busybox and not conformance and not kmodcov and not release_proof and not serial_timing" -n $(BED_WORKERS) $(call junitxml,coverage-integration) $(call bed_fail)
 	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit tests/integration -m "serial_timing and not stability and not busybox and not conformance and not kmodcov and not release_proof" -n0 --cov-append --cov-report=html $(call junitxml,coverage-integration-serial) $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
@@ -1173,7 +1196,7 @@ coverage-unix: ## Run the Unix-VM resource slice (incl. multi-hop) with a covera
 	$(call bed_acquire,coverage-unix)
 	$(call bed_reap)
 	@$(SAY) "pytest: Unix-VM slice, incl. multi-hop (no gate)"
-	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "$(M_UNIX) and not serial_timing" $(call junitxml,coverage-unix) $(call bed_fail)
+	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "$(M_UNIX) and not serial_timing" -n $(BED_WORKERS) $(call junitxml,coverage-unix) $(call bed_fail)
 	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "serial_timing and $(M_UNIX)" -n0 --cov-append --cov-report=html $(call junitxml,coverage-unix-serial) $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
@@ -1182,7 +1205,7 @@ coverage-embedded: ## Run the embedded (Zephyr) resource slice with a coverage r
 	$(call bed_acquire,coverage-embedded)
 	$(call bed_reap)
 	@$(SAY) "pytest: embedded/Zephyr slice (no gate)"
-	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "$(M_EMBEDDED)" --cov-report=html $(call junitxml,coverage-embedded) $(call bed_fail)
+	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "$(M_EMBEDDED)" -n $(BED_WORKERS) --cov-report=html $(call junitxml,coverage-embedded) $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 
@@ -1484,7 +1507,7 @@ conformance-bed: ## Run the host-contract conformance suite against the REAL BED
 	@$(SAY) "pytest: host-contract conformance, BED venue (real lab hosts, cells=$(CONFORMANCE_CELLS))"
 	@OTTO_CONFORMANCE_BED=1 OTTO_CONFORMANCE_CELLS=$(CONFORMANCE_CELLS) \
 	    timeout --foreground --kill-after=10s $(CONFORMANCE_BED_TIMEOUT) \
-	    uv run pytest -m "conformance" --no-cov $(call junitxml,conformance-bed); \
+	    uv run pytest -m "conformance" -n $(BED_WORKERS) --no-cov $(call junitxml,conformance-bed); \
 	  lane=$$?; $(call verify_matrix,schemas/support_matrix.json,scripts.collate_support_matrix,$(MATRIX_CANDIDATE)); verify=$$?; \
 	  rc=$$lane; [ $$rc -ne 0 ] || rc=$$verify; ( exit $$rc ) $(call bed_fail)
 	$(call bed_reap)
@@ -1701,6 +1724,7 @@ stability-unix: ## Real telnet/SSH soak against the Unix Vagrant VMs (incl. mult
 	$(call bed_reap)
 	@$(SAY) "pytest soak: real telnet/SSH on the Unix VMs (x$(STABILITY_UNIX_COUNT), leak detector on)"
 	@$(LEAK_DETECT) uv run pytest \
+	    -n $(BED_WORKERS) \
 	    tests/integration/host/test_app_shell_stability_integration.py \
 	    tests/integration/host/test_host_stability_contract.py \
 	    tests/integration/host/test_proxy_user_stability_integration.py \
@@ -1739,6 +1763,7 @@ stability-embedded: ## Cross-OS stability contract against real telnet/SSH targe
 	$(call bed_reap)
 	@$(SAY) "pytest soak: cross-OS contract incl. Zephyr (x$(STABILITY_EMBEDDED_COUNT), leak detector on)"
 	@$(LEAK_DETECT) uv run pytest \
+	    -n $(BED_WORKERS) \
 	    tests/integration/host/test_host_stability_contract.py \
 	    -m "stability and embedded and not chaos" \
 	    -p no:cacheprovider \
@@ -1760,6 +1785,7 @@ console-release-bed: ## Run the #386 console-release bed proof (`release_proof`-
 	$(call bed_reap)
 	@$(SAY) "pytest: #386 console-release bed proof"
 	@$(LEAK_DETECT) uv run pytest \
+	    -n $(BED_WORKERS) \
 	    tests/integration/host/test_console_release_bed.py \
 	    -m "release_proof and embedded" \
 	    -p no:randomly \
@@ -1773,7 +1799,7 @@ chaos: ## Tier-3 chaos lane, unix legs: interrupt/SIGKILL/reboot scenarios on a 
 	$(call bed_acquire,chaos)
 	$(call bed_reap)
 	@$(SAY) "pytest chaos: tier-3 scenarios on the live bed (unix legs, leak detector on)"
-	@$(LEAK_DETECT) uv run nox -s chaos $(call bed_fail)
+	@$(LEAK_DETECT) PYTEST_XDIST_AUTO_NUM_WORKERS=$(BED_WORKERS) uv run nox -s chaos $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 
@@ -1781,7 +1807,7 @@ chaos-embedded: ## Tier-3 chaos lane, zephyr console leg (console-client-death).
 	$(call bed_acquire,chaos-embedded)
 	$(call bed_reap)
 	@$(SAY) "pytest chaos: zephyr console scenarios (leak detector on)"
-	@$(LEAK_DETECT) uv run nox -s chaos_embedded $(call bed_fail)
+	@$(LEAK_DETECT) PYTEST_XDIST_AUTO_NUM_WORKERS=$(BED_WORKERS) uv run nox -s chaos_embedded $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 
@@ -1845,6 +1871,7 @@ repeat: ## Run the full local suite (unit + integration + e2e) under pytest-repe
 	$(call bed_reap)
 	@$(SAY) "pytest soak: full local suite, no browser (x$(COUNT), leak detector on)"
 	@$(LEAK_DETECT) uv run pytest \
+	    -n $(BED_WORKERS) \
 	    tests/unit tests/integration tests/e2e \
 	    -m "not browser and not chaos and not busybox and not conformance and not kmodcov and not release_proof and not serial_timing" \
 	    --count=$(COUNT) \

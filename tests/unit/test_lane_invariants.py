@@ -93,6 +93,7 @@ from noxfile import (
 )
 from scripts import gate_scope as gs
 from scripts.gate_stamp_common import test_roots as pyproject_testpaths
+from tests._fixtures._host_pool import UNIX_POOL
 from tests._fixtures.make_recipes import is_commented_recipe, makefile_live_recipe
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.test_tier_marker_invariants import (
@@ -2763,6 +2764,76 @@ def test_every_bed_target_dry_runs_to_valid_shell(target: str) -> None:
             ["bash", "-n"], input=dry.stdout, capture_output=True, text=True, check=False
         )
         assert parsed.returncode == 0, (target, extra, parsed.stderr)
+
+
+_BED_SIZED = ("-n $(BED_WORKERS)", "-n $(COVERAGE_WORKERS)", "-n0")
+"""How a pytest leg under the bed lease names its workers: the bed's count, or none."""
+_BED_SIZED_NOX = "PYTEST_XDIST_AUTO_NUM_WORKERS=$(BED_WORKERS) uv run nox"
+"""A nox session's `-n auto` legs read xdist's variable; its serial legs pass `-n0`."""
+_BED_SIZED_EXEMPT = {"quick": "-n $(QUICK_WORKERS)"}
+"""`quick` decides at run time whether it is a bed run, and its min(4, nproc) is 4 either way."""
+
+
+def bed_worker_gaps(steps_by_target: "dict[str, list[str]]") -> "list[str]":
+    """Return each pytest or nox run under the bed lease that sizes its workers from the CPUs.
+
+    #1727: pyproject's `-n auto` and a CPU count both grow with dev's CPUs, and a bed test
+    that leases a pool host in its body waits for it inside its own timeout, so the extra
+    workers only queue on the pool's flocks (`-n 13` at 12 vCPUs timed coverage-bed out).
+    """
+    nox_variable = _BED_SIZED_NOX.removesuffix(" uv run nox")
+    gaps: "list[str]" = []
+    for target, steps in steps_by_target.items():
+        exempt = [_BED_SIZED_EXEMPT[target]] if target in _BED_SIZED_EXEMPT else []
+        sized = (*_BED_SIZED, *exempt)
+        for step in steps:
+            for leg in re.findall(r"uv run pytest\b(.*?)(?=;|&&|\|\||$)", step):
+                if not any(token in leg for token in sized):
+                    shown = leg.strip()[:80]
+                    gaps.append(f"{target}: a pytest leg with no bed worker count: {shown}")
+            if step.count("uv run nox") != step.count(_BED_SIZED_NOX):
+                gaps.append(f"{target}: a nox run without {nox_variable}")
+    return gaps
+
+
+def test_every_bed_lane_sizes_its_workers_from_the_bed_not_the_cpus() -> None:
+    steps = {target: _logical_steps(target) for target in _bed_targets_in_the_makefile()}
+    assert bed_worker_gaps(steps) == []
+
+
+def test_the_bed_worker_scanner_flags_a_cpu_sized_leg() -> None:
+    assert bed_worker_gaps(
+        {
+            "a": ["@uv run pytest -m x -n $(BED_WORKERS) $(call bed_fail)"],
+            "b": ["@uv run pytest -m y $(call bed_fail)", "@uv run pytest -m z -n0"],
+            "c": ["@uv run nox -s tests_bed -- --count=1"],
+            "d": [f"@$(LEAK_DETECT) {_BED_SIZED_NOX} -s chaos"],
+            "quick": ["@uv run pytest $(PATHS) -n $(QUICK_WORKERS)"],
+            "e": ["@uv run pytest $(PATHS) -n $(QUICK_WORKERS)"],
+        }
+    ) == [
+        "b: a pytest leg with no bed worker count: -m y $(call bed_fail)",
+        "c: a nox run without PYTEST_XDIST_AUTO_NUM_WORKERS=$(BED_WORKERS)",
+        "e: a pytest leg with no bed worker count: $(PATHS) -n $(QUICK_WORKERS)",
+    ]
+
+
+def test_the_bed_worker_count_is_the_unix_pool_plus_two() -> None:
+    """BED_WORKERS is a literal, because a `$(shell)` probe would run under every `make -n`
+    here. So this pins it: one worker per pool host plus two for the work that leases none.
+    A pool change reds here, and the Makefile comment above BED_WORKERS has the timings to
+    re-measure against."""
+    declared = re.findall(r"^BED_WORKERS\s*:?=\s*(\S+)\s*$", _MAKEFILE_TEXT, flags=re.MULTILINE)
+    assert declared == [str(len(UNIX_POOL) + 2)], declared
+
+
+def test_the_coverage_lanes_run_the_bed_worker_count() -> None:
+    """The guard above accepts `-n $(COVERAGE_WORKERS)` as bed-sized, so pin what it is:
+    the bed's count, and a plain `=`, so an exported value cannot resize a stamped run."""
+    declared = re.findall(
+        r"^COVERAGE_WORKERS\s*([?:]?=)\s*(.*?)\s*$", _MAKEFILE_TEXT, flags=re.MULTILINE
+    )
+    assert declared == [("=", "$(BED_WORKERS)")], declared
 
 
 @pytest.mark.parametrize("target", REAPED_TARGETS)
