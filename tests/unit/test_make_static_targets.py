@@ -85,6 +85,30 @@ def test_land_is_the_documented_steps_in_order():
     ]
 
 
+def test_land_draft_pushes_first_then_gates_beside_ci():
+    """The pushed draft's CI runs its lanes while gate-tip runs (#1733); a ready pull request
+    is refused before the push, since CI would hold its lanes until the gate anyway."""
+    prereqs, recipe = _rule(_MAKEFILE, "land-draft")
+    assert prereqs == []
+    assert [line.strip() for line in recipe] == [
+        (
+            '@b="$$(git branch --show-current)"; [ -n "$$b" ] && [ "$$b" != main ] || '
+            '{ echo "land-draft: run on a feature branch (main takes no direct push)" >&2; '
+            "exit 1; }"
+        ),
+        (
+            '@[ "$$(gh pr view --json isDraft -q .isDraft 2>/dev/null)" != false ] || '
+            "{ echo \"land-draft: this branch's pull request is ready for review, and CI holds a "
+            "ready pull request's lanes until its gate: run make land\" >&2; exit 1; }"
+        ),
+        '@GATE_DRAFT_PUSH=1 git push -u origin "$$(git branch --show-current)"',
+        "@gh pr view --json url -q .url >/dev/null 2>&1 || gh pr create --draft --fill",
+        "@$(MAKE) gate-tip",
+        "@$(MAKE) gate-status",
+    ]
+    assert re.search(r"^\.PHONY:.*\sland-draft(\s|$)", _MAKEFILE, re.MULTILINE)
+
+
 def test_check_vocabulary_runs_exactly_the_guard_ci_runs_uninstrumented_and_serial():
     guard = "tests/unit/test_vocabulary_guard.py"
     assert (CHECKOUT_ROOT / guard).is_file(), "a rename must move the target with it"

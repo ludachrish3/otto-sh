@@ -1,8 +1,12 @@
-"""CI's admission job, the release guard and the nightly dashboard soak.
+"""CI's two admission jobs, the release guard and the nightly dashboard soak.
 
-``gate-admission`` is CI's first job: on a pull request it waits for the
-``local-gate`` commit status the local gate posted for the head, and every
-other job ``needs:`` it, so no validation runs for a head nobody gated.
+``gate-admission`` is the required check: on every pull request it waits for the
+``local-gate`` commit status the local gate posted for the head, and every other
+required context is a certificate that needs it, so no required check turns
+green on a head nobody gated. ``ci-admission`` is what the lanes need: it admits
+a draft from this repository at once, so the lanes run beside the local gate,
+and waits for the status on any other pull request
+(``docs/superpowers/specs/2026-12-06-draft-pr-hostless-ci-design.md``).
 """
 
 import json
@@ -34,12 +38,38 @@ def _required() -> list[str]:
 
 AWAITS = "env.AWAIT_LOCAL_GATE == 'true'"
 SKIPS = "env.AWAIT_LOCAL_GATE != 'true'"
+GATE = local_gate_status.ADMISSION_JOB
+LANES_GATE = local_gate_status.CI_ADMISSION_JOB
+ADMISSIONS = {GATE, LANES_GATE}
+PR_NOT_DEPENDABOT = (
+    "github.event_name == 'pull_request'"
+    f" && github.event.pull_request.user.login != '{local_gate_status.DEPENDABOT}'"
+)
+DRAFT_HERE = (
+    "github.event.pull_request.draft"
+    " && github.event.pull_request.head.repo.full_name == github.repository"
+)
+"""A draft pull request from a branch of this repository: a fork's draft gets no ungated run."""
+CERTIFICATES_OF_THE_GATE = {
+    "hostless-primary",
+    "hostless-canary",
+    "hostless-interior",
+    "import-budget",
+    "lane-certificate",
+}
+"""Every job that needs ``gate-admission``, besides the failure report."""
 
 
-def test_gate_admission_runs_on_every_event_and_polls_only_when_it_awaits_the_status():
-    job = CI["jobs"]["gate-admission"]
+def _needs(job: dict) -> "list[str]":
+    needs = job.get("needs", [])
+    return [needs] if isinstance(needs, str) else needs
+
+
+@pytest.mark.parametrize("job_id", sorted(ADMISSIONS))
+def test_an_admission_runs_on_every_event_and_polls_only_when_it_awaits_the_status(job_id):
+    job = CI["jobs"][job_id]
     assert "if" not in job
-    assert job["timeout-minutes"] == 8
+    assert "needs" not in job
     assert job["permissions"] == {"statuses": "read", "contents": "read"}
     assert job["env"]["GH_TOKEN"] == "${{ github.token }}"
     polling = [s for s in job["steps"] if "local_gate_status.py await" in s.get("run", "")]
@@ -54,33 +84,125 @@ def test_gate_admission_runs_on_every_event_and_polls_only_when_it_awaits_the_st
     }
     noop = [s for s in job["steps"] if s.get("if") == SKIPS]
     assert len(noop) == 1
+    conditions = [s["if"] for s in job["steps"]]
+    assert conditions == [SKIPS] + [AWAITS] * (len(conditions) - 1)
 
 
-def test_only_a_pull_request_dependabot_did_not_author_awaits_the_status():
-    """One expression decides whether admission waits, and every step reads it.
+def test_gate_admission_awaits_the_status_on_every_pull_request_dependabot_did_not_author():
+    """Draft or not: what the required check accepts never depends on draft-ness.
 
     A Dependabot head is admitted without the wait so CI judges the bump; the
     ruleset's own ``local-gate`` requirement still stops it merging ungated. The
     test reads the pull request's author: ``github.actor`` names whoever
     triggered the event.
     """
-    job = CI["jobs"]["gate-admission"]
-    decision = job["env"]["AWAIT_LOCAL_GATE"]
-    assert decision == (
-        "${{ github.event_name == 'pull_request'"
-        f" && github.event.pull_request.user.login != '{local_gate_status.DEPENDABOT}' }}}}"
-    )
+    decision = CI["jobs"][GATE]["env"]["AWAIT_LOCAL_GATE"]
+    assert decision == f"${{{{ {PR_NOT_DEPENDABOT} }}}}"
+    assert "draft" not in decision
     assert "github.actor" not in decision
-    conditions = [s["if"] for s in job["steps"]]
-    assert conditions == [SKIPS] + [AWAITS] * (len(conditions) - 1)
     assert "local-gate" in _required()
+    assert GATE in _required()
+    assert LANES_GATE not in _required()
 
 
-def test_every_validation_job_needs_the_admission_job():
+def test_ci_admission_lets_a_draft_from_this_repository_through_and_awaits_every_other_pr():
+    decision = CI["jobs"][LANES_GATE]["env"]["AWAIT_LOCAL_GATE"]
+    assert decision == f"${{{{ {PR_NOT_DEPENDABOT} && !({DRAFT_HERE}) }}}}"
+    assert CI["jobs"][LANES_GATE]["timeout-minutes"] == 8
+
+
+def test_gate_admission_waits_longer_on_the_same_draft_test_and_within_its_limit():
+    """The draft test is spelt three times (``timeout-minutes`` cannot read env); one string.
+
+    The wait (polls x interval) fits inside the job's limit with room for checkout and
+    setup, so a gate that comes too late fails with the remedy instead of a cancel.
+    """
+    job = CI["jobs"][GATE]
+    assert job["env"]["DRAFT_WAIT"] == f"${{{{ {DRAFT_HERE} }}}}"
+    assert job["timeout-minutes"] == f"${{{{ ({DRAFT_HERE}) && 110 || 8 }}}}"
+    (polling,) = [s for s in job["steps"] if "local_gate_status.py await" in s.get("run", "")]
+    run = polling["run"]
+    assert 'wait="--attempts 30 --interval 10"' in run
+    assert 'if [ "$DRAFT_WAIT" = true ]; then wait="--attempts 100 --interval 60"; fi' in run
+    assert run.rstrip().endswith(" $wait")
+    assert 100 * 60 / 60 + 5 <= 110
+    assert 30 * 10 / 60 + 2 <= 8
+
+
+def test_every_lane_needs_ci_admission_and_only_the_certificates_need_gate_admission():
+    """Re-running gate-admission re-runs its dependents: certificates only, never a lane."""
     for job_id, job in CI["jobs"].items():
-        if job_id == "gate-admission":
+        if job_id in ADMISSIONS:
             continue
-        assert "gate-admission" in job["needs"], job_id
+        assert LANES_GATE in _needs(job), job_id
+    needing_gate = {job_id for job_id, job in CI["jobs"].items() if GATE in _needs(job)}
+    assert needing_gate == CERTIFICATES_OF_THE_GATE | {"report-failure"}
+
+
+@pytest.mark.parametrize("job_id", sorted(CERTIFICATES_OF_THE_GATE))
+def test_a_certificate_always_runs_and_fails_unless_both_admissions_succeeded(job_id):
+    job = CI["jobs"][job_id]
+    assert job["if"] == "always()"
+    assert _needs(job)[:2] == [GATE, LANES_GATE]
+    (step,) = job["steps"]
+    run = step["run"]
+    if job_id == "lane-certificate":
+        assert step["env"]["NEEDS"] == "${{ toJSON(needs) }}"
+        assert '.["gate-admission"].result == "success"' in run
+        assert '.["ci-admission"].result == "success"' in run
+    else:
+        assert run.startswith(
+            'test "${{ needs.gate-admission.result }}" = success'
+            ' && test "${{ needs.ci-admission.result }}" = success && '
+        )
+
+
+def test_every_required_context_a_ci_job_produces_comes_from_a_certificate_of_the_gate():
+    """A lane's own check is never required: on a draft it passes before the local gate."""
+    required = set(_required()) - {"local-gate", local_gate_status.OWNER_APPROVAL, GATE}
+    for job_id, job in CI["jobs"].items():
+        produced = set(_expand(job_id, job)) & required
+        if produced:
+            assert job_id in CERTIFICATES_OF_THE_GATE, (job_id, produced)
+
+
+def test_the_lane_certificate_names_each_lane_s_required_contexts_and_the_lanes_do_not():
+    cert = CI["jobs"]["lane-certificate"]
+    rows = matrix_rows(cert)
+    lanes = {row["lane"] for row in rows}
+    assert set(_needs(cert)) == ADMISSIONS | lanes
+    assert cert["strategy"]["fail-fast"] is False
+    assert cert["permissions"] == {}
+    assert cert["timeout-minutes"] == 5
+    for row in rows:
+        assert row["context"] in _required(), row
+        lane = CI["jobs"][row["lane"]]
+        assert row["context"] not in _expand(row["lane"], lane), row
+    by_lane: "dict[str, list[str]]" = {}
+    for row in rows:
+        by_lane.setdefault(row["lane"], []).append(row["context"])
+    # each lane's rows are its own names, less the -lane infix
+    for lane_id, contexts in by_lane.items():
+        names = [n.replace("-lane", "", 1) for n in _expand(lane_id, CI["jobs"][lane_id])]
+        assert sorted(names) == sorted(contexts), lane_id
+    (step,) = cert["steps"]
+    assert step["env"]["LANE"] == "${{ matrix.lane }}"
+    assert step["run"] == (
+        'jq -e --arg lane "$LANE" '
+        '\'.["gate-admission"].result == "success" and .["ci-admission"].result == "success"'
+        ' and .[$lane].result == "success"\' <<<"$NEEDS"'
+    )
+
+
+def test_the_lane_certificate_needs_exactly_its_rows_lanes_and_no_check_name_is_spelt_twice():
+    """A lane dropped from ``needs:`` would read as null and fail closed, but a lane in
+    ``needs:`` with no row would certify nothing; and two jobs giving one check name
+    would leave the required check ambiguous."""
+    cert = CI["jobs"]["lane-certificate"]
+    lanes = {row["lane"] for row in matrix_rows(cert)}
+    assert set(_needs(cert)) - ADMISSIONS == lanes
+    names = [name for job_id, job in CI["jobs"].items() for name in _expand(job_id, job)]
+    assert len(names) == len(set(names)), sorted(n for n in names if names.count(n) > 1)
 
 
 MAIN_ONLY_REPORT = "failure() && github.ref == 'refs/heads/main'"
@@ -94,8 +216,8 @@ def test_an_issue_is_filed_only_for_a_failed_run_on_main(workflow):
     assert workflow["jobs"]["report-failure"]["if"] == MAIN_ONLY_REPORT
 
 
-def test_report_failure_waits_for_the_admission_job():
-    assert "gate-admission" in CI["jobs"]["report-failure"]["needs"]
+def test_report_failure_waits_for_both_admission_jobs():
+    assert set(CI["jobs"]["report-failure"]["needs"]) >= ADMISSIONS
 
 
 def test_every_required_context_but_the_status_and_the_approval_is_a_declared_job():
@@ -250,17 +372,17 @@ LEG_JOBS = [
 CERTIFICATES = {
     "hostless-primary": (
         ["tests_hostless-3.10"],
-        ["gate-admission", "tests-primary", "coverage-hostless"],
+        ["gate-admission", "ci-admission", "tests-primary", "coverage-hostless"],
         "repeat-primary",
     ),
     "hostless-canary": (
         ["tests_hostless-3.14"],
-        ["gate-admission", "tests-canary"],
+        ["gate-admission", "ci-admission", "tests-canary"],
         "repeat-canary",
     ),
     "hostless-interior": (
         ["tests_hostless-3.11", "tests_hostless-3.12", "tests_hostless-3.13"],
-        ["gate-admission", "tests"],
+        ["gate-admission", "ci-admission", "tests"],
         "repeat-interior",
     ),
 }
@@ -347,7 +469,7 @@ def test_the_primary_legs_check_the_data_file_then_upload_it_and_the_fold_downlo
     ]
     assert not any("upload-artifact" in s.get("uses", "") for s in canary["steps"])
     fold = CI["jobs"]["coverage-hostless"]
-    assert fold["needs"] == ["gate-admission", "tests-primary"]
+    assert fold["needs"] == ["ci-admission", "tests-primary"]
     download = next(s for s in fold["steps"] if s.get("uses") == "actions/download-artifact@v8")
     assert download["with"] == {"pattern": "coverage-*", "path": "reports/coverage/hostless"}
     fold_runs = [s.get("run", "") for s in fold["steps"]]
@@ -388,7 +510,7 @@ def _step_runs(job: dict) -> "list[str]":
 
 def test_the_budget_scope_job_asks_gate_scope_and_the_delta_s_base_tag_verb_and_names_no_path():
     job = CI["jobs"]["budget-scope"]
-    assert job["needs"] == ["gate-admission"]
+    assert job["needs"] == ["ci-admission"]
     assert "if" not in job, "the certificate needs its answer on every event"
     assert set(job["outputs"]) == {"run", "tag", "base", "head"}
     checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout"))
@@ -407,7 +529,7 @@ def test_the_budget_scope_job_asks_gate_scope_and_the_delta_s_base_tag_verb_and_
 
 def test_the_budget_legs_run_only_when_the_scope_job_says_so_and_never_fail_fast():
     job = CI["jobs"]["import-budget-delta"]
-    assert job["needs"] == ["gate-admission", "budget-scope"]
+    assert job["needs"] == ["ci-admission", "budget-scope"]
     assert job["if"] == "needs.budget-scope.outputs.run == 'true'"
     assert job["strategy"]["fail-fast"] is False
     assert job["strategy"]["matrix"]["python"] == ["3.10", "3.11", "3.12", "3.13", "3.14"]
@@ -454,12 +576,13 @@ def test_the_budget_legs_run_only_when_the_scope_job_says_so_and_never_fail_fast
 
 def test_the_budget_certificate_is_required_always_runs_and_accepts_a_skipped_leg():
     job = CI["jobs"]["import-budget"]
-    assert job["needs"] == ["gate-admission", "budget-scope", "import-budget-delta"]
+    assert job["needs"] == ["gate-admission", "ci-admission", "budget-scope", "import-budget-delta"]
     assert job["if"] == "always()"
     assert job["timeout-minutes"] == 5
     (step,) = job["steps"]
     assert step["run"] == (
         'test "${{ needs.gate-admission.result }}" = success'
+        ' && test "${{ needs.ci-admission.result }}" = success'
         ' && test "${{ needs.budget-scope.result }}" = success'
         ' && { test "${{ needs.import-budget-delta.result }}" = success'
         ' || test "${{ needs.import-budget-delta.result }}" = skipped; }'

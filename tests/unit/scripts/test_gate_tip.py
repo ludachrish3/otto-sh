@@ -2191,7 +2191,7 @@ class TestLease:
     def test_the_runner_is_the_lease_taker_the_census_names(self, monkeypatch, tmp_path):
         from tests.unit.test_lane_invariants import LEASE_INSIDE
 
-        assert LEASE_INSIDE == ["gate-tip", "land"]
+        assert LEASE_INSIDE == ["gate-tip", "land", "land-draft"]
         monkeypatch.undo()
         purposes = []
         monkeypatch.setattr("scripts.bed_lease.load_cell", lambda lab, root: object())
@@ -2732,9 +2732,77 @@ def test_an_unstamped_branch_tip_is_refused_with_the_remedy(monkeypatch, tmp_pat
     expected = gt.refusal_lines(
         plan, gt.missing_stamps(repo, plan), ref="refs/heads/x", who="gate-tip"
     )
+    expected.append(gt.DRAFT_PUSH_HINT)
     assert err.getvalue() == "\n".join(expected) + "\n", "origin's push names no other remote"
     assert f"run: make gate-tip   (on commit {tip[:12]}), then push again." in err.getvalue()
     assert runner.calls == [], "no live check runs for a refused push"
+
+
+def test_the_refusal_names_the_draft_opt_in():
+    assert gt.DRAFT_PUSH_HINT == (
+        "a draft pull request's branch may push before its gate: GATE_DRAFT_PUSH=1 git push "
+        "(CI runs its hostless jobs; gate-admission waits for make gate-tip, then make gate-status)"
+    )
+
+
+def test_a_draft_push_passes_an_unstamped_tip_and_still_runs_the_history_check(
+    monkeypatch, tmp_path
+):
+    repo, _bare_repo, remote_sha, tip = _published(tmp_path)
+    err = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", err)
+    runner = FakeRunner()
+    opts = gt.Options(repo=repo, runner=runner, draft=True, out=io.StringIO())
+    assert gt.pre_push(opts, _branch("refs/heads/x", tip)) == 0
+    assert err.getvalue() == ""
+    plan = gs.plan(repo, remote_sha, tip)
+    missing = gt.missing_stamps(repo, plan)
+    assert missing, "a tests-leaf tip owes stamped lanes"
+    said = opts.out.getvalue().splitlines()
+    assert said == [
+        f"gate-tip: {line}" for line in gt.draft_push_lines(plan, missing, ref="refs/heads/x")
+    ]
+    assert said[0].startswith(f"gate-tip: refs/heads/x ({tip[:12]}) pushed before its gate")
+    assert said[1:] == [f"gate-tip:   {m.lane}: {m.reason}" for m in missing]
+    assert [c[0] for c in runner.calls] == [f"make check-breaking RANGE={remote_sha}..{tip}"]
+
+
+def test_a_draft_push_still_refuses_main_before_any_fetch(monkeypatch, tmp_path):
+    repo = _repo(tmp_path)
+    fetched = []
+    monkeypatch.setattr(gt, "fetch_main", lambda *a: fetched.append(a))
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    text = f"refs/heads/main {A} refs/heads/main {B}\n"
+    assert gt.pre_push(gt.Options(repo=repo, draft=True), text) == 1
+    assert fetched == []
+
+
+def test_a_draft_push_still_refuses_a_dirty_tree(monkeypatch, tmp_path):
+    repo, _bare_repo, _remote_sha, tip = _published(tmp_path)
+    (repo / "tracked.txt").write_text("dirty")
+    err = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", err)
+    runner = FakeRunner()
+    opts = gt.Options(repo=repo, runner=runner, draft=True, out=io.StringIO())
+    assert gt.pre_push(opts, _branch("refs/heads/x", tip)) == 1
+    assert "the check reads the tree on disk" in err.getvalue()
+    assert runner.calls == []
+
+
+@pytest.mark.parametrize(
+    ("value", "draft"), [("1", True), ("0", False), ("yes", False), (None, False)]
+)
+def test_only_gate_draft_push_1_is_the_opt_in(monkeypatch, tmp_path, value, draft):
+    repo = _repo(tmp_path)
+    seen = []
+    monkeypatch.setattr(gt, "pre_push", lambda opts, text: seen.append(opts) or 0)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    if value is None:
+        monkeypatch.delenv(gt.DRAFT_PUSH_ENV, raising=False)
+    else:
+        monkeypatch.setenv(gt.DRAFT_PUSH_ENV, value)
+    assert gt.main(["--repo", str(repo), "--pre-push"]) == 0
+    assert seen[0].draft is draft
 
 
 def test_a_push_to_another_remote_names_the_remote_the_remedy_does_not_plan_against(

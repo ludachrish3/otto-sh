@@ -2551,7 +2551,7 @@ BED_TARGETS_AGGREGATORS = [
     "all",
 ]
 """Targets that run bed targets with `$(MAKE)`: they hold the lease across them."""
-LEASE_INSIDE = ["gate-tip", "land"]
+LEASE_INSIDE = ["gate-tip", "land", "land-draft"]
 """Targets whose script takes the lease itself, for the bed lanes it runs.
 
 Pinned in test_gate_tip.py.
