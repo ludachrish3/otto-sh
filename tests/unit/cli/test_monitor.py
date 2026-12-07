@@ -18,6 +18,7 @@ import pytest
 import typer
 
 from otto.cli.monitor import monitor_app
+from otto.monitor.errors import CollectionStoppedError
 from otto.monitor.live import LiveReport
 from otto.reservations import ReservationGateResult
 from tests._fixtures.dispatch import DispatchRunner
@@ -150,21 +151,16 @@ class TestIntervalOption:
         assert run_live.await_args.kwargs["interval"] == 0.5
 
 
-# ── The archive line ─────────────────────────────────────────────────────────
+# ── The completion line ──────────────────────────────────────────────────────
 
 
-class TestArchiveReport:
-    def test_a_db_run_logs_where_the_session_was_archived(self, tmp_path, run_live, caplog):
+class TestCompletionLine:
+    def test_the_cli_logs_no_completion_line_of_its_own(self, tmp_path, run_live, caplog):
+        """``run_live`` is the one owner of the line naming what a run wrote."""
         db = tmp_path / "m.db"
         run_live.return_value = _report(db)
         with caplog.at_level(logging.INFO, logger="otto.cli.monitor"):
             result = _invoke(["--live", "--db", str(db)])
-        assert result.exit_code == 0, result.output
-        assert f"Monitor session sess-1 archived to {db}" in caplog.text
-
-    def test_a_run_without_db_logs_no_archive(self, run_live, caplog):
-        with caplog.at_level(logging.INFO, logger="otto.cli.monitor"):
-            result = _invoke(["--live"])
         assert result.exit_code == 0, result.output
         assert "archived" not in caplog.text
 
@@ -272,3 +268,112 @@ class TestLiveOpensTheLabLikeEveryLiveCommand:
         assert result.exit_code == 0, result.output
         assert preamble == ["cli_session"]
         reservation.evaluate.assert_not_called()
+
+
+# ── --duration, --no-dashboard, --export ─────────────────────────────────────
+
+
+class TestTimedHeadlessExport:
+    def test_duration_flag_reaches_run_live(self, run_live):
+        result = _invoke(["--live", "--duration", "30"])
+        assert result.exit_code == 0, result.output
+        assert run_live.await_args.kwargs["duration"] == 30.0
+
+    def test_no_dashboard_and_export_reach_run_live(self, tmp_path, run_live):
+        out = tmp_path / "m.json"
+        result = _invoke(["--live", "--no-dashboard", "--export", str(out)])
+        assert result.exit_code == 0, result.output
+        assert run_live.await_args.kwargs["dashboard"] is False
+        assert run_live.await_args.kwargs["export"] == out
+
+    @pytest.mark.parametrize("value", ["0", "nan"])
+    def test_invalid_duration_exits_2_naming_flag(self, value):
+        result = _invoke(["--live", "--duration", value])
+        assert result.exit_code == 2, result.output
+        assert "Invalid value for --duration" in _flat(result.output)
+
+    def test_export_db_suffix_exits_2_naming_export(self, tmp_path, run_live):
+        """The library refuses the name (after its lab checks); the leaf spells it ``--export``."""
+        from otto.monitor.errors import MonitorInputError
+
+        run_live.side_effect = MonitorInputError(
+            "m.db has an archive name; the export is JSON", field="export"
+        )
+        result = _invoke(["--live", "--export", str(tmp_path / "m.db")])
+        assert result.exit_code == 2, result.output
+        assert "Invalid value for --export" in _flat(result.output)
+        assert "the export is JSON" in _flat(result.output)
+
+    def test_collection_stopped_exits_1_without_repeating_the_error(self, run_live):
+        run_live.side_effect = CollectionStoppedError("collection stopped: OSError('boom')")
+        result = _invoke(["--live", "--no-dashboard"])
+        assert result.exit_code == 1, result.output
+        assert not isinstance(result.exception, CollectionStoppedError)
+        out = _flat(result.output)
+        assert out == "collection stopped before the run ended (see the error above)"
+        assert "boom" not in out
+
+    def test_review_conversion_headless_skips_projects(self, tmp_path, monkeypatch, serve_review):
+        src = tmp_path / "m.json"
+        src.write_text("{}")
+        out = tmp_path / "o.json"
+
+        def boom():
+            raise AssertionError("get_projects must not run")
+
+        monkeypatch.setattr("otto.declared.get_projects", boom)
+        result = _invoke([str(src), "--no-dashboard", "--export", str(out), "--duration", "5"])
+        assert result.exit_code == 0, result.output
+        assert serve_review.await_args.kwargs == {
+            "path": src,
+            "projects": [],
+            "dashboard": False,
+            "export": out,
+            "duration": 5.0,
+        }
+
+
+class TestReservationRunWarning:
+    @pytest.fixture
+    def gate_report(self, monkeypatch):
+        report = MagicMock()
+        res = MagicMock()
+        res.evaluate.return_value = ReservationGateResult(
+            checked=True, skipped=False, warning=None, report=report
+        )
+
+        def lab_session(ctx, spec):
+            del spec
+            ctx.meta["otto_reservation"] = res
+
+        monkeypatch.setattr("otto.cli.invoke.ensure_lab_session", lab_session)
+        return report
+
+    def test_reservation_run_warning_called_with_duration(self, gate_report, run_live):
+        order = []
+        run_live.side_effect = lambda **_: order.append("run") or _report()
+
+        def warn(**kw):
+            order.append("warn")
+            assert kw == {"report": gate_report, "run_seconds": 90.0}
+
+        with patch("otto.reservations.check.announce_run_outlasts", warn):
+            result = _invoke(["--live", "--duration", "90"])
+        assert result.exit_code == 0, result.output
+        assert order == ["warn", "run"]
+
+    def test_no_reservation_warning_without_duration(self, gate_report, run_live):
+        warn = MagicMock()
+        with patch("otto.reservations.check.announce_run_outlasts", warn):
+            result = _invoke(["--live"])
+        assert result.exit_code == 0, result.output
+        warn.assert_not_called()
+
+    def test_invalid_duration_is_refused_before_the_warning(self, gate_report, run_live):
+        warn = MagicMock()
+        with patch("otto.reservations.check.announce_run_outlasts", warn):
+            result = _invoke(["--live", "--duration", "-1"])
+        assert result.exit_code == 2, result.output
+        assert "Invalid value for --duration" in _flat(result.output)
+        warn.assert_not_called()
+        run_live.assert_not_awaited()

@@ -69,7 +69,7 @@ if TYPE_CHECKING:
     from ..labs.loader import Lab
     from ..params import RecordedOptions
     from ..pre_lab_scope import OfferScope, PreLabReason, ScopeRecord
-    from ..reservations.check import ReservationBackendError
+    from ..reservations.check import ReservationBackendError, ReservationGateResult
     from ..result import Result
     from ..run_context import OttoContext
     from ..session.errors import InstructionInactiveError, LabBuildError, ProjectSelectionError
@@ -1769,7 +1769,7 @@ def _inactive_flag_reason(reason: "PreLabReason", normalized_name: str, labs: li
     return _inactive_reason_text(reason, normalized_name, labs, switch="--exclude-projects")
 
 
-def present_reservation_gate(ctx: typer.Context) -> None:
+def present_reservation_gate(ctx: typer.Context) -> "ReservationGateResult | None":
     """Evaluate the active reservation gate (if any) and present its warning.
 
     Reads ``ctx.meta["otto_reservation"]`` — a no-op when absent (e.g. a
@@ -1787,16 +1787,19 @@ def present_reservation_gate(ctx: typer.Context) -> None:
     ``MissingReservationError`` (raised by ``evaluate()`` when a required
     resource isn't held) is not caught here — it propagates to the caller
     unchanged, exactly as it did before this adapter existed.
+
+    Returns the gate's result, or ``None`` when there was no gate to ask.
     """
     res = ctx.meta.get("otto_reservation")
     if res is None:
-        return
+        return None
     outcome = res.evaluate()
     if outcome.warning:
         from rich import print as rprint
         from rich.text import Text
 
         rprint(Text.assemble((outcome.warning, "bold red")))
+    return outcome
 
 
 def ensure_lab_session(ctx: typer.Context, spec: "CommandSpec") -> None:
@@ -1835,7 +1838,9 @@ def ensure_lab_session(ctx: typer.Context, spec: "CommandSpec") -> None:
         get_context().policy.output_dir = output_dir
 
 
-def open_live_lab(ctx: typer.Context, spec: "CommandSpec", *, gate: bool) -> None:
+def open_live_lab(
+    ctx: typer.Context, spec: "CommandSpec", *, gate: bool
+) -> "ReservationGateResult | None":
     """Open a live lab for one command: session and lab, the refusals, the gate.
 
     The ONE sequence every command that reaches lab hosts runs, in this order:
@@ -1853,6 +1858,9 @@ def open_live_lab(ctx: typer.Context, spec: "CommandSpec", *, gate: bool) -> Non
     ``otto monitor --live`` (registered ``gate=False`` so its review branch,
     a local file, is exempt) always gates. The dry-run seam is not part of
     this sequence; :func:`command_preamble` runs it after, for every command.
+
+    Returns what :func:`present_reservation_gate` returned: the gate's result,
+    or ``None`` when *gate* is false or there was no gate to ask.
     """
     ensure_lab_session(ctx, spec)
     refuse_inactive_owner(ctx, spec)
@@ -1862,7 +1870,8 @@ def open_live_lab(ctx: typer.Context, spec: "CommandSpec", *, gate: bool) -> Non
             from ..run_context import get_context
 
             get_context().require_targets()
-        present_reservation_gate(ctx)
+        return present_reservation_gate(ctx)
+    return None
 
 
 def refuse_inactive_owner(inner_ctx: typer.Context, spec: "CommandSpec") -> None:

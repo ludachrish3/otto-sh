@@ -161,3 +161,65 @@ def test_check_reservations_returns_the_report_when_covered():
     )
     assert report.covered
     assert [(r.resource, r.held) for r in report.rows] == [("rack1", True)]
+
+
+# ── ending_within: the one window decision ──────────────────────────────────
+
+
+def _ending_report(held, *, needed=("rack3",), others=None):
+    backend = _CountingBackend(held, others=others)
+    return build_report(
+        lab=_lab(*needed), username="alice", backend=backend, host_ids=["h1"], now=NOW
+    )
+
+
+def test_expiring_is_ending_within_the_five_minute_window():
+    from otto.reservations.check import EXPIRY_WARNING_WINDOW
+
+    report = _ending_report(
+        {
+            "rack3": NOW + timedelta(minutes=1),
+            "rack4": NOW + timedelta(minutes=5),
+            "rack5": NOW + timedelta(minutes=6),
+            "rack6": NOW + timedelta(minutes=2),
+        },
+        needed=("rack3", "rack4", "rack5", "rack6"),
+    )
+    assert report.expiring == report.ending_within(delta=EXPIRY_WARNING_WINDOW, now=NOW)
+    assert [r.resource for r in report.expiring] == ["rack3", "rack6", "rack4"]
+
+
+def test_ending_within_latest_end_per_resource():
+    class _TwoRows(_CountingBackend):
+        def fetch_reservations(self, username, *, start=None, end=None):
+            return [
+                Reservation(user=username, resource="rack3", end=NOW + timedelta(minutes=1)),
+                Reservation(user=username, resource="rack3", end=NOW + timedelta(minutes=90)),
+            ]
+
+    report = build_report(
+        lab=_lab("rack3"), username="alice", backend=_TwoRows({}), host_ids=["h1"], now=NOW
+    )
+    assert report.ending_within(delta=timedelta(minutes=10), now=NOW) == []
+    [only] = report.ending_within(delta=timedelta(minutes=120), now=NOW)
+    assert only.end == NOW + timedelta(minutes=90)
+
+
+def test_ending_within_inclusive_at_boundary():
+    report = _ending_report({"rack3": NOW + timedelta(minutes=10)})
+    assert len(report.ending_within(delta=timedelta(minutes=10), now=NOW)) == 1
+    assert report.ending_within(delta=timedelta(minutes=10) - timedelta(seconds=1), now=NOW) == []
+
+
+def test_open_ended_never_ends_within():
+    report = _ending_report({"rack3": None})
+    assert report.held_needed
+    assert report.ending_within(delta=timedelta(days=3650), now=NOW) == []
+    assert report.expiring == []
+
+
+def test_held_needed_is_the_users_needed_bookings_only():
+    report = _ending_report(
+        {"rack3": None, "unrelated": None}, needed=("rack3",), others={"rack3": "bob"}
+    )
+    assert [r.resource for r in report.held_needed] == ["rack3"]

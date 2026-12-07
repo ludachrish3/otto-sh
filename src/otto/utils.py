@@ -281,6 +281,25 @@ def is_under(path: PurePath, base: PurePath) -> bool:
     return path == base or base in path.parents
 
 
+def _current_umask() -> int:
+    """Return the process umask without changing it, where the platform allows.
+
+    Linux reports it in ``/proc/self/status``. Elsewhere the only reading is
+    ``os.umask``'s set-and-restore, which leaves a brief window in which
+    another thread's file creation would see umask 0o077, never a wider one.
+    """
+    try:
+        with Path("/proc/self/status").open(encoding="ascii") as status:
+            for line in status:
+                if line.startswith("Umask:"):
+                    return int(line.split()[1], 8)
+    except (OSError, ValueError, IndexError):
+        pass
+    previous = os.umask(0o077)
+    os.umask(previous)
+    return previous
+
+
 def atomic_write_bytes(
     path: Path,
     payload: bytes,
@@ -288,6 +307,7 @@ def atomic_write_bytes(
     preserve: "os.stat_result | None" = None,
     pending: "set[str] | None" = None,
     exclusive: bool = False,
+    follow_umask: bool = False,
 ) -> None:
     """Replace *path*'s content with *payload*: a reader sees the old file or the new, never a mix.
 
@@ -305,6 +325,12 @@ def atomic_write_bytes(
     the original file's ``stat``, is given: then its mode is kept, and its
     owner too when this process is root.
 
+    *follow_umask*: for a file written for other people and tools (an
+    export), not a private one. A new file gets the mode ``open()`` would
+    give it (``0o666`` less the process umask), and an existing one keeps its
+    own mode (and owner when root), as writing it in place would: an
+    overwrite never tightens it. *preserve*, when given, wins.
+
     *pending*: a set the temporary's name sits in while it exists, for a
     caller that may leave by ``os._exit`` mid-write and must remove the
     temporary first (``otto.config.completion_cache``).
@@ -321,6 +347,12 @@ def atomic_write_bytes(
     import tempfile  # off the import path of the many modules that never write a file
 
     target = Path(os.path.realpath(path))
+    mode: "int | None" = None
+    if preserve is None and follow_umask:
+        try:
+            preserve = target.stat()
+        except FileNotFoundError:
+            mode = 0o666 & ~_current_umask()
     fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
     if pending is not None:
         pending.add(tmp_name)
@@ -330,6 +362,8 @@ def atomic_write_bytes(
             while view:
                 view = view[os.write(fd, view) :]
             os.fsync(fd)
+            if mode is not None:
+                os.fchmod(fd, mode)
             if preserve is not None:
                 os.fchmod(fd, preserve.st_mode & 0o7777)
                 if os.geteuid() == 0:
@@ -467,6 +501,45 @@ def validate_interval(*, seconds: float) -> float:
             "taxed by the polling itself."
         )
     return seconds
+
+
+MAX_DURATION_SECONDS: float = 366 * 24 * 3600
+"""The longest run a monitor duration may name: one year (a leap year's worth)."""
+
+
+def validate_duration(*, seconds: float) -> float:
+    """Return *seconds*, or raise ``ValueError`` if it is not a usable run length.
+
+    The one home for the refusal's wording. A duration must be finite, above
+    zero and at most :data:`MAX_DURATION_SECONDS`. Like
+    :func:`validate_interval` it names no flag: each caller wraps the text in
+    its own field-named error.
+    """
+    if not math.isfinite(seconds) or seconds <= 0 or seconds > MAX_DURATION_SECONDS:
+        raise ValueError(
+            "duration must be a finite number of seconds above 0 and at most one year, "
+            f"got {seconds}"
+        )
+    return seconds
+
+
+def run_length_text(seconds: float) -> str:
+    """Render a run length compactly, the one way every line that names one says it.
+
+    Under a minute as given, else in whole minutes or hours and minutes.
+
+    >>> from otto.utils import run_length_text
+    >>> run_length_text(0.5), run_length_text(45), run_length_text(600), run_length_text(5400)
+    ('0.5s', '45s', '10m', '1h30m')
+    """
+    if seconds < 60:  # noqa: PLR2004 — a minute
+        return f"{max(0.0, seconds):g}s"
+    total = round(seconds)
+    hours, rest = divmod(total, 3600)
+    minutes, secs = divmod(rest, 60)
+    if hours:
+        return f"{hours}h{minutes:02d}m" if minutes else f"{hours}h"
+    return f"{minutes}m{secs:02d}s" if secs else f"{minutes}m"
 
 
 def compile_host_pattern(text: str) -> "re.Pattern[str]":

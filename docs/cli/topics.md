@@ -90,6 +90,7 @@ tunnel/portability
 
 monitor/live
 monitor/review
+monitor/export-format
 monitor/dashboard
 monitor/serving
 monitor/tls-certificates

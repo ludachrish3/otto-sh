@@ -152,6 +152,7 @@ from otto.link.manage import (
 from otto.monitor.archive_edit import ArchiveLockedError
 from otto.monitor.db import UnsupportedDBError
 from otto.monitor.errors import (
+    CollectionStoppedError,
     DashboardBuildMissingError,
     MonitorInputError,
     MonitorTlsError,
@@ -242,6 +243,7 @@ CASES: list[tuple[type[BaseException], type[BaseException]]] = [
     (ReviewSourceError, Exception),
     (NoMonitorableHostsError, Exception),
     (MonitorTlsError, Exception),
+    (CollectionStoppedError, Exception),
     (CoverageToolVersionError, RuntimeError),
     (CoverageConfigError, ValueError),
     (CoverageNotInstrumentedError, ValueError),
@@ -395,6 +397,9 @@ DELIBERATELY_ROOTLESS: frozenset[type[BaseException]] = frozenset(
         ReviewSourceError,
         NoMonitorableHostsError,
         MonitorTlsError,
+        # A live run's collection that died: a run outcome, not an input,
+        # and otto's own, never a stdlib type a caller was already catching.
+        CollectionStoppedError,
         # A revert that found the event in another state than it expected
         # (#929): otto's own compare-then-write verdict, answered as a 409 by
         # the dashboard route, never a stdlib type a caller was already catching.

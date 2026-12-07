@@ -4,7 +4,7 @@ The library-facing gate (:class:`~otto.reservations.ReservationGate` and its
 ``evaluate()`` outcome matrix) is tested separately in ``test_gate.py``.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -208,7 +208,7 @@ class TestCheckReservations:
             def backend_name(self):
                 return "capable"
 
-        with pytest.raises(MissingReservationError, match="held by: alice until 15:30"):
+        with pytest.raises(MissingReservationError, match="held by: alice until 2026-09-07 15:30"):
             check_reservations(lab=lab, username="bob", backend=Capable(username="bob"))
 
     def test_refusal_renders_the_holder_end_in_the_viewers_local_zone(self, pin_timezone):
@@ -221,7 +221,8 @@ class TestCheckReservations:
         wrong hour. The UTC+14 pin is what keeps this from being vacuous on a
         UTC machine.
 
-        Mutation: drop ``.astimezone()`` from ``_describe_holders`` and this
+        The end is a fixed past day, so the holder line carries its date. Mutation: drop the
+        ``.astimezone()`` from ``_local_clock`` and this
         reads 15:30.
         """
         pin_timezone("Pacific/Kiritimati")
@@ -239,7 +240,7 @@ class TestCheckReservations:
                 return "capable"
 
         # 15:30 UTC is 05:30 the next morning at UTC+14.
-        with pytest.raises(MissingReservationError, match="held by: alice until 05:30"):
+        with pytest.raises(MissingReservationError, match="held by: alice until 2026-09-08 05:30"):
             check_reservations(lab=lab, username="bob", backend=Capable(username="bob"))
 
     def test_refusal_says_unknown_without_the_capability(self):
@@ -474,3 +475,15 @@ def test_the_element_owner_is_the_slug_not_the_written_name():
     lab = Lab(name="rig", hosts={"cab": cab})
     origins = required_resource_origins(lab=lab)
     assert ResourceOrigin("chassis-a-lock", "element", "chassis-a") in origins
+
+
+def test_describe_holders_shows_bare_clock_on_the_same_local_day(pin_timezone):
+    """With ``now`` on the end's local day the holder line is ``HH:MM`` alone."""
+    from otto.reservations.check import _describe_holders
+
+    pin_timezone("UTC")
+    end = datetime(2026, 9, 7, 15, 30, tzinfo=timezone.utc)
+    now = datetime(2026, 9, 7, 9, 0, tzinfo=timezone.utc)
+    holders = [Reservation(user="alice", resource="rack3", end=end)]
+    assert _describe_holders(holders, now=now) == "alice until 15:30"
+    assert _describe_holders(holders, now=now + timedelta(days=1)) == "alice until 2026-09-07 15:30"

@@ -19,6 +19,7 @@ sshd rather than calling the handler.
 
 import asyncio
 import contextlib
+import contextvars
 import functools
 import importlib
 import inspect
@@ -1172,6 +1173,10 @@ class _ForcedAbandon(Exception):  # noqa: N818 — see _InterruptedCommand: inte
     """Internal: the force event fired while awaiting a lifecycle stage."""
 
 
+class _ForcedStop(Exception):  # noqa: N818 — internal control-flow signal, never leaves run_command()
+    """Internal: a stop the body began itself ran past its deadline, and was forced."""
+
+
 class _CommandRun:
     """Two-stage interrupt state machine for a single command invocation.
 
@@ -1190,6 +1195,33 @@ class _CommandRun:
         self._force = asyncio.Event()
         self._deadline_handle: "asyncio.TimerHandle | None" = None
         self._body: "asyncio.Task[Any] | None" = None
+        self._loop: "asyncio.AbstractEventLoop | None" = None
+
+    def _arm_deadline(self) -> None:
+        """Start the teardown deadline, whose expiry sets the force event; once per run.
+
+        The one arm, whichever stop started the teardown: a first signal, an
+        external cancellation, or the body's own stop
+        (:func:`arm_stop_deadline`). A later stop keeps the deadline the
+        first one set, so the teardown's bound is never extended.
+        """
+        if self._deadline_handle is None:
+            self._deadline_handle = asyncio.get_running_loop().call_later(
+                self.teardown_deadline, self._on_deadline
+            )
+
+    def _on_deadline(self) -> None:
+        """Force the stop once the teardown deadline ran out, naming the bound and its lever.
+
+        The one place a deadline-forced stop is reported, whichever stop armed
+        it. A second signal forces the stop too, but that is the person's
+        choice and names no deadline.
+        """
+        logger.warning(
+            f"otto: cleanup overran the teardown deadline ({self.teardown_deadline:g} s) "
+            "and was forced; raise OTTO_TEARDOWN_DEADLINE to give it longer"
+        )
+        self._force.set()
 
     def _on_signal(self, signum: int) -> None:
         """Loop-callback signal entry: first → graceful, repeat → force."""
@@ -1197,9 +1229,7 @@ class _CommandRun:
             self.interrupted = signum
             if self._body is not None:
                 self._body.cancel()
-            self._deadline_handle = asyncio.get_running_loop().call_later(
-                self.teardown_deadline, self._force.set
-            )
+            self._arm_deadline()
             # Best-effort status line, emitted LAST: closed/broken stderr
             # (e.g. BrokenPipeError on a closed pipe) must never break
             # interrupt handling — cancellation and the deadline are already
@@ -1256,10 +1286,15 @@ class _CommandRun:
         # ``otto.host.loop_owner.LOOP_LABELS``: that import is kept off every
         # command's path (the import budget), and only a HostLoopError reads it.
         label = f"the {getattr(coro, '__qualname__', 'command')} command's loop"
-        self._body = asyncio.ensure_future(coro)
+        self._loop = loop
         result: Any = None
         body_error: "BaseException | None" = None
+        active: "contextvars.Token[_CommandRun | None] | None" = None
         try:
+            # Before the body's task exists: it copies the context at creation, so
+            # the body and every task it spawns see this run (arm_stop_deadline).
+            active = _ACTIVE_RUN.set(self)
+            self._body = asyncio.ensure_future(coro)
             try:
                 result = await self._race_force(self._body)
             except asyncio.CancelledError as exc:
@@ -1292,9 +1327,7 @@ class _CommandRun:
                     # the external cancellation captured in body_error below
                     # is what ultimately propagates, and only AFTER the
                     # sweep has had its chance to run.
-                    self._deadline_handle = asyncio.get_running_loop().call_later(
-                        self.teardown_deadline, self._force.set
-                    )
+                    self._arm_deadline()
                     self._body.cancel()
                     with contextlib.suppress(BaseException):
                         await self._race_force(self._body)
@@ -1318,11 +1351,64 @@ class _CommandRun:
                 self._deadline_handle.cancel()
             for signum in installed:
                 loop.remove_signal_handler(signum)
-        if body_error is not None:
+            if active is not None:
+                _ACTIVE_RUN.reset(active)
+        # Precedence: the body's own error (an external cancellation included),
+        # then a signal, then a forced stop the body began itself. An error
+        # that is a run's outcome rather than its failure yields to a signal.
+        if body_error is not None and not (
+            self.interrupted is not None and yields_to_signal(body_error)
+        ):
             raise body_error
         if self.interrupted is not None:
             raise _InterruptedCommand(self.interrupted, self.forced)
+        if self.forced:
+            raise _ForcedStop
         return result  # type: ignore[no-any-return]  # None only reachable on the raise paths above
+
+
+def yields_to_signal(exc: BaseException) -> bool:
+    """Whether *exc*, raised by a command body, gives way to a signal that stops the run.
+
+    The one reader of the marker: an exception class that sets
+    ``yields_to_signal = True`` describes how a run ended (a timed monitor
+    run whose collection died) rather than a failure the person must see
+    over their own interrupt. When a signal lands while the lifecycle is
+    still cleaning up after such an error, :func:`run_command` exits with
+    the signal's status (``128 + signum``) instead. Every other body error
+    keeps its precedence over a signal.
+    """
+    return getattr(type(exc), "yields_to_signal", False) is True
+
+
+_ACTIVE_RUN: "contextvars.ContextVar[_CommandRun | None]" = contextvars.ContextVar(
+    "otto_command_run", default=None
+)
+
+
+def arm_stop_deadline() -> None:
+    """Bound the stop a command body has begun itself by the teardown deadline.
+
+    For a body that ends on its own terms (a timed run that ran out) and
+    now cleans up: the deadline a first signal arms starts now, without
+    recording a signal or cancelling the body. If it expires, the run is
+    forced exactly as after a signal, and :func:`run_command` exits with
+    status 1 once the force-exit hooks have run. A signal that arrives
+    meanwhile is still the exit cause (``128 + signum``). Calling it again
+    neither re-arms nor moves the deadline.
+
+    Outside a :func:`run_command` run on the running loop (a library caller
+    with its own loop) it does nothing.
+    """
+    run = _ACTIVE_RUN.get()
+    if run is None:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    if run._loop is loop:  # noqa: SLF001 — module-private collaborator
+        run._arm_deadline()  # noqa: SLF001 — module-private collaborator
 
 
 def run_command(
@@ -1345,7 +1431,11 @@ def run_command(
     shutdown (``atexit`` handlers do not run; the log listener is flushed
     first, bounded). A further SIGINT that lands once the command has given
     the signal back, while the loop is still returning, exits the same way:
-    the same status, and after a forced abandon the same hooks.
+    the same status, and after a forced abandon the same hooks. A stop the
+    body began itself and bounded with :func:`arm_stop_deadline` that runs
+    past the deadline is forced the same way and exits with status 1, or
+    130 when a SIGINT lands while its loop is still returning. A stop the
+    deadline forced logs one WARNING naming ``OTTO_TEARDOWN_DEADLINE``.
     With no explicit *teardown_deadline*, it reads the
     installed run policy's, which the run filled from
     ``OTTO_TEARDOWN_DEADLINE`` when it was prepared (10 s when no policy is
@@ -1376,14 +1466,20 @@ def run_command(
         return asyncio.run(ctrl._main(coro))  # noqa: SLF001 (_main is test-visible seam, required for tier-1 state machine testing)
     except _InterruptedCommand as exc:
         _exit_interrupted(exc.signum, forced=exc.forced)
+    except _ForcedStop:
+        _exit_with(1, forced=True)
     except (KeyboardInterrupt, RuntimeError) as exc:
-        if ctrl.interrupted is None or not _is_late_interrupt(exc):
+        if (ctrl.interrupted is None and not ctrl.forced) or not _is_late_interrupt(exc):
             raise
         # ``_main`` had given its handlers back and finished. The status is
         # the one the first signal announced, and a forced run is still owed
         # its hooks: after a forced abandon this interrupt lands while
-        # asyncio unwinds the abandoned body.
-        _exit_interrupted(ctrl.interrupted, forced=ctrl.forced)
+        # asyncio unwinds the abandoned body. A forced stop the body began
+        # itself recorded no signal, so this interrupt is the first: SIGINT's.
+        _exit_interrupted(
+            ctrl.interrupted if ctrl.interrupted is not None else signal.SIGINT,
+            forced=ctrl.forced,
+        )
 
 
 def _exit_interrupted(signum: int, *, forced: bool) -> "NoReturn":
@@ -1391,6 +1487,15 @@ def _exit_interrupted(signum: int, *, forced: bool) -> "NoReturn":
 
     The one exit of an interrupted run, whichever way the interruption left
     the loop.
+    """
+    _exit_with(128 + signum, forced=forced)
+
+
+def _exit_with(status: int, *, forced: bool) -> "NoReturn":
+    """Leave a stopped command with *status*; a forced one runs its hooks first.
+
+    The one exit core of every stop: an interruption (:func:`_exit_interrupted`)
+    and a forced stop the body began itself (:func:`arm_stop_deadline`).
     """
     if forced:
         # Decided, and the flush resolved, BEFORE the hooks: SIGINT is the
@@ -1401,8 +1506,8 @@ def _exit_interrupted(signum: int, *, forced: bool) -> "NoReturn":
             _run_force_exit_hooks()
         finally:
             if flush_logs is not None:
-                _exit_past_shutdown(128 + signum, flush_logs)
-    raise SystemExit(128 + signum) from None
+                _exit_past_shutdown(status, flush_logs)
+    raise SystemExit(status) from None
 
 
 def _is_late_interrupt(exc: BaseException) -> bool:
@@ -1416,10 +1521,10 @@ def _is_late_interrupt(exc: BaseException) -> bool:
     finished command, as the ``RuntimeError`` asyncio's own cleanup raises on
     meeting that stop, with the ``KeyboardInterrupt`` as its context.
 
-    The caller asks only for a run that already recorded a signal: with none
-    recorded, a ``KeyboardInterrupt`` is not that run's to interpret (a
-    command nested in a :func:`sync_phase` receives the phase's interrupt
-    this way).
+    The caller asks only for a run that already recorded a signal or was
+    forced: with neither, a ``KeyboardInterrupt`` is not that run's to
+    interpret (a command nested in a :func:`sync_phase` receives the phase's
+    interrupt this way).
     """
     if isinstance(exc, KeyboardInterrupt):
         return True

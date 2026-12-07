@@ -11,8 +11,8 @@ theirs. None of them re-derives the short-circuits below, so they cannot
 disagree about when a scheduler outage can fail a run.
 """
 
-from dataclasses import dataclass
-from datetime import datetime, timezone
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from typing_extensions import final
@@ -29,6 +29,11 @@ if TYPE_CHECKING:
 
     from ..lab_view import LabView
     from .protocol import Reservation, ReservationBackend
+
+
+def _end_key(booking: "Reservation") -> "tuple[bool, datetime]":
+    """Order bookings by end, an open-ended one after every dated one."""
+    return (booking.end is None, booking.end or datetime.min.replace(tzinfo=timezone.utc))
 
 
 @final
@@ -77,6 +82,30 @@ class ReservationReport:
     null_backend: bool
     expiring: "list[Reservation]"
     missing: list[MissingResource]
+    held_needed: "list[Reservation]" = field(default_factory=list)
+    """The user's own bookings of the resources the run needs, open-ended ones included."""
+
+    def ending_within(
+        self, *, delta: timedelta, now: "datetime | None" = None
+    ) -> "list[Reservation]":
+        """Return the needed bookings that end within *delta* of *now*, soonest first.
+
+        The one window decision: :attr:`expiring` is this with
+        :data:`~otto.reservations.check.EXPIRY_WARNING_WINDOW`, and the run-end
+        warning is this with the run's length. Each resource is judged by its
+        latest booking, so a resource extended by a second row does not count
+        as ending, and one with an open-ended row never does. The bound is
+        inclusive (:meth:`~otto.reservations.protocol.Reservation.expires_within`).
+        """
+        latest: "dict[str, Reservation]" = {}
+        for booking in self.held_needed:
+            known = latest.get(booking.resource)
+            if known is None or _end_key(booking) > _end_key(known):
+                latest[booking.resource] = booking
+        return sorted(
+            (b for b in latest.values() if b.expires_within(delta=delta, now=now)),
+            key=lambda b: (b.end, b.resource),
+        )
 
     @property
     def covered(self) -> bool:
@@ -140,16 +169,7 @@ def build_report(
     held = {r.resource for r in own}
     needed = {o.resource for o in origins}
     reference = now if now is not None else datetime.now(tz=timezone.utc)
-    expiring = sorted(
-        (
-            r
-            for r in own
-            if r.end is not None
-            and r.resource in needed
-            and r.expires_within(delta=EXPIRY_WARNING_WINDOW, now=reference)
-        ),
-        key=lambda r: (r.end, r.resource),
-    )
+    held_needed = [r for r in own if r.resource in needed]
     # Absence of the capability is checked BEFORE the call, never inferred from
     # an empty result: empty means "nobody holds it", and printing that for a
     # backend that cannot tell would mislead a user who is locked out.
@@ -158,12 +178,16 @@ def build_report(
         MissingResource(resource, namer.holders(resource) if namer is not None else None)
         for resource in sorted(needed - held)
     ]
-    return ReservationReport(
+    report = ReservationReport(
         lab=lab.name,
         username=username,
         in_play=sorted(set(ids)),
         rows=[ReservationRow(o.resource, o.level, o.owner, o.resource in held) for o in origins],
         null_backend=False,
-        expiring=expiring,
+        expiring=[],
         missing=missing,
+        held_needed=held_needed,
+    )
+    return replace(
+        report, expiring=report.ending_within(delta=EXPIRY_WARNING_WINDOW, now=reference)
     )

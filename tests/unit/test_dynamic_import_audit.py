@@ -876,6 +876,7 @@ STRING_EDGES: list[tuple[str, str, str]] = [
     ("otto/models/__init__.py", "otto.host.option_specs:SshOptionsSpec", FACADE_BINDING),
     ("otto/models/__init__.py", "otto.host.option_specs:TelnetOptionsSpec", FACADE_BINDING),
     ("otto/models/__init__.py", "otto.host.option_specs:TftpOptionsSpec", FACADE_BINDING),
+    ("otto/monitor/__init__.py", "otto.monitor.errors:CollectionStoppedError", FACADE_BINDING),
     ("otto/monitor/__init__.py", "otto.monitor.errors:MonitorInputError", FACADE_BINDING),
     ("otto/monitor/__init__.py", "otto.monitor.errors:MonitorTlsError", FACADE_BINDING),
     ("otto/monitor/__init__.py", "otto.monitor.errors:NoMonitorableHostsError", FACADE_BINDING),

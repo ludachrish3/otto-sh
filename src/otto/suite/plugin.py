@@ -1414,6 +1414,7 @@ class OttoPlugin:
         from ..config.scope import EmptySelectionError
         from ..fleet import get_lab
         from ..monitor.errors import NoMonitorableHostsError
+        from ..monitor.export import is_archive_path
         from ..monitor.live import select_monitor_hosts
         from ..monitor.session import MonitorSession
 
@@ -1431,7 +1432,7 @@ class OttoPlugin:
             pytest.exit(f"--monitor: {exc}", returncode=pytest.ExitCode.USAGE_ERROR)
 
         output = self._monitor_output
-        to_db = output is not None and output.suffix.lower() == ".db"
+        to_db = output is not None and is_archive_path(output)
         session = MonitorSession.build(
             hosts=hosts,
             interval=self._monitor_interval,

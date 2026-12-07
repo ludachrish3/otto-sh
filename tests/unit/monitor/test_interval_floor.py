@@ -15,7 +15,13 @@ from otto.monitor.errors import MonitorInputError
 from otto.monitor.parsers import MetricDataPoint, MetricParser, ParseContext
 from otto.result import CommandResult, Results
 from otto.suite.monitor_fixture import MonitorHandle
-from otto.utils import Status, wait_for_async
+from otto.utils import (
+    MAX_DURATION_SECONDS,
+    Status,
+    run_length_text,
+    validate_duration,
+    wait_for_async,
+)
 
 
 class TestValidator:
@@ -31,6 +37,41 @@ class TestValidator:
 
     def test_floor_is_one_second(self) -> None:
         assert MIN_INTERVAL_SECONDS == 1.0
+
+
+class TestDurationValidator:
+    @pytest.mark.parametrize(
+        "bad",
+        [0, -1, float("nan"), float("inf"), float("-inf"), 366 * 24 * 3600 + 1, 1e12],
+    )
+    def test_refuses(self, bad: float) -> None:
+        with pytest.raises(ValueError, match="duration"):
+            validate_duration(seconds=bad)
+
+    @pytest.mark.parametrize("ok", [0.01, 0.5, 600, 366 * 24 * 3600])
+    def test_accepts(self, ok: float) -> None:
+        assert validate_duration(seconds=ok) == ok
+
+    def test_ceiling_is_a_leap_year(self) -> None:
+        assert MAX_DURATION_SECONDS == 366 * 24 * 3600
+
+
+@pytest.mark.parametrize(
+    ("seconds", "text"),
+    [
+        (0.5, "0.5s"),
+        (45, "45s"),
+        (60, "1m"),
+        (600, "10m"),
+        (90, "1m30s"),
+        (3600, "1h"),
+        (5400, "1h30m"),
+        (366 * 24 * 3600, "8784h"),
+    ],
+)
+def test_a_run_length_reads_the_same_everywhere(seconds: float, text: str) -> None:
+    """The one rendering of a run length: the monitor's start line and the reservation warning."""
+    assert run_length_text(seconds) == text
 
 
 class TestLibraryBoundary:

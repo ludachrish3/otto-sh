@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from otto.utils import atomic_write_bytes
+from tests._fixtures.umask import umask
 
 
 def test_a_short_write_is_resumed_until_every_byte_lands(tmp_path, monkeypatch):
@@ -97,3 +98,47 @@ def test_exclusive_never_replaces_an_existing_file(tmp_path):
         atomic_write_bytes(target, b"loser", exclusive=True)
     assert target.read_bytes() == b"winner"
     assert [p.name for p in tmp_path.iterdir()] == ["key"]
+
+
+@pytest.mark.parametrize(("mask", "mode"), [(0o022, 0o644), (0o027, 0o640), (0o002, 0o664)])
+def test_follow_umask_creates_a_new_file_as_open_would(tmp_path, mask, mode):
+    """A file meant for other people and tools: the umask decides, not mkstemp's 0600."""
+    path = tmp_path / "f"
+    with umask(mask):
+        atomic_write_bytes(path, b"a", follow_umask=True)
+    assert stat.S_IMODE(path.stat().st_mode) == mode
+
+
+def test_follow_umask_never_tightens_an_existing_file(tmp_path):
+    """An overwrite keeps the file's own mode, as writing it in place would."""
+    path = tmp_path / "f"
+    path.write_bytes(b"a")
+    path.chmod(0o664)
+    with umask(0o077):
+        atomic_write_bytes(path, b"b", follow_umask=True)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o664
+    assert path.read_bytes() == b"b"
+
+
+def test_without_follow_umask_a_new_file_stays_private_whatever_the_umask(tmp_path):
+    path = tmp_path / "f"
+    with umask(0o002):
+        atomic_write_bytes(path, b"a")
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_the_umask_is_read_without_proc_too(tmp_path, monkeypatch):
+    """Where ``/proc`` is absent (macOS), the umask is read by setting and restoring it."""
+    real_open = Path.open
+
+    def no_proc(self, *args, **kwargs):
+        if str(self) == "/proc/self/status":
+            raise FileNotFoundError(self)
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", no_proc)
+    path = tmp_path / "f"
+    with umask(0o027):
+        atomic_write_bytes(path, b"a", follow_umask=True)
+        assert os.umask(0o027) == 0o027  # left as it was
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640

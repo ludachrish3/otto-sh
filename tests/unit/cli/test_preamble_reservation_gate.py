@@ -144,3 +144,28 @@ class TestPresentReservationGatePropagation:
     def test_noop_when_no_reservation_in_meta(self):
         ctx = SimpleNamespace(meta={})
         invoke.present_reservation_gate(ctx)  # ty: ignore[invalid-argument-type]  # must not raise
+
+
+class TestOpenLiveLabReturnsGateResult:
+    def _open(self, *, gate, outcome):
+        mock_gate = MagicMock()
+        mock_gate.evaluate.return_value = outcome
+        ctx = SimpleNamespace(
+            meta={"otto_reservation": mock_gate},
+            command=SimpleNamespace(callback=lambda: None),
+        )
+        with (
+            patch.object(invoke, "ensure_lab_session"),
+            patch.object(invoke, "refuse_inactive_owner"),
+            patch.object(invoke, "refuse_unsatisfied_dependencies"),
+            patch.object(invoke, "leaf_allows_empty_scope", return_value=True),
+        ):
+            return invoke.open_live_lab(ctx, MagicMock(), gate=gate)  # ty: ignore[invalid-argument-type]
+
+    def test_open_live_lab_returns_gate_result(self):
+        outcome = ReservationGateResult(checked=True, skipped=False, warning=None)
+        assert self._open(gate=True, outcome=outcome) is outcome
+
+    def test_open_live_lab_returns_none_when_gate_skipped(self):
+        outcome = ReservationGateResult(checked=True, skipped=False, warning=None)
+        assert self._open(gate=False, outcome=outcome) is None

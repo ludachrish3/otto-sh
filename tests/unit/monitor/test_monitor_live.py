@@ -1,8 +1,12 @@
 """The lab-aware monitor layer: selection and the live run."""
 
 import asyncio
+import contextlib
 import logging
 import re
+import signal
+import sqlite3
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -16,8 +20,11 @@ from otto.host.login_proxy import Cred
 from otto.host.unix_host import UnixHost
 from otto.labs.loader import Lab
 from otto.logger.mode import LogMode
+from otto.models import MetricPoint
+from otto.models.monitor import MonitorExport
 from otto.monitor.errors import (
     UNMONITORABLE_REASON,
+    CollectionStoppedError,
     MonitorInputError,
     MonitorTlsError,
     NoMonitorableHostsError,
@@ -30,7 +37,10 @@ from tests._fixtures.bootstrap_seam import (
     patch_bootstrap,
     seed_scope_verdicts,
 )
+from tests._fixtures.clock import LONG_DEADLINE, stepped_loop_clock
 from tests._fixtures.fake_project import fake_project
+
+_TS = datetime(2026, 7, 2, 12, 0, 0, tzinfo=timezone.utc)
 
 
 def _unix(name: str) -> UnixHost:
@@ -108,13 +118,13 @@ class TestSelect:
         assert e.value.walked == ["z1"]
 
     def test_a_dropped_host_is_named_with_its_reason_once(self, lab, caplog):
-        with caplog.at_level(logging.INFO, logger="otto.monitor.live"):
+        with caplog.at_level(logging.INFO, logger="otto.monitor"):
             assert [h.id for h in select_monitor_hosts(pattern=None)] == ["web1", "s1"]
         lines = [r.getMessage() for r in caplog.records if "not monitoring" in r.getMessage()]
         assert lines == [f"not monitoring 1 of 3 selected host(s): z1 ({UNMONITORABLE_REASON})"]
 
     def test_nothing_dropped_logs_nothing(self, lab, caplog):
-        with caplog.at_level(logging.INFO, logger="otto.monitor.live"):
+        with caplog.at_level(logging.INFO, logger="otto.monitor"):
             select_monitor_hosts(pattern="web1")
         assert not [r for r in caplog.records if "not monitoring" in r.getMessage()]
 
@@ -539,3 +549,482 @@ class TestDrivingProjectScopeGate:
 
         assert contacted == []
         served.assert_not_called()
+
+
+# ── Duration, dashboard and export ───────────────────────────────────────────
+
+
+def _collect_then_wait(collecting: asyncio.Event, *, points: int = 0):
+    """A ``MetricCollector.run`` stand-in: store *points* in one series, then collect forever."""
+
+    async def run(self, *, interval, duration=None):
+        del interval, duration
+        for value in range(points):
+            point = MetricPoint.model_construct(ts=_TS, value=float(value), meta=None)
+            self._store.append_point("web1/x", point, label="x", chart="X")
+        collecting.set()
+        await asyncio.Event().wait()
+
+    return run
+
+
+async def _expire_once(collecting: asyncio.Event, clock) -> None:
+    await collecting.wait()
+    clock.advance()
+
+
+async def _run_live_expiring(collecting: asyncio.Event, **kwargs) -> LiveReport:
+    """Run ``run_live`` with a duration no machine reaches, expired once collection runs."""
+    with stepped_loop_clock() as clock:
+        expire = asyncio.ensure_future(_expire_once(collecting, clock))
+        try:
+            return await run_live(duration=LONG_DEADLINE, **kwargs)
+        finally:
+            expire.cancel()
+            await asyncio.gather(expire, return_exceptions=True)
+
+
+@pytest.fixture
+def collecting():
+    """Collection that runs until cancelled, archive released on close; the event says it ran."""
+    event = asyncio.Event()
+    with (
+        patch("otto.monitor.collector.MetricCollector.run", new=_collect_then_wait(event)),
+        patch("otto.monitor.collector.MetricCollector.close", new=_close_archive_only),
+    ):
+        yield event
+
+
+def _completion_lines(caplog) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith(("Monitor: wrote", "Monitor: archived to"))
+    ]
+
+
+@pytest.mark.asyncio
+async def test_duration_ends_live_run_and_returns_report(lab, tmp_path, collecting):
+    export = tmp_path / "r.json"
+    report = await _run_live_expiring(collecting, hosts="web1", dashboard=False, export=export)
+    assert report.export == export
+    document = MonitorExport.model_validate_json(export.read_text())
+    assert document.format == 1
+    assert document.sessions[0].end is not None
+
+
+@pytest.mark.asyncio
+async def test_no_dashboard_builds_no_server_and_skips_tls(lab, collecting, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("a headless run built a server or checked TLS")
+
+    monkeypatch.setattr("otto.monitor.server.MonitorServer", refuse)
+    monkeypatch.setattr("otto.monitor.tls.resolve_monitor_tls", refuse)
+    report = await _run_live_expiring(collecting, hosts="web1", dashboard=False)
+    assert report.hosts == ["web1"]
+
+
+@pytest.mark.asyncio
+async def test_invalid_duration_refused_before_any_file(lab, tmp_path, monkeypatch):
+    """Refused right after the interval: ahead of a selection and a TLS that would refuse too."""
+    db = tmp_path / "m.db"
+    bad = fake_project("r", monitor_settings=MonitorSettings(tls_cert=tmp_path / "missing.pem"))
+    patch_bootstrap(monkeypatch, [bad])
+    with pytest.raises(MonitorInputError) as e:
+        await run_live(hosts="z.*", db=db, duration=-1)
+    assert e.value.field == "duration"
+    assert not db.exists()
+
+
+@pytest.mark.asyncio
+async def test_bad_export_refused_before_archive_opens(lab, tmp_path, monkeypatch):
+    """A bad export is refused ahead of the TLS check, and before the archive exists."""
+    db = tmp_path / "m.db"
+    bad = fake_project("r", monitor_settings=MonitorSettings(tls_cert=tmp_path / "missing.pem"))
+    patch_bootstrap(monkeypatch, [bad])
+    with pytest.raises(MonitorInputError) as e:
+        await run_live(hosts="web1", db=db, export=tmp_path / "r.db")
+    assert e.value.field == "export"
+    assert not db.exists()
+
+
+@pytest.mark.asyncio
+async def test_headless_collection_death_raises_collection_stopped_and_writes_export(
+    lab, tmp_path, caplog
+):
+    db, export = tmp_path / "m.db", tmp_path / "r.json"
+    boom = RuntimeError("boom")
+    with (
+        patch("otto.monitor.collector.MetricCollector.run", new=AsyncMock(side_effect=boom)),
+        patch("otto.monitor.collector.MetricCollector.close", new=_close_archive_only),
+        caplog.at_level(logging.INFO, logger="otto.monitor"),
+        pytest.raises(CollectionStoppedError, match="collection stopped") as e,
+    ):
+        await run_live(hosts="web1", dashboard=False, db=db, export=export)
+    assert e.value.__cause__ is boom
+    session_id = build_db_export(str(db)).sessions[0].id
+    assert _completion_lines(caplog) == [
+        f"Monitor: wrote {export}; archived to {db} (session {session_id})"
+    ]
+    assert MonitorExport.model_validate_json(export.read_text()).sessions[0].end is not None
+    assert build_db_export(str(db)).sessions[0].end is not None
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_headless_collection_stays_a_cancellation(lab, tmp_path):
+    """A collection that ends cancelled is not a death: the cancellation propagates (130/143)."""
+    export = tmp_path / "r.json"
+    cancelled = AsyncMock(side_effect=asyncio.CancelledError)
+    with (
+        patch("otto.monitor.collector.MetricCollector.run", new=cancelled),
+        patch("otto.monitor.collector.MetricCollector.close", new=_close_archive_only),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await run_live(hosts="web1", dashboard=False, export=export)
+    assert export.exists()
+
+
+@pytest.mark.asyncio
+async def test_nothing_kept_warning(lab, collecting, caplog):
+    with caplog.at_level(logging.INFO, logger="otto.monitor"):
+        await _run_live_expiring(collecting, hosts="web1", dashboard=False)
+    lines = [(r.levelno, r.getMessage()) for r in caplog.records if r.name == "otto.monitor.live"]
+    assert lines == [
+        (logging.INFO, "Monitor: collecting from 1 host(s) every 5s for 1m → nothing kept"),
+        (logging.WARNING, "Monitor: nothing from this run will be kept (no archive and no export)"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_one_completion_line_names_both_destinations(lab, tmp_path, collecting, caplog):
+    db, export = tmp_path / "m.db", tmp_path / "r.json"
+    with caplog.at_level(logging.INFO, logger="otto.monitor"):
+        report = await _run_live_expiring(
+            collecting, hosts="web1", dashboard=False, db=db, export=export
+        )
+    messages = [r.getMessage() for r in caplog.records]
+    assert f"Monitor: collecting from 1 host(s) every 5s for 1m → {db}, {export}" in messages
+    assert _completion_lines(caplog) == [
+        f"Monitor: wrote {export}; archived to {db} (session {report.session_id})"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_dashboard_run_logs_its_archive_once(lab, tmp_path, served, caplog):
+    db = tmp_path / "m.db"
+    with caplog.at_level(logging.INFO, logger="otto.monitor"):
+        report = await run_live(hosts="web1", db=db)
+    assert _completion_lines(caplog) == [f"Monitor: archived to {db} (session {report.session_id})"]
+    assert not [r for r in caplog.records if "collecting from" in r.getMessage()]
+
+
+@pytest.mark.asyncio
+async def test_memory_export_reports_dropped_points(lab, tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr("otto.monitor.store._SERIES_POINTS_MAX", 2)
+    export = tmp_path / "r.json"
+    event = asyncio.Event()
+    with (
+        patch(
+            "otto.monitor.collector.MetricCollector.run", new=_collect_then_wait(event, points=5)
+        ),
+        patch("otto.monitor.collector.MetricCollector.close", new=_close_archive_only),
+        caplog.at_level(logging.INFO, logger="otto.monitor"),
+    ):
+        await _run_live_expiring(event, hosts="web1", dashboard=False, export=export)
+    assert _completion_lines(caplog) == [
+        f"Monitor: wrote {export} (3 oldest points dropped; keep a db for a complete export)"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_an_archived_export_reports_no_dropped_points(lab, tmp_path, monkeypatch, caplog):
+    """With a db the export reads the archive, which keeps every point: none is reported dropped."""
+    monkeypatch.setattr("otto.monitor.store._SERIES_POINTS_MAX", 2)
+    db, export = tmp_path / "m.db", tmp_path / "r.json"
+    event = asyncio.Event()
+    with (
+        patch(
+            "otto.monitor.collector.MetricCollector.run", new=_collect_then_wait(event, points=5)
+        ),
+        patch("otto.monitor.collector.MetricCollector.close", new=_close_archive_only),
+        caplog.at_level(logging.INFO, logger="otto.monitor"),
+    ):
+        report = await _run_live_expiring(
+            event, hosts="web1", dashboard=False, db=db, export=export
+        )
+    assert _completion_lines(caplog) == [
+        f"Monitor: wrote {export}; archived to {db} (session {report.session_id})"
+    ]
+
+
+def test_signal_after_expiry_exits_130_with_export(lab, tmp_path, collecting):
+    """A SIGINT that lands while the post-expiry finalize is suspended still exits 130.
+
+    The finalize is the real one, held on an event: the signal is delivered,
+    then the finalize is released and completes, the export is written, and
+    the run leaves with the signal's status.
+    """
+    from otto.lifecycle import _CommandRun, run_command
+    from otto.monitor.db import MetricDB
+
+    db, export = tmp_path / "m.db", tmp_path / "r.json"
+    ctrl = _CommandRun(teardown_deadline=LONG_DEADLINE, install_handlers=False)
+    real_finalize = MetricDB.finalize
+
+    async def finalize_after_a_signal(self, end):
+        release = asyncio.Event()
+
+        def interrupt() -> None:
+            ctrl._on_signal(signal.SIGINT)
+            release.set()
+
+        asyncio.get_running_loop().call_soon(interrupt)
+        await release.wait()
+        await real_finalize(self, end)
+
+    with (
+        patch.object(MetricDB, "finalize", finalize_after_a_signal),
+        pytest.raises(SystemExit) as e,
+    ):
+        run_command(
+            _run_live_expiring(collecting, hosts="web1", dashboard=False, db=db, export=export),
+            _controller=ctrl,
+        )
+    assert e.value.code == 130
+    with contextlib.closing(sqlite3.connect(db)) as conn:
+        (end,) = conn.execute("SELECT end FROM sessions").fetchone()
+    assert end is not None
+    assert MonitorExport.model_validate_json(export.read_text()).format == 1
+
+
+@pytest.mark.asyncio
+async def test_short_duration_may_export_empty(lab, tmp_path):
+    """Expiry before the initial collection finishes: the export is valid, and may hold no point."""
+    export = tmp_path / "r.json"
+    querying = asyncio.Event()
+
+    async def query_blocks(self, entries, bucket_secs):
+        del self, entries, bucket_secs
+        querying.set()
+        await asyncio.Event().wait()
+
+    with (
+        patch("otto.monitor.collector.MetricCollector._collect_bucket", new=query_blocks),
+        patch("otto.monitor.collector.MetricCollector.close", new=_close_archive_only),
+    ):
+        await _run_live_expiring(querying, hosts="web1", dashboard=False, export=export)
+    document = MonitorExport.model_validate_json(export.read_text())
+    assert document.format == 1
+    assert document.sessions[0].end is not None
+
+
+@pytest.mark.asyncio
+async def test_defaults_unchanged(lab, served, monkeypatch):
+    """No new argument: a server is built and served, with no deadline, and nothing exported."""
+    from otto.monitor import runner
+
+    seen = {}
+    real = runner.run_bounded
+
+    async def spy(**kwargs):
+        seen.update(kwargs)
+        return await real(**kwargs)
+
+    monkeypatch.setattr(runner, "run_bounded", spy)
+    report = await run_live(hosts="web1")
+    served.assert_called_once()
+    assert seen["duration"] is None
+    assert seen["serve"] is not None
+    assert report.export is None
+
+
+@pytest.mark.asyncio
+async def test_an_archive_that_will_not_open_refuses_before_the_start_line(lab, tmp_path, caplog):
+    """The start line is logged once the archive opened, so a refused open never follows it."""
+    locked = OSError("database is locked")
+    with (
+        patch("otto.monitor.collector.MetricCollector.init_db", new=AsyncMock(side_effect=locked)),
+        patch("otto.monitor.collector.MetricCollector.close", new=AsyncMock()),
+        caplog.at_level(logging.INFO, logger="otto.monitor"),
+        pytest.raises(OSError, match="locked"),
+    ):
+        await run_live(hosts="web1", dashboard=False, db=tmp_path / "m.db")
+    assert not [r for r in caplog.records if "collecting from" in r.getMessage()]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", ["live", "review"])
+async def test_live_and_review_share_the_deadline_runner(entry, lab, tmp_path, collecting):
+    """Both entries bound their run through ``runner.run_bounded`` with the same duration."""
+    from otto.monitor import runner
+    from otto.monitor.review import serve_review
+    from otto.monitor.server import MonitorServer
+
+    seen = {}
+    real = runner.run_bounded
+    serving = asyncio.Event()
+
+    async def spy(**kwargs):
+        seen.update(kwargs)
+        return await real(**kwargs)
+
+    async def serve_forever(self):
+        serving.set()
+        await asyncio.Event().wait()
+
+    source = tmp_path / "x.json"
+    source.write_text('{"format": 1, "sessions": []}')
+    before = asyncio.all_tasks()
+    with (
+        patch.object(runner, "run_bounded", spy),
+        patch.object(MonitorServer, "serve", serve_forever),
+        stepped_loop_clock() as clock,
+    ):
+        if entry == "live":
+            started, call = (
+                collecting,
+                run_live(hosts="web1", dashboard=False, duration=LONG_DEADLINE),
+            )
+        else:
+            started, call = serving, serve_review(path=source, projects=[], duration=LONG_DEADLINE)
+        task = asyncio.ensure_future(call)
+        await started.wait()
+        clock.advance()
+        await task
+    assert seen["duration"] == LONG_DEADLINE
+    assert asyncio.all_tasks() - before == set()
+
+
+@pytest.mark.asyncio
+async def test_dashboard_collection_death_serves_on_then_raises_collection_stopped(
+    lab, tmp_path, caplog
+):
+    """A timed dashboard run whose collection died serves to the end, then exits as a failure.
+
+    Live only: review has no collection to lose.
+    """
+    from otto.monitor.server import MonitorServer
+
+    db, export = tmp_path / "m.db", tmp_path / "r.json"
+    boom = RuntimeError("boom")
+    died, serving = asyncio.Event(), asyncio.Event()
+    served_on: list[bool] = []
+
+    async def die(self, *, interval, duration=None):
+        del self, interval, duration
+        await asyncio.sleep(0)
+        died.set()
+        raise boom
+
+    async def serve_until_cancelled(self):
+        serving.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            served_on.append(died.is_set())
+            raise
+
+    async def die_then_expire(clock) -> None:
+        await died.wait()
+        await serving.wait()
+        await asyncio.sleep(0)
+        clock.advance()
+
+    async def run_and_expire() -> LiveReport:
+        with stepped_loop_clock() as clock:
+            expire = asyncio.ensure_future(die_then_expire(clock))
+            try:
+                return await run_live(hosts="web1", db=db, export=export, duration=LONG_DEADLINE)
+            finally:
+                await asyncio.gather(expire, return_exceptions=True)
+
+    with (
+        patch("otto.monitor.collector.MetricCollector.run", new=die),
+        patch("otto.monitor.collector.MetricCollector.close", new=_close_archive_only),
+        patch.object(MonitorServer, "serve", serve_until_cancelled),
+        caplog.at_level(logging.INFO, logger="otto.monitor"),
+        pytest.raises(CollectionStoppedError, match="collection stopped") as e,
+    ):
+        await run_and_expire()
+    assert e.value.__cause__ is boom
+    assert served_on == [True]  # the dashboard was still serving when the duration ran out
+    assert MonitorExport.model_validate_json(export.read_text()).sessions[0].end is not None
+    assert len(_completion_lines(caplog)) == 1
+
+
+def test_an_export_slower_than_the_teardown_deadline_still_exits_0(lab, tmp_path, collecting):
+    """The export is written before the teardown deadline is armed, so it never forces the run.
+
+    The export takes longer than the whole deadline (the clock is stepped past
+    it while the document is written); the run still returns, exit 0.
+    """
+    from otto.lifecycle import _CommandRun, run_command
+    from otto.monitor import export as export_module
+
+    db, export = tmp_path / "m.db", tmp_path / "r.json"
+    ctrl = _CommandRun(teardown_deadline=LONG_DEADLINE, install_handlers=False)
+    real_write = export_module.write_document
+    clocks = []
+
+    def slow_write(path, document):
+        (clock,) = clocks
+        clock.advance(2 * LONG_DEADLINE)
+        real_write(path, document)
+
+    async def body() -> LiveReport:
+        with stepped_loop_clock() as clock:
+            clocks.append(clock)
+            expire = asyncio.ensure_future(_expire_once(collecting, clock))
+            try:
+                return await run_live(
+                    hosts="web1", dashboard=False, db=db, export=export, duration=LONG_DEADLINE
+                )
+            finally:
+                await asyncio.gather(expire, return_exceptions=True)
+
+    with patch.object(export_module, "write_document", slow_write):
+        report = run_command(body(), _controller=ctrl)
+    assert report.export == export
+    assert ctrl.forced is False
+    assert MonitorExport.model_validate_json(export.read_text()).format == 1
+
+
+def test_a_signal_stopped_headless_run_still_prints_its_end_line(lab, tmp_path, collecting, caplog):
+    """One SIGINT stops an unbounded headless run: exit 130, and the end line still prints."""
+    from otto.lifecycle import _CommandRun, run_command
+
+    db, export = tmp_path / "m.db", tmp_path / "r.json"
+    ctrl = _CommandRun(teardown_deadline=LONG_DEADLINE, install_handlers=False)
+
+    async def interrupt_once_collecting() -> None:
+        await collecting.wait()
+        ctrl._on_signal(signal.SIGINT)
+
+    async def body() -> LiveReport:
+        interrupt = asyncio.ensure_future(interrupt_once_collecting())
+        try:
+            return await run_live(hosts="web1", dashboard=False, db=db, export=export)
+        finally:
+            await asyncio.gather(interrupt, return_exceptions=True)
+
+    with caplog.at_level(logging.INFO, logger="otto.monitor"), pytest.raises(SystemExit) as e:
+        run_command(body(), _controller=ctrl)
+    assert e.value.code == 130
+    session_id = build_db_export(str(db)).sessions[0].id
+    assert _completion_lines(caplog) == [
+        f"Monitor: wrote {export}; archived to {db} (session {session_id})"
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("duration", "warned"), [(LONG_DEADLINE, True), (None, False)])
+async def test_a_timed_dashboard_run_that_keeps_nothing_says_so(
+    lab, served, caplog, duration, warned
+):
+    """A timed run ends by itself, so nothing kept means nothing survives it; an untimed one
+    can still be exported from the dashboard before it is stopped."""
+    with caplog.at_level(logging.INFO, logger="otto.monitor"):
+        await run_live(hosts="web1", duration=duration)
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    expected = ["Monitor: nothing from this run will be kept (no archive and no export)"]
+    assert warnings == (expected if warned else [])

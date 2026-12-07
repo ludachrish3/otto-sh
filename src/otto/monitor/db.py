@@ -579,8 +579,10 @@ class MetricDB:
         await self._conn.commit()
 
 
-def read_sessions(path: str) -> list[SessionRow]:
+def read_sessions(path: str, *, session_id: str | None = None) -> list[SessionRow]:
     """Read every session (ordered by start) from a v2 archive. Fail-loud otherwise.
+
+    With *session_id*, only that session (and only its rows) is read.
 
     Synchronous sqlite3, opened read-only — review mode (the CLI's historical
     viewer) runs before any event loop matters, so there is no need to route
@@ -616,12 +618,14 @@ def read_sessions(path: str) -> list[SessionRow]:
             )
 
             sessions: list[SessionRow] = []
+            where, params = ("", ()) if session_id is None else (" WHERE id = ?", (session_id,))
             for row in conn.execute(
-                "SELECT id, label, note, start, end, lab_json, meta_json, "
-                "chart_map_json, tunnels_json FROM sessions ORDER BY start"
+                "SELECT id, label, note, start, end, lab_json, meta_json, "  # noqa: S608 — fixed fragment
+                f"chart_map_json, tunnels_json FROM sessions{where} ORDER BY start",
+                params,
             ):
                 (
-                    session_id,
+                    row_id,
                     label,
                     note,
                     start,
@@ -634,20 +638,20 @@ def read_sessions(path: str) -> list[SessionRow]:
                 metrics = conn.execute(
                     "SELECT ts, host, label, value, source FROM metrics "
                     "WHERE session_id = ? ORDER BY ts",
-                    (session_id,),
+                    (row_id,),
                 ).fetchall()
                 events = conn.execute(
                     f"SELECT {EVENT_SELECT_COLUMNS} FROM events "  # noqa: S608 — module constant
                     "WHERE session_id = ? ORDER BY ts",
-                    (session_id,),
+                    (row_id,),
                 ).fetchall()
                 log_events = conn.execute(
                     "SELECT ts, host, tab, fields FROM log_events WHERE session_id = ? ORDER BY ts",
-                    (session_id,),
+                    (row_id,),
                 ).fetchall()
                 sessions.append(
                     SessionRow(
-                        id=session_id,
+                        id=row_id,
                         label=label,
                         note=note,
                         start=start,

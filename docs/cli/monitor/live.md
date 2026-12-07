@@ -3,7 +3,8 @@
 *Reference.*
 
 Collect metrics from a lab's hosts with `otto monitor --live`: which hosts,
-how often, and how to save the run as a session. To open a saved capture
+how often, how to save the run as a session, and how to run it for a fixed
+time with no browser ({ref}`monitor-headless`). To open a saved capture
 without touching any host, see {doc}`review`.
 
 `--live` is the explicit opt-in that touches hardware; it is never the
@@ -140,35 +141,175 @@ Review a captured archive later with `otto monitor metrics.db` — see
 [Reviewing a capture](review.md#reviewing-a-capture).
 
 (monitor-headless)=
-### From a script
+## From a script
 
-`--live` runs until it is interrupted; it has no duration option. To capture
-for a fixed time, send it one SIGINT (Ctrl-C) or SIGTERM when the time is up,
-for example with `timeout`:
+To capture for a fixed time with no browser, give `--live` a duration, turn the
+dashboard off and name what to keep. This run collects for 10 minutes, archives
+every point and writes a JSON export when it ends:
 
 ```bash
-timeout --signal=INT 10m otto --lab my_lab monitor --live --db metrics.db --label nightly
+otto --lab my_lab monitor --live --duration 600 --no-dashboard \
+    --db metrics.db --export run.json --label nightly
 ```
 
-Without `--db` no metric is written to disk. A relative `--db` path is relative
-to the current directory. Each point is committed as it is collected, and
-after the signal otto stamps the session's end, closes the archive and exits
-(130 for SIGINT, 143 for SIGTERM; `timeout` itself reports 124). Send the
-signal once: a second one, or a cleanup that outlives `OTTO_TEARDOWN_DEADLINE`
-(10 seconds by default, [Environment
-variables](../environment-variables.md)), abandons the stop, which may
-leave the session's `end` empty. The points collected up to then are still in
-the archive.
+- `--duration SECONDS` stops the run by itself. It takes a finite number above 0,
+  at most one year (a longer or invalid value exits 2, naming `--duration`).
+  Without it the run lasts until it is stopped. `--duration` works with the
+  dashboard too.
+- `--no-dashboard` serves no dashboard and opens no port. The run ends at
+  `--duration`, when stopped, or when collection dies (exit 1).
+- `--export PATH` writes the JSON document when the run ends. Its fields are in
+  {doc}`export-format`. A relative path is relative to the current directory,
+  a missing folder is created, and an existing file is replaced (unlike `--db`,
+  which appends a session).
 
-Open the archive with `otto monitor metrics.db` ({doc}`review`), or read it
-with any SQLite client. The tables otto writes today:
+`--db` and `--export` are independent: give either, both or neither. Keep a
+`--db` archive when you want the complete run, since it is also what a
+later `otto monitor metrics.db` reviews.
 
-| Table | Columns to read |
-| --- | --- |
-| `sessions` | `id`, `label`, `note`, `start`, `end` (empty while running, and may be empty after an abandoned stop) |
-| `metrics` | `session_id`, `ts`, `host` (host id), `label` (the series name the dashboard shows), `value` |
-| `events` | `session_id`, `ts`, `end_ts`, `label`, `source`: the event markers on the charts |
-| `log_events` | `session_id`, `ts`, `host`, `tab`, `fields` (a JSON object): rows of a log-event table |
+### What it prints
+
+At the default `--log-level` (`INFO`) a headless run prints, on standard output
+with otto's other log lines, one start line when collection begins
+(`until stopped` replaces `for 10m` when there is no `--duration`), and one end
+line, also when a signal stopped the run:
+
+```text
+Monitor: collecting from 3 host(s) every 5s for 10m → metrics.db, run.json
+Monitor: wrote run.json; archived to metrics.db (session 2026-12-07T10-15-00Z)
+```
+
+The start line prints after the archive opened, so a bad `--db` fails before
+it. When neither `--db` nor `--export` is given, the start line ends in
+`→ nothing kept` and a warning follows it, because nothing from the run will
+survive:
+
+```text
+Monitor: nothing from this run will be kept (no archive and no export)
+```
+
+A timed run with the dashboard prints that warning too when it keeps neither,
+since it ends by itself before anyone can use the dashboard's Export.
+
+### When the clock starts
+
+The duration counts from the moment collection starts. That is once the hosts are
+selected and the archive is open, and it ends when otto stops collecting. Setup
+(the reservation check, selecting hosts, opening the archive) comes before it and
+cleanup (stamping the archive, writing the export, closing connections) comes
+after it, so the command takes longer than `--duration`. Logging in to the hosts
+happens inside the timed window, not before it.
+
+When the duration runs out, otto stops collecting, stamps the archive's end and
+writes the export, however long that takes. Only then does the rest of the
+cleanup (stopping the dashboard, closing the archive and the connections) start
+its bound, `OTTO_TEARDOWN_DEADLINE` (10 seconds by default,
+[Environment variables](../environment-variables.md)). If that rest overruns
+it, otto stops it, prints a warning naming `OTTO_TEARDOWN_DEADLINE`, and exits 1.
+The export is complete either way.
+
+A short run may hold no points. A parser needs one tick to produce a value, and
+a rate (network throughput, for example) needs two, so a duration under a few
+intervals can give an empty export. A short `--duration` can also end before any
+host has answered, so the export may hold no points at all. Choose a duration of
+several intervals at least, and more on a slow login.
+
+### Exit codes
+
+```{list-table}
+:header-rows: 1
+
+* - Code
+  - Meaning
+* - 0
+  - The duration ran out, collection never died, and cleanup succeeded
+* - 130, 143
+  - Ctrl-C (SIGINT) or SIGTERM, even after the duration ran out. The export
+    and the archive's end are still written
+* - 2
+  - A flag value was refused. The message names the flag
+* - 1
+  - Collection died, the cleanup after the duration overran the teardown
+    deadline and was stopped, or any other error
+```
+
+When collection dies, otto logs the error at once and still writes the export
+and the archive's end. With `--no-dashboard` the run ends there. With the
+dashboard it serves on until the duration runs out, so the charts stop moving
+while the page stays up. Either way the run then exits 1 and prints:
+
+```text
+collection stopped before the run ended (see the error above)
+```
+
+A signal that stops the run first still decides the code: 130 or 143. A
+dashboard run with no `--duration` ends only that way.
+
+To stop a headless run that has no `--duration`, send it one SIGINT (Ctrl-C) or
+SIGTERM. Send it once: a second signal, or a cleanup that outlives the teardown
+deadline, abandons the stop, which may leave the session's `end` empty. The
+points collected up to then are still in the archive.
+
+### Where the export comes from
+
+With `--db`, a live export is read back from the archive, so it holds every
+point, without the per-point hover details (`meta`), which the archive does not
+store.
+Without `--db` it comes from memory, which keeps at most 50,000 points per
+series and drops the oldest first. The end line then says how many were lost:
+
+```text
+Monitor: wrote run.json (120 oldest points dropped; keep a db for a complete export)
+```
+
+A live export holds one session, this run. Converting a `.db` archive instead
+holds every session in it ({doc}`review`).
+
+`--export` refuses, before anything is collected, a directory, a folder otto
+cannot write to, a name ending in `.db` in any case (a SQLite archive is written
+by `--db`; use a `.json` name), and the `--db` file itself under any name (the same path, a symlink
+or a hard link). Other names are allowed, and `.json` is the one this page teaches.
+
+### Reservations
+
+With a reservation backend configured, a timed run checks each needed resource's
+booking against the run's length. If a booking ends at or before about now plus
+the duration, otto warns and goes on, never refusing:
+
+```text
+⚠  Reservation for 'rack-3' ends 14:00; this 10m run will go on until about 14:09.
+Extend the booking to keep the hardware.
+```
+
+The warning is one line; it is wrapped here to fit the page.
+
+There is no warning under `-R` (the reservation check is skipped) or when no
+backend is configured.
+
+### Reading the archive
+
+Open the archive with `otto monitor metrics.db` ({doc}`review`), read it with
+any SQLite client, or use the JSON export for a script. The tables otto writes
+today:
+
+```{list-table}
+:header-rows: 1
+
+* - Table
+  - Columns to read
+* - `sessions`
+  - `id`, `label`, `note`, `start`, `end` (empty while running, and may be
+    empty after an abandoned stop)
+* - `metrics`
+  - `session_id`, `ts`, `host` (host id), `label` (the series name the
+    dashboard shows), `value`
+* - `events`
+  - `session_id`, `ts`, `end_ts`, `label`, `source`: the event markers on the
+    charts
+* - `log_events`
+  - `session_id`, `ts`, `host`, `tab`, `fields` (a JSON object): rows of a
+    log-event table
+```
 
 Timestamps are ISO-8601 text. otto stamps `end` before it closes the
 collectors and the archive, so a value there shows the stop reached that
@@ -177,7 +318,8 @@ point, not that everything after it finished. To see the last session's
 
 ```bash
 sqlite3 metrics.db "SELECT id, start, end FROM sessions ORDER BY start DESC LIMIT 1"
-sqlite3 metrics.db "SELECT DISTINCT host, label FROM metrics WHERE session_id = (SELECT id FROM sessions ORDER BY start DESC LIMIT 1)"
+sqlite3 metrics.db "SELECT DISTINCT host, label FROM metrics WHERE session_id = \
+    (SELECT id FROM sessions ORDER BY start DESC LIMIT 1)"
 ```
 
 ## Parser warnings
