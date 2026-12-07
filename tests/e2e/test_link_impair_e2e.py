@@ -681,10 +681,12 @@ async def test_mgmt_link_refused(impair_lab: Lab) -> None:
 
 
 async def _qdisc_text(host: UnixHost) -> str:
-    """Every netdev's ``tc qdisc show`` on *host*, read with the test's own session."""
-    result = await exec_own(host, "tc qdisc show", timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET)
-    assert result.is_ok, f"tc qdisc show failed on {host.id}: {result.output!r}"
-    return result.output
+    """``tc qdisc show`` for each interface this module's links place on, on *host*.
+
+    Only those: other tests use the same host at the same time, and a container
+    one of them starts adds an interface to the host-wide listing.
+    """
+    return "".join([await _dev_qdisc_text(host, dev) for dev in sorted(_VLAN_INTERFACES[host.id])])
 
 
 @pytest.mark.asyncio(loop_scope="module")
