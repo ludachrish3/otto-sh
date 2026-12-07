@@ -66,6 +66,35 @@ has the command and the rest of its setup.
 See `tests/firmware/zephyr/README.md` in the repository for the per-config
 overlay layout.
 
+### KVM for the BusyBox guests (opt-in)
+
+`test1` runs the five BusyBox guests under QEMU. Their launchers ask for KVM
+first and TCG second (`-accel kvm -accel tcg`), so they run on KVM when `test1`
+has `/dev/kvm` and on TCG when it does not. `test1` gets `/dev/kvm` only when
+VirtualBox nested virtualization is on for it, and that is off unless you turn
+it on. Run this from the host checkout, with no lane holding the bed lease:
+
+```bash
+OTTO_TEST1_NESTED_VIRT=1 vagrant reload test1   # turn it on (0 turns it off)
+vagrant provision test1                          # rewrite the launchers, restart the guests
+```
+
+Left unset, `OTTO_TEST1_NESTED_VIRT` changes nothing: VirtualBox keeps the
+setting the VM already has, and a new VM starts with it off. Any value other
+than `1` or `0` stops `vagrant`. Never turn nested virtualization on for the
+`zephyr` VM. It crashed that VM (guru meditation `VERR_SVM_UNKNOWN_EXIT`) once
+the chaos guest, which runs with `-cpu max`, started under KVM.
+
+`make conformance-bed` reads the result for itself. At the start of a run it
+asks each guest's QEMU on `test1` whether it holds KVM vCPUs. When all five
+do, a BusyBox cell takes a lock of its own guest instead of one lock for the
+whole family, and at most as many BusyBox cells run at once as `test1` has
+vCPUs. If any guest runs on TCG, or the probe fails, the cells keep the family
+lock and run one at a time. The run's header names the lock it took. Set
+`OTTO_BUSYBOX_CPU_LOCK=family` in the dev VM to keep the family lock without
+probing. On 2026-12-06 the lane took 984 s with per-guest locks on KVM, against
+about 1280 s on TCG (issue #1729).
+
 ### Serial consoles
 
 Five bed hosts have a serial console that otto reaches over the `console`
