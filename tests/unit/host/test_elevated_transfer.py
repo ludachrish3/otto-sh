@@ -183,6 +183,11 @@ def _write_mode(src: str, dst: str, before: str, mode: str) -> str:
     return f"sh -c {shlex.quote(elevated_transfer._WRITE_WITH_MODE)} sh {src} {dst} {before} {mode}"
 
 
+def _sizes(rd: str, *paths: str) -> str:
+    """Root reading the staging space and each get source's size, to bound the user's copy."""
+    return f"sh -c {shlex.quote(elevated_transfer._SIZES)} sh {rd} {' '.join(paths)}"
+
+
 def _staged_put(monkeypatch: pytest.MonkeyPatch, host: UnixHost) -> list[tuple[list[Path], Path]]:
     """Make the login's own upload succeed for every file; return what it was asked."""
     asked: list[tuple[list[Path], Path]] = []
@@ -730,7 +735,7 @@ class TestElevatedPut:
             _as(
                 "alice",
                 _write_mode(f"{rd}/hold/a", "/opt/bin/a", "700", "4750"),
-                elevated_transfer._UNBOUNDED,
+                elevated_transfer._bound_for(src.stat().st_size),
             ),
             _rm(rd),
         ], "no root command names a path outside root's own directory"
@@ -753,7 +758,7 @@ class TestElevatedPut:
         assert box.roots()[-2] == _as(
             "alice",
             _write_mode(f"{box.root_dir()}/hold/b", "/home/alice/conf/b", "600", "644"),
-            elevated_transfer._UNBOUNDED,
+            elevated_transfer._bound_for(b.stat().st_size),
         ), "each file gets its mode in its own write, not in a batch after the last"
 
     @pytest.mark.asyncio
@@ -1075,6 +1080,7 @@ class TestElevatedGet:
         assert staged == [Path(rd) / "hold" / "shadow", Path(rd) / "hold" / ".bashrc"]
         assert box.roots() == [
             _make(rd, 0),
+            _sizes(rd, "/etc/shadow", "/root/.bashrc"),
             _cp("/etc/shadow", f"{rd}/in/shadow"),
             _take(rd, "shadow"),
             _cp("/root/.bashrc", f"{rd}/in/.bashrc"),
@@ -1112,7 +1118,8 @@ class TestElevatedGet:
         rd = box.root_dir()
         assert box.roots() == [
             _make(rd, 1001),
-            _as("alice", _cp("/etc/hosts", f"{rd}/in/hosts"), elevated_transfer._UNBOUNDED),
+            _sizes(rd, "/etc/hosts"),
+            _as("alice", _cp("/etc/hosts", f"{rd}/in/hosts")),
             _take(rd, "hosts"),
             f"chmod 600 -- {rd}/hold/hosts",
             f"chown -h 1000 -- {rd}/hold/hosts",
@@ -1360,6 +1367,98 @@ async def test_a_get_and_a_put_as_another_user_never_ask_for_mv_dash_t(
     _staged_put(monkeypatch, host)
     await host.put(_src(tmp_path), Path("/home/alice"), user="alice")
     assert not any("mv -f -T" in c for c in box.roots()), box.roots()
+
+
+@pytest.mark.asyncio
+async def test_each_step_as_the_user_is_bounded_by_the_size_it_copies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Issue #1779: the account cannot hold a put or a get forever; the bound scales with size."""
+    host = _host()
+    big = 100 * 1024 * 1024
+    box = Box(root_answers={elevated_transfer._SIZES[:20]: (f"{1 << 30}\n{big}\n", 0)})
+    box.install(monkeypatch, host)
+    _staged_put(monkeypatch, host)
+    _fetch_all(monkeypatch, host)
+    bounds: dict[str, float] = {}
+    run_elevated = elevated_transfer.run_elevated
+
+    async def recording(h: Any, how: str, command: str, *, timeout: float = 120.0) -> Any:
+        if "setsid su" in command and "cp -- " in command:
+            bounds["copy"] = timeout
+        elif "setsid su" in command and "nothing is written onto it" in command:
+            bounds["write"] = timeout
+        return await run_elevated(h, how, command, timeout=timeout)
+
+    monkeypatch.setattr(elevated_transfer, "run_elevated", recording)
+    src = tmp_path / "small"
+    src.write_bytes(b"x" * 1024)
+    await host.put(src, Path("/home/alice"), user="alice")
+    await host.get(Path("/srv/big"), tmp_path, user="alice")
+
+    per_byte = 1 / elevated_transfer._SLOWEST_COPY_BPS
+    assert bounds["write"] == pytest.approx(elevated_transfer._METADATA_TIMEOUT_S + 1024 * per_byte)
+    assert bounds["copy"] == pytest.approx(elevated_transfer._METADATA_TIMEOUT_S + big * per_byte)
+    assert all(b != float("inf") for b in bounds.values()), bounds
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "counted"),
+    [
+        # A sparse 1 TiB file on a filesystem with 1 MiB free: the copy can
+        # write no more than that, so the bound counts no more.
+        (f"1024\n{1 << 40}\n", 1 << 20),
+        # The free space unread: the size as it is.
+        (f"-\n{1 << 20}\n", 1 << 20),
+        # Nothing read at all: the metadata bound alone.
+        ("", 0),
+    ],
+)
+async def test_a_get_bound_never_counts_more_than_the_staging_space(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: str, counted: int
+):
+    """Issue #1779: the account's own sparse file does not buy its copy weeks."""
+    host = _host()
+    box = Box(root_answers={elevated_transfer._SIZES[:20]: (answer, 0)})
+    box.install(monkeypatch, host)
+    _fetch_all(monkeypatch, host)
+    bounds: list[float] = []
+    run_elevated = elevated_transfer.run_elevated
+
+    async def recording(h: Any, how: str, command: str, *, timeout: float = 120.0) -> Any:
+        if "setsid su" in command and "cp -- " in command:
+            bounds.append(timeout)
+        return await run_elevated(h, how, command, timeout=timeout)
+
+    monkeypatch.setattr(elevated_transfer, "run_elevated", recording)
+    await host.get(Path("/home/alice/sparse"), tmp_path, user="alice")
+
+    expected = elevated_transfer._METADATA_TIMEOUT_S + counted / elevated_transfer._SLOWEST_COPY_BPS
+    assert bounds == [pytest.approx(expected)]
+
+
+@pytest.mark.asyncio
+async def test_root_s_get_copy_is_bounded_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A source root reads can sit in another account's directory, which can swap a FIFO in."""
+    host = _host(Cred(login=LOGIN, password="v"), Cred(login="root", password="r"))
+    box = Box(root_answers={elevated_transfer._SIZES[:20]: ("1048576 2097152", 0)})
+    box.install(monkeypatch, host)
+    _refused_root_login(monkeypatch, host)
+    _fetch_all(monkeypatch, host)
+    bounds: list[float] = []
+    run_elevated = elevated_transfer.run_elevated
+
+    async def recording(h: Any, how: str, command: str, *, timeout: float = 120.0) -> Any:
+        if "cp -- " in command:
+            bounds.append(timeout)
+        return await run_elevated(h, how, command, timeout=timeout)
+
+    monkeypatch.setattr(elevated_transfer, "run_elevated", recording)
+    await host.get(Path("/home/alice/f"), tmp_path, user="root")
+
+    expected = elevated_transfer._bound_for(2097152)
+    assert bounds == [pytest.approx(expected)]
 
 
 @pytest.mark.asyncio

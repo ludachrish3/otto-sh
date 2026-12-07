@@ -98,8 +98,19 @@ abandons it). The inbox is emptied by its owner first. If that fails (a
 refused `su`, or a directory its owner cannot remove), root removes the
 rest but never recurses into a directory someone else made: that one is
 left in `/tmp` and named in a warning. Nothing reaps `otto-xfer-root-*`
-directories later, so remove a leftover one by hand. Two files with the same name are refused rather than one
-overwriting the other.
+directories later, so remove a leftover one by hand. Two files with the
+same name are refused rather than one overwriting the other.
+
+A step run as the `--user` account is bounded, so that account cannot hold
+the transfer: 120 seconds plus one second for every 512 KiB of the file it
+writes or copies. A step still running then is killed and that file fails,
+and the shell that runs it as root kills it 30 seconds later even when
+otto's own interrupt does not reach that shell. A destination name that is
+there and is not a regular file (a FIFO, a device, a directory) is refused
+before anything is opened. The tree walk of a recursive transfer, root's
+included, has the same bound as any otto command (30 seconds), as a login's
+own walk does. Root's own copy and move of a `--user root` put are not
+bounded: no other account can hold them.
 
 Every file is staged in `/tmp` on the way, so the transfer needs room there
 for the whole batch (`/tmp` is often a `tmpfs`, held in memory), and twice a
