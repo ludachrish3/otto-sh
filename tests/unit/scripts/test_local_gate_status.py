@@ -426,6 +426,93 @@ def test_admit_with_no_run_is_success():
     assert len(gh.calls) == 1
 
 
+def _admissions(gate: "str | None", ci: "str | None", *, gate_id: int = 41) -> str:
+    """A run view holding both admission jobs (None: still running) and one lane."""
+
+    def job(name: str, conclusion: "str | None", job_id: int) -> dict:
+        status = "completed" if conclusion else "in_progress"
+        return {"name": name, "status": status, "conclusion": conclusion, "databaseId": job_id}
+
+    return json.dumps(
+        {
+            "url": "run-url",
+            "status": "in_progress",
+            "jobs": [
+                job(lgs.ADMISSION_JOB, gate, gate_id),
+                job(lgs.CI_ADMISSION_JOB, ci, 42),
+                job("docs-lane", None, 43),
+            ],
+        }
+    )
+
+
+def test_admit_reruns_only_gate_admission_when_the_lanes_were_admitted():
+    """A draft: ci-admission let the lanes run, so re-running every failed job would run a
+    failed lane again. Only gate-admission is re-run, and with it the certificates."""
+    gh = fg.scripted_gh(
+        [
+            fg.GhReply(["run", "list"], stdout=_runs((7, "completed", "failure"))),
+            fg.GhReply(["run", "view"], stdout=_admissions("failure", "success")),
+            fg.GhReply(["run", "rerun"], stdout=""),
+        ]
+    )
+    assert lgs.admit_pr_run("o/r", SHA, gh=gh, sleep=lambda s: None) == 0
+    assert gh.calls[-1] == ["run", "rerun", "--repo", "o/r", "--job", "41"]
+
+
+def test_admit_reruns_every_failed_job_when_ci_admission_failed_though_gate_admission_passed():
+    """A ready pull request whose status landed between the two admissions' last polls:
+    gate-admission is green, but ci-admission refused and the lanes were skipped."""
+    gh = fg.scripted_gh(
+        [
+            fg.GhReply(["run", "list"], stdout=_runs((7, "completed", "failure"))),
+            fg.GhReply(["run", "view"], stdout=_admissions("success", "failure")),
+            fg.GhReply(["run", "rerun"], stdout=""),
+        ]
+    )
+    assert lgs.admit_pr_run("o/r", SHA, gh=gh, sleep=lambda s: None) == 0
+    assert gh.calls[-1] == ["run", "rerun", "--repo", "o/r", "7", "--failed"]
+
+
+def test_admit_reruns_every_failed_job_when_both_admissions_failed():
+    gh = fg.scripted_gh(
+        [
+            fg.GhReply(["run", "list"], stdout=_runs((7, "completed", "failure"))),
+            fg.GhReply(["run", "view"], stdout=_admissions("failure", "failure")),
+            fg.GhReply(["run", "rerun"], stdout=""),
+        ]
+    )
+    assert lgs.admit_pr_run("o/r", SHA, gh=gh, sleep=lambda s: None) == 0
+    assert gh.calls[-1] == ["run", "rerun", "--repo", "o/r", "7", "--failed"]
+
+
+def test_admit_waits_for_both_admissions_and_reruns_nothing_when_both_pass():
+    gh = fg.scripted_gh(
+        [
+            fg.GhReply(["run", "list"], stdout=_runs((7, "in_progress", None))),
+            fg.GhReply(["run", "view"], stdout=_admissions("success", None)),
+            fg.GhReply(["run", "view"], stdout=_admissions("success", "success")),
+        ]
+    )
+    clock = FakeClock()
+    assert lgs.admit_pr_run("o/r", SHA, gh=gh, wait_s=50, sleep=clock.sleep, clock=clock) == 0
+    assert clock.slept == [10]
+    assert not any(call[:2] == ["run", "rerun"] for call in gh.calls)
+
+
+def test_admit_names_gh_s_refusal_of_a_rerun_while_the_lanes_still_run(capsys):
+    refused = "run 7 cannot be rerun; This workflow is already running"
+    gh = fg.scripted_gh(
+        [
+            fg.GhReply(["run", "list"], stdout=_runs((7, "in_progress", None))),
+            fg.GhReply(["run", "view"], stdout=_admissions("failure", "success")),
+            fg.GhReply(["run", "rerun"], status=1, stderr=refused),
+        ]
+    )
+    assert lgs.admit_pr_run("o/r", SHA, gh=gh, sleep=lambda s: None) == 1
+    assert capsys.readouterr().err.strip() == refused
+
+
 def test_the_fake_gh_on_path_answers_and_logs(tmp_path):
     bin_dir = fg.install_fake_gh(tmp_path / "bin", [fg.GhReply(["api"], stdout='{"ok": 1}')])
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}

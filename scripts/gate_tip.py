@@ -913,6 +913,8 @@ class Options:
     """The cell's lab file (the Makefile's LAB_FILE): the bed a bed lane leases and reaps."""
     gh: GhRunner = run_gh
     """Runs ``gh``; bounded by ``GH_TIMEOUT``, so a hung post holds the store lock that long."""
+    draft: bool = False
+    """The push opted in to the draft path (``GATE_DRAFT_PUSH=1``): an unstamped tip passes."""
 
 
 def _say(opts: Options, text: str) -> None:
@@ -1537,17 +1539,44 @@ def status_command(opts: Options) -> int:
     return admit_pr_run(slug, plan.tip_sha, gh=opts.gh)
 
 
-def stamp_refusal(repo: Path, plan: gate_scope.Plan, *, ref: str, who: str) -> "list[str]":
-    """Return why *ref* is refused: the plan's stamped lanes its tree lacks; empty when none.
+def owed_stamps(repo: Path, plan: gate_scope.Plan) -> "list[Missing]":
+    """Return the plan's stamped lanes the tree lacks, judged under the shared store lock.
 
-    Judged under the shared store lock from its first read to its verdict, so no peer's
-    marker or stamp lands while it reads. The hook and ``--status`` both ask it.
+    The lock is held from the first read to the verdict, so no peer's marker or stamp
+    lands while it reads. The hook and ``--status`` both ask it.
     """
     with store_lock(stamps_root(repo, STORE), shared=True):
-        missing = missing_stamps(repo, plan)
+        return missing_stamps(repo, plan)
+
+
+def stamp_refusal(repo: Path, plan: gate_scope.Plan, *, ref: str, who: str) -> "list[str]":
+    """Return why *ref* is refused: the plan's stamped lanes its tree lacks; empty when none."""
+    missing = owed_stamps(repo, plan)
     if not missing:
         return []
     return refusal_lines(plan, missing, ref=ref, who=who)
+
+
+DRAFT_PUSH_ENV = "GATE_DRAFT_PUSH"
+"""Set to ``1`` for one push, it lets the hook pass a draft pull request's unstamped tip."""
+
+DRAFT_PUSH_HINT = (
+    f"a draft pull request's branch may push before its gate: {DRAFT_PUSH_ENV}=1 git push "
+    "(CI runs its hostless jobs; gate-admission waits for make gate-tip, then make gate-status)"
+)
+
+
+def draft_push_lines(plan: gate_scope.Plan, missing: "list[Missing]", *, ref: str) -> "list[str]":
+    """Return what the hook says when it lets *ref* through unstamped on the draft opt-in."""
+    tip = plan.tip_sha[:12]
+    return [
+        (
+            f"{ref} ({tip}) pushed before its gate ({DRAFT_PUSH_ENV}=1): a draft pull "
+            "request's CI runs its hostless jobs now; gate-admission stays unmet until "
+            "make gate-tip, then make gate-status, on this commit. Lanes owed:"
+        ),
+        *(f"  {m.lane}: {m.reason}" for m in missing),
+    ]
 
 
 @dataclass(frozen=True)
@@ -1619,6 +1648,9 @@ def pre_push(opts: Options, stdin_text: str) -> int:
     fetched; the tip)..tip; then the plan's live line (the history check) runs for the ref
     that is the checked-out HEAD, over a working tree that speaks for its commit. Another
     ref's history is CI's ``lint-python`` to check, over the pull request's range.
+
+    ``opts.draft`` (the ``GATE_DRAFT_PUSH=1`` opt-in) lets an unstamped tip through with a
+    note naming the lanes it owes; ``main`` is still refused and the history check still runs.
     """
     refs = pushed_refs(stdin_text)
     if not refs:
@@ -1634,11 +1666,18 @@ def pre_push(opts: Options, stdin_text: str) -> int:
     for ref in refs:
         try:
             plan = range_plan(repo, main_sha, ref.local_sha)
-            refusal = stamp_refusal(repo, plan, ref=ref.remote_ref, who="gate-tip")
+            missing = owed_stamps(repo, plan)
         except (GateError, gate_scope.GateScopeError, UnknownGoalError) as exc:
             where = f"{ref.remote_ref} ({main_sha[:12]}..{ref.local_sha[:12]})"
             return _refuse([f"gate-tip: {where}: {exc}"])
-        if refusal:
+        if missing and opts.draft:
+            for line in draft_push_lines(plan, missing, ref=ref.remote_ref):
+                _say(opts, line)
+        elif missing:
+            refusal = [
+                *refusal_lines(plan, missing, ref=ref.remote_ref, who="gate-tip"),
+                DRAFT_PUSH_HINT,
+            ]
             if not _is_canonical(repo, opts.remote):
                 refusal.append(
                     f"the push targets {opts.remote}; make gate-tip planned against "
@@ -1766,8 +1805,10 @@ def main(argv: "list[str] | None" = None) -> int:
             return 0
         if args.pre_push:
             text = sys.stdin.read()
+            draft = os.environ.get(DRAFT_PUSH_ENV) == "1"
             return _run_interruptible(
-                Options(repo=repo, remote=args.remote), lambda opts: pre_push(opts, text)
+                Options(repo=repo, remote=args.remote, draft=draft),
+                lambda opts: pre_push(opts, text),
             )
         if args.status:
             return _run_interruptible(
