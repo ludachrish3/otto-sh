@@ -1180,8 +1180,9 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
             str | None,
             Opt(
                 host_user="any",
-                help="Read as this user: root, or a user with no direct cred, is reached "
-                "by elevating (sudo, else su); any other user is authenticated as them.",
+                help="Read as this user. root logs in with its own cred when that works, "
+                "else is reached by elevating (sudo, else su), as is a user with no "
+                "direct cred; any other user is authenticated as them.",
             ),
         ] = None,
         show_progress: Annotated[bool, Exclude] = True,
@@ -1278,9 +1279,10 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
             Opt(
                 host_user="any",
                 help="Land the files as this user, owned by them; a relative "
-                "destination is in their home. root, or a user with no direct "
-                "cred, is reached by elevating (sudo, else su); any other user "
-                "is authenticated as them.",
+                "destination is in their home. root logs in with its own cred "
+                "when that works, else is reached by elevating (sudo, else su), "
+                "as is a user with no direct cred; any other user is "
+                "authenticated as them.",
             ),
         ] = None,
         show_progress: Annotated[bool, Exclude] = True,

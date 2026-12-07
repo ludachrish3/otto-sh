@@ -49,10 +49,13 @@ missing `DEST` of a plain file.
 ### `--user` on a unix host
 
 `--user root` uses root's own credential when the host has one and that
-login works. When root's login is refused (`PermitRootLogin
+login works. When the server refuses root's credential (`PermitRootLogin
 prohibit-password`, the OpenSSH default, with a password credential) or the
 host has no `root` credential, the put **elevates**, and so does `--user`
-naming a login with no direct credential of its own. Elevating opens no SSH
+naming a login with no direct credential of its own. Only that refusal
+elevates: any other failure to log in as root (an unreachable host, a
+timeout, a `--hop` that refuses its own login) fails the put
+as it is. Elevating opens no SSH
 connection as that user, so it works through a `--hop` too, and the files
 land with *that user's* permissions, as they would on their own login.
 
