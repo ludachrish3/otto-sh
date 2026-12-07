@@ -57,14 +57,10 @@ def classify_loop_origin(stack_filenames: Iterable[str]) -> str:
     Playwright's sync API runs ``loop.run_until_complete`` inside a greenlet
     and parks it there, and asyncio's running-loop slot is *thread*-local, not
     greenlet-local. So for the whole life of the Playwright context that loop
-    reads as running on the main thread — by design, and nothing the harness
-    leaked. :func:`running_loop_leak_reason` allows exactly that one origin.
-
-    Other main-thread ``asyncio.run(...)`` call sites under ``tests/e2e``
-    (``test_tunnel_e2e.py``, ``chaos/conftest.py``, ``test_link_impair_e2e.py``)
-    would die the same way if they were ever scheduled after a browser test on
-    the same xdist worker; today they live in bed lanes that never share a
-    worker with the dashboard lane.
+    reads as running on the main thread after every sync call — by design. The
+    root conftest's boundary hook takes a loop of this origin into custody
+    (``_browser_loop_custody``) instead of letting it reach the next test
+    (issue #1607), and hands it back before Playwright runs again.
     """
     browser = False
     for filename in stack_filenames:
@@ -87,12 +83,13 @@ def running_loop_leak_reason(
 ) -> str | None:
     """Why *loop*, still registered as running at a test boundary, is a leak.
 
-    Returns ``None`` when nothing leaked (no running loop) or when the running
-    loop is Playwright's dispatcher (``origin == "browser"``), which is running
-    by design for the whole browser session. Otherwise returns the message for
-    :class:`LeakedRunningLoopError`.
+    Returns ``None`` when nothing leaked (no running loop), otherwise the
+    message for :class:`LeakedRunningLoopError`. No origin is exempt: the
+    boundary hook parks Playwright's dispatcher loop (origin ``"browser"``)
+    BEFORE asking, so one still registered here is a leak like any other
+    (issue #1607: the exemption this had let it reach every later test).
     """
-    if loop is None or origin == "browser":
+    if loop is None:
         return None
     return (
         f"an event loop is still registered as RUNNING on this thread at the "

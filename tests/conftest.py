@@ -277,7 +277,7 @@ from otto.invocation import RegistrySnapshot
 from otto.labs.loader import Lab
 from otto.run_context import OttoContext, reset_context, set_context
 from otto.suite._retry import report_retries, retry_hookwrapper
-from tests._fixtures import _conftest_rebind
+from tests._fixtures import _browser_loop_custody, _conftest_rebind
 from tests._fixtures._coverage_preinit import (
     PREINIT_OUTCOME,
     PreinitOutcome,
@@ -566,6 +566,11 @@ def _install_loop_origin_tracker() -> None:
 def pytest_runtest_setup(item):  # type: ignore[no-untyped-def]
     global _current_test  # noqa: PLW0603 — module-level singleton/cache
     _current_test = item.nodeid
+    # A test that drives Playwright gets the dispatcher loop the boundary hook
+    # parked back in this thread's running-loop slot before its fixtures run
+    # (a cached session ``browser`` sets nothing up that would restore it).
+    if _browser_loop_custody.uses_playwright(item):
+        _browser_loop_custody.unpark()
     # serial_timing tests reject the slow (deadline) path by elapsed time, and
     # sibling xdist workers loading the machine can counterfeit that path as a
     # false red (three loaded-gate sightings). Excluding the marker from a
@@ -663,6 +668,27 @@ def _orphan_registrations(item) -> list[RegistrySnapshot]:  # type: ignore[no-un
 
 
 @pytest.hookimpl(wrapper=True)
+def pytest_fixture_setup(fixturedef, request):  # type: ignore[no-untyped-def]
+    """Hand Playwright its parked dispatcher loop around its own fixtures.
+
+    Before a pytest-playwright fixture sets up (``page`` fetched with
+    ``request.getfixturevalue``, say), and again before it tears down: its
+    ``close()`` / ``stop()`` runs the dispatcher, which needs the loop in this
+    thread's running-loop slot. The teardown case matters at session end, when
+    the session ``browser`` / ``playwright`` finalize inside a non-browser
+    test's teardown, after the boundary hook parked the loop. pytest runs a
+    fixture's finalizers last-in first-out, so the one added here, after
+    setup, runs before the fixture's own teardown. See ``_browser_loop_custody``.
+    """
+    if not _browser_loop_custody.drives_playwright(fixturedef, request):
+        return (yield)
+    _browser_loop_custody.unpark()
+    result = yield
+    fixturedef.addfinalizer(_browser_loop_custody.unpark)
+    return result
+
+
+@pytest.hookimpl(wrapper=True)
 def pytest_runtest_teardown(item):
     """After the test and all its fixtures finalize, reap orphaned harness
     loops. Raises :class:`LeakedProductLoopError` if a product loop leaked, and
@@ -686,13 +712,29 @@ def pytest_runtest_teardown(item):
     except BaseException:
         # A failing teardown, or a leaked loop, must not let a lazy-export leak
         # cascade onto the next test: evict it, and let the first failure stand.
+        # Nor Playwright's loop (a browser test's own teardown can fail, e.g. on
+        # a console error), which _reap_after_teardown never reached (#1607).
         evict_leaked_lazy_exports()
+        _park_a_browser_loop()
         raise
     # Here, after every fixture has finalized, and not in an autouse fixture: the
     # leak is CREATED by monkeypatch's undo, and an autouse fixture's teardown can
     # run before that undo whenever monkeypatch was set up ahead of it.
     raise_on_leaked_lazy_exports(item.nodeid)
     return result
+
+
+def _park_a_browser_loop() -> bool:
+    """Take Playwright's loop out of the running-loop slot, if it is there (#1607).
+
+    Return whether it was. Any other running loop is left for the leak check.
+    """
+    running = asyncio._get_running_loop()
+    info = _LOOP_INFO.get(running) if running is not None else None
+    if running is None or info is None or info[0] != "browser":
+        return False
+    _browser_loop_custody.park(running)
+    return True
 
 
 def _reap_after_teardown(item) -> None:  # type: ignore[no-untyped-def]
@@ -724,9 +766,11 @@ def _reap_after_teardown(item) -> None:  # type: ignore[no-untyped-def]
     # to drive a loop of its own and dies with "Cannot run the event loop while
     # another loop is running" — attributed to that victim, on unchanged code
     # (issue #381). Fail here instead, naming the test that left it. Playwright's
-    # sync dispatcher loop is running by design for the whole browser session
-    # and is the one allowed origin; see ``classify_loop_origin``.
-    running = asyncio._get_running_loop()
+    # sync dispatcher loop is registered as running by design whenever a sync
+    # call returns; the harness takes it into custody here, so it does not reach
+    # the next test either (issue #1607), and puts it back before Playwright runs
+    # again (``_browser_loop_custody``). Every other origin fails.
+    running = None if _park_a_browser_loop() else asyncio._get_running_loop()
     origin = origin_of(running) if running is not None else "harness"
     reason = running_loop_leak_reason(running, origin, describe=describe)
     if reason is not None:
