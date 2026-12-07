@@ -21,7 +21,7 @@ directory — it exists — but is NOT descended, and is marked with a separate
 
 import asyncio
 import os
-from collections.abc import Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -404,6 +404,7 @@ async def get_tree(
     user: "str | None",
     show_progress: bool,
     concurrent: bool,
+    walk: "Callable[[Path], Awaitable[RemoteListing]] | None" = None,
 ) -> Result:
     """Download *src_files*, walking each that the host reports as a directory.
 
@@ -414,6 +415,10 @@ async def get_tree(
     listing would read as "nothing to transfer".
 
     *concurrent* fans the levels out together under the backend's own cap.
+
+    *walk* lists one source; ``None`` is the host's own ``_walk_remote``. A
+    unix ``get(user=...)`` that elevates passes a walk that lists as root
+    (:func:`~otto.host.elevated_transfer.walker`).
     """
     from .host import is_dry_run
 
@@ -432,7 +437,11 @@ async def get_tree(
     plain: list[Path] = []
     for src in src_files:
         try:
-            listing = await host._walk_remote(src)  # noqa: SLF001 — the host's declared walk hook
+            listing = await (
+                host._walk_remote(src)  # noqa: SLF001 — the host's declared walk hook
+                if walk is None
+                else walk(src)
+            )
         except ListingError as exc:
             per_source[src] = Result(status=Status.Error, msg=str(exc), value={})
             continue

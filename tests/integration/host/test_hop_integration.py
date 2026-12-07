@@ -25,12 +25,14 @@ import gc
 from collections.abc import Iterator
 from contextlib import suppress
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 import pytest_asyncio
 
 from otto.context import OttoContext, set_context
 from otto.host import UnixHost
+from otto.host.errors import UnsupportedOnUserlandError
 from otto.host.login_proxy import Cred
 from otto.labs.loader import Lab
 from otto.logger.mode import LogMode
@@ -676,3 +678,132 @@ async def test_a_bulk_hop_put_does_not_strand_a_forward_per_file(tmp_path: Path)
         with suppress(Exception):
             await h.run("rm -f /tmp/bulk_fwd_*.txt")
         await h.close()
+
+
+# ---------------------------------------------------------------------------
+# put/get --user root elevate instead of authenticating as root (issue #1634)
+# ---------------------------------------------------------------------------
+
+
+def _creds_of(ne: str, login: str) -> Cred:
+    """The bed's own cred for *login* on *ne*: the bed data names the password."""
+    found = [c for c in host_data(ne)["creds"] if c["login"] == login]
+    assert found, f"the bed data for {ne} has no {login!r} cred"
+    return Cred(**found[0])
+
+
+_WRONG_ROOT = Cred(login="root", password="not-the-root-password")
+"""The issue's root cred: present, so the old code authenticated as root, and wrong, so
+nothing in these tests can pass by logging in as root (stock sshd refuses root anyway)."""
+
+
+class TestUserRootElevates:
+    """``put``/``get --user root`` reach root by elevating, never by an SSH login as root.
+
+    The issue's repro, live: test2's sshd is stock (``PermitRootLogin
+    prohibit-password``), the host has a ``root`` cred, and the transfer goes
+    through ``hop=test1``. ``vagrant`` has passwordless sudo on every test VM;
+    ``test`` has password sudo on test1 and no sudo on test2, and no test VM
+    has a root password otto knows, so the su arm is covered by the unit tests
+    (``tests/unit/host/test_elevated_transfer.py``) and here only by its
+    up-front refusal.
+    """
+
+    @staticmethod
+    def _host(ne: str, login: str, *, hop: "str | None") -> UnixHost:
+        data = host_data(ne)
+        return UnixHost(
+            ip=data["ip"],
+            element=element_for(ne),
+            creds=[_creds_of(ne, login), _WRONG_ROOT],
+            board=data.get("board"),
+            is_virtual=True,
+            term="ssh",
+            transfer="scp",
+            hop=hop,
+            log=LogMode.QUIET,
+        )
+
+    @staticmethod
+    async def _as_root(h: UnixHost, cmd: str) -> str:
+        """Run *cmd* as root through the login's own sudo (the bed's ``vagrant``)."""
+        ran = (await h.run(cmd, sudo=True)).only
+        assert ran.status == Status.Success, f"{cmd!r} as root failed: {ran.output!r}"
+        return ran.output
+
+    @pytest.mark.asyncio
+    @pytest.mark.hops
+    async def test_put_and_get_user_root_through_a_hop_elevate_with_sudo(self, tmp_path: Path):
+        h = self._host("test2", "vagrant", hop="test1")
+        name = f"otto-1634-{uuid4().hex}"
+        src = tmp_path / name
+        src.write_text("landed as root")
+        try:
+            put = await transfer_with_retry(
+                lambda: h.put([src], Path("/root"), user="root", mode="600")
+            )
+            assert put.status == Status.Success, f"put --user root failed: {put.msg}"
+            assert put.value[src].value == Path(f"/root/{name}")
+            landed = await self._as_root(h, f"stat -c %U:%G:%a:%s /root/{name}")
+            assert landed == f"root:root:600:{len('landed as root')}", landed
+
+            back = tmp_path / "back"
+            back.mkdir()
+            got = await transfer_with_retry(
+                lambda: h.get([Path(f"/root/{name}")], back, user="root")
+            )
+            assert got.status == Status.Success, f"get --user root failed: {got.msg}"
+            assert (back / name).read_text() == "landed as root"
+
+            (tmp_path / "rel").mkdir()
+            relative = await transfer_with_retry(
+                lambda: h.get([Path(name)], tmp_path / "rel", user="root")
+            )
+            assert relative.status == Status.Success, (
+                f"a relative source is read from root's home: {relative.msg}"
+            )
+            assert h._connections._user_ssh_conns == {}, "an SSH connection as root was opened"
+            leftovers = await self._as_root(h, "ls -d /tmp/otto-xfer-* 2>/dev/null || true")
+            assert leftovers == "", f"staging directories left behind: {leftovers!r}"
+        finally:
+            with suppress(Exception):
+                await h.run(f"rm -f /root/{name}", sudo=True)
+            await h.close()
+
+    @pytest.mark.asyncio
+    @pytest.mark.hops
+    async def test_put_user_root_answers_sudos_password(self, tmp_path: Path):
+        """test1's ``test`` has sudo with a password: otto answers it once, from the cred."""
+        h = self._host("test1", "test", hop=None)
+        name = f"otto-1634-{uuid4().hex}"
+        src = tmp_path / name
+        src.write_text("x")
+        try:
+            put = await transfer_with_retry(lambda: h.put([src], Path("/root"), user="root"))
+            assert put.status == Status.Success, f"put --user root failed: {put.msg}"
+            assert h._elevated_via == {"test": "sudo"}
+        finally:
+            with suppress(Exception):
+                await h.run(f"rm -f /root/{name}", sudo=True)
+            await h.close()
+
+    @pytest.mark.asyncio
+    @pytest.mark.hops
+    async def test_no_sudo_and_no_root_password_is_refused_before_anything_is_sent(
+        self, tmp_path: Path
+    ):
+        """test2's ``test`` has no sudo, and the root cred's password is wrong."""
+        h = self._host("test2", "test", hop="test1")
+        src = tmp_path / "never.txt"
+        src.write_text("x")
+        try:
+            with pytest.raises(UnsupportedOnUserlandError) as caught:
+                await h.put([src], Path("/root"), user="root")
+            msg = str(caught.value)
+            assert "sudo is not usable" in msg
+            assert "su is not usable" in msg
+            assert "not-the-root-password" not in msg
+            staged = (await h.run("ls -d /tmp/otto-xfer-test-* 2>/dev/null || true")).only
+            assert staged.output == "", f"a stage was made before the refusal: {staged.output!r}"
+        finally:
+            await h.close()

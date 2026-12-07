@@ -999,6 +999,17 @@ def ftp_host() -> UnixHost:
     )
 
 
+@pytest.fixture
+def postgres_host() -> UnixHost:
+    """UnixHost where ``postgres`` has a direct cred: ``--user postgres`` authenticates."""
+    return UnixHost(
+        ip="10.0.0.1",
+        element=Element(name="box"),
+        creds=[Cred(login="user", password="pass"), Cred(login="postgres", password="pg")],
+        log=LogMode.QUIET,
+    )
+
+
 class TestUserConnectionsView:
     """`_UserConnections` is the seam that makes an unchanged transfer backend
     write as X: it hands back X's own connection from `ssh()`/`sftp()` and
@@ -1037,14 +1048,17 @@ class TestUserConnectionsView:
 
 
 class TestPutGetUser:
-    """`put/get(user=X)` authenticate as X and let the bytes land with X's
-    ownership (spec 2026-09-01 §4) — no post-hoc chown. The backend object is
-    unchanged; what differs is the connection view it was built over."""
+    """`put/get(user=X)` for an X with a direct cred (not root) authenticate as X
+    and let the bytes land with X's ownership (spec 2026-09-01 §4) — no
+    post-hoc chown. The backend object is unchanged; what differs is the
+    connection view it was built over. root, and a user with no direct cred,
+    elevate instead (`tests/unit/host/test_elevated_transfer.py`)."""
 
     @pytest.mark.asyncio
     async def test_put_user_builds_transfer_over_users_connection(
-        self, host: UnixHost, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self, postgres_host: UnixHost, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ):
+        host = postgres_host
         captured: dict[str, object] = {}
         real_build = host._build_file_transfer
 
@@ -1069,8 +1083,9 @@ class TestPutGetUser:
 
     @pytest.mark.asyncio
     async def test_get_user_builds_transfer_over_users_connection(
-        self, host: UnixHost, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self, postgres_host: UnixHost, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ):
+        host = postgres_host
         captured: dict[str, object] = {}
         real_build = host._build_file_transfer
 
@@ -3450,7 +3465,7 @@ class TestRecursiveTransfer:
 
     @pytest.mark.asyncio
     async def test_put_recursive_mkdirs_as_the_transfer_user(
-        self, host: UnixHost, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self, postgres_host: UnixHost, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ):
         """The skeleton is created by the SAME identity that lands the files.
 
@@ -3458,6 +3473,7 @@ class TestRecursiveTransfer:
         with ``mkdir``'s default bits, and the per-file put — authenticated
         as *user* — is refused by the destination it was just given.
         """
+        host = postgres_host
         tree = tmp_path / "tree"
         (tree / "sub").mkdir(parents=True)
         (tree / "a.txt").write_text("a")

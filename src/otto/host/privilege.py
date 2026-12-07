@@ -41,8 +41,9 @@ import logging
 import re
 import secrets
 import shlex
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Generator
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
 from pydantic import SecretStr
@@ -109,6 +110,32 @@ _logger = logging.getLogger(__name__)
 
 _ELEVATING_MECHANISMS = frozenset({"sudo", "su"})
 """The resolved ``Userland.elevation`` values that elevate; any other (``"none"``) cannot."""
+
+_FORCED_ELEVATION: "ContextVar[tuple[int, str] | None]" = ContextVar(
+    "otto_forced_elevation", default=None
+)
+"""The mechanism :func:`elevating_with` chose for one host, read by ``_elevate``."""
+
+
+@contextmanager
+def elevating_with(host: object, mechanism: str) -> Generator[None, None, None]:
+    """Make *host*'s ``_elevate`` use *mechanism* (``sudo`` or ``su``) inside the block.
+
+    A caller that has MEASURED which mechanism works for this login (the
+    elevated ``put``/``get`` of :mod:`otto.host.elevated_transfer`) runs its
+    root work under this, instead of the resolved
+    :attr:`~otto.host.userland.Userland.elevation`, which says only which
+    mechanism is installed. Scoped to the current task and to *host* alone,
+    so no other caller's elevation changes, on this host or any other.
+    """
+    if mechanism not in _ELEVATING_MECHANISMS:
+        raise ValueError(f"no elevation mechanism {mechanism!r}")
+    token = _FORCED_ELEVATION.set((id(host), mechanism))
+    try:
+        yield
+    finally:
+        _FORCED_ELEVATION.reset(token)
+
 
 _SUDO_FORM_PROBE_TIMEOUT_S = 10.0
 """Seconds the ``sudo -l <shell>`` question may take, its one password answer included."""
@@ -548,7 +575,8 @@ class PosixPrivilege(UserlandHost):
         of the command's environment.
 
         The mechanism is a MEASUREMENT, not an assumption:
-        :attr:`~otto.host.userland.Userland.elevation` decides it. BusyBox
+        :attr:`~otto.host.userland.Userland.elevation` decides it, unless an
+        enclosing :func:`elevating_with` names one for this host. BusyBox
         systems frequently ship ``su`` and no ``sudo`` at all, where the old
         hard-coded wrapper produced ``sudo: not found`` — a message about
         otto's own guess, attributed to whatever the caller was doing. See the
@@ -614,8 +642,12 @@ class PosixPrivilege(UserlandHost):
                 answering "sudo" would reinstate exactly the guess this method
                 exists to remove, on the path where guessing is most expensive.
         """
-        userland = self._userland()
-        elevation = "sudo" if userland is None else userland.elevation
+        forced = _FORCED_ELEVATION.get()
+        if forced is not None and forced[0] == id(self):
+            elevation = forced[1]
+        else:
+            userland = self._userland()
+            elevation = "sudo" if userland is None else userland.elevation
         host = getattr(self, "name", "")
         if elevation not in _ELEVATING_MECHANISMS:
             raise UnsupportedOnUserlandError(

@@ -763,11 +763,12 @@ class TestCredentials:
 
 @pytest.mark.timeout(60)
 class TestUserAuthenticates:
-    """``exec``/``put``/``get`` with ``user=`` really AUTHENTICATE as that user.
+    """``exec``/``put``/``get`` with ``user=`` really AUTHENTICATE as a direct-cred user.
 
-    The unix family declares ``exec_user``/``put_user``/``get_user`` as
-    :attr:`~otto.host.capability_grid.UserSupport.authenticate` — the verb rides
-    a connection opened as that user, not an elevation from the login user — and
+    For a user with a direct cred who is not root, ``exec``/``put``/``get``
+    ride a connection opened as that user, not an elevation from the login
+    user (root, and a user with no direct cred, elevate instead: issue #1634,
+    ``tests/integration/host/test_hop_integration.py::TestUserRootElevates``), and
     :func:`otto.testing.assert_host_conforms` only probes that declaration under
     a dry run, where nothing authenticates. These rows are the live half: each
     one carries a discriminator that a decoration (a chown, a ``sudo``, an

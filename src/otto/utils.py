@@ -865,11 +865,11 @@ class Opt:
     host_user: 'Literal["any", "direct"] | None' = None
     """Complete this option as a login the typed host declares (None = no completion).
 
-    ``"any"`` offers every login (the verb replays proxy hops); ``"direct"``
-    offers only logins with no proxy hop (``get``/``put`` authenticate as the
-    user). A ``--term`` typed before the cursor narrows to creds scoped to
-    that protocol. Consumed by ``otto.cli.param_synth``; carries no typer
-    import itself.
+    ``"any"`` offers every login (the verb replays proxy hops, or elevates to
+    reach them); ``"direct"`` offers only logins with no proxy hop, for a verb
+    that can only authenticate as the user. A ``--term`` typed before the
+    cursor narrows to creds scoped to that protocol. Consumed by
+    ``otto.cli.param_synth``; carries no typer import itself.
     """
 
 

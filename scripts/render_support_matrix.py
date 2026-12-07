@@ -2484,7 +2484,7 @@ def render_families() -> str:
             f"| `{caps.run_user.value}` | `{caps.exec_user.value}` "
             f"| `{caps.put_user.value}` | `{caps.get_user.value}` "
             f"| {'yes' if caps.show_progress else 'no'} "
-            f"| {caps.session_identity.value} | {_transfer_cell(caps)} | {caps.note} |"
+            f"| `{caps.session_identity.value}` | {_transfer_cell(caps)} | {caps.note} |"
         )
     lines += [
         "",
