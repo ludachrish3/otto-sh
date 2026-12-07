@@ -737,10 +737,15 @@ def test_a_backreference_otto_cannot_move_names_a_named_group_instead() -> None:
 
 
 def test_a_backreference_moved_to_group_99_is_kept() -> None:
-    # One group before it (expect_0's own): \98 becomes \99, the highest a backslash names.
-    caller = "".join(f"(g{i})" for i in range(1, 98)) + r"(a)\98"
-    combined = LocalSession()._build_combined_pattern([(caller, "1\n")])
-    text = "".join(f"g{i}" for i in range(1, 98)) + "aa"
+    # The END record's groups and expect_0's own come before it: moved up by
+    # as many, its last group's reference names group 99, the highest a
+    # backslash names.
+    session = LocalSession()
+    before = 1 + session._end_pattern.groups + 1
+    last = 99 - before
+    caller = "".join(f"(g{i})" for i in range(1, last)) + rf"(a)\{last}"
+    combined = session._build_combined_pattern([(caller, "1\n")])
+    text = "".join(f"g{i}" for i in range(1, last)) + "aa"
     part = combined.search(text)
     alone = re.search(caller, text)
     assert part is not None

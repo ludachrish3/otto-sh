@@ -4367,7 +4367,7 @@ class ShellSession(ABC, _ReadHookGuard):
         expects: list[Expect | CredentialExpect] | None,
         end: "ReplyEnd | None" = None,
     ) -> re.Pattern[str]:
-        r"""Build one read's regex: the prompt | expect patterns | end sentinel | newline.
+        r"""Build one read's regex: the prompt | end sentinel | expect patterns | newline.
 
         The ``\n`` alternative (lowest priority) causes every read to
         return at a line end, enabling incremental output streaming. *end*
@@ -4403,6 +4403,13 @@ class ShellSession(ABC, _ReadHookGuard):
         # The capturing groups before the next part: a caller pattern's
         # numbered references are moved up by them (scoped_source).
         groups = 0 if prompt is None else prompt.groups
+        if end is None or end.record:
+            # Before the caller's patterns: where one of them and the END
+            # record match at the same place (`_` at the record's first
+            # underscore), the record ends the read, so no answer is typed
+            # after the command has ended (#1682).
+            parts.append(f"(?P<sentinel>{self._end_pattern.pattern})")
+            groups += 1 + self._end_pattern.groups
         if expects:
             for i, expect in enumerate(expects):
                 pattern = expect.pattern if isinstance(expect, CredentialExpect) else expect[0]
@@ -4411,8 +4418,6 @@ class ShellSession(ABC, _ReadHookGuard):
                 scoped = scoped_source(pattern, groups_before=groups)
                 parts.append(f"(?P<expect_{i}>{scoped})")
                 groups = re.compile("()" * groups + scoped).groups
-        if end is None or end.record:
-            parts.append(f"(?P<sentinel>{self._end_pattern.pattern})")
         parts.append(r"(?P<newline>\n)")
         combined = re.compile("|".join(parts))
         # Recorded only when no caller pattern joined otto's parts: the

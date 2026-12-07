@@ -741,12 +741,10 @@ async def test_no_answer_is_written_for_text_inside_a_marker(split, pattern, ter
         if staged is not None:
             # Nothing of the BEGIN line is ever answered, for every pattern.
             assert staged.before_late == 0, cut
-            # The whole END record is the one residual for "_": its first two
-            # characters are answered
-            # (test_a_marker_cut_after_its_first_underscores_is_the_one_residual).
-            assert s.shell.writes.count("zzz\n") == (2 if pattern == "_" else 0), cut
-        else:
-            assert "zzz\n" not in s.shell.writes, cut
+        # Nor the END record: whole after a cut BEGIN line, where the record
+        # wins over an expect at its start (#1682); cut itself, these patterns
+        # match only inside marker text, which is never offered.
+        assert "zzz\n" not in s.shell.writes, cut
         assert reply.began, cut
         assert reply.record is not None, cut
         buffer = s._undo_terminal_mapping(reply.read.raw())
@@ -784,12 +782,12 @@ async def test_an_expect_on_the_text_before_the_end_record_on_one_line_is_answer
 @pytest.mark.asyncio
 @_ON_EACH_SESSION
 async def test_a_marker_cut_after_its_first_underscores_is_the_one_residual(terminal):
-    # An expect matching "_" ends a read at the END record's first and second
-    # characters, wherever the record was split on arrival (the expect comes
-    # before the record in the read's pattern, so it wins at the same start):
-    # those two are too short to be told from a question ending in "__" and
-    # are answered. The rest of the record is never answered, and the record
-    # and its return code are still read.
+    # An END record that arrives cut, wherever it was split, cannot match the
+    # read's pattern yet, so an expect matching "_" ends a read at its first
+    # and second characters: those two are too short to be told from a
+    # question ending in "__" and are answered (#1682). The rest of the record
+    # is never answered, and the record and its return code are still read.
+    # A record that arrives whole is never answered (the test below).
     eol = _eol(terminal)
     probe = await _fixed_session(terminal)
     record = end_record(probe.markers, 3) + eol
@@ -798,12 +796,35 @@ async def test_a_marker_cut_after_its_first_underscores_is_the_one_residual(term
         for chunk in (probe.markers.begin + eol, f"out{eol}", record[:cut], record[cut:]):
             s.feed(chunk)
         reply = await _read(s, [], expects=[("_", "zzz\n")])
-        assert s.shell.writes.count("zzz\n") == 2, cut
+        # Cut after its last character (only its line end left), it was whole.
+        cut_inside = s._end_match_in(record[:cut]) is None
+        assert s.shell.writes.count("zzz\n") == (2 if cut_inside else 0), cut
         assert reply.began, cut
         assert reply.record is not None, cut
         buffer = s._undo_terminal_mapping(reply.read.raw())
         assert s._frame.extract_retcode(buffer, m=s.markers) == 3, cut
         assert reply.tail == "", cut
+
+
+@pytest.mark.asyncio
+@_ON_EACH_SESSION
+@pytest.mark.parametrize("pattern", ["_", "__", "[_-]", "_+"])
+@pytest.mark.parametrize("same_chunk", [False, True], ids=["own-chunk", "after-the-output"])
+async def test_an_end_record_that_arrives_whole_is_never_answered(pattern, same_chunk, terminal):
+    # #1682: the read's pattern looks for the END record before the caller's
+    # patterns, so where both match at the record's start, the record wins.
+    eol = _eol(terminal)
+    s = await _fixed_session(terminal)
+    record = end_record(s.markers, 3) + eol
+    chunks = [f"out{eol}" + record] if same_chunk else [f"out{eol}", record]
+    for chunk in (s.markers.begin + eol, *chunks):
+        s.feed(chunk)
+    reply = await _read(s, [], expects=[(pattern, "zzz\n")])
+    assert "zzz\n" not in s.shell.writes
+    assert reply.record is not None
+    buffer = s._undo_terminal_mapping(reply.read.raw())
+    assert s._frame.extract_retcode(buffer, m=s.markers) == 3
+    assert s._frame.parse_output(buffer, cmd="x", m=s.markers) == "out"
 
 
 @pytest.mark.asyncio
