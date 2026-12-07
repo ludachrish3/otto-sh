@@ -1041,13 +1041,13 @@ def test_a_project_host_verbs_candidate_value_completes_as_any_commands_on_the_f
 
     A differential, as for every command's candidate: both are enum
     candidates rebuilt from the cache's rows, and neither imports a module.
+    Each completes its values from its row's source, as the shim does (#1504).
     """
     env, marker = shim_world
     words, loaded = _loaded_after_a_typer_tab(env, "otto host dut2 blink --color ")
     assert words == typer_tab(env, "otto plug nest leaf --mode ")
-    # Today's answer: a stub's candidate row rebuilds no value completer, so the
-    # warm path offers no enum value where the shim offers both (#1504).
-    assert words == []
+    assert words == ["fast", "slow"]
+    assert words == shim_tab(env, "otto host dut2 blink --color ")
     assert loaded == []
     assert not marker.exists(), "the TAB bootstrapped instead of reading the cache"
 

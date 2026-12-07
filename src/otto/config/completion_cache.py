@@ -313,7 +313,11 @@ CACHE_FILENAME = "completion_cache.json"
 #      lab, not only the default parent and the hosts a scope targets: any
 #      of them can be a `--parent` or a `docker_compose` product's host. The
 #      shape is unchanged; a v36 entry would under-offer, so it is dropped.
-SCHEMA_VERSION = 37
+# v38: a command record's option that has a completer carries its "row" too,
+#      whatever its kind, so a stub rebuilt from it completes its values from
+#      the row's source. A v37 entry has no such row, so the warm path would
+#      under-offer: it is dropped.
+SCHEMA_VERSION = 38
 
 # A conftest holds no test of its own, but pytest loads it before collecting
 # anything under its directory, so the per-file tables watch every one.
@@ -888,7 +892,8 @@ def serialize_options(
     names the type (``str``, ``int``, ``float``, ``bool``, ``path``,
     ``str_list``); a type none of them names is :data:`OPAQUE_KIND`. Where
     ``kind`` cannot say how the parameter parses (an opaque type, a
-    positional argument, or a count or flag that takes no value) the record
+    positional argument, or a count or flag that takes no value), or cannot
+    say how its values complete (a parameter with a completer), the record
     also carries ``"row"``, the completion row a tree node gives
     the parameter Typer builds for it
     (:func:`otto.config.completion_tree.param_rows`): its spellings, whether
@@ -947,7 +952,13 @@ def serialize_options(
             or getattr(info, "flag_value", None) is not None
             or (bool(getattr(info, "is_flag", None)) and kind != "bool")
         )
-        if kind is None or reading.argument or valueless:
+        # A completer's values are the row's source: without the row, a stub
+        # rebuilt from the record would suggest none (#1504).
+        completes = (
+            getattr(info, "autocompletion", None) is not None
+            or getattr(info, "shell_complete", None) is not None
+        )
+        if kind is None or reading.argument or valueless or completes:
             if built is None:
                 built = _built_rows(declared, command_name=command_name)
             row = built.get(param.name)

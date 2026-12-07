@@ -288,6 +288,7 @@ def view_verb_command(verb: str, node: "dict[str, Any]") -> Any:
     is never dispatched: its callback raises if invoked.
     """
     from ..config.completion_stubs import build_stub_command
+    from .completers import completer_for_source
     from .main import _mark_leaf
 
     rows = node.get("params")
@@ -298,7 +299,9 @@ def view_verb_command(verb: str, node: "dict[str, Any]") -> Any:
     # completion installers among them: converted as a group's child (never a
     # root command, which would gain the installers a second time), the stub
     # holds exactly them.
-    cmd: Any = typer.main.get_group(build_stub_command(verb, records)).commands[verb]
+    cmd: Any = typer.main.get_group(
+        build_stub_command(verb, records, complete_from=completer_for_source)
+    ).commands[verb]
     _mark_leaf(cmd.callback, node)
     return cmd
 

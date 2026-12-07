@@ -142,3 +142,102 @@ def test_a_repeated_switch_rebuilds_as_a_switch_that_repeats(declared: "tuple[st
     [stub] = carrier([stub_param_from_row(row)]).params
     assert (stub.is_flag, stub.multiple) == (live.is_flag, live.multiple) == (True, True)
     assert sorted(built_spellings(stub)) == sorted(built_spellings(live))
+
+
+def test_an_option_with_a_completer_keeps_its_row_and_completes_from_it() -> None:
+    """A ``str`` option's completer is its row's source; the stub completes from it (#1504)."""
+    from otto.cli.completers import completer_for_source
+    from otto.cli.host import _term_completer
+
+    def source(
+        term: Annotated[
+            str, typer.Option("--term", help="The backend.", autocompletion=_term_completer)
+        ] = "ssh",
+        plain: Annotated[str, typer.Option("--plain")] = "",
+    ) -> None:
+        del term, plain
+
+    records = {r["name"]: r for r in serialize_options(source, command_name="t")}
+    assert records["term"]["row"]["source"]["key"] == "term_backends"
+    assert "row" not in records["plain"]
+
+    stub = build_stub_command("t", list(records.values()), complete_from=completer_for_source)
+    cmd = typer.main.get_command(stub)
+    term = next(p for p in cmd.params if p.name == "term")
+    plain = next(p for p in cmd.params if p.name == "plain")
+    assert term._custom_shell_complete is not None
+    assert term.help == "The backend."  # the record's help, which its row lacks
+    assert plain._custom_shell_complete is None
+
+
+def test_a_completer_rows_stub_keeps_the_recorded_default_and_click_s_answer() -> None:
+    """The stub parses an omitted option to its recorded default, and adds no prefix filter.
+
+    A completer reading ``--parent`` sees the live default; a case-insensitive
+    choice's ``F`` completes ``fast``, as click's Choice does (#1504).
+    """
+    import enum
+
+    from otto.cli.completers import completer_for_source
+    from otto.cli.docker import _tag_completer
+
+    class Mode(str, enum.Enum):
+        FAST = "fast"
+        SLOW = "slow"
+
+    def source(
+        parent: Annotated[str, typer.Option("--parent", autocompletion=_tag_completer)] = "builder",
+        mode: Annotated[Mode, typer.Option("--mode", case_sensitive=False)] = Mode.FAST,
+    ) -> None:
+        del parent, mode
+
+    records = serialize_options(source, command_name="t")
+    stub = build_stub_command("t", records, complete_from=completer_for_source)
+    cmd = typer.main.get_command(stub)
+    ctx = cmd.make_context("t", [], resilient_parsing=True)
+    assert ctx.params["parent"] == "builder"
+    mode = next(p for p in cmd.params if p.name == "mode")
+    assert [item.value for item in mode.shell_complete(ctx, "F")] == ["fast"]
+
+
+def test_a_named_kind_with_a_completer_keeps_its_type_default_and_polarity() -> None:
+    """A row kept only for its completer changes nothing else the kind rebuilds (#1504)."""
+    from otto.cli.completers import completer_for_source
+    from otto.cli.host import _term_completer
+
+    def source(
+        count: Annotated[int, typer.Option("--count", autocompletion=_term_completer)] = 2,
+        loud: Annotated[bool, typer.Option("--loud/--quiet", help="Noise.")] = True,
+    ) -> None:
+        del count, loud
+
+    records = serialize_options(source, command_name="t")
+    stub = build_stub_command("t", records, complete_from=completer_for_source)
+    cmd = typer.main.get_command(stub)
+    ctx = cmd.make_context("t", [], resilient_parsing=True)
+    assert ctx.params == {"count": 2, "loud": True}
+    quiet = cmd.make_context("t", ["--quiet"], resilient_parsing=True)
+    assert quiet.params["loud"] is False
+    count = next(p for p in cmd.params if p.name == "count")
+    assert count._custom_shell_complete is not None
+
+
+def test_a_case_insensitive_choice_keeps_its_recorded_default() -> None:
+    """``"BUILDER"`` is the live choice's ``builder``; a list default keeps each member."""
+    import enum
+
+    class Parent(str, enum.Enum):
+        BUILDER = "builder"
+        OTHER = "other"
+
+    def source(
+        parent: Annotated[Parent, typer.Option("--parent", case_sensitive=False)] = "BUILDER",  # type: ignore[assignment]
+        many: Annotated[list[Parent], typer.Option("--many")] = [Parent.OTHER],  # noqa: B006
+    ) -> None:
+        del parent, many
+
+    records = serialize_options(source, command_name="t")
+    stub = build_stub_command("t", records)
+    ctx = typer.main.get_command(stub).make_context("t", [], resilient_parsing=True)
+    assert ctx.params["parent"] == "builder"
+    assert [m.value for m in ctx.params["many"]] == ["other"]
