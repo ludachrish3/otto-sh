@@ -181,7 +181,10 @@ async def repair_links(lab: Any) -> list[str]:
     that declares several interfaces, or a guest whose route is ``lo``. The
     reap has already cleared every tree with otto's handle, and every guarded
     tree, on each netdev of the host. Its after-snapshot then judges every
-    netdev, so a tree left on that end still fails the reap.
+    netdev, so a tree left on that end still fails the reap. This relies on
+    each such end's host being one the reap sweeps (:func:`unix_bed_hosts`).
+    A link's placement hosts are ``netem_capable`` SSH hosts, which that list
+    covers.
     """
     from otto.link import repair_all
 
