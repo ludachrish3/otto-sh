@@ -293,6 +293,52 @@ class TestWriteWithMode:
         assert self._modes(tmp_path) == ["700", "700", "4755"]
         assert _mode(target) == 0o4755
 
+    def test_a_file_whose_mode_cannot_be_set_is_refused_untouched(self, tmp_path: Path):
+        """Writable but someone else's: chmod fails before it is opened, so nothing is lost."""
+        target = tmp_path / "shared"
+        target.write_text("old")
+        shim = 'chmod() { echo "chmod: Operation not permitted" >&2; return 1; }; '
+        src = tmp_path / "upload"
+        src.write_text("secret")
+        done = _sh(shim + elevated_transfer._WRITE_WITH_MODE, str(src), str(target), "600", "600")
+        assert done.returncode != 0
+        assert target.read_text() == "old"
+
+
+def test_sizes_reads_the_staging_space_then_each_size(tmp_path: Path):
+    """``_SIZES``: KiB free where the copy lands, then each source's apparent size, or ``-``."""
+    sparse = tmp_path / "sparse"
+    with sparse.open("wb") as f:
+        f.truncate(1 << 40)
+    done = _sh(elevated_transfer._SIZES, str(tmp_path), str(sparse), str(tmp_path / "absent"))
+    assert done.returncode == 0, done.stderr
+    free, size, absent = done.stdout.split()
+    assert free.isdigit(), done.stdout
+    assert (size, absent) == (str(1 << 40), "-")
+
+
+@pytest.mark.parametrize(
+    ("script", "modes"),
+    [(elevated_transfer._WRITE_ONTO, ()), (elevated_transfer._WRITE_WITH_MODE, ("600", "600"))],
+)
+def test_a_fifo_at_the_destination_is_refused_before_it_is_opened(
+    script: str, modes: "tuple[str, ...]", tmp_path: Path
+):
+    """Issue #1779: opening a FIFO for writing blocks until a reader comes, which may be never."""
+    src = tmp_path / "upload"
+    src.write_text("x")
+    fifo = tmp_path / "dest"
+    os.mkfifo(fifo)
+    done = subprocess.run(
+        ["sh", "-c", script, "sh", str(src), str(fifo), *modes],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert done.returncode == 3
+    assert "is not a regular file" in done.stderr
+
 
 _FAKE_SU = """#!/bin/sh
 [ "$1 $2 $4" = "-s /bin/sh -c" ] || exit 99

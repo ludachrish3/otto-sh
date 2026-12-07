@@ -28,6 +28,15 @@ readable by anyone else. Root then takes each copy out of the inbox, gives it to
 mode 0600, and the login fetches it from there. `-r` lists the tree as that
 user.
 
+Each copy made as that user is bounded as a put's step is
+({ref}`put-user-elevation`): 120 seconds plus one second for every 512 KiB
+of the source, whose size root reads first, counting no more than the space
+free where the copy lands (a sparse file can claim any size). `--user
+root`'s copy is bounded too: its source can sit in a directory another
+account controls, which can swap a FIFO in after the check. On a large
+`/tmp`, an account stalling its own copy still holds the transfer for as
+long as that space takes to fill at 512 KiB/s.
+
 A relative source is read from that user's home, and a `--user` naming no
 account is refused even for an absolute source. The result is keyed by the
 sources as you typed them. A source that is not a regular file (a device, a

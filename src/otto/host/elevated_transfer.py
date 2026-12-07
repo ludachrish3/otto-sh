@@ -103,7 +103,7 @@ from .errors import (
     UnsupportedOnUserlandError,
     cause_chain,
 )
-from .host import exec_own, is_dry_run, refuse_declined_fact, run_own
+from .host import DEFAULT_COMMAND_TIMEOUT, exec_own, is_dry_run, refuse_declined_fact, run_own
 from .identity import is_root
 from .login_proxy import _SU_PROMPT
 from .privilege import elevating_with
@@ -147,10 +147,35 @@ _NEW = "new"
 """Where ``--user root``'s put makes each fresh copy before moving it into place."""
 
 _UNBOUNDED = float("inf")
-"""A move, a copy or a tree walk takes as long as its data is large: no bound means anything."""
+"""Root's own copy and move of a put take as long as the data is large: no bound.
+
+Only root's steps on root's files get it. A step that runs as another
+account is bounded (:func:`_bound_for`), since that account can block it."""
+
+_SLOWEST_COPY_BPS = 512 * 1024
+"""The slowest local copy a step as another account is allowed (bytes a second): 512 KiB/s."""
 
 _METADATA_TIMEOUT_S = 120.0
 """Seconds a root ``chown``, ``chmod`` or ``mkdir`` may take: a wedged elevation fails."""
+
+
+def _bound_for(size: "int | None") -> float:
+    """Seconds a step as another account may take to copy *size* bytes (issue #1779).
+
+    :data:`_METADATA_TIMEOUT_S`, plus the time to copy *size* bytes at
+    :data:`_SLOWEST_COPY_BPS`. The account could otherwise hold the
+    transfer forever (a FIFO at the name, a stopped ``cat``); past the bound
+    the step is killed (:data:`_DETACHED_AS`) and that file fails.
+    """
+    return _METADATA_TIMEOUT_S + (size or 0) / _SLOWEST_COPY_BPS
+
+
+def _local_size(path: Path) -> "int | None":
+    """*path*'s size on this machine, or ``None`` when it cannot be read (gone since the upload)."""
+    try:
+        return path.stat().st_size
+    except OSError:
+        return None
 
 
 def elevates(host: "UnixHost", user: str | None) -> bool:
@@ -936,7 +961,7 @@ async def _land_as_user(
             how,
             user,
             f"sh -c {shlex.quote(script)} sh {path_operand(r.value)} {path_operand(target)}{modes}",
-            timeout=_UNBOUNDED,
+            timeout=_bound_for(_local_size(f)),
         )
         if wrote.status.is_ok:
             per_file[f] = Result(status=Status.Success, value=target)
@@ -982,6 +1007,9 @@ async def get(
         await _make_root_dir(host, how, root_dir, inbox_owner=who.uid)
         made = True
         staged: list[Path] = []
+        # Bounded for root too: a source root reads can sit under another
+        # account's directory, which can swap a FIFO in after the check.
+        sizes = await _sizes(host, how, root_dir, [f for f in files if f not in per_file])
         for f in files:
             if f in per_file:
                 continue
@@ -991,7 +1019,7 @@ async def get(
                 user,
                 f"sh -c {shlex.quote(_COPY_REGULAR)} sh "
                 f"{path_operand(f)} {path_operand(root_dir / _INBOX / f.name)}",
-                timeout=_UNBOUNDED,
+                timeout=_bound_for(sizes.get(f)),
             )
             if not ran.status.is_ok:
                 per_file[f] = Result(
@@ -1071,16 +1099,73 @@ _PROBE_FILE_NOT_MADE = 2
 _FRESH_COPY = 'cp -- "$1" "$2" || exit; exec rm -f -- "$1"'
 """Copy ``$1`` to a new file ``$2`` (both in root's directory), then remove ``$1``."""
 
-_WRITE_ONTO = 'exec cat -- "$1" > "$2"'
-"""Write ``$1``'s bytes onto ``$2``, as the user: a directory at ``$2`` is refused by the shell.
+_NOT_REGULAR = (
+    'if [ -e "$2" ] && [ ! -f "$2" ]; then '
+    'echo "$2 is there and is not a regular file, so nothing is written onto it" >&2; exit 3; fi; '
+)
+"""Refuse a destination that exists and is not a regular file: a FIFO there would block forever."""
 
-An existing file keeps its owner and mode, as an upload onto it would."""
+_WRITE_ONTO = _NOT_REGULAR + 'exec cat -- "$1" > "$2"'
+"""Write ``$1``'s bytes onto ``$2``, as the user: only onto a regular file or a new name.
+
+An existing file keeps its owner and mode, as an upload onto it would. A
+directory, FIFO or device at ``$2`` is refused before anything is opened
+(issue #1779); one swapped in after that check is cut off by the step's
+bound (:func:`_bound_for`)."""
+
+_SIZES = (
+    'avail() { set -f; set -- $(df -k "$1" 2>/dev/null | tail -n 1); set +f; '
+    'if [ $# -ge 5 ]; then shift $(($# - 3)); echo "$1"; else echo -; fi; }; '
+    'avail "$1"; shift; '
+    'for f do s=$(ls -lnLd -- "$f" 2>/dev/null) || { echo -; continue; }; '
+    'set -f; set -- $s; set +f; echo "$5"; done'
+)
+"""Print the KiB free on ``$1``'s filesystem, then each further argument's size in bytes.
+
+One line each, ``-`` for one not read. The free space is ``df -k``'s
+third field from the end of its last line (a long device name wraps onto a
+line of its own); the size is ``ls -lnLd``'s fifth field."""
+
+
+async def _sizes(
+    host: "UnixHost", how: str, root_dir: Path, files: "list[Path]"
+) -> "dict[Path, int | None]":
+    """Each of *files*' size as a bound may count it, as root reads it, else ``None``.
+
+    Root's view, not the named account's: the step it bounds is the
+    account's, and the account cannot hold this one. A size is never more
+    than the space free on *root_dir*'s filesystem, where the copy lands: a
+    sparse file the account makes as large as it likes could otherwise give
+    its own copy a bound of weeks, and no copy can outgrow that space.
+    """
+    if not files:
+        return {}
+    ops = " ".join(path_operand(f) for f in files)
+    ran = await run_elevated(
+        host, how, f"sh -c {shlex.quote(_SIZES)} sh {path_operand(root_dir)} {ops}"
+    )
+    lines = ran.output.split() if ran.status.is_ok else []
+    if len(lines) != len(files) + 1:
+        logger.warning(
+            f"{host.name}: the sources' sizes could not be read "
+            f"({_failure(ran)}), so each copy is bounded at "
+            f"{_METADATA_TIMEOUT_S:.0f} seconds"
+        )
+        return dict.fromkeys(files)
+    free, *each = lines
+    room = int(free) * 1024 if free.isdigit() else None
+    sizes: dict[Path, int | None] = {}
+    for f, n in zip(files, each, strict=True):
+        size = int(n) if n.isdigit() else None
+        sizes[f] = size if size is None or room is None else min(size, room)
+    return sizes
+
 
 _MODE_NOT_SET = 4
 """:data:`_WRITE_WITH_MODE`'s exit status when the bytes landed but the final ``chmod`` failed."""
 
 _WRITE_WITH_MODE = (
-    "umask 077; "
+    _NOT_REGULAR + "umask 077; "
     'if [ -e "$2" ]; then chmod "$3" -- "$2" || exit; fi; '
     'exec 3>"$2" || exit; chmod "$3" -- "$2" || exit; '
     'cat -- "$1" >&3 || exit; exec 3>&-; '
@@ -1139,7 +1224,7 @@ def walker(host: "UnixHost", user: str) -> "Callable[[Path], Awaitable[RemoteLis
         how = await transfer_elevation(host)
         return await walk_with(
             lambda script: run_as(
-                host, how, user, f"sh -c {shlex.quote(script)}", timeout=_UNBOUNDED
+                host, how, user, f"sh -c {shlex.quote(script)}", timeout=DEFAULT_COMMAND_TIMEOUT
             ),
             path,
             who=user,
