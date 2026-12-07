@@ -83,6 +83,7 @@ or under the host's ``default_dest_dir`` when that is set; a relative
 """
 
 import logging
+import math
 import re
 import shlex
 import uuid
@@ -403,15 +404,93 @@ async def run_as(
     """Run *command* as *user*: as root itself, else through root's ``su`` to them.
 
     Root's ``su`` asks no password, and ``-s /bin/sh`` reaches an account
-    whose login shell is ``nologin`` all the same. *command* runs with
-    *user*'s permissions, as it would on their own login.
+    whose login shell is ``nologin`` all the same (PAM's account step still
+    refuses an expired or locked account, even for root, and the transfer
+    then fails with ``su``'s own error). *command* runs with *user*'s
+    permissions, as it would on their own login, and with no terminal
+    (``_DETACHED_AS``).
     """
     if is_root(user):
         return await run_elevated(host, how, command, timeout=timeout)
     require_login_name(host, user)
     return await run_elevated(
-        host, how, f"su -s /bin/sh {user} -c {shlex.quote(command)}", timeout=timeout
+        host,
+        how,
+        f"sh -c {shlex.quote(_DETACHED_AS)} sh {user} {shlex.quote(command)} "
+        f"{_watchdog_s(timeout)}",
+        timeout=timeout,
     )
+
+
+_DETACHED_AS = (
+    "command -v setsid >/dev/null 2>&1 || "
+    '{ echo "setsid is not installed: a step as another account runs in a session '
+    'of its own, away from the terminal of the login" >&2; exit 127; }; '
+    "kids() { for s in /proc/[0-9]*/status; do while read -r k v; do "
+    '[ "$k" = PPid: ] || continue; [ "$v" = "$1" ] && { c=${s#/proc/}; echo "${c%/status}"; }; '
+    'break; done 2>/dev/null <"$s"; done; }; '
+    'stop() { for c in $(kids "$1"); do kill -s KILL -- -$c 2>/dev/null; '
+    "kill -s KILL $c 2>/dev/null; done; kill -s KILL -- -$1 2>/dev/null; "
+    "kill -s KILL $1 2>/dev/null; }; "
+    'unwatch() { [ -z "$w" ] || { for c in $(kids "$w"); do kill -s KILL $c 2>/dev/null; done; '
+    "kill -s KILL $w 2>/dev/null; }; "
+    'if [ -f "$d/s" ]; then kill -s KILL $(cat -- "$d/s") 2>/dev/null; fi; }; '
+    "p=; d=; w=; "
+    'trap \'unwatch; [ -z "$p" ] || stop "$p"; [ -z "$d" ] || rm -rf -- "$d"; exit 130\' '
+    "INT TERM HUP; "
+    "d=$(mktemp -d /tmp/otto-as.XXXXXX) || exit; "
+    'setsid su -s /bin/sh "$1" -c "$2" </dev/null >"$d/o" 2>&1 & p=$!; '
+    'if [ "$3" -gt 0 ]; then ( sleep "$3" & echo $! > "$d/s"; wait $!; rm -f -- "$d/s"; '
+    'stop "$p" ) </dev/null >/dev/null 2>&1 & w=$!; fi; '
+    "wait $p; r=$?; unwatch; "
+    'cat -- "$d/o"; rm -rf -- "$d"; exit $r'
+)
+"""Run ``$2`` as ``$1`` (root's ``su``) in a session of its own, with no terminal (issue #1776).
+
+``$3`` is the step's own bound in whole seconds (``0``: none), past which it
+is killed whatever reaches root's shell.
+
+The login's session reads a pty. A process of the other account's holding
+it, as its controlling terminal or any descriptor, could push bytes the
+login's shell then reads (``TIOCSTI``), or write where otto parses its end
+marker. So, as root:
+
+- ``setsid``: the step starts a new session, with no controlling terminal;
+- stdin is ``/dev/null``, and stdout and stderr go to a file in a directory
+  only root can enter (``mktemp -d`` under ``/tmp``, named: BusyBox 1.16's
+  bare ``mktemp -d`` makes it in the working directory), printed once the
+  step has ended;
+- the step runs in the background and is waited for, so an interrupt or
+  timeout reaching root's shell (the pty's ^C) kills the step rather than
+  leaving it running, stopped or blocked, to finish later. The trap is set
+  before the step starts. It kills ``su``'s own process group (its PID:
+  ``setsid`` runs in place, never as a group leader in a shell without job
+  control) and, found first through ``/proc``, the process group of each
+  child of ``su``'s: util-linux and shadow ``su`` run the account's shell in
+  a child that calls ``setsid()`` itself, so it leads a group of its own;
+- a watchdog kills the step the same way once ``$3`` seconds have passed,
+  and root's shell, waiting on it, then ends as usual. The ^C reaches root's
+  shell only through the elevation: util-linux ``su -c`` runs it in a
+  session of its own and passes on a signal to its child alone, which may
+  be a shell between ``su`` and this one; a dropped connection hangs up no
+  terminal of root's; and BusyBox 1.21's ``ash`` can lose a trapped signal
+  that lands while it waits. The watchdog relies on none of them: it signals
+  no shell. otto's own bound on the command (:func:`_watchdog_s`) ends
+  first. Root's shell kills the watchdog, and its ``sleep``, when the step
+  ends.
+
+The exit status is the step's own: 130 when an interrupt killed it, 137
+when the watchdog did."""
+
+_WATCHDOG_GRACE_S = 30
+"""Seconds :data:`_DETACHED_AS`'s watchdog waits past otto's own bound on the step."""
+
+
+def _watchdog_s(timeout: float) -> int:
+    """:data:`_DETACHED_AS`'s ``$3`` for a step otto bounds at *timeout* seconds (``0``: none)."""
+    if math.isinf(timeout):
+        return 0
+    return math.ceil(timeout) + _WATCHDOG_GRACE_S
 
 
 def _failure(ran: CommandResult) -> str:

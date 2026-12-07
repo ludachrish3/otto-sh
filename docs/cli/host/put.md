@@ -77,7 +77,10 @@ if it is a regular file with one link. Then:
   permissions decide whether and where it lands: a `DEST` they cannot write,
   or a symbolic link of theirs pointing somewhere they cannot write, is
   refused. With `-r` the user creates the tree's directories with
-  `mkdir -p`, so the ones created are theirs.
+  `mkdir -p`, so the ones created are theirs. Each step as that user runs in
+  a session of its own (`setsid`, which the host must have), with no
+  terminal: nothing it runs can reach the login's, and an interrupt or
+  timeout kills it rather than leaving it running.
 
 Root changes the owner or mode of nothing outside its own directory. Once
 made, the directory is removed afterwards, whether the transfer succeeded,

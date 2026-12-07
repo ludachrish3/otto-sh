@@ -206,3 +206,20 @@ async def test_another_user_puts_and_gets_with_their_own_permissions(
     assert shadow.status == Status.Error, f"{_TARGET} read /etc/shadow on {version}"
     assert not (back / "shadow").exists()
     await _assert_no_leftovers(root, made)
+
+
+async def test_a_step_as_another_user_has_no_terminal(su_guest):
+    """Issue #1776, on BusyBox's own ``setsid``, ``su`` and ``mktemp``."""
+    from otto.host import elevated_transfer
+
+    _root, login, version = su_guest
+    how = await elevated_transfer.transfer_elevation(login)
+    ran = await elevated_transfer.run_as(
+        login,
+        how,
+        _TARGET,
+        "echo tty_nr=$(cut -d' ' -f7 /proc/$$/stat); "
+        "for fd in 0 1 2; do [ -t $fd ] && echo tty$fd; done; echo uid=$(id -u)",
+    )
+    assert ran.status == Status.Success, f"{version}: {ran.output}"
+    assert ran.output.split() == ["tty_nr=0", "uid=16341"], f"{version}: {ran.output}"

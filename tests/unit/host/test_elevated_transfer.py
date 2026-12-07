@@ -134,9 +134,11 @@ def _take(root_dir: str, name: str) -> str:
     )
 
 
-def _as(user: str, command: str) -> str:
-    """*command* run as *user*: root's ``su`` to them."""
-    return f"su -s /bin/sh {user} -c {shlex.quote(command)}"
+def _as(user: str, command: str, timeout: float = elevated_transfer._METADATA_TIMEOUT_S) -> str:
+    """*command* run as *user*: root's ``su`` to them, in a session of its own with no terminal."""
+    wrapper = shlex.quote(elevated_transfer._DETACHED_AS)
+    bound = elevated_transfer._watchdog_s(timeout)
+    return f"sh -c {wrapper} sh {user} {shlex.quote(command)} {bound}"
 
 
 def _cp(src: str, dst: str) -> str:
@@ -170,6 +172,10 @@ def _empty(root_dir: str) -> str:
 def _write(src: str, dst: str) -> str:
     """The user's write of a handed file onto its destination."""
     return f"sh -c {shlex.quote(elevated_transfer._WRITE_ONTO)} sh {src} {dst}"
+
+
+_AS_ALICE = f"sh -c {shlex.quote(elevated_transfer._DETACHED_AS)} sh alice "
+"""How every command run as alice begins."""
 
 
 def _staged_put(monkeypatch: pytest.MonkeyPatch, host: UnixHost) -> list[tuple[list[Path], Path]]:
@@ -716,7 +722,7 @@ class TestElevatedPut:
             f"chmod 600 -- {rd}/hold/a",
             f"chown -h 1001:1001 -- {rd}/hold/a",
             f"chmod 0711 -- {rd}/hold",
-            _as("alice", _write(f"{rd}/hold/a", "/opt/bin/a")),
+            _as("alice", _write(f"{rd}/hold/a", "/opt/bin/a"), elevated_transfer._UNBOUNDED),
             _as("alice", "chmod 4750 -- /opt/bin/a"),
             _rm(rd),
         ], "no root command names a path outside root's own directory"
@@ -915,9 +921,7 @@ class TestElevatedPut:
         roots = box.roots()
         assert roots[0] == _as("alice", "mkdir -p -- /home/alice/app/tree /home/alice/app/tree/sub")
         assert not any(c.startswith("chown") and "/home/alice" in c for c in roots)
-        assert any(
-            c.startswith("su -s /bin/sh alice") and "/home/alice/app/tree/sub/b" in c for c in roots
-        )
+        assert any(c.startswith(_AS_ALICE) and "/home/alice/app/tree/sub/b" in c for c in roots)
 
     @pytest.mark.asyncio
     async def test_inside_as_user_is_refused_naming_it(
@@ -1096,7 +1100,7 @@ class TestElevatedGet:
         rd = box.root_dir()
         assert box.roots() == [
             _make(rd, 1001),
-            _as("alice", _cp("/etc/hosts", f"{rd}/in/hosts")),
+            _as("alice", _cp("/etc/hosts", f"{rd}/in/hosts"), elevated_transfer._UNBOUNDED),
             _take(rd, "hosts"),
             f"chmod 600 -- {rd}/hold/hosts",
             f"chown -h 1000 -- {rd}/hold/hosts",
@@ -1215,7 +1219,7 @@ class TestElevatedGet:
         result = await host.get(Path("cfg"), tmp_path, user="alice", recursive=True)
 
         assert result.status is Status.Success, result.msg
-        assert box.roots()[0].startswith("su -s /bin/sh alice -c ")
+        assert box.roots()[0].startswith(_AS_ALICE)
         assert "/home/alice/cfg" in box.roots()[0]
 
 
