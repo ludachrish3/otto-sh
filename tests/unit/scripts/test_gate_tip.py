@@ -84,6 +84,9 @@ def _default_lease(monkeypatch):
     monkeypatch.setattr(gt, "_acquire_lease", acquire)
     monkeypatch.setattr(gt, "_release_lease", release)
     monkeypatch.setattr("scripts.bed_reap.reap", lambda cell, pid: 0)
+    # a full bed: every lab any bed lane needs (a test of a slim bed narrows it)
+    every_lab = sorted(set().union(*gs.BED_GOAL_LABS.values()))
+    monkeypatch.setattr("scripts.beds.bed_labs_of", lambda lab_file: every_lab)
 
 
 def _store(tmp_path: Path) -> Path:
@@ -4045,3 +4048,95 @@ class TestRunnerReads:
         assert f"{K} … would carry (promoted from {case.t0[:12]})" in opts.out.getvalue()
         assert entries() == before, "nothing written"
         assert runner.keys == []
+
+
+class TestAnotherBed:
+    """A bed lane the run's bed does not serve is left, unstamped, for a bed that does.
+
+    The bed carries the labs its lab file declares (``scripts/beds.py``); a lane needs the
+    labs ``gate_scope.BED_GOAL_LABS`` names. A lane runs whole on one bed or not at all.
+    """
+
+    @staticmethod
+    def _slim(monkeypatch):
+        monkeypatch.setattr("scripts.beds.bed_labs_of", lambda lab_file: ["unix"])
+
+    def test_a_slim_bed_runs_what_it_serves_leaves_the_rest_and_publishes_nothing(
+        self, monkeypatch, tmp_path
+    ):
+        self._slim(monkeypatch)
+        repo, spy = _spied(monkeypatch, tmp_path, replies=[])
+        lines = [*BED, "make kmodcov"]
+        status, out, _ = _go(monkeypatch, repo, lines, spy.runner, gh=spy.gh)
+        assert status == gt.EXIT_DEFERRED == 3
+        assert spy.events == ["run make check-python", "acquire", "run make kmodcov", "release"]
+        assert spy.gh.calls == []
+        assert "make coverage-bed … left for another bed" in out
+        assert "has no busybox, chaos, embedded lab" in out
+        assert "2 left for another bed" in out
+        root, tree = gt.stamps_root(repo, gt.STORE), tree_hash(repo)
+        assert not gt.stamp_path(root, tree, "make coverage-bed").exists()
+        assert gt.stamp_path(root, tree, "make kmodcov").exists()
+
+    def test_the_full_bed_then_runs_only_what_the_slim_bed_left(self, monkeypatch, tmp_path):
+        self._slim(monkeypatch)
+        repo, spy = _spied(monkeypatch, tmp_path, replies=[])
+        _go(monkeypatch, repo, [*BED, "make kmodcov"], spy.runner, gh=spy.gh)
+        monkeypatch.setattr(
+            "scripts.beds.bed_labs_of", lambda lab_file: ["busybox", "chaos", "embedded", "unix"]
+        )
+        spy2 = _lease_spy(monkeypatch, FakeRunner(), fg.scripted_gh([fg.GhReply([], stdout="{}")]))
+        status, _out, _ = _go(monkeypatch, repo, [*BED, "make kmodcov"], spy2.runner, gh=spy2.gh)
+        assert status == 0
+        assert spy2.events == [
+            "acquire",
+            "run make coverage-bed",
+            f"run {gs.STABILITY_UNIX}",
+            "release",
+            "gh api",
+        ]
+
+    def test_a_red_lane_still_wins_over_a_left_one(self, monkeypatch, tmp_path):
+        self._slim(monkeypatch)
+        runner = FakeRunner(statuses={"make kmodcov": 1})
+        repo, spy = _spied(monkeypatch, tmp_path, runner=runner)
+        status, _out, _ = _go(monkeypatch, repo, [*BED, "make kmodcov"], spy.runner, gh=spy.gh)
+        assert status == 1
+
+    def test_the_last_line_names_the_lanes_left_for_a_queue_behind_make(
+        self, monkeypatch, tmp_path
+    ):
+        self._slim(monkeypatch)
+        repo, spy = _spied(monkeypatch, tmp_path, replies=[])
+        _status, out, _ = _go(monkeypatch, repo, [*BED, "make kmodcov"], spy.runner, gh=spy.gh)
+        last = out.strip().splitlines()[-1]
+        assert last == f"gate-tip: {gt.DEFERRED_PREFIX}make coverage-bed {gs.STABILITY_UNIX}"
+
+    def test_a_dry_run_names_the_lanes_another_bed_must_run(self, monkeypatch, tmp_path):
+        self._slim(monkeypatch)
+        repo, spy = _spied(monkeypatch, tmp_path, replies=[])
+        status, out, _ = _go(
+            monkeypatch, repo, [*BED, "make kmodcov"], spy.runner, dry_run=True, gh=spy.gh
+        )
+        assert status == 1
+        assert "make coverage-bed … left for another bed" in out
+        assert "make kmodcov … missing" in out
+        assert spy.events == []
+
+    def test_a_bed_lab_file_that_cannot_be_read_refuses_the_run(self, monkeypatch, tmp_path):
+        def unreadable(lab_file):
+            raise ValueError("no such cell")
+
+        monkeypatch.setattr("scripts.beds.bed_labs_of", unreadable)
+        repo, spy = _spied(monkeypatch, tmp_path, replies=[])
+        with pytest.raises(gt.GateError, match="cannot read the bed's labs"):
+            _go(monkeypatch, repo, BED, spy.runner, gh=spy.gh)
+
+    def test_the_bed_labs_are_read_once(self, monkeypatch, tmp_path):
+        reads = []
+        monkeypatch.setattr(
+            "scripts.beds.bed_labs_of", lambda lab_file: reads.append(lab_file) or ["unix"]
+        )
+        repo, spy = _spied(monkeypatch, tmp_path, replies=[])
+        _go(monkeypatch, repo, [*BED, "make kmodcov"], spy.runner, gh=spy.gh)
+        assert reads == [Path("lab.json")]

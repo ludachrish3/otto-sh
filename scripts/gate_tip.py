@@ -1019,6 +1019,10 @@ class _Run:
     live: int = 0
     red: int = 0
     missing: "list[str]" = field(default_factory=list)
+    deferred: "list[str]" = field(default_factory=list)
+    """The bed lanes this bed does not serve, left unstamped for a bed that does."""
+    carried: "list[str] | None" = None
+    """The labs this run's bed carries, read at its first bed lane (``scripts/beds.py``)."""
     red_keys: "list[str]" = field(default_factory=list)
     """The lanes that left a red marker in this run: what a failure status names."""
     rows: "list[Row]" = field(default_factory=list)
@@ -1306,6 +1310,10 @@ def _walk(ctx: _Run) -> None:
         label = f"[{index}/{total}] {key}"
         if _already_stamped(ctx, label, key):
             continue
+        if _defer_to_another_bed(ctx, label, key):
+            if ctx.opts.dry_run:
+                ctx.missing.append(key)
+            continue
         if ctx.opts.dry_run:
             _say(ctx.opts, f"{label} … missing")
             ctx.missing.append(key)
@@ -1313,6 +1321,36 @@ def _walk(ctx: _Run) -> None:
             continue
         if not _stamp_lane(ctx, label, key):
             break
+
+
+def _defer_to_another_bed(ctx: _Run, label: str, key: str) -> bool:
+    """Leave a bed lane this bed does not serve for one that does; True when left.
+
+    A slim bed lacks labs some lanes reach (``gate_scope.BED_GOAL_LABS``). Such a lane
+    is not run, not stamped and not red: the run ends with ``EXIT_DEFERRED``, and the
+    same gate run on a bed that serves it (``OTTO_BED``) skips every lane stamped here
+    and runs the rest.
+    """
+    if not is_bed(key) or ctx.opts.lab is None:
+        return False
+    from scripts import beds
+
+    if ctx.carried is None:
+        try:
+            ctx.carried = beds.bed_labs_of(ctx.opts.lab)
+        except Exception as exc:  # any reader refusal: the bed's lab file is the run's input
+            raise GateError(f"cannot read the bed's labs from {ctx.opts.lab}: {exc}") from exc
+    lacking = beds.unserved(key, ctx.carried)
+    if not lacking:
+        return False
+    _say(
+        ctx.opts,
+        f"{label} … left for another bed (this bed, {ctx.opts.lab.parent.name}, has no "
+        f"{', '.join(lacking)} lab; `uv run python scripts/beds.py serves` names the beds)",
+    )
+    ctx.deferred.append(key)
+    ctx.rows.append(Row(key, "other bed"))
+    return True
 
 
 def run(opts: Options) -> int:
@@ -1358,7 +1396,8 @@ def run(opts: Options) -> int:
     _say(
         opts,
         f"{ctx.stamped} stamped, {ctx.already} already stamped, "
-        f"{ctx.live} live at push, {ctx.red} red",
+        f"{ctx.live} live at push, {ctx.red} red"
+        + (f", {len(ctx.deferred)} left for another bed" if ctx.deferred else ""),
     )
     if ctx.rows:
         _say(opts, "timings (elapsed, outcome, lane)")
@@ -1370,6 +1409,16 @@ def run(opts: Options) -> int:
         if ctx.red_keys:
             _publish_failure(ctx)
         return 1
+    if ctx.deferred:
+        _say(
+            opts,
+            "not complete: run it again on a bed that serves "
+            + ", ".join(ctx.deferred)
+            + "; nothing is published until every lane is stamped",
+        )
+        # one line a queue reads: `make` turns this exit 3 into its own exit 2
+        _say(opts, DEFERRED_PREFIX + " ".join(ctx.deferred))
+        return EXIT_DEFERRED
     _publish_success(opts, plan)
     return 0
 
@@ -1708,6 +1757,12 @@ def timings(repo: Path, root: Path, rev: str) -> "list[str]":
 
 
 EXIT_INTERRUPTED = 130
+EXIT_DEFERRED = 3
+DEFERRED_PREFIX = "deferred to another bed: "
+"""Starts the run's last line when it exits ``EXIT_DEFERRED``, followed by the lanes
+left, space-separated: what a queue reads behind ``make gate-tip``, whose own exit
+status is 2 for any recipe failure."""
+"""Every lane this bed serves is green, and some bed lane was left for another bed."""
 
 
 def _raise_interrupt(_signum: int, _frame: object) -> None:
