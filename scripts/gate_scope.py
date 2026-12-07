@@ -393,6 +393,7 @@ WORKFLOW_READERS = [
     "tests/unit/host/test_cut_sweep_shards.py",
     "tests/unit/scripts/test_ci_breaking_marks_checkout.py",
     "tests/unit/scripts/test_ci_failure_report.py",
+    "tests/unit/scripts/test_ci_local.py",
     "tests/unit/scripts/test_owner_approval.py",
     "tests/unit/test_changed_repeat_lanes.py",
     "tests/unit/test_ci_color_env.py",
