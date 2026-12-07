@@ -275,6 +275,19 @@ class RepairAllReport:
     code. Reading the link's state from the same scope already treats it as
     not impairable."""
 
+    unplaced: list[str] = dc_field(default_factory=list)
+    """The ids of the links in :attr:`failures` whose only miss is an end otto
+    could not place (:attr:`RepairReport.unresolved`). Either its host
+    declares several interfaces and the end names none, or its route named no
+    netdev. Every host answered, so the miss is not a live one.
+
+    A subset of :attr:`failures`, not a bucket of its own. Each link listed
+    here is still a failure and still sets the exit code, because otto cleared
+    nothing on that end. The field is for a caller that clears every netdev
+    of a host itself and judges the host afterwards, such as the bed reap
+    (``scripts/bed_reap.py``, #1771), which already covers such an end. A
+    link that also has an unreachable end is not listed here."""
+
 
 @final
 @dataclass(frozen=True, slots=True)
@@ -1349,7 +1362,9 @@ async def repair_all(*, lab: "LabView") -> RepairAllReport:
     failed) is collected into :attr:`~RepairAllReport.failures` instead of
     aborting the rest. So is a link with an end otto could not look at: an
     end whose route named no netdev, or whose host did not answer the route
-    lookup. Its other end was cleared, but the link is not repaired. A link
+    lookup. Its other end was cleared, but the link is not repaired. When no
+    host failed to answer, the link is also listed in
+    :attr:`~RepairAllReport.unplaced`. A link
     with an end on a host this lab scope does not load has the ends it can
     see cleared and lands in
     :attr:`~RepairAllReport.out_of_scope`, named but not a failure.
@@ -1384,6 +1399,9 @@ async def repair_all(*, lab: "LabView") -> RepairAllReport:
                 # other end's outcome: a sweep that counted it would report
                 # a clean lab over an impairment it never saw.
                 report.failures.append(f"{link.id}: {'; '.join(missed)}")
+                if missed == outcome.unresolved:
+                    # Every miss is an end otto could not place: no host failed to answer.
+                    report.unplaced.append(link.id)
                 continue
             if outcome.outside:
                 # Not `repaired` (an end is still unexamined) and not `skipped`
