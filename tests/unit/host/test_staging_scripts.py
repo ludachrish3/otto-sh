@@ -8,6 +8,7 @@ applets are measured on the bed (``tests/integration/busybox_bed``).
 """
 
 import os
+import signal
 import stat
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from otto.host import elevated_transfer
+from otto.utils import WaitTimeoutError, wait_for
 
 _BUSYBOX_MKDIR = (
     # BusyBox's order: create with 0777 & ~umask, record that mode, and only
@@ -220,6 +222,207 @@ class TestRemoveRootDir:
         removed = self._remove(link)
         assert removed.returncode == 1
         assert root_dir.is_dir()
+
+
+_FAKE_SU = """#!/bin/sh
+[ "$1 $2 $4" = "-s /bin/sh -c" ] || exit 99
+exec /bin/sh -c "$5"
+"""
+"""``su -s /bin/sh USER -c CMD`` run by the current account: the wrapper is what is tested."""
+
+_FAKE_SETSID_SU = """#!/bin/sh
+[ "$1 $2 $4" = "-s /bin/sh -c" ] || exit 99
+setsid /bin/sh -c "$5" &
+wait $!
+"""
+"""Like util-linux and shadow ``su``: the shell runs in a child that leads its own session."""
+
+
+def _gone(pid: int) -> bool:
+    """Whether *pid* has ended: no such process, or a zombie no init has reaped yet."""
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return True
+    return state == "Z"
+
+
+def _on_a_pty(script: str, *args: str, path: str, on_start=None) -> "tuple[int, str]":
+    """Run ``sh -c script`` as the session leader of a fresh pty, as otto's login shell is."""
+    import pty
+    import select
+
+    pid, master = pty.fork()
+    if pid == 0:  # pragma: no cover - the child execs
+        os.environ["PATH"] = path
+        os.execvp("sh", ["sh", "-c", script, "sh", *args])  # noqa: S606 — the sh under test
+    out = b""
+    if on_start is not None:
+        on_start(pid)
+    while True:
+        ready, _, _ = select.select([master], [], [], 30)
+        if not ready:
+            os.kill(pid, signal.SIGKILL)
+            break
+        try:
+            chunk = os.read(master, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        out += chunk
+    os.close(master)
+    _, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status), out.decode(errors="replace")
+
+
+class TestDetachedAs:
+    """``run_as``'s wrapper (issue #1776): the other account's step gets no terminal."""
+
+    @staticmethod
+    def _path(tmp_path: Path, su_script: str = _FAKE_SU) -> str:
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        su = bin_dir / "su"
+        su.write_text(su_script)
+        su.chmod(0o755)
+        return f"{bin_dir}:{os.environ['PATH']}"
+
+    def test_the_step_has_no_terminal_and_its_status_and_output_come_back(self, tmp_path: Path):
+        probe = (
+            "cut -d' ' -f7 /proc/$$/stat; "
+            "for fd in 0 1 2; do [ -t $fd ] && echo tty$fd; done; "
+            "[ \"$(cut -d' ' -f6 /proc/$$/stat)\" = $$ ] || echo not-session-leader; "
+            "exit 7"
+        )
+        code, out = _on_a_pty(
+            "[ -t 1 ] || exit 98; " + elevated_transfer._DETACHED_AS,
+            "alice",
+            probe,
+            "60",
+            path=self._path(tmp_path),
+        )
+        lines = out.split()
+        assert code == 7, out
+        assert lines == ["0"], f"the step saw a terminal: {out!r}"
+
+    @pytest.mark.parametrize(
+        "su_script", [_FAKE_SU, _FAKE_SETSID_SU], ids=["in-place", "setsid-child"]
+    )
+    def test_an_interrupt_kills_the_steps_whole_process_group(self, tmp_path: Path, su_script: str):
+        pids = tmp_path / "pids"
+        step = f"sleep 300 & echo $! > {pids}; wait"
+
+        def interrupt(pid: int) -> None:
+            wait_for(
+                lambda: pids.exists() and bool(pids.read_text().strip()),
+                5,
+                interval=0.05,
+                on_timeout="the step never started",
+            )
+            os.kill(pid, signal.SIGINT)
+
+        code, out = _on_a_pty(
+            elevated_transfer._DETACHED_AS,
+            "alice",
+            step,
+            "60",
+            path=self._path(tmp_path, su_script),
+            on_start=interrupt,
+        )
+        assert code == 130, out
+        sleeper = int(pids.read_text())
+
+        try:
+            wait_for(
+                lambda: _gone(sleeper),
+                2.5,
+                interval=0.05,
+                on_timeout="the step's child outlived the interrupt",
+            )
+        except WaitTimeoutError:
+            os.kill(sleeper, signal.SIGKILL)
+            raise
+
+    @pytest.mark.parametrize(
+        "su_script", [_FAKE_SU, _FAKE_SETSID_SU], ids=["in-place", "setsid-child"]
+    )
+    def test_the_watchdog_kills_a_step_nothing_interrupts(self, tmp_path: Path, su_script: str):
+        """No ^C reaches root's shell (a shell between it and su, a dropped link): $3 ends it."""
+        pids = tmp_path / "pids"
+        done = subprocess.run(
+            [
+                "sh",
+                "-c",
+                elevated_transfer._DETACHED_AS,
+                "sh",
+                "alice",
+                f"sleep 300 & echo $! > {pids}; wait",
+                "1",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+            env={**os.environ, "PATH": self._path(tmp_path, su_script)},
+        )
+        assert done.returncode == 137, done  # 128 + SIGKILL: the watchdog killed it
+        sleeper = int(pids.read_text())
+
+        try:
+            wait_for(
+                lambda: _gone(sleeper),
+                2.5,
+                interval=0.05,
+                on_timeout="the step outlived its watchdog",
+            )
+        except WaitTimeoutError:
+            os.kill(sleeper, signal.SIGKILL)
+            raise
+
+    def test_a_step_that_ends_leaves_no_watchdog_behind(self, tmp_path: Path):
+        done = subprocess.run(
+            ["sh", "-c", elevated_transfer._DETACHED_AS, "sh", "alice", "echo hi", "7781"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+            env={**os.environ, "PATH": self._path(tmp_path)},
+        )
+        assert (done.returncode, done.stdout) == (0, "hi\n"), done
+
+        def argv(cmdline: Path) -> "list[bytes]":
+            try:
+                return cmdline.read_bytes().split(b"\0")
+            except OSError:  # gone since the glob
+                return []
+
+        def sleepers() -> "list[str]":
+            return [
+                c.parent.name
+                for c in Path("/proc").glob("[0-9]*/cmdline")
+                if argv(c)[-2:] == [b"7781", b""]
+            ]
+
+        wait_for(
+            lambda: not sleepers(),
+            2.5,
+            interval=0.05,
+            on_timeout=lambda: f"the watchdog's sleep outlived the step: {sleepers()}",
+        )
+
+    def test_no_setsid_is_refused_with_a_reason(self, tmp_path: Path):
+        empty = tmp_path / "nothing"
+        empty.mkdir()
+        done = subprocess.run(
+            ["/bin/sh", "-c", elevated_transfer._DETACHED_AS, "sh", "alice", "true", "0"],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={**os.environ, "PATH": str(empty)},
+        )
+        assert done.returncode == 127
+        assert "setsid is not installed" in done.stderr
 
 
 pytestmark = pytest.mark.skipif(

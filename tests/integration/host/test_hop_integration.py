@@ -907,6 +907,18 @@ class TestAnotherUserKeepsTheirPermissions:
 
     @pytest.mark.asyncio
     @pytest.mark.hops
+    async def test_a_step_as_the_user_has_no_terminal(self, account: "tuple[UnixHost, str]"):
+        """Issue #1776: a step run as another account never holds the login's pty."""
+        from otto.host import elevated_transfer
+
+        h, name = account
+        how = await elevated_transfer.transfer_elevation(h)
+        ran = await elevated_transfer.run_as(h, how, name, _NO_TERMINAL_PROBE)
+        assert ran.status == Status.Success, ran.output
+        assert ran.output.split() == ["tty_nr=0", f"user={name}"], ran.output
+
+    @pytest.mark.asyncio
+    @pytest.mark.hops
     async def test_a_get_copy_is_never_readable_by_others(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
@@ -943,3 +955,11 @@ class TestAnotherUserKeepsTheirPermissions:
             with suppress(Exception):
                 await h.run(f"rm -f /root/{name}", sudo=True)
             await h.close()
+
+
+_NO_TERMINAL_PROBE = (
+    "echo tty_nr=$(cut -d' ' -f7 /proc/$$/stat); "
+    "for fd in 0 1 2; do [ -t $fd ] && echo tty$fd; done; "
+    "echo user=$(id -un)"
+)
+"""What a step as another account sees: no controlling terminal, and no descriptor on one."""
