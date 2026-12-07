@@ -202,9 +202,11 @@ class RepairReport:
     """The placements on a host this lab scope does not load (#695)."""
 
     unresolved: list[str] = dc_field(default_factory=list)
-    """One sentence per end whose host declares no interface and whose route
-    named no netdev, so nothing was cleared there. Like :attr:`unreachable`,
-    these set the exit code, since otto did not look at that end."""
+    """One sentence per end otto could not place, so nothing was cleared
+    there. Either the end names no interface on a host that declares
+    several, or the host declares none and its route named no netdev. Like
+    :attr:`unreachable`, these set the exit code, since otto did not look at
+    that end."""
 
 
 @final
@@ -282,9 +284,10 @@ class RepairAllReport:
     named no netdev. Every host answered, so the miss is not a live one.
 
     A subset of :attr:`failures`, not a bucket of its own. Each entry here is
-    still a failure and still sets the exit code, because otto cleared
-    nothing on that end. The field is for a caller that clears every netdev
-    of a host itself and judges the host afterwards, such as the bed reap
+    still a failure, and still fails ``otto link repair --all`` and
+    ``otto run cleanup``, because otto cleared nothing on that end. The field
+    is for a caller that clears every netdev of a host itself and judges the
+    host afterwards, such as the bed reap
     (``scripts/bed_reap.py``, #1771), which already covers such an end. A
     link that also has an unreachable end is not listed here. The entries
     are kept whole rather than as link ids, because two links between the
@@ -1365,10 +1368,9 @@ async def repair_all(*, lab: "LabView") -> RepairAllReport:
     aborting the rest. So is a link with an end otto could not look at: an
     end whose route named no netdev, or whose host did not answer the route
     lookup. Its other end was cleared, but the link is not repaired. When no
-    host failed to answer, the link is also listed in
-    :attr:`~RepairAllReport.unplaced`. A link
-    with an end on a host this lab scope does not load has the ends it can
-    see cleared and lands in
+    host failed to answer, its entry is also listed in
+    :attr:`~RepairAllReport.unplaced`. A link with an end on a host this lab
+    scope does not load has the ends it can see cleared and lands in
     :attr:`~RepairAllReport.out_of_scope`, named but not a failure.
 
     Under ``--dry-run`` each link's preview lands in
