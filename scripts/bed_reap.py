@@ -20,8 +20,9 @@ there was nothing:
    over a fresh connection, snapshotted by the hygiene oracle: the
    otto-tunnel daemons it lists (by id), otto-check echoes (with ``otto
    tunnel check``'s confirmed kill), otto-impair timers, otto-placed
-   qdiscs (a netem root with otto's handle anywhere, one without it only on
-   a netdev a declared link places on), nc listeners and ``/tmp/otto*``
+   qdiscs (a netem root with otto's handle or a guarded tree anywhere, a
+   netem root without the handle only on a netdev a declared link places
+   on), nc listeners and ``/tmp/otto*``
    staging entries are removed through otto's own removers.
 2. Docker, on the cell's container parents, under each host's own pool lease:
    orphan stacks, e2e-labelled images and expired otto scan snapshots.
@@ -203,8 +204,9 @@ def link_netdevs(lab: Any, host_id: str) -> frozenset[str]:
 async def clear_qdisc(host: Any, netdev: str) -> None:
     """Delete the otto qdisc tree on *netdev* with the impairer's own ``tc qdisc del`` line.
 
-    Through the link layer's privileged run (sudo unless root); its result is
-    checked here, as every other removal's is.
+    One root delete removes every shape otto builds, a guarded tree's guard
+    filters included. Through the link layer's privileged run (sudo unless
+    root); its result is checked here, as every other removal's is.
     """
     from otto.link.commands import site_commands
     from otto.link.hostio import root_run

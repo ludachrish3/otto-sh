@@ -13,9 +13,7 @@ from otto.link.placement import (
     LinkInfo,
     Placement,
     endpoint_placements,
-    ensure_not_hop_transit,
     ensure_not_local_link,
-    ensure_not_mgmt,
     inpath_placements,
     parse_ip6_addr,
     parse_ip_addr,
@@ -105,45 +103,6 @@ class TestRefusals:
         local_mid = Link(a=LINK.a, b=LINK.b, impair=BUILTIN_LOCAL_HOST_ID)
         with pytest.raises(ValueError, match="local host as its in-path middlebox"):
             ensure_not_local_link(local_mid)
-
-    def test_mgmt_netdev_refused(self) -> None:
-        p = Placement("test3", "eth1", FlowDirection.A_TO_B)
-        with pytest.raises(ValueError, match="management interface"):
-            ensure_not_mgmt(p, TEST3_ADDRS, "10.10.200.13")
-
-    def test_vlan_subinterface_passes_mgmt_check(self) -> None:
-        # the e2e's whole premise: eth1.100 is NOT the mgmt netdev even though
-        # it rides the same wire as eth1
-        p = Placement("test3", "eth1.100", FlowDirection.A_TO_B)
-        ensure_not_mgmt(p, TEST3_ADDRS, "10.10.200.13")
-
-    def test_unknown_mgmt_ip_does_not_refuse(self) -> None:
-        # mgmt address not visible in the table (e.g. NAT-fronted): no positive
-        # match on the placement netdev → allow
-        p = Placement("test3", "eth1.100", FlowDirection.A_TO_B)
-        ensure_not_mgmt(p, TEST3_ADDRS, "203.0.113.7")
-
-
-class TestHopTransitRefusal:
-    def test_dependent_ip_on_placement_netdev_refused(self) -> None:
-        # test2 reaches otto only via test3; its mgmt ip rides eth1.200's subnet.
-        p = Placement("test3", "eth1.200", FlowDirection.A_TO_B)
-        with pytest.raises(ValueError, match="hop transit"):
-            ensure_not_hop_transit(p, TEST3_ADDRS, [("test2", "10.10.202.99")])
-
-    def test_message_names_placement_and_dependent(self) -> None:
-        p = Placement("test3", "eth1.200", FlowDirection.A_TO_B)
-        with pytest.raises(ValueError, match=r"eth1.200.*test2"):
-            ensure_not_hop_transit(p, TEST3_ADDRS, [("test2", "10.10.202.99")])
-
-    def test_dependent_ip_on_other_netdev_allowed(self) -> None:
-        # dependent's ip is in eth1.100's subnet, but this placement is eth1.200
-        p = Placement("test3", "eth1.200", FlowDirection.A_TO_B)
-        ensure_not_hop_transit(p, TEST3_ADDRS, [("test1", "10.10.201.99")])
-
-    def test_no_dependents_allowed(self) -> None:
-        p = Placement("test3", "eth1.200", FlowDirection.A_TO_B)
-        ensure_not_hop_transit(p, TEST3_ADDRS, [])
 
 
 # real `ip -o link show` shapes: a bond and its slave, a VLAN on the bond, a

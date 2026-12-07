@@ -458,29 +458,42 @@ class ScopedState:
     not carry otto's handle. Such a root is otto's on a site a link resolves
     to, and nowhere else. Compare two states by what they mean (their
     parameters), not by this flag.
+
+    :attr:`guard` is set when the tree keeps some traffic unimpaired in a band
+    of its own. A ``clean`` state with a guard is a guarded root that carries
+    no impairment: a root is there, and it must go before another is built.
     """
 
     kind: Literal["clean", "whole", "scoped", "foreign"]
     whole: ImpairmentParams | None = None
     selectors: dict[Selector, tuple[int, ImpairmentParams]] = field(default_factory=dict)
     legacy: bool = False
+    guard: Guard | None = None
 
     @classmethod
-    def clean(cls) -> "ScopedState":
-        """No otto impairment state on the netdev."""
-        return cls("clean")
+    def clean(cls, *, guard: Guard | None = None) -> "ScopedState":
+        """No otto impairment state on the netdev; *guard* when a guarded root is left."""
+        return cls("clean", guard=guard)
 
     @classmethod
-    def whole_link(cls, *, params: ImpairmentParams, legacy: bool = False) -> "ScopedState":
-        """Create a whole-link root netem; *legacy* when the root lacks otto's handle."""
-        return cls("whole", whole=params, legacy=legacy)
+    def whole_link(
+        cls, *, params: ImpairmentParams, legacy: bool = False, guard: Guard | None = None
+    ) -> "ScopedState":
+        """Create a whole-link impairment; *legacy* when the root lacks otto's handle.
+
+        With a *guard*, the impairment sits behind the guard's unimpaired band.
+        """
+        return cls("whole", whole=params, legacy=legacy, guard=guard)
 
     @classmethod
     def from_selectors(
-        cls, *, selectors: dict[Selector, tuple[int, ImpairmentParams]]
+        cls,
+        *,
+        selectors: dict[Selector, tuple[int, ImpairmentParams]],
+        guard: Guard | None = None,
     ) -> "ScopedState":
-        """Create a port-scoped tree: selector -> (band, params)."""
-        return cls("scoped", selectors=dict(selectors))
+        """Create a port-scoped tree: selector -> (band, params), behind *guard* when given."""
+        return cls("scoped", selectors=dict(selectors), guard=guard)
 
     @classmethod
     def foreign(cls) -> "ScopedState":
@@ -503,6 +516,11 @@ class LinkImpairer(ABC):
     (the ``scoped_*`` builders + :meth:`parse_scoped`). Defaults off so
     third-party impairers are unaffected; a ``--port`` request routed to a
     non-supporting impairer is a loud capability error in orchestration."""
+
+    supports_guard: ClassVar[bool] = False
+    """Whether this impairer can build a guarded tree (the ``guard*`` builders and
+    :meth:`link_read_command`). Defaults off so third-party impairers are
+    unaffected; such an impairer is refused on an interface otto depends on."""
 
     @abstractmethod
     def apply_command(self, netdev: str, *, params: ImpairmentParams) -> str:
@@ -549,3 +567,28 @@ class LinkImpairer(ABC):
     def parse_scoped(self, *, qdisc_output: str, filter_output: str) -> ScopedState:
         """Parse :meth:`scoped_read_commands` outputs into a :class:`ScopedState`."""
         raise NotImplementedError
+
+    def guarded_root_command(self, *, netdev: str, shape: Literal["whole", "scoped"]) -> str:
+        """Command creating the classful root of a guarded *shape* tree on *netdev*."""
+        raise NotImplementedError
+
+    def guard_filter_commands(self, *, netdev: str, guard: Guard) -> list[str]:
+        """Commands steering *guard*'s traffic into the unimpaired band, ahead of every selector."""
+        raise NotImplementedError
+
+    def guarded_leaf_command(self, *, netdev: str, params: ImpairmentParams) -> str:
+        """Command applying *params* as the impaired leaf of a guarded whole tree (idempotent)."""
+        raise NotImplementedError
+
+    def link_read_command(self, *, netdev: str) -> str:
+        """Command reading *netdev*'s link line, whose queue length sizes a guarded tree."""
+        raise NotImplementedError
+
+    def scoped_empty_condition(self, *, netdev: str) -> str | None:  # noqa: ARG002 — the override's parameter; this default reads none
+        """Return a shell test true when the scoped root carries no impairment leaf.
+
+        ``None`` (the default) keeps the plain test: the root goes when no
+        filter is left. An impairer whose guards keep filters on the root
+        returns a test that reads its leaves instead.
+        """
+        return None

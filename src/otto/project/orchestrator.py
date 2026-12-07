@@ -838,8 +838,7 @@ def _live_refusals(lab: "Lab", skipped: "list[str]") -> "list[str]":
     kind of fact: lab data says otto never impairs it, and the sweep asks no
     host about it.
     A link that COULD have been repaired and was declined anyway (a foreign
-    qdisc, a management-interface or hop-transit refusal, a host with no
-    impairer) is the opposite: something may well be on that netdev, and otto
+    qdisc, a host with no impairer) is the opposite: something may well be on that netdev, and otto
     has just declined to take it off.
 
     "COULD NEVER HAVE REPAIRED" IS NOT "COULD NEVER HAVE BEEN IMPAIRED", and
@@ -1038,8 +1037,8 @@ async def cleanup(*, opts: "CleanupOptions | OptionsSource | None" = None) -> Re
     Every step runs even when an earlier one failed, and the first failure is
     what returns: a best-effort teardown that abandons the steps after a
     failure leaves exactly the remnants ``cleanup`` exists to remove. A link
-    otto DECLINED to repair -- a foreign qdisc, a management-interface refusal
-    -- is reported WITHOUT failing the run: the result comes back
+    otto DECLINED to repair -- a foreign qdisc, a host with no impairer --
+    is reported WITHOUT failing the run: the result comes back
     ``Status.Skipped`` naming each one, which is ``is_ok`` and is deliberately
     not ``Status.Success``, because something otto did not take off is still
     there. A link that could never have been impaired at all -- every implicit
@@ -1548,8 +1547,7 @@ async def _impairment_items(ctx: "OttoContext") -> "list[CleanlinessItem]":
     structural ones, decided from lab data (every implicit hop edge -- no named
     interface --, any link with the local host as an endpoint, and any link
     whose placement hosts are not marked ``netem_capable``), and the LIVE
-    ones only a scan can find (a management interface, a hop-transit netdev, an
-    in-path placement that would not resolve).
+    ones only a scan can find (an in-path placement that would not resolve).
 
     Skipping both is deliberate, and the first reason applies to every refused
     link: a refusal is answered BEFORE the read, so ``by_direction`` comes back
@@ -1564,7 +1562,7 @@ async def _impairment_items(ctx: "OttoContext") -> "list[CleanlinessItem]":
     with any state to read or to remove, and N rows saying so would bury the
     handful that mean something. The live ones have a better place to be said,
     and ``cleanup`` says it: they are exactly the bucket ``_live_refusals``
-    KEEPS, so a declined management interface comes back named in cleanup's own
+    KEEPS, so a declined in-path link comes back named in cleanup's own
     ``Skipped`` message, from the verb that declined it, rather than as a status
     row that could only repeat the refusal without the action behind it.
 

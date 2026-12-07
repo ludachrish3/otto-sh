@@ -6,8 +6,15 @@ test2 after ``otto link repair``. Self-healing ``--expire`` backstop on
 every impairment; teardown repairs unconditionally, in a ``finally``, even on
 assertion failure.
 
-THE BUSYBOX GUEST ARM BELOW DOES NOT INJECT A DROP -- it pins otto's refusal
-to inject one. The 2026-08-22 TAP move removed the old blocker exactly as
+THE BUSYBOX GUEST ARM BELOW IMPAIRS THE GUEST'S ONLY WIRE FROM ITS HOP, and
+pins that otto keeps the guest while it does (#596). From test1, the TAP is
+impaired behind a guard whose exempt traffic includes the TCP port test1
+dials to log in to the guest, so the guest stays reachable through the hop
+while every other packet to it is lost. The guest's own end is still refused,
+because the guest is not marked ``netem_capable``. The history below is why
+that arm was a refusal until the guard existed.
+
+The 2026-08-22 TAP move removed the old blocker exactly as
 that day's open item predicted: a guest's ``eth0`` now has a far end that
 lives on a lab host, ``test1:bbeth-1350 <-> bb1350-qemu:eth0`` IS
 declared in ``tech1/lab.jsonnet``, and there is finally something for ``otto
@@ -29,39 +36,31 @@ MEASURED ON THE LIVE BED, 2026-08-22, in this order:
    Emulation at the far end changes nothing: a TCG guest's e1000 is a netdev
    peer like any other.
 
-2. And otto REFUSES to place any of it through the declared link, from
-   either end, in the lab the guest lives in. Both refusals are correct, and
-   they are DIFFERENT refusals: test1's ``bbeth-1350`` carries bb1350's
-   management transit (``ensure_not_hop_transit``), and the guest's ``eth0``
-   carries the guest's own management ip (``ensure_not_mgmt``). The property
-   that made the link declarable is the same one that makes every impairment
-   on it a self-lockout -- a guest with ONE NIC has no data plane distinct
-   from its management path. The unix scenario below only works because
-   test2 still has a management eth1 to be reached on while its eth2 is
-   blackholed; the guest has no eth1.
+2. Until #596, otto REFUSED to place any of it through the declared link,
+   from either end: test1's ``bbeth-1350`` carried bb1350's management
+   transit, and the guest's ``eth0`` carried the guest's own management ip.
+   A guest with ONE NIC has no data plane distinct from its management path.
+   #596 replaced both refusals with a guard: on an interface otto depends
+   on, the impairment sits behind a ``prio`` root whose first band carries
+   otto's login traffic unimpaired. test1's end is now impaired that way. The
+   guest's end is refused by the ``netem_capable`` flag before any host is
+   asked (BusyBox has no ``tc``).
 
 The numbers in (1) were obtained by naming the link from ``-l unix``, where
 the guest was not a loaded host and the hop-transit guard therefore could not
-see the dependent it protects. THAT ROUTE NO LONGER EXISTS, and closing it was
-this arm's most useful product finding: ``impair`` now refuses a link whose
-endpoints the loaded lab cannot all see, because a guard answering from an
-incomplete host set is not answering the question. The recovery half went with
-it -- ``repair`` no longer runs the self-lockout refusals at all (clearing a
-qdisc cannot lock anyone out, and the refusals are time-of-check while lab
-data drifts), and it now clears the placements it can resolve instead of
-aborting on the ones it cannot. So the ``finally`` below is a real teardown
-rather than an aspirational one. See
+see the dependent it protects. THAT ROUTE NO LONGER EXISTS: ``impair`` refuses
+a link whose endpoints the loaded lab cannot all see, because the guard reads
+the loaded lab to find who depends on an interface. ``repair`` does not work
+out a guard at all (clearing a qdisc cannot lock anyone out), and it clears
+the placements it can resolve instead of aborting on the ones it cannot. So
+the ``finally`` below is a real teardown rather than an aspirational one. See
 ``tests/unit/link/test_impair_repair_symmetry.py``.
 
-An injecting guest arm still needs a product decision that does not exist
-today: an override, or a guard that reasons about the SELECTOR rather than
-the netdev (a ``--port 9000`` blackhole leaves telnet/23 untouched and locks
-nobody out, yet is refused today, because the refusal is netdev-level). That
-one is untouched by the above -- it is about which impairments are safe to
-CREATE, not about undoing them. Until then this module injects on unix
-only. The remaining way to sever a guest
-is to stop or reconfigure its QEMU process, which is a bed power operation,
-not a chaos injection. (``tc`` itself IS present on the guests -- measured.)
+A selector naming the port test1 dials the guest on is refused (the guard
+keeps that port unimpaired, and otto says so rather than accept a selector
+that could not bite); the arm below asserts that too. Severing the guest
+completely is still not a chaos injection otto offers: it means stopping
+its QEMU process, which is a bed power operation.
 
 Path A used (spec's "blackhole the SSH port"), not the SIGSTOP fallback.
 Feasibility was checked live BEFORE writing the impairing test: test1 and
@@ -94,12 +93,15 @@ import time
 
 import pytest
 
+from otto.host.host import exec_own
 from otto.link.placement import parse_ip_addr
 from otto.logger.mode import LogMode
+from tests._fixtures import guard_safety
 from tests._fixtures.bed_hygiene import argv_pattern
 from tests._fixtures.labdata import host_data, write_lab_json
 from tests._fixtures.project_scaffold import make_project
 from tests.e2e.chaos._bed import (
+    BUSYBOX_CHAOS_ELEMENT,
     BUSYBOX_CHAOS_HOST_ID,
     BUSYBOX_TAP_NETDEV,
     busybox_link_id,
@@ -382,59 +384,70 @@ def _assert_tap_unimpaired(qdisc: str, why: str) -> None:
 _NOT_FLAGGED = f"host '{BUSYBOX_CHAOS_HOST_ID}' is not marked netem_capable"
 """The flag refusal's head: the guest has no ``tc``, so the bed leaves it unflagged."""
 
+_GUEST_DIAL_PORT = 23
+"""The TCP port test1 dials to log in to the guest: bb1350's lab term is
+``telnet`` (the first of its ``valid_terms``) with no ``telnet_options``, so
+the default port. The guard on the TAP exempts it as a destination port."""
+
+_TAP_SAFETY_S = 120
+"""test1's host-local safety timer: it clears the TAP even if otto loses the
+guest before its own ``--expire 60`` timer starts, and outlasts that timer."""
+
+
+def _test1_root(cmd: str) -> None:
+    """Run *cmd* as root on test1 through a fresh probe session."""
+    run_probe("test1", lambda h: exec_own(h, cmd, sudo=True, timeout=15, log=LogMode.QUIET))
+
+
+def _tap_safety_timer_state() -> str:
+    """``RUNNING`` or ``STOPPED``: whether test1's safety timer for the TAP is alive."""
+    probe = guard_safety.probe_command(BUSYBOX_TAP_NETDEV)
+    return probe_text("test1", f"{probe} >/dev/null && echo RUNNING || echo STOPPED").strip()
+
 
 @pytest.mark.no_hygiene_bracket  # the guest is not the unix host the autouse bracket leases
-def test_otto_refuses_to_blackhole_the_busybox_guests_only_wire(busybox_chaos_bed, tmp_path):
-    """The guest arm: ``otto link impair`` refuses the guest's declared link
-    from BOTH ends, and places nothing on the TAP while doing it. From test1
-    the hop-transit guard refuses; both directions, and the guest's own end,
-    are refused because the guest is not marked ``netem_capable``.
+def test_the_busybox_guests_only_wire_is_impaired_behind_a_guard_from_its_hop(
+    busybox_chaos_bed, tmp_path
+):
+    """The guest arm: from test1, ``otto link impair`` places 100% loss on the
+    TAP behind a guard, and the guest stays reachable through the hop; a
+    selector on the guest's login port and the guest's own end are refused.
 
-    See the module docstring for the measurement this replaced an open item
-    with. The short version: the impairment mechanism works fine on a TAP
-    whose peer is a TCG-emulated guest, and otto declines to use it here
-    because the guest's only NIC is also its management path.
+    See the module docstring for the history. The TAP is the guest's only
+    wire, and test1 dials the guest's login over it, so the TAP carries a
+    connection otto depends on (otto's path to the guest). Before #596 that
+    was refused; now the impairment sits behind a ``prio`` root whose first
+    band carries the guest's login port unimpaired.
 
-    Three attempts, and the FIRST is the load-bearing one -- which is why it
-    runs first. The guest is not marked ``netem_capable`` (BusyBox has no
-    ``tc``), so a bare ``impair`` and ``--from`` the guest are refused from
-    lab data, naming the flag, before any host is asked. Each attempt asserts
-    the wording of the refusal it expects, and ``--from test1`` isolates the
-    one placement otto may make, where ``rc != 0`` has exactly one possible
-    author:
+    Four attempts, in this order:
 
-    * ``--from test1`` can only land on ``bbeth-1350``, which is NOT
-      test1's management interface (asserted below off test1's live address
-      table, so the claim is measured rather than remembered). Nothing but
-      ``ensure_not_hop_transit`` can stop it -- it is the TAP's /30 carrying
-      the guest's management transit -- and with that guard neutered this
-      attempt really does blackhole the guest, which is what makes the
-      assertion falsifiable rather than decorative;
-    * ``--from bb1350-qemu`` would land on the guest's ``eth0``, its
-      management interface; the flag refuses it first.
+    * ``--from test1 --port 23`` is refused: the selector names the port the
+      guard keeps unimpaired, and nothing is placed on the TAP;
+    * ``--from test1 --loss 100`` is applied and its report names the exempt
+      destination port. While it is live, a fresh telnet login through the
+      hop still runs a command on the guest, and test1's ping to the guest
+      loses every packet. ``otto link repair`` then clears the TAP;
+    * a bare ``impair`` (both directions) and ``--from`` the guest are refused
+      by the flag: the guest is not marked ``netem_capable``.
 
-    ``--expire 60`` is passed to commands that must never apply anything, on
-    purpose: it is the backstop for exactly the failure this test exists to
-    catch. If a guard regression lets the placement through, the assertions
-    below go red with a live impairment on the bed's only path to a guest,
-    and the ``finally`` repair is refused by the OTHER guard (see the module
-    docstring on why ``repair`` cannot undo this link) -- so the expiry
-    daemon is the teardown that always runs. Confirmed by running exactly
-    that mutation: the impairment landed, the arm went red, and the daemon
-    cleared the TAP on schedule.
+    Safety: before anything is impaired, test1 gets a host-local timer
+    (``tests/_fixtures/guard_safety.py``) that deletes the TAP's root qdisc
+    after two minutes whatever otto does, so a wrong guard cannot strand the
+    guest. It is cancelled in the ``finally``, after the repair. Every impair
+    also passes ``--expire 60``, otto's own safety net.
     """
     link_id = busybox_link_id()  # resolved by otto's own loader, not spelled here
     target = busybox_chaos_bed.target
     test1_mgmt = host_data("test1")["ip"]
-    scope = ["--port", "23", "--proto", "tcp", "--loss", "100", "--expire", "60"]
+    guest_ip = host_data(BUSYBOX_CHAOS_ELEMENT)["ip"]
+    expire = ["--expire", "60"]
 
     def tap_qdisc() -> str:
         return probe_text("test1", f"tc qdisc show dev {BUSYBOX_TAP_NETDEV}")
 
     # 0) The wire is real, and the TAP is not test1's management interface.
-    #    Both are read off the live host: they are the premises that decide
-    #    which refusal each end owes, and a stale premise would let a wrong
-    #    refusal read as the right one.
+    #    Both are read off the live host: the guard this arm expects on the
+    #    TAP is the one for otto's path to the guest, not test1's own session.
     addrs = parse_ip_addr(probe_text("test1", "ip -o addr show"))
     assert _TAP_ADDR in {str(a.ip) for a in addrs.get(BUSYBOX_TAP_NETDEV, [])}, (
         f"test1 has no {_TAP_ADDR} on {BUSYBOX_TAP_NETDEV} -- the declared link "
@@ -442,75 +455,104 @@ def test_otto_refuses_to_blackhole_the_busybox_guests_only_wire(busybox_chaos_be
     )
     mgmt_netdevs = {n for n, ifs in addrs.items() if any(str(a.ip) == test1_mgmt for a in ifs)}
     assert mgmt_netdevs, (
-        f"test1's management ip {test1_mgmt} is on none of its netdevs {sorted(addrs)} -- "
-        f"the management guard cannot match anywhere, so 'it did not fire here' below "
-        f"would be vacuous"
+        f"test1's management ip {test1_mgmt} is on none of its netdevs {sorted(addrs)}"
     )
     assert BUSYBOX_TAP_NETDEV not in mgmt_netdevs, (
         f"test1's management ip {test1_mgmt} sits on {sorted(mgmt_netdevs)} -- the "
-        f"self-lockout guard this arm attributes to hop transit would be the "
-        f"MANAGEMENT guard instead, and the assertions below would be lying"
+        f"guard on the TAP would be for test1's own session, not the guest's path"
     )
     _assert_tap_unimpaired(
         tap_qdisc(),
         "a stranded qdisc from an earlier run was already here BEFORE this test ran",
     )
 
+    _test1_root(guard_safety.arm_command(BUSYBOX_TAP_NETDEV, _TAP_SAFETY_S))
     try:
-        # 1) THE ISOLATING ATTEMPT, and it goes first for that reason: test1's
-        #    TAP alone. One placement, on a netdev the management guard
-        #    provably cannot match, so a non-zero exit here has exactly one
-        #    author -- and a guard regression really does blackhole the guest
-        #    right here, rather than being caught by the other end's refusal in
-        #    the both-directions attempt below.
+        assert _tap_safety_timer_state() == "RUNNING", "test1's safety timer did not start"
+
+        # 1) A selector on the guest's login port: refused, nothing placed.
+        port = _link_attempt(
+            tmp_path / "port",
+            target,
+            [
+                "link",
+                "impair",
+                link_id,
+                "--from",
+                "test1",
+                "--port",
+                str(_GUEST_DIAL_PORT),
+                "--proto",
+                "tcp",
+                "--loss",
+                "100",
+                *expire,
+            ],
+        )
+        assert port.rc != 0, f"otto accepted a selector on the guest's login port:\n{port.diag}"
+        assert (
+            f"refusing to impair port {_GUEST_DIAL_PORT} on 'test1'/'{BUSYBOX_TAP_NETDEV}': "
+            f"TCP port {_GUEST_DIAL_PORT} carries"
+        ) in port.out, port.diag
+        _assert_tap_unimpaired(tap_qdisc(), "a refused selector placed state on the TAP")
+
+        # 2) The whole TAP at 100% loss from test1: impaired behind the guard.
         tap = _link_attempt(
             tmp_path / "tap",
             target,
-            ["link", "impair", link_id, "--from", "test1", *scope],
+            ["link", "impair", link_id, "--from", "test1", "--loss", "100", *expire],
         )
-        assert tap.rc != 0, (
-            f"otto BLACKHOLED the bed's only path to {BUSYBOX_CHAOS_HOST_ID} -- the "
-            f"hop-transit guard is the only thing standing between this command and "
-            f"a live impairment on test1/{BUSYBOX_TAP_NETDEV}:\n{tap.diag}"
-        )
-        assert f"refusing to impair '{BUSYBOX_TAP_NETDEV}' on 'test1'" in tap.out, tap.diag
-        assert "hop transit; self-lockout" in tap.out, tap.diag
+        assert tap.rc == 0, f"otto did not impair test1/{BUSYBOX_TAP_NETDEV}:\n{tap.diag}"
+        assert f"exempt on test1/{BUSYBOX_TAP_NETDEV}:" in tap.out, tap.diag
+        assert f"TCP destination port {_GUEST_DIAL_PORT}" in tap.out, tap.diag
+        shown = tap_qdisc()
+        assert "prio 1: root" in shown, shown
+        assert "netem 20: parent 1:2" in shown, shown
 
-        # 2) Both directions -- what a user actually types. The guest is not
+        # The guest is still reachable through the hop: each probe is a fresh
+        # telnet login over the impaired TAP.
+        assert "GUEST-BEHIND-GUARD" in busybox_probe_text("echo GUEST-BEHIND-GUARD"), (
+            f"{busybox_chaos_bed.element}: lost behind the guard on test1/{BUSYBOX_TAP_NETDEV}"
+        )
+        # Everything else to the guest is lost.
+        ping = probe_text("test1", f"ping -c 3 -W 1 {guest_ip} || true")
+        assert "100% packet loss" in ping, ping
+
+        repaired = _link_attempt(tmp_path / "repair-tap", target, ["link", "repair", link_id])
+        assert repaired.rc == 0, repaired.diag
+        _assert_tap_unimpaired(tap_qdisc(), "repair left the guarded tree on the TAP")
+
+        # 3) Both directions -- what a user actually types. The guest is not
         #    marked netem_capable (BusyBox has no tc), so the flag refuses the
         #    link from lab data before any host is asked (#596).
-        both = _link_attempt(tmp_path / "both", target, ["link", "impair", link_id, *scope])
+        both = _link_attempt(
+            tmp_path / "both", target, ["link", "impair", link_id, "--loss", "100", *expire]
+        )
         assert both.rc != 0, (
             f"otto IMPAIRED the guest's only wire instead of refusing:\n{both.diag}"
         )
         assert _NOT_FLAGGED in both.out, both.diag
         assert '"netem_capable": true' in both.out, both.diag
 
-        # 3) The guest end: the same flag refusal, and otto never reaches the
+        # 4) The guest end: the same flag refusal, and otto never reaches the
         #    guest to ask.
         guest = _link_attempt(
             tmp_path / "guest",
             target,
-            ["link", "impair", link_id, "--from", BUSYBOX_CHAOS_HOST_ID, *scope],
+            ["link", "impair", link_id, "--from", BUSYBOX_CHAOS_HOST_ID, "--loss", "100", *expire],
         )
         assert guest.rc != 0, (
             f"otto IMPAIRED the guest's own NIC instead of refusing:\n{guest.diag}"
         )
         assert _NOT_FLAGGED in guest.out, guest.diag
     finally:
-        # A real teardown, not an aspirational one: `repair` no longer runs the
-        # self-lockout refusals, so this reaches the TAP whether or not the
-        # refusals above held. That is exactly what a `finally` in a chaos arm
-        # has to be -- under the mutation case where a guard stops firing, this
-        # is what removes the impairment the mutation placed.
+        # A real teardown: `repair` works out no guard, so it reaches the TAP
+        # whatever the attempts above did. The safety timer goes only after it.
         _link_attempt(tmp_path / "repair", target, ["link", "repair", link_id])
-        _assert_tap_unimpaired(
-            tap_qdisc(),
-            "a REFUSED impairment still placed state -- the refusal must happen "
-            "before any host is mutated",
-        )
-        # The guest is the thing the guards protect; prove it still answers.
+        _test1_root(guard_safety.cancel_command(BUSYBOX_TAP_NETDEV))
+        assert _tap_safety_timer_state() == "STOPPED", "test1's safety timer survived its cancel"
+        _assert_tap_unimpaired(tap_qdisc(), "the TAP is not clean after the repair")
+        # The guest is the thing the guard protects; prove it still answers.
         assert "GUEST-REACHABLE" in busybox_probe_text("echo GUEST-REACHABLE"), (
-            f"{busybox_chaos_bed.element}: unreachable after three impairments "
-            f"otto said it refused to place"
+            f"{busybox_chaos_bed.element}: unreachable after the guest arm"
         )

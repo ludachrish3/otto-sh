@@ -236,8 +236,10 @@ How the cycle runs:
   roughly how many seconds each direction is impaired (about 12 for all six
   features).
 - **Every safety refusal applies.** A step that {doc}`safety` refuses, such
-  as one on the interface otto reaches the host through, skips the rest of
-  that direction's rows, with the refusal as the hint.
+  as one on a lower device of the interface otto reaches the host through,
+  skips the rest of that direction's rows, with the refusal as the hint. On
+  the interface otto reaches the host through, the step is impaired behind
+  a guard.
 - **A feature that was `fail` or `unsupported` in the sandbox isn't
   retried.** Its live cell is `skipped` with `failed in sandbox`.
 - **Probes run between the link's endpoints.** otto pings and connects from

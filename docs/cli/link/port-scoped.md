@@ -134,6 +134,18 @@ checks the destination port first, then the source port; on each side, the
 narrowest-*scoped* matching selector wins. This holds regardless of the
 order the selectors were applied in.
 
+**On an interface otto depends on**, the guard comes before every selector
+(see {doc}`safety`). The traffic it keeps unimpaired is never matched by a
+selector, whatever port the selector names. A selector that matches TCP,
+and whose range includes a TCP port that the guard keeps unimpaired, is
+refused:
+
+```text
+refusing to impair port 22 on 'test2'/'eth0': TCP port 22 carries otto's session (TCP port 22) and is kept unimpaired
+```
+
+A selector on any other port works as usual, behind the guard.
+
 Nesting is an `impair`-side rule only — `repair --port` is exact-match: it
 clears just the selector named exactly as it was impaired (`5000:5000` and
 `5000` are the same selector) and never carves a sub-range out of a wider

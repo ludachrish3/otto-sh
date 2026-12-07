@@ -1,15 +1,21 @@
 """The one ordered builder of the tc commands that change an interface."""
 
+import dataclasses
+
 import pytest
 
 from otto.link.commands import (
     selector_clear_script,
+    single_command,
     site_commands,
+    site_plan,
     timer_argv,
     whole_clear_script,
 )
 from otto.link.netem import NetEmImpairer
-from otto.link.params import ImpairmentParams, LinkImpairer, ScopedState, Selector
+from otto.link.params import Guard, ImpairmentParams, LinkImpairer, ScopedState, Selector
+
+from ._tc_render import apply_tc, filter_show_text
 
 DEV = "eth1.100"
 imp = NetEmImpairer()
@@ -96,9 +102,15 @@ def test_a_selector_never_changes_band():
 
 
 def test_the_scripts_are_todays_bytes():
+    # A registered impairer that does not name an empty-tree test keeps
+    # today's script, which looks for any filter left on the root.
+    class Registered(NetEmImpairer):
+        def scoped_empty_condition(self, *, netdev):
+            return LinkImpairer.scoped_empty_condition(self, netdev=netdev)
+
     assert timer_argv("X", 30) == ["bash", "-c", "sleep 30 && X"]
     assert whole_clear_script(imp, DEV) == "tc qdisc del dev eth1.100 root"
-    assert selector_clear_script(imp, DEV, band=4, selector=S) == (
+    assert selector_clear_script(Registered(), DEV, band=4, selector=S) == (
         " && ".join(gone(4, S))
         + ' && if [ -z "$('
         + imp.scoped_read_commands(netdev=DEV)[1]
@@ -176,3 +188,199 @@ def test_removals_come_first_then_the_new_selector():
 def test_a_whole_target_without_parameters_is_refused():
     with pytest.raises(ValueError, match="needs its parameters"):
         cmds(None, ScopedState("whole"))
+
+
+# Guarded trees: the guard goes in before any impairment, and stays while it changes.
+
+GUARD = Guard(source_ports=frozenset({22}))
+WIDER = Guard(source_ports=frozenset({22}), destination_ports=frozenset({2222}))
+GROOT_WHOLE = imp.guarded_root_command(netdev=DEV, shape="whole")
+GUARDS = imp.guard_filter_commands(netdev=DEV, guard=GUARD)
+
+
+def leaf(p):
+    return imp.guarded_leaf_command(netdev=DEV, params=p)
+
+
+gwhole = ScopedState.whole_link(params=D200, guard=GUARD)
+gone_sel = ScopedState.from_selectors(selectors={S: (4, D200)}, guard=GUARD)
+
+
+class TestGuardedInstall:
+    def test_order_root_guards_leaf(self):
+        plan = site_plan(imp, DEV, current=ScopedState.clean(), target=gwhole)
+        assert plan.guard_phase == (GROOT_WHOLE, *GUARDS)
+        assert plan.impair_phase == (leaf(D200),)
+        assert cmds(ScopedState.clean(), gwhole) == [GROOT_WHOLE, *GUARDS, leaf(D200)]
+
+    def test_order_root_guards_bands_filters(self):
+        plan = site_plan(imp, DEV, current=ScopedState.clean(), target=gone_sel)
+        assert plan.guard_phase == (ROOT, *GUARDS)
+        assert plan.impair_phase == (band(4, D200), *filt(4, S))
+
+    def test_a_plain_target_has_no_guard_phase(self):
+        plan = site_plan(imp, DEV, current=ScopedState.clean(), target=one)
+        assert plan.guard_phase == ()
+        assert plan.impair_phase == (ROOT, band(4, D200), *filt(4, S))
+
+
+class TestGuardedChange:
+    def test_change_replaces_only_the_leaf(self):
+        target = ScopedState.whole_link(params=L5, guard=GUARD)
+        plan = site_plan(imp, DEV, current=gwhole, target=target)
+        assert plan.guard_phase == ()
+        assert plan.impair_phase == (leaf(L5),)
+
+    def test_a_second_selector_behind_the_guard_adds_only_its_band(self):
+        target = ScopedState.from_selectors(selectors={S: (4, D200), U: (5, L5)}, guard=GUARD)
+        assert cmds(gone_sel, target) == [band(5, L5), *filt(5, U)]
+
+    def test_guarding_a_live_scoped_tree_adds_the_guards_only(self):
+        plan = site_plan(imp, DEV, current=one, target=gone_sel)
+        assert plan.guard_phase == tuple(GUARDS)
+        assert plan.impair_phase == ()
+
+
+_SHAPES = {
+    "plain whole": ScopedState.whole_link(params=D200),
+    "guarded whole": ScopedState.whole_link(params=L5, guard=GUARD),
+    "plain scoped": one,
+    "guarded scoped": ScopedState.from_selectors(selectors={S: (4, L5)}, guard=GUARD),
+}
+
+
+def _replay(commands, qdisc="", filters=None, *, guarded=False):
+    """Apply *commands* in order on the fake.
+
+    When the tree is *guarded* before or after, no state in between may hold
+    an impairment without every guard entry in front of it. An impairment
+    is a netem root or any netem leaf.
+    """
+    filters = [] if filters is None else filters
+    for command in commands:
+        qdisc = apply_tc(qdisc, filters, command)
+        impaired = "qdisc netem" in qdisc
+        if guarded and impaired and "qdisc netem 6f74: root" not in qdisc:
+            missing = [g for g in GUARDS if g not in filters]
+            assert not missing, f"an impairment without its guards after {command!r}"
+    return qdisc, filters
+
+
+def _read(qdisc, filters):
+    return imp.parse_scoped(qdisc_output=qdisc, filter_output=filter_show_text(filters))
+
+
+class TestShapeChange:
+    @pytest.mark.parametrize("before", list(_SHAPES))
+    @pytest.mark.parametrize("after", list(_SHAPES))
+    def test_every_shape_change(self, before, after):
+        current, target = _SHAPES[before], _SHAPES[after]
+        # A plain scoped tree being guarded was unguarded already; every other
+        # move into a guarded shape must never show an unguarded impairment.
+        guarded = before != "plain scoped"
+        qdisc, filters = _replay(cmds(ScopedState.clean(), current), guarded="guarded" in before)
+        assert _read(qdisc, filters) == current
+        if before.startswith("guarded") and after.startswith("plain"):
+            # A guard never leaves a live tree: the caller asks for the union.
+            with pytest.raises(ValueError, match="only grows"):
+                cmds(current, target)
+            return
+        if (before.endswith("scoped") and after == "guarded whole") or (
+            before == "guarded whole" and after == "guarded scoped"
+        ):
+            # A live prio root is never replaced with another band count; whole
+            # and scoped exclude each other upstream anyway.
+            with pytest.raises(ValueError, match="band"):
+                cmds(current, target)
+            return
+        sent = cmds(current, target)
+        if {before, after} == {"plain whole", "guarded whole"}:
+            assert sent[0] in (GROOT_WHOLE, imp.apply_command(DEV, params=D200))
+            assert CLEAR not in sent
+        if before.endswith("scoped") and after.endswith("scoped"):
+            assert ROOT not in sent
+            assert CLEAR not in sent
+        qdisc, filters = _replay(sent, qdisc, filters, guarded=guarded and "guarded" in after)
+        assert _read(qdisc, filters) == target
+
+    def test_a_residual_guarded_root_is_deleted_before_an_install(self):
+        residual = ScopedState.clean(guard=GUARD)
+        assert cmds(residual, gone_sel) == [CLEAR, ROOT, *GUARDS, band(4, D200), *filt(4, S)]
+        assert cmds(residual, one) == [CLEAR, ROOT, band(4, D200), *filt(4, S)]
+        plan = site_plan(imp, DEV, current=residual, target=gwhole)
+        assert plan.guard_phase == (CLEAR, GROOT_WHOLE, *GUARDS)
+
+
+class TestGuardGrows:
+    """On a live tree a guard only grows: one entry per new port, nothing deleted."""
+
+    NEW_PORT = tuple(
+        c for c in imp.guard_filter_commands(netdev=DEV, guard=WIDER) if c not in GUARDS
+    )
+
+    def test_the_new_port_is_one_add_and_nothing_else(self):
+        assert len(self.NEW_PORT) == 1
+        assert "pref 6" in self.NEW_PORT[0]
+        assert "dport 2222" in self.NEW_PORT[0]
+
+    @pytest.mark.parametrize("current", [gwhole, gone_sel], ids=["guarded whole", "guarded scoped"])
+    def test_a_wider_guard_adds_only_its_new_port(self, current):
+        target = dataclasses.replace(current, guard=WIDER)
+        plan = site_plan(imp, DEV, current=current, target=target)
+        assert plan.guard_phase == tuple(self.NEW_PORT)
+        # A whole tree's leaf is always re-sent (one idempotent replace).
+        assert plan.impair_phase == ((leaf(D200),) if current.kind == "whole" else ())
+        qdisc, filters = _replay(cmds(ScopedState.clean(), current), guarded=True)
+        qdisc, filters = _replay(cmds(current, target), qdisc, filters, guarded=True)
+        assert _read(qdisc, filters) == target
+
+    def test_a_wider_guard_with_a_leaf_change_sends_the_port_then_the_leaf(self):
+        target = ScopedState.whole_link(params=L5, guard=WIDER)
+        assert cmds(gwhole, target) == [*self.NEW_PORT, leaf(L5)]
+
+    @pytest.mark.parametrize(
+        "target",
+        [
+            ScopedState.whole_link(params=D200, guard=Guard(source_ports=frozenset({23}))),
+            ScopedState.whole_link(params=D200),
+            ScopedState.from_selectors(selectors={S: (4, D200)}),
+        ],
+        ids=["other port", "plain whole", "plain scoped"],
+    )
+    def test_a_guard_is_never_narrowed_on_a_live_tree(self, target):
+        current = dataclasses.replace(gwhole if target.kind == "whole" else gone_sel, guard=WIDER)
+        with pytest.raises(ValueError, match="only grows"):
+            cmds(current, target)
+
+    def test_removing_the_tree_takes_the_guard_with_it(self):
+        assert cmds(gone_sel, ScopedState.clean()) == [CLEAR]
+
+
+def test_unknown_current_clears_then_installs_guarded():
+    plan = site_plan(imp, DEV, current=None, target=gwhole)
+    assert plan.guard_phase == (CLEAR, GROOT_WHOLE, *GUARDS)
+    assert plan.impair_phase == (leaf(D200),)
+
+
+def test_selector_clear_script_tests_leaves_not_filters():
+    script = selector_clear_script(imp, DEV, band=4, selector=S)
+    assert script == (
+        " && ".join(gone(4, S))
+        + ' && if ! tc qdisc show dev eth1.100 | grep -q "parent 1:"; then '
+        + CLEAR
+        + "; fi"
+    )
+    assert "tc filter show" not in script
+
+
+def test_single_command_refuses_a_guarded_target():
+    with pytest.raises(ValueError, match="guard"):
+        single_command(imp, DEV, gwhole)
+    assert single_command(imp, DEV, ScopedState.whole_link(params=D200)) == imp.apply_command(
+        DEV, params=D200
+    )
+
+
+def test_an_impairer_without_a_guard_cannot_build_one():
+    with pytest.raises(ValueError, match="_NoSelectors"):
+        site_plan(_NoSelectors(), DEV, current=ScopedState.clean(), target=gwhole)

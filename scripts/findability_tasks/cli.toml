@@ -186,3 +186,9 @@ id = "load-keeps-the-ko"
 ask = "I loaded a kernel module onto a board with otto. Is the .ko file still on the board afterwards, and how do I have it removed?"
 answers = ["cli/host/capabilities/modules"]
 source = "a task for #1647: otto host load keeps the .ko unless --delete"
+
+[[task]]
+id = "impair-management-interface"
+ask = "I want to add packet loss on the only network interface of a lab host, the one otto logs in through. Will otto lose the host, and what traffic stays unaffected?"
+answers = ["cli/link/safety"]
+source = "a task for #596: an interface otto depends on is impaired behind a guard"

@@ -8,18 +8,30 @@ from dataclasses import dataclass, field
 
 import pytest
 
+from otto.host.remote_host import Dial
 from otto.link.impairer import register_impairer
-from otto.link.manage import LinkNotMeasuredError, _exec, find_link, impair_link, repair_link
+from otto.link.manage import (
+    _UNCHECKED_PROTECTION,
+    LinkNotMeasuredError,
+    _exec,
+    find_link,
+    impair_link,
+    repair_link,
+)
 from otto.link.model import Link, LinkEndpoint
 from otto.link.netem import NetEmImpairer
-from otto.link.params import ImpairmentParams, LinkImpairer, Selector
+from otto.link.params import Guard, ImpairmentParams, LinkImpairer, Selector
 from otto.link.placement import FlowDirection
 from otto.link.sentinel import IMPAIR_PS_COMMAND, encode_impair_sentinel_v3, timer_sentinel
 from otto.result import CommandResult, Results, Status
 from tests._fixtures.fleet import DoubleLab
 from tests.conftest import active_context
 
-from ._tc_render import render_scoped_tree
+from ._tc_render import LabKernelHost, filter_show_text, render_scoped_tree
+
+imp = NetEmImpairer()
+SSH_GUARD = Guard(source_ports=frozenset({22}))
+HOP_GUARD = Guard(destination_ports=frozenset({2222}))
 
 TEST1_ADDR = (
     "3: eth1    inet 10.10.200.11/24 brd 10.10.200.255 scope global eth1\\  x\n"
@@ -114,6 +126,27 @@ def _bed(link: Link = LINK, **host_kw) -> tuple[FakeLab, FakeHost, FakeHost, Fak
     return lab, test1, test2, test3
 
 
+def _kernel_bed(
+    link: Link,
+    host_id: str,
+    addr_text: str,
+    *,
+    ip: str,
+    netdev: str = "eth1",
+    guard: Guard = SSH_GUARD,
+) -> tuple[FakeLab, LabKernelHost]:
+    """Return the usual bed with *host_id* replaced by a kernel-model host."""
+    lab, *_ = _bed(link=link)
+    host = LabKernelHost(
+        id=host_id,
+        ip=ip,
+        addr_text=addr_text,
+        watch=imp.guard_filter_commands(netdev=netdev, guard=guard),
+    )
+    lab.hosts[host_id] = host
+    return lab, host
+
+
 class TestFindLink:
     def test_by_id_and_by_name(self) -> None:
         lab, *_ = _bed()
@@ -126,24 +159,33 @@ class TestFindLink:
             find_link(lab=lab, ident="nope")
 
 
-def test_self_lockout_guard_reads_whole_lab(monkeypatch) -> None:
-    """The endpoint check and the hop-dependent walk read the whole lab, past any scope.
+def test_protection_reads_whole_lab(monkeypatch) -> None:
+    """The endpoint check and the walk for hosts behind this one read the whole lab.
 
     A dependent no project targets is still cut off by an impairment on its
-    transit, and an endpoint out of the run's scope is still in the lab. The
-    guard is handed a lab holding ``test1`` alone, which
-    ``otto.lab_view.whole_lab`` maps to the whole bed, where ``test3`` hops
-    through ``test1``.
+    path, and an endpoint out of the run's scope is still in the lab. The
+    walk is handed a lab holding ``test1`` alone, which
+    ``otto.lab_view.whole_lab`` maps to the whole bed, where ``test3`` is
+    reached through ``test1``.
     """
-    from otto.link.manage import _ensure_endpoints_are_loaded, _hop_dependents
+    from otto.link.manage import _ensure_endpoints_are_loaded
+    from otto.link.protect import enumerate_legs
 
     whole, test1, _test2, test3 = _bed()
-    test3.hop = "test1"  # type: ignore[attr-defined]
+    test3.session_dials = lambda: [  # type: ignore[attr-defined]
+        Dial(dialer=None, host_id="test1", address="10.10.200.11", port=22, kind="ssh"),
+        Dial(dialer="test1", host_id="test3", address="10.10.200.13", port=22, kind="ssh"),
+    ]
     narrow = FakeLab(hosts={"test1": test1}, links=list(whole.links))
     monkeypatch.setattr("otto.lab_view.whole_lab", lambda lab: whole if lab is narrow else lab)
 
     _ensure_endpoints_are_loaded(narrow, LINK)  # test2 is in the whole lab: no refusal
-    assert _hop_dependents(narrow, "test1") == [("test3", "10.10.200.13")]
+    legs = enumerate_legs(narrow, test1, None, lab_ip_on_host=True)
+    # test1 answers test3's chain (its listener) and dials test3 (its path to it).
+    assert [(leg.kind.value, leg.peer, leg.address, leg.port) for leg in legs[1:]] == [
+        ("hop-listener", "test3", "10.10.200.11", 22),
+        ("dials-host", "test3", "10.10.200.13", 22),
+    ]
 
 
 class TestEndpointImpair:
@@ -279,43 +321,161 @@ class TestRefusalsAndSafety:
         assert not test2.commands
 
     @pytest.mark.asyncio
-    async def test_mgmt_interface_placement_refused(self) -> None:
-        mgmt_link = Link(
-            a=LinkEndpoint(host="test1", interface="eth1", ip="10.10.200.11"),
-            b=LinkEndpoint(host="test2", interface="eth1", ip="10.10.200.12"),
-            name="mgmt-edge",
+    async def test_mgmt_interface_is_impaired_behind_a_guard(self) -> None:
+        """The interface otto logs in through is impaired behind a guard, never unguarded.
+
+        The host applies each command to a model of the kernel and asserts
+        after every one that no impaired leaf lacks its guards.
+        """
+        lab, test1 = _kernel_bed(MGMT_LINK, "test1", TEST1_ADDR, ip="10.10.200.11")
+        report = await impair_link(
+            lab, ident="mgmt-edge", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
         )
-        lab, test1, _, _ = _bed(link=mgmt_link)
-        with pytest.raises(ValueError, match="management interface"):
-            await impair_link(lab, ident="mgmt-edge", params=ImpairmentParams(delay_ms=1.0))
+        assert test1.sudo_commands == [
+            imp.guarded_root_command(netdev="eth1", shape="whole"),
+            *imp.guard_filter_commands(netdev="eth1", guard=SSH_GUARD),
+            imp.guarded_leaf_command(netdev="eth1", params=ImpairmentParams(delay_ms=50.0)),
+        ]
+        [applied] = report.applied
+        assert applied.exempt == SSH_GUARD.describe()
+        assert applied.exempt[0] == "TCP source port 22"
+
+    @pytest.mark.asyncio
+    async def test_hop_transit_is_impaired_with_the_dependents_port_exempt(self) -> None:
+        # A fourth host reaches otto only THROUGH test3 (its hop), dialled
+        # from test3 at its ssh port 2222 over test3's eth1.200: impairing
+        # dataplane in-path on test3 keeps that dial unimpaired.
+        lab, test3 = _kernel_bed(
+            INPATH, "test3", TEST3_ADDR, ip="10.10.200.13", netdev="eth1.200", guard=HOP_GUARD
+        )
+        test3.routes = {"10.10.202.77": "eth1.200"}
+        beet = FakeHost(id="beet-seed", ip="10.10.202.77")
+        beet.session_dials = lambda: [  # type: ignore[attr-defined]
+            Dial(dialer=None, host_id="test3", address="10.10.200.13", port=22, kind="ssh"),
+            Dial(
+                dialer="test3", host_id="beet-seed", address="10.10.202.77", port=2222, kind="ssh"
+            ),
+        ]
+        lab.hosts["beet-seed"] = beet
+        report = await impair_link(
+            lab, ident="dataplane", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
+        )
+        guard = HOP_GUARD
+        [applied] = report.applied
+        assert applied.placement.netdev == "eth1.200"
+        assert test3.sudo_commands == [
+            imp.guarded_root_command(netdev="eth1.200", shape="whole"),
+            *imp.guard_filter_commands(netdev="eth1.200", guard=guard),
+            imp.guarded_leaf_command(netdev="eth1.200", params=ImpairmentParams(delay_ms=50.0)),
+        ]
+        assert applied.exempt == guard.describe()
+        assert "TCP destination port 2222" in applied.exempt
+        assert not beet.commands, "the dependent itself is never contacted"
+
+    @pytest.mark.asyncio
+    async def test_hop_transit_transitive_chain_is_guarded(self) -> None:
+        # beet -> onion -> test3: test3 dials onion over eth1.200, so that dial
+        # is kept unimpaired; the onion -> beet dial never touches test3.
+        lab, test3 = _kernel_bed(
+            INPATH, "test3", TEST3_ADDR, ip="10.10.200.13", netdev="eth1.200", guard=HOP_GUARD
+        )
+        test3.routes = {"10.10.99.1": "eth1.200"}
+        beet = FakeHost(id="beet-seed", ip="10.10.202.77")
+        beet.session_dials = lambda: [  # type: ignore[attr-defined]
+            Dial(dialer=None, host_id="test3", address="10.10.200.13", port=22, kind="ssh"),
+            Dial(dialer="test3", host_id="onion-seed", address="10.10.99.1", port=2222, kind="ssh"),
+            Dial(
+                dialer="onion-seed",
+                host_id="beet-seed",
+                address="10.10.202.77",
+                port=22,
+                kind="ssh",
+            ),
+        ]
+        lab.hosts["beet-seed"] = beet
+        report = await impair_link(
+            lab, ident="dataplane", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
+        )
+        guard = HOP_GUARD
+        [applied] = report.applied
+        assert test3.sudo_commands == [
+            imp.guarded_root_command(netdev="eth1.200", shape="whole"),
+            *imp.guard_filter_commands(netdev="eth1.200", guard=guard),
+            imp.guarded_leaf_command(netdev="eth1.200", params=ImpairmentParams(delay_ms=50.0)),
+        ]
+        assert applied.exempt == guard.describe()
+
+    @pytest.mark.asyncio
+    async def test_a_refused_interface_is_refused_before_any_change(self) -> None:
+        """A protection refusal travels to the site core, which raises it before any change.
+
+        It comes before the timer cancel too, so a running ``--expire`` timer
+        is left running.
+        """
+        lab, test1 = _kernel_bed(MGMT_LINK, "test1", TEST1_ADDR, ip="10.10.200.11")
+        test1.port = None  # the lab cannot say which port otto logs in on
+        with pytest.raises(ValueError, match="otto cannot tell the port of otto's session"):
+            await impair_link(
+                lab, ident="mgmt-edge", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
+            )
         assert not test1.sudo_commands
+        assert IMPAIR_PS_COMMAND not in test1.commands, "the refusal came after the timer cancel"
 
     @pytest.mark.asyncio
-    async def test_hop_transit_placement_refused_before_mutation(self) -> None:
-        # A fourth host reaches otto only THROUGH test3 (its hop), with a mgmt
-        # ip inside test3's eth1.200 subnet: impairing dataplane (in-path on
-        # test3) would sever otto->beet. Refuse before any mutation.
-        lab, _test1, _test2, test3 = _bed(link=INPATH)
-        beet = FakeHost(id="beet-seed", ip="10.10.202.77", addr_text="")
-        beet.hop = "test3"  # direct hop through the middlebox
-        lab.hosts["beet-seed"] = beet
-        with pytest.raises(ValueError, match="hop transit"):
-            await impair_link(lab, ident="dataplane", params=ImpairmentParams(delay_ms=1.0))
-        assert not test3.sudo_commands
+    async def test_rollback_restores_behind_this_calls_guard(self) -> None:
+        """A prior impairment on an interface that is now protected is restored guarded.
+
+        test1's eth1 holds a plain whole impairment from before it carried
+        otto's session. This call guards it, then fails on test2; the rollback
+        rebuilds test1's prior delay behind THIS call's guard, never unguarded.
+        """
+        lab, test1 = _kernel_bed(MGMT_LINK, "test1", TEST1_ADDR, ip="10.10.200.11")
+        test1.qdisc = "qdisc netem 6f74: root refcnt 2 limit 1000 delay 20ms\n"
+        test2 = LabKernelHost(
+            id="test2",
+            ip="10.10.200.12",
+            addr_text=TEST2_ADDR,
+            watch=imp.guard_filter_commands(netdev="eth1", guard=SSH_GUARD),
+            fail_on="netem delay 50ms",
+        )
+        lab.hosts["test2"] = test2
+        with pytest.raises(RuntimeError):
+            await impair_link(lab, ident="mgmt-edge", params=ImpairmentParams(delay_ms=50.0))
+        assert test1.sudo_commands[-1] == imp.guarded_leaf_command(
+            netdev="eth1", params=ImpairmentParams(delay_ms=20.0)
+        )
+        state = imp.parse_scoped(
+            qdisc_output=test1.qdisc, filter_output=filter_show_text(test1.filters)
+        )
+        assert state.whole == ImpairmentParams(delay_ms=20.0)
+        assert state.guard == SSH_GUARD
 
     @pytest.mark.asyncio
-    async def test_hop_transit_transitive_chain_refused(self) -> None:
-        # beet -> onion -> test3: beet still transits test3 (transitive walk).
+    async def test_protected_traffic_read_once_per_host_netdev(self, monkeypatch) -> None:
+        """An impair asks once per host and netdev; a repair and a read never ask."""
+        from otto.link import manage
+        from otto.link.manage import read_link_states
+
+        asked: list[tuple[str, str]] = []
+        real = manage.protected_traffic
+
+        async def counting(lab, host, netdev, **kw):
+            asked.append((host.id, netdev))
+            return await real(lab, host, netdev, **kw)
+
+        monkeypatch.setattr(manage, "protected_traffic", counting)
         lab, _test1, _test2, test3 = _bed(link=INPATH)
-        onion = FakeHost(id="onion-seed", ip="10.10.99.1", addr_text="")
-        onion.hop = "test3"
-        beet = FakeHost(id="beet-seed", ip="10.10.202.77", addr_text="")
-        beet.hop = "onion-seed"
-        lab.hosts["onion-seed"] = onion
-        lab.hosts["beet-seed"] = beet
-        with pytest.raises(ValueError, match="beet-seed"):
-            await impair_link(lab, ident="dataplane", params=ImpairmentParams(delay_ms=1.0))
-        assert not test3.sudo_commands
+        test3.qdisc_texts = ["", DELAY_50_TEXT, "", DELAY_50_TEXT]
+        await impair_link(lab, ident="dataplane", params=ImpairmentParams(delay_ms=50.0))
+        assert sorted(asked) == [("test3", "eth1.100"), ("test3", "eth1.200")]
+        assert test3.commands.count("ip -o addr show") == 1, "the address table was read twice"
+
+        asked.clear()
+        test3.qdisc_texts = [DELAY_50_TEXT]
+        await read_link_states(lab)
+        test3.qdisc_texts = [DELAY_50_TEXT, "", DELAY_50_TEXT, ""]
+        await repair_link(lab, ident="dataplane")
+        assert asked == [], "a read or a repair asked what to protect"
 
     @pytest.mark.asyncio
     async def test_rollback_restores_prior_state_on_partial_failure(self) -> None:
@@ -379,10 +539,12 @@ class TestRefusalsAndSafety:
         second_placement_reached = asyncio.Event()
 
         def _park(host) -> None:
-            """Hang every non-addr call on *host* until the test cancels."""
+            """Hang every call on *host* but its ``ip`` reads until the test cancels."""
 
             async def parked(cmd: str, timeout: "float | None" = None, **kw: object):
-                if cmd == "ip -o addr show":
+                if cmd.startswith("ip "):
+                    # The reads that judge which traffic to protect: every
+                    # placement's run before the first one changes anything.
                     return host._result(cmd)
                 second_placement_reached.set()
                 await asyncio.Event().wait()
@@ -424,10 +586,12 @@ class TestRefusalsAndSafety:
         rollback_restoring = asyncio.Event()
 
         def _park(host) -> None:
-            """Hang every non-addr call on *host* until the test cancels."""
+            """Hang every call on *host* but its ``ip`` reads until the test cancels."""
 
             async def parked(cmd: str, timeout: "float | None" = None, **kw: object):
-                if cmd == "ip -o addr show":
+                if cmd.startswith("ip "):
+                    # The reads that judge which traffic to protect: every
+                    # placement's run before the first one changes anything.
                     return host._result(cmd)
                 second_placement_reached.set()
                 await asyncio.Event().wait()
@@ -789,8 +953,10 @@ class TestScopedImpair:
                 "match ip protocol 6 0xff match ip sport 5201 0xffff flowid 1:4"
             ),
         ]
-        # and the root was cleared before the rebuild
-        assert "tc qdisc del dev eth1.100 root" in test1.sudo_commands
+        # The rollback read the site first. That read shows nothing (the
+        # failed apply left no tree), so the rebuild starts from clean: no
+        # root delete precedes it.
+        assert "tc qdisc del dev eth1.100 root" not in test1.sudo_commands
 
 
 def _make_plain_recorder():
@@ -839,7 +1005,7 @@ class TestScopedTimers:
         assert "tc filter del dev eth1.100 parent 1: pref 1240 protocol ip u32" in launch
         assert "tc qdisc del dev eth1.100 parent 1:4 handle 40:" in launch
         assert (
-            'if [ -z "$(tc filter show dev eth1.100 parent 1: 2>/dev/null || true)" ]; '
+            'if ! tc qdisc show dev eth1.100 | grep -q "parent 1:"; '
             "then tc qdisc del dev eth1.100 root; fi" in launch
         )
         assert launch.startswith("bash -c 'if command -v systemd-run")
@@ -901,8 +1067,9 @@ class TestScopedTimers:
                 from_host="test1",
                 selector=Selector(port=5201, proto="tcp"),
             )
-        # rollback ran: the full two-selector mapping was rebuilt
-        assert "tc qdisc del dev eth1.100 root" in test1.sudo_commands
+        # rollback ran: it read the site (clean, as the verify saw) and
+        # rebuilt the full two-selector mapping from there, no delete first
+        assert "tc qdisc del dev eth1.100 root" not in test1.sudo_commands
         assert (
             "tc qdisc replace dev eth1.100 parent 1:4 handle 40: netem delay 200ms"
             in test1.sudo_commands
@@ -1151,10 +1318,10 @@ MGMT_LINK = Link(
 )
 """A link declaring each endpoint's MANAGEMENT interface as its data interface.
 
-``TEST1_ADDR``/``TEST2_ADDR`` put ``10.10.200.11``/``10.10.200.12`` — the
-hosts' own ``ip`` — on ``eth1``, so ``ensure_not_mgmt`` matches positively and a
-real impair of this link is refused as a self-lockout. That refusal is what a
-dry run cannot make, and this link is the bed for proving it says so.
+``TEST1_ADDR``/``TEST2_ADDR`` put ``10.10.200.11``/``10.10.200.12``, the
+hosts' own ``ip``, on ``eth1``, so a real impair of this link builds a guarded
+tree that keeps otto's login unimpaired. That is what a dry run cannot work
+out, and this link is the bed for proving it says so.
 """
 
 
@@ -1193,22 +1360,21 @@ class TestDryRunImpairPlansWithoutContact:
         ]
 
     @pytest.mark.asyncio
-    async def test_the_self_lockout_refusals_are_named_as_unchecked(self) -> None:
-        """THE HEADLINE. A dry run must never read as "no lockout risk here".
+    async def test_protected_traffic_is_named_as_unchecked(self) -> None:
+        """THE HEADLINE. A dry run must never read as "nothing to protect here".
 
-        ``ensure_not_mgmt``/``ensure_not_hop_transit`` refuse only on a POSITIVE
-        match in the host's live address table, and the synthetic dry-run reply
-        parses to an EMPTY table — so before this change a dry run of an impair
-        that WOULD lock otto out of the bed printed no refusal at all, silently.
-        Both halves are asserted on the SAME bed: the real run refuses, and the
-        dry run says out loud that it could not make that call.
+        Which traffic an interface keeps unimpaired is read off the host: its
+        session, addresses and routes. Both halves are asserted on the SAME
+        bed: the real run builds a guarded tree, and the dry run shows the
+        plain command and says out loud that it could not work the guard out.
         """
-        lab, test1, _, _ = _bed(link=MGMT_LINK)
+        lab, test1 = _kernel_bed(MGMT_LINK, "test1", TEST1_ADDR, ip="10.10.200.11")
 
-        with pytest.raises(ValueError, match="self-lockout") as excinfo:
-            await impair_link(lab, ident="mgmt-edge", params=ImpairmentParams(delay_ms=50.0))
-        assert "management interface" in str(excinfo.value), (
-            "the control: without a bed whose REAL answer is a refusal, the dry-run half "
+        real = await impair_link(
+            lab, ident="mgmt-edge", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
+        )
+        assert real.applied[0].exempt == SSH_GUARD.describe(), (
+            "the control: without a bed whose REAL answer is a guard, the dry-run half "
             "below would be asserting about a link that was never at risk"
         )
 
@@ -1219,16 +1385,11 @@ class TestDryRunImpairPlansWithoutContact:
             )
 
         assert report.plan is not None
-        unchecked = " ".join(report.plan.unchecked)
-        assert "self-lockout" in unchecked, (
-            f"a dry run of an impair that would lock otto out said nothing about it: "
+        assert _UNCHECKED_PROTECTION in report.plan.unchecked, (
+            f"a dry run of an impair on a protected interface said nothing about it: "
             f"{report.plan.unchecked}"
         )
-        assert "management address" in unchecked, (
-            "the refusal is named but not the interface it protects"
-        )
-        assert "hops through it" in unchecked, "the hop-transit half of the refusal is unnamed"
-        assert not test1.commands, "the dry run read the address table after all"
+        assert not test1.commands, "the dry run read the host after all"
 
     @pytest.mark.asyncio
     async def test_in_path_says_placements_are_unresolvable_not_that_none_exist(self) -> None:

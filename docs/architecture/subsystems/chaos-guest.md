@@ -34,7 +34,9 @@ change. This page is the guest's one user-facing home: what it is, what lives wh
 The addresses are TEST-NET-3 (203.0.113.0/24, RFC 5737): `test4`'s Zephyr instances hold
 TEST-NET-1 and `test1`'s BusyBox guests hold TEST-NET-2, so the three blocks never
 collide. There are two TAPs because a guest whose only NIC carries its management path
-has no data plane to impair: `link impair` refuses that as a self-lockout, by design.
+has no data plane to impair: `link impair` keeps the guest's login traffic on that NIC
+unimpaired behind a guard ({doc}`../../cli/link/safety`), so a test of the data plane
+needs a NIC of its own.
 
 The identity lives in one constant, `CHAOS_GUEST` in
 `scripts/render_chaos_guest_seed.py`. The seed, the QEMU wrapper and the systemd unit are

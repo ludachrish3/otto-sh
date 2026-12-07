@@ -84,10 +84,12 @@ from otto.host.interface import Interface
 from otto.host.unix_host import UnixHost
 from otto.labs.loader import Lab
 from otto.link import (
+    DirectionState,
     FlowDirection,
     ImpairmentParams,
     Link,
     LinkEndpoint,
+    Selector,
     equivalent,
     impair_link,
     read_link_states,
@@ -634,11 +636,16 @@ async def test_a_whole_impairment_carries_otto_handle_and_a_legacy_root_is_taken
     impaired, and one ``impair_link`` over it leaves a root with the handle."""
     test1 = impair_lab.hosts[_TEST1]
     try:
-        await impair_link(
+        report = await impair_link(
             impair_lab, ident="edge", params=ImpairmentParams(delay_ms=5.0), from_host=_TEST1
         )
+        # eth1.100 carries no connection otto depends on (only this module
+        # uses it), so no guard is built: nothing is exempt and the tree is
+        # the plain netem root (#596).
+        assert [a.exempt for a in report.applied] == [[]], report.applied
         shown = await _dev_qdisc_text(test1, _VLAN100_DEV)
         assert "netem 6f74: root" in shown, f"otto's handle missing from the root: {shown!r}"
+        assert "prio" not in shown, f"a guard was built on an unprotected netdev: {shown!r}"
         await repair_link(impair_lab, ident="edge")
 
         await _root(test1, f"tc qdisc replace dev {_VLAN100_DEV} root netem delay 5ms")
@@ -657,27 +664,6 @@ async def test_a_whole_impairment_carries_otto_handle_and_a_legacy_root_is_taken
         assert "netem 6f74: root" in shown, f"the legacy root was not rewritten: {shown!r}"
     finally:
         await repair_link(impair_lab, ident="edge")
-
-
-# ---------------------------------------------------------------------------
-# Test 5: management-interface refusal
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio(loop_scope="module")
-async def test_mgmt_link_refused(impair_lab: Lab) -> None:
-    """A link pinned to the bed's real mgmt netdev (``eth1``) is refused --
-    proven against the real bed's own address tables, not a fake one."""
-    test1 = impair_lab.hosts[_TEST1]
-    test2 = impair_lab.hosts[_TEST2]
-    mgmt_link = Link(
-        a=LinkEndpoint(host=_TEST1, interface="eth1", ip=test1.ip),
-        b=LinkEndpoint(host=_TEST2, interface="eth1", ip=test2.ip),
-        name="mgmt-refused",
-    )
-    impair_lab.links.append(mgmt_link)
-    with pytest.raises(ValueError, match="management interface"):
-        await impair_link(impair_lab, ident=mgmt_link.id, params=ImpairmentParams(delay_ms=10.0))
 
 
 async def _qdisc_text(host: UnixHost) -> str:
@@ -728,7 +714,6 @@ async def test_an_unflagged_host_is_refused_and_never_touched(impair_lab: Lab) -
 async def test_scoped_impair_readback_and_pristine_repair(impair_lab: Lab) -> None:
     """A scoped impair round-trips through kernel read-back by MEANING, and a
     bare repair returns the netdev to pristine (no root qdisc artifacts)."""
-    from otto.link import DirectionState, Selector
 
     test1 = impair_lab.hosts[_TEST1]
     sel = Selector(port=_SCOPED_PORT, proto="tcp")
@@ -788,7 +773,6 @@ async def test_scoped_differential_and_two_selectors(impair_lab: Lab) -> None:
     """The impaired port is measurably slower than an unimpaired port on the
     SAME link (the spec's differential traffic proof), and a second concurrent
     selector applies independently."""
-    from otto.link import DirectionState, Selector
 
     test1 = impair_lab.hosts[_TEST1]
     test3 = impair_lab.hosts[_TEST3]
@@ -851,7 +835,6 @@ async def test_range_dst_selector_live(impair_lab: Lab) -> None:
     once (~2x delay); a both-sides selector would cross it four times (~4x delay). A
     same-scope overlap is refused live without touching the tree; repair returns the
     netdev to pristine."""
-    from otto.link import DirectionState, Selector
 
     test1 = impair_lab.hosts[_TEST1]
     test3 = impair_lab.hosts[_TEST3]
@@ -925,7 +908,6 @@ async def test_range_dst_selector_live(impair_lab: Lab) -> None:
 async def test_scoped_expire_clears_only_its_selector(impair_lab: Lab) -> None:
     """--expire on one selector self-heals just that selector; its sibling and
     the scoped root survive until an explicit repair."""
-    from otto.link import DirectionState, Selector
 
     test1 = impair_lab.hosts[_TEST1]
     keep, expire_sel = (
@@ -1014,7 +996,6 @@ async def test_narrower_nested_selector_outranks_its_wide_parent(impair_lab: Lab
     1040ms. All three are well clear of 300ms, so a measurement inside ``[140, 300)`` can only
     mean the narrower selector won.
     """
-    from otto.link import DirectionState, Selector
 
     test1 = impair_lab.hosts[_TEST1]
     test3 = impair_lab.hosts[_TEST3]
@@ -1125,7 +1106,7 @@ async def test_link_check_sandbox_passes_on_the_bed(impair_lab: Lab) -> None:
 async def test_link_check_live_passes_and_heals(impair_lab: Lab) -> None:
     """--live on edge: every live row passes, and the link is clean afterwards."""
     from otto.check import Verdict
-    from otto.link import DirectionState, check_link
+    from otto.link import check_link
     from otto.link.check import FEATURES, LIVE_FEATURES
 
     report = await check_link(lab=impair_lab, ident="edge", live=True, from_host=_TEST1)

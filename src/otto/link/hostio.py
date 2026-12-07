@@ -58,7 +58,7 @@ class LinkNotMeasuredError(OttoError, RuntimeError):
     ``True``) with the literal value ``"[DRY RUN] Command not executed"`` and
     this package PARSES it: the impairer saw ``"[DRY"`` as ``tokens[0]`` and
     reported the netdev CLEAN, ``parse_ip_addr`` yielded an EMPTY address table
-    so the two self-lockout refusals could not match, and ``impair_link``'s
+    so the refusals that protected otto's own paths could not match, and ``impair_link``'s
     post-apply verify compared one fabrication against another. A raise cannot
     be mistaken for a measurement; a clean read can.
 

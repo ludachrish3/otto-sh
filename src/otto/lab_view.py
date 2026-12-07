@@ -9,8 +9,8 @@ the canonical lab.
 Library code that must see every host the lab holds, whatever the run's
 projects target, reads its lab through :func:`whole_lab`: a context taking a
 lab (its ``lab`` setter and ``open_context``), the fleet-of-interest query,
-the link self-lockout guard and its endpoint check, a new tunnel's conflict
-scan, docker's container registrations, their sweep and rollback, its
+the link guard that keeps otto's traffic unimpaired, its endpoint check, a
+new tunnel's conflict scan, docker's container registrations, their sweep and rollback, its
 use-case facts, and its refusal naming the docker-capable hosts outside the
 scope. Every other library function, link and tunnel recovery included, uses
 the lab it is given.

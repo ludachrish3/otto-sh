@@ -233,7 +233,10 @@ async def test_safety_refusal_skips_the_direction_and_names_the_rule(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     lab, *_ = bed()
-    rule = "test1/eth1.100 is test1's management interface — refusing to impair it"
+    rule = (
+        "refusing to impair 'eth1.100' on 'test1': it is a lower device of 'eth1.100.7', "
+        "which carries otto's session (TCP port 22); a guard cannot be trusted beneath it"
+    )
     fake = _fake(monkeypatch, lab, refuse={"test1": rule})
     report = await check_link(lab=lab, ident="edge", live=True)
     refused = _live(report, "test1")

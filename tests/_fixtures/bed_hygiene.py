@@ -447,16 +447,21 @@ def _kind(reads: "QdiscReads | None") -> str:
 def qdisc_kind(reads: "QdiscReads | None", *, on_link: bool) -> str:
     """Whose tree one netdev holds: ``clean``, ``whole``, ``scoped`` or ``foreign``.
 
-    A netem root with otto's handle is otto's wherever it is found. A netem
-    root without it is the legacy form: otto's only when *on_link* (the netdev
-    is one a lab link resolves to), and ``foreign`` elsewhere, so the reap
-    reports it and leaves it alone.
+    A netem root with otto's handle is otto's wherever it is found, and so is
+    a guarded tree: its root, bands and guard filters are otto's exact
+    layout. A guarded root whose impairment is gone (guards, no leaf) is
+    still otto's tree, reported by its shape so the reap removes it. A netem
+    root without the handle is the legacy form: otto's only when *on_link*
+    (the netdev is one a lab link resolves to), and ``foreign`` elsewhere, so
+    the reap reports it and leaves it alone.
     """
     if reads is None:
         return "clean"
     state = parse_scoped_outputs(reads.qdisc, reads.filters)
     if state.legacy and not on_link:
         return "foreign"
+    if state.kind == "clean" and state.guard is not None:
+        return "whole" if " bands 3 " in reads.qdisc else "scoped"
     return state.kind
 
 

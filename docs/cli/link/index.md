@@ -28,6 +28,9 @@ live from `tc`. Both directions of a link are impaired by default; `--from`
 narrows to one.
 ```
 
+You can impair the interface otto logs in to a host through. otto keeps its
+own login traffic unimpaired there with a guard; see {doc}`safety`.
+
 ```{raw} html
 :file: ../../_static/generated/termynal/help-link.html
 ```
@@ -132,7 +135,7 @@ dry run edge: no device was contacted — nothing was read and nothing was chang
   not checked: what is CURRENTLY applied to the netdev. A real run merges the given
     parameters over it per-param, so any command line above is the one a CLEAN netdev
     would get and nothing else …
-  not checked: the two self-lockout refusals …
+  not checked: which traffic each placement must keep unimpaired …
   not checked: the netdev's current SHAPE …
   not checked: live expire timers … and the post-apply verify …
 ```
@@ -143,12 +146,13 @@ over what is already applied and produces a different command. The
 `not checked:` lines are the ones that change what you should conclude:
 
 :::{warning}
-**A dry run cannot tell you an impairment is safe to apply.** Both
-[self-lockout refusals](safety.md#safety-rules) — the management interface and hop transit —
-fire only on a *positive* match against the placement host's live
-`ip -o addr show`, and a dry run does not run it. An impair that a real run
-would refuse outright, because it would cut otto off from the bed, previews
-here as an ordinary `tc` command line with a `not checked:` note beside it.
+**A dry run cannot tell you which traffic stays unimpaired.** otto works
+that out from the placement host's session, addresses and routes, and a dry
+run reads none of them. On an interface otto depends on, a real run builds
+a [guarded tree](safety.md#an-interface-otto-depends-on-is-impaired-behind-a-guard)
+instead of the `tc` line shown, or refuses for one of the reasons in
+[Refusals](safety.md#refusals). The dry run shows the plain `tc` line with
+a `not checked:` note beside it.
 :::
 
 What each command shows:

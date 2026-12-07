@@ -12,7 +12,8 @@ from otto.link.manage import (
     repair_link,
 )
 from otto.link.model import Link, LinkEndpoint
-from otto.link.params import ImpairmentParams, Selector
+from otto.link.netem import NetEmImpairer
+from otto.link.params import Guard, ImpairmentParams, Selector
 from otto.link.placement import BOTH_DIRECTIONS, FlowDirection, Placement, impairment_refusal
 from otto.link.sentinel import IMPAIR_PS_COMMAND, encode_impair_sentinel, encode_impair_sentinel_v3
 from otto.link.site import Site
@@ -20,7 +21,7 @@ from otto.link.sitecore import cancel_site_timers
 from otto.result import CommandResult
 from tests.conftest import active_context
 
-from ._tc_render import render_scoped_tree
+from ._tc_render import LabKernelHost, render_scoped_tree
 from .test_manage_impair import (
     FILTER_SCOPED_ONE,
     FILTER_SCOPED_TWO,
@@ -28,6 +29,8 @@ from .test_manage_impair import (
     LINK,
     QDISC_SCOPED_ONE,
     QDISC_SCOPED_TWO,
+    TEST1_ADDR,
+    TEST3_ADDR,
     _bed,
 )
 
@@ -38,10 +41,10 @@ def _raise_on(host: object, needle: str, exc: BaseException) -> None:
     """Make *host*'s ``exec`` raise *exc* for commands containing *needle* only.
 
     Scoped rather than blanket, and the scoping is what makes the test hit the
-    arm it means to: `_resolve_placements` reads `ip -o addr show` on every
-    placement host BEFORE any qdisc read, so a fake that fails EVERYTHING
-    never reaches the per-placement arms at all — it aborts placement
-    resolution and lands on the whole-link arm instead.
+    arm it means to: a host contacted before the per-placement reads (an
+    in-path middlebox, whose address table places the link) would, with a fake
+    that fails EVERYTHING, abort placement resolution and land on the
+    whole-link arm instead.
     """
     original = host.exec  # type: ignore[attr-defined]
 
@@ -218,7 +221,9 @@ class TestReadStates:
         test2.qdisc_texts = [""]
         (state,) = await read_link_states(lab)
         assert state.by_direction[FlowDirection.A_TO_B] == DirectionState(
-            whole=None, scoped={Selector(port=5201, proto="tcp"): ImpairmentParams(delay_ms=200.0)}
+            whole=None,
+            scoped={Selector(port=5201, proto="tcp"): ImpairmentParams(delay_ms=200.0)},
+            placement=Placement("test1", "eth1.100", FlowDirection.A_TO_B),
         )
 
     @pytest.mark.asyncio
@@ -254,31 +259,65 @@ class TestReadStates:
     @pytest.mark.asyncio
     async def test_live_refusal_is_reported_with_its_reason(self) -> None:
         """The other half of `refusal`, and the half a pure predicate CANNOT
-        answer: the management-interface and hop-transit checks read each
-        placement host's live address table.
+        answer: an in-path link's placements come from the middlebox's live
+        address table.
 
         Its own guard, because the structural short-circuit above now returns
-        before the `try` — so without this the `except ValueError` branch is
+        before the `try`, so without this the `except ValueError` branch is
         never entered by any test, and could return `refusal=None` (or raise)
         unnoticed.
         """
-        # eth1 IS test1's management address (10.10.200.11, per TEST1_ADDR),
-        # so placing an impairment there would sever otto's path to the host.
+        lab, _, _, test3 = _bed(link=INPATH)
+        # test3 no longer faces test2's subnet: no netdev to place b->a on.
+        test3.addr_text = TEST3_ADDR.replace("10.10.202.13/24", "10.10.209.13/24")
+        assert impairment_refusal(lab=lab, link=INPATH) is None, (
+            "positive control: structurally fine"
+        )
+
+        (state,) = await read_link_states(lab)
+        assert not state.impairable
+        assert state.refusal is not None
+        assert "test3" in state.refusal
+        # ...and it really did take a live look to find that out.
+        assert "ip -o addr show" in test3.commands
+
+    @pytest.mark.asyncio
+    async def test_list_reports_a_guarded_management_interface(self) -> None:
+        """An impairment on the interface otto logs in through is listed with its guard.
+
+        The read never asks what the interface must keep unimpaired: the exempt
+        traffic comes from the guard read off the tree, so the row stays true
+        whatever the lab says today.
+        """
         mgmt = Link(
             a=LinkEndpoint(host="test1", interface="eth1", ip="10.10.200.11"),
             b=LinkEndpoint(host="test2", interface="eth1.200", ip="10.10.202.12"),
             name="mgmt-edge",
         )
-        lab, test1, *_ = _bed(link=mgmt)
-        assert impairment_refusal(lab=lab, link=mgmt) is None, "positive control: structurally fine"
+        lab, _, test2, _ = _bed(link=mgmt)
+        guard = Guard(source_ports=frozenset({22}))
+        imp = NetEmImpairer()
+        test1 = LabKernelHost(id="test1", ip="10.10.200.11", addr_text=TEST1_ADDR)
+        for command in [
+            imp.guarded_root_command(netdev="eth1", shape="whole"),
+            *imp.guard_filter_commands(netdev="eth1", guard=guard),
+            imp.guarded_leaf_command(netdev="eth1", params=ImpairmentParams(delay_ms=50.0)),
+        ]:
+            await test1.run(command, sudo=True)
+        lab.hosts["test1"] = test1
+        test2.qdisc_texts = [""]
 
         (state,) = await read_link_states(lab)
-        assert not state.impairable
-        assert state.refusal is not None
-        assert "management interface" in state.refusal
-        assert "eth1" in state.refusal
-        # ...and it really did take a live look to find that out.
-        assert "ip -o addr show" in test1.commands
+        assert state.impairable
+        assert state.refusal is None
+        a_to_b = state.by_direction[FlowDirection.A_TO_B]
+        assert a_to_b is not None
+        assert a_to_b.whole == ImpairmentParams(delay_ms=50.0)
+        assert a_to_b.exempt == guard.describe()
+        b_to_a = state.by_direction[FlowDirection.B_TO_A]
+        assert b_to_a is not None
+        assert b_to_a.exempt == []
+        assert not any(c.startswith("ip ") for c in test1.commands), test1.commands
 
     @pytest.mark.asyncio
     async def test_unreachable_host_direction_is_none(self) -> None:
@@ -361,21 +400,21 @@ class TestReadStates:
     async def test_a_bare_runtimeerror_resolving_placements_does_not_kill_the_scan(self) -> None:
         """The same guarantee one level up, where the whole link has no shape.
 
-        `_resolve_placements` reads every placement host's address table
-        BEFORE any qdisc read, so the host stack's unnamed RuntimeErrors reach
-        that call too — and a host failing THERE takes the link's whole
+        An in-path link's placements come from the middlebox's address table,
+        read BEFORE any qdisc read, so the host stack's unnamed RuntimeErrors
+        reach that call too. A host failing THERE takes the link's whole
         reading with it, which is why the outer arm needs the same width.
         """
-        lab, test1, _test2, _ = _bed()
+        lab, _test1, _test2, test3 = _bed(link=INPATH)
 
         async def _dead_session(cmd: str, **_: object) -> CommandResult:
-            raise RuntimeError("test1: session is not alive")
+            raise RuntimeError("test3: session is not alive")
 
-        test1.exec = _dead_session  # type: ignore[method-assign]
+        test3.exec = _dead_session  # type: ignore[method-assign]
         (state,) = await read_link_states(lab)  # must not raise
         assert state.read_failed
         assert state.by_direction == {}
-        # Neither direction has a shape, so both carry the same message — the
+        # Neither direction has a shape, so both carry the same message: the
         # CLI dedupes by message rather than printing the sentence twice.
         assert set(state.read_errors) == set(BOTH_DIRECTIONS)
 
@@ -668,36 +707,21 @@ class TestDryRunListReportsNotMeasured:
 
     @pytest.mark.asyncio
     async def test_a_backstop_raise_inside_the_read_loop_is_not_filed_as_a_read_failure(
-        self, monkeypatch
+        self,
     ) -> None:
-        """The INNER arm, reached by injecting the one refactor that would reach it.
+        """The INNER arm, reached by an endpoint link under a dry run.
 
-        Unreachable today, and the proof is in `read_link_state` beside the arm:
-        under a dry run the loop is entered only if `_resolve_placements`
-        returned, and that always issues at least one `_exec` first, so the
-        OUTER arm always wins. The premise is one plausible change away — cache
-        address tables across links and placement resolution goes pure for a
-        warm host — and this test IS that change, made locally: a
-        `_resolve_placements` that hands back a placement without contacting
-        anything. Nothing else is faked; the raise comes from the real backstop
-        under the real `read_site`.
+        An endpoint link's placements resolve from lab data alone, so the
+        first host contact of a dry run is the qdisc read inside the loop, and
+        the real backstop raises there under the real `read_site`. Nothing is
+        faked.
 
-        Simulated, and deliberately not skipped as "cannot happen": the arm can
-        be shown red (delete the `except LinkNotMeasuredError: raise` and this
-        goes to `read_errors`, rendering `!` cells and "host reachable, read
-        command failed" — both false), so it is a guard that CAN fail, which is
-        the bar. An arm left open because its bad path is currently
-        unreachable is how "no read path can quietly start fabricating"
-        weakens to "fails into the wrong bucket".
+        The arm can be shown red (delete the `except LinkNotMeasuredError:
+        raise` and this goes to `read_errors`, rendering `!` cells and "host
+        reachable, read command failed", both false), so it is a guard that
+        CAN fail.
         """
-        from otto.link import manage
-
-        lab, *_ = _bed()
-
-        async def _pure_resolve(_lab: object, _link: object, _directions: object) -> list:
-            return [Placement("test1", "eth1.100", FlowDirection.A_TO_B)]
-
-        monkeypatch.setattr(manage, "_resolve_placements", _pure_resolve)
+        lab, test1, test2, _ = _bed()
         with active_context(dry_run=True):
             (state,) = await read_link_states(lab)
 
@@ -705,6 +729,7 @@ class TestDryRunListReportsNotMeasured:
         assert state.read_errors == {}
         assert state.read_failed is False
         assert state.unreachable is False
+        assert test1.commands + test2.commands == []
 
 
 class TestRangeRepair:
@@ -728,3 +753,13 @@ class TestRangeRepair:
         report = await repair_link(lab, ident="edge", selector=Selector(port=5205))
         assert test1.sudo_commands == []
         assert report.cleared == []
+
+
+def test_a_clean_direction_equals_the_default_wherever_it_was_read() -> None:
+    """The read location takes no part in equality, so a clean check stays one comparison."""
+    from otto.link import FlowDirection
+    from otto.link.manage import DirectionState
+    from otto.link.placement import Placement
+
+    where = Placement(host_id="h1", netdev="eth0", direction=FlowDirection.A_TO_B)
+    assert DirectionState(placement=where) == DirectionState()

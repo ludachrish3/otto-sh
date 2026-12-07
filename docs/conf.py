@@ -215,6 +215,9 @@ _SHORT_TYPE_ALIASES = {
     "PurePosixPath": "pathlib.PurePosixPath",
     "datetime": "datetime.datetime",
     "timedelta": "datetime.timedelta",
+    # TYPE_CHECKING-only imports in link/protect.py.
+    "IPv4Interface": "ipaddress.IPv4Interface",
+    "IPv6Interface": "ipaddress.IPv6Interface",
     # A TYPE_CHECKING-only import in config/project.py; the class's __module__ is
     # the private _frozen_importlib, so the stdlib inventory only has it here.
     "ModuleSpec": "importlib.machinery.ModuleSpec",

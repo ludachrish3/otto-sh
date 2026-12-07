@@ -103,6 +103,36 @@ Impairing a link that tunnel traffic happens to ride is still possible, as a
 whole-link impairment (`tc` cannot know what a port belongs to).
 ```
 
+## Custom impairers and the guard
+
+On an interface otto depends on, otto builds a guarded tree: the
+impairment sits behind a band that carries otto's login traffic unimpaired
+(see {doc}`../cli/link/safety`). Building that tree is a second optional
+surface on a `LinkImpairer`, behind `supports_guard`. It is absent by
+default:
+
+| Member | Default | What it returns |
+| ------ | ------- | --------------- |
+| `supports_guard` | `False` | Whether the impairer implements the members below. |
+| `guarded_root_command(*, netdev, shape)` | raises `NotImplementedError` | The command that creates the classful root of a guarded `"whole"` or `"scoped"` tree. |
+| `guard_filter_commands(*, netdev, guard)` | raises `NotImplementedError` | The commands that send the traffic of `guard` (an `otto.link.Guard`) to the unimpaired band, ahead of every selector. |
+| `guarded_leaf_command(*, netdev, params)` | raises `NotImplementedError` | The command that applies `params` as the impaired leaf of a guarded whole tree. It must be idempotent. |
+| `link_read_command(*, netdev)` | raises `NotImplementedError` | The command that reads the device's link line. otto refuses a guarded tree on a transmit queue length of 0. |
+| `scoped_empty_condition(*, netdev)` | returns `None` | A shell test that is true when a scoped root carries no impairment leaf. `None` keeps the plain test, which checks for filters. An impairer whose guard filters stay on the root returns a test that reads its leaves. |
+
+otto reads an interface back with `scoped_read_commands` and `parse_scoped`
+whenever the impairer sets `supports_selectors` or `supports_guard`, and
+`parse_scoped` returns the guard it found in `ScopedState.guard`. So an
+impairer with `supports_guard = True` implements those two as well.
+
+A custom impairer without `supports_guard` keeps working as before on
+every interface that otto does not depend on. On an interface that otto
+depends on, the impairment is refused before any host is changed:
+
+```text
+refusing to impair 'eth0' on 'test2': it carries otto's session (TCP port 22), and the host's impairer 'my_impairer' cannot build a guard
+```
+
 
 ## The link Python API
 

@@ -1,9 +1,10 @@
 """Impairment placements: where one direction's qdisc lands (spec §4/§9).
 
 A placement is ``(host, netdev, direction)``. Two resolvers map a link to
-placements — endpoint mode and in-path (middlebox) mode — plus the two
-mandatory refusals: never a management interface, never a link with the local
-host as an endpoint.
+placements, endpoint mode and in-path (middlebox) mode, plus the mandatory
+refusal of a link with the local host as an endpoint or middlebox. Which
+traffic a placement's interface must keep unimpaired is decided in
+:mod:`otto.link.protect`.
 """
 
 import enum
@@ -272,51 +273,6 @@ def ensure_not_local_link(link: Link) -> None:
             f"link {link.id!r} has the local host as its in-path middlebox (impair) — "
             "otto's own path to the bed; refusing to impair it in any placement mode"
         )
-
-
-def ensure_not_mgmt(
-    placement: Placement, addr_table: dict[str, list[IPv4Interface]], mgmt_ip: str
-) -> None:
-    """Refuse a placement on the netdev carrying the host's management ip (§9).
-
-    Only a POSITIVE match refuses: a mgmt ip invisible in the table (e.g. a
-    NAT-fronted host) cannot be on the placement netdev.
-    """
-    for netdev, addrs in addr_table.items():
-        if any(str(a.ip) == mgmt_ip for a in addrs) and netdev == placement.netdev:
-            raise ValueError(
-                f"refusing to impair {placement.netdev!r} on {placement.host_id!r} — "
-                "it is the management interface otto reaches the host through "
-                "(self-lockout)"
-            )
-
-
-def ensure_not_hop_transit(
-    placement: Placement,
-    addr_table: dict[str, list[IPv4Interface]],
-    dependent_mgmt_ips: Collection[tuple[str, str]],
-) -> None:
-    """Refuse a placement whose netdev carries another host's hop/management transit (§9).
-
-    Where :func:`ensure_not_mgmt` protects the placement host's OWN management
-    interface, this protects a MIDDLEMAN's forwarding interface. If some lab
-    host reaches otto only by hopping THROUGH the placement host, degrading the
-    netdev that carries that host's management subnet severs otto → that host —
-    a self-lockout one indirection out. *dependent_mgmt_ips* are the
-    ``(host_id, mgmt_ip)`` pairs whose hop chain includes this placement's host;
-    a positive subnet match on the placement netdev refuses.
-    """
-    subnets = addr_table.get(placement.netdev, [])
-    for dependent_id, mgmt_ip in dependent_mgmt_ips:
-        if not mgmt_ip:
-            continue
-        addr = ip_address(mgmt_ip)
-        if any(addr in a.network for a in subnets):
-            raise ValueError(
-                f"refusing to impair {placement.netdev!r} on {placement.host_id!r} — "
-                f"it carries the management path to {dependent_id!r} "
-                "(hop transit; self-lockout)"
-            )
 
 
 def flag_refusal(

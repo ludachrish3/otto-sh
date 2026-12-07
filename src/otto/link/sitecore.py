@@ -3,21 +3,25 @@
 Every function here works on one :class:`~otto.link.site.Site` at a time and
 knows nothing of a link's placements, its rollback list or its report:
 :mod:`otto.link.manage` walks the placements and hands each one here. The order
-of the host's commands is the contract: capability check, timer cancel, read,
-the refusals, the rollback hook, merge and validate, apply, read back, verify,
-timer launch.
+of the host's commands is the contract: capability check, the protection
+refusals, timer cancel, read, the refusals, the rollback hook, merge and
+validate, apply, read back, verify, timer launch.
+
+On an interface otto depends on, the change is built behind a guard that keeps
+otto's own traffic unimpaired. The guard goes in first and is read back before
+any impairment is sent.
 """
 
-from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass
-from typing import Any
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any
 
 from typing_extensions import final
 
 from ..host.daemon import kill_command
 from .commands import (
     selector_clear_script,
-    site_commands,
+    site_plan,
     timer_argv,
     whole_clear_script,
 )
@@ -31,6 +35,7 @@ from .hostio import root_run as _root_run
 from .params import (
     FIRST_SELECTOR_BAND,
     MAX_SELECTORS,
+    Guard,
     ImpairmentParams,
     LinkImpairer,
     ScopedState,
@@ -38,6 +43,7 @@ from .params import (
     collides,
     equivalent,
 )
+from .placement import parse_ip_link
 from .sentinel import (
     IMPAIR_PS_COMMAND,
     ImpairTimer,
@@ -45,6 +51,9 @@ from .sentinel import (
     timer_sentinel,
 )
 from .site import Site, SiteOwner, SiteRecord
+
+if TYPE_CHECKING:
+    from .protect import ProtectedTraffic
 
 Launch = Callable[[Any, str, list[str]], Awaitable[Any]]
 """Starts one sentinel-tagged daemon: called as ``launch(host, sentinel, argv)``."""
@@ -88,12 +97,13 @@ async def launch_selector_timer(
 async def read_site(host: Any, impairer: LinkImpairer, site: Site) -> ScopedState:
     """Read *site*'s full impairment shape on *host* as a :class:`~otto.link.params.ScopedState`.
 
-    Scoped-capable impairers read qdisc + filters and discriminate all four
-    kinds; legacy impairers keep their single-command read and can only ever
-    report ``clean`` or ``whole`` (their read contract predates selectors).
+    Scoped-capable and guard-capable impairers read qdisc + filters and
+    discriminate all four kinds, with the guard a tree holds; legacy impairers
+    keep their single-command read and can only ever report ``clean`` or
+    ``whole`` (their read contract predates selectors).
     """
     netdev = site.netdev
-    if impairer.supports_selectors:
+    if impairer.supports_selectors or impairer.supports_guard:
         qdisc_cmd, filter_cmd = impairer.scoped_read_commands(netdev=netdev)
         qdisc_out = (await _exec(host, qdisc_cmd)).output
         filter_out = (await _exec(host, filter_cmd)).output
@@ -127,6 +137,95 @@ def ensure_selector_capable(host: Any, impairer: LinkImpairer) -> None:
             f"impairer {name!r} does not support port-scoped impairment (--port); "
             f"host {host.id!r} needs a selector-capable impairer"
         )
+
+
+def ensure_guard_capable(host: Any, impairer: LinkImpairer, protection: "ProtectedTraffic") -> None:
+    """Refuse an interface that needs a guard when the host's impairer cannot build one."""
+    if protection.guard is None or impairer.supports_guard:
+        return
+    name = getattr(host, "impairer", None) or type(impairer).__name__
+    leg = protection.legs[0].describe() if protection.legs else "traffic otto depends on"
+    raise ValueError(
+        f"refusing to impair {protection.netdev!r} on {host.id!r}: it carries {leg}, "
+        f"and the host's impairer {name!r} cannot build a guard"
+    )
+
+
+def ensure_queue_length(host: Any, netdev: str, qlen: int) -> None:
+    """Refuse a guarded tree on a device whose transmit queue length is 0."""
+    if qlen == 0:
+        raise ValueError(
+            f"refusing to impair {netdev!r} on {host.id!r}: its transmit queue length is 0, "
+            "and a guarded tree's bands are sized from it"
+        )
+
+
+def _port_spec(selector: Selector) -> str:
+    """Return *selector*'s port as the CLI spells it: ``P`` or ``P:Q``."""
+    return str(selector.port) if selector.end is None else f"{selector.port}:{selector.end}"
+
+
+def _ensure_selector_spares_the_guard(
+    host: Any, selector: Selector, protection: "ProtectedTraffic"
+) -> None:
+    """Refuse a selector whose range names a TCP port the guard keeps unimpaired."""
+    guard = protection.guard
+    if guard is None or "tcp" not in selector.protos:
+        return
+    for port in sorted(guard.source_ports | guard.destination_ports):
+        if selector.port <= port <= selector.last:
+            leg = next(
+                (leg.describe() for leg in protection.legs if leg.port == port),
+                "traffic otto depends on",
+            )
+            raise ValueError(
+                f"refusing to impair port {_port_spec(selector)} on "
+                f"{host.id!r}/{protection.netdev!r}: TCP port {port} carries {leg} "
+                "and is kept unimpaired"
+            )
+
+
+async def _ensure_protection(
+    host: Any,
+    impairer: LinkImpairer,
+    site: Site,
+    selector: Selector | None,
+    protection: "ProtectedTraffic | None",
+) -> None:
+    """Run every refusal *protection* brings, before anything on the host changes."""
+    if protection is None:
+        return
+    if protection.refusal is not None:
+        raise ValueError(protection.refusal)
+    if protection.guard is None:
+        return
+    ensure_guard_capable(host, impairer, protection)
+    if selector is not None:
+        _ensure_selector_spares_the_guard(host, selector, protection)
+    output = (await _exec(host, impairer.link_read_command(netdev=site.netdev))).output
+    info = parse_ip_link(output).get(site.netdev)
+    ensure_queue_length(host, site.netdev, 0 if info is None else info.qlen)
+
+
+def _target_guard(read: Guard | None, wanted: Guard | None) -> Guard | None:
+    """Return the guard a change builds: what the live tree holds, grown by what is wanted.
+
+    A guard is never narrowed on a live tree. A port that is no longer
+    needed stays exempt until the tree is removed, which is safe.
+    """
+    if read is None:
+        return wanted
+    if wanted is None:
+        return read
+    return Guard(
+        source_ports=read.source_ports | wanted.source_ports,
+        destination_ports=read.destination_ports | wanted.destination_ports,
+    )
+
+
+def _live_guard(state: ScopedState) -> Guard | None:
+    """Return the guard of a tree that carries an impairment, else ``None``."""
+    return state.guard if state.kind in ("whole", "scoped") else None
 
 
 async def cancel_site_timers(
@@ -208,8 +307,7 @@ def _assign_band(link_id: str, host: Any, netdev: str, state: ScopedState) -> in
 
 def _repair_hint(owner: SiteOwner, selector: Selector) -> str:
     """Build the exact ``otto link repair`` line that clears *selector* — for refusal text."""
-    port = str(selector.port) if selector.end is None else f"{selector.port}:{selector.end}"
-    flags = f"--port {port}"
+    flags = f"--port {_port_spec(selector)}"
     if selector.proto:
         flags += f" --proto {selector.proto}"
     if selector.side:
@@ -252,9 +350,9 @@ def _ensure_no_collision(
 
 
 def _without_selector(state: ScopedState, selector: Selector) -> ScopedState:
-    """*state* with *selector* removed; a tree left with no selector is clean."""
+    """*state* with *selector* removed, its guard kept; a tree left with no selector is clean."""
     left = {sel: entry for sel, entry in state.selectors.items() if sel != selector}
-    return ScopedState.from_selectors(selectors=left) if left else ScopedState.clean()
+    return replace(state, selectors=left) if left else ScopedState.clean()
 
 
 def _selector_map(state: ScopedState) -> dict[Selector, ImpairmentParams]:
@@ -319,10 +417,69 @@ def _raise_whole_link_exclusivity(link_id: str) -> None:
     raise ValueError(f"link {link_id} has a whole-link impairment — repair it first")
 
 
-async def _run_all(host: Any, commands: Iterable[str]) -> None:
-    """Send each command as it is yielded, so the builders run between the sends."""
-    for command in commands:
+async def _apply(
+    host: Any,
+    impairer: LinkImpairer,
+    site: Site,
+    *,
+    current: ScopedState,
+    target: ScopedState,
+    refresh: Selector | None = None,
+) -> None:
+    """Take *site* from *current* to *target*: the guard first, checked, then the impairment.
+
+    Each guard phase command must succeed, and the guard read back must be
+    the target's, before anything impaired is sent. When the guard phase
+    fails after changing the host, the whole tree is deleted and the failure
+    is raised: a tree with half a guard is not one otto can read or repair,
+    and an unimpaired interface is the safe outcome. The one exception is a
+    tree that already held a guard, which this phase only adds ports to: its
+    entries are whole, so it is left as it is.
+    """
+    plan = site_plan(impairer, site.netdev, current=current, target=target, refresh=refresh)
+    grows = _live_guard(current) is not None
+    changed = False
+    for command in plan.guard_phase:
+        result = await _root_run(host, command)
+        if not result.is_ok:
+            if changed and not grows:
+                await _root_run(host, impairer.clear_command(site.netdev))
+            raise LinkCommandFailedError(
+                f"guard failed on {host.id}/{site.netdev}: {command!r} did not succeed"
+                f"{': ' + result.msg if result.msg else ''}"
+            )
+        changed = True
+    if plan.guard_phase:
+        read = (await read_site(host, impairer, site)).guard
+        if read != target.guard:
+            if not grows:
+                await _root_run(host, impairer.clear_command(site.netdev))
+            raise LinkCommandFailedError(
+                f"guard failed on {host.id}/{site.netdev}: the guard read back is "
+                f"{_describe_guard(read)}, not {_describe_guard(target.guard)}"
+            )
+    for command in plan.impair_phase:
         await _root_run(host, command)
+
+
+def _describe_guard(guard: Guard | None) -> str:
+    """Return a guard's exempt traffic as one line for error text."""
+    return "no guard" if guard is None else "[" + ", ".join(guard.describe()) + "]"
+
+
+def _verify_guard(host: Any, site: Site, target: ScopedState, observed: ScopedState) -> None:
+    """Raise when an impaired *observed* tree does not hold *target*'s guard."""
+    if observed.kind in ("whole", "scoped") and observed.guard != target.guard:
+        raise LinkCommandFailedError(
+            f"{VERIFY_FAILED} on {host.id}/{site.netdev}: expected guard "
+            f"{_describe_guard(target.guard)}, observed {_describe_guard(observed.guard)}"
+        )
+
+
+def exempt_of(state: ScopedState) -> list[str]:
+    """Return the traffic a read tree keeps unimpaired, as reports print it."""
+    guard = _live_guard(state)
+    return guard.describe() if guard is not None else []
 
 
 async def _impair_whole(
@@ -333,6 +490,7 @@ async def _impair_whole(
     params: ImpairmentParams,
     state: ScopedState,
     *,
+    guard: Guard | None,
     expire: int | None,
     launch: Launch,
 ) -> SiteRecord:
@@ -340,9 +498,15 @@ async def _impair_whole(
     base = state.whole if state.whole is not None else ImpairmentParams()
     merged = params.merged_over(base=base)
     merged.validate()
-    target = ScopedState.clean() if merged.is_empty() else ScopedState.whole_link(params=merged)
-    await _run_all(host, site_commands(impairer, site.netdev, current=None, target=target))
-    observed = (await read_site(host, impairer, site)).whole
+    target = (
+        ScopedState.clean()
+        if merged.is_empty()
+        else ScopedState.whole_link(params=merged, guard=guard)
+    )
+    await _apply(host, impairer, site, current=state, target=target)
+    observed_state = await read_site(host, impairer, site)
+    _verify_guard(host, site, target, observed_state)
+    observed = observed_state.whole
     expected = None if merged.is_empty() else merged
     # tc canonicalizes on display, so `observed` may spell the same
     # impairment differently than `expected`; compare by MEANING.
@@ -359,7 +523,9 @@ async def _impair_whole(
             expire,
             launch=launch,
         )
-    return SiteRecord(site.host_id, site.netdev, site.way, merged)
+    return SiteRecord(
+        site.host_id, site.netdev, site.way, merged, exempt=tuple(exempt_of(observed_state))
+    )
 
 
 async def _impair_selector(
@@ -371,6 +537,7 @@ async def _impair_selector(
     selector: Selector,
     state: ScopedState,
     *,
+    guard: Guard | None,
     expire: int | None,
     launch: Launch,
 ) -> SiteRecord:
@@ -392,20 +559,23 @@ async def _impair_selector(
         target = state if prior is None else _without_selector(state, selector)
     else:
         band = prior[0] if prior is not None else _assign_band(owner.link_id, host, netdev, state)
-        target = ScopedState.from_selectors(selectors={**state.selectors, selector: (band, merged)})
-    if target is not state:
-        await _run_all(
+        target = ScopedState.from_selectors(
+            selectors={**state.selectors, selector: (band, merged)}, guard=guard
+        )
+    if target.kind == "scoped" and target.guard != guard:
+        target = replace(target, guard=guard)
+    if target != state:
+        await _apply(
             host,
-            site_commands(
-                impairer,
-                netdev,
-                current=state,
-                target=target,
-                refresh=None if band is None else selector,
-            ),
+            impairer,
+            site,
+            current=state,
+            target=target,
+            refresh=None if band is None else selector,
         )
     observed_state = await read_site(host, impairer, site)
     _verify_scoped(host, site, _selector_map(target), observed_state)
+    _verify_guard(host, site, target, observed_state)
     if expire is not None and band is not None:
         await launch_selector_timer(
             host,
@@ -417,7 +587,14 @@ async def _impair_selector(
             expire=expire,
             launch=launch,
         )
-    return SiteRecord(site.host_id, site.netdev, site.way, merged, selector)
+    return SiteRecord(
+        site.host_id,
+        site.netdev,
+        site.way,
+        merged,
+        selector,
+        exempt=tuple(exempt_of(observed_state)),
+    )
 
 
 async def impair_site(
@@ -431,20 +608,28 @@ async def impair_site(
     expire: int | None,
     on_prior: Callable[[ScopedState], None],
     launch: Launch,
+    protection: "ProtectedTraffic | None" = None,
 ) -> SiteRecord:
     """Impair *site* with *params* (merge-read-modify-replace, verified); return what was verified.
 
     The order is the contract: the selector capability check (it reads
-    ``host.impairer``, so it takes the real host), cancel the site's timers,
-    read, the foreign refusal, the two exclusivity refusals, the collision
+    ``host.impairer``, so it takes the real host), the refusals *protection*
+    brings (its own refusal, an impairer that cannot build a guard, a
+    selector naming a protected port, a queue length of 0), cancel the
+    site's timers, read, the foreign refusal, the two exclusivity refusals, the collision
     refusal, then *on_prior* with the state read — exactly once, before the
     merge, its validation and the band choice, so a caller that registers a
     rollback there restores a site whose mutation failed part-way — then
     merge and validate, apply, read back, verify, and launch the timer through
     *launch* when *expire* is given.
+
+    With *protection*, the change is built behind a guard: the one the live
+    tree holds, grown by the one *protection* asks for. A refused request
+    changes nothing, and leaves a running timer running.
     """
     if selector is not None:
         ensure_selector_capable(host, impairer)
+    await _ensure_protection(host, impairer, site, selector, protection)
     await cancel_site_timers(host, site, selector=selector)
     state = await read_site(host, impairer, site)
     ensure_not_foreign(host, site.netdev, state)
@@ -455,12 +640,22 @@ async def impair_site(
     if selector is not None:
         _ensure_no_collision(host, owner, site, state, selector)
     on_prior(state)
+    guard = _target_guard(_live_guard(state), None if protection is None else protection.guard)
     if selector is not None:
         return await _impair_selector(
-            host, impairer, site, owner, params, selector, state, expire=expire, launch=launch
+            host,
+            impairer,
+            site,
+            owner,
+            params,
+            selector,
+            state,
+            guard=guard,
+            expire=expire,
+            launch=launch,
         )
     return await _impair_whole(
-        host, impairer, site, owner, params, state, expire=expire, launch=launch
+        host, impairer, site, owner, params, state, guard=guard, expire=expire, launch=launch
     )
 
 
@@ -503,27 +698,24 @@ async def clear_site(
     state = await read_site(host, impairer, site)
     ensure_not_foreign(host, netdev, state)
     if selector is None:
-        if state.kind == "clean":
+        if state.kind == "clean" and state.guard is None:
             return ClearOutcome(False, timers_cancelled)
-        await _run_all(
-            host, site_commands(impairer, netdev, current=state, target=ScopedState.clean())
-        )
+        # A clean state that still holds a guard is a root a timer left behind
+        # when it was cancelled between its last leaf and its root delete.
+        await _apply(host, impairer, site, current=state, target=ScopedState.clean())
         still = await read_site(host, impairer, site)
-        if still.kind != "clean":
+        if still.kind != "clean" or still.guard is not None:
             raise LinkCommandFailedError(
                 f"repair failed on {host.id}/{netdev}: impairment still present"
             )
-        return ClearOutcome(True, timers_cancelled)
+        return ClearOutcome(state.kind != "clean", timers_cancelled)
     if state.kind == "whole":
         raise ValueError(
             f"link {owner.link_id} has a whole-link impairment — repair it without --port"
         )
     if selector not in state.selectors:
         return ClearOutcome(False, timers_cancelled)
-    await _run_all(
-        host,
-        site_commands(impairer, netdev, current=state, target=_without_selector(state, selector)),
-    )
+    await _apply(host, impairer, site, current=state, target=_without_selector(state, selector))
     still = await read_site(host, impairer, site)
     if selector in still.selectors or still.kind in ("whole", "foreign"):
         raise LinkCommandFailedError(
@@ -533,11 +725,16 @@ async def clear_site(
 
 
 async def restore_site(host: Any, impairer: LinkImpairer, site: Site, state: ScopedState) -> None:
-    """Rebuild *site* to exactly *state* (clean / whole params / full scoped mapping).
+    """Rebuild *site* to *state* (clean / whole params / full scoped mapping).
 
     A foreign state (or a whole one with no parameters) is not something otto
-    builds, so it becomes one root delete.
+    builds, so it becomes one root delete. The site is read first and the
+    rebuild goes from what is there: a guard on the live tree is kept and
+    grown by *state*'s, never narrowed, and it goes in before the impairment.
     """
     if state.kind == "foreign" or (state.kind == "whole" and state.whole is None):
         state = ScopedState.clean()
-    await _run_all(host, site_commands(impairer, site.netdev, current=None, target=state))
+    current = await read_site(host, impairer, site)
+    if state.kind != "clean":
+        state = replace(state, guard=_target_guard(_live_guard(current), state.guard))
+    await _apply(host, impairer, site, current=current, target=state)

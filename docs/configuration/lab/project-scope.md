@@ -459,7 +459,7 @@ the declarations say:
 | `otto init`, `otto env`, `otto cache`, `otto lab` ({doc}`../../cli/lab/index`) | they diagnose or maintain every source and project, so `otto lab explain <id>` explains any lab host, one no project targets included |
 | hops: a lab-declared `hop` and `otto host --hop` | a host reached as a hop needs only lab membership |
 | console servers and power controllers | they are infrastructure a scoped host reaches through, not targets |
-| the link self-lockout guards | a host outside the scope can still reach otto through the link ({doc}`../../cli/link/safety`) |
+| the guard on an interface otto depends on | a host outside the scope can still reach otto through the link ({doc}`../../cli/link/safety`) |
 | what otto left on the lab: `otto link repair`, `otto tunnel list`, `remove`, `otto run cleanup`, `otto run status`'s impairment and tunnel rows, and `tunnel add`'s conflict check | an impairment or tunnel stays findable and removable after its hosts leave the scope |
 | a link with an endpoint the loaded lab does not hold | `otto link list` still shows a link to a host that is not loaded, as not impairable; only an endpoint that is loaded and outside the scope hides a link |
 | `otto host <id>`'s verb menu | the host's class is found lab-wide; whether the verb may run is decided separately |

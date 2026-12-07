@@ -3,12 +3,17 @@
 ``impair`` and ``repair`` used to answer different questions about the same
 wire, and the gap between the answers was reachable. Two mechanisms caused it:
 
-* the self-lockout refusals read the LOADED lab, so a narrow ``-l`` hid the
-  dependent they exist to protect and the guard reported "safe" from an
-  incomplete view; and
+* the refusals that protected otto's own paths read the LOADED lab, so a
+  narrow ``-l`` hid the dependent they exist to protect and reported "safe"
+  from an incomplete view; and
 * ``repair`` ran those same refusals, even though clearing a qdisc cannot lock
-  anyone out — so the guard that protects you from the impairment also
+  anyone out, so the rule that protects you from the impairment also
   protected the impairment from you.
+
+Those refusals are now a guard: an interface otto depends on is impaired with
+otto's own traffic kept unimpaired. The guard reads the whole lab, ``impair``
+still declines a lab scope that cannot see both endpoints, and ``repair``
+never asks what to protect.
 
 Composed, they let ``impair --from <the visible end>`` place an impairment that
 no ``otto`` command under any single lab scope could then clear. The bed's
@@ -22,17 +27,19 @@ that happens to have it.
 
 import pytest
 
+from otto.host.remote_host import Dial
 from otto.link.manage import describe_out_of_scope, impair_link, repair_all, repair_link
 from otto.link.model import Link, LinkEndpoint
-from otto.link.params import ImpairmentParams
+from otto.link.netem import NetEmImpairer
+from otto.link.params import Guard, ImpairmentParams
 
+from ._tc_render import LabKernelHost
 from .test_manage_impair import TEST1_ADDR, FakeHost, FakeLab
 
 # test1 as the bed's hop: its management address on eth1, and the guest's TAP
-# on bbeth-1350. The TAP deliberately carries NO management address, so the
-# refusal these tests provoke is hop transit and not the mgmt rule — a
-# distinction test_the_refusal_under_a_full_scope_is_hop_transit_not_lab_scope
-# pins rather than assumes.
+# on bbeth-1350. The TAP deliberately carries NO management address, so what
+# guards it is the guest's path through test1 and not otto's session to test1,
+# a distinction test_a_full_scope_guards_hop_transit pins rather than assumes.
 TEST1_WITH_TAP = TEST1_ADDR + (
     "9: bbeth-1350    inet 198.51.100.18/30 brd 198.51.100.19 scope global bbeth-1350\\  x\n"
 )
@@ -43,6 +50,24 @@ GUEST_LINK = Link(
     b=LinkEndpoint(host="bb1350-qemu", interface="eth0", ip="198.51.100.17"),
     name="bb1350-wire",
 )
+
+GUEST_DIALS = [
+    Dial(dialer=None, host_id="test1", address="10.10.200.11", port=22, kind="ssh"),
+    Dial(dialer="test1", host_id="bb1350-qemu", address="198.51.100.17", port=22, kind="ssh"),
+]
+"""The connections otto makes to reach the guest, as ``RemoteHost.session_dials`` lists them."""
+
+
+def _kernel_test1(guard: Guard, netdev: str) -> LabKernelHost:
+    """test1 as a kernel-model host that routes the guest over its TAP."""
+    return LabKernelHost(
+        id="test1",
+        ip="10.10.200.11",
+        addr_text=TEST1_WITH_TAP,
+        routes={"198.51.100.17": "bbeth-1350"},
+        watch=NetEmImpairer().guard_filter_commands(netdev=netdev, guard=guard),
+    )
+
 
 IMPAIRED = "qdisc netem 8001: root refcnt 2 limit 1000 delay 50ms\n"
 """A live whole-link impairment, as ``tc qdisc show`` renders it."""
@@ -58,9 +83,10 @@ def _bed(*, see_the_guest: bool, link: Link = GUEST_LINK):
     """
     test1 = FakeHost(id="test1", ip="10.10.200.11", addr_text=TEST1_WITH_TAP)
     guest = FakeHost(id="bb1350-qemu", ip="198.51.100.17", addr_text=GUEST_ADDR)
-    # The hop is what makes test1's TAP a transit netdev; without it
-    # `_hop_dependents` finds nothing and the guard under test never arms.
+    # The hop is what makes test1's TAP a transit netdev: otto reaches the
+    # guest by ssh from test1. Without it nothing on the TAP needs a guard.
     guest.hop = "test1"
+    guest.session_dials = lambda: GUEST_DIALS
     hosts = {test1.id: test1}
     if see_the_guest:
         hosts[guest.id] = guest
@@ -94,26 +120,34 @@ class TestImpairRefusesAnIncompleteView:
         assert test1.sudo_commands == []
 
     @pytest.mark.asyncio
-    async def test_the_refusal_under_a_full_scope_is_hop_transit_not_lab_scope(self) -> None:
+    async def test_a_full_scope_guards_hop_transit(self) -> None:
         """The discriminator: the new rule must not be what refuses everything.
 
         Same wire, same `--from`, only the lab scope differs. Here both
-        endpoints are loaded, so the lab-scope rule passes and the verdict
-        comes from the live hop-transit guard reading test1's address table.
-        Without this, a rule that refused unconditionally would pass the test
-        above for the wrong reason.
+        endpoints are loaded, so the lab-scope rule passes and the TAP is
+        impaired behind a guard that keeps otto's ssh path to the guest
+        unimpaired, decided by a live look at test1. Without this, a rule that
+        refused unconditionally would pass the test above for the wrong reason.
         """
-        lab, test1, _ = _bed(see_the_guest=True)
+        lab, _, _ = _bed(see_the_guest=True)
+        guard = Guard(destination_ports=frozenset({22}))
+        test1 = _kernel_test1(guard, "bbeth-1350")
+        lab.hosts["test1"] = test1
 
-        with pytest.raises(ValueError, match="hop transit") as excinfo:
-            await impair_link(
-                lab, ident="bb1350-wire", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
-            )
+        report = await impair_link(
+            lab, ident="bb1350-wire", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
+        )
 
-        assert "does not contain" not in str(excinfo.value)
-        assert "bbeth-1350" in str(excinfo.value)
-        # It took a live look to decide that — the lab-scope rule is pure.
+        imp = NetEmImpairer()
+        assert test1.sudo_commands == [
+            imp.guarded_root_command(netdev="bbeth-1350", shape="whole"),
+            *imp.guard_filter_commands(netdev="bbeth-1350", guard=guard),
+            imp.guarded_leaf_command(netdev="bbeth-1350", params=ImpairmentParams(delay_ms=50.0)),
+        ]
+        assert report.applied[0].exempt == guard.describe()
+        # It took a live look to decide that: the lab-scope rule is pure.
         assert "ip -o addr show" in test1.commands
+        assert "ip route get 198.51.100.17" in test1.commands
 
     @pytest.mark.asyncio
     async def test_a_dry_run_previews_the_refusal_rather_than_the_placement(self) -> None:
@@ -183,27 +217,35 @@ class TestRepairIsNotGatedByTheLockoutRefusals:
     async def test_repair_clears_a_placement_on_the_hosts_own_management_interface(self) -> None:
         """The other refusal, same reasoning.
 
-        eth1 carries test1's management address, so `impair` refuses it as a
-        self-lockout. Clearing it can only END a lockout, so `repair` must act.
+        eth1 carries test1's management address, so `impair` builds it behind
+        a guard. Clearing it can only END a risk to otto's session, so
+        `repair` acts without asking what to protect.
         """
         mgmt_wire = Link(
             a=LinkEndpoint(host="test1", interface="eth1", ip="10.10.200.11"),
             b=LinkEndpoint(host="bb1350-qemu", interface="eth0", ip="198.51.100.17"),
             name="mgmt-wire",
         )
-        lab, test1, guest = _bed(see_the_guest=True, link=mgmt_wire)
-        test1.qdisc_texts = [IMPAIRED, ""]
+        lab, _, guest = _bed(see_the_guest=True, link=mgmt_wire)
         guest.qdisc_texts = [""]
 
-        # Positive control: creating it here is still refused.
-        with pytest.raises(ValueError, match="management interface"):
-            await impair_link(
-                lab, ident="mgmt-wire", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
-            )
+        # Positive control: creating it here builds a guarded tree, which the
+        # repair then removes whole.
+        guard = Guard(source_ports=frozenset({22}))
+        test1 = _kernel_test1(guard, "eth1")
+        lab.hosts["test1"] = test1
+        created = await impair_link(
+            lab, ident="mgmt-wire", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
+        )
+        assert created.applied[0].exempt == guard.describe()
+        test1.commands.clear()
 
         report = await repair_link(lab, ident="mgmt-wire")
         assert "tc qdisc del dev eth1 root" in test1.sudo_commands
         assert [p.netdev for p in report.cleared] == ["eth1"]
+        assert test1.qdisc == ""
+        assert test1.filters == []
+        assert not any(c.startswith("ip ") for c in test1.commands), test1.commands
 
     @pytest.mark.asyncio
     async def test_a_clearing_call_resolves_no_address_table_at_all(self) -> None:

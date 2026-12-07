@@ -8,11 +8,37 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from otto.link.impairer import IMPAIRERS
-from otto.link.netem import NetEmImpairer, PortPrefix, netem_args, parse_qdisc_show, port_prefixes
-from otto.link.params import ImpairmentParams, ScopedState, Selector, collides, scope_contains
+from otto.link.netem import (
+    GUARD_PREF_DESTINATION,
+    NetEmImpairer,
+    PortPrefix,
+    _filter_pref,
+    _selector_slots,
+    netem_args,
+    parse_qdisc_show,
+    port_prefixes,
+)
+from otto.link.params import (
+    FIRST_SELECTOR_BAND,
+    MAX_SELECTORS,
+    Guard,
+    ImpairmentParams,
+    LinkImpairer,
+    ScopedState,
+    Selector,
+    collides,
+    scope_contains,
+)
 from otto.registry import resolved
 
-from ._tc_render import render_scoped_tree
+from ._tc_render import (
+    GUARDED_ROOT_LINE,
+    GUARDED_ROOT_LINE_OLD,
+    ROOT_LINE,
+    ScopedTree,
+    filter_show_text,
+    render_scoped_tree,
+)
 
 FULL = ImpairmentParams(
     delay_ms=50.0,
@@ -1074,3 +1100,389 @@ def test_kernel_walk_is_destination_first_narrowest_wins(candidates: list[Select
                 assert _kernel_walk(entries, num, sport, dport) == _spec_winner(
                     chosen, proto, sport, dport
                 )
+
+
+# The guarded trees: a prio root whose band 1 keeps otto's own traffic unimpaired.
+
+_GDEV = "eth1"
+_GUARD = Guard(source_ports=frozenset({22}))
+_GUARD_BOTH = Guard(source_ports=frozenset({22}), destination_ports=frozenset({2222}))
+_L100 = ImpairmentParams(loss_pct=100.0)
+
+_GUARD_GOLDEN = [
+    "tc filter add dev eth1 parent 1: pref 1 protocol arp u32 match u32 0 0 flowid 1:1",
+    *(
+        f"tc filter add dev eth1 parent 1: pref 2 protocol ip u32 match ip ihl {n} 0x0f flowid 1:1"
+        for n in range(6, 16)
+    ),
+    (
+        "tc filter add dev eth1 parent 1: pref 3 protocol ip u32 match ip protocol 1 0xff "
+        "match ip icmp_type 3 0xff flowid 1:1"
+    ),
+    (
+        "tc filter add dev eth1 parent 1: pref 4 protocol ip u32 match ip protocol 17 0xff "
+        "match ip dport 67 0xffff flowid 1:1"
+    ),
+    (
+        "tc filter add dev eth1 parent 1: pref 4 protocol ip u32 match ip protocol 17 0xff "
+        "match ip dport 68 0xffff flowid 1:1"
+    ),
+    (
+        "tc filter add dev eth1 parent 1: pref 5 protocol ip u32 match ip protocol 6 0xff "
+        "match ip sport 22 0xffff flowid 1:1"
+    ),
+]
+
+
+def _guarded_whole(guard: Guard, *, modern: bool, leaf: bool = True) -> ScopedTree:
+    """Read-back text of a guarded whole tree built by NetEm's own builders."""
+    imp = NetEmImpairer()
+    root = GUARDED_ROOT_LINE if modern else GUARDED_ROOT_LINE_OLD
+    leaf_line = "qdisc netem 20: parent 1:2 limit 1000 loss 100%\n" if leaf else ""
+    filters = filter_show_text(imp.guard_filter_commands(netdev=_GDEV, guard=guard), modern=modern)
+    return ScopedTree(root + leaf_line, filters)
+
+
+def _parse(tree: ScopedTree) -> ScopedState:
+    return NetEmImpairer().parse_scoped(qdisc_output=tree.qdisc, filter_output=tree.filters)
+
+
+class TestGuardedWhole:
+    def test_root_guards_leaf_commands_exact(self) -> None:
+        imp = NetEmImpairer()
+        assert imp.supports_guard is True
+        assert imp.guarded_root_command(netdev=_GDEV, shape="whole") == (
+            "tc qdisc replace dev eth1 root handle 1: prio bands 3 "
+            "priomap 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1"
+        )
+        assert imp.guarded_root_command(netdev=_GDEV, shape="scoped") == (
+            imp.scoped_root_command(netdev=_GDEV)
+        )
+        assert imp.guard_filter_commands(netdev=_GDEV, guard=_GUARD) == _GUARD_GOLDEN
+        assert imp.guard_filter_commands(netdev=_GDEV, guard=_GUARD_BOTH) == [
+            *_GUARD_GOLDEN,
+            (
+                "tc filter add dev eth1 parent 1: pref 6 protocol ip u32 match ip protocol 6 0xff "
+                "match ip dport 2222 0xffff flowid 1:1"
+            ),
+        ]
+        assert imp.guarded_leaf_command(netdev=_GDEV, params=_L100) == (
+            "tc qdisc replace dev eth1 parent 1:2 handle 20: netem loss 100%"
+        )
+        assert imp.link_read_command(netdev=_GDEV) == "ip -o link show dev eth1"
+
+    @pytest.mark.parametrize("modern", [True, False])
+    def test_read_back_modern_and_old_formats(self, modern: bool) -> None:
+        for guard in (_GUARD, _GUARD_BOTH):
+            assert _parse(_guarded_whole(guard, modern=modern)) == ScopedState.whole_link(
+                params=_L100, guard=guard
+            )
+
+    def test_measured_match_lines(self) -> None:
+        # The read-back forms measured on both userlands.
+        text = _guarded_whole(_GUARD, modern=False).filters
+        for line in (
+            "match 00000000/00000000 at 0",
+            "match 00060000/00ff0000 at 8",
+            "match 00160000/ffff0000 at 20",
+            "match 00010000/00ff0000 at 8",
+            "match 03000000/ff000000 at 20",
+            "match 06000000/0f000000 at 0",
+        ):
+            assert f"  {line}\n" in text
+
+
+class TestGuardedScoped:
+    def test_guard_prefs_precede_every_selector_pref(self) -> None:
+        guard_prefs = {
+            int(cmd.split(" pref ")[1].split()[0])
+            for cmd in NetEmImpairer().guard_filter_commands(netdev=_GDEV, guard=_GUARD_BOTH)
+        }
+        assert max(guard_prefs) == GUARD_PREF_DESTINATION == 6
+        selector_prefs = {
+            _filter_pref(sel, band, slot)
+            for band in range(FIRST_SELECTOR_BAND, FIRST_SELECTOR_BAND + MAX_SELECTORS)
+            for proto in (None, "tcp", "udp")
+            for side in (None, "dst", "src")
+            for sel in [Selector(port=1, proto=proto, side=side)]
+            for slot in _selector_slots(sel)
+        }
+        assert min(selector_prefs) == 40
+        assert max(guard_prefs) < min(selector_prefs)
+
+    @pytest.mark.parametrize("modern", [True, False])
+    def test_guarded_scoped_reads_back(self, modern: bool) -> None:
+        imp = NetEmImpairer()
+        sel = Selector(port=5201, proto="tcp")
+        cmds = [
+            *imp.guard_filter_commands(netdev=_GDEV, guard=_GUARD),
+            *imp.scoped_filter_commands(netdev=_GDEV, band=4, selector=sel),
+        ]
+        tree = ScopedTree(
+            ROOT_LINE + "qdisc netem 40: parent 1:4 limit 1000 loss 100%\n",
+            filter_show_text(cmds, modern=modern),
+        )
+        assert _parse(tree) == ScopedState.from_selectors(selectors={sel: (4, _L100)}, guard=_GUARD)
+
+
+def _drop_line(text: str, needle: str) -> str:
+    lines = text.splitlines(keepends=True)
+    index = next(i for i, line in enumerate(lines) if needle in line)
+    # drop the fh line and its match lines
+    end = index + 1
+    while end < len(lines) and lines[end].startswith("  match"):
+        end += 1
+    return "".join(lines[:index] + lines[end:])
+
+
+def _altered(name: str) -> ScopedTree:  # noqa: PLR0911 — one arm per altered shape
+    """One guarded tree altered in exactly one way otto never builds."""
+    imp = NetEmImpairer()
+    base = _guarded_whole(_GUARD, modern=True)
+    guards = imp.guard_filter_commands(netdev=_GDEV, guard=_GUARD)
+    if name == "one ihl missing":
+        return ScopedTree(base.qdisc, filter_show_text([c for c in guards if "ihl 9 " not in c]))
+    if name == "dhcp 69":
+        return ScopedTree(
+            base.qdisc, filter_show_text([c.replace("dport 68", "dport 69") for c in guards])
+        )
+    if name == "arp at pref 2":
+        return ScopedTree(
+            base.qdisc,
+            filter_show_text(
+                [c.replace("pref 1 protocol arp", "pref 2 protocol arp") for c in guards]
+            ),
+        )
+    if name == "flowid 1:2":
+        return ScopedTree(
+            base.qdisc,
+            filter_show_text(
+                [c.replace("ihl 7 0x0f flowid 1:1", "ihl 7 0x0f flowid 1:2") for c in guards]
+            ),
+        )
+    if name == "pref 7 block":
+        extra = guards[-1].replace("pref 5", "pref 7")
+        return ScopedTree(base.qdisc, filter_show_text([*guards, extra]))
+    if name == "priomap one entry 2":
+        return ScopedTree(base.qdisc.replace("priomap 1 1", "priomap 2 1", 1), base.filters)
+    if name == "bands 4":
+        return ScopedTree(base.qdisc.replace("bands 3", "bands 4"), base.filters)
+    if name == "leaf at 1:3":
+        return ScopedTree(
+            base.qdisc.replace("netem 20: parent 1:2", "netem 30: parent 1:3"), base.filters
+        )
+    if name == "guard on a 6f74: tree":
+        return ScopedTree("qdisc netem 6f74: root refcnt 2 limit 1000 loss 100%\n", base.filters)
+    if name == "selector protocol arp":
+        sel = imp.scoped_filter_commands(
+            netdev=_GDEV, band=4, selector=Selector(port=5201, proto="tcp")
+        )
+        return ScopedTree(
+            ROOT_LINE + "qdisc netem 40: parent 1:4 limit 1000 loss 100%\n",
+            filter_show_text([*guards, *(c.replace("protocol ip", "protocol arp") for c in sel)]),
+        )
+    if name == "guard missing on guarded whole":
+        return ScopedTree(base.qdisc, "")
+    if name == "duplicate source port block":
+        return ScopedTree(base.qdisc, filter_show_text([*guards, guards[-1]]))
+    if name == "selector on guarded whole":
+        sel = imp.scoped_filter_commands(
+            netdev=_GDEV, band=4, selector=Selector(port=5201, proto="tcp")
+        )
+        return ScopedTree(base.qdisc, filter_show_text([*guards, *sel]))
+    if name == "chain 1":
+        return ScopedTree(
+            base.qdisc, base.filters.replace("pref 3 u32 chain 0", "pref 3 u32 chain 1")
+        )
+    if name == "terminal":
+        return ScopedTree(
+            base.qdisc,
+            base.filters.replace("*flowid 1:1 not_in_hw", "terminal *flowid 1:1 not_in_hw", 1),
+        )
+    raise AssertionError(name)
+
+
+_ALTERED = [
+    "one ihl missing",
+    "dhcp 69",
+    "arp at pref 2",
+    "flowid 1:2",
+    "pref 7 block",
+    "priomap one entry 2",
+    "bands 4",
+    "leaf at 1:3",
+    "guard on a 6f74: tree",
+    "selector protocol arp",
+    "guard missing on guarded whole",
+    "duplicate source port block",
+    "selector on guarded whole",
+    "chain 1",
+    "terminal",
+]
+
+
+class TestGuardedShapes:
+    @pytest.mark.parametrize("name", _ALTERED)
+    def test_each_altered_shape_is_foreign(self, name: str) -> None:
+        assert _parse(_altered(name)) == ScopedState.foreign()
+
+    @pytest.mark.parametrize(
+        "token",
+        [
+            "link 1:",
+            "action gact",
+            "police rate 1mbit",
+            "offset at 0",
+            "hashkey mask 0",
+            "divisor 1",
+        ],
+    )
+    def test_any_other_token_on_a_flowid_line_is_foreign(self, token: str) -> None:
+        base = _guarded_whole(_GUARD, modern=True)
+        filters = base.filters.replace("*flowid 1:1 not_in_hw", f"*flowid 1:1 {token} not_in_hw", 1)
+        assert _parse(ScopedTree(base.qdisc, filters)) == ScopedState.foreign()
+
+    def test_a_chain_1_line_anywhere_is_foreign(self) -> None:
+        base = _guarded_whole(_GUARD, modern=True)
+        filters = base.filters + "filter protocol all pref 49152 u32 chain 1 \n"
+        assert _parse(ScopedTree(base.qdisc, filters)) == ScopedState.foreign()
+
+    def test_selector_chain_1_is_foreign(self) -> None:
+        tree = render_scoped_tree({Selector(port=5201, proto="tcp"): (4, _L100)})
+        filters = filter_show_text(
+            NetEmImpairer().scoped_filter_commands(
+                netdev=_GDEV, band=4, selector=Selector(port=5201, proto="tcp")
+            ),
+            modern=True,
+        ).replace("chain 0", "chain 1")
+        assert _parse(ScopedTree(tree.qdisc, filters)) == ScopedState.foreign()
+
+
+def _guarded_scoped(*, modern: bool) -> ScopedTree:
+    """Read-back text of a guarded scoped tree with one TCP selector in band 4."""
+    imp = NetEmImpairer()
+    sel = imp.scoped_filter_commands(
+        netdev=_GDEV, band=4, selector=Selector(port=5201, proto="tcp")
+    )
+    guards = imp.guard_filter_commands(netdev=_GDEV, guard=_GUARD)
+    return ScopedTree(
+        ROOT_LINE + "qdisc netem 40: parent 1:4 limit 1000 loss 100%\n",
+        filter_show_text([*guards, *sel], modern=modern),
+    )
+
+
+class TestFilterUniformity:
+    """A filter read is otto's only when its entries are terminal alike and sit in their tables."""
+
+    @pytest.mark.parametrize("modern", [True, False])
+    def test_both_userlands_still_parse_as_otto(self, modern: bool) -> None:
+        assert _parse(_guarded_whole(_GUARD, modern=modern)).guard == _GUARD
+        state = _parse(_guarded_scoped(modern=modern))
+        assert state.kind == "scoped"
+        assert state.guard == _GUARD
+
+    def test_one_unstarred_guard_entry_among_starred_is_foreign(self) -> None:
+        base = _guarded_whole(_GUARD, modern=True)
+        filters = base.filters.replace("*flowid 1:1", "flowid 1:1", 1)
+        assert _parse(ScopedTree(base.qdisc, filters)) == ScopedState.foreign()
+
+    def test_one_unstarred_selector_entry_among_starred_is_foreign(self) -> None:
+        base = _guarded_scoped(modern=True)
+        filters = base.filters.replace("*flowid 1:4", "flowid 1:4", 1)
+        assert _parse(ScopedTree(base.qdisc, filters)) == ScopedState.foreign()
+
+    def test_a_guard_entry_in_a_second_table_is_foreign(self) -> None:
+        base = _guarded_whole(_GUARD, modern=True)
+        filters = base.filters.replace(
+            "fh 801::801 order 2049 key ht 801", "fh 805::801 order 2049 key ht 805"
+        )
+        assert _parse(ScopedTree(base.qdisc, filters)) == ScopedState.foreign()
+
+    def test_two_table_headers_under_one_pref_are_foreign(self) -> None:
+        base = _guarded_whole(_GUARD, modern=True)
+        header = "filter protocol ip pref 2 u32 chain 0 fh 801: ht divisor 1 \n"
+        filters = base.filters.replace(
+            header, header + "filter protocol ip pref 2 u32 chain 0 fh 805: ht divisor 1 \n"
+        )
+        assert _parse(ScopedTree(base.qdisc, filters)) == ScopedState.foreign()
+
+    def test_divisor_2_is_foreign(self) -> None:
+        base = _guarded_whole(_GUARD, modern=True)
+        filters = base.filters.replace("fh 801: ht divisor 1", "fh 801: ht divisor 2")
+        assert _parse(ScopedTree(base.qdisc, filters)) == ScopedState.foreign()
+
+    def test_bucket_1_is_foreign(self) -> None:
+        base = _guarded_whole(_GUARD, modern=True)
+        filters = base.filters.replace("key ht 801 bkt 0", "key ht 801 bkt 1", 1)
+        assert _parse(ScopedTree(base.qdisc, filters)) == ScopedState.foreign()
+
+    def test_key_ht_differing_from_the_entry_table_is_foreign(self) -> None:
+        base = _guarded_whole(_GUARD, modern=True)
+        filters = base.filters.replace("key ht 801 bkt 0", "key ht 805 bkt 0", 1)
+        assert _parse(ScopedTree(base.qdisc, filters)) == ScopedState.foreign()
+
+    def test_selector_entry_outside_its_table_is_foreign(self) -> None:
+        base = _guarded_scoped(modern=False)
+        lines = base.filters.splitlines(keepends=True)
+        index = next(i for i, line in enumerate(lines) if "flowid 1:4" in line)
+        table = lines[index].split(" fh ")[1].split("::")[0]
+        lines[index] = (
+            lines[index]
+            .replace(f"fh {table}::", "fh 8ff::")
+            .replace(f"key ht {table} ", "key ht 8ff ")
+        )
+        assert _parse(ScopedTree(base.qdisc, "".join(lines))) == ScopedState.foreign()
+
+    def test_headerless_entries_of_one_pref_in_two_tables_are_foreign(self) -> None:
+        base = _guarded_whole(_GUARD, modern=False)
+        headerless = "".join(
+            line
+            for line in base.filters.splitlines(keepends=True)
+            if "flowid" in line or line.startswith("  match")
+        )
+        assert _parse(ScopedTree(base.qdisc, headerless)).guard == _GUARD
+        for old, new in [
+            ("fh 801::801 order 2049 key ht 801", "fh 805::801 order 2049 key ht 805"),
+            ("fh 801::801 order 2049 key ht 801 bkt 0 ", "fh 805::801 order 2049 "),
+        ]:
+            altered = headerless.replace(old, new)
+            assert altered != headerless
+            assert _parse(ScopedTree(base.qdisc, altered)) == ScopedState.foreign(), new
+
+
+@pytest.mark.parametrize("modern", [True, False])
+def test_residual_guarded_root_is_clean_with_its_guard(modern: bool) -> None:
+    assert _parse(_guarded_whole(_GUARD, modern=modern, leaf=False)) == ScopedState.clean(
+        guard=_GUARD
+    )
+    imp = NetEmImpairer()
+    scoped_residual = ScopedTree(
+        ROOT_LINE,
+        filter_show_text(imp.guard_filter_commands(netdev=_GDEV, guard=_GUARD), modern=modern),
+    )
+    assert _parse(scoped_residual) == ScopedState.clean(guard=_GUARD)
+
+
+def test_plain_trees_still_parse_without_guard() -> None:
+    sel = Selector(port=5201, proto="tcp")
+    for modern in (True, False):
+        tree = ScopedTree(
+            ROOT_LINE + "qdisc netem 40: parent 1:4 limit 1000 loss 100%\n",
+            filter_show_text(
+                NetEmImpairer().scoped_filter_commands(netdev=_GDEV, band=4, selector=sel),
+                modern=modern,
+            ),
+        )
+        state = _parse(tree)
+        assert state == ScopedState.from_selectors(selectors={sel: (4, _L100)})
+        assert state.guard is None
+    whole = _parse(ScopedTree("qdisc netem 6f74: root refcnt 2 limit 1000 loss 100%\n", ""))
+    assert whole == ScopedState.whole_link(params=_L100)
+    assert whole.guard is None
+
+
+def test_a_capability_less_impairer_has_no_guard() -> None:
+    assert LinkImpairer.supports_guard is False
+    assert NetEmImpairer().scoped_empty_condition(netdev=_GDEV) == (
+        '! tc qdisc show dev eth1 | grep -q "parent 1:"'
+    )

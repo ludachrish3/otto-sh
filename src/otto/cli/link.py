@@ -129,6 +129,8 @@ def _print_impair_report(report: "ImpairReport") -> None:
                 f"on {placement.host_id}/{placement.netdev}: {desc}",
             )
         )
+        if applied.exempt:
+            _row(f"  exempt on {placement.host_id}/{placement.netdev}: {', '.join(applied.exempt)}")
 
 
 @link_app.command()
@@ -402,6 +404,18 @@ def _read_error_rows(state: "LinkState") -> list[str]:
     return [f"  read failed ({', '.join(dirs)}): {msg}" for msg, dirs in by_message.items()]
 
 
+def _exempt_rows(state: "LinkState") -> list[str]:
+    """One indented row per direction whose tree keeps traffic unimpaired, a->b first."""
+    rows: list[str] = []
+    for direction in (FlowDirection.A_TO_B, FlowDirection.B_TO_A):
+        dstate = state.by_direction.get(direction)
+        if dstate is None or not dstate.exempt or dstate.placement is None:
+            continue
+        where = f"{dstate.placement.host_id}/{dstate.placement.netdev}"
+        rows.append(f"  {direction.value} exempt on {where}: {', '.join(dstate.exempt)}")
+    return rows
+
+
 def _selector_rows(state: "LinkState") -> list[str]:
     """One indented row per selector, a->b first, sorted by (port, last, proto, side)."""
     rows: list[str] = []
@@ -456,14 +470,16 @@ async def list_links() -> None:
             # Once, on its own row, rather than in both direction cells: every
             # implicit link lands here, so on a lab that declares no links this
             # was the whole table saying only "n/a" — and the live refusals
-            # (mgmt interface, hop transit) are full sentences that would be
-            # printed twice on one line.
+            # (an in-path middlebox with no facing interface) are full
+            # sentences that would be printed twice on one line.
             _row(f"  not impairable: {state.refusal}")
         for row in _read_error_rows(state):
             # Same treatment as `refusal`, and for the same reason: each is a
             # full sentence naming a host and a command, not a table cell.
             _row(row)
         for row in _selector_rows(state):
+            _row(row)
+        for row in _exempt_rows(state):
             _row(row)
     unreachable_ids = sorted(state.link.id for state in states if state.unreachable)
     if unreachable_ids:
@@ -494,12 +510,12 @@ async def list_links() -> None:
         # cannot: the rest of every row above is lab data, which a dry run
         # reads perfectly well, so a reader skimming host/interface/via sees a
         # table that looks fully populated. Says the consequence, not just the
-        # cause — the live refusals are the part an operator would otherwise
-        # assume `list` had cleared them for.
+        # cause: the guard on each interface is the part an operator would
+        # otherwise assume `list` had read for them.
         get_console().print(
             "[cyan bold]dry run[/cyan bold] — no device was contacted, so no link's "
-            "impairment state was read; the management-interface and hop-transit refusals "
-            "were not evaluated either",
+            "impairment state was read; which traffic each interface keeps unimpaired "
+            "was not worked out either",
             soft_wrap=True,
         )
 

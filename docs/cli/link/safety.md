@@ -2,68 +2,223 @@
 
 *Reference.*
 
-The refusals that stop `otto link impair` from degrading the path otto
-reaches its hosts through. To apply an impairment, see {doc}`impair`.
+How `otto link impair` keeps otto connected to its hosts, and when it
+refuses. To apply an impairment, see {doc}`impair`.
 
-There are three. The first two are enforced on **every** resolved placement, in both
-endpoint and in-path mode, and apply regardless of `--expire`. Neither is
-evaluated under [`--dry-run`](index.md#previewing---dry-run) — both need a live
-address table:
+## An interface otto depends on is impaired behind a guard
 
-- **Management-interface refusal.** otto refuses to impair the interface it
-  reaches a host *through* — resolved live by matching the host's
-  management `ip` against the placement's netdev. This covers the in-path
-  case too: if a middlebox's facing interface toward an endpoint happens to
-  also be its own management interface, that placement is refused. Without
-  this, impairing a link could sever otto's own path to the host it just
-  impaired. The same refusal also covers *transit*: a placement is refused
-  when its netdev carries the hop/management path of any **other** host that
-  reaches otto only by hopping through the placement host (its `hop` chain,
-  transitively) — degrading that netdev would lock otto out of the dependent
-  host one indirection away.
-- **Local-host refusal.** A link with the **local host** as either endpoint
-  is never impairable, in any placement mode — the local host's
-  connectivity to the bed IS otto's own management path, so degrading it
-  (even indirectly, at a middlebox) degrades otto itself.
+otto logs in to a host through one of its interfaces. It can also reach
+other hosts through it: a host behind this one (a `hop`), or a console
+server. You can still impair that interface. otto then builds a guard in
+front of the impairment, so that its own login traffic is not impaired.
 
-The third needs no device at all, and so is the one refusal a dry run *can*
-evaluate:
+When an impairment lands on such an interface, the report has a second row
+that says what stays unimpaired:
 
-- **Incomplete-lab-scope refusal.** otto refuses to impair a link whose
-  endpoints the loaded lab does not all contain. The two refusals above read
-  the loaded lab to work out who depends on a placement, so a `--lab` scope
-  that hides a dependent makes them report "safe" from an incomplete view
-  rather than from the bed — the same wire, judged differently depending on
-  how the command was scoped. Load a lab containing every endpoint and impair
-  from there.
+```console
+$ otto --lab unix link impair uplink --loss 100 --from test2 --expire 300
+impaired uplink a->b on test2/eth0: loss 100%
+  exempt on test2/eth0: TCP source port 22, ARP, DHCP (UDP 67, 68), ICMP destination-unreachable, IPv4 packets with options
+```
 
-Every refusal raises before any host is mutated and is reported as a plain
-error (CLI exit code 1).
+`otto link list` shows the same row for each direction that has a guard
+(see {doc}`list`). An interface that otto does not depend on gets no guard
+and no `exempt` row.
+
+### What stays unimpaired
+
+On an interface with a guard, these packets are not impaired:
+
+- TCP on each login port otto depends on, for every client. The port is the
+  source port for a login that arrives at this host (otto's session, or a
+  console port this host serves), and the destination port for a login
+  this host makes for otto (to a host behind it).
+- ARP.
+- DHCP (UDP ports 67 and 68).
+- ICMP destination-unreachable. A connection needs it to find the path MTU.
+  ICMP echo (ping) is impaired.
+- IPv4 packets with IP options. Their ports are not at the fixed place that
+  the guard reads.
+
+Everything else is impaired. This includes otto's own file transfers and
+other connections on other ports. The guard matches by port, not by
+address. So a login from another client on the same port is also not
+impaired, and otto can log in again from a new address.
+
+### How otto finds the traffic it depends on
+
+On each host, otto asks where its own session arrives. Over ssh, the
+session reports its own two ends, which are correct behind NAT, a port
+forward or a hop. Over telnet, or a custom term, otto uses the host's `ip`
+from the lab when that address is on the host. otto then lists every
+connection it depends on through that host, and the route each one takes.
+
+The rule is "when in doubt, guard". A connection counts as carried by an
+interface unless otto can show that it leaves by another interface.
+
+To see this before you impair, run `otto link check` on the link. Its
+[otto's session](check.md#ottos-session) section lists what each interface
+keeps unimpaired, or why it cannot be impaired.
+
+A host built in Python outside a lab has no lab to read. otto guards only
+that host's own session on it, not the hosts that reach otto through it.
+
+### What the guard promises
+
+The promise is that otto's login traffic is not impaired. It is not a
+promise that the host stays usable whatever it depends on:
+
+- If logging in to the host, or `sudo` on it, needs a network service that
+  is reached through the impaired interface, commands can be slow or never
+  finish. Examples are DNS (with `UseDNS` in sshd), LDAP, and an NFS home
+  directory.
+- The guard reads TCP ports at the fixed IPv4 offset, as a
+  [port selector](port-scoped.md) does. A fragment is not recognised as
+  login traffic. otto supports hosts whose login connections use path-MTU
+  discovery (the Linux default), which do not fragment.
+- A process running as root can set a socket priority that names one of the
+  classes of otto's tree. That process chooses its own band.
+
+For all three cases, pass `--expire`. The impairment then clears itself
+after the time you give, even if otto can no longer reach the host (see
+{ref}`auto-clearing <expire-auto-clearing>`).
+
+### The guard only grows
+
+When you impair an interface that already has a guarded tree, otto adds any
+port the new impairment needs to the guard. It does not remove a port from
+a live tree. A port that otto no longer depends on stays unimpaired, which
+is safe. The guard goes when the tree goes: when you repair the interface,
+when an `--expire` timer clears it, or when the last parameter is cleared.
+
+## Refusals
+
+otto refuses to impair in these cases. Each refusal happens before any host
+is changed, and the CLI exits 1.
+
+On the link, from lab data alone (a dry run makes these too):
+
+- The local host is an endpoint or the in-path middlebox. otto does not run
+  `tc` on its own machine.
+
+  ```text
+  link 'uplink' has the local host as an endpoint — otto's own path to the bed; refusing to impair it in any placement mode
+  ```
+
+- The loaded lab does not contain every endpoint. The guard reads the
+  loaded lab to find the hosts that depend on an interface, so a
+  narrow `--lab` scope cannot answer that. Load a lab that contains every
+  endpoint and impair from there.
+
+  ```text
+  link 'uplink' names 'test5', which the loaded lab does not contain — the guard otto builds reads the loaded lab, so it cannot tell whether that host depends on this placement, and repair could not reach it afterwards. Load a lab containing it and impair from there.
+  ```
+
+On the interface, from what otto reads on the host:
+
+- A root qdisc that otto did not create:
+
+  ```text
+  test2/eth0 has a foreign qdisc otto did not create — refusing to modify it (clear it manually with tc if it is expendable)
+  ```
+
+- otto cannot tell which address its own session arrives on. The usual
+  case is a telnet host whose `ip` in the lab is a hostname. A host whose
+  term is `console` has no network session of its own, so this refusal does
+  not apply to it.
+
+  ```text
+  refusing to impair 'eth0' on 'test2': otto cannot tell which address its own session arrives on, so it cannot guard it; give the host's "ip" as an IPv4 address
+  ```
+
+- A connection otto depends on through the interface uses IPv6. The guard
+  reads IPv4 headers only.
+
+  ```text
+  refusing to impair 'eth0' on 'test2': otto's session (TCP port 22) arrives over IPv6, which the guard cannot exempt
+  ```
+
+- otto cannot tell the address family or the port of a connection it
+  depends on there. For example, a host behind this one is given by a
+  hostname that does not resolve to an IPv4 address on this host.
+
+  ```text
+  refusing to impair 'eth0' on 'test4': otto cannot tell the address family of otto's path to 'dut', so it cannot guard it
+  ```
+
+- The interface is a lower device of one that carries a connection otto
+  depends on: a bond slave, a bridge port, or the parent of a VLAN device.
+  A guard on the lower device cannot be trusted.
+
+  ```text
+  refusing to impair 'eth1' on 'test2': it is a lower device of 'eth1.100', which carries otto's session (TCP port 22); a guard cannot be trusted beneath it
+  ```
+
+- The host's impairer cannot build a guard. See
+  [custom impairers](../../extend/network-api.md#custom-impairers-and-the-guard).
+
+  ```text
+  refusing to impair 'eth0' on 'test2': it carries otto's session (TCP port 22), and the host's impairer 'my_impairer' cannot build a guard
+  ```
+
+- The interface's transmit queue length is 0. The bands of a guarded tree
+  are sized from it.
+
+  ```text
+  refusing to impair 'eth0' on 'test2': its transmit queue length is 0, and a guarded tree's bands are sized from it
+  ```
+
+- A [port selector](port-scoped.md) names a TCP port that the guard keeps
+  unimpaired. The selector could not change that traffic, so otto says so
+  instead of accepting it.
+
+  ```text
+  refusing to impair port 22 on 'test2'/'eth0': TCP port 22 carries otto's session (TCP port 22) and is kept unimpaired
+  ```
+
+`otto link check --live` skips a refused interface and gives the refusal
+as its hint.
 
 ## Clearing is not creating
 
-`repair` does **not** enforce the management-interface or hop-transit
-refusals: clearing a qdisc cannot degrade a path.
+`repair` does not work out a guard, and none of the refusals about
+connections otto depends on apply to it. Clearing a qdisc cannot cut otto
+off from a host. A bare repair removes the whole tree, the guard with it,
+in one `tc qdisc del` command. A repair of one selector leaves the guard
+until the last selector goes.
 
-So an impairment otto applied stays clearable after lab data changes. Both
-refusals are evaluated when the command runs: impair a netdev legitimately
-today, declare a host that hops through it tomorrow, and that netdev is now
-hop transit — yet `repair` still clears it.
+So an impairment that otto applied can always be cleared after the lab data
+changes. For example: you impair an interface today, and tomorrow you
+declare a host that is reached through it. `repair` still clears it.
 
-The local-host refusal still applies to `repair` (otto does not run `tc` on
-its own machine), as does the foreign-qdisc refusal — a root qdisc otto did
-not create is not otto's to delete.
+Two refusals still apply to `repair`. otto does not run `tc` on its own
+machine, and it does not delete a root qdisc that it did not create.
 
-**How otto knows a tree is its own.** A whole-link impairment is a netem
-root qdisc with the handle `6f74:`, which the kernel never assigns by
-itself; a port-scoped one is otto's exact `prio` tree. `tc qdisc show` on
-the host shows the handle. A netem root without it, such as one an earlier
-otto release placed, still counts as otto's on an interface a link places
+## How otto knows a tree is its own
+
+otto writes three kinds of tree, and reads each one back as its own:
+
+- A whole-link impairment without a guard is a netem root qdisc with the
+  handle `6f74:`. The kernel never picks that handle by itself.
+- A whole-link impairment behind a guard is a `prio` root with the handle
+  `1:`, three bands, and every priority-map entry on band 2. The netem
+  qdisc is the leaf of band 2, with the handle `20:`. The guard is a set of
+  `u32` filters at preferences 1 to 6 that send the exempt traffic to
+  band 1, which has no impairment.
+- A port-scoped impairment is otto's exact `prio` tree (see
+  {doc}`port-scoped`). With a guard, the same guard filters come before
+  every selector filter.
+
+`tc qdisc show` and `tc filter show dev <netdev> parent 1:` on the host show
+these. A tree that differs from them in any detail is foreign, and otto does
+not change it. A netem root without the handle, such as one an earlier otto
+release placed, still counts as otto's on an interface that a link places
 on, and the next `impair` rewrites it with the handle.
 
-**Elevation.** `tc qdisc` needs root. `impair`/`repair` mutations run
-through the placement host's elevation mechanism (`sudo` unless the
-connected user is already `root`); reads (`list`, and the pre-mutation
-current-state check) need no privilege. A placement host with no elevation
-configured fails loud, naming the host, rather than silently no-opping.
+## Elevation
 
+`tc qdisc` needs root. `impair` and `repair` run their changes through the
+placement host's elevation mechanism (`sudo`, unless the connected user is
+already `root`). Reads (`list`, and the check of the current state before a
+change) need no privilege. A placement host with no elevation configured
+fails with an error that names the host.

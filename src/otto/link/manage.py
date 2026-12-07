@@ -26,6 +26,7 @@ prints or knows about exit codes/colors.
 import contextlib
 from dataclasses import dataclass
 from dataclasses import field as dc_field
+from dataclasses import replace as dc_replace
 from typing import TYPE_CHECKING, Any
 
 from typing_extensions import final
@@ -57,20 +58,21 @@ from .placement import (
     BOTH_DIRECTIONS,
     FlowDirection,
     Placement,
-    ensure_not_hop_transit,
-    ensure_not_mgmt,
     impairment_refusal,
     inpath_placements,
     lab_host,
     parse_ip_addr,
 )
+from .protect import ProtectedTraffic, protected_traffic
 from .resolve import has_no_flagged_host, lab_placements
 from .sentinel import timer_sentinel
 from .site import SiteOwner, site_of
 from .sitecore import (
+    _target_guard,
     cancel_all_timers,  # noqa: F401 — re-bound for the bed reap and tests that import it from here
     cancel_site_timers,
     clear_site,
+    exempt_of,
     impair_site,
     launch_whole_timer,
     read_site,
@@ -81,8 +83,6 @@ from .sitecore import (
 )
 
 if TYPE_CHECKING:
-    from ipaddress import IPv4Interface
-
     from ..lab_view import LabView
 
 _BOTH = BOTH_DIRECTIONS
@@ -99,9 +99,10 @@ class DryRunPlan:
 
     BOTH HALVES ARE THE PRODUCT. :attr:`would` on its own reads as a promise
     otto has verified and cannot keep: every command line here is the one a
-    CLEAN netdev would get, and the two self-lockout refusals that would stop
-    the whole call have not run. :attr:`unchecked` on its own is a dry run with
-    no preview at all, which is the useless-rather-than-safe shape
+    CLEAN netdev would get, and the protection that decides whether a guarded
+    tree is built, or the call refused, has not been worked out.
+    :attr:`unchecked` on its own is a dry run with no preview at all, which
+    is the useless-rather-than-safe shape
     :meth:`~otto.host.file_ops.PosixFileOps.write_file`'s dry-run arm exists to
     avoid. Renderers print both or neither.
     """
@@ -131,6 +132,10 @@ class AppliedPlacement:
 
     selector: Selector | None = None
     """Set when this was a port-scoped application (``--port``)."""
+
+    exempt: list[str] = dc_field(default_factory=list)
+    """The traffic the interface keeps unimpaired, one line each, as read back
+    after the change. Empty when the interface has no guard."""
 
 
 @final
@@ -269,6 +274,13 @@ class DirectionState:
     whole: ImpairmentParams | None = None
     scoped: dict[Selector, ImpairmentParams] = dc_field(default_factory=dict)
     foreign: bool = False
+    exempt: list[str] = dc_field(default_factory=list)
+    """The traffic the interface's guard keeps unimpaired, read off the tree.
+    Empty when the tree has no guard."""
+
+    placement: Placement | None = dc_field(default=None, compare=False)
+    """Where this direction was read, its host and netdev. It takes no part in
+    equality, so a clean direction still equals ``DirectionState()``."""
 
 
 @final
@@ -425,10 +437,11 @@ def resolve_directions(link: Link, from_host: str | None) -> frozenset[FlowDirec
 def _ensure_endpoints_are_loaded(lab: Any, link: Link) -> None:
     """Refuse to impair a link whose endpoints the loaded lab cannot all see (§9).
 
-    The self-lockout refusals are only as good as the host set they read.
-    :func:`_hop_dependents` walks ``lab.hosts``, so a lab scope that excludes
-    a dependent makes the guard answer "safe" from an incomplete view rather
-    than from the bed — same wire, opposite verdict, decided by ``-l``. The
+    The protection otto builds is only as good as the host set it reads.
+    :func:`~otto.link.protect.protected_traffic` walks the lab's hosts, so a
+    lab scope that excludes a dependent would leave that dependent's traffic
+    unguarded. The verdict would come from an incomplete view rather than
+    from the bed: same wire, opposite verdict, decided by ``-l``. The
     honest response to a view that cannot answer the question is to decline,
     not to proceed on the optimistic half of it.
 
@@ -469,100 +482,73 @@ def _ensure_endpoints_are_loaded(lab: Any, link: Link) -> None:
         names = ", ".join(repr(h) for h in missing)
         raise ValueError(
             f"link {link.id!r} names {names}, which the loaded lab does not contain — "
-            "the self-lockout guard reads the loaded lab, so it cannot tell whether "
+            "the guard otto builds reads the loaded lab, so it cannot tell whether "
             "that host depends on this placement, and repair could not reach it "
             "afterwards. Load a lab containing it and impair from there."
         )
 
 
-def _hop_chain_includes(lab: Any, host: Any, transit_host_id: str) -> bool:
-    """Walk *host*'s ``hop`` chain; ``True`` if it passes through *transit_host_id*.
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ResolvedPlacements:
+    """A link's placements, and what each must keep unimpaired."""
 
-    Cycle-guarded (visited set); the built-in local id terminates a chain. A
-    host with no ``hop`` (or no such attribute — duck-typed for test fakes)
-    depends on nothing.
-    """
-    visited: set[str] = set()
-    current = getattr(host, "hop", None)
-    while current and current != BUILTIN_LOCAL_HOST_ID and current not in visited:
-        if current == transit_host_id:
-            return True
-        visited.add(current)
-        nxt = lab.hosts.get(current)
-        current = getattr(nxt, "hop", None) if nxt is not None else None
-    return False
-
-
-def _hop_dependents(lab: Any, transit_host_id: str) -> list[tuple[str, str]]:
-    """Every lab host whose hop CHAIN passes through *transit_host_id*, with its mgmt ip.
-
-    These are the hosts that reach otto only by hopping through
-    *transit_host_id*: impairing the facing netdev on that host would cut them
-    off, so their management ip must be protected there (:func:`ensure_not_hop_transit`).
-
-    It walks the whole lab (``otto.lab_view.whole_lab``): a dependent no
-    project targets is still cut off by the impairment.
-    """
-    from ..lab_view import whole_lab
-
-    whole = whole_lab(lab)
-    dependents: list[tuple[str, str]] = []
-    for host in whole.hosts.values():
-        host_id = getattr(host, "id", "")
-        if host_id in ("", transit_host_id, BUILTIN_LOCAL_HOST_ID):
-            continue
-        ip = getattr(host, "ip", "") or ""
-        if ip and _hop_chain_includes(whole, host, transit_host_id):
-            dependents.append((host_id, ip))
-    return dependents
+    placements: list[Placement]
+    protection: dict[Placement, ProtectedTraffic] = dc_field(default_factory=dict)
+    """Empty for a clear and for a read, since only a change asks what to protect."""
 
 
 async def _resolve_placements(
-    lab: Any, link: Link, directions: frozenset[FlowDirection], *, clearing: bool = False
-) -> list[Placement]:
-    """Endpoint or in-path placements for *link*, refusals enforced first (spec §9).
+    lab: Any,
+    link: Link,
+    directions: frozenset[FlowDirection],
+    *,
+    clearing: bool = False,
+    protect: bool = True,
+) -> ResolvedPlacements:
+    """Endpoint or in-path placements for *link*, and what each must keep unimpaired (spec §9).
 
     ``ensure_not_local_link`` runs before any host is touched, then the
     ``netem_capable`` gate (:func:`~otto.link.resolve.lab_placements`), so a
-    host without the flag is never sent a command. Then, in-path
-    mode fetches the middlebox's addresses to place directions on the facing
-    netdev; endpoint mode needs no such fetch. Finally every resulting
-    placement is checked against its OWN host's management interface AND
-    against any other host whose hop transit rides that netdev — caching each
-    host's address table and hop-dependents so a shared host is queried once.
+    host without the flag is never sent a command. Then, in-path mode fetches
+    the middlebox's addresses to place directions on the facing netdev;
+    endpoint mode needs no such fetch. Finally, for a call that changes
+    state, :func:`~otto.link.protect.protected_traffic` answers for every
+    placement which traffic it must keep unimpaired, once per host and
+    netdev, reusing each host's address table. Its refusal is not raised
+    here: it travels with the placement to
+    :func:`~otto.link.sitecore.impair_site`, which raises it before anything
+    on the host changes.
 
-    *clearing* marks a call that REMOVES state rather than creating it, and
-    turns the last two refusals off. Both exist to stop otto degrading the
-    path it reaches a host through; clearing a qdisc cannot degrade anything,
-    so applying them to a clear only ever protects the impairment from the
-    operator. The refusals are also time-of-check while lab data drifts: a
-    placement made legitimately becomes hop transit the moment some host is
-    declared behind it, and the guard would then refuse to clear otto's own
-    live impairment. ``ensure_not_local_link`` still applies (otto does not run
-    ``tc`` on its own machine), the impairer's foreign-qdisc refusal still
-    applies at the read, and a clearing call resolves no address table at all —
-    the fetch existed only to feed the two guards being skipped.
+    *clearing* marks a call that REMOVES state rather than creating it.
+    Clearing a qdisc cannot degrade the path otto reaches a host through, so
+    a clear asks nothing about protection and resolves no address table.
+    ``ensure_not_local_link`` still applies (otto does not run ``tc`` on its
+    own machine), and the impairer's foreign-qdisc refusal still applies at
+    the read. *protect* ``False`` is a read: it asks nothing either.
     """
-    tables: dict[str, dict[str, list["IPv4Interface"]]] = {}
+    outputs: dict[str, str] = {}
     placements = lab_placements(lab, link, directions, clearing=clearing)
     if placements is None:
         middlebox = lab_host(lab, link.impair or "")
-        table = parse_ip_addr((await _exec(middlebox, _ADDR_SHOW_COMMAND)).output)
-        tables[link.impair or ""] = table
+        outputs[link.impair or ""] = (await _exec(middlebox, _ADDR_SHOW_COMMAND)).output
+        table = parse_ip_addr(outputs[link.impair or ""])
         placements = inpath_placements(link, link.impair or "", table, directions)
-    if clearing:
-        return placements
-    dependents: dict[str, list[tuple[str, str]]] = {}
+    if clearing or not protect:
+        return ResolvedPlacements(placements=placements)
+    protection: dict[Placement, ProtectedTraffic] = {}
+    judged: dict[tuple[str, str], ProtectedTraffic] = {}
     for placement in placements:
-        host = lab_host(lab, placement.host_id)
-        if placement.host_id not in tables:
-            addr_output = (await _exec(host, _ADDR_SHOW_COMMAND)).output
-            tables[placement.host_id] = parse_ip_addr(addr_output)
-        if placement.host_id not in dependents:
-            dependents[placement.host_id] = _hop_dependents(lab, placement.host_id)
-        ensure_not_mgmt(placement, tables[placement.host_id], host.ip)
-        ensure_not_hop_transit(placement, tables[placement.host_id], dependents[placement.host_id])
-    return placements
+        key = (placement.host_id, placement.netdev)
+        if key not in judged:
+            host = lab_host(lab, placement.host_id)
+            if placement.host_id not in outputs:
+                outputs[placement.host_id] = (await _exec(host, _ADDR_SHOW_COMMAND)).output
+            judged[key] = await protected_traffic(
+                lab, host, placement.netdev, addr_output=outputs[placement.host_id]
+            )
+        protection[placement] = judged[key]
+    return ResolvedPlacements(placements=placements, protection=protection)
 
 
 def _expire_refusal_context(sentinel: str | None = None) -> str:
@@ -656,7 +642,7 @@ async def _launch_through_daemon(host: Any, sentinel: str, argv: list[str]) -> T
     return await _launch_daemon(host, sentinel, argv)
 
 
-_RollbackEntry = tuple[Placement, Any, LinkImpairer, ScopedState]
+_RollbackEntry = tuple[Placement, Any, LinkImpairer, ScopedState, "ProtectedTraffic | None"]
 
 
 async def _rollback(entries: list[_RollbackEntry], *, selector: Selector | None) -> None:
@@ -679,33 +665,40 @@ async def _rollback(entries: list[_RollbackEntry], *, selector: Selector | None)
     unavoidable under the kernel-qdisc-is-the-only-state model (no locking
     primitive spans "read state" and "verify state" across a detached timer).
 
+    A prior impairment is restored behind THIS call's guard, not the one
+    read before the call: a leg that became protected is never restored
+    unguarded. The restore also keeps any guard the live tree holds.
+
     One placement's restore failing must not stop the others from being
     attempted.
     """
-    for placement, host, impairer, prior in reversed(entries):
+    for placement, host, impairer, prior, protection in reversed(entries):
         with contextlib.suppress(Exception):
             site = site_of(placement)
             await cancel_site_timers(host, site, selector=selector)
-            await restore_site(host, impairer, site, prior)
+            restored = prior
+            if protection is not None and prior.kind in ("whole", "scoped"):
+                restored = dc_replace(prior, guard=_target_guard(prior.guard, protection.guard))
+            await restore_site(host, impairer, site, restored)
 
 
 ####################
 #  --dry-run planning: what lab data and the given arguments alone can say
 ####################
 
-_UNCHECKED_LOCKOUT = (
-    "the two self-lockout refusals. otto refuses a placement whose netdev carries the "
-    "management address it reaches that host through, or the transit path of a host that "
-    "hops through it — and BOTH refuse only on a positive match against the host's live "
-    "`ip -o addr show`, which was not run. A dry run therefore CANNOT tell you this "
-    "impairment would be allowed, let alone that it is safe"
+_UNCHECKED_PROTECTION = (
+    "which traffic each placement must keep unimpaired. On an interface otto depends on "
+    "(its own session, or the path to a host behind this one) a real run builds a guarded "
+    "tree instead of the command shown: a prio root whose first band carries otto's login "
+    "port, ARP, DHCP, ICMP destination-unreachable and IPv4 packets with options unimpaired, "
+    "and the impairment on the band behind it. That, and the refusals it can bring (an IPv6 "
+    "session, an unknown port, a lower device of such an interface, an impairer without a "
+    "guard, a queue length of 0), are read off the host"
 )
-"""The headline. Stated on every plan that names a placement, impair or repair.
+"""The headline of an impair plan: what a real run decides from the host alone.
 
-Worth its own constant because it is the one thing an operator would otherwise
-take from silence: before this, ``--dry-run`` of an impair that would cut otto
-off from the bed printed no refusal at all — the guards parse an EMPTY address
-table out of the synthetic reply, and an empty table can never match.
+The command shown is the plain one, because the guard cannot be known without
+the host's session, addresses and routes.
 """
 
 _UNCHECKED_FOREIGN = (
@@ -739,7 +732,7 @@ def _inpath_unresolved(link: Link) -> str:
         f"every placement. {link.impair!r} is this link's in-path middlebox, and which of its "
         f"interfaces faces each endpoint is resolved by subnet-matching the middlebox's live "
         f"`ip -o addr show`, which was not run. With no netdev there is no command line, no "
-        f"current state and no self-lockout check to show for this link"
+        f"current state and no protected traffic to show for this link"
     )
 
 
@@ -884,7 +877,7 @@ def _plan_impair(
         unchecked.append(_UNCHECKED_BAND)
         unchecked.append(_UNCHECKED_COLLISION)
     unchecked.append(_UNCHECKED_MERGE)
-    unchecked.append(_UNCHECKED_LOCKOUT)
+    unchecked.append(_UNCHECKED_PROTECTION)
     unchecked.append(_UNCHECKED_FOREIGN)
     unchecked.append(_UNCHECKED_TIMERS_AND_VERIFY)
     return DryRunPlan(would, unchecked)
@@ -902,9 +895,8 @@ _UNCHECKED_TIMER_COUNT = (
 )
 
 _UNCHECKED_REPAIR_REFUSALS = (
-    "the refusals. `repair` resolves placements exactly as `impair` does, so a netdev that "
-    "turns out to be a management or hop-transit interface, or to carry a foreign qdisc, is "
-    "REFUSED — this repair would fail rather than run, and only a device read decides that"
+    "the refusals. A netdev that turns out to carry a foreign qdisc is REFUSED — this "
+    "repair would fail rather than run, and only a device read decides that"
 )
 
 
@@ -1022,15 +1014,16 @@ async def impair_link(
             link.id,
             plan=_plan_impair(lab, link, directions, params, expire=expire, selector=selector),
         )
-    placements = await _resolve_placements(lab, link, directions)
+    resolved = await _resolve_placements(lab, link, directions)
 
     applied: list[AppliedPlacement] = []
     rollback_entries: list[_RollbackEntry] = []
     try:
-        for placement in placements:
+        for placement in resolved.placements:
             host = lab_host(lab, placement.host_id)
             impairer = _impairer_for(host)
             owner = SiteOwner(link.id, link.name or link.id, placement.direction.value)
+            protection = resolved.protection[placement]
             # The rollback entry is registered BEFORE anything is mutated: a
             # verify or timer failure on THIS placement must roll its own
             # just-applied mutation back too, not only the earlier placements'.
@@ -1042,12 +1035,17 @@ async def impair_link(
                 params,
                 selector=selector,
                 expire=expire,
-                on_prior=lambda prior, p=placement, h=host, i=impairer: rollback_entries.append(
-                    (p, h, i, prior)
+                on_prior=lambda prior, p=placement, h=host, i=impairer, g=protection: (
+                    rollback_entries.append((p, h, i, prior, g))
                 ),
                 launch=_launch_through_daemon,
+                protection=protection,
             )
-            applied.append(AppliedPlacement(placement, record.params, record.selector))
+            applied.append(
+                AppliedPlacement(
+                    placement, record.params, record.selector, exempt=list(record.exempt)
+                )
+            )
     except BaseException as exc:
         # BaseException, not Exception: a Ctrl+C (CancelledError) mid-impair
         # must trigger the same no-half-impairments restore. compensate()
@@ -1094,17 +1092,18 @@ async def repair_link(
     Placement resolution runs in ``clearing`` mode (see
     ``_resolve_placements``): a direction whose origin host is not marked
     ``netem_capable`` is dropped unasked, and a link with no such host left is
-    refused with the sentence naming the field; the two self-lockout refusals do not apply to
-    a removal, and a placement whose host this lab scope cannot resolve is
-    filed in :attr:`RepairReport.unreachable` instead of aborting the call. A
-    repair that cannot see one end must still clear the other — otherwise the
-    end it CAN reach is stranded by the end it cannot.
+    refused with the sentence naming the field; a removal asks nothing about
+    the traffic an interface protects, and a placement whose host this lab
+    scope cannot resolve is filed in :attr:`RepairReport.unreachable` instead
+    of aborting the call. A repair that cannot see one end must still clear
+    the other — otherwise the end it CAN reach is stranded by the end it
+    cannot.
     """
     link = find_link(lab=lab, ident=ident)
     directions = resolve_directions(link, None)
     if is_dry_run():
         return RepairReport(link.id, plan=_plan_repair(lab, link, selector=selector))
-    placements = await _resolve_placements(lab, link, directions, clearing=True)
+    placements = (await _resolve_placements(lab, link, directions, clearing=True)).placements
 
     cleared: list[Placement] = []
     unreachable: list[str] = []
@@ -1150,11 +1149,9 @@ async def repair_all(*, lab: "LabView") -> RepairAllReport:
     endpoint names an interface, local-link, a FOREIGN qdisc otto did not
     create) is SKIPPED and named: it was never impaired in the first place,
     so a sweep has nothing to do about it, but a sweep that declines a link
-    must say so. The two self-lockout refusals are NOT in that list: they do
-    not apply to a clear (``_resolve_placements``), so links they once
-    caused to be skipped are now swept like any other. A link whose repair
-    fails for a live reason (:class:`RuntimeError` — host down, command
-    failed) is collected into :attr:`~RepairAllReport.failures` instead of
+    must say so. A link whose repair fails for a live reason
+    (:class:`RuntimeError` — host down, command failed) is collected into
+    :attr:`~RepairAllReport.failures` instead of
     aborting the rest. A link with an end on a host this lab scope does not
     load has the ends it can see cleared and lands in
     :attr:`~RepairAllReport.out_of_scope`, named but not a failure.
@@ -1217,8 +1214,9 @@ async def read_link_state(lab: Any, link: Link) -> LinkState:
     a table cell cares about: the predicate names EVERY endpoint at fault and
     nothing else, while ``endpoint_placements`` raises on the first one and
     prefixes the link id already printed in the row. The ``except ValueError``
-    below still stands — the live refusals (management interface, hop transit,
-    an in-path placement) are not structural and only a scan can find them.
+    below still stands: an in-path placement is not structural, and only a
+    scan of the middlebox can find it. A read never asks what an interface
+    must keep unimpaired; the guard a tree holds is read off the tree.
 
     ``_BOTH`` is spelled out rather than left to the predicate's default —
     same value, but the directions are what make the answer true: the
@@ -1233,7 +1231,7 @@ async def read_link_state(lab: Any, link: Link) -> LinkState:
     ``_exec`` produces exactly it. The structural refusal above is still
     answered first (it is pure, and it is real information a dry run CAN
     give); everything after it raises :class:`~otto.link.hostio.LinkNotMeasuredError` from the
-    first address-table read, and the arm below turns that into
+    first read, and the arm below turns that into
     :attr:`LinkState.not_measured`. Routing it this way rather than adding a
     second ``is_dry_run()`` here is what keeps that arm LIVE — a hand-written
     short-circuit would make it a branch nothing ever takes.
@@ -1242,7 +1240,7 @@ async def read_link_state(lab: Any, link: Link) -> LinkState:
     if refusal is not None:
         return LinkState(link, {}, impairable=False, refusal=refusal)
     try:
-        placements = await _resolve_placements(lab, link, _BOTH)
+        placements = (await _resolve_placements(lab, link, _BOTH, protect=False)).placements
         by_direction: dict[FlowDirection, DirectionState | None] = {}
         unreachable = False
         read_errors: dict[FlowDirection, str] = {}
@@ -1255,26 +1253,16 @@ async def read_link_state(lab: Any, link: Link) -> LinkState:
                     whole=state.whole,
                     scoped={sel: params for sel, (_band, params) in state.selectors.items()},
                     foreign=state.kind == "foreign",
+                    exempt=exempt_of(state),
+                    placement=placement,
                 )
             except LinkNotMeasuredError:
-                # UNREACHABLE TODAY, and closed anyway. The proof, so the next
-                # reader does not have to rebuild it: under a dry run this loop
-                # is entered only if `_resolve_placements` RETURNED, and that
-                # function always issues at least one `_exec` first — the
-                # middlebox's address table in in-path mode, the first
-                # placement's in endpoint mode — and `placements` is never
-                # empty, because `impairment_refusal` above already passed. So
-                # the backstop always fires up there and the OUTER arm wins.
-                #
-                # The premise is one plausible refactor from changing: cache
-                # address tables across links and `_resolve_placements` goes
-                # pure for a warm host. Without this line the wide arm below
-                # would then file a backstop raise as a read failure — `!`
-                # cells and "host reachable, read command failed", both false,
-                # and precisely the operator misdirection `not_measured`
-                # exists to prevent. "No read path added later can quietly
-                # start fabricating" must not weaken to "fails into the wrong
-                # bucket".
+                # Under a dry run an endpoint link's placements resolve from
+                # lab data alone, so the first read of the loop is where the
+                # backstop fires. Without this line the wide arm below would
+                # file that raise as a read failure — `!` cells and "host
+                # reachable, read command failed", both false, and precisely
+                # the operator misdirection `not_measured` exists to prevent.
                 #
                 # `raise`, not a second `LinkState(...)`: the mapping from this
                 # error to `not_measured` keeps ONE home, the outer arm.
@@ -1309,17 +1297,15 @@ async def read_link_state(lab: Any, link: Link) -> LinkState:
             read_errors=read_errors,
         )
     except ValueError as e:
-        # A refusal only a scan can find: the management-interface and
-        # hop-transit checks read each placement host's live address table,
-        # and an in-path link's placements are derived from the middlebox's.
+        # A refusal only a scan can find: an in-path link's placements are
+        # derived from the middlebox's live address table.
         return LinkState(link, {}, impairable=False, refusal=str(e), unreachable=False)
     except LinkNotMeasuredError:
         # Nothing was asked. NOT `unreachable` (no host was contacted to fail
         # to answer) and NOT `read_errors` (no host answered), for the reason
         # those two are themselves separate — see LinkState.not_measured.
         # `impairable` stays True because the structural predicate above said
-        # so and that answer needed no device; what it does NOT cover is the
-        # live refusals, which is exactly what `not_measured` warns about.
+        # so and that answer needed no device.
         return LinkState(link, {}, impairable=True, not_measured=True)
     except LinkHostUnreachableError:
         return LinkState(link, {}, impairable=True, unreachable=True)

@@ -349,13 +349,21 @@ async def _route(host: Any, destination: str) -> str | None:
 
 
 async def _resolve(host: Any, name: str) -> str | None:
-    """Return the first IPv4 answer for *name* on *host*, or ``None``."""
+    """Return the IPv4 address *name* resolves to on *host*, or ``None`` when otto cannot be sure.
+
+    Every answer is read, not only the IPv4 ones: the connection is opened to
+    the name, so a name that also has an IPv6 answer may be reached over
+    IPv6, which a guard cannot exempt. Such a name gives ``None``, and so
+    does a name with no answer, and the leg's address family is then unknown.
+    """
     try:
-        result = await exec_read(host, f"getent ahostsv4 {shell_operand(name)}")
+        result = await exec_read(host, f"getent ahosts {shell_operand(name)}")
     except LinkCommandFailedError:
         return None
-    words = result.output.split()
-    return words[0] if words and _family(words[0]) == 4 else None  # noqa: PLR2004 — the IP version
+    answers = [line.split()[0] for line in result.output.splitlines() if line.split()]
+    if not answers or any(_family(answer) != 4 for answer in answers):  # noqa: PLR2004 — the IP version
+        return None
+    return answers[0]
 
 
 async def gather_host_facts(
@@ -396,29 +404,35 @@ async def gather_host_facts(
 @final
 @dataclass(frozen=True, slots=True, kw_only=True)
 class _Carriers:
-    """The devices a leg leaves or arrives by, or ``None`` when otto could not tell."""
+    """The devices a leg is known to leave or arrive by, and whether that is all of them."""
 
-    devices: list[str] | None
+    devices: list[str]
+    """Every device otto knows the leg uses."""
+
+    complete: bool
+    """False when a lookup failed, so the leg may use any other device as well."""
 
 
 def _carriers(leg: Leg, facts: HostFacts, management: ManagementAddress | None) -> _Carriers:
     if leg.address is None:
-        return _Carriers(devices=None)
+        return _Carriers(devices=[], complete=False)
     if leg.kind in _LISTENERS:
         devices = _on_host(leg.address, facts)
         if not devices:
-            return _Carriers(devices=None)
+            return _Carriers(devices=[], complete=False)
         client = management.client if management is not None else None
-        if client is not None:
-            reply = facts.routes.get(_reply_key(client, leg.address))
-            if reply is None:
-                return _Carriers(devices=None)
-            devices = [*devices, reply]
-        return _Carriers(devices=devices)
+        if client is None:
+            return _Carriers(devices=devices, complete=True)
+        reply = facts.routes.get(_reply_key(client, leg.address))
+        if reply is None:
+            return _Carriers(devices=devices, complete=False)
+        return _Carriers(devices=[*devices, reply], complete=True)
     destination = leg.address if _family(leg.address) is not None else None
     destination = destination or facts.resolved.get(leg.address)
     routed = facts.routes.get(destination) if destination is not None else None
-    return _Carriers(devices=None if routed is None else [routed])
+    if routed is None:
+        return _Carriers(devices=[], complete=False)
+    return _Carriers(devices=[routed], complete=True)
 
 
 def _leg_family(leg: Leg, facts: HostFacts) -> Literal[4, 6] | None:
@@ -447,13 +461,14 @@ def judge(
     """
     protected: list[Leg] = []
     for leg in legs:
-        carriers = _carriers(leg, facts, management).devices
-        upper = None
-        if carriers is not None:
-            upper = next((d for d in carriers if stacked_below(netdev, d, facts.links)), None)
-            uses = any(d == netdev or stacked_below(d, netdev, facts.links) for d in carriers)
-            if upper is None and not uses:
-                continue
+        carriers = _carriers(leg, facts, management)
+        known = carriers.devices
+        upper = next((d for d in known if stacked_below(netdev, d, facts.links)), None)
+        # A device above the leg's own (a VLAN on it) does not carry the leg:
+        # only the leg's device and the devices beneath it do.
+        uses = netdev in known
+        if carriers.complete and upper is None and not uses:
+            continue
         protected.append(leg)
         refusal = _refusal(host_id, netdev, leg, facts, upper)
         if refusal is not None:

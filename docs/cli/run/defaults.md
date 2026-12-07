@@ -436,8 +436,7 @@ Two consequences worth knowing before you rely on either.
 
 **A qdisc otto did not create is left alone.** `repair_all` refuses to clear a
 foreign root qdisc — the `tc` configuration a colleague put on a shared host is
-not otto's to delete — and it refuses a management or hop-transit interface for
-the self-lockout reasons `link impair` refuses them. Those refusals are
+not otto's to delete. Those refusals are
 reported: `cleanup` comes back `Skipped` naming each declined link, which is
 `is_ok` (a decline is not a teardown failure and does not abort the rest of a
 best-effort cleanup) but is *not* `Success` — something may still be on that
@@ -735,9 +734,8 @@ Three things about that are contracts rather than styling:
 - **It costs device work.** Bare `otto run status` counts products and
   nothing else. `--full` adds a netem read per impairable link and a process
   scan per `has_bash` host — the same reads the `clean` ensure step makes.
-  Links otto refuses to impair get no row at all — every implicit hop edge,
-  and also the management or hop-transit interfaces a scan turns down.
-  A refused link is never read, so there is no state to show; `cleanup` names
+  Links otto refuses to impair get no row at all, such as every implicit
+  hop edge. A refused link is never read, so there is no state to show; `cleanup` names
   the scan-found refusals in its own `Skipped` message. A lab with no link
   otto can impair has no `impairments` section at all.
 

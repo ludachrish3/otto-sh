@@ -146,14 +146,17 @@ async def test_clear_site_reports_whether_it_cleared() -> None:
 
 
 @pytest.mark.asyncio
-async def test_restore_site_rebuilds_from_unknown() -> None:
+async def test_restore_site_reads_then_rebuilds_from_what_is_there() -> None:
     imp = NetEmImpairer()
     one = ScopedState.from_selectors(
         selectors={Selector(port=5201, proto="tcp"): (4, ImpairmentParams(delay_ms=200.0))}
     )
     host = _host()
     await restore_site(host, imp, SITE, one)
-    assert host.sudo_commands == list(site_commands(imp, "eth1.100", current=None, target=one))
+    assert host.commands[0] == "tc qdisc show dev eth1.100"
+    assert host.sudo_commands == list(
+        site_commands(imp, "eth1.100", current=ScopedState.clean(), target=one)
+    )
 
 
 @pytest.mark.asyncio
