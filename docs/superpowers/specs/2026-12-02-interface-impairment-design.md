@@ -967,13 +967,43 @@ Second round, same day, on `test1`, `test2`, `test4` and the chaos guest:
   reports queue length 0, which the precondition of §4 refuses; that is
   revisited with containers (step 5).
 
+Third round, 2026-12-07, on the old userland (iproute2-ss170501 in the
+`centos:7` container on the bed) and on iproute2 6.1.0 (a throwaway network
+namespace on `test1`):
+
+- **The handled root.** `tc qdisc replace … root handle 6f74: netem …`
+  replaces a legacy netem root in one command. A `6f74:` netem root is
+  replaced by `root handle 1: prio bands 3 priomap` with sixteen `1`
+  entries in one command, and back again in one command.
+- **The `prio` root reads back** as `qdisc prio 1: root refcnt 3 bands 3
+  priomap  1 1 1 …`. The old `tc` prints two spaces after `priomap`; the
+  modern one prints one.
+- **The four guard filter forms** install on both userlands and read back
+  as these match lines:
+  - ARP: `match 00000000/00000000 at 0`;
+  - TCP port 22: `match 00060000/00ff0000 at 8` and
+    `match 00160000/ffff0000 at 20`;
+  - ICMP destination unreachable: `match 00010000/00ff0000 at 8` and
+    `match 03000000/ff000000 at 20`;
+  - IP options: `match 06000000/0f000000 at 0`.
+- **The filter read.** The old `tc filter show` prints two header lines per
+  filter before its `fh 80x::800 … flowid 1:1` line, where `x` varies by
+  pref. The modern one prints
+  `*flowid 1:1` where the old one prints `flowid 1:1`.
+- **A second guard filter** added under an existing pref reads back as a
+  second `fh 800::801` block of that pref.
+- **The leaf alone.** The netem leaf `parent 1:2 handle 20:` is replaced on
+  its own, and the guards are untouched.
+- **Replacing the root drops its filters.**
+- **A filter in another chain.** A filter added with `chain 1` reads back
+  exactly like otto's own except for the token `chain 1` on its lines. A
+  parser must check the chain, or it takes that filter for one of otto's.
+- **Queue length.** A container's veth shows no `qlen`.
+
 ## Still to measure
 
-- The old userland's `tc` and `ip` (iproute2-ss170501) against the guard's
-  filter forms, the handled netem root, the ifb device and its alias. The
-  bed host holds only the bare `centos:7` image, which has neither tool;
-  the image the tests build has them. Measured in step 2, when the bed
-  tests bring that container up, before the guard is relied on there.
+- The ifb device and its alias on the old userland (step 3, with the
+  receive side).
 - `SSH_CONNECTION` under dropbear (the BusyBox guest did not accept the
   scripted ssh login) and behind a port-forward (the bed has none). Both
   take the fallback of §3 if the variable is empty, so neither blocks.
