@@ -5,8 +5,8 @@ import pytest
 from otto.host.builtin_hosts import BUILTIN_LOCAL_HOST_ID
 from otto.link import manage
 from otto.link.model import Link, LinkEndpoint
-from otto.link.placement import BOTH_DIRECTIONS, FlowDirection, Placement
-from otto.link.resolve import lab_placements
+from otto.link.placement import BOTH_DIRECTIONS, EndpointPlan, FlowDirection, Placement
+from otto.link.resolve import lab_endpoint_plan, lab_placements
 
 from .test_manage_impair import _bed
 
@@ -60,25 +60,94 @@ def test_a_bare_end_is_refused_when_impairing(link: Link, named: FlowDirection) 
         lab_placements(LAB, link, {other})
 
 
+@pytest.mark.parametrize("clearing", [False, True])
 @pytest.mark.parametrize(("link", "named"), _NAMED_END)
-def test_a_bare_end_is_dropped_when_clearing(link: Link, named: FlowDirection) -> None:
-    placements = lab_placements(LAB, link, BOTH_DIRECTIONS, clearing=True)
-    assert placements is not None
-    assert [p.direction for p in placements] == [named]
+def test_a_bare_end_is_left_to_the_live_half(
+    link: Link, named: FlowDirection, clearing: bool
+) -> None:
+    plan = lab_endpoint_plan(LAB, link, BOTH_DIRECTIONS, clearing=clearing)
+    assert plan is not None
+    assert [p.direction for p in plan.placements] == [named]
+    (other,) = set(BOTH_DIRECTIONS) - {named}
+    assert plan.unnamed == [other]
 
 
-def test_no_named_end_is_refused_when_clearing() -> None:
-    with pytest.raises(ValueError, match="no endpoint names an interface"):
+def test_no_named_end_leaves_both_to_the_live_half() -> None:
+    plan = lab_endpoint_plan(LAB, BARE, BOTH_DIRECTIONS, clearing=True)
+    assert plan == EndpointPlan(placements=[], unnamed=[FlowDirection.A_TO_B, FlowDirection.B_TO_A])
+    with pytest.raises(ValueError, match="has no named interface"):
         lab_placements(LAB, BARE, BOTH_DIRECTIONS, clearing=True)
     with pytest.raises(ValueError, match="has no named interface"):
         lab_placements(LAB, BARE, BOTH_DIRECTIONS)
 
 
+def _declaring(**interfaces: str):
+    lab, test1, *_ = _bed(BARE)
+    test1.interfaces = interfaces  # type: ignore[attr-defined]
+    return lab
+
+
+def test_a_host_declaring_exactly_one_interface_places_an_unnamed_end_there() -> None:
+    """The lab rule comes first: the route is asked only of a host that declares none."""
+    lab = _declaring(eth9="10.10.209.11")
+    plan = lab_endpoint_plan(lab, BARE, BOTH_DIRECTIONS)
+    assert plan == EndpointPlan(
+        placements=[Placement("test1", "eth9", FlowDirection.A_TO_B)],
+        unnamed=[FlowDirection.B_TO_A],
+    )
+
+
+SEVERAL = (
+    "host 'test1': ambiguous interface, specify one of: eth8, eth9; "
+    "declare the link with the interface it uses"
+)
+
+
+@pytest.mark.parametrize("clearing", [False, True])
+def test_a_host_declaring_several_interfaces_files_the_end_as_refused(clearing: bool) -> None:
+    lab = _declaring(eth8="10.10.208.11", eth9="10.10.209.11")
+    plan = lab_endpoint_plan(lab, BARE, BOTH_DIRECTIONS, clearing=clearing)
+    assert plan == EndpointPlan(
+        placements=[], unnamed=[FlowDirection.B_TO_A], refused={FlowDirection.A_TO_B: SEVERAL}
+    )
+    with pytest.raises(ValueError, match="ambiguous interface"):
+        lab_placements(lab, BARE, BOTH_DIRECTIONS)
+
+
+@pytest.mark.asyncio
+async def test_an_impair_refuses_the_end_a_host_with_several_interfaces_cannot_place() -> None:
+    lab = _declaring(eth8="10.10.208.11", eth9="10.10.209.11")
+    with pytest.raises(ValueError, match="ambiguous interface"):
+        await manage._resolve_placements(lab, BARE, frozenset({FlowDirection.A_TO_B}))
+
+
+@pytest.mark.asyncio
+async def test_repair_counts_an_end_with_several_interfaces_as_not_repaired() -> None:
+    lab = _declaring(eth8="10.10.208.11", eth9="10.10.209.11")
+    lab.hosts["test1"].ip = "10.10.201.11"
+    report = await manage.repair_link(lab, ident=BARE.id)
+    assert SEVERAL in report.unresolved
+    sweep = await manage.repair_all(lab=lab)
+    assert sweep.repaired == []
+    assert len(sweep.failures) == 1
+    assert SEVERAL in sweep.failures[0]
+
+
+@pytest.mark.asyncio
+async def test_a_listing_shows_an_end_with_several_interfaces_as_unknown() -> None:
+    lab = _declaring(eth8="10.10.208.11", eth9="10.10.209.11")
+    (state,) = await manage.read_link_states(lab)
+    assert state.impairable
+    assert state.unresolved[FlowDirection.A_TO_B] == SEVERAL
+    assert FlowDirection.A_TO_B not in state.by_direction
+
+
 @pytest.mark.asyncio
 async def test_the_callers_keep_their_own_rule() -> None:
-    lab, *_ = _bed(NEAR)
-    resolved = await manage._resolve_placements(lab, NEAR, BOTH_DIRECTIONS, clearing=True)
-    assert resolved.placements == lab_placements(LAB, NEAR, BOTH_DIRECTIONS, clearing=True)
+    lab, *_ = _bed(FULL)
+    resolved = await manage._resolve_placements(lab, FULL, BOTH_DIRECTIONS, clearing=True)
+    assert resolved.placements == lab_placements(LAB, FULL, BOTH_DIRECTIONS, clearing=True)
     assert resolved.protection == {}, "a clear asks nothing about protection"
-    with pytest.raises(ValueError, match="has no named interface"):
-        manage._planned_placements(lab, NEAR, BOTH_DIRECTIONS)
+    plan = manage.planned_placements(lab, NEAR, BOTH_DIRECTIONS)
+    assert plan is not None
+    assert plan.unnamed == [FlowDirection.B_TO_A]

@@ -318,7 +318,7 @@ class TestListCommand:
         Once, not in both direction cells: the refusals are full sentences
         naming a host and its lab data, and printing them twice on one
         soft-wrapped line is unreadable."""
-        reason = "'zephyr37-fat' has no named interface"
+        reason = "'local' is otto's own path to the bed"
         output = self._list_output(
             LinkState(
                 link=LINK,
@@ -396,6 +396,104 @@ class TestListCommand:
 
 
 from otto.link import DirectionState, Selector
+
+
+class TestListUnnamedEnds:
+    """An end with no interface is listed on the netdev its route names, or says why not."""
+
+    @staticmethod
+    def _list(lab) -> str:
+        with patch("otto.fleet.get_lab", return_value=lab):
+            result = runner.invoke(link_app, ["list"])
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    def test_resolved_end_shown_with_mark(self) -> None:
+        from .test_manage_repair import BARE, WHOLE_MARKED, _two
+
+        lab, *_ = _two(
+            BARE,
+            routes1={"10.10.210.12": "eth2"},
+            routes2={"10.10.210.11": "eth2"},
+            q1={"eth2": WHOLE_MARKED},
+        )
+        assert self._list(lab).splitlines() == [
+            (
+                f"{BARE.id}  test1@eth2 (resolved) <-> test2@eth2 (resolved)  via -  "
+                "a->b: delay 50ms  b->a: -"
+            )
+        ]
+
+    def test_unresolvable_row_kept_and_others_listed(self) -> None:
+        from .test_manage_repair import BARE, _two
+
+        lab, *_ = _two(BARE, routes2={"10.10.210.11": "eth2"})
+        lab.links.append(LINK)
+        lab.hosts["test1"].qdiscs["eth1.100"] = ""
+        lab.hosts["test2"].qdiscs["eth1.200"] = ""
+        lines = self._list(lab).splitlines()
+        assert lines == [
+            f"{BARE.id}  test1@- <-> test2@eth2 (resolved)  via -  a->b: unknown  b->a: -",
+            (
+                "  not placed (a->b): 'test1' declares no interface and 'ip route get "
+                "10.10.210.12' gave no device there; declare interfaces on 'test1'"
+            ),
+            f"{LINK.id}  test1@eth1.100 <-> test2@eth1.200  via -  a->b: -  b->a: -",
+        ]
+
+    def test_named_end_row_unchanged(self) -> None:
+        lab, test1, test2, _ = _bed()
+        assert self._list(lab).splitlines() == [
+            f"{LINK.id}  test1@eth1.100 <-> test2@eth1.200  via -  a->b: -  b->a: -"
+        ]
+        assert not any(c.startswith("ip route get") for c in test1.commands + test2.commands)
+
+    def test_an_impairment_no_link_places_is_reported(self) -> None:
+        from .test_manage_repair import BARE, WHOLE_MARKED, _two
+
+        lab, *_ = _two(
+            BARE,
+            routes1={"10.10.210.12": "eth3"},
+            routes2={"10.10.210.11": "eth2"},
+            q1={"eth2": WHOLE_MARKED, "eth3": ""},
+        )
+        assert self._list(lab).splitlines()[-1] == (
+            "test1/eth2 holds an impairment of otto's that no link places there: clear it "
+            "with 'sudo tc qdisc del dev eth2 root' on test1, or declare interfaces on the "
+            "link's hosts"
+        )
+
+    def test_repair_of_an_unresolved_end_exits_1_naming_it(self) -> None:
+        from .test_manage_repair import HALF, WHOLE_MARKED, _two
+
+        lab, *_ = _two(HALF, q1={"eth1.100": WHOLE_MARKED})
+        with active_context(lab):
+            result = runner.invoke(link_app, ["repair", "half"])
+        assert result.exit_code == 1, result.output
+        flat = " ".join(result.output.split())
+        assert f"partially repaired {HALF.id}: cleared test1/eth1.100" in flat
+        assert (
+            "not placed: 'test2' declares no interface and 'ip route get 10.10.201.11' gave "
+            "no device there; declare interfaces on 'test2'"
+        ) in flat
+
+    def test_impair_report_names_the_resolved_netdev(self) -> None:
+        report = ImpairReport(
+            link_id="lnk-abc",
+            applied=[
+                AppliedPlacement(
+                    Placement("test1", "eth2", FlowDirection.A_TO_B, resolved=True),
+                    ImpairmentParams(delay_ms=50.0),
+                ),
+            ],
+        )
+        with (
+            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.link.manage.impair_link", AsyncMock(return_value=report)),
+        ):
+            result = runner.invoke(link_app, ["impair", "edge", "--delay", "50"])
+        assert result.exit_code == 0, result.output
+        assert "impaired lnk-abc a->b on test1/eth2 (resolved): delay 50ms" in result.output
 
 
 class TestScopedCli:
@@ -798,7 +896,7 @@ class TestCheckCommand:
 
     def test_check_refusal_exits_1_with_hint(self) -> None:
         report = _check_report(
-            refusal="'edge' has no named interface",
+            refusal="'edge' is otto's own path to the bed",
             refusal_hint="declare this link in lab.json with an interface on each endpoint",
         )
         with (
@@ -808,7 +906,7 @@ class TestCheckCommand:
             result = runner.invoke(link_app, ["check", "edge"])
         assert result.exit_code == 1, result.output
         assert "cannot check link lnk-abc" in result.output
-        assert "no named interface" in result.output
+        assert "own path to the bed" in result.output
         assert "declare this link in lab.json" in result.output
 
     def test_check_report_writes_json_only_when_asked(self, tmp_path, monkeypatch) -> None:
@@ -862,7 +960,7 @@ class TestCheckCommand:
         the same `LinkCheckReport` JSON shape the success path writes."""
         dest = tmp_path / "out.json"
         report = _check_report(
-            refusal="'edge' has no named interface",
+            refusal="'edge' is otto's own path to the bed",
             refusal_hint="declare this link in lab.json with an interface on each endpoint",
         )
         with (
@@ -873,7 +971,7 @@ class TestCheckCommand:
         assert result.exit_code == 1, result.output
         assert dest.exists()
         payload = json.loads(dest.read_text())
-        assert payload["result"]["refusal"] == "'edge' has no named interface"
+        assert payload["result"]["refusal"] == "'edge' is otto's own path to the bed"
         assert str(dest) in result.output
 
     def test_check_dry_run_with_report_writes_nothing_and_says_so(self, tmp_path) -> None:
@@ -897,7 +995,7 @@ class TestCheckCommand:
         write nothing: the dry run measured nothing, refusal or not."""
         dest = tmp_path / "out.json"
         report = _check_report(
-            refusal="'edge' has no named interface",
+            refusal="'edge' is otto's own path to the bed",
             refusal_hint="declare this link in lab.json with an interface on each endpoint",
         )
         with (
@@ -1066,27 +1164,27 @@ class TestDryRunRendering:
     def test_a_sweep_that_previews_nothing_still_says_it_was_dry(self) -> None:
         """The vacuous shape: a dry sweep whose output is byte-identical to a real one.
 
-        Every IMPLICIT link is structurally refused, so on a lab that declares
-        none the whole sweep lands in `skipped` and previews nothing. A banner
+        Every hop edge to the local host is structurally refused, so on a lab
+        of hop-less hosts the whole sweep lands in `skipped` and previews nothing. A banner
         gated on `sweep.planned` having content then falls through to
         `repaired 0 link(s)` — true, mute, and indistinguishable from the real
         sweep asserted below, which is the exact shape this commit exists to
         remove.
         """
-        bare = Link(
-            a=LinkEndpoint(host="test1", ip="10.10.201.11"),
+        local = Link(
+            a=LinkEndpoint(host="local", ip="10.10.200.1"),
             b=LinkEndpoint(host="test2", ip="10.10.202.12"),
-            name="bare-edge",
+            name="to-local",
         )
-        dry = self._dry_invoke(_bed(link=bare)[0], ["repair", "--all"])
+        dry = self._dry_invoke(_bed(link=local)[0], ["repair", "--all"])
         assert dry.exit_code == 0, dry.output
         assert "dry run" in dry.output
         assert "repaired 0 link(s)" not in dry.output
-        assert "no endpoint names an interface" in dry.output, (
+        assert "local host as an endpoint" in dry.output, (
             "the skip itself is lab data and must still be reported"
         )
 
-        with active_context(_bed(link=bare)[0]):
+        with active_context(_bed(link=local)[0]):
             real = runner.invoke(link_app, ["repair", "--all"])
         assert "repaired 0 link(s)" in real.output, (
             "the control: without it, a renderer that had lost the success line "

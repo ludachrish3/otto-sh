@@ -31,6 +31,7 @@ from ..check.sweep import left_line, sweepable, swept_note
 from ..host.shell_quote import shell_operand
 from ..result import CommandResult
 from .placement import route_dev
+from .route import route_get_command
 
 NETNS_DIR = "/var/run/netns"
 """Where ``ip netns add`` puts each namespace's file (a symlink into ``/run`` on
@@ -258,7 +259,7 @@ async def sweep_stale(host: Any) -> SweepResult:
 
 def route_command(sb: Sandbox) -> str:
     """Ask the host which device reaches *sb*'s namespace address: it must be *sb*'s own veth."""
-    return f"ip route get {sb.ns_ip}"
+    return route_get_command(sb.ns_ip)
 
 
 @dataclass(frozen=True)

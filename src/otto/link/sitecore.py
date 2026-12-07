@@ -207,6 +207,24 @@ async def _ensure_protection(
     ensure_queue_length(host, site.netdev, 0 if info is None else info.qlen)
 
 
+async def ensure_site_allowed(
+    host: Any,
+    impairer: LinkImpairer,
+    site: Site,
+    selector: Selector | None,
+    protection: "ProtectedTraffic | None",
+) -> None:
+    """Run every refusal a change of *site* can meet before anything changes; change nothing.
+
+    The selector capability, then the refusals *protection* brings. A caller
+    changing several sites runs this for all of them first, so a refusal on
+    one never comes after another was changed.
+    """
+    if selector is not None:
+        ensure_selector_capable(host, impairer)
+    await _ensure_protection(host, impairer, site, selector, protection)
+
+
 def _target_guard(read: Guard | None, wanted: Guard | None) -> Guard | None:
     """Return the guard a change builds: what the live tree holds, grown by what is wanted.
 
@@ -597,7 +615,7 @@ async def _impair_selector(
     )
 
 
-async def impair_site(
+async def impair_site(  # noqa: PLR0913 - one change, every part keyword-only
     host: Any,
     impairer: LinkImpairer,
     site: Site,
@@ -609,6 +627,7 @@ async def impair_site(
     on_prior: Callable[[ScopedState], None],
     launch: Launch,
     protection: "ProtectedTraffic | None" = None,
+    checked: bool = False,
 ) -> SiteRecord:
     """Impair *site* with *params* (merge-read-modify-replace, verified); return what was verified.
 
@@ -625,11 +644,11 @@ async def impair_site(
 
     With *protection*, the change is built behind a guard: the one the live
     tree holds, grown by the one *protection* asks for. A refused request
-    changes nothing, and leaves a running timer running.
+    changes nothing, and leaves a running timer running. *checked* means the
+    caller already ran :func:`ensure_site_allowed` for this site.
     """
-    if selector is not None:
-        ensure_selector_capable(host, impairer)
-    await _ensure_protection(host, impairer, site, selector, protection)
+    if not checked:
+        await ensure_site_allowed(host, impairer, site, selector, protection)
     await cancel_site_timers(host, site, selector=selector)
     state = await read_site(host, impairer, site)
     ensure_not_foreign(host, site.netdev, state)

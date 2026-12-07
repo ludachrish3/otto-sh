@@ -448,11 +448,13 @@ cleared nothing (see
 A link otto tried and failed to repair is a failure, as usual.
 
 **A link that could never have been impaired is not a decline at all.**
-`repair_all` files those in the same bucket — every implicit hop edge is one,
-since they carry no named interface — and `cleanup` drops them before
-reporting, asking the same pure `impairment_refusal` predicate `otto link list`
-prints its reasons from, so they never appear in `cleanup`'s `Skipped`
-message.
+`repair_all` files those in the same bucket (an implicit edge to the local
+host is one), and `cleanup` drops them before reporting, asking the same
+pure `impairment_refusal` predicate `otto link list` prints its reasons
+from, so they never appear in `cleanup`'s `Skipped` message. A link with an
+end whose route otto could not look up is different: otto could not tell
+whether it is clean, so `cleanup` counts it as not repaired (see
+[When the route moves](../link/repair.md#when-the-route-moves)).
 
 **The tunnel reap is owner-agnostic and verified.** It finds tunnels by
 scanning every `has_bash` host for otto's process tag, so a tunnel left behind
@@ -734,10 +736,15 @@ Three things about that are contracts rather than styling:
 - **It costs device work.** Bare `otto run status` counts products and
   nothing else. `--full` adds a netem read per impairable link and a process
   scan per `has_bash` host — the same reads the `clean` ensure step makes.
-  Links otto refuses to impair get no row at all, such as every implicit
-  hop edge. A refused link is never read, so there is no state to show; `cleanup` names
+  Links otto refuses to impair get no row at all, such as a hop edge to the
+  local host. A refused link is never read, so there is no state to show; `cleanup` names
   the scan-found refusals in its own `Skipped` message. A lab with no link
-  otto can impair has no `impairments` section at all.
+  otto can impair has no `impairments` section at all. A link with an end
+  whose route otto could not look up, and an impairment of otto's that no
+  link places (see
+  [Impairments no link places](../link/list.md#impairments-no-link-places)),
+  each show as `unknown`, not clean. So does a host otto could not fully
+  read while looking for such impairments.
 
 The install answer still prints after the cleanliness line: `lab is installed`
 (exit `0`), `lab is uninstalled` (exit `1`) or `lab is partially installed`

@@ -56,17 +56,19 @@ def test_an_endpoint_on_the_local_host_is_refused() -> None:
     assert "path to the bed" in (impairment_refusal(lab=LAB, link=link) or "")
 
 
-def test_an_endpoint_without_a_named_interface_is_refused() -> None:
-    """The other implicit shape: a hop edge between two real hosts."""
+def test_an_endpoint_without_a_named_interface_is_not_refused_from_lab_data() -> None:
+    """The other implicit shape: a hop edge between two real hosts.
+
+    Its ends name no interface, so the route each host names places them.
+    Lab data alone has no refusal for it; a route that names no netdev is
+    refused by the read, with the host named.
+    """
     link = _link(
         LinkEndpoint(host="test4"),
         LinkEndpoint(host="zephyr37-fat"),
         provenance=Provenance.IMPLICIT,
     )
-    refusal = impairment_refusal(lab=LAB, link=link) or ""
-    assert "no named interface" in refusal
-    assert "test4" in refusal
-    assert "zephyr37-fat" in refusal
+    assert impairment_refusal(lab=LAB, link=link) is None
 
 
 def test_an_in_path_link_is_not_judged_on_interfaces() -> None:
@@ -110,37 +112,26 @@ def test_the_predicate_agrees_with_the_placement_layer() -> None:
         b=LinkEndpoint(host="zephyr37-fat"),
         provenance=Provenance.IMPLICIT,
     )
-    assert impairment_refusal(lab=LAB, link=hop_link) is not None
-    ensure_not_local_link(hop_link)  # ...and here it is not the local rule.
+    assert impairment_refusal(lab=LAB, link=hop_link) is None
+    ensure_not_local_link(hop_link)
+    # The link alone cannot place it: only the lab or the route can.
     with pytest.raises(ValueError, match="not impairable"):
         endpoint_placements(hop_link, _BOTH)
 
 
-def test_a_half_interfaced_link_is_refused_only_in_the_bare_direction() -> None:
-    """`endpoint_placements` refuses PER DIRECTION, so a link between one
-    interfaced host and one bare host is dead for `--all` and alive for
-    `impair --from <the interfaced end>`.
+def test_a_half_interfaced_link_is_impairable_in_both_directions() -> None:
+    """The bare end is placed by route, so lab data refuses neither direction.
 
-    A direction-blind predicate would call this link unimpairable, which is a
-    lie in the exact direction a user would reach for — and it would drop the
-    id from anything that filters on the predicate.
+    The link alone still places only the interfaced end: the other is left
+    for the route lookup.
     """
     half = _link(
         LinkEndpoint(host="test1", interface="eth1"),
         LinkEndpoint(host="test2"),
     )
     assert impairment_refusal(lab=LAB, link=half, directions={FlowDirection.A_TO_B}) is None
+    assert impairment_refusal(lab=LAB, link=half, directions={FlowDirection.B_TO_A}) is None
+    assert impairment_refusal(lab=LAB, link=half) is None
     endpoint_placements(half, {FlowDirection.A_TO_B})
-
-    refusal = impairment_refusal(lab=LAB, link=half, directions={FlowDirection.B_TO_A})
-    assert refusal is not None
-    assert "test2" in refusal
-    assert "test1" not in refusal
     with pytest.raises(ValueError, match="not impairable"):
         endpoint_placements(half, {FlowDirection.B_TO_A})
-
-    # ...and the default is both, which is what `list` and a bare `impair` ask.
-    assert impairment_refusal(lab=LAB, link=half) == impairment_refusal(
-        lab=LAB, link=half, directions=_BOTH
-    )
-    assert impairment_refusal(lab=LAB, link=half) is not None

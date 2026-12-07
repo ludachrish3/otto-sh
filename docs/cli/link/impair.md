@@ -54,6 +54,10 @@ impaired uplink a->b on test2/eth0: loss 100%
   exempt on test2/eth0: TCP source port 22, ARP, DHCP (UDP 67, 68), ICMP destination-unreachable, IPv4 packets with options
 ```
 
+An end on a host that declares no interfaces is placed on the netdev the
+route to the other end names, and its row says `(resolved)`. See
+[Which interface otto impairs](index.md#which-interface-otto-impairs).
+
 ## Both directions and the RTT math
 
 By default `impair` places the **same** merged parameters independently on

@@ -1265,3 +1265,85 @@ async def test_link_check_two_sandbox_runs_at_once_on_one_host_both_pass(impair_
     finally:
         hosts = [watcher, *second_lab.hosts.values()]
         await asyncio.gather(*(h.close() for h in hosts), return_exceptions=True)
+
+
+# ---------------------------------------------------------------------------
+# An end with no interface, placed by the route on the data path
+# ---------------------------------------------------------------------------
+
+
+_UNNAMED_DELAY_MS = 30.0
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_unnamed_end_resolved_by_route_on_data_path(impair_lab: Lab) -> None:
+    """A link whose ends name no interface, on hosts that declare none, lands on the VLAN.
+
+    The module's lab declares each host's VLAN interface, which the lab rule
+    would use, so this test builds a lab of its own: test1 and test3 built
+    WITHOUT ``interfaces``. The VLAN devices are ``impair_lab``'s. Each end's
+    far address is on VLAN 100, so ``ip route get`` names ``eth1.100`` on both
+    hosts, never the mgmt ``eth1``. A small delay only: other modules share
+    these hosts.
+    """
+    bare_lab = Lab(name="impair_e2e_unnamed_ends")
+    test1 = make_host(_TEST1, term="ssh", transfer="scp", log=LogMode.QUIET)
+    test3 = make_host(_TEST3, term="ssh", transfer="scp", log=LogMode.QUIET)
+    for host in (test1, test3):
+        assert not getattr(host, "interfaces", None), f"{host.id} must declare no interfaces"
+        bare_lab.add_host(host)
+    link = Link(
+        a=LinkEndpoint(host=_TEST1, ip=_TEST1_VLAN_IP),
+        b=LinkEndpoint(host=_TEST3, ip=_TEST3_VLAN100_IP),
+        name="bare-vlan",
+    )
+    bare_lab.links.append(link)
+    try:
+        report = await impair_link(
+            bare_lab, ident="bare-vlan", params=ImpairmentParams(delay_ms=_UNNAMED_DELAY_MS)
+        )
+        try:
+            described = sorted(a.placement.describe() for a in report.applied)
+            assert described == [
+                f"{_TEST1}/{_VLAN100_DEV} (resolved)",
+                f"{_TEST3}/{_VLAN100_DEV} (resolved)",
+            ], described
+
+            for host in (test1, test3):
+                shown = await exec_own(
+                    host,
+                    f"tc qdisc show dev {_VLAN100_DEV}",
+                    timeout=_HOST_CMD_TIMEOUT,
+                    log=LogMode.QUIET,
+                )
+                assert parse_qdisc_show(shown.output) is not None, (host.id, shown.output)
+                assert "6f74:" in shown.output, (host.id, shown.output)
+
+            # The lab also holds the links otto derives for these hosts, so the
+            # declared one is picked by name.
+            states = await read_link_states(bare_lab)
+            (state,) = [s for s in states if s.link.name == "bare-vlan"]
+            assert state.unresolved == {}, state.unresolved
+            for direction in (FlowDirection.A_TO_B, FlowDirection.B_TO_A):
+                dstate = state.by_direction[direction]
+                assert dstate is not None, f"{direction.value} unreadable"
+                assert dstate.whole == ImpairmentParams(delay_ms=_UNNAMED_DELAY_MS), dstate
+                assert dstate.placement is not None
+                assert dstate.placement.resolved, dstate.placement
+                assert dstate.placement.netdev == _VLAN100_DEV, dstate.placement
+        finally:
+            repaired = await repair_link(bare_lab, ident="bare-vlan")
+        assert repaired.unresolved == [], repaired.unresolved
+        assert sorted(p.describe() for p in repaired.cleared) == described, repaired
+
+        for host in (test1, test3):
+            shown = await exec_own(
+                host,
+                f"tc qdisc show dev {_VLAN100_DEV}",
+                timeout=_HOST_CMD_TIMEOUT,
+                log=LogMode.QUIET,
+            )
+            assert parse_qdisc_show(shown.output) is None, (host.id, shown.output)
+            assert "6f74:" not in shown.output, (host.id, shown.output)
+    finally:
+        await asyncio.gather(test1.close(), test3.close(), return_exceptions=True)

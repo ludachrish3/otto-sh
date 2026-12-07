@@ -198,3 +198,9 @@ id = "skill-install-check"
 ask = "How do I check in CI that my project's otto agent skills match the installed otto?"
 answers = ["cli/skill", "setup/ai-agents"]
 source = "#970"
+
+[[task]]
+id = "link-end-no-interface"
+ask = "My lab host lists no interfaces. Can otto still impair a link to it, and which interface does it pick?"
+answers = ["cli/link/index", "configuration/lab/links"]
+source = "#596"

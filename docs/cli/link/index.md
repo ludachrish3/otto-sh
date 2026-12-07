@@ -106,6 +106,104 @@ flagged. `list`, `repair --all`, `otto run cleanup` and
 `otto run status --full` treat a link with no flagged host as not impairable
 and never contact its hosts. See {doc}`../../configuration/lab/host-fields` for the field.
 
+(link-end-interface)=
+
+## Which interface otto impairs
+
+Each direction of an endpoint link is impaired on the interface of the end
+it leaves from. otto picks that interface in this order:
+
+1. The interface the link's end names in `lab.json`.
+2. The host's one interface, when its `interfaces` map declares exactly one.
+3. When the host declares no interfaces, the netdev that
+   `ip route get <the other end's address>` names on that host.
+
+So a link to a host that lists no interfaces can still be impaired. The
+links otto derives from `hop` name no interface, so a `hop` connection
+between two `netem_capable` hosts is impairable too.
+
+When the other end's address is not on a network the host is directly
+connected to, the route usually names the host's default-route interface.
+That is often the interface otto logs in through, so otto impairs it behind
+the guard (see {doc}`safety`). To pick the interface yourself, declare
+`interfaces` on the link's hosts.
+
+A netdev found by the route is marked `(resolved)`. The report shows it as
+`host/netdev (resolved)`:
+
+```text
+impaired lnk-abc a->b on test1/eth2 (resolved): delay 50ms
+```
+
+`otto link list` shows the end as `host@netdev (resolved)`:
+
+```text
+edge  test1@eth2 (resolved) <-> test2@eth2 (resolved)  via -  a->b: delay 50ms  b->a: -
+```
+
+A resolved interface follows the same rules as a named one. If otto
+depends on it, for example because the route to the other end is the
+host's management interface, otto impairs it behind a guard or refuses (see
+{doc}`safety`). A `hop` connection carries otto's own path to the host
+behind it, so otto guards it.
+
+The route is read when the command runs, not stored. A route that changes
+between `impair` and `repair` can leave an impairment that `repair` does not
+find; see [When the route moves](repair.md#when-the-route-moves). To avoid
+this, declare `interfaces` on the host (see
+{doc}`../../configuration/lab/network-interfaces`).
+
+### When otto cannot pick
+
+otto never guesses. When it cannot tell which netdev to use, it refuses
+and says to declare `interfaces` on the host. Each refusal is one sentence:
+
+- The other end's `ip` is a hostname. otto asks the host for no lookup.
+
+  ```text
+  'h1' declares no interface and otto cannot look up the route to 'h2' at h2.lab.example: it is a hostname; declare interfaces on 'h1'
+  ```
+
+- The other end's `ip` is an IPv6 address. The guard reads IPv4 only, so
+  otto does not place an end by an IPv6 route.
+
+  ```text
+  'h1' declares no interface and the address of 'h2', 2001:db8::2, is IPv6, which otto does not place by route; declare interfaces on 'h1'
+  ```
+
+- The lookup named no device. It failed, or it named several devices
+  for one route, and otto does not pick one of them.
+
+  ```text
+  'h1' declares no interface and 'ip route get 10.0.0.2' gave no device there; declare interfaces on 'h1'
+  ```
+
+- The route is loopback: the other end's address is on this host.
+
+  ```text
+  'h1' declares no interface and the route to 'h2' at 10.0.0.2 is loopback; declare interfaces on 'h1'
+  ```
+
+- The other end has no `ip`, or a loopback one (a port-forwarded host), and
+  otto cannot learn the address its session on that host arrives at, for
+  example because that host is not `netem_capable`. If that host does not
+  answer, otto reports it as unreachable instead.
+
+  ```text
+  'test1' declares no interface and 'test2' has no address otto can route to; declare interfaces on 'test1'
+  ```
+
+- A `hop` connection's end is on a host that declares several interfaces.
+  otto cannot tell which one the connection uses. Declare the link in
+  `lab.json`'s `links` section with the interface it uses (see
+  {ref}`lab-links`). `impair` and a dry run refuse it. `repair` reports
+  that end as not placed and still clears the other end, and `otto link
+  list` shows it as `unknown`.
+
+  ```text
+  host 'test1': ambiguous interface, specify one of: eth1, eth2; declare the link with the interface it uses
+  ```
+
 ## Project scope
 
 `impair` and `check` are scoped ({ref}`project-scope-hosts`): a link with an
@@ -163,7 +261,13 @@ What each command shows:
   `--port` against an impairer that has no selector support, and the
   `--expire` [bash refusal](impair.md#--expire-auto-clearing) — which in a real run only
   fires *after* that placement's qdisc mutation has been applied and rolled
-  back.
+  back. An end placed by the route has no netdev yet, so it reads
+  `<route netdev>`, and a `not checked:` line says the lookup was not run:
+
+  ```text
+    would: a->b on test1/<route netdev>: tc qdisc replace dev '<route netdev>' root handle 6f74: netem delay 50ms
+    not checked: a->b on test1: interface not checked: it is resolved from 'ip route get 10.10.210.12' on the host, which a dry run does not run
+  ```
 - **`repair`** — the same placements, with each clear marked `only if`: whether
   a netdev carries anything to clear is a device read. It never prints
   `cleared …, timers cancelled N`; that line is three measurements.

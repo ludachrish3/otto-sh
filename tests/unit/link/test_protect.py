@@ -12,7 +12,7 @@ from otto.host.options import ConsoleOptions, SshOptions, TelnetOptions
 from otto.host.os_profile import copy_host
 from otto.host.unix_host import UnixHost
 from otto.labs.loader import Lab
-from otto.link import protect
+from otto.link import protect, route
 from otto.link.hostio import LinkCommandFailedError
 from otto.link.params import Guard
 from otto.link.placement import parse_ip6_addr, parse_ip_addr, parse_ip_link
@@ -262,6 +262,7 @@ class TestLegs:
         monkeypatch.setattr(server, "session_ends", ends)
         reads = _Reads({"ip -o link show": LINKS, "ip route get": f"{CLIENT} dev eth0\n"})
         monkeypatch.setattr(protect, "exec_read", reads)
+        monkeypatch.setattr(route, "exec_read", reads)
         found = await protected_traffic(lab, server, "eth0", addr_output=ADDR)
         assert found.refusal is not None
         assert "otto cannot tell the port of the console of 'dev'" in found.refusal
@@ -282,6 +283,7 @@ class TestLegs:
         addr = ADDR + "8: eth6    inet 192.168.1.12/24 scope global eth6\\  x\n"
         reads = _Reads({"ip -o link show": LINKS, "ip route get": f"{CLIENT} dev eth0\n"})
         monkeypatch.setattr(protect, "exec_read", reads)
+        monkeypatch.setattr(route, "exec_read", reads)
         found = await protected_traffic(lab, server, "eth0", addr_output=addr)
         assert found.refusal is None
         assert (LegKind.CONSOLE_LISTENER, 7001) in _kinds(found.legs)
@@ -300,6 +302,7 @@ class TestLegs:
         monkeypatch.setattr(h1, "session_ends", ends)
         reads = _Reads({"ip -o link show": LINKS})
         monkeypatch.setattr(protect, "exec_read", reads)
+        monkeypatch.setattr(route, "exec_read", reads)
         found = await protected_traffic(None, h1, "eth1", addr_output=ADDR)
         assert reads.sent == ["ip -o link show"]
         assert found.guard == Guard(source_ports=frozenset({22}))
@@ -547,6 +550,7 @@ class TestProtectedTraffic:
             }
         )
         monkeypatch.setattr(protect, "exec_read", reads)
+        monkeypatch.setattr(route, "exec_read", reads)
 
         found = await protected_traffic(lab, hop, "eth1")
 
@@ -576,6 +580,7 @@ class TestProtectedTraffic:
             }
         )
         monkeypatch.setattr(protect, "exec_read", reads)
+        monkeypatch.setattr(route, "exec_read", reads)
         leg = _dial_leg(address="g2.lab.example", family=None, port=22)
 
         facts = await gather_host_facts(object(), [leg], _session(), known=_facts())
@@ -595,6 +600,7 @@ class TestProtectedTraffic:
         h1 = _telnet("h1", "10.0.0.2")
         reads = _Reads({"ip -o link show": LINKS})
         monkeypatch.setattr(protect, "exec_read", reads)
+        monkeypatch.setattr(route, "exec_read", reads)
         found = await protected_traffic(None, h1, "eth0", addr_output=ADDR)
         assert reads.sent == ["ip -o link show"]
         assert found.guard == Guard(source_ports=frozenset({2323}))
@@ -623,6 +629,7 @@ class TestProtectedTraffic:
         monkeypatch.setattr(h1, "session_ends", ends)
         reads = _Reads({"ip -o link show": LINKS, "ip route get": f"{CLIENT} dev eth0\n"})
         monkeypatch.setattr(protect, "exec_read", reads)
+        monkeypatch.setattr(route, "exec_read", reads)
         found = await protected_traffic(None, h1, "eth0", addr_output=ADDR)
         assert found.guard == Guard(source_ports=frozenset({22}))
 
@@ -649,3 +656,40 @@ def test_guard_describe_lists_ports_then_the_fixed_exemptions() -> None:
         "ICMP destination-unreachable",
         "IPv4 packets with options",
     ]
+
+
+class TestRawRouteAnswers:
+    """Raw ``ip route get`` answers, read by the one lookup and judged by protect."""
+
+    @staticmethod
+    async def _judged(monkeypatch: pytest.MonkeyPatch, answer: str, leg: Leg, netdev: str) -> Any:
+        reads = _Reads({"ip route get": answer})
+        monkeypatch.setattr(route, "exec_read", reads)
+        facts = await gather_host_facts(object(), [leg], _session(), known=_facts())
+        return facts, judge("h1", netdev, [leg], facts, _session())
+
+    @pytest.mark.asyncio
+    async def test_a_gateway_route_names_its_device(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        answer = "10.1.0.5 via 10.0.0.1 dev eth0 src 10.0.0.9 uid 0\n    cache\n"
+        facts, on_eth0 = await self._judged(monkeypatch, answer, _dial_leg(), "eth0")
+        assert facts.routes == {"10.1.0.5": "eth0"}
+        assert on_eth0.guard == Guard(destination_ports=frozenset({2222}))
+        _, on_eth1 = await self._judged(monkeypatch, answer, _dial_leg(), "eth1")
+        assert on_eth1.guard is None
+
+    @pytest.mark.asyncio
+    async def test_a_local_route_leaves_by_loopback(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        answer = "local 10.1.0.5 dev lo table local src 10.0.0.9 uid 0\n    cache\n"
+        facts, on_eth1 = await self._judged(monkeypatch, answer, _dial_leg(), "eth1")
+        assert facts.routes == {"10.1.0.5": "lo"}
+        assert on_eth1.guard is None
+        assert on_eth1.refusal is None
+
+    @pytest.mark.asyncio
+    async def test_an_ipv6_answer_refuses_its_device(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        answer = "2001:db8::5 from :: via fe80::1 dev eth0 proto ra src 2001:db8::9 metric 1024\n"
+        leg = _dial_leg(address="2001:db8::5", family=6)
+        facts, on_eth0 = await self._judged(monkeypatch, answer, leg, "eth0")
+        assert facts.routes == {"2001:db8::5": "eth0"}
+        assert on_eth0.refusal is not None
+        assert "arrives over IPv6" in on_eth0.refusal

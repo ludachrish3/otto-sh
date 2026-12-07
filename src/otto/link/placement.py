@@ -9,7 +9,7 @@ traffic a placement's interface must keep unimpaired is decided in
 
 import enum
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from ipaddress import IPv4Interface, IPv6Interface, ip_address, ip_interface
 from typing import Any
 
@@ -47,6 +47,13 @@ class Placement:
     host_id: str
     netdev: str
     direction: FlowDirection
+    resolved: bool = False
+    """True when *netdev* came from a route lookup, not the lab."""
+
+    def describe(self) -> str:
+        """Return ``host/netdev``, with `` (resolved)`` when it came from a route lookup."""
+        where = f"{self.host_id}/{self.netdev}"
+        return f"{where} (resolved)" if self.resolved else where
 
 
 def parse_ip_addr(output: str) -> dict[str, list[IPv4Interface]]:
@@ -137,9 +144,15 @@ def stacked_below(netdev: str, upper: str, links: dict[str, LinkInfo]) -> bool:
 
 
 def route_dev(output: str) -> str | None:
-    """Read the device ``ip route get`` names (``… dev <name> …``); ``None`` if it names none."""
+    """Read the device ``ip route get`` names (``… dev <name> …``).
+
+    ``None`` when it names none, or more than one (a multipath answer): otto
+    never picks one device of several.
+    """
     fields = output.split()
-    return fields[fields.index("dev") + 1] if "dev" in fields[:-1] else None
+    if fields[:-1].count("dev") != 1:
+        return None
+    return fields[fields.index("dev") + 1]
 
 
 def origin_end(link: Link, direction: FlowDirection) -> LinkEndpoint:
@@ -246,7 +259,8 @@ def unnamed_origins(link: Link, directions: Collection[FlowDirection]) -> list[F
     """Return the *directions* whose origin endpoint names no interface, ``a->b`` first.
 
     Endpoint mode places each direction on its origin endpoint's interface,
-    so these are the directions endpoint mode has no placement for.
+    so these are the directions the link alone has no placement for: the
+    host's interfaces, or its route, place them.
     """
     return [
         d
@@ -300,27 +314,26 @@ def impairment_refusal(
     """Why *link* cannot be impaired in *directions*, or ``None`` if it can.
 
     It words the same predicates the placement resolvers raise on
-    (:func:`local_role`, :func:`first_unflagged_host` and
-    :func:`unnamed_origins`), so the rule can be ASKED rather than only
-    discovered by catching the ValueError — lab data only, no await, no
-    host command, so it is callable from a table renderer.
+    (:func:`local_role` and :func:`first_unflagged_host`), so the rule can be
+    ASKED rather than only discovered by catching the ValueError. It reads lab
+    data only, with no await and no host command, so a table renderer can call it.
 
     It exists because "``find_link`` resolves it" and "a command can act on
-    it" are different questions, and the gap is not small: EVERY implicit link
-    fails here. ``implicit_links`` builds endpoints with no named interface,
-    and a hop-less host's edge goes to the local host — so an N-host lab
-    resolves at least N ids that no command can act on, whatever it declares.
-    Answering that from a docstring cost one wrong turn already; answering it
-    from a function means ``otto link list`` can print the reason, and any
-    future caller gets the same answer as the placement layer instead of its
-    own approximation.
+    it" are different questions: a hop-less host's implicit edge goes to the
+    local host, so a lab resolves ids that no command can act on, whatever it
+    declares. Answering that from a function means ``otto link list`` can
+    print the reason, and any future caller gets the same answer as the
+    placement layer instead of its own approximation.
 
-    *directions* is not decoration: :func:`~otto.link.placement.endpoint_placements`
-    refuses per
-    direction, so a link between one interfaced host and one bare host is
-    refused for ``--all`` yet impairable with ``--from`` the interfaced end.
-    Dropping the parameter would make this predicate say "never" about a link
-    ``impair`` accepts.
+    An end that names no interface is not refused here. Its host's one
+    declared interface places it, or the route toward the other end does
+    (:func:`otto.link.route.resolve_unnamed_end`), and a route that names no
+    netdev is refused by the read, which only a host can answer.
+
+    *directions* is not decoration: the ``netem_capable`` rule is judged per
+    direction, on the origin of each direction asked for, so a link between
+    one flagged host and one unflagged host is refused for ``--all`` yet
+    impairable with ``--from`` the flagged end.
 
     After the local-host rule, every placement host must be marked
     ``netem_capable`` in *lab* (:func:`first_unflagged_host`): the origin of
@@ -359,38 +372,66 @@ def _local_reason(link: Link) -> str | None:
 def structural_refusal(
     *, link: Link, directions: Collection[FlowDirection] = BOTH_DIRECTIONS
 ) -> str | None:
-    """Return the link-shape half of :func:`impairment_refusal`: local host, unnamed origin.
+    """Return the link-shape half of :func:`impairment_refusal`: the local host.
 
     Decided from the link alone, with no lab: what makes a link one no
     command can act on whatever its hosts declare. :func:`impairment_refusal`
-    asks it after the ``netem_capable`` rule.
+    asks it after the ``netem_capable`` rule. An end that names no interface
+    is not refused here: its host's interfaces, or the route to the other
+    end, place it.
     """
-    local = _local_reason(link)
-    if local is not None:
-        return local
-    if link.impair:
-        return None
-    unnamed = unnamed_origins(link, directions)
-    if unnamed:
-        hosts = ", ".join(repr(origin_end(link, d).host) for d in unnamed)
-        return f"{hosts} has no named interface"
-    return None
+    del directions  # every link shape is judged alike in each direction
+    return _local_reason(link)
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class EndpointPlan:
+    """Endpoint mode from the link alone: the named placements, and the ends left to the host."""
+
+    placements: list[Placement]
+    unnamed: list[FlowDirection]
+    """Directions whose origin declares no interface. The live half places them."""
+    refused: dict[FlowDirection, str] = field(default_factory=dict)
+    """Directions otto cannot place from lab data, each with the sentence saying why."""
+
+
+def endpoint_plan(link: Link, directions: Collection[FlowDirection]) -> EndpointPlan:
+    """Split *directions* into placements on a named origin interface and unnamed origins.
+
+    Each direction lands on its ORIGIN endpoint's interface, ``a->b`` first.
+    """
+    placements: list[Placement] = []
+    unnamed: list[FlowDirection] = []
+    for direction in (FlowDirection.A_TO_B, FlowDirection.B_TO_A):
+        if direction not in directions:
+            continue
+        end = origin_end(link, direction)
+        if end.interface is None:
+            unnamed.append(direction)
+        else:
+            placements.append(Placement(end.host, end.interface, direction))
+    return EndpointPlan(placements=placements, unnamed=unnamed)
+
+
+def unnamed_end_error(link: Link, direction: FlowDirection) -> str:
+    """Return the sentence a caller that cannot place an unnamed end raises."""
+    return (
+        f"link {link.id!r}: endpoint {origin_end(link, direction).host!r} has no named "
+        "interface — not impairable (spec §4)"
+    )
 
 
 def endpoint_placements(link: Link, directions: Collection[FlowDirection]) -> list[Placement]:
-    """Endpoint mode: each direction lands on its ORIGIN endpoint's interface."""
-    unnamed = unnamed_origins(link, directions)
-    if unnamed:
-        raise ValueError(
-            f"link {link.id!r}: endpoint {origin_end(link, unnamed[0]).host!r} has no named "
-            "interface — not impairable (spec §4)"
-        )
-    out: list[Placement] = []
-    for direction in (FlowDirection.A_TO_B, FlowDirection.B_TO_A):
-        if direction in directions:
-            end = origin_end(link, direction)
-            out.append(Placement(end.host, end.interface or "", direction))
-    return out
+    """Endpoint mode from the link alone: each direction lands on its ORIGIN endpoint's interface.
+
+    An origin that names no interface raises: only the lab and the host can
+    place it (:func:`otto.link.resolve.lab_endpoint_plan`).
+    """
+    plan = endpoint_plan(link, directions)
+    if plan.unnamed:
+        raise ValueError(unnamed_end_error(link, plan.unnamed[0]))
+    return plan.placements
 
 
 def inpath_placements(

@@ -25,6 +25,12 @@ impaired uplink a->b on test2/eth0: loss 100%
 (see {doc}`list`). An interface that otto does not depend on gets no guard
 and no `exempt` row.
 
+The same holds for an interface otto found by route, on a host that
+declares no interfaces (see
+[Which interface otto impairs](index.md#which-interface-otto-impairs)). When
+the route to the other end leaves by the management interface, that
+interface is guarded or refused like a named one.
+
 ### What stays unimpaired
 
 On an interface with a guard, these packets are not impaired:
@@ -93,8 +99,9 @@ when an `--expire` timer clears it, or when the last parameter is cleared.
 
 ## Refusals
 
-otto refuses to impair in these cases. Each refusal happens before any host
-is changed, and the CLI exits 1.
+otto refuses to impair in these cases. otto checks every end of the link
+for refusals before it changes any host or cancels any timer, and the CLI
+exits 1.
 
 On the link, from lab data alone (a dry run makes these too):
 
@@ -115,6 +122,10 @@ On the link, from lab data alone (a dry run makes these too):
   ```
 
 On the interface, from what otto reads on the host:
+
+- An end names no interface, its host declares none, and otto cannot tell
+  which netdev the route to the other end uses. Each case and its sentence
+  are in [When otto cannot pick](index.md#when-otto-cannot-pick).
 
 - A root qdisc that otto did not create:
 

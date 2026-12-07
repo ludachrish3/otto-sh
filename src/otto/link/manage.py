@@ -56,22 +56,31 @@ from .params import (
 from .placement import (
     ADDR_SHOW_COMMAND,
     BOTH_DIRECTIONS,
+    LINK_SHOW_COMMAND,
+    EndpointPlan,
     FlowDirection,
     Placement,
+    far_end,
     impairment_refusal,
     inpath_placements,
+    is_netem_capable,
     lab_host,
+    origin_end,
     parse_ip_addr,
+    parse_ip_link,
+    placement_host_ids,
 )
 from .protect import ProtectedTraffic, protected_traffic
-from .resolve import has_no_flagged_host, lab_placements
+from .resolve import has_no_flagged_host, lab_endpoint_plan
+from .route import LOOPBACK_NETDEV, resolve_unnamed_end, route_get_command, route_target
 from .sentinel import timer_sentinel
-from .site import SiteOwner, site_of
+from .site import Site, SiteOwner, site_of
 from .sitecore import (
     _target_guard,
     cancel_all_timers,  # noqa: F401 — re-bound for the bed reap and tests that import it from here
     cancel_site_timers,
     clear_site,
+    ensure_site_allowed,
     exempt_of,
     impair_site,
     launch_whole_timer,
@@ -192,6 +201,11 @@ class RepairReport:
     outside: list[Placement] = dc_field(default_factory=list)
     """The placements on a host this lab scope does not load (#695)."""
 
+    unresolved: list[str] = dc_field(default_factory=list)
+    """One sentence per end whose host declares no interface and whose route
+    named no netdev, so nothing was cleared there. Like :attr:`unreachable`,
+    these set the exit code, since otto did not look at that end."""
+
 
 @final
 @dataclass(frozen=True, slots=True)
@@ -213,15 +227,15 @@ class RepairAllReport:
     command that errored, a clear that did not take. These set the exit code."""
 
     skipped: list[str] = dc_field(default_factory=list)
-    """``"<link id>: <why>"`` per link otto DECLINED to touch — neither endpoint
-    names an interface, a local link, a foreign qdisc.
+    """``"<link id>: <why>"`` per link otto DECLINED to touch, such as a local
+    link or a foreign qdisc.
 
     Reported rather than merely skipped: this bucket used to be a bare
     ``continue``, so ``repair --all`` against a link carrying a foreign qdisc
     printed ``repaired 0 link(s)`` and exited 0, saying nothing about the one
-    link it had refused. Naming them is verbose on a lab full of implicit
-    links (every one lands here) and that is the accepted cost — a sweep that
-    silently does nothing is the worse failure."""
+    link it had refused. Naming them is verbose on a lab of hop-less hosts
+    (each one's edge to the local host lands here) and that is the accepted
+    cost. A sweep that silently does nothing is the worse failure."""
 
     planned: list[RepairReport] = dc_field(default_factory=list)
     """One entry per link a ``--dry-run`` sweep PREVIEWED; every one carries a
@@ -237,8 +251,9 @@ class RepairAllReport:
     """``True`` when this sweep contacted nothing; see :attr:`RepairReport.plan`.
 
     NOT derivable from ``bool(planned)``, which is why it is recorded
-    separately. On a lab whose links are ALL structurally refused — every
-    implicit link is, so an N-host lab with no declared links is exactly this —
+    separately. On a lab whose links are ALL structurally refused (every hop
+    edge to the local host is, so a lab of hop-less hosts with no declared
+    links is exactly this),
     a dry-run sweep files every one under :attr:`skipped` and previews nothing,
     and a renderer keying off :attr:`planned` would fall through to
     ``repaired 0 link(s)``: output byte-identical to a real sweep, which is the
@@ -293,7 +308,7 @@ class LinkState:
     """Per-direction shape; ``None`` = that direction's host couldn't be read."""
 
     impairable: bool = True
-    """``False`` when the link structurally can't be impaired (refusal/unnamed/etc)."""
+    """``False`` when the link structurally can't be impaired (a local link, an unflagged host)."""
 
     unreachable: bool = False
     """``True`` when at least one placement host couldn't be reached to read state."""
@@ -348,6 +363,12 @@ class LinkState:
 
     Appended for the same reason :attr:`refusal` was — see above."""
 
+    unresolved: dict[FlowDirection, str] = dc_field(default_factory=dict)
+    """Per direction whose origin declares no interface and whose route named
+    no netdev, the sentence saying so. That direction is unknown. It is not
+    clean, and not a reason to call the link unimpairable. Appended for the
+    same reason :attr:`refusal` was."""
+
     @property
     def read_failed(self) -> bool:
         """True when any direction's read failed on a reachable host."""
@@ -357,9 +378,9 @@ class LinkState:
 def find_link(*, lab: Any, ident: str) -> Link:
     """Resolve *ident* (a link id or its ``name``) against ``lab.static_links()``.
 
-    Resolving is NOT the same as being actionable, and the gap is wide: every
-    IMPLICIT link resolves here and none can be impaired (no named interface,
-    or an endpoint on the local host). Ask
+    Resolving is NOT the same as being actionable: every IMPLICIT link
+    resolves here, and a hop-less host's edge to the local host can never be
+    impaired. Ask
     :func:`~otto.link.placement.impairment_refusal` before assuming a resolved
     link can be acted on — a completer that offered everything this accepts
     would offer mostly guaranteed errors.
@@ -497,6 +518,15 @@ class ResolvedPlacements:
     protection: dict[Placement, ProtectedTraffic] = dc_field(default_factory=dict)
     """Empty for a clear and for a read, since only a change asks what to protect."""
 
+    unresolved: dict[FlowDirection, str] = dc_field(default_factory=dict)
+    """Per direction whose origin declares no interface and whose route gave no
+    netdev, the sentence saying so. Only a clear and a read get here. A change
+    refuses instead."""
+
+    unreachable: dict[FlowDirection, str] = dc_field(default_factory=dict)
+    """Per direction whose origin host did not answer the route lookup, the
+    error. Only a clear and a read get here. A change raises instead."""
+
 
 async def _resolve_placements(
     lab: Any,
@@ -505,20 +535,30 @@ async def _resolve_placements(
     *,
     clearing: bool = False,
     protect: bool = True,
+    lookups: dict[str, str | None] | None = None,
 ) -> ResolvedPlacements:
     """Endpoint or in-path placements for *link*, and what each must keep unimpaired (spec §9).
 
     ``ensure_not_local_link`` runs before any host is touched, then the
-    ``netem_capable`` gate (:func:`~otto.link.resolve.lab_placements`), so a
+    ``netem_capable`` gate (:func:`~otto.link.resolve.lab_endpoint_plan`), so a
     host without the flag is never sent a command. Then, in-path mode fetches
-    the middlebox's addresses to place directions on the facing netdev;
-    endpoint mode needs no such fetch. Finally, for a call that changes
-    state, :func:`~otto.link.protect.protected_traffic` answers for every
-    placement which traffic it must keep unimpaired, once per host and
-    netdev, reusing each host's address table. Its refusal is not raised
-    here: it travels with the placement to
-    :func:`~otto.link.sitecore.impair_site`, which raises it before anything
-    on the host changes.
+    the middlebox's addresses to place directions on the facing netdev.
+    Endpoint mode places each direction on the interface lab data gives its
+    origin, or, when the origin's host declares none, on the netdev the route
+    toward the far end names (:func:`~otto.link.route.resolve_unnamed_end`).
+    Finally, for a call that changes state,
+    :func:`~otto.link.protect.protected_traffic` answers for every placement
+    which traffic it must keep unimpaired, once per host and netdev, reusing
+    each host's address table. Its refusal is not raised here: it travels
+    with the placement to :func:`~otto.link.sitecore.impair_site`, which
+    raises it before anything on the host changes.
+
+    A change refuses an end the route cannot place with
+    :func:`~otto.link.route.declare_interfaces_refusal`'s sentence, before
+    any change, and lets a host that does not answer raise. A clear and a
+    read keep going instead: such an end is filed in
+    :attr:`ResolvedPlacements.unresolved` or
+    :attr:`ResolvedPlacements.unreachable`, and the other end is placed.
 
     *clearing* marks a call that REMOVES state rather than creating it.
     Clearing a qdisc cannot degrade the path otto reaches a host through, so
@@ -526,16 +566,23 @@ async def _resolve_placements(
     ``ensure_not_local_link`` still applies (otto does not run ``tc`` on its
     own machine), and the impairer's foreign-qdisc refusal still applies at
     the read. *protect* ``False`` is a read: it asks nothing either.
+    *lookups* holds the route answers already read in this operation.
     """
     outputs: dict[str, str] = {}
-    placements = lab_placements(lab, link, directions, clearing=clearing)
-    if placements is None:
+    plan = lab_endpoint_plan(lab, link, directions, clearing=clearing)
+    tolerant = clearing or not protect
+    if plan is None:
         middlebox = lab_host(lab, link.impair or "")
         outputs[link.impair or ""] = (await _exec(middlebox, _ADDR_SHOW_COMMAND)).output
         table = parse_ip_addr(outputs[link.impair or ""])
-        placements = inpath_placements(link, link.impair or "", table, directions)
-    if clearing or not protect:
-        return ResolvedPlacements(placements=placements)
+        placed = ResolvedPlacements(
+            placements=inpath_placements(link, link.impair or "", table, directions)
+        )
+    else:
+        placed = await place_endpoints(lab, link, plan, tolerant=tolerant, lookups=lookups)
+    if tolerant:
+        return placed
+    placements = placed.placements
     protection: dict[Placement, ProtectedTraffic] = {}
     judged: dict[tuple[str, str], ProtectedTraffic] = {}
     for placement in placements:
@@ -551,6 +598,53 @@ async def _resolve_placements(
     return ResolvedPlacements(placements=placements, protection=protection)
 
 
+_DIRECTION_ORDER = list(FlowDirection)
+
+
+async def place_endpoints(
+    lab: Any,
+    link: Link,
+    plan: EndpointPlan,
+    *,
+    tolerant: bool,
+    lookups: dict[str, str | None] | None = None,
+) -> ResolvedPlacements:
+    """Place *plan*'s named ends as given and each unnamed end on the netdev its route names.
+
+    The one place an endpoint plan becomes placements, for every caller that
+    may ask a host. Not *tolerant* (a change, or ``otto link check``): an end
+    the route cannot place raises its refusal, and a host that does not
+    answer raises. *tolerant* (a clear or a read): those ends are filed in
+    :attr:`ResolvedPlacements.unresolved` and
+    :attr:`ResolvedPlacements.unreachable`, and the other ends are placed. A
+    dry run's backstop always propagates. Placements come back ``a->b`` first.
+    """
+    if plan.refused and not tolerant:
+        raise ValueError(next(iter(plan.refused.values())))
+    placements = list(plan.placements)
+    unresolved: dict[FlowDirection, str] = dict(plan.refused)
+    unreachable: dict[FlowDirection, str] = {}
+    for direction in plan.unnamed:
+        try:
+            end = await resolve_unnamed_end(lab, link, direction, lookups=lookups)
+        except LinkNotMeasuredError:
+            raise
+        except (RuntimeError, ValueError) as e:
+            if not tolerant:
+                raise
+            unreachable[direction] = str(e)
+            continue
+        if end.netdev is None:
+            if not tolerant:
+                raise ValueError(end.refusal)
+            unresolved[direction] = end.refusal or ""
+            continue
+        host_id = origin_end(link, direction).host
+        placements.append(Placement(host_id, end.netdev, direction, resolved=True))
+    placements.sort(key=lambda p: _DIRECTION_ORDER.index(p.direction))
+    return ResolvedPlacements(placements=placements, unresolved=unresolved, unreachable=unreachable)
+
+
 def _expire_refusal_context(sentinel: str | None = None) -> str:
     """Build the ``attempted=`` text for the ``daemon-launch`` refusal — ONE home.
 
@@ -562,7 +656,7 @@ def _expire_refusal_context(sentinel: str | None = None) -> str:
     refused" before any of the rest.
 
     *sentinel* is omitted only by the in-path planner, which has no netdev to
-    build one from (:func:`_planned_placements` explains why) and so cannot
+    build one from (:func:`planned_placements` explains why) and so cannot
     name the tag without inventing it.
     """
     tag = f" tagged {sentinel!r}" if sentinel is not None else ""
@@ -736,39 +830,78 @@ def _inpath_unresolved(link: Link) -> str:
     )
 
 
-def _planned_placements(
+def planned_placements(
     lab: Any, link: Link, directions: frozenset[FlowDirection], *, clearing: bool = False
-) -> list[Placement] | None:
+) -> EndpointPlan | None:
     """Placements a dry run can name, or ``None`` when only a device could say.
 
-    The pure half of :func:`_resolve_placements`, and the split between the two
+    The pure half of ``_resolve_placements``, and the split between the
     modes is the sharpest constraint on this whole feature:
 
-    * ENDPOINT mode is pure. :func:`~otto.link.placement.endpoint_placements`
-      reads the DECLARED ``link.a.interface`` / ``link.b.interface``, so a dry
-      run names host and netdev exactly, with no approximation.
-    * IN-PATH mode is not. :func:`~otto.link.placement.inpath_placements`
-      subnet-matches the middlebox's live address table to find the netdev
-      facing each endpoint, so a dry run cannot resolve a single placement and
-      must SAY that. Guessing is not available and neither is the old
-      behaviour, which raised ``'mb' has no interface on 'x's subnet`` — a real
-      sentence about a fabricated measurement, and the wrong story for the
-      actual cause.
+    * ENDPOINT mode with named ends is pure.
+      :func:`~otto.link.resolve.lab_endpoint_plan` reads the DECLARED
+      interfaces, so a dry run names host and netdev exactly, with no
+      approximation.
+    * An end whose host declares no interface is placed by the route the
+      host names, which a dry run does not ask. It comes back in
+      :attr:`~otto.link.placement.EndpointPlan.unnamed`, and the plan says it
+      was not checked (:func:`unchecked_route`).
+    * IN-PATH mode is not pure either. The middlebox's live address table
+      names the netdev facing each endpoint, so a dry run cannot resolve a
+      single placement and must SAY that. Guessing is not available and
+      neither is the old behaviour, which raised ``'mb' has no interface on
+      'x's subnet``: a real sentence about a fabricated measurement.
 
-    Both go through :func:`~otto.link.resolve.lab_placements`, which refuses a local
-    link, and then a placement host not marked ``netem_capable``, before
-    anything else: it needs no device, so a dry run refuses for the same
-    reason and with the same message a real run does. *clearing* is the
-    repair's mode, as in :func:`_resolve_placements`.
+    All go through :func:`~otto.link.resolve.lab_endpoint_plan`, which refuses
+    a local link, and then a placement host not marked ``netem_capable``,
+    before anything else: it needs no device, so a dry run refuses for the
+    same reason and with the same message a real run does. An unnamed end
+    whose far address otto could never ask for (a hostname, an IPv6
+    address) is refused here too, as a real impair refuses it. *clearing* is
+    the repair's mode, as in ``_resolve_placements``.
     """
-    placements = lab_placements(lab, link, directions, clearing=clearing)
-    if placements is None:
+    plan = lab_endpoint_plan(lab, link, directions, clearing=clearing)
+    if plan is None:
         # Resolves the middlebox so a lab-data error (a link naming a host that
         # is not in the lab, or one outside the run's scope) is still the loud
         # ValueError a real run raises, rather than being lost behind "could
         # not be resolved".
         lab_host(lab, link.impair or "")
-    return placements
+        return None
+    if not clearing:
+        if plan.refused:
+            raise ValueError(next(iter(plan.refused.values())))
+        for direction in plan.unnamed:
+            refusal = route_target(link, direction).refusal
+            if refusal is not None:
+                raise ValueError(refusal)
+    return plan
+
+
+ROUTE_NETDEV = "<route netdev>"
+"""What a dry run shows in place of a netdev the route would name."""
+
+
+def unchecked_route(link: Link, direction: FlowDirection) -> str:
+    """Return the plan line saying an unnamed end's interface was not checked."""
+    destination = route_target(link, direction).destination
+    asked = destination or f"<the address of {far_end(link, direction).host}>"
+    return (
+        f"{direction.value} on {origin_end(link, direction).host}: interface not checked: it is "
+        f"resolved from '{route_get_command(asked)}' on the host, which a dry run does not run"
+    )
+
+
+def route_placeholders(link: Link, plan: EndpointPlan) -> list[Placement]:
+    """Return the plan's placements, each unnamed end on :data:`ROUTE_NETDEV`."""
+    placements = [
+        *plan.placements,
+        *(
+            Placement(origin_end(link, d).host, ROUTE_NETDEV, d, resolved=True)
+            for d in plan.unnamed
+        ),
+    ]
+    return sorted(placements, key=lambda p: _DIRECTION_ORDER.index(p.direction))
 
 
 def _plan_one_placement(
@@ -853,8 +986,8 @@ def _plan_impair(
     """
     would: list[str] = []
     unchecked: list[str] = []
-    placements = _planned_placements(lab, link, directions)
-    if placements is None:
+    plan = planned_placements(lab, link, directions)
+    if plan is None:
         middlebox = lab_host(lab, link.impair or "")
         impairer = _impairer_for(middlebox)
         if selector is not None:
@@ -864,7 +997,8 @@ def _plan_impair(
         unchecked.append(_inpath_unresolved(link))
         unchecked.append(_UNCHECKED_TIMERS_AND_VERIFY)
         return DryRunPlan(would, unchecked)
-    for placement in placements:
+    unchecked.extend(unchecked_route(link, d) for d in plan.unnamed)
+    for placement in route_placeholders(link, plan):
         host = lab_host(lab, placement.host_id)
         impairer = _impairer_for(host)
         if selector is not None:
@@ -911,8 +1045,8 @@ def _plan_repair(lab: Any, link: Link, *, selector: Selector | None) -> DryRunPl
     """
     would: list[str] = []
     unchecked: list[str] = []
-    placements = _planned_placements(lab, link, _BOTH, clearing=True)
-    if placements is None:
+    plan = planned_placements(lab, link, _BOTH, clearing=True)
+    if plan is None:
         middlebox = lab_host(lab, link.impair or "")
         impairer = _impairer_for(middlebox)
         if selector is not None:
@@ -920,7 +1054,9 @@ def _plan_repair(lab: Any, link: Link, *, selector: Selector | None) -> DryRunPl
         unchecked.append(_inpath_unresolved(link))
         unchecked.append(_UNCHECKED_TIMER_COUNT)
         return DryRunPlan(would, unchecked)
-    for placement in placements:
+    unchecked.extend(f"{d.value}: {why}" for d, why in plan.refused.items())
+    unchecked.extend(unchecked_route(link, d) for d in plan.unnamed)
+    for placement in route_placeholders(link, plan):
         host = lab_host(lab, placement.host_id)
         impairer = _impairer_for(host)
         where = f"{placement.host_id}/{placement.netdev}"
@@ -1016,6 +1152,18 @@ async def impair_link(
         )
     resolved = await _resolve_placements(lab, link, directions)
 
+    # Every refusal of every placement is raised here, before the first host
+    # changes and before any timer is cancelled.
+    for placement in resolved.placements:
+        host = lab_host(lab, placement.host_id)
+        await ensure_site_allowed(
+            host,
+            _impairer_for(host),
+            site_of(placement),
+            selector,
+            resolved.protection[placement],
+        )
+
     applied: list[AppliedPlacement] = []
     rollback_entries: list[_RollbackEntry] = []
     try:
@@ -1040,6 +1188,7 @@ async def impair_link(
                 ),
                 launch=_launch_through_daemon,
                 protection=protection,
+                checked=True,
             )
             applied.append(
                 AppliedPlacement(
@@ -1098,33 +1247,80 @@ async def repair_link(
     of aborting the call. A repair that cannot see one end must still clear
     the other — otherwise the end it CAN reach is stranded by the end it
     cannot.
+
+    An end whose host declares no interface is cleared on the netdev its
+    route names now, and only there. When the route names no netdev the end
+    is filed in :attr:`RepairReport.unresolved`, and when its host does not
+    answer the lookup, in :attr:`RepairReport.unreachable`; the other end is
+    cleared either way. An impairment left on a netdev the route no longer
+    names is not found here: ``otto link list`` reports it
+    (:func:`unaccounted_sites`).
     """
     link = find_link(lab=lab, ident=ident)
     directions = resolve_directions(link, None)
     if is_dry_run():
         return RepairReport(link.id, plan=_plan_repair(lab, link, selector=selector))
-    placements = (await _resolve_placements(lab, link, directions, clearing=True)).placements
+    resolved = await _resolve_placements(lab, link, directions, clearing=True)
 
     cleared: list[Placement] = []
-    unreachable: list[str] = []
+    unreachable: list[str] = [
+        f"{origin_end(link, d).host}: {why}" for d, why in resolved.unreachable.items()
+    ]
     outside: list[Placement] = []
+    failed: list[Exception] = []
     timers_cancelled = 0
-    for placement in placements:
+    for placement in resolved.placements:
         try:
             host = lab_host(lab, placement.host_id)
         except ValueError as e:
             unreachable.append(f"{placement.host_id}/{placement.netdev}: {e}")
             outside.append(placement)
             continue
-        impairer = _impairer_for(host)
         owner = SiteOwner(link.id, link.name or link.id, placement.direction.value)
-        outcome = await clear_site(host, impairer, site_of(placement), owner, selector=selector)
+        try:
+            impairer = _impairer_for(host)
+            outcome = await clear_site(host, impairer, site_of(placement), owner, selector=selector)
+        except Exception as e:  # noqa: BLE001 — each end is attempted; raised below
+            failed.append(e)
+            continue
         timers_cancelled += outcome.timers_cancelled
         if outcome.cleared:
             cleared.append(placement)
+    if failed:
+        raise _first_failure(failed)
     return RepairReport(
-        link.id, cleared, timers_cancelled, unreachable=unreachable, outside=outside
+        link.id,
+        cleared,
+        timers_cancelled,
+        unreachable=unreachable,
+        outside=outside,
+        unresolved=list(resolved.unresolved.values()),
     )
+
+
+def _first_failure(failed: list[Exception]) -> Exception:
+    """Return the error a repair raises after every end was attempted.
+
+    One failure is raised as it came. Several raise the first one's type,
+    its message followed by the others', so none is lost.
+    """
+    first = failed[0]
+    if len(failed) == 1:
+        return first
+    others = "; ".join(str(e) for e in failed[1:])
+    try:
+        combined = type(first)(f"{first}; also: {others}")
+    except TypeError:
+        return first
+    combined.__cause__ = first
+    return combined
+
+
+def _not_repaired(report: RepairReport) -> list[str]:
+    """Return why *report* leaves an end unexamined, other than an end outside the lab scope."""
+    outside = tuple(f"{p.host_id}/{p.netdev}: " for p in report.outside)
+    missed = [u for u in report.unreachable if not (outside and u.startswith(outside))]
+    return [*report.unresolved, *missed]
 
 
 def describe_out_of_scope(report: RepairReport) -> str:
@@ -1145,15 +1341,17 @@ async def repair_all(*, lab: "LabView") -> RepairAllReport:
     never impairs it, so there is nothing to decline. A link with one flagged
     end has that end cleared and the other left unasked.
 
-    A link that structurally can't be impaired (:class:`ValueError` — neither
-    endpoint names an interface, local-link, a FOREIGN qdisc otto did not
-    create) is SKIPPED and named: it was never impaired in the first place,
-    so a sweep has nothing to do about it, but a sweep that declines a link
-    must say so. A link whose repair fails for a live reason
-    (:class:`RuntimeError` — host down, command failed) is collected into
-    :attr:`~RepairAllReport.failures` instead of
-    aborting the rest. A link with an end on a host this lab scope does not
-    load has the ends it can see cleared and lands in
+    A link that structurally can't be impaired (:class:`ValueError`: a
+    local link, a FOREIGN qdisc otto did not create) is SKIPPED and named: it
+    was never impaired in the first place, so a sweep has nothing to do about
+    it, but a sweep that declines a link must say so. A link whose repair
+    fails for a live reason (:class:`RuntimeError`: host down, command
+    failed) is collected into :attr:`~RepairAllReport.failures` instead of
+    aborting the rest. So is a link with an end otto could not look at: an
+    end whose route named no netdev, or whose host did not answer the route
+    lookup. Its other end was cleared, but the link is not repaired. A link
+    with an end on a host this lab scope does not load has the ends it can
+    see cleared and lands in
     :attr:`~RepairAllReport.out_of_scope`, named but not a failure.
 
     Under ``--dry-run`` each link's preview lands in
@@ -1180,6 +1378,13 @@ async def repair_all(*, lab: "LabView") -> RepairAllReport:
         except RuntimeError as e:
             report.failures.append(f"{link.id}: {e}")
         else:
+            missed = _not_repaired(outcome)
+            if missed:
+                # An end otto could not look at is not repaired, whatever the
+                # other end's outcome: a sweep that counted it would report
+                # a clean lab over an impairment it never saw.
+                report.failures.append(f"{link.id}: {'; '.join(missed)}")
+                continue
             if outcome.outside:
                 # Not `repaired` (an end is still unexamined) and not `skipped`
                 # (the sweep DID act here): its own bucket, named in the output.
@@ -1190,7 +1395,9 @@ async def repair_all(*, lab: "LabView") -> RepairAllReport:
     return report
 
 
-async def read_link_state(lab: Any, link: Link) -> LinkState:
+async def read_link_state(
+    lab: Any, link: Link, *, lookups: dict[str, str | None] | None = None
+) -> LinkState:
     """Read one link's impairment state (what :func:`read_link_states` reads per link).
 
     Structural refusals, unreachable hosts and failed reads are reported as
@@ -1210,19 +1417,21 @@ async def read_link_state(lab: Any, link: Link) -> LinkState:
     ``otto link list`` has no ``try`` of its own.
 
     The structural question is ASKED first rather than only inferred from the
-    ValueError it would raise, because the two answers differ in the only way
-    a table cell cares about: the predicate names EVERY endpoint at fault and
-    nothing else, while ``endpoint_placements`` raises on the first one and
-    prefixes the link id already printed in the row. The ``except ValueError``
-    below still stands: an in-path placement is not structural, and only a
-    scan of the middlebox can find it. A read never asks what an interface
-    must keep unimpaired; the guard a tree holds is read off the tree.
+    ValueError it would raise, so the row says why in one sentence. The
+    ``except ValueError`` below still stands: an in-path placement is not
+    structural, and only a scan of the middlebox can find it. A read never
+    asks what an interface must keep unimpaired; the guard a tree holds is
+    read off the tree.
+
+    An end whose host declares no interface is read on the netdev its route
+    names now (*lookups* holds the answers this listing already read). An
+    end the route cannot place is not a refusal: the link stays impairable,
+    the other end is read, and that direction is unknown, with the reason in
+    :attr:`LinkState.unresolved`.
 
     ``_BOTH`` is spelled out rather than left to the predicate's default —
     same value, but the directions are what make the answer true: the
-    predicate refuses PER DIRECTION, and ``list`` reads both, so a
-    half-interfaced link is correctly reported unimpairable here while
-    ``impair --from <the interfaced end>`` still works.
+    predicate refuses PER DIRECTION, and ``list`` reads both.
 
     UNDER ``--dry-run`` THIS FUNCTION HAS NO SHORT-CIRCUIT OF ITS OWN, on
     purpose. :func:`impair_link` and :func:`repair_link` need one because they
@@ -1240,11 +1449,13 @@ async def read_link_state(lab: Any, link: Link) -> LinkState:
     if refusal is not None:
         return LinkState(link, {}, impairable=False, refusal=refusal)
     try:
-        placements = (await _resolve_placements(lab, link, _BOTH, protect=False)).placements
+        resolved = await _resolve_placements(lab, link, _BOTH, protect=False, lookups=lookups)
         by_direction: dict[FlowDirection, DirectionState | None] = {}
-        unreachable = False
+        unreachable = bool(resolved.unreachable)
         read_errors: dict[FlowDirection, str] = {}
-        for placement in placements:
+        for direction in resolved.unreachable:
+            by_direction[direction] = None
+        for placement in resolved.placements:
             host = lab_host(lab, placement.host_id)
             impairer = _impairer_for(host)
             try:
@@ -1295,6 +1506,7 @@ async def read_link_state(lab: Any, link: Link) -> LinkState:
             impairable=True,
             unreachable=unreachable,
             read_errors=read_errors,
+            unresolved=dict(resolved.unresolved),
         )
     except ValueError as e:
         # A refusal only a scan can find: an in-path link's placements are
@@ -1328,4 +1540,192 @@ async def read_link_states(lab: "LabView") -> list[LinkState]:
     can't hide the rest of the fleet's state from a caller like ``otto link
     list`` or a topology overlay.
     """
-    return [await read_link_state(lab, link) for link in lab.static_links()]
+    lookups: dict[str, str | None] = {}
+    return [await read_link_state(lab, link, lookups=lookups) for link in lab.static_links()]
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UnaccountedSite:
+    """A tree of otto's on a netdev no link's placement accounts for."""
+
+    host_id: str
+    netdev: str
+    kind: str
+    """The tree's kind as read, ``whole`` or ``scoped``, or ``clean`` for a guard left alone.
+
+    ``unread`` when the host could not be fully read, so a tree may be missing.
+    Then *netdev* names what was not read, or is empty when no netdev was."""
+    may_belong_to: list[str] = dc_field(default_factory=list)
+    """The links with an end on this host that otto could not place, which may own the tree."""
+    clear_command: str = dc_field(default="", compare=False)
+    """The command that removes the tree, as the host's impairer spells it."""
+    reason: str = dc_field(default="", compare=False)
+    """Why the host could not be fully read, for an ``unread`` item."""
+
+    def describe(self) -> str:
+        """Return the line ``otto link list`` prints for this site."""
+        if self.kind == UNREAD:
+            what = f" ({self.netdev})" if self.netdev else ""
+            return (
+                f"{self.host_id} could not be fully read for impairments no link "
+                f"places{what}: {self.reason}"
+            )
+        owner = (
+            "no link places there"
+            if not self.may_belong_to
+            else "may belong to "
+            + ", ".join(f"'{link_id}'" for link_id in self.may_belong_to)
+            + ", whose route otto could not resolve"
+        )
+        return (
+            f"{self.host_id}/{self.netdev} holds an impairment of otto's that {owner}: "
+            f"clear it with 'sudo {self.clear_command}' on {self.host_id}, "
+            "or declare interfaces on the link's hosts"
+        )
+
+
+UNREAD = "unread"
+"""The kind of an :class:`UnaccountedSite` saying a host could not be fully read."""
+
+
+def _is_ottos_tree(state: ScopedState) -> bool:
+    """Whether *state* is a tree otto wrote, recognisable on its own.
+
+    A whole root with otto's handle, otto's scoped layout, or a guarded root
+    left with no impairment. Never a legacy unmarked root, never foreign.
+    """
+    if state.kind == "whole":
+        return not state.legacy
+    if state.kind == "scoped":
+        return True
+    return state.kind == "clean" and state.guard is not None
+
+
+@final
+@dataclass(slots=True)
+class _HostClaims:
+    """What the lab's links say about one host: the netdevs placed there, and who is unsure."""
+
+    netdevs: set[str] = dc_field(default_factory=set)
+    unsure: list[str] = dc_field(default_factory=list)
+
+
+def _routed_hosts(states: list[LinkState]) -> set[str]:
+    """Return the hosts with an end placed by route, or one no route could place."""
+    hosts: set[str] = set()
+    for state in states:
+        for dstate in state.by_direction.values():
+            if dstate is not None and dstate.placement is not None and dstate.placement.resolved:
+                hosts.add(dstate.placement.host_id)
+        for direction in state.unresolved:
+            hosts.add(origin_end(state.link, direction).host)
+    return hosts
+
+
+def _unsure(claims: dict[str, _HostClaims], host_id: str, link_id: str) -> None:
+    claim = claims.setdefault(host_id, _HostClaims())
+    if link_id not in claim.unsure:
+        claim.unsure.append(link_id)
+
+
+async def _claims(
+    lab: Any, states: list[LinkState], hosts: set[str], lookups: dict[str, str | None]
+) -> dict[str, _HostClaims]:
+    """Return, per host in *hosts*, the netdevs the lab's links place there.
+
+    A link the listing read in full gives the placements it read. Any other
+    (refused for one unflagged end, or partly unread) is placed again
+    through the clearing resolution a repair uses, so a named end, an
+    in-path middlebox and a routed end all count. An end that cannot be
+    placed makes its link a possible owner.
+    """
+    claims: dict[str, _HostClaims] = {h: _HostClaims() for h in hosts}
+    for state in states:
+        link = state.link
+        if not set(placement_host_ids(link, _BOTH)) & hosts:
+            continue
+        read = [d for d in state.by_direction.values() if d is not None and d.placement]
+        if state.impairable and len(read) == len(_BOTH) and not state.unresolved:
+            placements = [d.placement for d in read if d.placement is not None]
+        else:
+            try:
+                resolved = await _resolve_placements(
+                    lab, link, _BOTH, clearing=True, lookups=lookups
+                )
+            except ValueError:
+                continue  # never impaired by otto: a local link, or no flagged host
+            except RuntimeError:
+                for host_id in placement_host_ids(link, _BOTH):
+                    _unsure(claims, host_id, link.id)
+                continue
+            placements = resolved.placements
+            for direction in [*resolved.unresolved, *resolved.unreachable]:
+                _unsure(claims, origin_end(link, direction).host, link.id)
+        for placement in placements:
+            claims.setdefault(placement.host_id, _HostClaims()).netdevs.add(placement.netdev)
+    return claims
+
+
+async def unaccounted_sites(lab: Any, states: list[LinkState]) -> list[UnaccountedSite]:
+    """Return otto's trees that no link places, on hosts with an end placed by route.
+
+    An end whose host declares no interface is placed where its route points
+    at the moment, so a route that moved since ``impair`` leaves a tree that
+    ``repair`` no longer finds. This finds it, to report it, never to clear
+    it. Only a ``netem_capable`` host with such an end is read: its netdevs
+    (``ip -o link show``), then each netdev no link of the lab places there.
+    A lab whose ends all name their interfaces is sent nothing, and a dry
+    run reads nothing. A read that fails does not hide the rest: the host
+    gets an item of kind :data:`UNREAD` saying what could not be read.
+    """
+    hosts = _routed_hosts(states)
+    if not hosts or is_dry_run():
+        return []
+    claims = await _claims(lab, states, hosts, {})
+    found: list[UnaccountedSite] = []
+    for host_id in sorted(hosts):
+        claim = claims[host_id]
+        try:
+            host = lab_host(lab, host_id)
+        except ValueError:
+            continue
+        if not is_netem_capable(host):
+            continue
+        impairer = _impairer_for(host)
+        if not (impairer.supports_selectors or impairer.supports_guard):
+            continue  # its read cannot tell otto's mark from a legacy root
+        try:
+            netdevs = parse_ip_link((await _exec(host, LINK_SHOW_COMMAND)).output)
+        except RuntimeError as e:
+            found.append(UnaccountedSite(host_id=host_id, netdev="", kind=UNREAD, reason=str(e)))
+            continue
+        unread: dict[str, str] = {}
+        for netdev in netdevs:
+            if netdev in claim.netdevs or netdev == LOOPBACK_NETDEV:
+                continue
+            try:
+                state = await read_site(host, impairer, Site(host_id, netdev))
+            except RuntimeError as e:
+                unread[netdev] = str(e)
+                continue
+            if _is_ottos_tree(state):
+                found.append(
+                    UnaccountedSite(
+                        host_id=host_id,
+                        netdev=netdev,
+                        kind=state.kind,
+                        may_belong_to=list(claim.unsure),
+                        clear_command=single_command(impairer, netdev, ScopedState.clean()),
+                    )
+                )
+        if unread:
+            found.append(
+                UnaccountedSite(
+                    host_id=host_id,
+                    netdev=", ".join(unread),
+                    kind=UNREAD,
+                    reason="; ".join(dict.fromkeys(unread.values())),
+                )
+            )
+    return found

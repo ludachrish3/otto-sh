@@ -73,7 +73,15 @@ from .judge import (
     judge_readback,
     judge_reorder,
 )
-from .manage import find_link, launch_clear_timer, resolve_directions
+from .manage import (
+    find_link,
+    launch_clear_timer,
+    place_endpoints,
+    planned_placements,
+    resolve_directions,
+    route_placeholders,
+    unchecked_route,
+)
 from .model import Link
 from .netem import NetEmImpairer
 from .params import FIRST_SELECTOR_BAND, ImpairmentParams, ScopedState, Selector
@@ -93,7 +101,7 @@ from .placement import (
 )
 from .probes import PingStats, pick_backend
 from .protect import protected_traffic
-from .resolve import lab_placements
+from .resolve import lab_endpoint_plan
 from .sandbox import (
     SUBNET,
     Sandbox,
@@ -576,13 +584,22 @@ class _Resolved:
     addresses: dict[Placement, str]
     unresolved: CommandResult | None = None
     """The middlebox's address-table read, when it failed: no placement is known."""
+    refusal: str | None = None
+    """Why an end with no interface cannot be placed, since its route named no netdev."""
 
 
 async def _placements(lab: Any, link: Link, directions: frozenset[FlowDirection]) -> _Resolved:
-    placements = lab_placements(lab, link, directions)
-    if placements is not None:
-        # Each direction lands on its ORIGIN endpoint, whose ip is on that netdev.
-        origins = {p: origin_end(link, p.direction) for p in placements}
+    plan = lab_endpoint_plan(lab, link, directions)
+    if plan is not None:
+        # The shared placement core: an end with no interface is placed on
+        # the netdev its route names, and refused when the route names none.
+        try:
+            placements = (await place_endpoints(lab, link, plan, tolerant=False)).placements
+        except ValueError as refused:
+            return _Resolved([], {}, refusal=str(refused))
+        # Each named direction lands on its ORIGIN endpoint, whose ip is on that
+        # netdev. A routed one's netdev may not carry that ip, so it gets none.
+        origins = {p: origin_end(link, p.direction) for p in placements if not p.resolved}
         return _Resolved(placements, {p: end.ip for p, end in origins.items() if end.ip})
     middlebox_id = link.impair or ""
     middlebox = lab_host(lab, middlebox_id)
@@ -604,8 +621,8 @@ def _dry_run_plan(
     lab: Any, link: Link, directions: frozenset[FlowDirection], features: list[str], *, live: bool
 ) -> list[str]:
     """Build the lines saying what a real run would do, from lab data alone."""
-    placements = lab_placements(lab, link, directions)
-    if placements is None:
+    plan = planned_placements(lab, link, directions)
+    if plan is None:
         middlebox = link.impair or ""
         lab_host(lab, middlebox)
         lines = [
@@ -614,7 +631,9 @@ def _dry_run_plan(
         wheres = dict.fromkeys(directions, f"{middlebox}/<resolved at run time>")
         host_ids = [middlebox]
     else:
+        placements = route_placeholders(link, plan)
         lines = [f"placement {p.direction.value} on {p.host_id}/{p.netdev}" for p in placements]
+        lines += [f"not checked: {unchecked_route(link, d)}" for d in plan.unnamed]
         wheres = {p.direction: f"{p.host_id}/{p.netdev}" for p in placements}
         host_ids = list(dict.fromkeys(p.host_id for p in placements))
     probing = any(f in rows.PROBE_ROWS for f in features)
@@ -732,6 +751,8 @@ async def check_link(
     if is_dry_run():
         return report([], dry_run_plan=_dry_run_plan(lab, link, directions, wanted, live=live))
     resolved = await _placements(lab, link, directions)
+    if resolved.refusal is not None:
+        return report([], refusal=resolved.refusal, refusal_hint=REFUSAL_HINT)
     if resolved.unresolved is not None:
         return report([_unresolved_host(link, wanted, resolved.unresolved, live=live)])
     by_host: dict[str, list[Placement]] = {}
