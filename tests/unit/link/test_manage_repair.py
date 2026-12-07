@@ -6,7 +6,6 @@ import pytest
 from otto.link.manage import (
     LinkCommandFailedError,
     LinkNotMeasuredError,
-    _cancel_timers,
     cancel_all_timers,
     read_link_states,
     repair_all,
@@ -16,6 +15,8 @@ from otto.link.model import Link, LinkEndpoint
 from otto.link.params import ImpairmentParams, Selector
 from otto.link.placement import BOTH_DIRECTIONS, FlowDirection, Placement, impairment_refusal
 from otto.link.sentinel import IMPAIR_PS_COMMAND, encode_impair_sentinel, encode_impair_sentinel_v3
+from otto.link.site import Site
+from otto.link.sitecore import cancel_site_timers
 from otto.result import CommandResult
 from tests.conftest import active_context
 
@@ -29,6 +30,8 @@ from .test_manage_impair import (
     QDISC_SCOPED_TWO,
     _bed,
 )
+
+SITE = Site("test1", "eth1.100")
 
 
 def _raise_on(host: object, needle: str, exc: BaseException) -> None:
@@ -146,25 +149,25 @@ class TestCancelTimersHygiene:
             raise ConnectionError("down")
 
         test1.exec = _boom  # type: ignore[method-assign]
-        assert await _cancel_timers(test1, LINK.id, "eth1.100") == 0
+        assert await cancel_site_timers(test1, SITE) == 0
 
     @pytest.mark.asyncio
     async def test_failed_scan_on_a_reachable_host_propagates(self) -> None:
         _lab, test1, *_ = _bed()
         test1.fail_on = IMPAIR_PS_COMMAND
         with pytest.raises(LinkCommandFailedError, match="test1"):
-            await _cancel_timers(test1, LINK.id, "eth1.100")
+            await cancel_site_timers(test1, SITE)
         with pytest.raises(LinkCommandFailedError, match="test1"):
             await cancel_all_timers(test1)
 
     @pytest.mark.asyncio
     async def test_cancel_all_is_the_scoped_cancel_with_every_timer_kept(self) -> None:
-        """One scan-and-kill: the scoped cancel takes its link's timers, the sweep takes all."""
+        """One scan-and-kill: the scoped cancel takes its netdev's timers, the sweep takes all."""
         _lab, test1, *_ = _bed()
         ours = encode_impair_sentinel(LINK.id, "eth1.100")
         other = encode_impair_sentinel("other-link", "eth2")
         test1.ps_text = f"  4242 05:00 {ours} -c sleep 600\n  4243 05:00 {other} -c sleep 600\n"
-        assert await _cancel_timers(test1, LINK.id, "eth1.100") == 1
+        assert await cancel_site_timers(test1, SITE) == 1
         assert test1.sudo_commands[-1] == "kill 4242"
         assert await cancel_all_timers(test1) == 2
         assert test1.sudo_commands[-1] == "kill 4242 4243"

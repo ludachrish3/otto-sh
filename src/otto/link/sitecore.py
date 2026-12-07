@@ -131,13 +131,16 @@ def ensure_selector_capable(host: Any, impairer: LinkImpairer) -> None:
 
 async def cancel_site_timers(
     host: Any,
-    link_id: str,
-    netdev: str,
+    site: Site,
     *,
     selector: Selector | None = None,
     everything: bool = False,
 ) -> int:
-    """Kill live expire-timers for (*link_id*, *netdev*) on *host*, scoped.
+    """Kill live expire-timers for *site*'s netdev on *host*, scoped.
+
+    A timer belongs to the interface it clears, not to the link that launched
+    it: two links that place on one netdev act on one tree, so the link named
+    in a timer's sentinel is a label and is not matched.
 
     ``everything=True`` reaps every whole-link AND per-selector timer (bare
     repair). Otherwise ``selector=None`` matches only whole-link timers
@@ -157,11 +160,10 @@ async def cancel_site_timers(
     so the only difference is that the failure now names the step that
     actually failed rather than the one after it.
     """
+    netdev = site.netdev
     return await _cancel_timers_matching(
         host,
-        lambda t: (
-            t.link_id == link_id and t.netdev == netdev and (everything or t.selector == selector)
-        ),
+        lambda t: t.netdev == netdev and (everything or t.selector == selector),
     )
 
 
@@ -443,7 +445,7 @@ async def impair_site(
     """
     if selector is not None:
         ensure_selector_capable(host, impairer)
-    await cancel_site_timers(host, owner.link_id, site.netdev, selector=selector)
+    await cancel_site_timers(host, site, selector=selector)
     state = await read_site(host, impairer, site)
     ensure_not_foreign(host, site.netdev, state)
     if selector is None and state.kind == "scoped":
@@ -496,7 +498,7 @@ async def clear_site(
     if selector is not None:
         ensure_selector_capable(host, impairer)
     timers_cancelled = await cancel_site_timers(
-        host, owner.link_id, netdev, selector=selector, everything=selector is None
+        host, site, selector=selector, everything=selector is None
     )
     state = await read_site(host, impairer, site)
     ensure_not_foreign(host, netdev, state)

@@ -14,7 +14,7 @@ from otto.link.model import Link, LinkEndpoint
 from otto.link.netem import NetEmImpairer
 from otto.link.params import ImpairmentParams, LinkImpairer, Selector
 from otto.link.placement import FlowDirection
-from otto.link.sentinel import IMPAIR_PS_COMMAND, encode_impair_sentinel_v3
+from otto.link.sentinel import IMPAIR_PS_COMMAND, encode_impair_sentinel_v3, timer_sentinel
 from otto.result import CommandResult, Results, Status
 from tests._fixtures.fleet import DoubleLab
 from tests.conftest import active_context
@@ -1672,3 +1672,65 @@ class TestLaunchClearTimer:
         launched = host.sudo_commands[-1]
         assert encode_impair_sentinel("otto-check-a1b2c3", "ocka1b2c3") in launched
         assert "sleep 5 && tc qdisc del dev ocka1b2c3 root" in launched
+
+
+SHARED = Link(
+    a=LinkEndpoint(host="test1", interface="eth1.100", ip="10.10.201.11"),
+    b=LinkEndpoint(host="test2", interface="eth1.200", ip="10.10.202.12"),
+    name="shared",
+)
+"""A second link that places on the same netdev of test1 as ``LINK``."""
+
+
+class TestATimerBelongsToItsInterface:
+    """An impairment cancels its interface's timer whichever link launched it."""
+
+    @pytest.mark.asyncio
+    async def test_a_bare_impair_kills_the_other_links_whole_timer_on_its_netdev(self) -> None:
+        lab, test1, _, _ = _bed()
+        lab.links.append(SHARED)
+        theirs = timer_sentinel(LINK.id, "eth1.100", None)
+        test1.ps_text = f"  4242 05:00 {theirs} -c sleep 600\n"
+        test1.qdisc_texts = [DELAY_50_TEXT, DELAY_50_TEXT]
+        await impair_link(
+            lab, ident="shared", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
+        )
+        assert "kill 4242" in test1.sudo_commands
+
+    @pytest.mark.asyncio
+    async def test_a_scoped_impair_kills_only_its_selectors_timer_whichever_link(self) -> None:
+        lab, test1, _, _ = _bed()
+        lab.links.append(SHARED)
+        mine = Selector(port=5201, proto="tcp")
+        same = timer_sentinel(LINK.id, "eth1.100", mine)
+        sibling = timer_sentinel(LINK.id, "eth1.100", Selector(port=53, proto="udp"))
+        test1.ps_text = f"  4242 05:00 {same} -c sleep 600\n  4243 05:00 {sibling} -c sleep 600\n"
+        merged_qdisc = QDISC_SCOPED_ONE.replace("delay 200ms", "delay 200ms loss 2%")
+        test1.qdisc_texts = [QDISC_SCOPED_ONE, merged_qdisc]
+        test1.filter_texts = [FILTER_SCOPED_ONE]
+        await impair_link(
+            lab,
+            ident="shared",
+            params=ImpairmentParams(loss_pct=2.0),
+            from_host="test1",
+            selector=mine,
+        )
+        assert "kill 4242" in test1.sudo_commands
+        assert not any("4243" in c for c in test1.sudo_commands)
+
+    @pytest.mark.asyncio
+    async def test_repair_cancels_every_timer_on_its_netdev(self) -> None:
+        lab, test1, _, _ = _bed()
+        lab.links.append(SHARED)
+        whole = timer_sentinel(LINK.id, "eth1.100", None)
+        scoped = timer_sentinel(LINK.id, "eth1.100", Selector(port=53, proto="udp"))
+        elsewhere = timer_sentinel(LINK.id, "eth2", None)
+        test1.ps_text = (
+            f"  4242 05:00 {whole} -c sleep 600\n"
+            f"  4243 05:00 {scoped} -c sleep 600\n"
+            f"  4244 05:00 {elsewhere} -c sleep 600\n"
+        )
+        test1.qdisc_texts = [DELAY_50_TEXT, ""]
+        await repair_link(lab, ident="shared")
+        assert "kill 4242 4243" in test1.sudo_commands
+        assert not any("4244" in c for c in test1.sudo_commands)
