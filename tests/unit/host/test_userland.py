@@ -66,6 +66,7 @@ _P_TIMEOUT_DASH_T = "timeout -t 1 true"
 # 1.21.1, and the applet is absent entirely on 1.16.1.
 _P_BASE64_SHORT = "echo aGk= | base64 -d"
 _P_BASE64_LONG = "echo aGk= | base64 --decode"
+_DECODE_PROBES = frozenset({_P_BASE64_SHORT, _P_BASE64_LONG})
 # `stat -c %s` works on every artifact measured; `stat --format=%s` is
 # rejected by every one of them, so the long spelling must never appear here.
 # `wc -c <` (redirect, not operand: the operand form appends the filename) is
@@ -448,7 +449,9 @@ class _Runner:
                 retcode=self._applet_retcode,
             )
         if cmd in self._works:
-            return _ok()
+            # A working decoder prints what it decoded: the base64 probe is
+            # judged on that text, not on the exit code alone (#1764).
+            return _ok("hi\n" if cmd in _DECODE_PROBES else "")
         return CommandResult(status=Status.Error, output="", retcode=self._fail_retcode)
 
 
@@ -1693,6 +1696,56 @@ async def test_a_transport_blip_never_becomes_a_measurement(caplog):
     # Everything the blip did not touch is still measured from the device.
     assert userland.timeout_style == "coreutils"
     _assert_debug_only(caplog)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "printed",
+    ["", "sh: base64: not found\n", "aGk=\n"],
+    ids=["nothing", "not-found", "undecoded"],
+)
+async def test_a_decode_that_exits_zero_without_printing_hi_is_absent(printed):
+    """A host with no ``base64`` was reported as ``-d`` (#1764): the exit code lied.
+
+    The decode probe is judged on its output. Each row's pipeline exits 0 on
+    both spellings yet never printed the decoded ``hi``, so no decoder ran and
+    ``base64_flag`` is a settled ``absent``, never a spelling otto would build
+    commands from.
+    """
+
+    class _ZeroExitDecoder(_Runner):
+        async def __call__(self, cmd, **kw):
+            if cmd in _DECODE_PROBES:
+                self.calls.append(cmd)
+                return CommandResult(status=Status.Success, output=printed, retcode=0)
+            return await super().__call__(cmd, **kw)
+
+    runner = _ZeroExitDecoder()
+    userland = Userland(UserlandOptions(), runner)
+    await userland.resolve()
+    assert userland.base64_flag == "absent"
+    assert userland.is_settled(name="base64_flag")
+    assert [c for c in runner.calls if c in _DECODE_PROBES] == [
+        _P_BASE64_SHORT,
+        _P_BASE64_LONG,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_decode_beside_shell_chatter_still_measures_the_flag():
+    """The ``hi`` line is the measurement; a session's other lines do not hide it."""
+
+    class _ChattyDecoder(_Runner):
+        async def __call__(self, cmd, **kw):
+            if cmd == _P_BASE64_SHORT:
+                self.calls.append(cmd)
+                out = "sh: warning: setlocale: LC_ALL: cannot change locale\r\nhi\r\n"
+                return CommandResult(status=Status.Success, output=out, retcode=0)
+            return await super().__call__(cmd, **kw)
+
+    userland = Userland(UserlandOptions(), _ChattyDecoder())
+    await userland.resolve()
+    assert userland.base64_flag == "-d"
 
 
 # (field, arms that never arrive, what a blip must answer, what the device says)

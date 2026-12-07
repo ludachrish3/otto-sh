@@ -981,15 +981,34 @@ class Userland:
         return "absent"
 
     async def _probe_base64(self) -> str | None:
-        short = await self._probe("echo aGk= | base64 -d")
+        short = await self._decodes("echo aGk= | base64 -d")
         if short:
             return "-d"
-        long = await self._probe("echo aGk= | base64 --decode")
+        long = await self._decodes("echo aGk= | base64 --decode")
         if long:
             return "--decode"
         if short is None or long is None:
             return None
         return "absent"
+
+    async def _decodes(self, cmd: str) -> bool | None:
+        """Report whether *cmd* decoded ``aGk=`` to ``hi``; ``None`` when it could not be asked.
+
+        A decode probe is judged on what it PRINTED, not on its exit code
+        alone (issue #1764): a host with no ``base64`` at all was reported as
+        ``-d``, so a zero exit had reached otto from a pipeline whose decoder
+        never ran. The decoded text cannot be produced without one, so a
+        line reading ``hi`` is the measurement, and a zero exit without one
+        is a no.
+        """
+        result = await self._send(cmd)
+        if result is None:
+            return None
+        # Any line, not the whole output: a session can carry a shell's own
+        # chatter (a locale warning) beside the answer.
+        return result.retcode == 0 and any(
+            line.strip() == "hi" for line in result.output.splitlines()
+        )
 
     async def _probe_stat(self) -> str | None:
         # Unlike elevation's, these arms are interchangeable — both answer with
