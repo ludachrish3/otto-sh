@@ -2,15 +2,74 @@ project
 =======
 
 The project package is the layer between a project's products and a one-line
-``otto run install``. :class:`otto.project.actions.ProjectActions` is what ONE
-project does to the lab — otto's owner-scoped defaults, or the subclass that project
-registered with :func:`otto.project.actions.register_project_actions` — and
-:mod:`otto.project.orchestrator` composes those actions across every configured
-project in dependency order, performing the host-global steps that belong to no
-project. The first-party options classes a project's override
-inherits (``InstallOptions`` and its five siblings) are exported from
-``otto.project``. :doc:`../cli/run/defaults` is the guide-level
-treatment, flag tables and all.
+``otto run install``. :class:`otto.project.ProjectActions` is what one
+project does to the lab: otto's defaults for the products and dev tools the
+project owns, or the subclass the project registered with
+:func:`otto.project.register_project_actions` to change a step. The
+module-level functions (``install``, ``uninstall``, ``status``,
+``ensure_installed`` and the rest) run those actions across every configured
+project in dependency order, together with the host-wide steps that belong
+to no project. The options classes an override takes (``InstallOptions`` and
+its six siblings) are exported here too.
+
+.. rubric:: Example
+
+Stop a service before the default uninstall runs, with a flag of its own:
+
+.. code-block:: python
+
+   # in an init module
+   from typing import Annotated
+
+   import typer
+
+   from otto import options
+   from otto.instructions import instruction
+   from otto.project import ProjectActions, UninstallOptions, register_project_actions
+   from otto.result import Result
+
+
+   @options
+   class WidgetUninstallOpts(UninstallOptions):
+       stop_timeout: Annotated[int, typer.Option(help="Seconds to wait for widgetd to stop.")] = 30
+
+
+   @register_project_actions
+   class WidgetActions(ProjectActions):
+       @instruction(options=WidgetUninstallOpts)
+       async def uninstall(self, opts: WidgetUninstallOpts) -> Result:
+           for host in self.ctx.all_hosts():
+               await host.run(f"timeout {opts.stop_timeout} systemctl stop widgetd", sudo=True)
+           return await super().uninstall(opts)
+
+From a script, bring the lab to the installed state, doing only the work its
+current state needs:
+
+.. code-block:: python
+
+   import asyncio
+
+   import otto
+   from otto.project import ensure_installed, status
+
+
+   async def main() -> None:
+       async with otto.open_context(lab="bench"):
+           result = await ensure_installed()
+           print(result.status, result.msg)
+           print((await status()).overall)
+
+
+   asyncio.run(main())
+
+.. rubric:: See also
+
+- :doc:`../cli/run/defaults`: the project instructions, with their flag
+  tables.
+- :doc:`../setup/project-instructions` and
+  :doc:`../setup/customizing-project-instructions`: using and overriding
+  them.
+- :doc:`../setup/defining-products-and-tools`: declaring what they install.
 
 .. Each field's rendered annotation is ``Annotated[bool, <OptionInfo object
    at 0x...>]`` -- an address-bearing repr no cross-reference can

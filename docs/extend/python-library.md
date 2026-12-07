@@ -102,7 +102,8 @@ async def collect_kernel_logs(dest: Path) -> None:
             (dest / f"{host.id}.dmesg").write_text(dmesg.output)
 
             copied = await host.get(Path("/var/log/messages"), dest / host.id)
-            copied.raise_for_status()
+            if not copied:
+                print(f"{host.id}: copying /var/log/messages failed: {copied.msg}")
 ```
 
 `run` and `exec` return results whose exit code, output and timeout mean the

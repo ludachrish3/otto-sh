@@ -1,107 +1,152 @@
 host.transfer
 =============
 
+This namespace is for authors of a file-transfer backend: the base classes
+otto's own ``scp``, ``sftp``, ``ftp``, ``nc``, ``shell``, ``console`` and
+``tftp`` backends build on, the registry a new backend joins with
+``register_transfer_backend``, and helpers for file modes and progress bars.
+It also states, once, the rules every backend follows when ``put`` and
+``get`` copy a directory tree or several files at once.
+
+.. rubric:: Example
+
+Validate a mode the way ``put(..., mode=...)`` does, then build the one
+``chmod`` a backend runs for a batch:
+
+.. code-block:: python
+
+   from pathlib import Path
+
+   from otto.host.transfer import chmod_command, parse_file_mode
+
+   parsed = parse_file_mode(value="755")
+   assert parsed.is_ok, parsed.msg      # "999" fails: digits must be 0-7
+   print(parsed.value)                  # 493, that is 0o755
+
+   print(chmod_command(mode=parsed.value, paths=[Path("/opt/app/run.sh"), Path("/opt/app/my tool")]))
+   # chmod 755 -- /opt/app/run.sh '/opt/app/my tool'
+
+Copy a directory tree to a host from a test, one file at a time:
+
+.. code-block:: python
+
+   from pathlib import Path
+
+   from otto.lab import get_host
+
+
+   async def test_config_tree_lands():
+       router = get_host("router1")
+       result = await router.put(Path("build/config"), Path("/opt/app"), recursive=True, concurrent=False)
+       assert result.is_ok, result.msg  # the files are now under /opt/app/config/
+
+.. rubric:: See also
+
+- :doc:`../../extend/extending-backends`: write and register a transfer
+  backend.
+- :doc:`../../cli/host/put` and :doc:`../../cli/host/get`: ``otto host put``
+  and ``otto host get``.
+- :doc:`../../configuration/host-options`: ``scp_options``, ``sftp_options``
+  and the other per-protocol options.
+
 .. _recursive-transfers:
 
 Recursive transfers
 --------------------
 
-``put`` and ``get`` transfer a directory tree when called with
-``recursive=True`` (``-r`` / ``--recursive`` on the CLI). Without the flag,
-a directory source handed to ``put`` is refused by name (the error names
-the offending path), on every backend, before any byte moves; ``get``
-cannot cheaply stat a remote source up front, so a directory handed to a
-non-recursive ``get`` fails with the backend's own error instead. The
-rules, stated once here and linked from everywhere else:
+``put`` and ``get`` copy a directory tree when called with
+``recursive=True`` (``-r`` or ``--recursive`` on the CLI). Without the flag,
+``put`` refuses a directory source before any byte moves, on every backend,
+and the error names the path. ``get`` cannot cheaply check a remote source
+first, so a directory handed to a non-recursive ``get`` fails with the
+backend's own error instead. The rules:
 
-* **Layout is ``cp -r``'s.** A source directory lands *under* ``dest_dir``
-  wearing its own name: ``put(Path("build"), Path("/opt"), recursive=True)``
-  produces ``/opt/build/...``. There is no rsync trailing-slash rule; to
-  transfer a directory's contents, pass the contents.
+* **The layout is ``cp -r``'s.** A source directory lands *under* ``dest_dir``
+  with its own name: ``put(Path("build"), Path("/opt"), recursive=True)``
+  produces ``/opt/build/...``. There is no rsync-style trailing-slash rule: to
+  copy a directory's contents, pass the contents.
 * **The result is nested.** The top-level ``value`` is keyed by each source
-  exactly as passed. A directory entry's own ``value`` maps each file's path
-  *relative to that directory* to its per-file outcome; the entry's status
-  is the first non-ok among them (``Skipped`` counts as ok), the same rule
-  the top level uses. A missing or unreadable source, a failed remote
-  listing, or a skeleton that could not be created is one error entry with
-  an empty mapping.
-* **Empty directories are created.** ``mode`` applies to files only —
-  directories keep ``mkdir``'s default bits. ``user`` means exactly what it
-  means for a file transfer, and the directories are created by that same
-  identity — as ``user`` when one is given, so the skeleton is owned by
-  whoever lands the files; by ``root`` inside a container; by the
-  connection's login identity otherwise. A bad ``mode`` is refused before
-  any directory is created, on every family.
-* **Symlinks.** A symlink to a directory *inside* the tree is skipped
-  entirely — neither recreated nor descended; a symlink to a file is
-  copied by content (its target's bytes). A symlink passed as a top-level
-  source is followed.
-* **Names containing a newline.** On ``get``, a name containing a newline
-  refuses the whole tree by name — the remote listing is line-oriented.
-  ``put`` has no such rule; its local walk needs no line-oriented listing.
-* **Dry run.** ``put`` previews the destination of every file (the local
-  walk asks the host nothing; an empty directory has nothing to preview);
-  ``get`` reports one ``NotRun`` entry per source, since enumerating a
-  remote tree would be a command.
+  exactly as passed. A directory entry's own ``value`` maps each file's path,
+  *relative to that directory*, to its per-file outcome. The entry's status
+  is the first non-ok status among them (``Skipped`` counts as ok), the same
+  rule the top level uses. A missing or unreadable source, a failed remote
+  listing, or a directory skeleton that could not be created is one error
+  entry with an empty mapping.
+* **Empty directories are created.** ``mode`` applies to files only;
+  directories keep ``mkdir``'s default bits. ``user`` means what it means for
+  a file transfer, and the directories are created by the same identity: as
+  ``user`` when one is given, so the files and directories have one owner; as
+  ``root`` inside a container; as the connection's login otherwise. A bad
+  ``mode`` is refused before any directory is created.
+* **Symbolic links.** A link to a directory *inside* the tree is skipped: it
+  is neither recreated nor followed. A link to a file is copied by content.
+  A link passed as a top-level source is followed.
+* **Names containing a newline.** ``get`` refuses the whole tree, naming the
+  file, because the remote listing is line-oriented. ``put`` has no such
+  rule, because it walks the local tree.
+* **Dry run.** ``put`` previews the destination of every file (the local walk
+  asks the host nothing, and an empty directory has nothing to preview).
+  ``get`` reports one ``NotRun`` entry per source, since listing a remote tree
+  would mean running a command.
 * **Embedded hosts** refuse ``recursive=True`` with ``NotImplementedError``.
 
-Recursion is implemented once, above every transfer backend, in each
-direction: ``put`` reduces a tree to one batched remote ``mkdir -p`` plus
-the ordinary per-level puts; ``get`` issues one listing command per source,
-creates the local skeleton with an ordinary ``mkdir``, then runs the
-ordinary per-level gets. Every unix backend (``scp``, ``sftp``, ``ftp``,
-``nc``, ``shell``) and every POSIX family carries it with its own progress
-bars, ``mode`` batching and ``user`` handling unchanged.
+Every unix backend (``scp``, ``sftp``, ``ftp``, ``nc``, ``shell``) supports
+recursion, with its usual progress bars, ``mode`` and ``user`` handling. On
+the host, a recursive ``put`` runs one batched ``mkdir -p`` for the whole
+skeleton and then the ordinary per-directory transfers; a recursive ``get``
+runs one listing command per source, creates the local skeleton, then runs
+the ordinary per-directory transfers.
 
 .. _concurrent-transfers:
 
 Concurrent transfers
 --------------------
 
-``put`` and ``get`` move the files of one batch concurrently by default
-(``concurrent=True``; ``--concurrent`` on the CLI) and one at a time with
-``concurrent=False`` (``--no-concurrent``). The rules, stated once here:
+``put`` and ``get`` move the files of one call concurrently by default
+(``concurrent=True``, ``--concurrent`` on the CLI) and one at a time with
+``concurrent=False`` (``--no-concurrent``). The rules:
 
-* **The flag is an in-flight count, nothing more.** With ``concurrent=True``
-  a backend may have up to its protocol's ``max_concurrent_transfers`` files
-  in flight; with ``False`` exactly one. Every source is attempted in both
-  modes and answers its own entry -- no source is ``Skipped`` because a
-  sibling failed. The only ``Skipped`` a transfer produces is a sibling of a
-  directory handed to a non-recursive ``put`` (:ref:`recursive-transfers`).
-* **The cap is per protocol and per connection.** ``scp_options``,
-  ``sftp_options`` and ``nc_options`` each carry ``max_concurrent_transfers``;
-  ``None`` derives a bound that fits a default OpenSSH server, described in
-  :ref:`the host-options guide <transfer-channel-budget>` (``null`` when you
-  spell it in lab data). ``shell``, ``ftp``,
-  the embedded ``console`` and ``tftp``, and the local copy carry one file at
-  a time; they accept ``concurrent=True`` and run one at a time.
-* **One budget per transfer object.** Overlapping calls on one host -- the
-  levels of a recursive transfer, or your own ``asyncio.gather`` of several
-  ``put`` calls -- share the object's semaphore, so together they never
-  exceed the cap. Three hosts each receiving a tree run three independent
-  budgets, and a ``user=`` transfer is its own object on its own SSH
-  connection with a budget of its own. The scp/sftp default deliberately
-  claims only half the connection's usable channels: the other half is left
-  for whatever else you run on that connection while the batch is in flight
-  -- your own exec calls, a second transfer on another backend, an
-  interactive session.
-* **Containers** forward ``concurrent`` to the staging leg through the parent
-  host; the ``docker cp`` leg is one command per file. Every file that
-  staged is copied; a failed ``docker cp`` is that file's entry only.
-* **Trees.** With ``concurrent=True`` every directory level's transfer is
-  launched together and the backend's cap bounds the whole tree; with
-  ``False`` levels and files go one at a time.
-* **Cancellation stops the batch.** A cancellation reaching a transfer --
-  a Ctrl-C, an ``asyncio.timeout`` -- cancels the files in flight and waits
-  for each to finish cleaning up before it propagates, so nothing is left
-  running behind it. No entry is fabricated for a cancelled file and nothing
-  is retried; with ``concurrent=False`` the files not yet reached are simply
-  never started.
-* **Dry run** is unchanged: every entry is ``NotRun`` before any dispatch.
+* **The flag sets how many files are in flight, nothing more.** With
+  ``concurrent=True`` a backend may have up to its protocol's
+  ``max_concurrent_transfers`` files in flight; with ``False``, exactly one.
+  Every source is attempted in both modes and gets its own entry: no source
+  is ``Skipped`` because another failed. The only ``Skipped`` a transfer
+  produces is for the other sources of a non-recursive ``put`` that was handed
+  a directory (:ref:`recursive-transfers`).
+* **The limit is per protocol and per connection.** ``scp_options``,
+  ``sftp_options`` and ``nc_options`` each carry ``max_concurrent_transfers``.
+  ``None`` (``null`` in lab data) picks a limit that fits a default OpenSSH
+  server, described in :ref:`the host-options guide <transfer-channel-budget>`.
+  ``shell``, ``ftp``, the embedded ``console`` and ``tftp`` backends, and local
+  copies move one file at a time; they accept ``concurrent=True`` and still
+  move one at a time.
+* **One limit per transfer object.** Overlapping calls on one host (the levels
+  of a recursive transfer, or your own ``asyncio.gather`` of several ``put``
+  calls) share it, so together they never exceed it. Three hosts each
+  receiving a tree have three independent limits, and a ``user=`` transfer
+  runs on its own SSH connection with a limit of its own. The ``scp`` and
+  ``sftp`` default claims only half of the connection's usable channels,
+  leaving the rest for whatever else you run on that connection meanwhile:
+  your own ``exec`` calls, a transfer on another backend, an interactive
+  session.
+* **Containers** pass ``concurrent`` on to the copy through the parent host;
+  the ``docker cp`` step is one command per file. Every file that reached the
+  parent is copied, and a failed ``docker cp`` affects that file's entry only.
+* **Trees.** With ``concurrent=True`` every directory level is started
+  together and the backend's limit applies to the whole tree; with ``False``,
+  levels and files go one at a time.
+* **Cancellation stops the batch.** A cancellation (Ctrl-C, an
+  ``asyncio.timeout``) cancels the files in flight and waits for each to
+  clean up before it propagates, so nothing keeps running behind it. A
+  cancelled file gets no entry and nothing is retried; with
+  ``concurrent=False``, files not yet reached are never started.
+* **Dry run** is unchanged: every entry is ``NotRun`` and nothing is sent.
 
-Two behaviours changed when this landed: ``scp`` and ``sftp`` batches larger
-than the cap now queue instead of failing past a default server's
-``MaxSessions``; and ``ftp``, ``shell``, ``console`` and local batches no
-longer stop at the first failure.
+``scp`` and ``sftp`` batches larger than the limit queue rather than fail, and
+the ``ftp``, ``shell``, ``console`` and local backends do not stop at the first
+failed file.
+
+The module
+----------
 
 .. automodule:: otto.host.transfer
