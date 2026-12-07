@@ -43,7 +43,9 @@ class Bed:
 
 BEDS: "dict[str, Bed]" = {
     "tech1": Bed("tech1", netns=None),
-    "bed2": Bed("bed2", netns=f"{NETNS_PREFIX}bed2", mac="08:00:27:b2:ed:02", egress="10.254.2.0/30"),
+    "bed2": Bed(
+        "bed2", netns=f"{NETNS_PREFIX}bed2", mac="08:00:27:b2:ed:02", egress="10.254.2.0/30"
+    ),
 }
 """Every bed. A new bed is a row here, a lab file, and its VMs in the Vagrantfile's ``LAB_BEDS``."""
 
@@ -73,7 +75,9 @@ def _ns_id(path: Path) -> "tuple[int, int] | None":
     return (st.st_dev, st.st_ino)
 
 
-def current_netns(*, netns_dir: Path = NETNS_DIR, self_ns: Path = Path("/proc/self/ns/net")) -> "str | None":
+def current_netns(
+    *, netns_dir: Path = NETNS_DIR, self_ns: Path = Path("/proc/self/ns/net")
+) -> "str | None":
     """Return the name of the bed namespace this process runs in, or ``None`` for any other.
 
     Compared by inode, as ``ip netns identify`` does, which needs no privilege: the
@@ -88,7 +92,7 @@ def current_netns(*, netns_dir: Path = NETNS_DIR, self_ns: Path = Path("/proc/se
     return None
 
 
-def check_network(cell: str, *, here: "str | None | bool" = False) -> None:
+def check_network(cell: str, *, here: "str | bool | None" = False) -> None:
     """Refuse a lease on the bed *cell* from a process not on that bed's network.
 
     tech1 is reached from the root namespace, so a process inside any bed namespace

@@ -549,7 +549,6 @@ def acquire(cell: Cell, pid: int, purpose: str) -> int:
     run its lane against the other bed's hosts.
     """
     from otto.utils import WaitTimeoutError, wait_for
-
     from scripts import bed_registry as beds
 
     try:

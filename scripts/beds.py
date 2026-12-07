@@ -48,8 +48,8 @@ from scripts.bed_registry import (  # noqa: E402 -- the registry half, re-export
 )
 
 __all__ = [
-    "BED_ENV",
     "BEDS",
+    "BED_ENV",
     "DEFAULT_BED",
     "LAB_DATA",
     "NETNS_DIR",
@@ -68,6 +68,7 @@ __all__ = [
     "unserved",
 ]
 
+
 def bed_labs_of(lab_file: Path) -> "list[str]":
     """Return the labs the cell *lab_file* declares: its ``labs`` table, sorted."""
     from scripts._lab_document import read_cell_document
@@ -82,9 +83,7 @@ def bed_labs(name: str) -> "list[str]":
 
 def lane_labs(lane: str) -> "frozenset[str]":
     """Return the labs every bed goal of *lane* (an oracle line or a goal) needs, together."""
-    from scripts.gate_scope import BED_GOAL_LABS, goals
-
-    from scripts.gate_scope import BED_GOALS
+    from scripts.gate_scope import BED_GOAL_LABS, BED_GOALS, goals
 
     names = goals(lane) if " " in lane else [lane]
     needed: set[str] = set()
@@ -121,31 +120,35 @@ def main(argv: "list[str] | None" = None) -> int:
     verbs.add_parser("serves", help="the beds that serve a bed lane").add_argument("lane")
     verbs.add_parser("table", help="every bed lane, its labs and the beds serving it (JSON)")
     args = parser.parse_args(argv)
-    from scripts.gate_scope import BED_GOALS
-
     try:
-        if args.verb == "labs":
-            print("\n".join(bed_labs(args.bed)))
-        elif args.verb == "lanes":
-            print("\n".join(lanes_served(args.bed)))
-        elif args.verb == "serves":
-            if args.lane not in BED_GOALS:
-                raise BedError(f"{args.lane!r} is not a bed lane; they are {', '.join(BED_GOALS)}")
-            print("\n".join(beds_serving(args.lane)))
-        else:
-            carried = {name: bed_labs(name) for name in BEDS}
-            table = {
-                goal: {
-                    "labs": sorted(lane_labs(goal)),
-                    "beds": [n for n in BEDS if not unserved(goal, carried[n])],
-                }
-                for goal in BED_GOALS
-            }
-            print(json.dumps(table, indent=2))
+        print(_answer(args))
     except BedError as exc:
         print(f"beds: {exc}", file=sys.stderr)
         return 2
     return 0
+
+
+def _answer(args: argparse.Namespace) -> str:
+    """Return the answer to one placement question, as the CLI prints it."""
+    from scripts.gate_scope import BED_GOALS
+
+    if args.verb == "labs":
+        return "\n".join(bed_labs(args.bed))
+    if args.verb == "lanes":
+        return "\n".join(lanes_served(args.bed))
+    if args.verb == "serves":
+        if args.lane not in BED_GOALS:
+            raise BedError(f"{args.lane!r} is not a bed lane; they are {', '.join(BED_GOALS)}")
+        return "\n".join(beds_serving(args.lane))
+    carried = {name: bed_labs(name) for name in BEDS}
+    table = {
+        goal: {
+            "labs": sorted(lane_labs(goal)),
+            "beds": [n for n in BEDS if not unserved(goal, carried[n])],
+        }
+        for goal in BED_GOALS
+    }
+    return json.dumps(table, indent=2)
 
 
 if __name__ == "__main__":

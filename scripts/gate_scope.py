@@ -711,8 +711,8 @@ when the diff reaches it (`bed_reach`), plus the diff's bed lanes and bed specia
 _UNIX, _BUSYBOX, _EMBEDDED, _CHAOS = "unix", "busybox", "embedded", "chaos"
 BED_GOAL_LABS: "dict[str, frozenset[str]]" = {
     # integration + e2e: the unix pool, the BusyBox rows (no marker of their own), the
-    # Zephyr rows and test4 (test_embedded_coverage_e2e, test_templating_e2e), ubu2404
-    # (test_probe_netcat_guest)
+    # Zephyr rows and test4 (test_embedded_coverage_e2e, test_templating_e2e), and
+    # ubu2404 for test_probe_netcat_guest
     "coverage-bed": frozenset({_UNIX, _BUSYBOX, _EMBEDDED, _CHAOS}),
     # tests/conformance/_bed.py: BED_LABS crossed, plus ubu2404 for the netcat contract
     "conformance-bed": frozenset({_UNIX, _BUSYBOX, _EMBEDDED, _CHAOS}),

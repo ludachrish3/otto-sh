@@ -19,7 +19,8 @@ class TestLaneLabs:
     def test_a_lane_needs_only_labs_tech1_declares(self):
         tech1 = set(beds.bed_labs("tech1"))
         for goal, labs in gate_scope.BED_GOAL_LABS.items():
-            assert labs and labs <= tech1, goal
+            assert labs, goal
+            assert labs <= tech1, goal
 
     def test_an_oracle_line_needs_the_labs_of_its_goals(self):
         assert beds.lane_labs("make stability-tunnel") == {"unix"}
@@ -43,7 +44,8 @@ class TestTheBeds:
         from tests._fixtures.labdata import lab_document
 
         def unix_elements(cell):
-            return {e["name"]: e["hosts"] for e in lab_document(cell)["elements"] if "unix" in e["labs"]}
+            elements = lab_document(cell)["elements"]
+            return {e["name"]: e["hosts"] for e in elements if "unix" in e["labs"]}
 
         tech1, bed2 = unix_elements("tech1"), unix_elements("bed2")
         assert set(bed2) == {"test1", "test2", "test3"}
@@ -57,8 +59,10 @@ class TestTheBeds:
         for bed in beds.BEDS.values():
             assert bed.lab_file.is_file(), bed.name
             if bed.name != beds.DEFAULT_BED:
-                assert bed.netns and bed.netns.startswith(beds.NETNS_PREFIX)
-                assert bed.mac and bed.egress
+                assert bed.netns
+                assert bed.netns.startswith(beds.NETNS_PREFIX)
+                assert bed.mac
+                assert bed.egress
 
     def test_the_vagrantfile_pins_the_mac_beds_finds_dev_s_nic_by(self):
         from tests._fixtures.paths import CHECKOUT_ROOT
@@ -116,7 +120,7 @@ class TestTheNetwork:
 
     def test_bed2_is_leased_only_inside_its_namespace(self):
         beds.check_network("bed2", here="otto-bed-bed2")
-        with pytest.raises(beds.BedError, match="bed_netns.py exec bed2"):
+        with pytest.raises(beds.BedError, match=r"bed_netns\.py exec bed2"):
             beds.check_network("bed2", here=None)
 
     def test_an_otto_bed_naming_another_bed_is_refused(self, monkeypatch):
@@ -151,7 +155,8 @@ class TestTheNetwork:
             identity={"HOME": "/home/v", "USER": "v"},
         )
         assert argv[:7] == ["sudo", "-n", "-E", "ip", "netns", "exec", "otto-bed-bed2"]
-        assert "--reuid=1000" in argv and "--regid=1000" in argv
+        assert "--reuid=1000" in argv
+        assert "--regid=1000" in argv
         assert argv[-6:] == [
             "HOME=/home/v",
             "USER=v",
