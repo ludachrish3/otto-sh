@@ -564,22 +564,6 @@ async def _resolve_placements(
     return placements
 
 
-async def _cancel_timers(
-    host: Any,
-    link_id: str,
-    netdev: str,
-    *,
-    selector: Selector | None = None,
-    everything: bool = False,
-) -> int:
-    """Kill live expire-timers for (*link_id*, *netdev*) on *host*, scoped.
-
-    See :func:`~otto.link.sitecore.cancel_site_timers` for what each argument
-    selects and why only an unreachable host is skipped.
-    """
-    return await cancel_site_timers(host, link_id, netdev, selector=selector, everything=everything)
-
-
 def _expire_refusal_context(sentinel: str | None = None) -> str:
     """Build the ``attempted=`` text for the ``daemon-launch`` refusal — ONE home.
 
@@ -674,9 +658,7 @@ async def _launch_through_daemon(host: Any, sentinel: str, argv: list[str]) -> T
 _RollbackEntry = tuple[Placement, Any, LinkImpairer, ScopedState]
 
 
-async def _rollback(
-    link_id: str, entries: list[_RollbackEntry], *, selector: Selector | None
-) -> None:
+async def _rollback(entries: list[_RollbackEntry], *, selector: Selector | None) -> None:
     """Best-effort restoration of already-applied placements after a mid-way failure.
 
     Restores in reverse application order to each placement's full pre-call
@@ -701,8 +683,9 @@ async def _rollback(
     """
     for placement, host, impairer, prior in reversed(entries):
         with contextlib.suppress(Exception):
-            await _cancel_timers(host, link_id, placement.netdev, selector=selector)
-            await restore_site(host, impairer, site_of(placement), prior)
+            site = site_of(placement)
+            await cancel_site_timers(host, site, selector=selector)
+            await restore_site(host, impairer, site, prior)
 
 
 ####################
@@ -816,7 +799,7 @@ def _plan_one_placement(
     an earlier call — so a dry run must not turn "cannot be shown" into a
     refusal a real run would not make. It also must not render the command
     anyway: ``describe()`` drops a jitter with no delay, so the line would come
-    out as a truncated ``tc qdisc replace … root netem`` that no run emits.
+    out as a truncated ``tc qdisc replace … netem`` that no run emits.
     """
     where = f"{placement.direction.value} on {placement.host_id}/{placement.netdev}"
     as_if_clean = params.merged_over(base=ImpairmentParams())
@@ -1077,7 +1060,7 @@ async def impair_link(
         from ..lifecycle import compensate, held_cancellation
 
         await compensate(
-            _rollback(link.id, rollback_entries, selector=selector),
+            _rollback(rollback_entries, selector=selector),
             what=f"link {link.id} rollback",
             held=held_cancellation(exc),
         )

@@ -39,7 +39,9 @@ flow. If two links resolve their placements onto the **same** middlebox
 interface — e.g. two endpoints sharing one segment behind the middlebox —
 impairing one link impairs both: they share the qdisc, a second `impair`
 merges over the first exactly as a re-impair of the same link would, and
-`otto link list` will truthfully report both links impaired. There is
+`otto link list` will truthfully report both links impaired. An `--expire`
+timer belongs to the interface as well: impairing either link again without
+`--expire` cancels it, and repairing either link cancels it. There is
 currently no flow-scoped (per-destination) impairment on a shared
 interface; in the common one-interface-per-segment middlebox layout,
 placements never collide.
