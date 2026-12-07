@@ -43,6 +43,11 @@ class CoverageConfigError(OttoError, ValueError):
     """
 
 
+def tier_config_error(tier: str, detail: str) -> CoverageConfigError:
+    """Build a refusal of one tier's settings, prefixed with the table that said it."""
+    return CoverageConfigError(f"[coverage.tiers.{tier}] {detail}")
+
+
 def has_cov_config(cov: dict[str, Any]) -> bool:
     """Return True when the project actually declared coverage settings."""
     return bool(cov.get("embedded") or cov.get("tiers") or cov.get("hosts"))

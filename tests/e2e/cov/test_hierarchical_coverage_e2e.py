@@ -325,7 +325,9 @@ class TestHierarchicalCoverage:
         """
         out = passes["clean"].report_output
         counts = re.search(
-            r"unit unit/app: kept (\d+) source files of product app, dropped (\d+) others", out
+            r"unit unit/app: kept (\d+) source files of product app under .+?, "
+            r"dropped (\d+) others",
+            out,
         )
         assert counts is not None, out
         assert int(counts[1]) == 1

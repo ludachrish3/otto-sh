@@ -139,27 +139,19 @@ def test_load_tiers_refuses_through_the_spec_naming_the_tier(tmp_path: Path) -> 
     assert "input_value" not in message
 
 
-def test_load_tiers_refuses_overlap(tmp_path: Path) -> None:
-    with pytest.raises(CoverageConfigError) as excinfo:
-        load_tiers(_unit({"app": ["build"], "tool": ["build/tool-tests"]}), root=tmp_path)
-    message = str(excinfo.value)
-    assert message.startswith("[coverage.tiers.unit] ")
-    for text in ("'app'", "'tool'", "(build)", "(build/tool-tests)"):
-        assert text in message
-    assert "input_value" not in message
-
-
 @pytest.mark.parametrize(
     "products",
     [
         pytest.param({"app": ["build/x/../app"], "tool": ["build/app"]}, id="dotdot"),
         pytest.param({"app": ["build", "build/app-tests"]}, id="one-view-nested"),
         pytest.param({"app": ["build"], "tool": ["build"]}, id="two-views-sharing"),
+        pytest.param({"app": ["build"], "tool": ["build/tool-tests"]}, id="two-views-nested"),
     ],
 )
-def test_load_tiers_refuses_every_overlap_shape(products: dict, tmp_path: Path) -> None:
-    with pytest.raises(CoverageConfigError, match="equals or sits inside another"):
-        load_tiers(_unit(products), root=tmp_path)
+def test_overlapping_unit_dirs_load(products: dict, tmp_path: Path) -> None:
+    """Overlap is a report-time refusal, so the tier config loads."""
+    (tier,) = [t for t in load_tiers(_unit(products), root=tmp_path) if t.name == "unit"]
+    assert set(tier.products) == set(products)
 
 
 def test_harvests_unit() -> None:

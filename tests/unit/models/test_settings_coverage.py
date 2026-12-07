@@ -321,67 +321,22 @@ def test_the_settings_path_prefix_is_one_helper(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("products", "named"),
+    "products",
     [
-        pytest.param(
-            {"app": ["build/x/../app"], "tool": ["build/app"]},
-            ["'app'", "'tool'", "build/x/../app", "build/app"],
-            id="dotdot-equals-its-normal-form",
-        ),
-        pytest.param(
-            {"app": ["build", "build/app-tests"]},
-            ["build", "build/app-tests"],
-            id="one-view-with-nested-dirs",
-        ),
-        pytest.param(
-            {"app": ["build"], "tool": ["build"]},
-            ["'app'", "'tool'", "(build)"],
-            id="two-views-sharing-one-dir",
-        ),
-        pytest.param(
-            {"app": ["build"], "tool": ["build/tool-tests"]},
-            ["'app'", "'tool'", "(build)", "build/tool-tests"],
-            id="two-views-with-nested-dirs",
-        ),
+        pytest.param({"app": ["build/x/../app"], "tool": ["build/app"]}, id="dotdot"),
+        pytest.param({"app": ["build", "build/app-tests"]}, id="one-view-with-nested-dirs"),
+        pytest.param({"app": ["build"], "tool": ["build"]}, id="two-views-sharing-one-dir"),
+        pytest.param({"app": ["build"], "tool": ["build/tool"]}, id="two-views-with-nested-dirs"),
     ],
 )
-def test_overlapping_unit_dirs_are_refused(
-    products: dict, named: list[str], tmp_path: Path
-) -> None:
-    with pytest.raises(ValidationError, match="equals or sits inside another") as excinfo:
-        _tier(products, tmp_path)
-    message = str(excinfo.value)
-    assert _where(tmp_path) in message
-    assert "one unit build directory equals or sits inside another" in message
-    for text in named:
-        assert text in message
+def test_overlapping_unit_dirs_load(products: dict, tmp_path: Path) -> None:
+    """Overlap is judged at report time, after glob expansion, never at settings load."""
+    assert set(_tier(products, tmp_path).products) == set(products)
 
 
-def test_one_view_with_nested_dirs_names_the_view_twice(tmp_path: Path) -> None:
-    with pytest.raises(ValidationError, match="equals or sits inside another") as excinfo:
-        _tier({"app": ["build", "build/app-tests"]}, tmp_path)
-    assert "unit views 'app' (build) and 'app' (build/app-tests)" in str(excinfo.value)
-
-
-def test_an_absolute_and_a_relative_dir_overlap_after_anchoring(tmp_path: Path) -> None:
-    absolute = str(tmp_path / "build")
-    with pytest.raises(ValidationError, match="equals or sits inside another") as excinfo:
-        _tier({"app": [absolute], "tool": ["build/tool"]}, tmp_path)
-    message = str(excinfo.value)
-    assert f"'app' ({absolute})" in message
-    assert "'tool' (build/tool)" in message
-
-
-def test_a_tilde_dir_is_expanded_before_comparing(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    nested = str(tmp_path / "b" / "t")
-    with pytest.raises(ValidationError, match="equals or sits inside another") as excinfo:
-        _tier({"app": ["~/b"], "tool": [nested]}, tmp_path / "proj")
-    message = str(excinfo.value)
-    assert "'app' (~/b)" in message
-    assert f"'tool' ({nested})" in message
+def test_products_schema_description() -> None:
+    schema = CoverageTierSpec.model_json_schema()
+    assert "glob" in schema["properties"]["products"]["description"]
 
 
 def test_disjoint_dirs_are_accepted(tmp_path: Path) -> None:
@@ -409,27 +364,10 @@ def test_the_same_dir_in_two_tiers_is_accepted(tmp_path: Path) -> None:
     assert set(s.coverage.tiers) == {"unit", "unit2"}
 
 
-def test_overlap_without_a_root_compares_unanchored() -> None:
-    with pytest.raises(ValidationError, match="one unit build directory equals or sits inside"):
-        _tier({"app": ["build"], "tool": ["build/t"]}, None)
-
-
-@pytest.mark.parametrize("with_root", [True, False], ids=["root", "no-root"])
-def test_an_unexpandable_tilde_dir_never_breaks_settings_load(
-    tmp_path: Path, with_root: bool
-) -> None:
+def test_an_unexpandable_tilde_dir_never_breaks_settings_load(tmp_path: Path) -> None:
     """``~nosuchuser`` fails only when a report reads the dir, never at settings load."""
-    spec = _tier({"app": ["~nosuchuser/b"], "tool": ["build/t"]}, tmp_path if with_root else None)
+    spec = _tier({"app": ["~nosuchuser/b"], "tool": ["build/t"]}, tmp_path)
     assert spec.products["app"] == [Path("~nosuchuser/b")]
-
-
-@pytest.mark.parametrize("with_root", [True, False], ids=["root", "no-root"])
-def test_an_unexpandable_tilde_dir_still_overlaps_as_written(
-    tmp_path: Path, with_root: bool
-) -> None:
-    products = {"app": ["~nosuchuser/b"], "tool": ["~nosuchuser/b/./t"]}
-    with pytest.raises(ValidationError, match="equals or sits inside another"):
-        _tier(products, tmp_path if with_root else None)
 
 
 def test_tier_max_age_with_trailing_newline_is_refused() -> None:

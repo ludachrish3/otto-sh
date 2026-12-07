@@ -2,7 +2,7 @@ import shutil
 import struct
 import subprocess
 from collections.abc import AsyncIterator
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 import pytest
 import pytest_asyncio
@@ -225,4 +225,29 @@ async def test_real_capture_with_sources_absent(tmp_path, local_host):
         tmp_path / "st",
         tmp_path / "o.info",
     )
+    assert "DA:1,1" in out.read_text()
+
+
+@pytest.mark.skipif(
+    shutil.which("lcov") is None or shutil.which("gcc") is None, reason="needs lcov+gcc"
+)
+@pytest.mark.asyncio
+async def test_real_capture_of_a_symlinked_unit_root(tmp_path, local_host):
+    """lcov's walk follows no dir symlink, not even its root: the planner hands it the real dir."""
+    from otto.coverage.unit_dirs import expand_tier
+
+    built = tmp_path / "elsewhere/tests"
+    built.mkdir(parents=True)
+    (built / "m.c").write_text("int main(void){return 0;}\n")
+    _build_and_run(built)
+    project = tmp_path / "proj"
+    (project / "build").mkdir(parents=True)
+    (project / "build/link").symlink_to(built)
+    (view,) = expand_tier("unit", {"app": [Path("build/link")]}, project)
+    (root,) = view.roots
+
+    hdir = root.capture
+
+    assert hdir == built
+    out = await LcovMerger(local_host).capture_dir(hdir, tmp_path / "u.info")
     assert "DA:1,1" in out.read_text()

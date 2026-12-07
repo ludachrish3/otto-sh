@@ -62,7 +62,7 @@ Each `[coverage.tiers.<name>]` block:
 | `kind` | One of `e2e`, `unit`, `manual`. Selects the collection machinery — see {ref}`coverage-tier-kinds`. |
 | `precedence` | Integer; lower wins the winner-take-all row coloring when multiple tiers cover the same line. |
 | `color` | Optional CSS named color or `#RRGGBB` hex, validated at settings load. Defaults to a per-`kind` color when omitted (`e2e` = green, `unit` = yellow, `manual` = orange). |
-| `products` | `unit`-kind only: a `[coverage.tiers.<name>.products]` sub-table of `<product> = [<dirs>]`, the build directories swept for `.gcda` at report time. Relative paths resolve against the project root (see {doc}`../../configuration/settings`). Each named view is swept separately, counts only the sources of the product it is named after ({ref}`coverage-unit-filter`), and becomes its own run, tagged with that product. A unit build directory is declared once, in one view ({ref}`one place per directory <coverage-unit-one-place>`). Keys follow {ref}`the product-name rule <run-tree>`. |
+| `products` | `unit`-kind only: a `[coverage.tiers.<name>.products]` sub-table of `<product> = [<dirs>]`, the build directories swept for `.gcda` at report time; an entry may be a glob pattern ({ref}`coverage-unit-globs`). Relative paths resolve against the project root (see {doc}`../../configuration/settings`). Each named view is swept separately, counts only the sources of the product it is named after ({ref}`coverage-unit-filter`), and becomes its own run, tagged with that product. A unit build directory is declared once, in one view ({ref}`one place per directory <coverage-unit-one-place>`). Keys follow {ref}`the product-name rule <run-tree>`. |
 | `toolchain` | `unit`-kind only: the `[coverage.tiers.<name>.toolchain]` sub-table naming the tools the tier's captures run (`coverage_tool`, `lcov`, `lcov_args`); unset, the build's own stamps and `PATH` choose them ({ref}`coverage-unit-toolchain`). |
 | `max_age` | `manual`-kind only: `"<days>d"` (e.g. `"180d"`); enables the *aging* flag (see {ref}`coverage-validity`). Optional, off by default. |
 
@@ -106,29 +106,110 @@ only that product's sources; a name that is no product is refused
 ({ref}`coverage-unit-filter`). It is that naming that lets one
 product pin show the product's end-to-end and unit evidence together.
 
+(coverage-unit-globs)=
+### Globs
+
+A build directory may be a glob pattern, so a product whose tests are built
+into many directories names them once:
+
+```toml
+[coverage.tiers.unit.products]
+app = ["build/app/test_*"]
+```
+
+An entry is a pattern when it contains `*`, `?` or `[`; any other entry is a
+literal directory, as before. Patterns are expanded each time a coverage
+report is made (`otto cov report`, or the report at the end of `otto test`),
+not when settings load, and only directories match. The dialect is
+Python's filesystem glob, not bash's:
+
+- `*` and `?` match within one path segment;
+- `[abc]`, `[a-z]` and `[!abc]` are classes; `[^abc]` is not negation, and
+  there are no `[[:digit:]]` POSIX classes;
+- a whole `**` segment matches zero or more directory levels;
+- a segment starting with `.` (a hidden directory) is matched only by a
+  pattern segment that starts with a literal `.`, so `*` and `**` skip
+  hidden directories;
+- there are no backslash escapes: write a literal `*`, `?` or `[` as `[*]`,
+  `[?]` or `[[]`;
+- directory symlinks are followed, by plain segments and by `**`. A `**`
+  never enters a directory it is already inside, so a symlink cycle ends.
+
+Within one view, directories are compared by the directory each path
+really names, so one reached twice through a symlink counts once:
+`build/**/tests` beside a `build/link` that points at `build/real` matches
+`build/link/tests` and `build/real/tests`, and that one directory is
+captured once, with an INFO line naming both. A link that leads out of the
+tree, such as `build/link` pointing at `/elsewhere`, is its own directory and
+is captured on its own. Between views the check is by path as written
+({ref}`coverage-unit-one-place`).
+
+The project root (or the expanded `~`) is never pattern text: only the part
+of the entry from its first pattern segment on is matched. A `~` segment
+holding a pattern (`~us*`) is not a home directory; it is a relative path.
+
+A pattern that matches nothing is fine: that view simply adds no run for
+it. To see what a pattern matched, run the report with `--log-level DEBUG`:
+one line gives the count, then one line per directory.
+
+```text
+unit unit/app: build/app/test_* matched 2 directories
+unit unit/app: build/app/test_* matches /work/proj/build/app/test_add
+unit unit/app: build/app/test_* matches /work/proj/build/app/test_mul
+```
+
+Keep the build tree clean: every matching directory counts, whatever its
+age, so a stale `build/app/test_old` left behind is swept like the current
+ones.
+
 (coverage-unit-one-place)=
+### One place per directory
+
 **A unit build directory is declared once, under the product it tests.** Every
 view is swept on its own, and a sweep includes the directories under it
 (`lcov`'s `-d` recurses): with `app = ["build"]` beside `tool =
 ["build/tool"]`, every counter in `build/tool` would be captured twice and
-every hit on it counted double. So settings load refuses a tier in which one
-unit directory equals or sits inside another, in one view or across two,
-naming both views and both directories:
+every hit on it counted double. So the report refuses a tier in which one
+unit directory, once patterns are expanded, equals or sits inside a directory
+of another view, naming both views and both directories. Nothing is captured.
+Under `otto test --cov --cov-report` the run itself still finishes: the
+refusal is a warning, and no report is written.
 
 ```text
-unit views 'app' (build) and 'tool' (build/tool): one unit build directory equals or sits inside another, …
+[coverage.tiers.unit] unit views 'app' (build: /work/proj/build) and 'tool' (build/tool: /work/proj/build/tool): one unit build directory equals or sits inside another, …
 ```
 
-The check is lexical: a relative directory is anchored at the project root,
-`~` is expanded and `..` is folded (`build/x/../app` is `build/app`), but
-symlinks are not followed. A `~user` this machine cannot expand is compared as
-written, so it never breaks settings load; only the report that reads it
-fails. Directories that only share a name prefix
-(`build/app` and `build/app-tests`) are separate. Two tiers are separate runs,
-so one directory may appear in each.
+Within one view the same overlap is not an error. Directories that are equal
+or nested collapse to the outermost, which is captured once (it already
+includes the rest), and an INFO line names the kept directory and the
+folded one. A sweep does not follow a symlink inside the directory it
+sweeps, so the fold works on the directory each path really names:
 
-The removed `harvest_dirs` key is refused the same way, at load, with the
-`products` line that replaces it.
+- **A directory reached through a symlink** is nested only if its real path
+  is, and it is captured at that real path: the capture and `kept` lines name
+  the real path, while the fold INFO lines name the path as written or
+  matched.
+- **A directory behind one otto may not list** (`build/locked` at mode 0111
+  above `build/locked/tests`) is not folded into the outer one, whose sweep
+  could not reach it; it is captured on its own.
+- **A path that names no readable directory** (it is missing, unreadable, a
+  symlink loop or a file) is compared by path, keeps the path you wrote, and
+  never takes the place of a directory: `build/missing/..` beside
+  `build/tests` still captures `build/tests`, and warns that the missing
+  one does not exist.
+- **A folded directory with notes but no counters** still warns, and the
+  warning says the outer directory sweeps it.
+
+The check between views is by path: a relative directory is anchored at the
+project root, `~` is expanded and `..` is folded (`build/x/../app` is
+`build/app`), but symlinks are not followed, so two views that reach one
+directory through a symlink are not seen as the same. A `~user` this machine
+cannot expand fails the report, not settings load. Directories that only
+share a name prefix (`build/app` and `build/app-tests`) are separate. Two
+tiers are separate runs, so one directory may appear in each.
+
+The removed `harvest_dirs` key is still refused at load, with the `products`
+line that replaces it.
 
 (coverage-unit-shared-library)=
 **A library two products link** is built once, in one object directory, so
@@ -206,7 +287,7 @@ files that are product sources.
 **What it logs.** One INFO line per harvest directory, for example:
 
 ```text
-unit unit/core: kept 41 source files of product core, dropped 17 others
+unit unit/core: kept 41 source files of product core under /work/proj/build/tests, dropped 17 others
 ```
 
 `unit/core` is the view: `<tier>/<product>`. `dropped` counts every other file
@@ -222,7 +303,10 @@ unit unit/core: drop tests/test_add.cpp (not a source of product core)
 When nothing is kept, the INFO line `unit <view>: no source files of product
 <product> under <dir>; nothing to capture` replaces the capture: that directory
 adds no run. A directory with no `.gcda` at all is a warning that ends `run the unit
-tests first; skipping`. A view none of whose directories holds a `.gcda` is
+tests first; skipping`; a directory only a glob matched warns only when it holds `.gcno` notes (it was built, its tests never ran), and is a DEBUG line when it holds neither. A directory you wrote that otto
+cannot sweep is a warning that says why: it does not exist, it cannot be read
+(with the error, such as a directory it may not list), or it is not a
+directory. A view none of whose directories holds a `.gcda` is
 skipped without reading its products, so nothing about them is refused.
 
 **Refusals.** Every unit view is checked before anything is captured, and a

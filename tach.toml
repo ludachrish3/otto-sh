@@ -348,6 +348,9 @@ depends_on = [
     # otto.output_dir: get_coverage's output directory when none is given
     # (the one library resolver), function-locally.
     "otto.output_dir",
+    # otto.config.corpus_snapshot: the unit build-dir walker stats through
+    # the one stat classification (identity for its cycle guard, is-a-dir).
+    "otto.config.corpus_snapshot",
     # otto.layout: the run-tree paths (a pure leaf).
     "otto.layout",
     # otto.logger: the lcov capture runs quiet (LogMode) and names the

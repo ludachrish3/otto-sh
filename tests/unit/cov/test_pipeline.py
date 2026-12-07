@@ -670,26 +670,25 @@ class TestUnitHarvest:
         by_product = {store.runs[r].product: n for r, n in line.run_hits.items()}
         assert by_product == {"app": 15, "lib": 15}
 
-    @pytest.mark.parametrize(
-        "tier",
-        [
-            pytest.param(
-                {"harvest_dirs": ["build"], "products": {"app": ["build/app-tests"]}},
-                id="the-issue-shape",
-            ),
-            pytest.param(
-                {"products": {"app": ["build"], "libapp": ["build/app-tests"]}},
-                id="two-views-nested",
-            ),
-        ],
-    )
-    def test_issue_778_double_declaration_is_refused_at_load(self, tmp_path, tier):
-        """Both declarations that reached ``core.cpp`` twice are refused before any capture."""
-        from otto.config.coverage_settings import CoverageConfigError
-
+    def test_issue_778_harvest_dirs_is_refused_at_load(self, tmp_path):
+        """The removed ``harvest_dirs`` beside ``products`` is refused before any capture."""
+        tier = {"harvest_dirs": ["build"], "products": {"app": ["build/app-tests"]}}
         cov_config = {"tiers": {"unit": {"kind": "unit", "precedence": 1, **tier}}}
         with pytest.raises(CoverageConfigError, match=r"^\[coverage\.tiers\.unit\] "):
             _unit_inputs(tmp_path, cov_config)
+
+    @pytest.mark.asyncio
+    async def test_issue_778_two_views_nested_load_and_fail_the_report(self, tmp_path, monkeypatch):
+        """Overlap between views is no load refusal; the report refuses it before any capture."""
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["f.c"])
+        calls = install_capture(monkeypatch)
+        cov_config = _glob_cov("build", product="app", libapp=["build/app-tests"])
+
+        inputs = _unit_inputs(project, cov_config)
+        with pytest.raises(CoverageConfigError, match="equals or sits inside another"):
+            await run_coverage_report([], output_dir=tmp_path / "report", inputs=inputs)
+        assert calls == []
 
     @pytest.mark.asyncio
     async def test_missing_harvest_dir_warns_and_skips(self, tmp_path, monkeypatch, caplog):
@@ -919,8 +918,9 @@ class TestUnitHarvest:
 
         assert [c["includes"] for c in calls] == [["*/src/core/add.c"]]
         assert _store_paths(store, project) == ["src/core/add.c"]
-        assert "unit unit/core: kept 1 source files of product core, dropped 1 others" in (
-            _messages(caplog, "INFO")
+        assert (
+            f"unit unit/core: kept 1 source files of product core under {project / 'build/tests'}, "
+            "dropped 1 others" in _messages(caplog, "INFO")
         )
         debug = _messages(caplog, "DEBUG")
         assert "unit unit/core: keep src/core/add.c (product core)" in debug
@@ -944,8 +944,9 @@ class TestUnitHarvest:
                 [], output_dir=tmp_path / "report", inputs=_unit_inputs(project)
             )
 
-        assert "unit unit/core: kept 1 source files of product core, dropped 1 others" in (
-            _messages(caplog, "INFO")
+        assert (
+            f"unit unit/core: kept 1 source files of product core under {project / 'build/tests'}, "
+            "dropped 1 others" in _messages(caplog, "INFO")
         )
         debug = _messages(caplog, "DEBUG")
         assert "unit unit/core: drop src/app/main.c (not a source of product core)" in debug
@@ -974,24 +975,12 @@ class TestUnitHarvest:
 
     @pytest.mark.asyncio
     async def test_no_project_name_selects_no_owner_less_products(self, tmp_path, monkeypatch):
-        from otto.coverage.objects import ObjectListCache
-        from otto.coverage.pairing import GcnoIndex
-        from otto.coverage.sources import SourceResolver
-        from otto.coverage.unit_filter import plan_unit_views
-
         project = _init_git_repo(tmp_path)
         own_files(monkeypatch, project, ["src/core/add.c"], owner=None)
         unit_build(project / "build/tests", project, ["src/core/add.c"])
 
         with pytest.raises(CoverageNotInstrumentedError) as excinfo:
-            await plan_unit_views(
-                load_tiers(_UNIT_COV, root=project),
-                project,
-                None,
-                ObjectListCache(project),
-                SourceResolver(project, quiet=True),
-                GcnoIndex(project),
-            )
+            await _plan(project, _UNIT_COV, name=None)
 
         message = str(excinfo.value)
         assert "unit tier unit/core: no project is named, so no products are selected" in message
@@ -2761,3 +2750,474 @@ def test_ticket_owning_only_a_non_coverable_line_gets_no_ticket_record(tmp_path)
     assert "PROJ-1" in store.tickets
     assert store.tickets["PROJ-1"].commits == [first]
     assert "PROJ-2" not in store.tickets
+
+
+# -- unit build-dir globs -------------------------------------------------------------------
+
+
+def _glob_cov(*dirs: str, product: str = "core", **more: list[str]) -> dict:
+    products = {product: list(dirs), **more}
+    return {"tiers": {"unit": {"kind": "unit", "precedence": 1, "products": products}}}
+
+
+async def _plan(project: Path, cov_config: dict, name: str | None = "proj"):
+    from otto.coverage.objects import ObjectListCache
+    from otto.coverage.pairing import GcnoIndex
+    from otto.coverage.sources import SourceResolver
+    from otto.coverage.unit_filter import plan_unit_views
+
+    return await plan_unit_views(
+        load_tiers(cov_config, root=project),
+        project,
+        name,
+        ObjectListCache(project),
+        SourceResolver(project, quiet=True),
+        GcnoIndex(project),
+    )
+
+
+def _view_shape(plan) -> list[list[tuple]]:
+    return [
+        [(u.index, u.path, sorted(u.selection.kept), u.toolchain) for u in v.captures]
+        for v in plan.views
+    ]
+
+
+class TestUnitDirGlobs:
+    """A unit tier's product dirs may be glob patterns, expanded at report time."""
+
+    @pytest.fixture(autouse=True)
+    def _tools(self, tmp_path, monkeypatch):
+        stub_unit_tools(monkeypatch, tmp_path / "stub-bin")
+
+    @pytest.mark.asyncio
+    async def test_glob_view_captures_each_match(self, tmp_path, monkeypatch):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        for t in ("t1", "t2"):
+            unit_build(project / "build" / t, project, ["src/core/add.c"])
+
+        globbed = await _plan(project, _glob_cov("build/t*"))
+        literal = await _plan(project, _glob_cov("build/t1", "build/t2"))
+
+        assert _view_shape(globbed) == _view_shape(literal)
+        assert [u.index for u in globbed.views[0].captures] == [0, 1]
+        assert globbed.views[0].dirs == [project / "build/t1", project / "build/t2"]
+
+    @pytest.mark.asyncio
+    async def test_overlap_refused_before_product_selection(self, tmp_path, monkeypatch):
+        project = _init_git_repo(tmp_path)
+        install_lab(monkeypatch, [FakeHost("h1", [])])  # no products at all
+        (project / "build/tool").mkdir(parents=True)
+        cov = _glob_cov("build/*", product="app", tool=["build/tool"])
+        load_tiers(cov, root=project)  # the overlap exists only once `build/*` is expanded
+
+        with pytest.raises(CoverageConfigError, match=r"one unit build directory equals"):
+            await _plan(project, cov)
+
+    @pytest.mark.asyncio
+    async def test_empty_glob_still_validates_products(self, tmp_path, monkeypatch, caplog):
+        project = _init_git_repo(tmp_path)
+        install_lab(monkeypatch, [FakeHost("h1", [])])
+
+        refused = pytest.raises(CoverageNotInstrumentedError, match="no product named 'core'")
+        with caplog.at_level("DEBUG"), refused:
+            await _plan(project, _glob_cov("build/nothing*"))
+
+        # Read as a pattern, not as a missing literal directory.
+        assert "unit unit/core: build/nothing* matched 0 directories" in _messages(caplog, "DEBUG")
+        assert _messages(caplog, "WARNING") == []
+
+    @pytest.mark.asyncio
+    async def test_glob_match_with_notes_but_no_counters_warns(self, tmp_path, monkeypatch, caplog):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        unit_build(project / "build/t1", project, ["src/core/add.c"])
+        (project / "build/t2").mkdir(parents=True)
+        shutil.copy(next((project / "build/t1").glob("*.gcno")), project / "build/t2/add.c.gcno")
+
+        with caplog.at_level("DEBUG"):
+            plan = await _plan(project, _glob_cov("build/t*"))
+
+        warnings = _messages(caplog, "WARNING")
+        assert len(warnings) == 1
+        assert str(project / "build/t2") in warnings[0]
+        assert warnings[0].endswith("run the unit tests first; skipping")
+        assert [u.path for u in plan.views[0].captures] == [project / "build/t1"]
+
+    @pytest.mark.asyncio
+    async def test_glob_match_with_neither_is_debug_only(self, tmp_path, monkeypatch, caplog):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        unit_build(project / "ut/t1", project, ["src/core/add.c"])
+        (project / "ut/include").mkdir()
+
+        with caplog.at_level("DEBUG"):
+            plan = await _plan(project, _glob_cov("ut/*"))
+
+        assert _messages(caplog, "WARNING") == []
+        assert [u.path for u in plan.views[0].captures] == [project / "ut/t1"]
+
+    @pytest.mark.asyncio
+    async def test_folded_dir_still_warns(self, tmp_path, monkeypatch, caplog):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        unit_build(project / "build/other", project, ["src/core/add.c"])
+        unit_build(project / "build/t2", project, ["src/core/add.c"])
+        (project / "build/t1").mkdir()
+        # copy2 keeps the notes' mtime: a fresh one would postdate every .gcda under
+        # build and add the stale-counters warning whenever the clock ticks between.
+        shutil.copy2(next((project / "build/t2").glob("*.gcno")), project / "build/t1/add.c.gcno")
+
+        with caplog.at_level("DEBUG"):
+            plan = await _plan(project, _glob_cov("build", "build/t*"))
+
+        warnings = _messages(caplog, "WARNING")
+        assert len(warnings) == 1
+        assert str(project / "build/t1") in warnings[0]
+        assert warnings[0].endswith(
+            f"run the unit tests first; it is swept under {project / 'build'}"
+        )
+        assert [u.path for u in plan.views[0].captures] == [project / "build"]
+
+    @pytest.mark.asyncio
+    async def test_literal_missing_dir_still_warns(self, tmp_path, monkeypatch, caplog):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+
+        with caplog.at_level("DEBUG"):
+            await _plan(project, _glob_cov("build/gone"))
+
+        assert _messages(caplog, "WARNING") == [
+            f"Unit tier unit/core: harvest dir does not exist: {project / 'build/gone'} — skipping"
+        ]
+
+    @pytest.mark.asyncio
+    async def test_literal_file_entry_warns(self, tmp_path, monkeypatch, caplog):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        (project / "ut").mkdir()
+        (project / "ut/afile").write_text("x")
+
+        with caplog.at_level("DEBUG"):
+            await _plan(project, _glob_cov("ut/afile"))
+
+        (warning,) = _messages(caplog, "WARNING")
+        assert f"harvest dir is not a directory: {project / 'ut/afile'}" in warning
+
+    @pytest.mark.asyncio
+    async def test_counterless_dir_with_literal_and_glob_origin_warns(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        (project / "build/t1").mkdir(parents=True)
+
+        with caplog.at_level("DEBUG"):
+            await _plan(project, _glob_cov("build/t*", "build/t1"))
+
+        (warning,) = _messages(caplog, "WARNING")
+        assert warning.endswith("run the unit tests first; skipping")
+
+    @pytest.mark.asyncio
+    async def test_new_dir_between_reports_is_picked_up(self, tmp_path, monkeypatch):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        for t in ("t1", "t2"):
+            unit_build(project / "build" / t, project, ["src/core/add.c"])
+
+        first = await _plan(project, _glob_cov("build/t*"))
+        unit_build(project / "build/t3", project, ["src/core/add.c"])
+        second = await _plan(project, _glob_cov("build/t*"))
+
+        assert [len(v.captures) for v in first.views + second.views] == [2, 3]
+
+    @pytest.mark.asyncio
+    async def test_same_dir_in_two_tiers_is_allowed(self, tmp_path, monkeypatch):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        unit_build(project / "build/t1", project, ["src/core/add.c"])
+        unit = {"kind": "unit", "precedence": 1, "products": {"core": ["build/t*"]}}
+        cov = {"tiers": {"unit": unit, "again": {**unit, "precedence": 2}}}
+
+        plan = await _plan(project, cov)
+
+        assert [v.dirs for v in plan.views] == [[project / "build/t1"]] * 2
+
+    @pytest.mark.asyncio
+    async def test_external_link_under_double_star_keeps_its_counters(self, tmp_path, monkeypatch):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        unit_build(tmp_path / "elsewhere/tests", project, ["src/core/add.c"])
+        (project / "ut").mkdir()
+        (project / "ut/link").symlink_to(tmp_path / "elsewhere")
+
+        plan = await _plan(project, _glob_cov("ut/**"))
+
+        assert [u.path for u in plan.views[0].captures] == [tmp_path / "elsewhere"]
+
+    @pytest.mark.parametrize(
+        "entries",
+        [
+            ["build/missing/../tests", "build/tests"],
+            ["build/tests", "build/missing/../tests"],
+            ["build/missing/..", "build/tests"],
+            ["build/tests", "build/missing/.."],
+        ],
+        ids=["equal-missing-first", "equal-existing-first", "outer-missing-first", "outer-last"],
+    )
+    @pytest.mark.asyncio
+    async def test_a_missing_dir_never_displaces_an_existing_one(
+        self, tmp_path, monkeypatch, caplog, entries
+    ):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        unit_build(project / "build/tests", project, ["src/core/add.c"])
+
+        with caplog.at_level("DEBUG"):
+            plan = await _plan(project, _glob_cov(*entries))
+
+        assert [u.path for u in plan.views[0].captures] == [project / "build/tests"]
+        missing = next(e for e in entries if "missing" in e)
+        assert _messages(caplog, "WARNING") == [
+            f"Unit tier unit/core: harvest dir does not exist: {project / missing} — skipping"
+        ]
+
+    @pytest.mark.parametrize(
+        "entries",
+        [["build/loop/..", "build/tests"], ["build/tests", "build/loop/.."]],
+        ids=["loop-first", "loop-last"],
+    )
+    @pytest.mark.asyncio
+    async def test_a_symlink_loop_never_displaces_a_dir(
+        self, tmp_path, monkeypatch, caplog, entries
+    ):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        unit_build(project / "build/tests", project, ["src/core/add.c"])
+        (project / "build/loop").symlink_to("loop")
+
+        with caplog.at_level("DEBUG"):
+            plan = await _plan(project, _glob_cov(*entries))
+
+        assert [u.path for u in plan.views[0].captures] == [project / "build/tests"]
+        assert _messages(caplog, "WARNING") == [
+            (
+                "Unit tier unit/core: harvest dir cannot be read (Too many levels of "
+                f"symbolic links): {project / 'build/loop/..'} — skipping"
+            )
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_file_named_beside_a_dir_never_displaces_it(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        unit_build(project / "build/tests", project, ["src/core/add.c"])
+        (project / "build/tests/afile").write_text("x")
+
+        with caplog.at_level("DEBUG"):
+            plan = await _plan(project, _glob_cov("build/tests/afile/..", "build/tests"))
+
+        assert [u.path for u in plan.views[0].captures] == [project / "build/tests"]
+        (warning,) = _messages(caplog, "WARNING")
+        assert f"harvest dir does not exist: {project / 'build/tests/afile/..'}" in warning
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root lists a mode-0111 dir")
+    @pytest.mark.parametrize(
+        "entries",
+        [["build", "build/tests"], ["build/tests", "build"]],
+        ids=["outer-first", "outer-last"],
+    )
+    @pytest.mark.asyncio
+    async def test_an_unlistable_parent_never_covers_a_listable_child(
+        self, tmp_path, monkeypatch, caplog, entries
+    ):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        unit_build(project / "build/tests", project, ["src/core/add.c"])
+        (project / "build").chmod(0o111)
+        try:
+            with caplog.at_level("DEBUG"):
+                plan = await _plan(project, _glob_cov(*entries))
+        finally:
+            (project / "build").chmod(0o755)
+
+        assert [u.path for u in plan.views[0].captures] == [project / "build/tests"]
+        assert _messages(caplog, "WARNING") == [
+            (
+                "Unit tier unit/core: harvest dir cannot be read (Permission denied): "
+                f"{project / 'build'} — skipping"
+            )
+        ]
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root lists a mode-0111 dir")
+    @pytest.mark.parametrize(
+        "entries",
+        [["build", "build/locked/tests"], ["build/locked/tests", "build"]],
+        ids=["outer-first", "outer-last"],
+    )
+    @pytest.mark.asyncio
+    async def test_a_child_behind_an_unlistable_dir_stays_its_own_root(
+        self, tmp_path, monkeypatch, entries
+    ):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        unit_build(project / "build/other", project, ["src/core/add.c"])
+        unit_build(project / "build/locked/tests", project, ["src/core/add.c"])
+        (project / "build/locked").chmod(0o111)
+        try:
+            plan = await _plan(project, _glob_cov(*entries))
+        finally:
+            (project / "build/locked").chmod(0o755)
+
+        assert sorted(u.path for u in plan.views[0].captures) == [
+            project / "build",
+            project / "build/locked/tests",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_symlinked_root_is_captured_at_its_real_dir(self, tmp_path, monkeypatch):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        unit_build(tmp_path / "elsewhere/tests", project, ["src/core/add.c"])
+        (project / "ut").mkdir()
+        (project / "ut/link").symlink_to(tmp_path / "elsewhere/tests")
+
+        plan = await _plan(project, _glob_cov("ut/link"))
+
+        assert plan.views[0].dirs == [tmp_path / "elsewhere/tests"]
+        assert [u.path for u in plan.views[0].captures] == [tmp_path / "elsewhere/tests"]
+
+    @pytest.mark.asyncio
+    async def test_dotdot_after_a_link_captures_the_kernels_reading(self, tmp_path, monkeypatch):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        unit_build(tmp_path / "external/tests", project, ["src/core/add.c"])
+        (tmp_path / "external/subdir").mkdir()
+        (project / "ut").mkdir()
+        (project / "ut/link").symlink_to(tmp_path / "external/subdir")
+
+        literal = await _plan(project, _glob_cov("ut/link/../tests"))
+        globbed = await _plan(project, _glob_cov("ut/l*/../tests"))
+
+        for plan in (literal, globbed):
+            assert [u.path for u in plan.views[0].captures] == [tmp_path / "external/tests"]
+
+    @pytest.mark.asyncio
+    async def test_internal_link_under_double_star_folds(self, tmp_path, monkeypatch):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        unit_build(project / "ut/real/tests", project, ["src/core/add.c"])
+        (project / "ut/link").symlink_to("real")
+
+        plan = await _plan(project, _glob_cov("ut/**"))
+
+        assert [u.path for u in plan.views[0].captures] == [project / "ut"]
+
+    # -- through the reporter ----------------------------------------------------------
+
+    @pytest.mark.asyncio
+    async def test_report_refuses_overlap_before_clearing_destination(self, tmp_path, monkeypatch):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        unit_build(project / "build/tool", project, ["src/core/add.c"])
+        calls = install_capture(monkeypatch)
+        report = tmp_path / "report"
+        report.mkdir()
+        sentinel = report / "keep.txt"
+        sentinel.write_text("mine")
+        inputs = _unit_inputs(project, _glob_cov("build", product="app", tool=["build/tool"]))
+
+        with pytest.raises(CoverageConfigError, match="equals or sits inside another"):
+            await run_coverage_report([], output_dir=report, overwrite=True, inputs=inputs)
+
+        assert sentinel.read_text() == "mine"
+        assert calls == []
+
+    @pytest.mark.asyncio
+    async def test_reporter_without_a_plan_refuses_overlap_before_any_capture(
+        self, tmp_path, monkeypatch
+    ):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        unit_build(project / "build/tool", project, ["src/core/add.c"])
+        calls = install_capture(monkeypatch)
+        cov = _glob_cov("build", product="app", tool=["build/tool"])
+        reporter = CoverageReporter(
+            project,
+            tmp_path / "report",
+            collection=CollectionInputs(
+                project_root=project,
+                project_name="proj",
+                tier_configs=load_tiers(cov, root=project),
+            ),
+        )
+
+        with pytest.raises(CoverageConfigError, match="equals or sits inside another"):
+            await reporter.run()
+
+        assert calls == []
+
+    @pytest.mark.asyncio
+    async def test_glob_tracefile_names_are_distinct(self, tmp_path, monkeypatch):
+        from otto.coverage.merge import merger as merger_mod
+
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        for t in ("t1", "t2"):
+            unit_build(project / "build" / t, project, ["src/core/add.c"])
+        outputs: list[Path] = []
+        calls = install_capture(monkeypatch)
+        fake = merger_mod.LcovMerger.capture_dir
+
+        async def spy(self, directory, output, toolchain=None, includes=None):
+            outputs.append(output)
+            return await fake(self, directory, output, toolchain=toolchain, includes=includes)
+
+        monkeypatch.setattr(merger_mod.LcovMerger, "capture_dir", spy)
+
+        await run_coverage_report(
+            [], output_dir=tmp_path / "report", inputs=_unit_inputs(project, _glob_cov("build/t*"))
+        )
+
+        assert len(calls) == 2
+        assert len({o.name for o in outputs}) == 2
+
+    @pytest.mark.asyncio
+    async def test_glob_and_literal_reports_capture_the_same(self, tmp_path, monkeypatch):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        for t in ("t1", "t2"):
+            unit_build(project / "build" / t, project, ["src/core/add.c"])
+        calls = install_capture(monkeypatch)
+
+        await run_coverage_report(
+            [], output_dir=tmp_path / "r1", inputs=_unit_inputs(project, _glob_cov("build/t*"))
+        )
+        globbed, calls[:] = list(calls), []
+        await run_coverage_report(
+            [],
+            output_dir=tmp_path / "r2",
+            inputs=_unit_inputs(project, _glob_cov("build/t1", "build/t2")),
+        )
+
+        assert globbed == calls
+        assert len(calls) == 2
+
+    @pytest.mark.asyncio
+    async def test_report_rediscovers_new_dirs(self, tmp_path, monkeypatch):
+        project = _init_git_repo(tmp_path)
+        own_files(monkeypatch, project, ["src/core/add.c"])
+        for t in ("t1", "t2"):
+            unit_build(project / "build" / t, project, ["src/core/add.c"])
+        calls = install_capture(monkeypatch)
+        inputs = _unit_inputs(project, _glob_cov("build/t*"))
+
+        await run_coverage_report([], output_dir=tmp_path / "r1", inputs=inputs)
+        first = len(calls)
+        unit_build(project / "build/t3", project, ["src/core/add.c"])
+        await run_coverage_report([], output_dir=tmp_path / "r2", inputs=inputs)
+
+        assert (first, len(calls) - first) == (2, 3)

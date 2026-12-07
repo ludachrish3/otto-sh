@@ -13,11 +13,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..layout import product_label
-from ..utils import anchor_path
 from .merge.gcovfile import gcno_sources
 from .objects import ObjectList, ObjectListCache, Unavailable
 from .pairing import GcnoIndex, notes_for_stem
 from .sources import SourceResolver
+from .unit_dirs import Candidate, expand_tier
 
 if TYPE_CHECKING:
     from ..host.host import Host
@@ -217,7 +217,7 @@ class UnitDir:
     """One directory of a unit view that the harvest captures, as the preflight resolved it."""
 
     index: int
-    """The directory's position among the view's directories; it names its tracefiles."""
+    """The directory's position in :attr:`UnitView.dirs`; it names its tracefiles."""
     path: Path
     selection: UnitSelection
     toolchain: "Toolchain"
@@ -239,7 +239,10 @@ class UnitView:
     label: str
     """``<tier>/<product>``: the view as log lines and errors name it."""
     dirs: list[Path]
-    """The view's directories, anchored at the project root."""
+    """The view's capture roots, from its entries' directories with glob patterns expanded and
+    equal or nested directories collapsed to the outermost. Each is a listable directory's
+    real path, which may lie outside the project root, or, for a path that names no listable
+    directory, the path as written (``Candidate.capture`` in ``otto.coverage.unit_dirs``)."""
     owners: dict[Path, str]
     captures: list[UnitDir] = field(default_factory=list)
     """The directories the harvest captures, those that exist, hold counters and keep a
@@ -271,6 +274,10 @@ async def plan_unit_views(
 ) -> UnitPlan:
     """Select each unit view's products, its directories' sources and their toolchains.
 
+    Each ``products`` entry's directories are expanded first (glob patterns
+    against the tree as it is now; equal or nested directories of one
+    product collapse to the outermost), and a directory two products both
+    reach is refused before any product is selected or object list read.
     Each ``products`` entry filters by the product of its name among
     *project_name*'s products in the active lab; a product declared
     ``instrumented = false`` takes no part. With no *project_name*
@@ -284,6 +291,9 @@ async def plan_unit_views(
     captured here, so every refusal precedes every capture of the report.
 
     Raises:
+        otto.config.coverage_settings.CoverageConfigError: two products of a
+            tier reach the same unit directory, or one inside the other.
+        ValueError: an entry's ``~`` cannot be expanded.
         otto.coverage.errors.CoverageNotInstrumentedError: a view selects no
             product, or a selected product's artifact is absent, missing or
             holds no coverage paths.
@@ -299,10 +309,11 @@ async def plan_unit_views(
     from ..run_context import try_get_context
     from .unit_toolchain import UnitToolchains, resolve_configured
 
+    tiers = [t for t in tier_configs if t.harvests_unit]
+    expansions = {t.name: expand_tier(t.name, t.products, project_root) for t in tiers}
     configured = {
         t.name: resolve_configured(t, project_root) for t in tier_configs if t.kind == "unit"
     }
-    tiers = [t for t in tier_configs if t.harvests_unit]
     if not tiers:
         return UnitPlan(views=[], resolver=resolver)
     toolchains = UnitToolchains()
@@ -318,7 +329,8 @@ async def plan_unit_views(
     lab = ctx.lab.name if ctx is not None else None
     views: list[UnitView] = []
     for tier in tiers:
-        for name, dirs in tier.products.items():
+        for expanded in expansions[tier.name]:
+            name = expanded.product
             label = product_label(tier.name, name)
             candidates = [s for s in owned if s.product.name == name]
             selected = [
@@ -328,8 +340,10 @@ async def plan_unit_views(
             ]
             if not selected:
                 raise _no_products(label, project_name, lab, name, declared_false=bool(candidates))
-            anchored = [anchor_path(d, project_root) for d in dirs]
-            counted = [_has_counters(label, hdir) for hdir in anchored]
+            capture_dirs = [c.capture for c in expanded.roots]
+            counted = [_has_counters(label, c) for c in expanded.roots]
+            for folded in expanded.folded:
+                _has_counters(label, folded)
             owners: dict[Path, str] = {}
             if not any(counted):
                 # Nothing to capture, so nothing to read and nothing to refuse: a
@@ -339,7 +353,7 @@ async def plan_unit_views(
                         tier=tier.name,
                         product=name,
                         label=label,
-                        dirs=anchored,
+                        dirs=capture_dirs,
                         owners=owners,
                         captures=[],
                     )
@@ -353,7 +367,7 @@ async def plan_unit_views(
                 for rel in sorted(product_source_set(listed, project_root, resolver, index)):
                     owners.setdefault(rel, s.product.name)
             captures = []
-            for idx, hdir in enumerate(anchored):
+            for idx, hdir in enumerate(capture_dirs):
                 if not counted[idx]:
                     continue
                 selection = _select_dir(label, name, hdir, project_root, resolver, owners)
@@ -368,7 +382,7 @@ async def plan_unit_views(
                     tier=tier.name,
                     product=name,
                     label=label,
-                    dirs=anchored,
+                    dirs=capture_dirs,
                     owners=owners,
                     captures=captures,
                 )
@@ -376,16 +390,29 @@ async def plan_unit_views(
     return UnitPlan(views=views, resolver=resolver)
 
 
-def _has_counters(label: str, hdir: Path) -> bool:
-    """Return whether *hdir* is a directory holding a ``.gcda``; say why not, once, if not."""
-    if not hdir.is_dir():
-        logger.warning("Unit tier %s: harvest dir does not exist: %s — skipping", label, hdir)
+def _has_counters(label: str, cand: Candidate) -> bool:
+    """Return whether *cand*'s capture dir holds a ``.gcda``; say why not, once, if not.
+
+    A directory a literal entry names is always worth a WARNING when it holds no
+    counters. One reached only by a pattern is a WARNING only when it holds
+    ``.gcno`` notes (it was built, its tests never ran); otherwise it is a
+    directory the pattern merely brushed past, a DEBUG line. A folded directory
+    is assessed the same way, but nothing is skipped: its root sweeps it.
+    """
+    hdir = cand.capture
+    if cand.problem is not None:
+        level = logging.WARNING if cand.literal else logging.DEBUG
+        logger.log(level, "Unit tier %s: harvest dir %s: %s — skipping", label, cand.problem, hdir)
         return False
     if next(hdir.rglob("*.gcda"), None) is None:
-        logger.warning(
-            "Unit tier %s: harvest dir has no .gcda files: %s — run the unit tests first; skipping",
+        built = cand.literal or next(hdir.rglob("*.gcno"), None) is not None
+        outcome = "skipping" if cand.under is None else f"it is swept under {cand.under}"
+        logger.log(
+            logging.WARNING if built else logging.DEBUG,
+            "Unit tier %s: harvest dir has no .gcda files: %s — run the unit tests first; %s",
             label,
             hdir,
+            outcome,
         )
         return False
     return True
@@ -408,10 +435,11 @@ def _select_dir(
     _warn_if_stale_counters(label, hdir, list(hdir.rglob("*.gcda")))
     selection = select_unit_sources(hdir, project_root, resolver, owners)
     logger.info(
-        "unit %s: kept %d source files of product %s, dropped %d others",
+        "unit %s: kept %d source files of product %s under %s, dropped %d others",
         label,
         len(selection.kept),
         product,
+        hdir,
         len(selection.dropped),
     )
     for rel, owner in selection.kept.items():

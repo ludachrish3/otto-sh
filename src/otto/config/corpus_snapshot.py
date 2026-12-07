@@ -43,6 +43,7 @@ import os
 from collections.abc import Generator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 ABSENT_ERRORS = (FileNotFoundError, NotADirectoryError)
 """The stat errors that mean the path is absent; every other ``OSError`` is :class:`Unreadable`."""
@@ -71,6 +72,26 @@ def classify(path: "Path | str") -> "os.stat_result | Unreadable | None":
         return None
     except OSError as e:
         return Unreadable(e)
+
+
+class FileIdentity(NamedTuple):
+    """Which file a path names: its ``(st_dev, st_ino)``, equal to that plain pair."""
+
+    dev: int
+    ino: int
+
+
+def identity(path: "Path | str") -> "FileIdentity | None":
+    """Return *path*'s :class:`FileIdentity`; ``None`` when it is absent or cannot be statted.
+
+    The stat is :func:`classify`'s, so an unreadable path reads as no
+    identity exactly as it reads as unreadable there. Symlinks are followed:
+    the identity is the file or directory the path names.
+    """
+    found = classify(path)
+    if not isinstance(found, os.stat_result):
+        return None
+    return FileIdentity(found.st_dev, found.st_ino)
 
 
 @dataclass
