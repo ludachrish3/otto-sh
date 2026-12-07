@@ -75,8 +75,9 @@ at all, when the lab's cred store can authenticate AS the target user?
 > user with a direct cred whose login works. Otherwise every call works in a
 > fresh root-only directory under `/tmp` (0711) holding a 0700 inbox. `put`
 > uploads as the login into the inbox; root renames each upload out of it
-> (keeping only a regular file with one link). For root, root then runs
-> `chown -h`, `chmod` and `mv -f -T` into place; for X, root hands the file
+> (keeping only a regular file with one link). For root, root then copies it
+> to a fresh file and runs `chown -h`, `chmod` and `mv -f -T` into place;
+> for X, root hands the file
 > to X (`chmod 600`, `chown -h <X's uid>:<X's gid>`) and X writes it into
 > place and applies the mode, as X. `get` copies each source as X (root for
 > root) into the inbox under `umask 077`; root takes the copy, gives it to

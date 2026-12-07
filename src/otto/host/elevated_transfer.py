@@ -11,43 +11,49 @@ so a user other than root reads and lands files with their own permissions,
 as direct authentication would.
 
 Every call works in a fresh directory root makes (``mkdir`` without ``-p``,
-so never one already there), ``/tmp/otto-xfer-root-<random>``, mode 0711,
-holding an inbox, ``in``, owned by whoever writes into it, mode 0700:
+so never one already there), ``/tmp/otto-xfer-root-<random>``, mode 0711.
+In it are an inbox, ``in`` (0700, owned by whoever writes into it), and
+``hold`` and ``new`` (root's, 0700):
 
-- ``put``: the login uploads into the inbox. Root renames each upload out of
-  it into root's directory and keeps it only as a regular file with one link
-  (a symlink or hard link put in the inbox is refused). Then:
+- ``put``: the login uploads into the inbox. Root renames each upload into
+  ``hold`` and keeps it only as a regular file with one link (a symlink or
+  hard link put in the inbox is renamed back and refused). Then:
 
-  - for ``--user root``, root gives it root's UID and group (``chown -h``),
-    applies ``--mode`` (after the chown, so a setuid mode survives it), and
-    moves it into place (``mv -T``: onto the destination name, never into a
-    directory there);
-  - for any other user, root makes it theirs, mode 0600, and the user copies
-    it to the destination as themselves, then applies ``--mode`` as
-    themselves. Where it lands, and through which links, is decided by their
-    permissions, not root's.
+  - for ``--user root``, root copies it to a fresh file in ``new``, gives
+    that root's UID and group (``chown -h``), applies ``--mode`` (after the
+    chown, so a setuid mode survives it), and moves it into place (``mv
+    -T``: onto the destination name, never into a directory there);
+  - for any other user, root makes it theirs, mode 0600, opens ``hold`` for
+    traversal, and the user writes it to the destination as themselves, then
+    applies ``--mode`` as themselves. Where it lands, and through which
+    links, is decided by their permissions, not root's.
 
 - ``get``: the named user copies each source (a regular file only) into the
-  inbox with ``umask 077``, so no copy is ever readable by anyone else; root
-  takes it out of the inbox as ``put`` does, gives it to the login's UID with
-  mode 0600, and the login fetches it from root's directory. Results are
-  keyed by the sources as passed, as
+  inbox under ``umask 077`` and ``chmod 600``, so no copy is ever readable
+  by anyone else; root takes it into ``hold`` as ``put`` does, gives it to
+  the login's UID with mode 0600, and the login fetches it from there.
+  Results are keyed by the sources as passed, as
   :meth:`~otto.host.docker_host.DockerContainerHost.get` keys its own. Two
   sources with the same name (either verb) are refused: both would land on
   one path.
 
-Root never chowns, chmods, moves or copies through a path anyone else
-controls, except ``--user root``'s final move, which is root's own landing,
-as a root login's would be. The directory is root's, in a root-owned sticky
-``/tmp``, so no other account can rename it or swap what it holds.
+Root never chowns, chmods, moves, copies or removes through a path anyone
+else controls, except ``--user root``'s final move, which is root's own
+landing, as a root login's would be. The directory is root's, in a
+root-owned sticky ``/tmp``, so no other account can rename it or swap what
+it holds; the inbox is emptied by its owner, and root removes the rest
+without recursing (``_REMOVE_ROOT_DIR``).
 
-**What is trusted.** The login is: it authored the upload, and a process
-running as the login can change the bytes it uploads (or a copy it fetches)
-until root takes them, which is no more than it could do by sending other
-bytes. It cannot point root at another file: root renames entries of the
-inbox only, and keeps a regular file with one link only. ``--user root``'s
-final move follows the destination's parent directories as root, as a root
-login's own upload would.
+**What is trusted.** The login is: it authored the upload. A process
+running as the login can change the bytes it uploads until root copies them
+(``--user root``) or the user writes them out (any other user), which is no
+more than it could do by sending other bytes, and it keeps no handle on what
+lands: root's copy and the user's write are new files. It cannot point root
+at another file: root renames entries of the inbox only, and keeps a regular
+file with one link only. ``--user root``'s final move follows the
+destination's parent directories as root, as a root login's own upload
+would, and replaces the file at the destination rather than writing through
+it.
 
 **Which elevation** (:func:`transfer_elevation`): a declared
 ``userland_options.elevation`` is used as declared. Otherwise sudo is used
@@ -64,8 +70,9 @@ keeps :attr:`~otto.host.userland.Userland.elevation`.
 **Staging** is trusted only when ``/tmp`` is a root-owned sticky directory
 (the check docker staging makes,
 :func:`~otto.host.docker_host.probe_ownership`). Every file passes through
-``/tmp``, so the transfer needs room there for it (often a tmpfs), and the
-last step is a copy or move across filesystems. Root's directory is removed
+``/tmp``, so the transfer needs room there for the whole batch (often a
+tmpfs), twice a file's size for a moment while ``--user root``'s fresh copy
+is made, and the last step is a copy or move across filesystems. Root's directory is removed
 when the call ends, success, failure or interrupt.
 
 **A relative destination** (or the default) lands in the named user's home,
@@ -111,7 +118,17 @@ _LOGIN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9._-]*")
 _ROOT_DIR_PREFIX = "/tmp/otto-xfer-root-"  # noqa: S108 — deliberate staging path, checked before use
 
 _INBOX = "in"
-"""The one entry of root's directory another account writes into."""
+"""The one directory in root's that another account writes into.
+
+The login's for a put, the named user's for a get."""
+
+_HOLD = "hold"
+"""Where root keeps what it took from the inbox.
+
+Opened for traversal (0711) only once all of it is handed over."""
+
+_NEW = "new"
+"""Where ``--user root``'s put makes each fresh copy before moving it into place."""
 
 _UNBOUNDED = float("inf")
 """A move, a copy or a tree walk takes as long as its data is large: no bound means anything."""
@@ -141,22 +158,22 @@ async def elevates_now(host: "UnixHost", user: str | None) -> bool:
     prohibit-password`` with a password cred, a wrong password). Asked once
     per host, by opening the root connection the direct transfer then uses,
     and remembered until ``rebuild_connections``. A dry run asks nothing and
-    previews the elevated path. Any other failure to connect is raised.
+    previews the elevated path. Only the server refusing the credential
+    (``_refused_login``) is read as a refused login; any other failure to
+    connect is raised.
     """
     if not elevates(host, user):
         return False
     connections = host._connections  # noqa: SLF001 — intra-package: the host's own creds
     if not is_root(user or "") or not connections.has_direct_cred(user="root") or is_dry_run():
         return True
+    host._claim_loop()  # noqa: SLF001 — intra-package: a stale loop's connections are rebuilt first
     works = host._root_login_works  # noqa: SLF001 — intra-package: the host's own cache
     if works is None:
         try:
-            await connections.ssh_as(user="root")
+            await host._connections.ssh_as(user="root")  # noqa: SLF001 — intra-package: the host's own creds
         except Exception as exc:
-            # Function-local: off the host import path.
-            from .survey.login import classify_login_error
-
-            if classify_login_error(exc, who="root").state != "login-failed":
+            if not _refused_login(exc):
                 raise
             logger.info(
                 f"{host.name}: root's own login was refused ({exc}); "
@@ -167,6 +184,25 @@ async def elevates_now(host: "UnixHost", user: str | None) -> bool:
             works = True
         host._root_login_works = works  # noqa: SLF001 — intra-package: the host's own cache
     return not works
+
+
+def _refused_login(exc: BaseException) -> bool:
+    """Whether *exc* is the server refusing the credential: asyncssh's ``PermissionDenied``.
+
+    Looked for down the cause chain, since the connection layer re-raises
+    it wrapped. Nothing else is read as a refused login: a reset, a host-key
+    refusal or an unreachable host is raised, and nothing is remembered.
+    """
+    from ._asyncssh import asyncssh  # function-local: off the host import path
+
+    seen: BaseException | None = exc
+    for _ in range(8):
+        if seen is None:
+            return False
+        if isinstance(seen, asyncssh.PermissionDenied):
+            return True
+        seen = seen.__cause__ or seen.__context__
+    return False
 
 
 def require_login_name(host: "UnixHost", user: str) -> None:
@@ -383,22 +419,57 @@ async def _trusted_tmp_uid(host: "UnixHost") -> int:
 
 _MAKE_ROOT_DIR = (
     'mkdir -m 0711 -- "$1" || exit; '
-    'if mkdir -m 0700 -- "$1/in" && chown -h "$2" -- "$1/in"; then exit 0; fi; '
+    'if mkdir -m 0700 -- "$1/in" && mkdir -m 0700 -- "$1/hold" && mkdir -m 0700 -- "$1/new" '
+    '&& chmod 0711 -- "$1" && chmod 0700 -- "$1/in" "$1/hold" "$1/new" '
+    '&& chown -h "$2" -- "$1/in"; then exit 0; fi; '
     'rm -rf -- "$1"; exit 1'
 )
-"""Make root's directory ``$1`` (0711) and its inbox ``$1/in`` (0700, owned by UID ``$2``).
+"""Make root's directory ``$1`` (0711): ``in`` (0700, owned by UID ``$2``), ``hold`` and ``new``.
 
 ``mkdir`` without ``-p``: a path already there is refused, never reused.
-Half made is removed again."""
+The explicit ``chmod`` after each ``mkdir`` also sets the ACL mask, so a
+default ACL on ``/tmp`` grants nobody more than the mode does. Half made is
+removed again (root made every part of it, so nothing there is anyone
+else's)."""
+
+_EMPTY_DIR = 'cd -- "$1" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'
+"""Remove everything in ``$1``, run as the directory's own owner: their permissions, not root's."""
+
+_REMOVE_ROOT_DIR = (
+    '[ -n "$(find "$1" -prune -type d -user 0 2>/dev/null)" ] || exit 0; '
+    'chown -h 0:0 -- "$1/in" 2>/dev/null; chmod 0700 -- "$1/in" 2>/dev/null; '
+    "left=; "
+    "for d in in hold new; do "
+    'for e in "$1/$d"/* "$1/$d"/.[!.]* "$1/$d"/..?*; do '
+    '[ -e "$e" ] || [ -L "$e" ] || continue; '
+    'if [ -d "$e" ] && [ ! -L "$e" ]; then left="$left $e"; else rm -f -- "$e"; fi; '
+    "done; "
+    'rmdir -- "$1/$d" 2>/dev/null; '
+    "done; "
+    'rmdir -- "$1" && exit 0; '
+    'echo "left behind:${left:- (unknown)}" >&2; exit 1'
+)
+"""Remove root's directory ``$1`` as root, never recursing into anything another account made.
+
+Touches nothing unless ``$1`` is a directory root owns. The inbox is taken
+back first (root's, 0700), so its owner can change nothing in it from then
+on; each remaining entry is unlinked, a symbolic link as itself, and a
+directory someone else made is left in place and named rather than
+walked: a recursive ``rm`` as root could be steered out of the tree by its
+owner (BusyBox's walks by path)."""
 
 
-async def _make_root_dir(host: "UnixHost", how: str, *, inbox_owner: int) -> Path:
-    """Create a fresh directory as root, with an inbox only *inbox_owner* (a UID) can write.
+def _new_root_dir() -> Path:
+    """Name a fresh root directory: a random name no other account can predict."""
+    return Path(f"{_ROOT_DIR_PREFIX}{uuid.uuid4().hex}")
 
-    Root's chown, chmod, rename and move name only paths inside it, so no
-    other account can swap what they reach.
+
+async def _make_root_dir(host: "UnixHost", how: str, root_dir: Path, *, inbox_owner: int) -> None:
+    """Create *root_dir* as root, with an inbox only *inbox_owner* (a UID) can write.
+
+    Root's chown, chmod, rename, copy and move name only paths inside it, so
+    no other account can swap what they reach.
     """
-    root_dir = Path(f"{_ROOT_DIR_PREFIX}{uuid.uuid4().hex}")
     made = await run_elevated(
         host,
         how,
@@ -408,18 +479,37 @@ async def _make_root_dir(host: "UnixHost", how: str, *, inbox_owner: int) -> Pat
         raise StagingRefusedError(
             f"{host.name}: creating root's private directory {root_dir} failed: {_failure(made)}"
         )
-    return root_dir
 
 
-async def _remove_root_dir(host: "UnixHost", how: str, root_dir: Path) -> None:
-    """Remove root's directory, held through an interrupt: a ``get``'s copies must not stay."""
+async def _remove_root_dir(
+    host: "UnixHost", how: str, root_dir: Path, *, inbox_owner: str | None
+) -> None:
+    """Remove *root_dir*, held through an interrupt: a ``get``'s copies must not stay.
+
+    The inbox is emptied first as its owner (*inbox_owner*, ``None`` for the
+    login), then root removes what is left without recursing
+    (``_REMOVE_ROOT_DIR``). Safe to call for a directory that was never
+    made. A directory that cannot be removed is a warning, naming what is left.
+    """
     from ..lifecycle import compensate  # function-local: off the host import path
 
-    async def remove() -> None:
-        with teardown_step(host.name, "root staging-dir removal"):
-            await run_elevated(host, how, f"rm -rf -- {path_operand(root_dir)}")
+    inbox = f"sh -c {shlex.quote(_EMPTY_DIR)} sh {path_operand(root_dir / _INBOX)}"
+    remove = f"sh -c {shlex.quote(_REMOVE_ROOT_DIR)} sh {path_operand(root_dir)}"
 
-    await compensate(remove(), what=f"{host.name}: removing {root_dir}")
+    async def cleanup() -> None:
+        with teardown_step(host.name, "root staging-dir removal"):
+            if inbox_owner is None:
+                await exec_own(host, inbox)
+            else:
+                await run_as(host, how, inbox_owner, inbox)
+            removed = await run_elevated(host, how, remove)
+            if not removed.status.is_ok:
+                logger.warning(
+                    f"{host.name}: root's staging directory {root_dir} was not removed: "
+                    f"{_failure(removed)}"
+                )
+
+    await compensate(cleanup(), what=f"{host.name}: removing {root_dir}")
 
 
 def _flip_landed(per_file: "dict[Path, Result]", why: Callable[[Path], str]) -> None:
@@ -451,13 +541,31 @@ def _same_names(files: list[Path], dest_dir: Path, verb: str) -> "dict[Path, Res
 
 
 async def _take(host: "UnixHost", how: str, root_dir: Path, name: str) -> CommandResult:
-    """Rename the inbox's *name* into root's directory, keeping a regular file with one link."""
+    """Rename the inbox's *name* into ``hold``, keeping a regular file with one link only."""
     return await run_elevated(
         host,
         how,
         f"sh -c {shlex.quote(_TAKE_OWN_FILE)} sh "
-        f"{path_operand(root_dir / _INBOX / name)} {path_operand(root_dir / name)}",
+        f"{path_operand(root_dir / _INBOX / name)} {path_operand(root_dir / _HOLD / name)}",
     )
+
+
+async def _hand_over(
+    host: "UnixHost", how: str, root_dir: Path, held: list[Path], owner: str
+) -> CommandResult:
+    """Make each *held* file *owner*'s (a UID, or ``uid:gid``), mode 0600; then open ``hold``.
+
+    Mode first, so a file is never another account's with a mode that lets
+    others read it; ``hold`` is opened for traversal (0711) only once every
+    file in it is handed over.
+    """
+    ops = " ".join(path_operand(p) for p in held)
+    handed = await run_elevated(host, how, f"chmod 600 -- {ops}")
+    if handed.status.is_ok:
+        handed = await run_elevated(host, how, f"chown -h {owner} -- {ops}")
+    if handed.status.is_ok:
+        handed = await run_elevated(host, how, f"chmod 0711 -- {path_operand(root_dir / _HOLD)}")
+    return handed
 
 
 async def put(
@@ -485,8 +593,9 @@ async def put(
     how = await transfer_elevation(host)
     who = await account(host, user)
     login_uid = await _trusted_tmp_uid(host)
-    root_dir = await _make_root_dir(host, how, inbox_owner=login_uid)
+    root_dir = _new_root_dir()
     try:
+        await _make_root_dir(host, how, root_dir, inbox_owner=login_uid)
         staged = await host.put(
             sending, root_dir / _INBOX, show_progress=show_progress, concurrent=concurrent
         )
@@ -501,7 +610,7 @@ async def put(
             # changes next.
             taken = await _take(host, how, root_dir, f.name)
             per_file[f] = (
-                Result(status=Status.Success, value=root_dir / f.name)
+                Result(status=Status.Success, value=root_dir / _HOLD / f.name)
                 if taken.status.is_ok
                 else Result(
                     status=Status.Error,
@@ -509,24 +618,54 @@ async def put(
                     f"directory, so it was not moved into {dest_dir}: {_failure(taken)}",
                 )
             )
-        land = _land_as_root if is_root(user) else _land_as_user
-        await land(host, how, per_file, dest_dir, user=user, who=who, mode=resolved_mode)
+        if is_root(user):
+            await _land_as_root(
+                host, how, per_file, root_dir, dest_dir, who=who, mode=resolved_mode
+            )
+        else:
+            await _land_as_user(
+                host, how, per_file, root_dir, dest_dir, user=user, who=who, mode=resolved_mode
+            )
         return aggregate_transfer(per_file={f: per_file[f] for f in files})
     finally:
-        await _remove_root_dir(host, how, root_dir)
+        await _remove_root_dir(host, how, root_dir, inbox_owner=None)
 
 
 async def _land_as_root(
     host: "UnixHost",
     how: str,
     per_file: "dict[Path, Result]",
+    root_dir: Path,
     dest_dir: Path,
     *,
-    user: str,
     who: Account,
     mode: int | None,
 ) -> None:
-    """Own, mode, then move each held file into *dest_dir*, all as root."""
+    """Copy each held file to a fresh root file, own it, mode it, then move it into *dest_dir*.
+
+    The fresh copy is a file the login never had a handle on: a descriptor it
+    kept open on its upload, or a link it made to it, reaches only the old
+    file, which is removed.
+    """
+    for f, r in list(per_file.items()):
+        if r.status is not Status.Success:
+            continue
+        fresh = root_dir / _NEW / f.name
+        copied = await run_elevated(
+            host,
+            how,
+            f"sh -c {shlex.quote(_FRESH_COPY)} sh {path_operand(r.value)} {path_operand(fresh)}",
+            timeout=_UNBOUNDED,
+        )
+        per_file[f] = (
+            Result(status=Status.Success, value=fresh)
+            if copied.status.is_ok
+            else Result(
+                status=Status.Error,
+                msg=f"{f}: uploaded, but copying it to a file of root's failed, so it was "
+                f"not moved into {dest_dir}: {_failure(copied)}",
+            )
+        )
     # Owner, then mode, in root's own directory: a chown clears setuid/setgid
     # on most filesystems, so the mode set last is the one that sticks.
     owner = f"{who.uid}:{who.gid}"
@@ -538,7 +677,7 @@ async def _land_as_root(
             _flip_landed(
                 per_file,
                 lambda f: (
-                    f"{f}: uploaded, but chown to {user!r} ({owner}) failed, so it was "
+                    f"{f}: uploaded, but chown to 'root' ({owner}) failed, so it was "
                     f"not moved into {dest_dir}: {_failure(chown)}"
                 ),
             )
@@ -578,6 +717,7 @@ async def _land_as_user(
     host: "UnixHost",
     how: str,
     per_file: "dict[Path, Result]",
+    root_dir: Path,
     dest_dir: Path,
     *,
     user: str,
@@ -587,13 +727,8 @@ async def _land_as_user(
     """Hand each held file to *user*, who writes it into *dest_dir* and sets *mode*."""
     held = _held(per_file)
     if held:
-        # Mode first, while root still owns the only way in: nobody but the
-        # user reads the copy once it is theirs.
-        ops = " ".join(path_operand(p) for p in held)
         owner = f"{who.uid}:{who.gid}"
-        handed = await run_elevated(host, how, f"chmod 600 -- {ops}")
-        if handed.status.is_ok:
-            handed = await run_elevated(host, how, f"chown -h {owner} -- {ops}")
+        handed = await _hand_over(host, how, root_dir, held, owner)
         if not handed.status.is_ok:
             _flip_landed(
                 per_file,
@@ -648,8 +783,8 @@ async def get(
     """Copy *files* (absolute) as *user* into root's directory, hand them to the login, fetch them.
 
     *user* (*who*) reads each source with their own permissions, into an
-    inbox only they can write, under ``umask 077``. Root takes each copy
-    out of the inbox into its own directory (mode 0711) and gives it to the
+    inbox only they can write, under ``umask 077`` and then ``chmod 600``.
+    Root takes each copy out of the inbox into ``hold`` and gives it to the
     login, mode 0600, so the login fetches it straight from there and never
     writes anywhere root then reads. The result is keyed by *files* as
     passed.
@@ -657,8 +792,9 @@ async def get(
     how = await transfer_elevation(host)
     login_uid = await _trusted_tmp_uid(host)
     per_file = _same_names(files, dest_dir, "fetch")
-    root_dir = await _make_root_dir(host, how, inbox_owner=who.uid)
+    root_dir = _new_root_dir()
     try:
+        await _make_root_dir(host, how, root_dir, inbox_owner=who.uid)
         staged: list[Path] = []
         for f in files:
             if f in per_file:
@@ -679,7 +815,7 @@ async def get(
                 continue
             taken = await _take(host, how, root_dir, f.name)
             if taken.status.is_ok:
-                staged.append(root_dir / f.name)
+                staged.append(root_dir / _HOLD / f.name)
             else:
                 per_file[f] = Result(
                     status=Status.Error,
@@ -687,13 +823,9 @@ async def get(
                     f"{_failure(taken)}",
                 )
         if staged:
-            ops = " ".join(path_operand(p) for p in staged)
             # The copy keeps the source's mode, which may deny even its owner
             # (a 0000 /etc/shadow): the login must be able to read its copy.
-            # Mode first, so it is never the login's with the source's mode.
-            handed = await run_elevated(host, how, f"chmod 600 -- {ops}")
-            if handed.status.is_ok:
-                handed = await run_elevated(host, how, f"chown -h {login_uid} -- {ops}")
+            handed = await _hand_over(host, how, root_dir, staged, str(login_uid))
             if not handed.status.is_ok:
                 for f in files:
                     per_file.setdefault(
@@ -713,22 +845,27 @@ async def get(
             fallback = Result(status=fetched.status, msg=fetched.msg)
             for f in files:
                 if f not in per_file:
-                    per_file[f] = by_copy.get(root_dir / f.name, fallback)
+                    per_file[f] = by_copy.get(root_dir / _HOLD / f.name, fallback)
         return aggregate_transfer(per_file={f: per_file[f] for f in files})
     finally:
-        await _remove_root_dir(host, how, root_dir)
+        await _remove_root_dir(host, how, root_dir, inbox_owner=user)
 
 
 _TAKE_OWN_FILE = (
-    'mv -f -- "$1" "$2" || exit; '
-    'if [ -z "$(find "$2" -prune -type f -links 1)" ]; then '
-    'echo "$1 is not a regular file with one link" >&2; exit 3; fi'
+    'mv -f -T -- "$1" "$2" || exit; '
+    'if [ -n "$(find "$2" -prune -type f -links 1)" ]; then exit 0; fi; '
+    'echo "$1 is not a regular file with one link" >&2; '
+    'mv -f -T -- "$2" "$1" 2>/dev/null; exit 3'
 )
-"""Rename ``$1`` (in the inbox) to ``$2`` (in root's directory), keeping it only as a regular file.
+"""Rename ``$1`` (in the inbox) to ``$2`` (in ``hold``), keeping it only as a regular file.
 
 The rename moves a symbolic link itself, never what it names; ``find -type
 f`` never follows one, and ``-links 1`` refuses a hard link to some other
-file. Whatever was refused is removed with root's directory."""
+file. Whatever was refused is renamed back into the inbox (``-T``: onto that
+name, never into a directory there), where its owner's cleanup removes it."""
+
+_FRESH_COPY = 'cp -- "$1" "$2" || exit; exec rm -f -- "$1"'
+"""Copy ``$1`` to a new file ``$2`` (both in root's directory), then remove ``$1``."""
 
 _WRITE_ONTO = 'exec cat -- "$1" > "$2"'
 """Write ``$1``'s bytes onto ``$2``, as the user: a directory at ``$2`` is refused by the shell.
@@ -737,12 +874,14 @@ An existing file keeps its owner and mode, as an upload onto it would."""
 
 _COPY_REGULAR = (
     "umask 077; "
-    'if [ ! -f "$1" ]; then echo "$1 is not a regular file" >&2; exit 3; fi; exec cp -- "$1" "$2"'
+    'if [ ! -f "$1" ]; then echo "$1 is not a regular file" >&2; exit 3; fi; '
+    'cp -- "$1" "$2" || exit; exec chmod 600 -- "$2"'
 )
 """Copy ``$1`` to ``$2`` only when it is a regular file: no device or FIFO is read forever.
 
-``umask 077``: the copy is never readable by anyone but its maker, whatever
-the source's mode."""
+``umask 077``, then ``chmod 600`` (which also sets the ACL mask, where a
+default ACL made ``umask`` moot): the copy is never readable by anyone but
+its maker, whatever the source's mode."""
 
 
 async def mkdir_all(host: "UnixHost", paths: list[Path], *, user: str) -> Result:

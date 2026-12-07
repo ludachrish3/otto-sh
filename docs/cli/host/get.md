@@ -23,8 +23,8 @@ direct credential, reads by elevating, as `put` does
 permissions: `get --user alice /etc/shadow` fails as it would for alice. The
 user copies each source (a regular file only) into an inbox only they can
 write, inside a fresh directory only root can write (the login can reach into
-it but not list it), with `umask 077`, so no copy is ever readable by anyone
-else. Root then takes each copy out of the inbox, gives it to the login with
+it but not list it), with `umask 077` and then mode 0600, so no copy is ever
+readable by anyone else. Root then takes each copy out of the inbox, gives it to the login with
 mode 0600, and the login fetches it from there. `-r` lists the tree as that
 user.
 
@@ -32,8 +32,9 @@ A relative source is read from that user's home, and a `--user` naming no
 account is refused even for an absolute source. The result is keyed by the
 sources as you typed them. A source that is not a regular file (a device, a
 FIFO) is refused, and two sources with the same name are refused rather than
-one overwriting the other. Every file is staged in `/tmp` on the way, so the
-transfer needs room there for it (often a `tmpfs`, held in memory).
+one overwriting the other. Every file is copied into `/tmp` on the way and
+fetched from there, so the transfer needs room in `/tmp` for the whole batch
+(often a `tmpfs`, held in memory) until it is fetched.
 
 ```bash
 otto --lab my_lab host router1 get --user root /etc/shadow ./backup/

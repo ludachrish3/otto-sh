@@ -61,10 +61,14 @@ can write (`/tmp/otto-xfer-root-<random>`), through an inbox in it that only
 the login can write. Root takes each upload out of the inbox, keeping it only
 if it is a regular file with one link. Then:
 
-- For `--user root`, root changes its owner to root, applies `--mode` after
-  that (so a `setuid` bit survives), and moves it into `DEST`. A failed
-  chown or chmod leaves nothing in `DEST`, and a file whose destination name
-  is already a directory is refused rather than moved into it.
+- For `--user root`, root copies it to a new file of its own, changes its
+  owner to root, applies `--mode` after that (so a `setuid` bit survives),
+  and moves it into `DEST`. That replaces the file at the destination name
+  rather than writing through it: a symbolic link there is replaced, not
+  followed, and the file gets a new owner and mode instead of keeping the
+  old ones. A failed copy, chown or chmod leaves nothing in `DEST`, and a
+  destination name that is already a directory is refused rather than
+  moved into.
 - For any other user, root gives the file to that user and their primary
   group, readable by them alone, and the user writes it into `DEST`
   themselves (root's `su` to them) and applies `--mode`. Their own
@@ -79,8 +83,10 @@ interrupted. Two files with the same name are refused rather than one
 overwriting the other.
 
 Every file is staged in `/tmp` on the way, so the transfer needs room there
-for it (`/tmp` is often a `tmpfs`, held in memory), and the last step is a
-copy or move from `/tmp` to `DEST`, across filesystems when they differ.
+for the whole batch (`/tmp` is often a `tmpfs`, held in memory), and twice a
+file's size for a moment while `--user root` makes its copy. The last step
+is a copy or move from `/tmp` to `DEST`, across filesystems when they
+differ.
 
 Root is reached with `sudo` when the login can actually use it (otto asks
 once per host and login: `sudo -n true`, or `sudo true` answered with the
@@ -88,7 +94,9 @@ login's password; without a password every root command runs as
 `sudo -n`, so none waits on a prompt), else with `su` and the password of the host's `root`
 credential. When neither works, the transfer is refused before anything is
 sent, and the message says why each one failed. A host that declares
-`userland_options.elevation` uses that mechanism without asking.
+`userland_options.elevation` uses that mechanism and no other, but still
+asks once, with a time limit, whether it works, so a prompt nobody can
+answer refuses the transfer up front rather than hanging it.
 
 A user with a direct credential who is not root, like root with a working
 login, is authenticated on a connection of their own, so the files land owned
