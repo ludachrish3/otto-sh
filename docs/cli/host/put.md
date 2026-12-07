@@ -48,25 +48,39 @@ missing `DEST` of a plain file.
 (put-user-elevation)=
 ### `--user` on a unix host
 
-`--user root`, and `--user` naming a login with no direct credential of its
-own, **elevate**: otto never opens an SSH connection as that user, so a
-target whose sshd refuses root (`PermitRootLogin prohibit-password`, the
-OpenSSH default) works, through a `--hop` too. The bytes ride the login's
-own connection into a private staging directory
-(`/tmp/otto-xfer-<login>-<random>`, mode 0700, checked before use). Root
-then takes each upload into a fresh directory only root can write, keeping it
-only if it is a regular file with one link, changes its owner to that user
-and their primary group, applies `--mode` after that (so a `setuid` bit
-survives), and only then moves the file into `DEST`. Root changes the owner
-or mode of nothing outside its own directory, and a failed chown or chmod
-leaves nothing in `DEST`. Both directories are removed afterwards, whether
-the transfer succeeded or not, and two files with the same name are refused
-rather than one overwriting the other. Because root does the move, the user's own permissions on `DEST` are
-not checked, but a file whose destination name is already a directory is
-refused rather than moved into it. With `-r`, root creates the tree's
-directories and gives the ones it created to that user; a directory that was
-already there keeps its owner, and a symbolic link where the tree goes is
-refused.
+`--user root` uses root's own credential when the host has one and that
+login works. When root's login is refused (`PermitRootLogin
+prohibit-password`, the OpenSSH default, with a password credential) or the
+host has no `root` credential, the put **elevates**, and so does `--user`
+naming a login with no direct credential of its own. Elevating opens no SSH
+connection as that user, so it works through a `--hop` too, and the files
+land with *that user's* permissions, as they would on their own login.
+
+The bytes ride the login's own connection into a fresh directory only root
+can write (`/tmp/otto-xfer-root-<random>`), through an inbox in it that only
+the login can write. Root takes each upload out of the inbox, keeping it only
+if it is a regular file with one link. Then:
+
+- For `--user root`, root changes its owner to root, applies `--mode` after
+  that (so a `setuid` bit survives), and moves it into `DEST`. A failed
+  chown or chmod leaves nothing in `DEST`, and a file whose destination name
+  is already a directory is refused rather than moved into it.
+- For any other user, root gives the file to that user and their primary
+  group, readable by them alone, and the user writes it into `DEST`
+  themselves (root's `su` to them) and applies `--mode`. Their own
+  permissions decide whether and where it lands: a `DEST` they cannot write,
+  or a symbolic link of theirs pointing somewhere they cannot write, is
+  refused. With `-r` the user creates the tree's directories with
+  `mkdir -p`, so the ones created are theirs.
+
+Root changes the owner or mode of nothing outside its own directory, which is
+removed afterwards, whether the transfer succeeded, failed or was
+interrupted. Two files with the same name are refused rather than one
+overwriting the other.
+
+Every file is staged in `/tmp` on the way, so the transfer needs room there
+for it (`/tmp` is often a `tmpfs`, held in memory), and the last step is a
+copy or move from `/tmp` to `DEST`, across filesystems when they differ.
 
 Root is reached with `sudo` when the login can actually use it (otto asks
 once per host and login: `sudo -n true`, or `sudo true` answered with the
@@ -76,8 +90,9 @@ credential. When neither works, the transfer is refused before anything is
 sent, and the message says why each one failed. A host that declares
 `userland_options.elevation` uses that mechanism without asking.
 
-A user with a direct credential who is not root is still authenticated on a
-connection of their own, so the files land owned by them with no chown step.
+A user with a direct credential who is not root, like root with a working
+login, is authenticated on a connection of their own, so the files land owned
+by them with no chown step.
 
 Either way a `DEST` that is still relative once
 [`default_dest_dir`](../../configuration/lab/host-fields.md#common-optional) has been

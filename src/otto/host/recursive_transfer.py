@@ -417,7 +417,7 @@ async def get_tree(
     *concurrent* fans the levels out together under the backend's own cap.
 
     *walk* lists one source; ``None`` is the host's own ``_walk_remote``. A
-    unix ``get(user=...)`` that elevates passes a walk that lists as root
+    unix ``get(user=...)`` that elevates passes a walk that lists as that user
     (:func:`~otto.host.elevated_transfer.walker`).
     """
     from .host import is_dry_run
