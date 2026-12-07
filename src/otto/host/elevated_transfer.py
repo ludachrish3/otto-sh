@@ -434,19 +434,27 @@ async def _trusted_tmp_uid(host: "UnixHost") -> int:
 
 
 _MAKE_ROOT_DIR = (
-    'mkdir -m 0711 -- "$1" || exit; '
-    'if mkdir -m 0700 -- "$1/in" && mkdir -m 0700 -- "$1/hold" && mkdir -m 0700 -- "$1/new" '
-    '&& chmod 0711 -- "$1" && chmod 0700 -- "$1/in" "$1/hold" "$1/new" '
-    '&& chown -h "$2" -- "$1/in"; then exit 0; fi; '
-    'rm -rf -- "$1"; exit 1'
+    "umask 077; "
+    'mkdir -- "$1" || exit; '
+    'if chmod 0700 -- "$1" && [ -z "$(ls -A "$1")" ] '
+    '&& mkdir -- "$1/in" && mkdir -- "$1/hold" && mkdir -- "$1/new" '
+    '&& chmod 0700 -- "$1/in" "$1/hold" "$1/new" && chown -h "$2" -- "$1/in" '
+    '&& chmod 0711 -- "$1"; then exit 0; fi; '
+    'rmdir -- "$1/in" "$1/hold" "$1/new" "$1" 2>/dev/null; '
+    'echo "$1: could not be made private to root, so nothing is staged in it" >&2; exit 1'
 )
 """Make root's directory ``$1`` (0711): ``in`` (0700, owned by UID ``$2``), ``hold`` and ``new``.
 
 ``mkdir`` without ``-p``: a path already there is refused, never reused.
-The explicit ``chmod`` after each ``mkdir`` also sets the ACL mask, so a
-default ACL on ``/tmp`` grants nobody more than the mode does. Half made is
-removed again (root made every part of it, so nothing there is anyone
-else's)."""
+Private from the first moment, on every ``mkdir``: under ``umask 077``, and
+with no ``-m`` (BusyBox creates with ``0777 & ~umask`` and applies ``-m``
+only afterwards, issue #1777). The ``chmod 0700`` then also sets the ACL
+mask, which a default ACL on ``/tmp`` would otherwise leave open, and
+anything another account wrote into ``$1`` before it refuses the directory
+(``ls -A``). The layout is built while ``$1`` is 0700 and opened for
+traversal (0711) last. A half-made directory is taken apart with ``rmdir``
+only, never a recursive ``rm``: what another account put there stays, in a
+directory only root can enter."""
 
 _EMPTY_DIR = f'cd -- "$1" 2>/dev/null || exit 0; rm -rf -- {dir_entries(".")}; exit 0'
 """Remove everything in ``$1``, run as the directory's own owner: their permissions, not root's."""
