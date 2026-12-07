@@ -895,13 +895,19 @@ def _busybox_bin(tmp_path: Path) -> Path:
     return bin_dir
 
 
-def _gnu_bin(tmp_path: Path, *, grep_sleeps=False) -> str:
-    """Return a PATH of the host's own tools; *grep_sleeps* puts a grep that never ends first."""
+def _gnu_bin(tmp_path: Path, *, grep_sleeps=False, started: "Path | None" = None) -> str:
+    """Return a PATH of the host's own tools; *grep_sleeps* puts a grep that never ends first.
+
+    The sleeping grep sleeps until it is killed. It writes its pid to *started*,
+    when given, as it begins: the scan has then reached its innermost process,
+    and everything that leads to it is running.
+    """
     shim = tmp_path / "shim-bin"
     shim.mkdir()
     if grep_sleeps:
         grep = shim / "grep"
-        grep.write_text("#!/bin/sh\nexec sleep 60\n")
+        mark = f"echo $$ > {shlex.quote(str(started))}\n" if started is not None else ""
+        grep.write_text(f"#!/bin/sh\n{mark}exec sleep infinity\n")
         grep.chmod(0o755)
     return f"{shim}:/usr/bin:/bin"
 
@@ -1024,7 +1030,8 @@ def test_the_reap_ends_a_running_scan_and_everything_it_started(tmp_path, scan_t
     root = tmp_path / "root"
     (root / "opt").mkdir(parents=True)
     (root / "opt" / "app").write_bytes(ELF + b"\x00/b/a.c.gcda\x00")
-    path = _gnu_bin(tmp_path, grep_sleeps=True)
+    started = tmp_path / "grep-started"
+    path = _gnu_bin(tmp_path, grep_sleeps=True, started=started)
     scan = subprocess.Popen(
         ["/bin/sh", "-c", _scan_script(str(root), limit=300)],
         env={"PATH": path, "OTTO_SCAN_ID": scan_token},
@@ -1032,10 +1039,17 @@ def test_the_reap_ends_a_running_scan_and_everything_it_started(tmp_path, scan_t
         stderr=subprocess.DEVNULL,
     )
     try:
-        deadline = time.monotonic() + 10
-        while len(_scan_pids(scan_token)) < 3 and time.monotonic() < deadline:
-            time.sleep(0.05)  # the shell, its timeout and the sleeping grep
-        assert len(_scan_pids(scan_token)) >= 3
+        # Preparation, not the judged part: wait for the grep to say it started.
+        # The scan ends itself only at its 300 s limit, so this waits on that event,
+        # never on a clock a loaded machine can beat; a scan that ends first fails
+        # the wait at once.
+        while not (started.exists() and started.read_text().endswith("\n")):
+            assert scan.poll() is None, "the scan ended before its grep started"
+            time.sleep(0.05)
+        # the shell, its timeouts, find, the hits shell and the sleeping grep
+        running = _scan_pids(scan_token)
+        assert int(started.read_text()) in running, running
+        assert len(running) >= 3, running
         if reaper == "busybox":
             if _BUSYBOX is None:
                 pytest.skip("no busybox here")
