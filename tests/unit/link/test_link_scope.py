@@ -6,7 +6,8 @@ refusal into the :class:`ValueError` a link verb raises, for an endpoint
 (through ``find_link``'s diagnostic) and for an in-path middlebox (through
 ``lab_host``), in a dry run and a real run alike. ``list`` shows the links
 the view holds, which keep a link whose endpoint the lab does not contain
-(Q32). The self-lockout guard and ``repair`` read the whole lab.
+(Q32). The guard that keeps otto's own traffic unimpaired, and ``repair``,
+read the whole lab.
 
 The doubles are the scripted hosts of ``test_manage_impair`` and
 ``_check_fakes``; :func:`tests._fixtures.fleet.install_scoped_double` scopes
@@ -16,16 +17,19 @@ them with one real declaring project.
 import pytest
 
 from otto.cli.link import link_app
+from otto.host.remote_host import Dial
 from otto.link.check import check_link
 from otto.link.manage import find_link, impair_link, read_link_states
 from otto.link.model import Link, LinkEndpoint
-from otto.link.params import ImpairmentParams
+from otto.link.netem import NetEmImpairer
+from otto.link.params import Guard, ImpairmentParams
 from tests._fixtures.dispatch import DispatchRunner
 from tests._fixtures.fleet import install_scoped_double
 from tests.conftest import active_context
 
 from ._check_fakes import bed as check_bed
-from .test_manage_impair import INPATH, LINK, FakeHost, _bed
+from ._tc_render import LabKernelHost
+from .test_manage_impair import INPATH, LINK, TEST1_ADDR, FakeHost, _bed
 
 runner = DispatchRunner()
 
@@ -230,21 +234,35 @@ def test_link_check_exits_1_on_an_outside_middlebox(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_self_lockout_guard_sees_out_of_scope_dependent(tmp_path) -> None:
-    """Regression: a host no project targets that hops through an endpoint still protects it.
+async def test_protected_traffic_sees_out_of_scope_dependent(tmp_path) -> None:
+    """Regression: a host no project targets that hops through an endpoint is still guarded.
 
-    ``beet-seed`` reaches otto through ``test1`` on ``eth1.100``'s subnet, so
-    impairing that netdev would cut it off, whatever the run's scope.
+    ``beet-seed`` is reached from ``test1`` over ``eth1.100``, so impairing
+    that netdev keeps test1's dial to it unimpaired, whatever the run's scope.
     """
     beet = FakeHost(id="beet-seed", ip="10.10.201.77")
-    beet.hop = "test1"  # type: ignore[attr-defined]
-    ctx, test1, test2, _ = _scoped(tmp_path, targets=["test1", "test2"], extra_hosts=[beet])
+    beet.session_dials = lambda: [  # type: ignore[attr-defined]
+        Dial(dialer=None, host_id="test1", address="10.10.200.11", port=22, kind="ssh"),
+        Dial(dialer="test1", host_id="beet-seed", address="10.10.201.77", port=2222, kind="ssh"),
+    ]
+    guard = Guard(destination_ports=frozenset({2222}))
+    test1 = LabKernelHost(
+        id="test1",
+        ip="10.10.200.11",
+        addr_text=TEST1_ADDR,
+        routes={"10.10.201.77": "eth1.100"},
+        watch=NetEmImpairer().guard_filter_commands(netdev="eth1.100", guard=guard),
+    )
+    ctx, _, _, _ = _scoped(tmp_path, targets=["test1", "test2"], extra_hosts=[beet, test1])
     assert "beet-seed" not in ctx.lab.hosts
 
-    with pytest.raises(ValueError, match="management path to 'beet-seed'"):
-        await impair_link(ctx.lab, ident="edge", params=ImpairmentParams(delay_ms=1.0))
+    report = await impair_link(
+        ctx.lab, ident="edge", params=ImpairmentParams(delay_ms=1.0), from_host="test1"
+    )
 
-    assert test1.sudo_commands == test2.sudo_commands == []
+    [applied] = report.applied
+    assert applied.exempt == guard.describe()
+    assert "TCP destination port 2222" in applied.exempt
 
 
 def test_link_repair_reaches_out_of_scope_link(tmp_path) -> None:

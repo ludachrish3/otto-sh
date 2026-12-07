@@ -44,6 +44,16 @@ At least one of the seven parameter options is required — `impair` with none
 of them (only `--from`/`--expire`) is a usage error, since there would be
 nothing to apply.
 
+`impair` prints one row per placement it changed. On an interface otto
+depends on, such as the one it logs in to the host through, a second row
+names the traffic that the guard keeps unimpaired (see {doc}`safety`):
+
+```console
+$ otto --lab unix link impair uplink --loss 100 --from test2 --expire 300
+impaired uplink a->b on test2/eth0: loss 100%
+  exempt on test2/eth0: TCP source port 22, ARP, DHCP (UDP 67, 68), ICMP destination-unreachable, IPv4 packets with options
+```
+
 ## Both directions and the RTT math
 
 By default `impair` places the **same** merged parameters independently on

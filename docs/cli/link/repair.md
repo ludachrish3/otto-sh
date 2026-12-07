@@ -21,10 +21,10 @@ selector instead of the whole placement — see
 
 `repair --all` walks every static link in the lab and never raises: a link
 that structurally can't be impaired (neither endpoint names an interface, the
-local-host refusal, a foreign qdisc — see [Safety](safety.md#safety-rules)) is
+local-host refusal, a foreign qdisc; see [Refusals](safety.md#refusals)) is
 skipped and named, since it was never impairable in the first place. The
-self-lockout refusals are **not** in that list — they do not apply to a clear
-at all (see [Clearing is not creating](safety.md#clearing-is-not-creating)). A link
+refusals about the connections otto depends on do not apply to a clear (see
+[Clearing is not creating](safety.md#clearing-is-not-creating)). A link
 whose repair fails for a *live* reason (host unreachable, command failed) is
 collected as a named failure instead of aborting the rest; if any failures
 occurred, the command reports them and **exits non-zero** — a script

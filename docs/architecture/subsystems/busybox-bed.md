@@ -243,15 +243,15 @@ Facts worth knowing before you read a failure:
   Ethernet framing, MTU and window behaviour, none of which a user-mode (slirp) stack
   would have exercised. Nothing is port-forwarded and no port range is pre-mapped, so
   the `nc` transfer picks its own ports the way it does on any other host.
-- **`bb1350`'s wire is a declared link, and otto will not impair it.** Because the far
+- **`bb1350`'s wire is a declared link, impaired only from test1.** Because the far
   end of that TAP is a real lab host, `test1:bbeth-1350 <-> bb1350-qemu:eth0` is
-  declared in `lab.json` and `otto link list` shows it. `otto link impair` refuses it
-  from both ends, and both refusals are right: on test1 the TAP carries the guest's
-  management transit, and on the guest `eth0` carries the guest's own management
-  address. A guest with one NIC has no data plane to degrade separately from its
-  management path — the impairment itself works fine on a TAP (measured: netem delay
-  and port-scoped loss both bite, emulated peer and all), otto simply declines to lock
-  itself out. The other four guests' TAPs are not declared, because nothing names them.
+  declared in `lab.json` and `otto link list` shows it. From test1, `otto link impair`
+  impairs the TAP behind a guard: test1 dials the guest's telnet login over it, so
+  that port stays unimpaired and the guest stays reachable ({doc}`../../cli/link/safety`).
+  The guest's own end is refused, because the guest is not marked `netem_capable`
+  (BusyBox has no `tc`). A guest with one NIC has no data plane to degrade separately
+  from its management path. The other four guests' TAPs are not declared, because
+  nothing names them.
 
 ## Provisioning, recovery and logs
 

@@ -78,16 +78,19 @@ selector a packet lands in, independent of the order selectors were applied
 in.
 
 **Never sever otto's own path.** A link's netdev may be the very interface otto
-reaches a host *through*, so every resolved placement is checked against three
-refusals before any host is mutated: the management interface a host is reached
-on is never impairable, nor is any link touching the local host, nor — the
-hop-transit refusal — a placement whose netdev carries the management path of
-another host that reaches otto only by hopping through it. The invariant is simple:
-impairing the lab must never lock otto out of the lab. `repair` is exempt from
-the management-interface and hop-transit refusals (the local-host refusal
-still applies — otto runs no `tc` on its own machine), because clearing a
-qdisc cannot degrade a path: enforcing them on a clear would only ever protect
-an impairment from the operator trying to remove it.
+reaches a host *through*, or the path to a host behind it. One function,
+`otto.link.protect.protected_traffic`, works out for each placement which of
+otto's connections the netdev carries. Such a netdev is impaired behind a
+guard: a `prio` root whose first band carries otto's login ports, ARP, DHCP,
+ICMP destination-unreachable and IPv4 packets with options unimpaired, with
+the impairment on the band behind it. When a guard cannot be trusted (an IPv6
+leg, an unknown port or address, a lower device, an impairer without a guard)
+the placement is refused before any host is mutated, as is any link touching
+the local host. The invariant is simple: impairing the lab must never lock
+otto out of the lab. `repair` does not work out a guard, because clearing a
+qdisc cannot degrade a path. The local-host refusal still applies to it:
+otto runs no `tc` on its own machine. The user-facing rules are in
+{doc}`../../cli/link/safety`.
 
 **Mutations are verified, never half-applied.** Applying an impairment is
 merge-read-modify-verify ({mod}`otto.link.sitecore`): otto reads a placement's

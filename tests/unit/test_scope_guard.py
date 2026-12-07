@@ -177,6 +177,11 @@ _READERS: dict[str, dict[str, str]] = {
     "otto.link.manage": {
         "whole_lab": _SAFETY,
     },
+    # protect: it lists the connections otto depends on at a host, so it sees
+    # every host of the lab, whatever the run's scope.
+    "otto.link.protect": {
+        "whole_lab": _SAFETY,
+    },
     "otto.monitor.live": {
         "unscoped": _OTTO_STATE,
         "unscoped_projects": _CONFIG,

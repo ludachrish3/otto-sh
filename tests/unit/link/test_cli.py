@@ -22,6 +22,7 @@ from otto.link import (
 )
 from otto.link.check import LinkCheckHost, LinkCheckReport
 from otto.link.model import Link, LinkEndpoint
+from otto.link.params import Guard
 from tests._fixtures.clickctx import chain
 from tests._fixtures.dispatch import DispatchRunner
 from tests._fixtures.literal_text import HOSTILE, assert_one_verbatim_line
@@ -30,6 +31,15 @@ from tests.conftest import active_context
 from .test_manage_impair import INPATH, LINK, MGMT_LINK, _bed
 
 runner = DispatchRunner()
+
+IPV6_REFUSAL = (
+    "refusing to impair 'eth1' on 'test1': otto's session (TCP port 22) arrives over IPv6, "
+    "which the guard cannot exempt"
+)
+LOWER_DEVICE_REFUSAL = (
+    "refusing to impair 'eth0[dataplane]' on 'gw': it is a lower device of 'eth0.100', "
+    "which carries otto's session (TCP port 22); a guard cannot be trusted beneath it"
+)
 
 
 class TestImpairCommand:
@@ -67,12 +77,35 @@ class TestImpairCommand:
             patch("otto.fleet.get_lab", return_value=object()),
             patch(
                 "otto.link.manage.impair_link",
-                AsyncMock(side_effect=ValueError("management interface")),
+                AsyncMock(side_effect=ValueError(IPV6_REFUSAL)),
             ),
         ):
             result = runner.invoke(link_app, ["impair", "edge", "--delay", "50"])
         assert result.exit_code == 1
-        assert "management interface" in result.output
+        assert "arrives over IPv6" in " ".join(result.output.split())
+
+    def test_impair_prints_the_exempt_traffic_after_its_row(self) -> None:
+        """An interface impaired behind a guard says what it keeps unimpaired."""
+        exempt = Guard(source_ports=frozenset({22})).describe()
+        report = ImpairReport(
+            "lnk-abc",
+            applied=[
+                AppliedPlacement(
+                    Placement("test1", "eth1", FlowDirection.A_TO_B),
+                    ImpairmentParams(delay_ms=50.0),
+                    exempt=exempt,
+                )
+            ],
+        )
+        with (
+            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.link.manage.impair_link", AsyncMock(return_value=report)),
+        ):
+            result = runner.invoke(link_app, ["impair", "edge", "--delay", "50"])
+        assert result.exit_code == 0, result.output
+        lines = result.output.splitlines()
+        row = next(i for i, line in enumerate(lines) if line.startswith("impaired"))
+        assert lines[row + 1] == f"  exempt on test1/eth1: {', '.join(exempt)}"
 
 
 class TestRepairCommand:
@@ -257,14 +290,34 @@ class TestListCommand:
         assert result.exit_code == 0, result.output
         return result.output
 
+    def test_a_guarded_direction_gets_an_exempt_row(self) -> None:
+        """A direction whose tree holds a guard says what it keeps unimpaired, once."""
+        exempt = Guard(source_ports=frozenset({22})).describe()
+        output = self._list_output(
+            LinkState(
+                link=LINK,
+                impairable=True,
+                unreachable=False,
+                by_direction={
+                    FlowDirection.A_TO_B: DirectionState(
+                        whole=ImpairmentParams(delay_ms=50.0),
+                        exempt=exempt,
+                        placement=Placement("test1", "eth1.100", FlowDirection.A_TO_B),
+                    ),
+                    FlowDirection.B_TO_A: DirectionState(),
+                },
+            )
+        )
+        assert f"  a->b exempt on test1/eth1.100: {', '.join(exempt)}" in output.splitlines()
+        assert "b->a exempt" not in output
+
     def test_unimpairable_row_states_the_reason_once(self) -> None:
         """Every implicit link lands in this branch, so on a lab that declares
         no links the whole table used to be a column of bare `n/a`.
 
-        Once, not in both direction cells: the live refusals are full
-        sentences ("...it is the management interface otto reaches the host
-        through (self-lockout)") and printing them twice on one soft-wrapped
-        line is unreadable."""
+        Once, not in both direction cells: the refusals are full sentences
+        naming a host and its lab data, and printing them twice on one
+        soft-wrapped line is unreadable."""
         reason = "'zephyr37-fat' has no named interface"
         output = self._list_output(
             LinkState(
@@ -866,8 +919,8 @@ class TestCheckCommand:
         `print_error`, live_swept via `link_sections`/`render_sections` — not
         via an isolated helper call that could pass while the wiring rots."""
         refusal_report = _check_report(
-            refusal="cannot impair 'eth0[dataplane]' on 'gw' — it is the management interface",
-            refusal_hint="use a non-management interface, not eth0[dataplane]",
+            refusal=LOWER_DEVICE_REFUSAL,
+            refusal_hint="impair 'eth0.100' instead, not eth0[dataplane]",
         )
         with (
             patch("otto.fleet.get_lab", return_value=object()),
@@ -983,13 +1036,14 @@ class TestDryRunRendering:
             f"a dry run reported an impairment as applied: {result.output}"
         )
 
-    def test_impair_names_the_lockout_refusals_it_could_not_make(self) -> None:
+    def test_impair_dry_run_names_protected_traffic(self) -> None:
         """The headline finding, at the surface an operator actually reads."""
         lab, *_ = _bed(link=MGMT_LINK)
         result = self._dry_invoke(lab, ["impair", "mgmt-edge", "--delay", "50"])
         assert result.exit_code == 0, result.output
-        assert "self-lockout" in result.output
-        assert "management address" in result.output
+        flat = " ".join(result.output.split())
+        assert "which traffic each placement must keep unimpaired" in flat
+        assert "guarded tree" in flat
 
     def test_repair_never_says_cleared_nothing_to_clear(self) -> None:
         lab, *_ = _bed()
@@ -1063,7 +1117,9 @@ class TestDryRunRendering:
         assert result.exit_code == 0, result.output
         assert "a->b: not read  b->a: not read" in result.output
         assert "dry run" in result.output
-        assert "management-interface and hop-transit refusals" in result.output
+        assert "which traffic each interface keeps unimpaired was not worked out" in " ".join(
+            result.output.split()
+        )
         assert "partial scan" not in result.output, "not_measured is not unreachable"
         assert "read failed" not in result.output, "not_measured is not a failed read"
 

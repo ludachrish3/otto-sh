@@ -78,6 +78,7 @@ def test_no_named_end_is_refused_when_clearing() -> None:
 async def test_the_callers_keep_their_own_rule() -> None:
     lab, *_ = _bed(NEAR)
     resolved = await manage._resolve_placements(lab, NEAR, BOTH_DIRECTIONS, clearing=True)
-    assert resolved == lab_placements(LAB, NEAR, BOTH_DIRECTIONS, clearing=True)
+    assert resolved.placements == lab_placements(LAB, NEAR, BOTH_DIRECTIONS, clearing=True)
+    assert resolved.protection == {}, "a clear asks nothing about protection"
     with pytest.raises(ValueError, match="has no named interface"):
         manage._planned_placements(lab, NEAR, BOTH_DIRECTIONS)

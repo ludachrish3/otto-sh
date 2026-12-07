@@ -627,22 +627,21 @@ def test_core_never_reads_the_view(tmp_path, monkeypatch):
     assert jump.hop_host() is ws.lab.hosts["b-jump"]
 
 
-def test_self_lockout_guard_reads_past_the_view(tmp_path, monkeypatch):
-    """Regression: the hop-dependent walk, handed ``ctx.lab``, reads the whole lab.
+def test_protected_traffic_reads_past_the_view(tmp_path, monkeypatch):
+    """Regression: the walk for hosts behind one, handed ``ctx.lab``, reads the whole lab.
 
-    ``a-jump`` is outside the run's scope and still depends on ``b-jump``, so
-    an impairment there would cut it off; the view's ``hosts`` is unreadable.
+    ``a-jump`` is outside the run's scope and is still dialled from
+    ``b-jump``, so an impairment there must keep that dial unimpaired; the
+    view's ``hosts`` is unreadable.
     """
     from otto.lab_view import ScopedLab
-    from otto.link.manage import _hop_dependents
+    from otto.link.protect import LegKind, enumerate_legs
 
     ws = scope_workspace(tmp_path, labs=("alpha", "beta"))
     monkeypatch.setattr(ScopedLab, "hosts", property(_unreadable))
 
-    assert [host_id for host_id, _ip in _hop_dependents(ws.ctx.lab, "b-jump")] == [
-        "a-dut",
-        "a-jump",
-    ]
+    legs = enumerate_legs(ws.ctx.lab, ws.lab.hosts["b-jump"], None, lab_ip_on_host=True)
+    assert [leg.peer for leg in legs if leg.kind is LegKind.DIALS_HOST] == ["a-jump"]
 
 
 # ── settings files ────────────────────────────────────────────────────────────

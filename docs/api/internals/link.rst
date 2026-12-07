@@ -45,6 +45,10 @@ link internals
    :ignore-module-all:
    :members:
 
+.. automodule:: otto.link.protect
+   :ignore-module-all:
+   :members:
+
 .. automodule:: otto.link.manage
    :ignore-module-all:
    :members:

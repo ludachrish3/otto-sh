@@ -33,10 +33,9 @@ dataplane  test1@eth1.100 <-> test2@eth1.200  via test3  a->b: -  b->a: -
   ```
 
   Every *implicit* link lands here, so on a lab that declares no links of its
-  own this is the entire table. The reason covers both the structural refusals
-  (no named interface, the local host as an endpoint) and the live ones found
-  during the scan (management interface, hop transit); see
-  [Safety](safety.md#safety-rules).
+  own this is the entire table. The reason is a refusal that needs no
+  device: no named interface, the local host as an endpoint, or a host not
+  marked `netem_capable`. See [Refusals](safety.md#refusals).
 
   The structural half is also available on its own, as
   `otto.link.placement.impairment_refusal(link=link)` — no lab, no `await`, no live
@@ -53,6 +52,15 @@ dataplane  test1@eth1.100 <-> test2@eth1.200  via test3  a->b: -  b->a: -
   invisible, and clearable only by hand with `tc`. Give both endpoints a named
   interface before impairing them.
   :::
+
+A direction whose tree has a guard gets one more indented row. It names the
+host, the interface and the traffic that stays unimpaired there (see
+{doc}`safety`):
+
+```text
+uplink  test2@eth0 <-> test1@eth0  via -  a->b: loss 100%  b->a: -
+  a->b exempt on test2/eth0: TCP source port 22, ARP, DHCP (UDP 67, 68), ICMP destination-unreachable, IPv4 packets with options
+```
 
 If any link's state came back partial (at least one placement host was
 unreachable), `list` still prints every row it *could* read, then adds a

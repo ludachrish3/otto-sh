@@ -187,13 +187,13 @@ class Dial:
     """The id of the host whose listener answers."""
 
     address: str
-    """The address dialled, as the lab gives it: a literal or a hostname."""
+    """The address dialled, as the lab gives it, a literal or a hostname."""
 
     port: int | None
     """The port dialled, or ``None`` when the lab cannot say."""
 
     kind: str
-    """What answers: ``"ssh"``, ``"telnet"``, ``"console"``, or a custom term's name."""
+    """What answers, one of ``"ssh"``, ``"telnet"``, ``"console"``, or a custom term's name."""
 
 
 @final

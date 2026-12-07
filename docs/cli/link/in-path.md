@@ -27,7 +27,9 @@ endpoints, so only `test3` needs `"netem_capable": true` in its host entry
 (see {doc}`index`), and the facing interface toward each endpoint is auto-resolved — you
 never declare it. See {doc}`../../architecture/subsystems/network` for how that
 resolution works and why a middlebox that isn't actually in the path fails
-loud.
+loud. If a facing interface is one otto depends on, for example the one it
+logs in to the middlebox through, the impairment there sits behind a guard
+(see {doc}`safety`).
 
 The link-level `impair` field names only *where* impairment is serviced; the
 host-level `impairer` pin (see [Custom impairers](../../extend/network-api.md#custom-link-impairers)) separately

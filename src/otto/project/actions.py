@@ -238,8 +238,8 @@ def _reported(*results: Result) -> Result:
     :func:`_first` with one more rung, for a step that DECLINES rather than
     fails: :func:`~otto.project.orchestrator.cleanup`'s impairment reset,
     which answers ``Status.Skipped`` when :func:`otto.link.manage.repair_all`
-    DECLINED a link it might otherwise have repaired (a foreign qdisc, a
-    management-interface refusal), and the docker-staging step, which keeps a
+    DECLINED a link it might otherwise have repaired (a foreign qdisc, a host
+    with no impairer), and the docker-staging step, which keeps a
     stack's staging while the stack has containers. The same ladder reduces a
     fleet walk (:func:`_reduce_results`), one project's steps
     (:meth:`ProjectActions.cleanup`) and the projects (the orchestrator's

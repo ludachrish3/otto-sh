@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 import pytest
 
 from otto.link.netem import NetEmImpairer
+from otto.link.params import Guard, ImpairmentParams
 from otto.logger.mode import LogMode
 from otto.result import CommandResult
 from otto.utils import Status
@@ -391,6 +392,45 @@ def test_residual_qdiscs_are_classified_by_the_impairers_own_parser(reads, expec
 )
 def test_a_marked_root_is_otto_anywhere_an_unmarked_one_only_on_a_link_netdev(reads, on_link, kind):
     assert qdisc_kind(reads, on_link=on_link) == kind
+
+
+def _guarded(shape: str, *, leaf: bool) -> QdiscReads:
+    """A guarded tree as the kernel model reads it back, with or without its whole leaf."""
+    from tests.unit.link._tc_render import apply_tc, filter_show_text
+
+    imp = NetEmImpairer()
+    commands = [
+        imp.guarded_root_command(netdev="eth2", shape=shape),
+        *imp.guard_filter_commands(netdev="eth2", guard=Guard(source_ports=frozenset({22}))),
+    ]
+    if leaf:
+        commands.append(
+            imp.guarded_leaf_command(netdev="eth2", params=ImpairmentParams(loss_pct=100.0))
+        )
+    qdisc: str = ""
+    filters: list[str] = []
+    for command in commands:
+        qdisc = apply_tc(qdisc, filters, command)
+    return QdiscReads(qdisc, filter_show_text(filters))
+
+
+@pytest.mark.parametrize("on_link", [True, False], ids=["on-link", "elsewhere"])
+@pytest.mark.parametrize(
+    ("shape", "leaf"),
+    [("whole", True), ("whole", False), ("scoped", False)],
+    ids=["guarded-whole", "residual-guarded-whole", "residual-guarded-scoped"],
+)
+def test_a_guarded_tree_is_otto_anywhere(shape, leaf, on_link):
+    """A guarded tree is otto's exact layout, so the reap removes it wherever it is found.
+
+    A guarded root whose impairment is gone still holds otto's root and
+    guards: the bed is not clean while it is there.
+    """
+    reads = _guarded(shape, leaf=leaf)
+    assert qdisc_kind(reads, on_link=on_link) == shape
+    assert residual_dirt(_snap(qdiscs={"eth2": reads})) == [
+        f"eth2: otto qdisc ({shape}): {reads.qdisc.strip()!r}"
+    ]
 
 
 def test_residual_dirt_keeps_a_legacy_root_off_a_link_netdev_as_not_otto():

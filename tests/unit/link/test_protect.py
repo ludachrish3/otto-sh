@@ -1,5 +1,6 @@
 """Which traffic an interface must keep unimpaired: legs, the management address, the judge."""
 
+import dataclasses
 from typing import Any
 
 import pytest
@@ -21,6 +22,7 @@ from otto.link.protect import (
     LegKind,
     ManagementAddress,
     enumerate_legs,
+    gather_host_facts,
     judge,
     management_address,
     protected_traffic,
@@ -368,6 +370,30 @@ class TestJudge:
             "carries otto's session (TCP port 22); a guard cannot be trusted beneath it"
         )
 
+    def test_a_vlan_above_the_sessions_device_is_not_protected(self) -> None:
+        """Untagged session traffic on eth0 never crosses a VLAN device above it."""
+        extra = "9: eth0.5@eth0: <UP> mtu 1500 qdisc noqueue state UP qlen 1000\\    link/ether a\n"
+        links = parse_ip_link(LINKS + extra)
+        facts = dataclasses.replace(_facts({_REPLY: "eth0"}), links=links)
+        found = judge("h1", "eth0.5", [_session_leg()], facts, _session())
+        assert (found.guard, found.refusal, found.legs) == (None, None, [])
+
+    def test_a_failed_reply_lookup_still_refuses_the_lower_device(self) -> None:
+        """The address table alone says the session is on the VLAN above this device."""
+        leg = _session_leg(address="10.2.0.2")
+        management = _session(address="10.2.0.2")
+        facts = _facts({f"{CLIENT} from 10.2.0.2": None})
+        found = judge("h1", "eth2", [leg], facts, management)
+        assert found.guard is None
+        assert found.refusal is not None
+        assert "it is a lower device of 'eth2.100'" in found.refusal
+
+    def test_a_failed_reply_lookup_guards_every_other_device(self) -> None:
+        leg = _session_leg()
+        found = judge("h1", "eth1", [leg], _facts({_REPLY: None}), _session())
+        assert found.refusal is None
+        assert found.guard == Guard(source_ports=frozenset({22}))
+
     @pytest.mark.parametrize(
         ("netdev", "address", "upper"), [("eth3", "10.3.0.2", "bond0"), ("eth4", "10.4.0.2", "br0")]
     )
@@ -516,7 +542,7 @@ class TestProtectedTraffic:
                 "ip -o link show": LINKS,
                 f"ip route get {CLIENT} from 10.0.0.2": f"{CLIENT} from 10.0.0.2 dev eth0\n",
                 "ip route get 10.1.0.5": "10.1.0.5 dev eth1 src 10.1.0.2\n",
-                "getent ahostsv4 g2.lab.example": "10.1.0.6 STREAM g2.lab.example\n",
+                "getent ahosts g2.lab.example": "10.1.0.6 STREAM g2.lab.example\n",
                 "ip route get 10.1.0.6": None,
             }
         )
@@ -528,7 +554,7 @@ class TestProtectedTraffic:
             "ip -o addr show",
             "ip -o link show",
             f"ip route get {CLIENT} from 10.0.0.2",
-            "getent ahostsv4 g2.lab.example",
+            "getent ahosts g2.lab.example",
             "ip route get 10.1.0.6",
             "ip route get 10.1.0.5",
         ]
@@ -537,6 +563,30 @@ class TestProtectedTraffic:
         # g2's route could not be read, so it counts as using eth1; g1's leaves by eth1.
         assert [leg.peer for leg in found.legs] == ["g2", "g1"]
         assert found.guard == Guard(destination_ports=frozenset({22, 2222}))
+
+    @pytest.mark.asyncio
+    async def test_a_name_with_an_ipv6_answer_has_an_unknown_family(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        reads = _Reads(
+            {
+                "getent ahosts g2.lab.example": (
+                    "10.1.0.6 STREAM g2.lab.example\n2001:db8::6 STREAM g2.lab.example\n"
+                ),
+            }
+        )
+        monkeypatch.setattr(protect, "exec_read", reads)
+        leg = _dial_leg(address="g2.lab.example", family=None, port=22)
+
+        facts = await gather_host_facts(object(), [leg], _session(), known=_facts())
+
+        assert facts.resolved == {"g2.lab.example": None}
+        assert reads.sent == ["getent ahosts g2.lab.example"]
+        found = judge("h1", "eth1", [leg], facts, _session())
+        assert found.refusal == (
+            "refusing to impair 'eth1' on 'h1': otto cannot tell the address family of "
+            "otto's path to 'guest' (TCP port 22), so it cannot guard it"
+        )
 
     @pytest.mark.asyncio
     async def test_a_given_address_table_is_not_read_again(

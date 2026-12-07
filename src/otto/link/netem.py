@@ -10,13 +10,14 @@ and old iproute2 formatting (``50ms`` vs ``50.0ms``).
 import re
 import shlex
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import ClassVar, Literal
 
 from typing_extensions import final, override
 
 from .params import (
     FIRST_SELECTOR_BAND,
     MAX_SELECTORS,
+    Guard,
     ImpairmentParams,
     LinkImpairer,
     ScopedState,
@@ -47,6 +48,42 @@ _KERNEL_DEFAULT_PRIOMAP = "1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1"
 unmatched traffic behaves exactly as with no qdisc (pfifo_fast equivalence)."""
 
 _PROTO_NUM = {"tcp": 6, "udp": 17}
+
+GUARD_BAND = 1
+"""The band a guard steers otto's own traffic into. It carries no netem leaf."""
+
+GUARDED_WHOLE_BANDS = 3
+"""The band count of a guarded whole tree, the guard band, the impaired band and one unused."""
+
+GUARDED_WHOLE_LEAF_BAND = 2
+"""The band of a guarded whole tree that every unguarded packet takes, and that carries netem."""
+
+_GUARDED_WHOLE_PRIOMAP = " ".join(["1"] * 16)
+"""Every priority value maps to the second band (entries count from 0).
+
+Only a filter sends a packet to band 1.
+"""
+
+GUARD_PREF_ARP = 1
+"""The filter priority of the guard entry that keeps ARP unimpaired."""
+GUARD_PREF_OPTIONS = 2
+"""The filter priority of the guard entries that keep IPv4 packets with options unimpaired."""
+GUARD_PREF_ICMP = 3
+"""The filter priority of the guard entry that keeps ICMP destination-unreachable unimpaired."""
+GUARD_PREF_DHCP = 4
+"""The filter priority of the guard entries that keep DHCP unimpaired."""
+GUARD_PREF_SOURCE = 5
+"""The filter priority of the guard entries for TCP source ports."""
+GUARD_PREF_DESTINATION = 6
+"""The filter priority of the guard entries for TCP destination ports, the last guard priority."""
+
+_GUARD_IHL = range(6, 16)
+"""IPv4 header lengths, in 32-bit words, that mean the packet carries options."""
+_GUARD_DHCP_PORTS = (67, 68)
+_ICMP_PROTO = 1
+_ICMP_DEST_UNREACHABLE = 3
+_SELECTOR_PREF_MIN = 40
+"""The lowest pref a selector entry can have (destination side, tier 0, band 4, TCP)."""
 
 _SIDES_ORDER = ("dst", "src")
 _PROTOS_ORDER = ("tcp", "udp")
@@ -201,25 +238,32 @@ def _root_tokens(output: str) -> list[str] | None:
     return None
 
 
-def _is_our_prio_root(tokens: list[str]) -> bool:
-    """Exactly our generated root: ``prio 1:`` with 11 bands and the kernel-default priomap."""
+def _prio_root_shape(tokens: list[str]) -> Literal["scoped", "guarded_whole"] | None:
+    """Return which of otto's ``prio 1:`` roots *tokens* is; ``None`` = not one otto generates.
+
+    ``scoped``: 11 bands and the kernel-default priomap. ``guarded_whole``: 3
+    bands and a priomap of sixteen ``1`` entries. The priomap is read as the
+    tokens after ``priomap``, so the old userland's double space is harmless.
+    """
     if tokens[1] != "prio" or tokens[2] != "1:":
-        return False
+        return None
     try:
-        bands_i = tokens.index("bands")
+        bands = tokens[tokens.index("bands") + 1]
         priomap_i = tokens.index("priomap")
-        if tokens[bands_i + 1] != str(_SCOPED_BANDS):
-            return False
     except (ValueError, IndexError):
         # truncated output (e.g. a line ending in "... bands") is foreign,
-        # same as any other malformed shape — never a crash (spec §9).
-        return False
+        # same as any other malformed shape, never a crash.
+        return None
     priomap = " ".join(tokens[priomap_i + 1 : priomap_i + 17])
-    return priomap == _KERNEL_DEFAULT_PRIOMAP
+    if bands == str(_SCOPED_BANDS) and priomap == _KERNEL_DEFAULT_PRIOMAP:
+        return "scoped"
+    if bands == str(GUARDED_WHOLE_BANDS) and priomap == _GUARDED_WHOLE_PRIOMAP:
+        return "guarded_whole"
+    return None
 
 
-def _parse_band_leaves(output: str) -> dict[int, ImpairmentParams] | None:
-    """Netem leaves under our root: ``{band: params}``; ``None`` = foreign artifact."""
+def _parse_band_leaves(output: str, bands: range) -> dict[int, ImpairmentParams] | None:
+    """Netem leaves in *bands* under our root: ``{band: params}``; ``None`` = foreign artifact."""
     leaves: dict[int, ImpairmentParams] = {}
     for line in output.splitlines():
         tokens = line.split()
@@ -237,11 +281,7 @@ def _parse_band_leaves(output: str) -> dict[int, ImpairmentParams] | None:
         except ValueError:
             return None
         handle = tokens[2]
-        if (
-            tokens[1] != "netem"
-            or not _PRIO_MINOR_MIN <= band <= _PRIO_MINOR_MAX
-            or handle != f"{band:x}0:"
-        ):
+        if tokens[1] != "netem" or band not in bands or handle != f"{band:x}0:":
             return None
         leaves[band] = _parse_netem_tokens(tokens)
     return leaves
@@ -254,36 +294,122 @@ _PROTO_MATCH_OFFSET = 8
 _PORT_MATCH_OFFSET = 20
 
 
-_FilterBlock = tuple[int, int, list[tuple[str, str, int]]]
+_Match = tuple[str, str, int]
+
+
+@dataclass(frozen=True, slots=True)
+class _FilterBlock:
+    """One u32 entry of the filter read.
+
+    It holds the entry's pref, band, protocol, ``(val, mask, off)`` matches,
+    the hash table its ``fh`` names, and whether tc starred its ``flowid``.
+    """
+
+    pref: int
+    band: int
+    protocol: str
+    matches: list[_Match]
+    table: str = ""
+    starred: bool = False
+
+
+_FH_ENTRY_RE = re.compile(r"^[0-9a-f]+::[0-9a-f]+$")
+_FH_TABLE_RE = re.compile(r"^[0-9a-f]+:$")
+_FLOWID_RE = re.compile(r"^1:[0-9a-f]+$")
+_VALUE_WORDS = frozenset({"parent", "protocol", "pref", "chain", "fh", "order", "flowid"})
+_KEY_TOKENS = 5
+"""``key ht H bkt 0``: the five tokens of a u32 entry's hash key."""
+_DIVISOR_TOKENS = 3
+"""``ht divisor 1``: the three tokens of a u32 table header."""
+
+
+def _filter_line_fields(tokens: list[str]) -> dict[str, str] | None:
+    """Return the fields of one ``filter`` line; ``None`` = a token otto's filters never print.
+
+    otto's u32 entries print only ``filter``, ``parent 1:``, ``protocol P``,
+    ``pref N``, ``u32``, ``chain 0``, ``fh``, ``order N``, ``key ht H bkt 0``,
+    ``flowid 1:B`` and ``not_in_hw``, and the table header ``ht divisor 1``.
+    Anything else (another chain, ``link``, ``action``, ``police``,
+    ``offset``, ``hashkey``, ``terminal``) is a filter otto did not write.
+    """
+    if not tokens or tokens[0] != "filter":
+        return None
+    fields: dict[str, str] = {}
+    i = 1
+    while i < len(tokens):
+        word = tokens[i]
+        if word in ("u32", "not_in_hw"):
+            fields[word] = ""
+            i += 1
+        elif (
+            word == "key"
+            and "key_ht" not in fields
+            and tokens[i + 1 : i + 2] == ["ht"]
+            and tokens[i + 3 : i + 5] == ["bkt", "0"]
+        ):
+            fields["key_ht"] = tokens[i + 2]
+            i += _KEY_TOKENS
+        elif word == "ht" and tokens[i + 1 : i + 3] == ["divisor", "1"]:
+            fields["divisor"] = "1"
+            i += _DIVISOR_TOKENS
+        elif word in _VALUE_WORDS and word not in fields and i + 1 < len(tokens):
+            fields[word] = tokens[i + 1]
+            i += 2
+        else:
+            return None
+    valid = (
+        "u32" in fields
+        and "protocol" in fields
+        and fields.get("parent", "1:") == "1:"
+        and fields.get("chain", "0") == "0"
+        and fields.get("pref", "").isdigit()
+    )
+    return fields if valid else None
+
+
+def _entry_fields_valid(fields: dict[str, str]) -> bool:
+    """Whether a ``flowid`` line names one entry of a one-bucket table, as otto's do."""
+    return (
+        "divisor" not in fields
+        and _FH_ENTRY_RE.match(fields.get("fh", "")) is not None
+        and fields.get("order", "0").isdigit()
+        and _FLOWID_RE.match(fields["flowid"]) is not None
+    )
+
+
+def _header_fields_valid(fields: dict[str, str]) -> bool:
+    """Whether a line without ``flowid`` is one of the two header lines tc prints per pref."""
+    return "order" not in fields and (
+        "fh" not in fields or (_FH_TABLE_RE.match(fields["fh"]) is not None and "divisor" in fields)
+    )
 
 
 def _parse_filter_blocks(filter_output: str) -> list[_FilterBlock] | None:
-    """``(pref, flowid_band, [(val, mask, off), ...])`` per u32 block; ``None`` = foreign.
+    """Return one :class:`_FilterBlock` per u32 entry; ``None`` = foreign.
 
-    Only ``filter ... u32`` headers that carry a ``flowid`` open a block (the
+    Only ``filter ... u32`` lines that carry a ``flowid`` open a block (the
     bare and ``ht divisor`` headers carry no matches). Any non-empty line
-    that fits neither shape is foreign.
+    that fits neither shape is foreign, and so is any line naming a chain
+    other than 0 or a token otto's own filters never print.
 
-    Captured live on the unix bed, iproute2 6.1.0, 2026-07-11: modern
-    ``tc filter show`` prints NO ``parent 1:`` token on filter lines at all
-    (only ``tc qdisc show`` echoes the parent), and prefixes the flowid with
-    a bare ``*`` (``*flowid 1:4``) whenever the classid resolves into a
-    ``prio`` qdisc band — those bands are implicit (never registered via
-    ``tc class add``), so tc's classid lookup can't verify them and marks
-    the flowid unverified. Every real scoped-tree capture hits this, so the
-    ``*`` is normalized away here rather than treated as a foreign marker.
+    The two userlands print ``tc filter show`` alike, with no ``parent 1:``
+    token on filter lines. iproute2 6.1.0 marks an entry the classifier
+    stops at (a terminal entry) with ``*flowid``, and prints a plain
+    ``flowid`` for one it does not stop at. Classification continues past a
+    non-terminal entry, so such an entry protects nothing. The old userland
+    (iproute2-ss170501) prints a plain ``flowid`` for every entry. So the
+    entries of one read must be alike: all starred, or all plain. A read
+    that mixes the two is foreign.
 
-    Old-userland posture (spec §6 dual-format requirement) is also
-    live-verified, not just modeled: test3's oldos image (centos:7,
-    iproute2-ss170501, 2026-07-11) produces the SAME ``filter ...`` shape
-    with NO ``parent 1:`` token and, notably, NO ``*`` before ``flowid`` —
-    the asterisk-for-unverified-prio-class marker is a modern-iproute2-only
-    addition, so the old-format hand-modeled fixtures in this test module
-    (plain ``flowid``, no leading ``*``) already match live old-userland
-    bytes with zero drift.
+    A u32 entry is only visited when it sits in its pref's root hash table.
+    Per protocol and pref there is at most one table header, with divisor
+    1, and every entry's ``fh`` table and ``key ht`` name that table in
+    bucket 0. With no header in the read, the entries of a pref still agree
+    on one table. See :func:`_tables_consistent`.
     """
     blocks: list[_FilterBlock] = []
-    current: list[tuple[str, str, int]] | None = None
+    headers: dict[tuple[str, int], list[str]] = {}
+    current: list[_Match] | None = None
     for raw in filter_output.splitlines():
         line = raw.strip()
         if not line:
@@ -294,27 +420,125 @@ def _parse_filter_blocks(filter_output: str) -> list[_FilterBlock] | None:
                 return None
             current.append((m.group("val"), m.group("mask"), int(m.group("off"))))
             continue
-        tokens = ["flowid" if t == "*flowid" else t for t in line.split()]
-        if tokens[0] != "filter" or "u32" not in tokens or "pref" not in tokens:
-            return None
+        tokens = line.split()
+        fields = _filter_line_fields(["flowid" if t == "*flowid" else t for t in tokens])
         current = None
-        if "flowid" not in tokens:
+        if fields is None:
+            return None
+        if "flowid" not in fields:
+            if not _header_fields_valid(fields):
+                return None
+            if "fh" in fields:
+                key = (fields["protocol"], int(fields["pref"]))
+                headers.setdefault(key, []).append(fields["fh"].removesuffix(":"))
             continue
-        try:
-            pref = int(tokens[tokens.index("pref") + 1])
-            flowid = tokens[tokens.index("flowid") + 1]
-        except (ValueError, IndexError):
+        if not _entry_fields_valid(fields):
             return None
-        major, _, minor = flowid.partition(":")
-        if major != "1" or not minor:
-            return None
-        try:
-            band = int(minor, 16)
-        except ValueError:
+        table = fields["fh"].partition("::")[0]
+        if fields.get("key_ht", table) != table:
             return None
         current = []
-        blocks.append((pref, band, current))
-    return blocks
+        blocks.append(
+            _FilterBlock(
+                pref=int(fields["pref"]),
+                band=int(fields["flowid"].partition(":")[2], 16),
+                protocol=fields["protocol"],
+                matches=current,
+                table=table,
+                starred="*flowid" in tokens,
+            )
+        )
+    return blocks if _tables_consistent(blocks, headers) else None
+
+
+def _tables_consistent(
+    blocks: list[_FilterBlock], headers: dict[tuple[str, int], list[str]]
+) -> bool:
+    """Whether every entry sits in its pref's one table, and all are starred alike.
+
+    *headers* maps each protocol and pref to the tables its headers name.
+    A pref may have at most one header. Its entries must all name one
+    table, and that table must be the header's when there is a header.
+    """
+    if len({b.starred for b in blocks}) > 1:
+        return False
+    tables: dict[tuple[str, int], set[str]] = {}
+    for block in blocks:
+        tables.setdefault((block.protocol, block.pref), set()).add(block.table)
+    if any(len(named) > 1 for named in headers.values()):
+        return False
+    return all(
+        len(named) == 1 and named <= set(headers.get(key, named)) for key, named in tables.items()
+    )
+
+
+_TCP_MATCH: _Match = ("00060000", "00ff0000", _PROTO_MATCH_OFFSET)
+
+
+def _guard_read_back(guard: Guard) -> list[tuple[int, str, tuple[_Match, ...]]]:
+    """Return the ``(pref, protocol, matches)`` entries *guard*'s filters read back as, sorted."""
+    udp: _Match = (f"{_PROTO_NUM['udp'] << 16:08x}", "00ff0000", _PROTO_MATCH_OFFSET)
+    icmp: _Match = (f"{_ICMP_PROTO << 16:08x}", "00ff0000", _PROTO_MATCH_OFFSET)
+    unreachable: _Match = (f"{_ICMP_DEST_UNREACHABLE << 24:08x}", "ff000000", _PORT_MATCH_OFFSET)
+    entries: list[tuple[int, str, tuple[_Match, ...]]] = [
+        (GUARD_PREF_ARP, "arp", (("00000000", "00000000", 0),)),
+        *((GUARD_PREF_OPTIONS, "ip", ((f"{n << 24:08x}", "0f000000", 0),)) for n in _GUARD_IHL),
+        (GUARD_PREF_ICMP, "ip", (icmp, unreachable)),
+        *(
+            (GUARD_PREF_DHCP, "ip", (udp, (f"{port:08x}", "0000ffff", _PORT_MATCH_OFFSET)))
+            for port in _GUARD_DHCP_PORTS
+        ),
+        *(
+            (
+                GUARD_PREF_SOURCE,
+                "ip",
+                (_TCP_MATCH, (f"{port << 16:08x}", "ffff0000", _PORT_MATCH_OFFSET)),
+            )
+            for port in sorted(guard.source_ports)
+        ),
+        *(
+            (
+                GUARD_PREF_DESTINATION,
+                "ip",
+                (_TCP_MATCH, (f"{port:08x}", "0000ffff", _PORT_MATCH_OFFSET)),
+            )
+            for port in sorted(guard.destination_ports)
+        ),
+    ]
+    return sorted((pref, proto, tuple(sorted(matches))) for pref, proto, matches in entries)
+
+
+def _guard_port(block: _FilterBlock) -> int | None:
+    """Return the TCP port a pref 5 or 6 guard entry names; ``None`` = not that entry's form."""
+    others = [m for m in block.matches if m != _TCP_MATCH]
+    if block.protocol != "ip" or len(block.matches) != _MATCHES_PER_BLOCK or len(others) != 1:
+        return None
+    val, mask, off = others[0]
+    value = int(val, 16)
+    if off != _PORT_MATCH_OFFSET:
+        return None
+    if block.pref == GUARD_PREF_SOURCE and mask == "ffff0000" and not value & 0xFFFF:
+        return (value >> 16) or None
+    if block.pref == GUARD_PREF_DESTINATION and mask == "0000ffff" and not value >> 16:
+        return value or None
+    return None
+
+
+def _decode_guard(blocks: list[_FilterBlock]) -> Guard | None:
+    """Return the guard *blocks* (prefs 1 to 6) spell exactly; ``None`` = not otto's guard."""
+    source: set[int] = set()
+    destination: set[int] = set()
+    for block in blocks:
+        if block.band != GUARD_BAND:
+            return None
+        if block.pref in (GUARD_PREF_SOURCE, GUARD_PREF_DESTINATION):
+            port = _guard_port(block)
+            if port is None:
+                return None
+            (source if block.pref == GUARD_PREF_SOURCE else destination).add(port)
+    guard = Guard(source_ports=frozenset(source), destination_ports=frozenset(destination))
+    read = sorted((b.pref, b.protocol, tuple(sorted(b.matches))) for b in blocks)
+    return guard if read == _guard_read_back(guard) else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -342,7 +566,7 @@ def _port_half(side: str, word_val: int, word_mask: int) -> PortPrefix | None:
     return PortPrefix(value, mask)
 
 
-def _decode_entry(pref: int, band: int, matches: list[tuple[str, str, int]]) -> _FilterEntry | None:
+def _decode_entry(pref: int, band: int, matches: list[_Match]) -> _FilterEntry | None:
     """Validate one u32 block against the pref layout; ``None`` = not ours."""
     side_i, rest = divmod(pref, _PREF_SIDE_STRIDE)
     tier, rest = divmod(rest, _PREF_TIER_STRIDE)
@@ -405,45 +629,84 @@ def _selector_from_band(slots: dict[_Slot, set[PortPrefix]], tiers: set[int]) ->
 def parse_scoped_outputs(qdisc_output: str, filter_output: str) -> ScopedState:
     """Parse the two :meth:`NetEmImpairer.scoped_read_commands` outputs.
 
-    Only trees otto generated parse as ``scoped``; kernel-default roots
-    (handle ``0:`` / ``noqueue``) are ``clean``; a root netem is ``whole``,
-    marked ``legacy`` unless its handle is :data:`WHOLE_ROOT_HANDLE`;
-    everything else is ``foreign``.
-    An otherwise-ours root with zero leaves and zero filters is ``clean`` —
-    a timer race that empties the tree must not wedge exclusivity.
+    Only trees otto generated parse as ``whole`` or ``scoped``; kernel-default
+    roots (handle ``0:`` / ``noqueue``) are ``clean``; a root netem is
+    ``whole``, marked ``legacy`` unless its handle is :data:`WHOLE_ROOT_HANDLE`;
+    a guarded tree carries its :class:`~otto.link.params.Guard`, decoded only
+    from the exact entries otto writes; everything else is ``foreign``.
+    An otherwise-ours root with no leaf and no selector filter is ``clean``,
+    with its guard when it has one: a timer race that empties the tree must
+    not wedge exclusivity.
     """
     root = _root_tokens(qdisc_output)
     if root is None or root[1] == "noqueue" or root[2] == "0:":
         return ScopedState.clean()
+    blocks = _parse_filter_blocks(filter_output)
+    if blocks is None:
+        return ScopedState.foreign()
     if root[1] == "netem":
         params = parse_qdisc_show(qdisc_output)
         legacy = root[2] != WHOLE_ROOT_HANDLE
         return (
             ScopedState.foreign()
-            if params is None
+            if params is None or blocks
             else ScopedState.whole_link(params=params, legacy=legacy)
         )
-    if not _is_our_prio_root(root):
+    shape = _prio_root_shape(root)
+    if shape is None:
         return ScopedState.foreign()
-    leaves = _parse_band_leaves(qdisc_output)
-    blocks = _parse_filter_blocks(filter_output)
-    if leaves is None or blocks is None:
+    guard_blocks = [b for b in blocks if b.pref <= GUARD_PREF_DESTINATION]
+    selector_blocks = [b for b in blocks if b.pref > GUARD_PREF_DESTINATION]
+    guard = _decode_guard(guard_blocks) if guard_blocks else None
+    if guard_blocks and guard is None:
         return ScopedState.foreign()
-    if not leaves and not blocks:
-        return ScopedState.clean()
+    if shape == "guarded_whole":
+        return _guarded_whole_state(qdisc_output, guard, selector_blocks)
+    leaves = _parse_band_leaves(qdisc_output, range(_PRIO_MINOR_MIN, _PRIO_MINOR_MAX + 1))
+    if leaves is None:
+        return ScopedState.foreign()
+    if not leaves and not selector_blocks:
+        return ScopedState.clean(guard=guard)
+    selectors = _selectors_from_blocks(selector_blocks, leaves)
+    if selectors is None:
+        return ScopedState.foreign()
+    return ScopedState.from_selectors(selectors=selectors, guard=guard)
+
+
+def _guarded_whole_state(
+    qdisc_output: str, guard: Guard | None, selector_blocks: list[_FilterBlock]
+) -> ScopedState:
+    """Return a guarded whole root's state: a full guard, no selector, a leaf on band 2 or none."""
+    if guard is None or selector_blocks:
+        return ScopedState.foreign()
+    band = GUARDED_WHOLE_LEAF_BAND
+    leaves = _parse_band_leaves(qdisc_output, range(band, band + 1))
+    if leaves is None:
+        return ScopedState.foreign()
+    if not leaves:
+        return ScopedState.clean(guard=guard)
+    return ScopedState.whole_link(params=leaves[band], guard=guard)
+
+
+def _selectors_from_blocks(
+    blocks: list[_FilterBlock], leaves: dict[int, ImpairmentParams]
+) -> dict[Selector, tuple[int, ImpairmentParams]] | None:
+    """Rebuild a scoped tree's selectors from its selector entries; ``None`` = foreign."""
     slots_by_band: dict[int, dict[_Slot, set[PortPrefix]]] = {}
     tiers_by_band: dict[int, set[int]] = {}
-    for pref, band, matches in blocks:
-        entry = _decode_entry(pref, band, matches)
+    for block in blocks:
+        if block.pref < _SELECTOR_PREF_MIN or block.protocol != "ip":
+            return None
+        entry = _decode_entry(block.pref, block.band, block.matches)
         if entry is None:
-            return ScopedState.foreign()
-        prefixes = slots_by_band.setdefault(band, {}).setdefault(entry.slot, set())
+            return None
+        prefixes = slots_by_band.setdefault(block.band, {}).setdefault(entry.slot, set())
         if entry.prefix in prefixes:
-            return ScopedState.foreign()
+            return None
         prefixes.add(entry.prefix)
-        tiers_by_band.setdefault(band, set()).add(entry.tier)
+        tiers_by_band.setdefault(block.band, set()).add(entry.tier)
     if set(slots_by_band) != set(leaves):
-        return ScopedState.foreign()
+        return None
     selectors: dict[Selector, tuple[int, ImpairmentParams]] = {}
     for band, slots in slots_by_band.items():
         selector = _selector_from_band(slots, tiers_by_band[band])
@@ -455,9 +718,9 @@ def parse_scoped_outputs(qdisc_output: str, filter_output: str) -> ScopedState:
             or selector in selectors
             or any(collides(selector, other) for other in selectors)
         ):
-            return ScopedState.foreign()
+            return None
         selectors[selector] = (band, leaves[band])
-    return ScopedState.from_selectors(selectors=selectors)
+    return selectors
 
 
 def _dev(netdev: str) -> str:
@@ -478,6 +741,7 @@ class NetEmImpairer(LinkImpairer):
 
     host_families: ClassVar[frozenset[str]] = frozenset({"unix"})
     supports_selectors: ClassVar[bool] = True
+    supports_guard: ClassVar[bool] = True
 
     @override
     def apply_command(self, netdev: str, *, params: ImpairmentParams) -> str:
@@ -570,3 +834,73 @@ class NetEmImpairer(LinkImpairer):
     def parse_scoped(self, *, qdisc_output: str, filter_output: str) -> ScopedState:
         """Parse :meth:`scoped_read_commands` outputs via :func:`parse_scoped_outputs`."""
         return parse_scoped_outputs(qdisc_output, filter_output)
+
+    @override
+    def guarded_root_command(self, *, netdev: str, shape: Literal["whole", "scoped"]) -> str:
+        """Return the ``1:`` prio root of a guarded tree: 3 bands (whole) or the scoped root."""
+        if shape == "scoped":
+            return self.scoped_root_command(netdev=netdev)
+        return (
+            f"tc qdisc replace {_dev(netdev)} root handle 1: "
+            f"prio bands {GUARDED_WHOLE_BANDS} priomap {_GUARDED_WHOLE_PRIOMAP}"
+        )
+
+    @override
+    def guard_filter_commands(self, *, netdev: str, guard: Guard) -> list[str]:
+        """Return the u32 entries steering *guard*'s traffic into band 1, at prefs 1 to 6.
+
+        Every guard pref is below every selector pref, so the kernel's walk
+        reaches a guard entry before any selector can claim the packet.
+        """
+        add = f"tc filter add {_dev(netdev)} parent 1: pref"
+        flow = f"flowid 1:{GUARD_BAND}"
+        tcp = f"match ip protocol {_PROTO_NUM['tcp']} 0xff"
+        udp = f"match ip protocol {_PROTO_NUM['udp']} 0xff"
+        return [
+            f"{add} {GUARD_PREF_ARP} protocol arp u32 match u32 0 0 {flow}",
+            *(
+                f"{add} {GUARD_PREF_OPTIONS} protocol ip u32 match ip ihl {n} 0x0f {flow}"
+                for n in _GUARD_IHL
+            ),
+            (
+                f"{add} {GUARD_PREF_ICMP} protocol ip u32 match ip protocol {_ICMP_PROTO} 0xff "
+                f"match ip icmp_type {_ICMP_DEST_UNREACHABLE} 0xff {flow}"
+            ),
+            *(
+                f"{add} {GUARD_PREF_DHCP} protocol ip u32 {udp} match ip dport {port} 0xffff {flow}"
+                for port in _GUARD_DHCP_PORTS
+            ),
+            *(
+                f"{add} {GUARD_PREF_SOURCE} protocol ip u32 {tcp} "
+                f"match ip sport {port} 0xffff {flow}"
+                for port in sorted(guard.source_ports)
+            ),
+            *(
+                f"{add} {GUARD_PREF_DESTINATION} protocol ip u32 {tcp} "
+                f"match ip dport {port} 0xffff {flow}"
+                for port in sorted(guard.destination_ports)
+            ),
+        ]
+
+    @override
+    def guarded_leaf_command(self, *, netdev: str, params: ImpairmentParams) -> str:
+        """Return the idempotent netem leaf on band 2 of a guarded whole tree."""
+        band = GUARDED_WHOLE_LEAF_BAND
+        return (
+            f"tc qdisc replace {_dev(netdev)} parent 1:{band:x} "
+            f"handle {band:x}0: netem {netem_args(params)}"
+        )
+
+    @override
+    def link_read_command(self, *, netdev: str) -> str:
+        """Return the ``ip -o link show`` command, whose line carries the queue length."""
+        return f"ip -o link show {_dev(netdev)}"
+
+    @override
+    def scoped_empty_condition(self, *, netdev: str) -> str | None:
+        """Return a shell test true when no netem leaf hangs under the root.
+
+        Guards are filters, not leaves, so the leaves are what tells a tree
+        with an impairment left from one with only its guard.
+        """
+        return f'! tc qdisc show {_dev(netdev)} | grep -q "parent 1:"'

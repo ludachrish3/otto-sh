@@ -4839,6 +4839,7 @@ mro	otto.link:AppliedPlacement	-
 call	otto.link:AppliedPlacement	sync	@manifest:construct=false
 member	otto.link:AppliedPlacement.__eq__	method	sync	PK:other:-
 member	otto.link:AppliedPlacement.__hash__	method	sync	-
+member	otto.link:AppliedPlacement.exempt	field
 member	otto.link:AppliedPlacement.params	field
 member	otto.link:AppliedPlacement.placement	field
 member	otto.link:AppliedPlacement.selector	field
@@ -4858,7 +4859,9 @@ mro	otto.link:DirectionState	-
 call	otto.link:DirectionState	sync	@manifest:construct=false
 member	otto.link:DirectionState.__eq__	method	sync	PK:other:-
 member	otto.link:DirectionState.__hash__	method	sync	-
+member	otto.link:DirectionState.exempt	field
 member	otto.link:DirectionState.foreign	field
+member	otto.link:DirectionState.placement	field
 member	otto.link:DirectionState.scoped	field
 member	otto.link:DirectionState.whole	field
 abstract	otto.link:DirectionState	@final @manifest:subclass=false
@@ -4972,15 +4975,21 @@ mro	otto.link:LinkImpairer	-
 call	otto.link:LinkImpairer	sync	-
 member	otto.link:LinkImpairer.apply_command	method	sync	PK:netdev:- KO:params:-
 member	otto.link:LinkImpairer.clear_command	method	sync	PK:netdev:-
+member	otto.link:LinkImpairer.guard_filter_commands	method	sync	KO:netdev:- KO:guard:-
+member	otto.link:LinkImpairer.guarded_leaf_command	method	sync	KO:netdev:- KO:params:-
+member	otto.link:LinkImpairer.guarded_root_command	method	sync	KO:netdev:- KO:shape:-
 member	otto.link:LinkImpairer.host_families	attribute
+member	otto.link:LinkImpairer.link_read_command	method	sync	KO:netdev:-
 member	otto.link:LinkImpairer.parse_read	method	sync	PK:output:-
 member	otto.link:LinkImpairer.parse_scoped	method	sync	KO:qdisc_output:- KO:filter_output:-
 member	otto.link:LinkImpairer.read_command	method	sync	PK:netdev:-
 member	otto.link:LinkImpairer.scoped_band_command	method	sync	KO:netdev:- KO:band:- KO:params:-
 member	otto.link:LinkImpairer.scoped_clear_selector_commands	method	sync	KO:netdev:- KO:band:- KO:selector:-
+member	otto.link:LinkImpairer.scoped_empty_condition	method	sync	KO:netdev:-
 member	otto.link:LinkImpairer.scoped_filter_commands	method	sync	KO:netdev:- KO:band:- KO:selector:-
 member	otto.link:LinkImpairer.scoped_read_commands	method	sync	KO:netdev:-
 member	otto.link:LinkImpairer.scoped_root_command	method	sync	KO:netdev:-
+member	otto.link:LinkImpairer.supports_guard	attribute
 member	otto.link:LinkImpairer.supports_selectors	attribute
 abstract	otto.link:LinkImpairer	apply_command clear_command parse_read read_command
 name	otto.link:LinkNotMeasuredError	class
@@ -5006,15 +5015,21 @@ mro	otto.link:NetEmImpairer	{otto.link:LinkImpairer}
 call	otto.link:NetEmImpairer	sync	@manifest:construct=false
 member	otto.link:NetEmImpairer.apply_command	method	sync	PK:netdev:- KO:params:-
 member	otto.link:NetEmImpairer.clear_command	method	sync	PK:netdev:-
+member	otto.link:NetEmImpairer.guard_filter_commands	method	sync	KO:netdev:- KO:guard:-
+member	otto.link:NetEmImpairer.guarded_leaf_command	method	sync	KO:netdev:- KO:params:-
+member	otto.link:NetEmImpairer.guarded_root_command	method	sync	KO:netdev:- KO:shape:-
 member	otto.link:NetEmImpairer.host_families	attribute
+member	otto.link:NetEmImpairer.link_read_command	method	sync	KO:netdev:-
 member	otto.link:NetEmImpairer.parse_read	method	sync	PK:output:-
 member	otto.link:NetEmImpairer.parse_scoped	method	sync	KO:qdisc_output:- KO:filter_output:-
 member	otto.link:NetEmImpairer.read_command	method	sync	PK:netdev:-
 member	otto.link:NetEmImpairer.scoped_band_command	method	sync	KO:netdev:- KO:band:- KO:params:-
 member	otto.link:NetEmImpairer.scoped_clear_selector_commands	method	sync	KO:netdev:- KO:band:- KO:selector:-
+member	otto.link:NetEmImpairer.scoped_empty_condition	method	sync	KO:netdev:-
 member	otto.link:NetEmImpairer.scoped_filter_commands	method	sync	KO:netdev:- KO:band:- KO:selector:-
 member	otto.link:NetEmImpairer.scoped_read_commands	method	sync	KO:netdev:-
 member	otto.link:NetEmImpairer.scoped_root_command	method	sync	KO:netdev:-
+member	otto.link:NetEmImpairer.supports_guard	attribute
 member	otto.link:NetEmImpairer.supports_selectors	attribute
 abstract	otto.link:NetEmImpairer	@final @manifest:subclass=false
 name	otto.link:Placement	class
@@ -5060,14 +5075,15 @@ mro	otto.link:ScopedState	-
 call	otto.link:ScopedState	sync	@manifest:construct=false
 member	otto.link:ScopedState.__eq__	method	sync	PK:other:-
 member	otto.link:ScopedState.__hash__	method	sync	-
-member	otto.link:ScopedState.clean	classmethod	sync	-
+member	otto.link:ScopedState.clean	classmethod	sync	KO:guard:N
 member	otto.link:ScopedState.foreign	classmethod	sync	-
-member	otto.link:ScopedState.from_selectors	classmethod	sync	KO:selectors:-
+member	otto.link:ScopedState.from_selectors	classmethod	sync	KO:selectors:- KO:guard:N
+member	otto.link:ScopedState.guard	field
 member	otto.link:ScopedState.kind	field
 member	otto.link:ScopedState.legacy	field
 member	otto.link:ScopedState.selectors	field
 member	otto.link:ScopedState.whole	field
-member	otto.link:ScopedState.whole_link	classmethod	sync	KO:params:- KO:legacy:B:false
+member	otto.link:ScopedState.whole_link	classmethod	sync	KO:params:- KO:legacy:B:false KO:guard:N
 abstract	otto.link:ScopedState	@final @manifest:subclass=false
 name	otto.link:Selector	class
 mro	otto.link:Selector	-
