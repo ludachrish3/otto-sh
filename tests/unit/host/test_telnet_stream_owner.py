@@ -31,6 +31,15 @@ from tests.unit.host._telnet_fakes import SilentTelnetPeer, fake_stream
 
 _KINDS = ["telnet", "console"]
 
+_NO_WAIT_S = 30.0
+"""The bound on a close that must not wait for a release (#1681).
+
+The release it must not wait for never comes (it is blocked, or there is
+none), so a close that waits hangs for good. The bound sits far below that
+and far above a close's real cost plus any cold setup on a loaded runner,
+which a 0.05 s bound did not.
+"""
+
 
 @pytest.fixture(autouse=True)
 def registry(monkeypatch: pytest.MonkeyPatch) -> set[Any]:
@@ -179,7 +188,7 @@ async def test_a_cancelled_release_still_ends_and_frees_later_closers(kind, monk
     with pytest.raises(asyncio.CancelledError):
         await first
     assert client._released.is_set()
-    await asyncio.wait_for(client.close(), 0.05)
+    await asyncio.wait_for(client.close(), _NO_WAIT_S)
 
 
 @pytest.mark.asyncio
@@ -202,7 +211,7 @@ async def test_abort_is_sync_idempotent_and_unregisters_once_observed(kind, monk
     assert transport in registry, "unregistered before its release was observed"
     await asyncio.sleep(0)
     assert transport not in registry
-    await asyncio.wait_for(client.close(), 0.05)
+    await asyncio.wait_for(client.close(), _NO_WAIT_S)
 
 
 # --- A cancellation that reaches the opener after its TCP setup finished. ---

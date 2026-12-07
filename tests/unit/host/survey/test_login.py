@@ -359,22 +359,33 @@ async def test_an_attempt_cancelled_by_the_outer_budget_still_closes_its_copy(
 
     Mutation: delete the `except asyncio.CancelledError` arm and `closed` is
     empty (the reviewer's reproduction read `copies closed: 0`).
+
+    The cancel lands once the attempt is inside the login seam, not when a
+    clock runs out (#1681), so the cut is mid-login whatever the runner's
+    speed: a 0.05 s budget landed wherever the attempt's cold setup had got to.
     """
     closed: list[int] = []
     orig_close = UnixHost.close
+    in_login = asyncio.Event()
 
     async def spy_close(self):
         closed.append(self.ssh_options.port)
         await orig_close(self)
 
     async def hang(*_a, **_k):
-        await asyncio.sleep(30)
+        in_login.set()
+        await asyncio.Event().wait()  # never answers: only the cancel ends it
 
     monkeypatch.setattr(UnixHost, "close", spy_close)
     monkeypatch.setattr(seam, hang)
     host = _host()
-    with pytest.raises((TimeoutError, asyncio.TimeoutError)):
-        await asyncio.wait_for(attempt(host), 0.05)
+    attempting = asyncio.ensure_future(attempt(host))
+    reached = asyncio.ensure_future(in_login.wait())
+    await asyncio.wait({attempting, reached}, return_when=asyncio.FIRST_COMPLETED)
+    assert reached.done(), f"the attempt ended before its login: {attempting.result()!r}"
+    attempting.cancel()  # what the survey budget's wait_for does to it
+    with pytest.raises(asyncio.CancelledError):
+        await attempting
     assert closed, "the cancelled attempt never closed its copy"
 
 
