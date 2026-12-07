@@ -2226,6 +2226,8 @@ docs-html: docs/_build/html/index.html
 	@uv run python scripts/check_docs_api_marks.py docs/_build/html
 	@$(SAY) "site search: finds pages from every directory depth (built site, headless Chromium)"
 	@uv run python scripts/check_docs_search.py docs/_build/html
+	@$(SAY) "agent-skill fragments: each shown on the page that includes it (built site)"
+	@uv run python scripts/check_docs_fragments.py docs/_build/html
 
 docs-inventories:
 	@$(SAY) "fetching intersphinx inventories → docs/_inventories/"
