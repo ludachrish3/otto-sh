@@ -836,6 +836,11 @@ def main(  # noqa: PLR0913 — CLI command params
             "-x",
             envvar=XDIR_ENV_VAR,
             parser=_parse_xdir,
+            # A ``parser`` makes typer stop treating the option as a path, so
+            # its help would read ``<Path>``; keep the ``<path>`` it had. Shell
+            # completion is unchanged: typer offers nothing of its own for a
+            # path either way, and the shell falls back to file names.
+            metavar="<path>",
             show_default="$OTTO_HOME/otto-xdir",
             help="Directory in which to store logs and artifacts (created if missing).",
         ),

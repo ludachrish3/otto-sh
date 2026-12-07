@@ -178,3 +178,22 @@ def test_an_explicit_dot_xdir_still_means_the_working_directory(real_main_mocks,
     run = _cli_run(["--xdir", "."])
 
     _assert_a_run_dir_of(run.resolve(), (tmp_path / "work" / _PROBE).resolve())
+
+
+def test_xdir_help_still_names_a_path():
+    """``parser=_parse_xdir`` must not change the help ``--xdir`` had (#1663): ``<path>``."""
+    result = CliRunner().invoke(app, ["--help"], env={"NO_COLOR": "1", "COLUMNS": "200"})
+    assert result.exit_code == 0, result.output
+    line = next(line for line in result.output.splitlines() if "--xdir" in line)
+    assert "<path>" in line
+    assert "<Path>" not in line
+
+
+def test_xdir_completion_still_falls_back_to_the_shell():
+    """Like any typer path option, ``-x`` offers no candidates itself; the shell lists files."""
+    import typer.main
+    from click.shell_completion import ShellComplete
+
+    command = typer.main.get_command(app)
+    completer = ShellComplete(command, {}, "otto", "_OTTO_COMPLETE")
+    assert completer.get_completions(["-x"], "/tmp/") == []
