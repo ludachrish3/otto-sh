@@ -224,6 +224,76 @@ class TestRemoveRootDir:
         assert root_dir.is_dir()
 
 
+class TestWriteWithMode:
+    """The user's write with ``--mode`` (issue #1778), run here by the file's owner."""
+
+    _LOG_MODES = (
+        # The target's mode after each chmod and as cat writes: every mode it has.
+        'chmod() { command chmod "$@" || return; stat -c %a "$TARGET" >> "$LOG"; }; '
+        'cat() { stat -c %a "$TARGET" >> "$LOG"; command cat "$@"; }; '
+    )
+
+    def _write(self, tmp_path: Path, target: Path, mode: int) -> subprocess.CompletedProcess:
+        """The write put types for *mode*, its interim mode as put derives it."""
+        src = tmp_path / "upload"
+        src.write_text("secret")
+        return _sh(
+            self._LOG_MODES + elevated_transfer._WRITE_WITH_MODE,
+            str(src),
+            str(target),
+            f"{elevated_transfer._mode_while_written(mode):o}",
+            f"{mode:o}",
+            env={"TARGET": str(target), "LOG": str(tmp_path / "log")},
+        )
+
+    @staticmethod
+    def _modes(tmp_path: Path) -> "list[str]":
+        return (tmp_path / "log").read_text().split()
+
+    def test_a_new_file_is_never_more_open_than_its_mode_while_written(self, tmp_path: Path):
+        target = tmp_path / "key"
+        done = self._write(tmp_path, target, 0o600)
+        assert done.returncode == 0, done.stderr
+        assert self._modes(tmp_path) == ["600", "600", "600"]
+        assert target.read_text() == "secret"
+        assert _mode(target) == 0o600
+
+    def test_an_existing_0644_file_is_closed_before_it_is_rewritten(self, tmp_path: Path):
+        target = tmp_path / "key"
+        target.write_text("old")
+        target.chmod(0o644)
+        done = self._write(tmp_path, target, 0o600)
+        assert done.returncode == 0, done.stderr
+        assert self._modes(tmp_path)[0] == "600", "closed before it was opened"
+        assert target.read_text() == "secret"
+
+    def test_an_existing_0600_file_is_not_opened_up_before_its_old_bytes_go(self, tmp_path: Path):
+        """``--mode 644`` onto a private file: 0644 only once the new bytes are in."""
+        target = tmp_path / "conf"
+        target.write_text("old secret")
+        target.chmod(0o600)
+        done = self._write(tmp_path, target, 0o644)
+        assert done.returncode == 0, done.stderr
+        *before, last = self._modes(tmp_path)
+        assert before == ["600", "600", "600"], "opened up before the bytes were replaced"
+        assert last == "644"
+        assert target.read_text() == "secret"
+
+    def test_a_mode_without_owner_write_still_takes_the_bytes(self, tmp_path: Path):
+        target = tmp_path / "ro"
+        done = self._write(tmp_path, target, 0o400)
+        assert done.returncode == 0, done.stderr
+        assert target.read_text() == "secret"
+        assert _mode(target) == 0o400
+
+    def test_setuid_survives_the_write(self, tmp_path: Path):
+        target = tmp_path / "tool"
+        done = self._write(tmp_path, target, 0o4755)
+        assert done.returncode == 0, done.stderr
+        assert self._modes(tmp_path) == ["700", "700", "4755"]
+        assert _mode(target) == 0o4755
+
+
 _FAKE_SU = """#!/bin/sh
 [ "$1 $2 $4" = "-s /bin/sh -c" ] || exit 99
 exec /bin/sh -c "$5"

@@ -73,8 +73,16 @@ if it is a regular file with one link. Then:
   copied (a `get`, and a put as any other user, work there).
 - For any other user, root gives the file to that user and their primary
   group, readable by them alone, and the user writes it into `DEST`
-  themselves (root's `su` to them) and applies `--mode`. Their own
-  permissions decide whether and where it lands: a `DEST` they cannot write,
+  themselves (root's `su` to them). With `--mode`, each file is readable
+  by its owner alone while its bytes are written, a file already there
+  included, so a `--mode 600` key is never readable by others, and gets the
+  full mode (`setuid` included) once written. A file already there that
+  they may write but not `chmod` is refused, left as it was. It is written
+  in place, so a process that opened it before the put still reads the new
+  bytes through that open file, and where `DEST` has a default ACL, the
+  ACL decides who may open a new file in the moment before its first
+  `chmod`. Their own permissions decide whether and where it lands: a
+  `DEST` they cannot write,
   or a symbolic link of theirs pointing somewhere they cannot write, is
   refused. With `-r` the user creates the tree's directories with
   `mkdir -p`, so the ones created are theirs. Each step as that user runs in

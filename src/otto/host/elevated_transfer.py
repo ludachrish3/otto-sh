@@ -16,16 +16,18 @@ In it are an inbox, ``in`` (0700, owned by whoever writes into it), and
 ``hold`` and ``new`` (root's, 0700):
 
 - ``put``: the login uploads into the inbox. Root renames each upload into
-  ``hold`` and keeps it only as a regular file with one link (a symlink or
-  hard link put in the inbox is renamed back and refused). Then:
+  ``hold`` and keeps it only as a regular file with one link (anything else
+  put in the inbox is refused and removed, never renamed back; a directory
+  is left for the removal to name). Then:
 
   - for ``--user root``, root copies it to a fresh file in ``new``, gives
     that root's UID and group (``chown -h``), applies ``--mode`` (after the
     chown, so a setuid mode survives it), and moves it into place (``mv
     -T``: onto the destination name, never into a directory there);
   - for any other user, root makes it theirs, mode 0600, opens ``hold`` for
-    traversal, and the user writes it to the destination as themselves, then
-    applies ``--mode`` as themselves. Where it lands, and through which
+    traversal, and the user writes it to the destination as themselves,
+    with ``--mode``'s owner bits set before the bytes and the full mode
+    after them (:data:`_WRITE_WITH_MODE`). Where it lands, and through which
     links, is decided by their permissions, not root's.
 
 - ``get``: the named user copies each source (a regular file only) into the
@@ -917,7 +919,14 @@ async def _land_as_user(
                     f"was not written into {dest_dir}: {_failure(handed)}"
                 ),
             )
-    landed: list[Path] = []
+    # With a mode, each file gets it in its own write, before any byte lands
+    # (issue #1778): a batched chmod after the last file left the earlier
+    # ones readable under the umask until then.
+    script, modes = (
+        (_WRITE_ONTO, "")
+        if mode is None
+        else (_WRITE_WITH_MODE, f" {_mode_while_written(mode):o} {mode:o}")
+    )
     for f, r in list(per_file.items()):
         if r.status is not Status.Success:
             continue
@@ -926,27 +935,22 @@ async def _land_as_user(
             host,
             how,
             user,
-            f"sh -c {shlex.quote(_WRITE_ONTO)} sh {path_operand(r.value)} {path_operand(target)}",
+            f"sh -c {shlex.quote(script)} sh {path_operand(r.value)} {path_operand(target)}{modes}",
             timeout=_UNBOUNDED,
         )
         if wrote.status.is_ok:
             per_file[f] = Result(status=Status.Success, value=target)
-            landed.append(target)
+        elif mode is not None and wrote.retcode == _MODE_NOT_SET:
+            per_file[f] = Result(
+                status=Status.Error,
+                msg=f"{f}: written into {dest_dir} as {user!r}, but setting mode "
+                f"0o{mode:o} failed: {_failure(wrote)}",
+            )
         else:
             per_file[f] = Result(
                 status=Status.Error,
                 msg=f"{f}: uploaded, but writing it into {dest_dir} as {user!r} failed: "
                 f"{_failure(wrote)}",
-            )
-    if landed and mode is not None:
-        chmod = await run_as(host, how, user, chmod_command(mode=mode, paths=landed))
-        if not chmod.status.is_ok:
-            _flip_landed(
-                per_file,
-                lambda f: (
-                    f"{f}: written into {dest_dir} as {user!r}, but setting mode "
-                    f"0o{mode:o} failed: {_failure(chmod)}"
-                ),
             )
 
 
@@ -1071,6 +1075,35 @@ _WRITE_ONTO = 'exec cat -- "$1" > "$2"'
 """Write ``$1``'s bytes onto ``$2``, as the user: a directory at ``$2`` is refused by the shell.
 
 An existing file keeps its owner and mode, as an upload onto it would."""
+
+_MODE_NOT_SET = 4
+""":data:`_WRITE_WITH_MODE`'s exit status when the bytes landed but the final ``chmod`` failed."""
+
+_WRITE_WITH_MODE = (
+    "umask 077; "
+    'if [ -e "$2" ]; then chmod "$3" -- "$2" || exit; fi; '
+    'exec 3>"$2" || exit; chmod "$3" -- "$2" || exit; '
+    'cat -- "$1" >&3 || exit; exec 3>&-; '
+    f'chmod "$4" -- "$2" || exit {_MODE_NOT_SET}'
+)
+"""Write ``$1``'s bytes onto ``$2`` as the user, never readable beyond mode ``$4`` (issue #1778).
+
+``$3`` is ``$4``'s owner bits plus owner write, set before any byte is
+written: on an existing file before it is opened, so its old bytes are
+never opened up to others either (and a file the user may write but not
+chmod is refused untouched), and on a new one, made under ``umask 077``,
+right after. ``$4``, the mode asked for, is set last: a write by anyone but
+root clears setuid and setgid, so set earlier they would not survive it.
+
+The file is written in place, so a reader that opened it before the put
+still reads the new bytes through that descriptor: the mode guards opens,
+not ones already made."""
+
+
+def _mode_while_written(mode: int) -> int:
+    """:data:`_WRITE_WITH_MODE`'s ``$3``: *mode*'s owner bits plus owner write, no more."""
+    return (mode & 0o700) | 0o200
+
 
 _COPY_REGULAR = (
     "umask 077; "

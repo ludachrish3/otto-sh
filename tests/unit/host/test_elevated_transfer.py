@@ -178,6 +178,11 @@ _AS_ALICE = f"sh -c {shlex.quote(elevated_transfer._DETACHED_AS)} sh alice "
 """How every command run as alice begins."""
 
 
+def _write_mode(src: str, dst: str, before: str, mode: str) -> str:
+    """The user's write with ``--mode``: *before* set ahead of the bytes, *mode* after them."""
+    return f"sh -c {shlex.quote(elevated_transfer._WRITE_WITH_MODE)} sh {src} {dst} {before} {mode}"
+
+
 def _staged_put(monkeypatch: pytest.MonkeyPatch, host: UnixHost) -> list[tuple[list[Path], Path]]:
     """Make the login's own upload succeed for every file; return what it was asked."""
     asked: list[tuple[list[Path], Path]] = []
@@ -722,8 +727,11 @@ class TestElevatedPut:
             f"chmod 600 -- {rd}/hold/a",
             f"chown -h 1001:1001 -- {rd}/hold/a",
             f"chmod 0711 -- {rd}/hold",
-            _as("alice", _write(f"{rd}/hold/a", "/opt/bin/a"), elevated_transfer._UNBOUNDED),
-            _as("alice", "chmod 4750 -- /opt/bin/a"),
+            _as(
+                "alice",
+                _write_mode(f"{rd}/hold/a", "/opt/bin/a", "700", "4750"),
+                elevated_transfer._UNBOUNDED,
+            ),
             _rm(rd),
         ], "no root command names a path outside root's own directory"
 
@@ -742,7 +750,11 @@ class TestElevatedPut:
 
         assert "writing it into /home/alice/conf as 'alice' failed" in result.value[a].msg
         assert result.value[b].status is Status.Success
-        assert box.roots()[-2] == _as("alice", "chmod 644 -- /home/alice/conf/b")
+        assert box.roots()[-2] == _as(
+            "alice",
+            _write_mode(f"{box.root_dir()}/hold/b", "/home/alice/conf/b", "600", "644"),
+            elevated_transfer._UNBOUNDED,
+        ), "each file gets its mode in its own write, not in a batch after the last"
 
     @pytest.mark.asyncio
     async def test_relative_destination_lands_in_the_users_home(
