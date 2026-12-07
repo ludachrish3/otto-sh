@@ -142,3 +142,14 @@ def test_add_event_refuses_once_ids_are_exhausted() -> None:
     with pytest.raises(IdsExhausted):
         store.add_event(MonitorEvent(timestamp=TS, label="b"), rowid=0)
     assert [e.label for e in store.events()] == ["a"]
+
+
+def test_dropped_points_counts_overflow(monkeypatch) -> None:
+    """Each point pushed out of a full series counts once; a series with room drops none."""
+    monkeypatch.setattr("otto.monitor.store._SERIES_POINTS_MAX", 2)
+    store = MetricStore()
+    for value in range(5):
+        store.append_point("h/x", _point(float(value)), label="x", chart="X")
+    store.append_point("h/y", _point(1.0), label="y", chart="Y")
+    assert store.dropped_points == 3
+    assert [p.value for p in store.snapshot_series()["h/x"]] == [3.0, 4.0]

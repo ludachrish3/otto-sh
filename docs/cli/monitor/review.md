@@ -19,8 +19,9 @@ configured anywhere — `SOURCE` is a self-contained document, and review mode
 never resolves, loads, or even looks for a lab.
 
 `SOURCE` must be a `.db` session archive written by `--live --db`, or a
-`.json` export — either downloaded from a running dashboard's **⋯ →
-Export**, or written by `otto test --monitor` (see [Monitoring a
+`.json` export — downloaded from a running dashboard's **⋯ → Export**,
+written by `otto monitor --export` ({ref}`monitor-headless`), or written by
+`otto test --monitor` (see [Monitoring a
 run](../test/index.md#monitoring-a-run)). Anything else is a fast,
 clear CLI error — there is no silent partial load:
 
@@ -33,8 +34,46 @@ clear CLI error — there is no silent partial load:
   way any other bad invocation does.
 
 To read a capture without the dashboard, from a script or a SQLite client,
-use a `.db` archive, whose tables and columns {ref}`monitor-headless` lists.
-A `.json` document is for loading into the dashboard.
+use a `.db` archive, whose tables and columns {ref}`monitor-headless` lists, or
+convert it to JSON ({ref}`monitor-convert`).
+
+(monitor-convert)=
+## Converting a capture to JSON
+
+`--no-dashboard` with `--export` converts a capture and exits. It starts no
+server, reads no TLS settings and touches no host. It does not need a lab. otto
+still reads each project's logging settings first, as every command does, so
+settings that fail there stop a conversion too:
+
+```bash
+otto monitor metrics.db --no-dashboard --export metrics.json
+```
+
+It prints one line naming the file and how many sessions it holds, the same
+way a live run names what it wrote:
+
+```text
+Monitor: wrote metrics.json (3 sessions)
+```
+
+The fields of the result are in {doc}`export-format`. Without `--export`,
+`--no-dashboard` loads the source, which proves it reads, and returns. It has
+nothing else to do.
+
+- **Every session comes with it.** A converted `.db` holds each session in the
+  archive. An export from a live run holds just that run's session.
+- **A `.json` is normalised.** Converting a `.json` onto itself (or onto another
+  name) rewrites it in the current shape, so a field otto does not know, and a
+  `null` field, is dropped.
+- **Some destinations are refused.** `--export` is not a directory, a folder
+  otto cannot write to, or a name ending in `.db` (in any case; use a `.json`
+  name). When the
+  source is a `.db` archive it is also not that file under another name (a
+  symlink or hard link to it). A `.json` source may be converted onto itself.
+
+With the dashboard, `--export` writes the file first and then starts the
+dashboard, so an edit made in the dashboard afterwards is not in the file. Use
+**⋯ → Export** to save an edited copy.
 
 **Older captures.** A `.db`/`.json` written by an otto build before sessions
 existed used a different, unversioned shape and is not readable —

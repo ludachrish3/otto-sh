@@ -934,7 +934,7 @@ layer = "workflows"
 # (gate G6, the one sanctioned poll spelling).
 # otto.monitor.*: the lower files this module imports, each a module of its own
 # (below).
-depends_on = ["otto.host", "otto.models", "otto._webassets", "otto.result", "otto.link", "otto.filesystem", "otto.logger", "otto.console", "otto.errors", "otto.utils", "otto.fleet", "otto.run_context", "otto.tunnel", "otto.monitor.broadcast", "otto.monitor.errors", "otto.monitor.event_ops", "otto.monitor.events", "otto.monitor.formats", "otto.monitor.parsers", "otto.monitor.snmp", "otto.monitor.store", "otto.monitor.tls", "otto.config.scope", "otto.declared"]
+depends_on = ["otto.host", "otto.models", "otto._webassets", "otto.result", "otto.link", "otto.filesystem", "otto.logger", "otto.console", "otto.errors", "otto.utils", "otto.fleet", "otto.run_context", "otto.lifecycle", "otto.tunnel", "otto.monitor.broadcast", "otto.monitor.errors", "otto.monitor.event_ops", "otto.monitor.events", "otto.monitor.formats", "otto.monitor.parsers", "otto.monitor.snmp", "otto.monitor.store", "otto.monitor.tls", "otto.config.scope", "otto.declared"]
 
 # The monitor's eleven lower files, one tach module each, at topology (spec
 # 2026-10-11 placement-and-phases §3.11). They are not one subpackage module:

@@ -298,6 +298,29 @@ async def test_session_monitor_a_pattern_matching_nothing_stops_the_run(tmp_path
 
 
 @pytest.mark.asyncio
+async def test_monitor_output_json_follows_the_umask(tmp_path):
+    """``otto test --monitor-output x.json`` is created as the umask allows, never 0600."""
+    import stat
+
+    from tests._fixtures.umask import umask
+
+    out_path = tmp_path / "monitor.json"
+    plugin = OttoPlugin(monitor=True, monitor_interval=1.0, monitor_output=out_path)
+    with (
+        umask(0o022),
+        patch("otto.fleet.all_hosts", return_value=iter([_make_host("router1")])),
+        patch("otto.fleet.get_lab", return_value=MagicMock(links=[])),
+        patch(
+            "otto.monitor.factory.build_monitor_collector",
+            return_value=MetricCollector(targets=[]),
+        ),
+    ):
+        gen = await _FixtureRunner.setup(plugin)
+        await _FixtureRunner.teardown(gen)
+    assert stat.S_IMODE(out_path.stat().st_mode) == 0o644
+
+
+@pytest.mark.asyncio
 async def test_session_monitor_publishes_collector_and_exports_json(tmp_path):
     """When enabled with hosts, the fixture must:
     - publish the collector on the plugin for per-test fixtures to find

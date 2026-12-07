@@ -2,20 +2,24 @@
 
 import asyncio
 import json
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from otto.config.scope import MonitorSettings
-from otto.monitor.errors import MonitorTlsError, ReviewSourceError
+from otto.models.monitor import MonitorExport
+from otto.monitor.errors import MonitorInputError, MonitorTlsError, ReviewSourceError
 from otto.monitor.event_ops import MAX_SAFE_EVENT_ID
 from otto.monitor.review import (
     check_editable_document,
+    export_review,
     load_review_document,
     parse_review_json,
     serve_review,
     view_only_ids,
 )
+from tests._fixtures.clock import LONG_DEADLINE, stepped_loop_clock
 from tests._fixtures.fake_project import fake_project
 from tests._fixtures.paths import CHECKOUT_ROOT
 
@@ -204,7 +208,7 @@ async def test_stop_with_unsaved_edits_warns_with_the_count(tmp_path, capsys, un
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("exc", [KeyboardInterrupt(), asyncio.CancelledError()])
+@pytest.mark.parametrize("exc", [RuntimeError("serve died"), asyncio.CancelledError()])
 async def test_an_interrupted_serve_still_warns_and_propagates(tmp_path, capsys, exc):
     out = " ".join((await _stop_with_unsaved(tmp_path, 2, capsys, raises=exc)).split())
     assert "Warning: 2 unsaved changes to x.json" in out
@@ -249,3 +253,187 @@ async def test_serve_review_hands_the_server_the_declared_cert_and_key(tmp_path,
         await serve_review(path=src, projects=[project])
     kwargs = server_cls.call_args.kwargs
     assert (kwargs["tls_cert"], kwargs["tls_key"]) == (cert, key)
+
+
+# ── Convert, headless, bounded ───────────────────────────────────────────────
+
+
+def _db_source(tmp_path):
+    from _archive import _make_archive
+
+    path, session_id = _make_archive(tmp_path)
+    return Path(path), session_id
+
+
+def test_export_review_db_to_json(tmp_path):
+    src, session_id = _db_source(tmp_path)
+    out = tmp_path / "sub" / "out.json"
+    document = export_review(path=src, export=out)
+    written = MonitorExport.model_validate_json(out.read_text())
+    assert [s.id for s in written.sessions] == [session_id]
+    assert written == document
+
+
+def test_a_conversion_names_what_it_wrote_in_the_live_runs_words(tmp_path, caplog):
+    """One INFO line, from the same builder as a live run's end line."""
+    import logging
+
+    src, _session_id = _db_source(tmp_path)
+    out = tmp_path / "out.json"
+    with caplog.at_level(logging.INFO, logger="otto.monitor"):
+        export_review(path=src, export=out)
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Monitor: ")]
+    assert lines == [f"Monitor: wrote {out} (1 session)"]
+
+
+def test_export_review_json_onto_itself_normalises(tmp_path):
+    src = tmp_path / "x.json"
+    src.write_text(
+        json.dumps(
+            {
+                "format": 1,
+                "future_field": 1,
+                "sessions": [
+                    {"id": "s", "start": "2026-07-01T08:00:00Z", "label": None, "extra": 2}
+                ],
+            }
+        )
+    )
+    export_review(path=src, export=src)
+    raw = json.loads(src.read_text())
+    assert "future_field" not in raw
+    assert "label" not in raw["sessions"][0]
+    assert "extra" not in raw["sessions"][0]
+    assert MonitorExport.model_validate_json(src.read_text()).sessions[0].id == "s"
+
+
+def test_db_source_exported_onto_itself_refused(tmp_path):
+    src, _ = _db_source(tmp_path)
+    before = src.read_bytes()
+    with pytest.raises(MonitorInputError) as e:
+        export_review(path=src, export=src)
+    assert e.value.field == "export"
+    assert src.read_bytes() == before
+
+
+def test_db_source_alias_refused_through_export_review_directly(tmp_path):
+    src, _ = _db_source(tmp_path)
+    link = tmp_path / "alias.json"
+    link.symlink_to(src)
+    with pytest.raises(MonitorInputError, match="same file") as e:
+        export_review(path=src, export=link)
+    assert e.value.field == "export"
+    assert src.read_bytes()[:6] == b"SQLite"
+
+
+@pytest.mark.asyncio
+async def test_headless_review_without_export_only_loads(tmp_path):
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"format": 99}')
+    good = tmp_path / "good.json"
+    good.write_text('{"format": 1, "sessions": []}')
+    with patch("otto.monitor.server.MonitorServer") as server_cls:
+        with pytest.raises(ReviewSourceError):
+            await serve_review(path=bad, projects=[], dashboard=False)
+        assert await serve_review(path=good, projects=[], dashboard=False) is None
+    server_cls.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_headless_review_skips_tls(tmp_path):
+    src = tmp_path / "x.json"
+    src.write_text('{"format": 1, "sessions": []}')
+    bad = fake_project("r", monitor_settings=MonitorSettings(tls_cert=tmp_path / "missing.pem"))
+    out = tmp_path / "out.json"
+    with patch("otto.monitor.server.MonitorServer") as server_cls:
+        await serve_review(path=src, projects=[bad], dashboard=False, export=out)
+    server_cls.assert_not_called()
+    assert MonitorExport.model_validate_json(out.read_text()).sessions == []
+
+
+@pytest.mark.asyncio
+async def test_review_invalid_duration_refused_in_headless_too(tmp_path):
+    src = tmp_path / "x.json"
+    src.write_text('{"format": 1, "sessions": []}')
+    out = tmp_path / "out.json"
+    for dashboard in (True, False):
+        with pytest.raises(MonitorInputError) as e:
+            await serve_review(path=src, projects=[], duration=0, dashboard=dashboard, export=out)
+        assert e.value.field == "duration"
+    assert not out.exists()
+
+
+def _serve_forever(serving: asyncio.Event):
+    async def serve(self):
+        serving.set()
+        await asyncio.Event().wait()
+
+    return serve
+
+
+@pytest.mark.asyncio
+async def test_review_duration_bounds_serving(tmp_path):
+    from otto.monitor.server import MonitorServer
+
+    src = tmp_path / "x.json"
+    src.write_text('{"format": 1, "sessions": []}')
+    serving = asyncio.Event()
+    with (
+        patch.object(MonitorServer, "serve", _serve_forever(serving)),
+        stepped_loop_clock() as clock,
+    ):
+        task = asyncio.ensure_future(serve_review(path=src, projects=[], duration=LONG_DEADLINE))
+        await serving.wait()
+        assert not task.done()
+        clock.advance()
+        assert await task is None
+
+
+@pytest.mark.asyncio
+async def test_unsaved_warning_still_fires_on_timed_stop(tmp_path, capsys):
+    from otto.monitor.server import MonitorServer
+
+    src = tmp_path / "x.json"
+    src.write_text('{"format": 1, "sessions": []}')
+
+    async def edit_then_wait(self):
+        current = self.source_slot.current
+        assert current is not None
+        current.revision += 2
+        serving.set()
+        await asyncio.Event().wait()
+
+    serving = asyncio.Event()
+    with (
+        patch.object(MonitorServer, "serve", edit_then_wait),
+        stepped_loop_clock() as clock,
+    ):
+        task = asyncio.ensure_future(serve_review(path=src, projects=[], duration=LONG_DEADLINE))
+        await serving.wait()
+        clock.advance()
+        await task
+    assert "Warning: 2 unsaved changes to x.json" in " ".join(capsys.readouterr().out.split())
+
+
+@pytest.mark.asyncio
+async def test_cancelling_the_outer_task_warns_and_propagates(tmp_path, capsys):
+    from otto.monitor.server import MonitorServer
+
+    src = tmp_path / "x.json"
+    src.write_text('{"format": 1, "sessions": []}')
+    serving = asyncio.Event()
+
+    async def edit_then_wait(self):
+        current = self.source_slot.current
+        assert current is not None
+        current.revision += 2
+        serving.set()
+        await asyncio.Event().wait()
+
+    with patch.object(MonitorServer, "serve", edit_then_wait):
+        task = asyncio.ensure_future(serve_review(path=src, projects=[]))
+        await serving.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert "Warning: 2 unsaved changes to x.json" in " ".join(capsys.readouterr().out.split())

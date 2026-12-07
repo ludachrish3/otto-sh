@@ -5,7 +5,11 @@ guards police this module for free.
 """
 
 import json
+import logging
+import os
+from collections.abc import Sequence
 from datetime import datetime
+from pathlib import Path
 
 from ..models.formats import MONITOR_EXPORT_WRITE_VERSIONS
 from ..models.monitor import (
@@ -20,9 +24,13 @@ from ..models.monitor import (
     TabSpecRecord,
     TunnelRecord,
 )
+from ..utils import atomic_write_bytes
 from .collector import MetricCollector
 from .db import MetricDB, SessionRow, event_row_record, parse_ts, read_sessions
+from .errors import MonitorInputError
 from .session import SessionFrame
+
+logger = logging.getLogger(__name__)
 
 [EXPORT_FORMAT] = MONITOR_EXPORT_WRITE_VERSIONS
 """The ``format`` every export this module builds is stamped with.
@@ -280,13 +288,15 @@ def _session_record(row: SessionRow) -> SessionRecord:
     )
 
 
-def build_db_export(path: str) -> MonitorExport:
+def build_db_export(path: str, *, session_id: str | None = None) -> MonitorExport:
     """Read every session from a v2 archive into one format:1 document.
 
     Args:
         path: Filesystem path to the v2 SQLite archive (see
             :func:`otto.monitor.db.read_sessions`; fails loud on anything
             that is not schema v2).
+        session_id: Include only the session with this id; ``None`` (the
+            default) includes every archived session.
 
     Returns:
         A :class:`~otto.models.monitor.MonitorExport` with one
@@ -295,7 +305,7 @@ def build_db_export(path: str) -> MonitorExport:
     """
     return MonitorExport(
         format=EXPORT_FORMAT,  # ty: ignore[invalid-argument-type]
-        sessions=[_session_record(row) for row in read_sessions(path)],
+        sessions=[_session_record(row) for row in read_sessions(path, session_id=session_id)],
     )
 
 
@@ -311,3 +321,93 @@ def document_json(export: MonitorExport) -> str:
     fixtures, byte-for-byte whitespace aside.
     """
     return export.model_dump_json(exclude_none=True)
+
+
+def write_document(path: Path, document: MonitorExport) -> None:
+    """Write *document* to *path* as UTF-8 JSON, atomically.
+
+    The one writer of an export file: creates ``path.parent``, then replaces
+    *path* in a single rename (:func:`otto.utils.atomic_write_bytes`), so a
+    reader sees the old file or the whole new one, never a torn document. A
+    new file gets the umask's mode, not a private 0600; an existing one keeps
+    its own.
+    """
+    payload = document_json(document).encode("utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Written for other people and tools (a CI artifact, a plotting script):
+    # created as the umask allows, and an overwrite keeps the file's mode.
+    atomic_write_bytes(path, payload, follow_umask=True)
+
+
+def announce_written(
+    *,
+    export: Path | None,
+    note: str | None = None,
+    archive: Path | None = None,
+    session_id: str | None = None,
+) -> None:
+    """Log the one INFO line naming what a monitor run or conversion wrote; nothing if nothing.
+
+    The one wording of it, for a live run's end and a conversion alike:
+    ``Monitor: wrote <export> (<note>); archived to <archive> (session <id>)``,
+    each part only when there is one.
+    """
+    parts = []
+    if export is not None:
+        parts.append(f"wrote {export}" + (f" ({note})" if note else ""))
+    if archive is not None:
+        # An archive holds many sessions: the id says which one this run is.
+        parts.append(f"archived to {archive} (session {session_id})")
+    if parts:
+        logger.info(f"Monitor: {'; '.join(parts)}")
+
+
+_ARCHIVE_SUFFIX = ".db"
+
+
+def is_archive_path(path: Path) -> bool:
+    """Return whether *path* names a SQLite archive (a ``.db`` suffix, any case).
+
+    The one place that decides it: review loading, the review archive, and the
+    export-destination check all ask here.
+    """
+    return path.suffix.lower() == _ARCHIVE_SUFFIX
+
+
+def check_export_destination(export: Path, *, archives: Sequence[Path]) -> None:
+    """Refuse an export destination that cannot work, before anything runs.
+
+    Non-destructive and best effort: it inspects, never creates or writes.
+    A later write can still fail (disk full, a race); this catches the
+    mistakes knowable up front.
+
+    Raises:
+        MonitorInputError: (``field="export"``) when *export* is a directory,
+            has an archive (``.db``) suffix, is the same file as one of
+            *archives* (same path, symlink or hard link), or sits where its
+            nearest existing ancestor is not a writable directory.
+    """
+    if export.is_dir():
+        raise MonitorInputError(f"{export} is a directory, not a file", field="export")
+    if is_archive_path(export):
+        raise MonitorInputError(
+            f"{export} has an archive name: a .db name is read back as a SQLite archive; "
+            f"the export is JSON, so give it another name, such as {export.stem}.json",
+            field="export",
+        )
+    resolved = export.resolve()
+    for archive in archives:
+        same = resolved == archive.resolve()
+        if not same and export.exists() and archive.exists():
+            same = export.samefile(archive)
+        if same:
+            raise MonitorInputError(
+                f"{export} is the same file as the archive {archive}", field="export"
+            )
+    ancestor = resolved.parent
+    while not ancestor.exists() and ancestor != ancestor.parent:
+        ancestor = ancestor.parent
+    if not ancestor.is_dir() or not os.access(ancestor, os.W_OK | os.X_OK):
+        raise MonitorInputError(
+            f"{export} cannot be written: {ancestor} is not a writable directory", field="export"
+        )

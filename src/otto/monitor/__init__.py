@@ -44,7 +44,28 @@ Omit ``db_path=`` to keep the data in memory (no persistence).
 
 :func:`run_live` is the one-call equivalent of ``otto monitor --live``: it
 selects hosts from the active lab (so it needs one), builds the session,
-serves the dashboard and returns a :class:`LiveReport`.
+serves the dashboard and returns a :class:`LiveReport`. A timed run with no
+dashboard collects for ten minutes, archives every point and writes a
+format:1 JSON export when it ends::
+
+    import asyncio
+    from pathlib import Path
+
+    from otto.monitor import run_live
+
+    report = asyncio.run(
+        run_live(
+            duration=600,
+            dashboard=False,
+            db=Path("metrics.db"),
+            export=Path("metrics.json"),
+        )
+    )
+
+Without ``db=`` the export comes from memory, which keeps a bounded number of
+points per series. When collection dies, :class:`CollectionStoppedError` is
+raised after the archive and export are written: at once with no dashboard,
+or once the run ends with one (the dashboard serves on until then).
 
 Review mode (serves a previously saved ``.db`` or ``.json`` export; no live
 collection — the library behind ``otto monitor <source>``)::
@@ -68,6 +89,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .collector import MetricCollector as MetricCollector
     from .collector import MonitorTarget as MonitorTarget
+    from .errors import CollectionStoppedError as CollectionStoppedError
     from .errors import MonitorInputError as MonitorInputError
     from .errors import MonitorTlsError as MonitorTlsError
     from .errors import NoMonitorableHostsError as NoMonitorableHostsError
@@ -93,6 +115,7 @@ if TYPE_CHECKING:
 _LAZY_ATTRS: dict[str, str] = {
     "MetricCollector": "otto.monitor.collector",
     "MonitorTarget": "otto.monitor.collector",
+    "CollectionStoppedError": "otto.monitor.errors",
     "MonitorInputError": "otto.monitor.errors",
     "MonitorTlsError": "otto.monitor.errors",
     "NoMonitorableHostsError": "otto.monitor.errors",
@@ -135,6 +158,7 @@ def __dir__() -> list[str]:
 
 __all__ = [
     "DEFAULT_PARSERS",
+    "CollectionStoppedError",
     "LiveReport",
     "MetricCollector",
     "MetricParser",

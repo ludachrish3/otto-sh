@@ -210,8 +210,8 @@ class MonitorSession:
     The single owner of what every producer (``otto monitor --live``,
     ``otto test --monitor``, the ``monitor`` fixture) used to hand-maintain:
     build the frame, snapshot and collector once; open the archive BEFORE
-    any collection task exists; at the end, stamp the end, write the export,
-    finalize the archive and close. Who drives
+    any collection task exists; at the end, stamp the end, finalize the
+    archive, write the export and close. Who drives
     :meth:`~otto.monitor.collector.MetricCollector.run` stays the caller's
     choice: :meth:`spawn` for a task beside a server, or the caller's own
     loop (``otto test`` drives it per class).
@@ -241,6 +241,9 @@ class MonitorSession:
         self.owns_hosts = owns_hosts
         self._db = db
         self._opened = False
+        self._finalized = False
+        self._concluded = False
+        self._concluded_cleanly = False
         self._finished = False
 
     @classmethod
@@ -363,8 +366,61 @@ class MonitorSession:
         task.add_done_callback(report_stopped_collection)
         return task
 
+    async def conclude(self) -> None:
+        """Stamp the end, finalize the archive and write the export; no close. Idempotent.
+
+        The first half of :meth:`finish`, for a caller that must write the
+        export before what comes after it is bounded (a timed live run arms the
+        teardown deadline only once this returned). Stop collection first.
+
+        Finalizing the archive and writing the export are independent attempts:
+        a failure of one never skips the other, and the first failure is
+        raised after both ran. The export reads the archive when it was opened
+        and finalized, else the in-memory state. A second call does nothing,
+        and raises nothing.
+        """
+        if self._concluded:
+            return
+        self._concluded = True
+        from .export import write_document
+
+        end = datetime.now(tz=timezone.utc)
+        self.frame.end = end
+        failure: Exception | None = None
+        try:
+            if self._db is not None and self._opened:
+                await self._db.finalize(end)
+                self._finalized = True
+        except Exception as exc:  # noqa: BLE001 — held and re-raised after the other attempt
+            failure = exc
+        try:
+            if self.export_path is not None:
+                write_document(self.export_path, self.export())
+        except Exception as exc:
+            if failure is None:
+                failure = exc
+            else:
+                logger.warning(
+                    "Monitor: export failed after the archive finalize failed: %r",
+                    exc,
+                    exc_info=exc,
+                )
+        if failure is not None:
+            raise failure
+        self._concluded_cleanly = True
+
+    @property
+    def concluded(self) -> bool:
+        """Whether :meth:`conclude` ran to its end with no failure: the end stamped, all written."""
+        return self._concluded_cleanly
+
     async def finish(self) -> None:
-        """Stamp the end, write the export, finalize the archive, close. Idempotent.
+        """Stamp the end, finalize the archive, write the export, close. Idempotent.
+
+        :meth:`conclude`, unless it already ran, then the close. When this
+        call ran the conclusion and it failed, that failure is raised after
+        the connections closed; a conclusion that already ran (and raised to
+        its own caller) is not raised again.
 
         Safe after a failed or skipped :meth:`open`. Closes the hosts only
         when the session owns them; otherwise only the archive.
@@ -372,16 +428,8 @@ class MonitorSession:
         if self._finished:
             return
         self._finished = True
-        from .export import document_json
-
-        end = datetime.now(tz=timezone.utc)
-        self.frame.end = end
         try:
-            if self.export_path is not None:
-                self.export_path.parent.mkdir(parents=True, exist_ok=True)
-                self.export_path.write_text(document_json(self.export()))
-            if self._db is not None and self._opened:
-                await self._db.finalize(end)
+            await self.conclude()
         finally:
             # Always reached: a failed export or finalize must not strand the
             # host connections, the aiosqlite connection or the archive flock.
@@ -391,10 +439,25 @@ class MonitorSession:
                 else:
                     await self.collector.close_db()
 
-    def export(self) -> "MonitorExport":
-        """Return the session as a single-session format:1 document."""
-        from .export import build_live_export
+    @property
+    def export_reads_archive(self) -> bool:
+        """Whether :meth:`export` reads the archive (opened and finalized), not memory.
 
+        Memory holds a bounded number of points per series; the archive holds
+        them all.
+        """
+        return self.db_path is not None and self._finalized
+
+    def export(self) -> "MonitorExport":
+        """Return the session as a single-session format:1 document.
+
+        Read from the archive when it was opened and finalized (the archive is
+        the source of record); otherwise from the collector's memory.
+        """
+        from .export import build_db_export, build_live_export
+
+        if self.export_reads_archive:
+            return build_db_export(str(self.db_path), session_id=self.frame.id)
         return build_live_export(self.frame, self.collector, self.lab)
 
     async def __aenter__(self) -> Self:
@@ -402,4 +465,12 @@ class MonitorSession:
         return self
 
     async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
-        await self.finish()
+        from ..lifecycle import compensate, held_cancellation
+
+        # A signal landing mid-finish is held: the finish completes, bounded by
+        # the teardown deadline the held cancellation arms, then re-raises.
+        await compensate(
+            self.finish(),
+            what="monitor session finish",
+            held=held_cancellation(exc) if isinstance(exc, BaseException) else None,
+        )

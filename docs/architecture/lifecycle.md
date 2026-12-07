@@ -236,6 +236,15 @@ raising). Both
 stages land on the same exit code; only how much cleanup happened differs, so
 a supervisor reads the interrupt identically either way.
 
+A body that ends on its own terms and then cleans up (a timed
+`otto monitor --duration` run that ran out) bounds that cleanup the same way
+by calling {func}`otto.lifecycle.arm_stop_deadline`: the teardown deadline
+starts then, with no signal recorded and the body left running. If it expires,
+the run is abandoned exactly as above, the force-exit hooks run, and the
+process exits with status 1. A signal during that cleanup is still the exit
+cause, 130 or 143, within the deadline already counting. Outside
+`run_command` the call does nothing.
+
 Abandoning drops every host on the command's loop at once, with no I/O
 (`otto.invocation.Boundary.force`): each host's transports are aborted rather
 than drained or logged out of, and a local host's shells have their process

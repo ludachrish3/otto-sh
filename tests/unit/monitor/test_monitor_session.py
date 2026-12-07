@@ -2,6 +2,7 @@
 
 import fcntl
 import json
+import logging
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -241,3 +242,193 @@ async def test_a_collection_task_that_dies_says_so_at_once(caplog):
     assert len(stopped) == 1, [r.getMessage() for r in caplog.records]
     assert "disk full" in stopped[0].getMessage()
     assert stopped[0].levelname == "ERROR"
+
+
+def _raw_end(db):
+    from otto.monitor.db import read_sessions
+
+    return read_sessions(str(db))[0].end
+
+
+@pytest.mark.asyncio
+async def test_export_failure_still_finalizes_archive(tmp_path):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    db = tmp_path / "m.db"
+    session = MonitorSession.build(
+        hosts=[_unix()],
+        interval=5,
+        db_path=db,
+        export_path=blocker / "monitor.json",
+        owns_hosts=False,
+    )
+    await session.open()
+    with pytest.raises(OSError, match=r"Not a directory|exists"):
+        await session.finish()
+    assert _raw_end(db) == session.frame.end.isoformat()
+
+
+@pytest.mark.asyncio
+async def test_finalize_failure_still_writes_export(tmp_path, monkeypatch):
+    out = tmp_path / "monitor.json"
+    session = MonitorSession.build(
+        hosts=[_unix()],
+        interval=5,
+        db_path=tmp_path / "m.db",
+        export_path=out,
+        owns_hosts=False,
+    )
+    await session.open()
+    assert session._db is not None
+    monkeypatch.setattr(session._db, "finalize", AsyncMock(side_effect=RuntimeError("boom")))
+    with pytest.raises(RuntimeError, match="boom"):
+        await session.finish()
+    assert json.loads(out.read_text())["sessions"][0]["id"] == session.frame.id
+
+
+@pytest.mark.asyncio
+async def test_export_with_db_reads_archive(tmp_path):
+    from datetime import datetime, timezone
+
+    out = tmp_path / "monitor.json"
+    session = MonitorSession.build(
+        hosts=[_unix()],
+        interval=5,
+        db_path=tmp_path / "m.db",
+        export_path=out,
+        owns_hosts=False,
+    )
+    await session.open()
+    assert session._db is not None
+    await session._db.write_point(datetime.now(tz=timezone.utc), "box", "CPU %", 7.0)
+    # The in-memory store never saw the point: only the archive can supply it.
+    await session.finish()
+    metrics = json.loads(out.read_text())["sessions"][0]["metrics"]
+    assert [m["value"] for m in metrics] == [7.0]
+
+
+@pytest.mark.asyncio
+async def test_signal_during_finish_holds_and_completes(tmp_path, monkeypatch):
+    import asyncio
+
+    out = tmp_path / "monitor.json"
+    db = tmp_path / "m.db"
+    session = MonitorSession.build(
+        hosts=[_unix()], interval=5, db_path=db, export_path=out, owns_hosts=False
+    )
+    await session.open()
+    assert session._db is not None
+    real = session._db.finalize
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_finalize(end):
+        entered.set()
+        await release.wait()
+        await real(end)
+
+    monkeypatch.setattr(session._db, "finalize", slow_finalize)
+
+    async def run():
+        async with session:
+            pass
+
+    task = asyncio.ensure_future(run())
+    await entered.wait()
+    task.cancel()
+    await asyncio.sleep(0)
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert out.exists()
+    assert _raw_end(db) == session.frame.end.isoformat()
+
+
+@pytest.mark.asyncio
+async def test_signal_in_body_with_failing_export_still_raises_cancelled(tmp_path):
+    import asyncio
+
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    db = tmp_path / "m.db"
+    session = MonitorSession.build(
+        hosts=[_unix()],
+        interval=5,
+        db_path=db,
+        export_path=blocker / "monitor.json",
+        owns_hosts=False,
+    )
+    started = asyncio.Event()
+
+    async def run():
+        async with session:
+            started.set()
+            await asyncio.sleep(30)
+
+    task = asyncio.ensure_future(run())
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert _raw_end(db) == session.frame.end.isoformat()
+
+
+@pytest.mark.asyncio
+async def test_both_failures_raise_the_first_and_log_the_second(tmp_path, monkeypatch, caplog):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    session = MonitorSession.build(
+        hosts=[_unix()],
+        interval=5,
+        db_path=tmp_path / "m.db",
+        export_path=blocker / "monitor.json",
+        owns_hosts=False,
+    )
+    await session.open()
+    assert session._db is not None
+    monkeypatch.setattr(session._db, "finalize", AsyncMock(side_effect=RuntimeError("boom")))
+    with caplog.at_level("WARNING"), pytest.raises(RuntimeError, match="boom"):
+        await session.finish()
+    dropped = [r for r in caplog.records if "export failed" in r.getMessage()]
+    assert len(dropped) == 1, [(r.levelname, r.getMessage()) for r in caplog.records]
+    assert dropped[0].levelno == logging.WARNING
+    assert dropped[0].exc_info is not None
+    assert isinstance(dropped[0].exc_info[1], OSError)
+
+
+@pytest.mark.asyncio
+async def test_conclude_writes_everything_and_finish_then_only_closes(tmp_path, monkeypatch):
+    """A caller that concluded early finishes with the close alone: nothing is written twice."""
+    from otto.monitor import export as export_module
+
+    db, out = tmp_path / "m.db", tmp_path / "monitor.json"
+    session = MonitorSession.build(
+        hosts=[_unix()], interval=5, db_path=db, export_path=out, owns_hosts=False
+    )
+    await session.open()
+    assert not session.concluded
+    await session.conclude()
+    assert session.concluded
+    assert _raw_end(db) == session.frame.end.isoformat()
+    assert json.loads(out.read_text())["sessions"][0]["id"] == session.frame.id
+    writes = MagicMock()
+    monkeypatch.setattr(export_module, "write_document", writes)
+    end = session.frame.end
+    await session.finish()
+    writes.assert_not_called()
+    assert session.frame.end == end
+
+
+@pytest.mark.asyncio
+async def test_a_failed_conclusion_is_raised_once_and_finish_still_closes(tmp_path):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    session = MonitorSession.build(
+        hosts=[_unix()], interval=5, export_path=blocker / "monitor.json", owns_hosts=False
+    )
+    session.collector.close_db = AsyncMock()  # type: ignore[method-assign]
+    await session.open()
+    with pytest.raises(OSError, match=r"Not a directory|exists"):
+        await session.conclude()
+    assert not session.concluded
+    await session.finish()  # the failure was the conclusion's caller's to handle
+    session.collector.close_db.assert_awaited_once()

@@ -22,6 +22,7 @@ from otto.lifecycle import (
     _InterruptedCommand,
     _is_late_interrupt,
     _run_force_exit_hooks,
+    arm_stop_deadline,
     register_force_exit_hook,
     run_command,
 )
@@ -504,6 +505,48 @@ def test_body_error_takes_precedence_over_interrupt_exit():
         raise ValueError("body boom")
 
     with pytest.raises(ValueError, match="body boom"):
+        run_command(body(), _controller=ctrl)
+
+
+@pytest.mark.parametrize(
+    ("signum", "expected_code"),
+    [(signal.SIGINT, 130), (signal.SIGTERM, 143)],
+)
+def test_a_run_outcome_that_yields_to_a_signal_loses_to_one_in_the_sweep(signum, expected_code):
+    """A collection that died is the run's outcome, not its story: a signal in the sweep wins.
+
+    The error has already reached the lifecycle (the body raised it) when the
+    signal lands during the final host sweep.
+    """
+    from otto.monitor.errors import CollectionStoppedError
+
+    host = _SlowCloseHost()
+    ctrl = _controller()
+    background: "list[asyncio.Task[None]]" = []  # keeps the fire-and-forget task referenced
+
+    async def release_after_signal() -> None:
+        await host.close_started.wait()
+        ctrl._on_signal(signum)
+        host.release.set()
+
+    async def body() -> None:
+        register_duck(host, asyncio.get_running_loop())
+        background.append(asyncio.ensure_future(release_after_signal()))
+        raise CollectionStoppedError("collection stopped: RuntimeError('boom')")
+
+    assert _exit_code_of(body(), ctrl) == expected_code
+    assert host.close_finished == 1
+
+
+def test_a_run_outcome_that_yields_to_a_signal_is_raised_without_one():
+    from otto.monitor.errors import CollectionStoppedError
+
+    ctrl = _controller()
+
+    async def body() -> None:
+        raise CollectionStoppedError("collection stopped")
+
+    with pytest.raises(CollectionStoppedError):
         run_command(body(), _controller=ctrl)
 
 
@@ -1538,3 +1581,182 @@ def test_giving_a_prompt_up_parks_its_thread_at_its_next_write():
         assert retired == [True]
     finally:
         loop.close()
+
+
+# --- arm_stop_deadline: a body's own normal stop, bounded like a first signal ---
+
+
+@pytest.mark.timeout(5)
+def test_arm_stop_deadline_bounds_a_hung_cleanup():
+    """A body that began its own stop and then hangs is forced at the deadline: status 1."""
+    hook_ran: list[bool] = []
+    unregister = register_force_exit_hook(lambda: hook_ran.append(True))
+    ctrl = _controller(deadline=0)
+
+    async def body() -> None:
+        arm_stop_deadline()
+        await asyncio.Event().wait()  # a cleanup that never finishes
+
+    try:
+        with pytest.raises(SystemExit) as exc_info:
+            run_command(body(), _controller=ctrl)
+    finally:
+        unregister()
+    assert exc_info.value.code == 1
+    assert ctrl.forced is True
+    assert ctrl.interrupted is None  # no signal was recorded
+    assert hook_ran == [True]
+
+
+@pytest.mark.asyncio
+async def test_arm_stop_deadline_is_idempotent():
+    """A second call neither re-arms nor moves the deadline the first one set."""
+    ctrl = _controller(deadline=1234.0)
+    handles: "list[asyncio.TimerHandle | None]" = []
+    armed = asyncio.Event()
+    release = asyncio.Event()
+
+    async def body() -> None:
+        arm_stop_deadline()
+        handles.append(ctrl._deadline_handle)
+        arm_stop_deadline()
+        handles.append(ctrl._deadline_handle)
+        armed.set()
+        await release.wait()
+
+    main = asyncio.ensure_future(ctrl._main(body()))
+    await armed.wait()
+    first, second = handles
+    assert first is not None
+    assert second is first
+    assert not first.cancelled()
+    release.set()
+    await main
+    assert first.cancelled()  # the run's finally disarms it on a clean return
+
+
+@pytest.mark.asyncio
+async def test_arm_stop_deadline_seen_from_a_child_task():
+    """A task the body spawns inherits the active run, so it can arm the deadline too."""
+    ctrl = _controller(deadline=1234.0)
+
+    async def child() -> None:
+        arm_stop_deadline()
+
+    async def body() -> "asyncio.TimerHandle | None":
+        await asyncio.ensure_future(child())
+        return ctrl._deadline_handle
+
+    handle = await ctrl._main(body())
+    assert handle is not None
+    assert ctrl.forced is False
+
+
+def test_arm_stop_deadline_then_clean_return_exits_normally():
+    hook_ran: list[bool] = []
+    unregister = register_force_exit_hook(lambda: hook_ran.append(True))
+    ctrl = _controller()
+
+    async def body() -> int:
+        arm_stop_deadline()
+        return 7
+
+    try:
+        assert run_command(body(), _controller=ctrl) == 7
+    finally:
+        unregister()
+    assert ctrl.forced is False
+    assert hook_ran == []
+
+
+def test_signal_after_arm_stop_still_exits_130():
+    """A signal during a body's own stop is still the exit cause."""
+    ctrl = _controller()
+
+    async def body() -> None:
+        arm_stop_deadline()
+        asyncio.get_running_loop().call_soon(ctrl._on_signal, signal.SIGINT)
+        await asyncio.Event().wait()  # cancelled by the signal
+
+    with pytest.raises(SystemExit) as exc_info:
+        run_command(body(), _controller=ctrl)
+    assert exc_info.value.code == 130
+    assert ctrl.forced is False
+
+
+def test_arm_stop_deadline_outside_run_is_noop():
+    """A library caller outside run_command: nothing to bound, nothing raised."""
+    arm_stop_deadline()  # no running loop at all
+
+    async def library_caller() -> None:
+        arm_stop_deadline()  # a running loop, but no command run on it
+
+    asyncio.run(library_caller())
+
+
+@pytest.mark.timeout(5)
+def test_a_forced_stop_names_the_deadline_and_its_lever(caplog: pytest.LogCaptureFixture):
+    """A stop forced by the deadline says which bound it overran and how to raise it."""
+    ctrl = _controller(deadline=0)
+
+    async def body() -> None:
+        arm_stop_deadline()
+        await asyncio.Event().wait()  # a cleanup that never finishes
+
+    with caplog.at_level("WARNING", logger="otto.lifecycle"), pytest.raises(SystemExit):
+        run_command(body(), _controller=ctrl)
+    warnings = [r.getMessage() for r in caplog.records if r.name == "otto.lifecycle"]
+    assert warnings == [
+        (
+            "otto: cleanup overran the teardown deadline (0 s) and was forced; "
+            "raise OTTO_TEARDOWN_DEADLINE to give it longer"
+        )
+    ]
+
+
+@pytest.mark.timeout(5)
+def test_a_second_signal_forces_without_blaming_the_deadline(caplog: pytest.LogCaptureFixture):
+    """A person's second signal forces the stop; the deadline did not run out."""
+    host = _SlowCloseHost()
+    ctrl = _controller()
+
+    async def body() -> None:
+        register_duck(host, asyncio.get_running_loop())
+        loop = asyncio.get_running_loop()
+        loop.call_soon(ctrl._on_signal, signal.SIGINT)
+        loop.call_soon(ctrl._on_signal, signal.SIGINT)
+        await asyncio.Event().wait()
+
+    with caplog.at_level("WARNING", logger="otto.lifecycle"):
+        assert _exit_code_of(body(), ctrl) == 130
+    assert ctrl.forced is True
+    assert not [r for r in caplog.records if "OTTO_TEARDOWN_DEADLINE" in r.getMessage()]
+
+
+@pytest.mark.parametrize("before_stop", [True, False], ids=["before-the-stop", "after-the-stop"])
+def test_an_interrupt_after_a_forced_stop_exits_130_with_the_force_hooks(
+    before_stop: bool,
+) -> None:
+    """A Ctrl-C while a stop the body began itself unwinds after being forced: no traceback.
+
+    No signal was recorded (the body ended on its own terms and its cleanup
+    overran the deadline), so the late interrupt is the first signal the run
+    sees: it is the exit cause (130), and the forced run still owes its hooks.
+    """
+    hook_ran: list[bool] = []
+    unregister = register_force_exit_hook(lambda: hook_ran.append(True))
+    ctrl = _InterruptedAgainAfterMain(before_stop=before_stop)
+    ctrl.teardown_deadline = 0
+
+    async def body() -> None:
+        arm_stop_deadline()
+        await asyncio.Event().wait()  # a cleanup that never finishes
+
+    try:
+        code = _exit_code_of(body(), ctrl)
+    finally:
+        unregister()
+    assert code == 130
+    assert ctrl.interrupted is None
+    assert ctrl.forced is True
+    assert hook_ran == [True]

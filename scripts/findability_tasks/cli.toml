@@ -204,3 +204,21 @@ id = "link-end-no-interface"
 ask = "My lab host lists no interfaces. Can otto still impair a link to it, and which interface does it pick?"
 answers = ["cli/link/index", "configuration/lab/links"]
 source = "#596"
+
+[[task]]
+id = "timed-headless-monitor"
+ask = "I want to capture monitor data for 10 minutes in CI with no browser."
+answers = ["cli/monitor/live"]
+source = "#682"
+
+[[task]]
+id = "monitor-json-for-a-script"
+ask = "My script needs the monitor's metrics as JSON."
+answers = ["cli/monitor/live", "cli/monitor/export-format"]
+source = "#682"
+
+[[task]]
+id = "convert-monitor-db-to-json"
+ask = "I have a metrics.db from last week; how do I get it as JSON?"
+answers = ["cli/monitor/review"]
+source = "#682"

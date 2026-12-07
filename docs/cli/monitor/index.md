@@ -20,8 +20,8 @@ see {ref}`project-scope`). Collects from lab hosts and serves the
   dashboard against that live collector. Add `--db PATH` to persist the run
   as a **session**; reusing the same `--db` path on a later run appends
   another session to the same archive rather than overwriting it. It runs
-  until interrupted; to run it from a script for a fixed time and read the
-  archive afterwards, see {ref}`monitor-headless`.
+  until interrupted, or for `--duration` seconds; to run it from a script with
+  no dashboard and a JSON export, see {ref}`monitor-headless`.
 - `otto monitor <SOURCE>` — review mode. `SOURCE` is a `.json` export or a
   `.db` session archive; no hosts are touched, no reservation gate runs, and
   no `--lab` is needed — `SOURCE` is a self-contained document, so this
@@ -50,7 +50,7 @@ sessions, the `format:1` producer, and dashboard hydration fit together.
 
 ```text
 otto monitor --live [OPTIONS]
-otto monitor <SOURCE>
+otto monitor <SOURCE> [--duration SECONDS] [--no-dashboard] [--export PATH]
 ```
 
 ## Options
@@ -63,6 +63,9 @@ otto monitor <SOURCE>
 | `--db PATH` | | Persist this `--live` run as a session in a SQLite archive; reusing a path appends another session |
 | `--label TEXT` | | Human-readable label stored with this session |
 | `--note TEXT` | | Free-form note stored with this session (shown as the dashboard's session-picker tooltip) |
+| `--duration SECONDS` | until stopped | End the run by itself after this many seconds, live or reviewing (above 0, at most one year) |
+| `--no-dashboard` | off | Serve no dashboard. A live run ends at `--duration`, when stopped, or when collection dies (exit 1); a review loads (and converts) and returns |
+| `--export PATH` | | Write the `format:1` JSON document ({doc}`export-format`) when a live run ends, or converted from a `SOURCE` |
 | `SOURCE` (argument) | | Review a saved `.json` export or `.db` session archive instead of collecting live |
 
 Which hosts `--hosts` selects from, and what each of the four ways a live run

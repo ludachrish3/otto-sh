@@ -6,6 +6,8 @@ imports only :mod:`otto.errors`, so catching them never pulls the collector,
 aiosqlite or uvicorn onto a CLI path (import budget).
 """
 
+from typing import ClassVar
+
 from ..errors import FieldError, OttoError
 
 UNMONITORABLE_REASON = "not a Unix host and has no `snmp` block"
@@ -46,8 +48,9 @@ class DashboardBuildMissingError(OttoError, RuntimeError):
 class MonitorInputError(FieldError):
     """A monitor input refusal; ``field`` is the parameter at fault.
 
-    One of ``"hosts"``, ``"targets"`` or ``"interval"``. A CLI spells it in
-    its own flags at :func:`otto.cli.invoke.usage_error_from`.
+    One of ``"hosts"``, ``"targets"``, ``"interval"``, ``"duration"`` or
+    ``"export"``. A CLI spells it in its own flags at
+    :func:`otto.cli.invoke.usage_error_from`.
     """
 
 
@@ -74,6 +77,23 @@ class NoMonitorableHostsError(OttoError):
     def __init__(self, walked: list[str]) -> None:
         self.walked = sorted(walked)
         super().__init__(_message(self.walked))
+
+
+class CollectionStoppedError(OttoError):
+    """A live run's collection died before the run ended.
+
+    Raised by :func:`~otto.monitor.live.run_live` after the session finished:
+    the end is stamped, the archive finalized and the export written. The
+    collection's own exception is the ``__cause__``. With no dashboard the
+    death ends the run; under a dashboard it is logged at once and serving
+    continues until the run ends (the duration, or the server stopping), and
+    this is raised then. A signal that stops the run wins over it, also one
+    that lands while the command cleans up after it
+    (:func:`otto.lifecycle.yields_to_signal`).
+    """
+
+    yields_to_signal: ClassVar[bool] = True
+    """Marks a run's outcome, not its failure, so a signal that stops the run takes precedence."""
 
 
 class MonitorTlsError(OttoError):

@@ -41,7 +41,19 @@ def _invoke(argv):
 
 
 LIVE_ROWS = [
-    (["--live"], {"hosts": None, "interval": 5.0, "db": None, "label": None, "note": None}),
+    (
+        ["--live"],
+        {
+            "hosts": None,
+            "interval": 5.0,
+            "db": None,
+            "label": None,
+            "note": None,
+            "duration": None,
+            "dashboard": True,
+            "export": None,
+        },
+    ),
     (
         [
             "--live",
@@ -55,8 +67,22 @@ LIVE_ROWS = [
             "L",
             "--note",
             "N",
+            "--duration",
+            "60",
+            "--no-dashboard",
+            "--export",
+            "{tmp}/m.json",
         ],
-        {"hosts": "web.*", "interval": 2.5, "db": "{tmp}/m.db", "label": "L", "note": "N"},
+        {
+            "hosts": "web.*",
+            "interval": 2.5,
+            "db": "{tmp}/m.db",
+            "label": "L",
+            "note": "N",
+            "duration": 60.0,
+            "dashboard": False,
+            "export": "{tmp}/m.json",
+        },
     ),
 ]
 
@@ -65,7 +91,8 @@ LIVE_ROWS = [
 def test_live_hands_run_live_exactly_its_flags(argv, kwargs, tmp_path):
     argv = [a.format(tmp=tmp_path) for a in argv]
     expected = {
-        k: (Path(v.format(tmp=tmp_path)) if k == "db" and v else v) for k, v in kwargs.items()
+        k: (Path(v.format(tmp=tmp_path)) if k in ("db", "export") and v else v)
+        for k, v in kwargs.items()
     }
     fake = AsyncMock(return_value=_REPORT)
     with patch("otto.monitor.live.run_live", fake):
@@ -87,19 +114,34 @@ def test_review_hands_serve_review_the_source_and_the_projects(tmp_path, monkeyp
     assert result.exit_code == 0, result.output
     fake.assert_awaited_once()
     assert fake.await_args.args == ()
-    assert fake.await_args.kwargs == {"path": src, "projects": projects}
+    assert fake.await_args.kwargs == {
+        "path": src,
+        "projects": projects,
+        "duration": None,
+        "dashboard": True,
+        "export": None,
+    }
 
 
-# The REAL library refuses these before touching any lab: the row proves the
-# library's message reaches the user in flag spelling, exit 2.
+# The REAL library refuses these before touching any lab (or, for review,
+# before serving): the row proves the library's message reaches the user in
+# flag spelling, exit 2.
 USAGE_ROWS = [
     (["--live", "--interval", "0.5"], "--interval", "at least 1.0s"),
     (["--live", "--hosts", "("], "--hosts", "not a valid regex"),
+    (["--live", "--duration", "0"], "--duration", "above 0"),
+    (["{tmp}/x.json", "--no-dashboard", "--export", "{tmp}/o.db"], "--export", "archive name"),
 ]
 
 
-@pytest.mark.parametrize(("argv", "flag", "text"), USAGE_ROWS, ids=["interval", "hosts"])
-def test_library_input_refusals_are_usage_errors_in_flag_spelling(argv, flag, text, monkeypatch):
+@pytest.mark.parametrize(
+    ("argv", "flag", "text"), USAGE_ROWS, ids=["interval", "hosts", "duration", "review-export"]
+)
+def test_library_input_refusals_are_usage_errors_in_flag_spelling(
+    argv, flag, text, monkeypatch, tmp_path
+):
+    (tmp_path / "x.json").write_text('{"format": 1, "sessions": []}')
+    argv = [a.format(tmp=tmp_path) for a in argv]
     monkeypatch.setattr("otto.declared.get_projects", list)
     result = _invoke(argv)
     assert result.exit_code == 2, result.output

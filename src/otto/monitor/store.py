@@ -31,12 +31,21 @@ class MetricStore:
         self._events: list[MonitorEvent] = []
         self._ids = EventIdCounter()
         self.log_events: dict[tuple[str, str], deque[LogEvent]] = {}
+        self.dropped_points = 0
+        """Points pushed out of a full series since this store was made."""
 
     def append_point(self, key: str, point: MetricPoint, *, label: str, chart: str) -> None:
-        """Store one point, creating the series lazily, and record its chart group."""
+        """Store one point, creating the series lazily, and record its chart group.
+
+        A full series drops its oldest point to take the new one, and
+        :attr:`dropped_points` counts it.
+        """
         if key not in self.series:
             self.series[key] = deque(maxlen=_SERIES_POINTS_MAX)
-        self.series[key].append(point)
+        ring = self.series[key]
+        if len(ring) == ring.maxlen:
+            self.dropped_points += 1
+        ring.append(point)
         self.chart_map[label] = chart
 
     def append_log_event(self, host: str, tab: str, event: LogEvent) -> None:

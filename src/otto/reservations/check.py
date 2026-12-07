@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Literal, get_args
 from typing_extensions import final
 
 from ..errors import OttoError
+from ..utils import run_length_text
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -63,6 +64,22 @@ def reset_expiry_warnings() -> None:
     _warned_expiring.clear()
 
 
+def _local_clock(when: datetime, reference: datetime) -> str:
+    """Render *when* as ``%H:%M`` in the reader's zone, with the date when it is not today.
+
+    In the READER's zone, not the backend's. The JSON backend normalises every
+    `expires` to UTC, and other schedulers answer in whatever zone they were
+    configured with, so an unconverted clock time tells a user in CET their
+    booking lapses an hour before it does, and they hand back hardware they
+    still hold. ``%H:%M`` alone carries no offset to disambiguate it, so the
+    conversion is the only thing that makes the string true. "Today" is
+    *reference*'s local date.
+    """
+    local = when.astimezone()
+    fmt = "%H:%M" if local.date() == reference.astimezone().date() else "%Y-%m-%d %H:%M"
+    return local.strftime(fmt)
+
+
 def _announce_expiry(resource: str, end: datetime, reference: datetime) -> None:
     """Log one expiry nudge, unless this ``(resource, end)`` was already announced."""
     if (resource, end) in _warned_expiring:
@@ -73,14 +90,7 @@ def _announce_expiry(resource: str, end: datetime, reference: datetime) -> None:
         "\N{WARNING SIGN}  Reservation for %r expires in %d minute(s) (at %s).",
         resource,
         minutes,
-        # In the READER's zone, not the backend's. The JSON backend
-        # normalises every `expires` to UTC, and other schedulers answer in
-        # whatever zone they were configured with, so an unconverted clock
-        # time tells a user in CET their booking lapses an hour before it
-        # does — and they hand back hardware they still hold. `%H:%M` alone
-        # carries no offset to disambiguate it, so the conversion is the
-        # only thing that makes the string true.
-        end.astimezone().strftime("%H:%M"),
+        _local_clock(end, reference),
     )
 
 
@@ -96,6 +106,31 @@ def announce_expiring(*, report: "ReservationReport", now: "datetime | None" = N
     for booking in report.expiring:
         if booking.end is not None:
             _announce_expiry(booking.resource, booking.end, reference)
+
+
+def announce_run_outlasts(
+    *, report: "ReservationReport", run_seconds: float, now: "datetime | None" = None
+) -> None:
+    """Warn, once per affected resource, that a run of *run_seconds* would outlast a booking.
+
+    A warning only: the run is never refused. Reads *report*'s own needed
+    bookings through :meth:`~otto.reservations.report.ReservationReport.ending_within`,
+    so it queries nothing and an open-ended booking never warns. It shares no
+    state with :func:`announce_expiring`: a booking inside the five-minute
+    window gets that nudge and this warning, and a caller calls this once per run.
+    """
+    reference = now if now is not None else datetime.now(tz=timezone.utc)
+    run_end = reference + timedelta(seconds=run_seconds)
+    for booking in report.ending_within(delta=timedelta(seconds=run_seconds), now=reference):
+        if booking.end is not None:
+            logger.warning(
+                "\N{WARNING SIGN}  Reservation for %r ends %s; this %s run will go on until "
+                "about %s. Extend the booking to keep the hardware.",
+                booking.resource,
+                _local_clock(booking.end, reference),
+                run_length_text(run_seconds),
+                _local_clock(run_end, reference),
+            )
 
 
 @final
@@ -498,28 +533,29 @@ def required_resources(*, lab: "LabView", host_ids: "Iterable[str] | None" = Non
     return {o.resource for o in required_resource_origins(lab=lab, host_ids=host_ids)}
 
 
-def _describe_holders(holders: "list[Reservation]") -> str:
+def _describe_holders(holders: "list[Reservation]", *, now: "datetime | None" = None) -> str:
     """Render holders for a refusal: who, and when each frees up.
 
     An empty list is ``"nobody"`` — a definite answer from a backend that
     looked. Rows without an ``end`` name only the holder, because the booking
-    is open-ended and there is no release time to promise.
+    is open-ended and there is no release time to promise. *now* is the
+    instant "today" is judged from; it defaults to the present.
     """
     if not holders:
         return "nobody"
+    reference = now if now is not None else datetime.now(tz=timezone.utc)
     parts = []
     for h in sorted(holders, key=lambda r: (r.user, r.resource)):
         if h.end is None:
             parts.append(h.user)
         else:
-            # `.astimezone()` for the same reason the expiry warning converts:
-            # the refusal tells a locked-out engineer when to come back, and a
-            # time in the backend's zone sends them back at the wrong hour.
-            parts.append(f"{h.user} until {h.end.astimezone():%H:%M}")
+            # Local time, for the reason `_local_clock` gives: a locked-out
+            # engineer is told when to come back.
+            parts.append(f"{h.user} until {_local_clock(h.end, reference)}")
     return ", ".join(parts)
 
 
-def refusal_message(report: "ReservationReport") -> str:
+def refusal_message(report: "ReservationReport", *, now: "datetime | None" = None) -> str:
     """Word the refusal for *report*: each missing resource, where it is declared, who holds it.
 
     Meant for a report with missing resources; an empty one yields only the header.
@@ -534,7 +570,7 @@ def refusal_message(report: "ReservationReport") -> str:
         held = (
             "unknown \N{EM DASH} this backend cannot report other users"
             if missing.holders is None
-            else _describe_holders(missing.holders)
+            else _describe_holders(missing.holders, now=now)
         )
         lines.extend(
             f"  {missing.resource:<{width}}  {row.level} {row.owner}  (held by: {held})"

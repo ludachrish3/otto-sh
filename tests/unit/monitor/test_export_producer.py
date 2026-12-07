@@ -1,7 +1,9 @@
 """Producer: live store / v2 archive → format:1 MonitorExport."""
 
+import os
 from collections import deque
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from typing_extensions import override
@@ -9,7 +11,14 @@ from typing_extensions import override
 from otto.models import HostSnapshot, LabSnapshot, MetricPoint, MonitorExport, SessionMeta
 from otto.monitor.collector import MetricCollector
 from otto.monitor.db import MetricDB
-from otto.monitor.export import build_db_export, build_live_export, document_json, session_meta
+from otto.monitor.errors import MonitorInputError
+from otto.monitor.export import (
+    build_db_export,
+    build_live_export,
+    check_export_destination,
+    document_json,
+    session_meta,
+)
 from otto.monitor.parsers import MetricDataPoint, MetricParser, ParseContext, PerCoreCpuParser
 from otto.monitor.session import new_frame
 from otto.result import CommandResult, Status
@@ -253,3 +262,126 @@ async def test_db_export_keeps_a_legacy_named_event_color(tmp_path):
 
     [event] = session.events
     assert event.color == "red"
+
+
+def test_write_document_is_atomic_and_utf8(tmp_path, monkeypatch):
+    from otto.monitor import export as export_mod
+
+    calls: list[tuple[object, bytes]] = []
+    monkeypatch.setattr(
+        export_mod, "atomic_write_bytes", lambda path, payload, **kw: calls.append((path, payload))
+    )
+    doc = build_live_export(
+        new_frame(label="é", note=None, now=T0), MetricCollector(hosts=[]), LabSnapshot(hosts=[])
+    )
+    target = tmp_path / "deep" / "out.json"
+    export_mod.write_document(target, doc)
+    assert calls == [(target, document_json(doc).encode("utf-8"))]
+    assert target.parent.is_dir()
+
+
+@pytest.mark.asyncio
+async def test_build_db_export_one_session(tmp_path):
+    path = tmp_path / "m.db"
+    await _write_session(path, "first")
+    await _write_session(path, "second", minutes=10)
+    both = build_db_export(str(path))
+    assert len(both.sessions) == 2
+    only = build_db_export(str(path), session_id=both.sessions[1].id)
+    assert [s.id for s in only.sessions] == [both.sessions[1].id]
+
+
+@pytest.mark.asyncio
+async def test_read_sessions_filters_in_sql(tmp_path):
+    from otto.monitor.db import read_sessions
+
+    path = tmp_path / "m.db"
+    await _write_session(path, "a")
+    await _write_session(path, "b", minutes=3)
+    keep = read_sessions(str(path))[1]
+    rows = read_sessions(str(path), session_id=keep.id)
+    assert [r.id for r in rows] == [keep.id]
+    assert read_sessions(str(path), session_id="nope") == []
+
+
+def _refused(export: Path, *, archives: tuple[Path, ...] = ()) -> MonitorInputError:
+    with pytest.raises(MonitorInputError) as info:
+        check_export_destination(export, archives=archives)
+    assert info.value.field == "export"
+    return info.value
+
+
+def test_export_directory_refused(tmp_path):
+    assert "directory" in str(_refused(tmp_path))
+
+
+def test_export_parent_unwritable_refused(tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root writes everywhere")
+    ro = tmp_path / "ro"
+    ro.mkdir()
+    ro.chmod(0o500)
+    try:
+        assert "writable" in str(_refused(ro / "out.json"))
+        assert "writable" in str(_refused(ro / "new" / "out.json"))
+    finally:
+        ro.chmod(0o700)
+
+
+@pytest.mark.parametrize("name", ["out.db", "out.DB"])
+def test_export_db_suffix_refused(tmp_path, name):
+    message = str(_refused(tmp_path / name))
+    assert "archive name" in message
+    assert "is read back as a SQLite archive; the export is JSON" in message
+    assert message.endswith("give it another name, such as out.json")
+    assert "option" not in message
+    assert "--" not in message.replace(str(tmp_path), "")
+
+
+def test_export_same_path_as_db_refused(tmp_path):
+    db = tmp_path / "run.sqlite"
+    assert "same file" in str(_refused(db, archives=(db,)))
+
+
+def test_export_hard_link_to_db_refused(tmp_path):
+    db = tmp_path / "run.sqlite"
+    db.write_bytes(b"x")
+    link = tmp_path / "out.json"
+    os.link(db, link)
+    assert "same file" in str(_refused(link, archives=(db,)))
+
+
+def test_export_symlink_to_db_refused(tmp_path):
+    db = tmp_path / "run.sqlite"
+    db.write_bytes(b"x")
+    link = tmp_path / "out.json"
+    link.symlink_to(db)
+    assert "same file" in str(_refused(link, archives=(db,)))
+
+
+def test_export_other_suffix_allowed(tmp_path):
+    check_export_destination(tmp_path / "out.txt", archives=(tmp_path / "run.sqlite",))
+
+
+def test_export_missing_parent_allowed(tmp_path):
+    target = tmp_path / "a" / "b" / "out.json"
+    check_export_destination(target, archives=())
+    assert not target.parent.exists()
+
+
+def test_an_export_follows_the_umask_and_an_overwrite_keeps_its_mode(tmp_path):
+    """The export is for other people and tools: it is created as the umask allows."""
+    import stat
+
+    from otto.monitor.export import write_document
+    from tests._fixtures.umask import umask
+
+    document = MonitorExport(format=1, sessions=[])
+    path = tmp_path / "run.json"
+    with umask(0o022):
+        write_document(path, document)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o644
+    path.chmod(0o664)
+    with umask(0o077):
+        write_document(path, document)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o664

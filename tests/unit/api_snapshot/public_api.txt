@@ -5729,6 +5729,11 @@ member	otto.monitor.snmp:SnmpMetric.y_title	field
 abstract	otto.monitor.snmp:SnmpMetric	@final @manifest:subclass=false
 name	otto.monitor.snmp:register_snmp_metric	function
 call	otto.monitor.snmp:register_snmp_metric	sync	PK:metric:- KO:overwrite:B:false
+name	otto.monitor:CollectionStoppedError	class
+mro	otto.monitor:CollectionStoppedError	{otto.errors:OttoError} @builtin:builtins.Exception @builtin:builtins.BaseException
+call	otto.monitor:CollectionStoppedError	sync	@builtin:builtins.Exception
+member	otto.monitor:CollectionStoppedError.yields_to_signal	attribute
+abstract	otto.monitor:CollectionStoppedError	-
 name	otto.monitor:DEFAULT_PARSERS	value
 name	otto.monitor:LiveReport	class
 mro	otto.monitor:LiveReport	-
@@ -5737,6 +5742,7 @@ member	otto.monitor:LiveReport.__eq__	method	sync	PK:other:-
 member	otto.monitor:LiveReport.__hash__	method	sync	-
 member	otto.monitor:LiveReport.db	field
 member	otto.monitor:LiveReport.end	field
+member	otto.monitor:LiveReport.export	field
 member	otto.monitor:LiveReport.hosts	field
 member	otto.monitor:LiveReport.session_id	field
 member	otto.monitor:LiveReport.start	field
@@ -5749,6 +5755,7 @@ member	otto.monitor:MetricCollector.close	method	coroutine	-
 member	otto.monitor:MetricCollector.close_db	method	coroutine	-
 member	otto.monitor:MetricCollector.delete_event	method	coroutine	KO:event_id:-
 member	otto.monitor:MetricCollector.get_chart_map	method	sync	-
+member	otto.monitor:MetricCollector.get_dropped_points	method	sync	-
 member	otto.monitor:MetricCollector.get_events	method	sync	-
 member	otto.monitor:MetricCollector.get_log_events	method	sync	-
 member	otto.monitor:MetricCollector.get_meta	method	sync	-
@@ -5824,7 +5831,10 @@ call	otto.monitor:MonitorSession	sync	@manifest:construct=false
 member	otto.monitor:MonitorSession.__aenter__	method	coroutine	-
 member	otto.monitor:MonitorSession.__aexit__	method	coroutine	PK:exc_type:- PK:exc:- PK:tb:-
 member	otto.monitor:MonitorSession.build	classmethod	sync	KO:hosts:N KO:targets:N KO:parsers:N KO:interval:- KO:db_path:N KO:export_path:N KO:label:N KO:note:N KO:declared:T:[] KO:tunnel_source:N KO:owns_hosts:-
+member	otto.monitor:MonitorSession.conclude	method	coroutine	-
+member	otto.monitor:MonitorSession.concluded	property:g--
 member	otto.monitor:MonitorSession.export	method	sync	-
+member	otto.monitor:MonitorSession.export_reads_archive	property:g--
 member	otto.monitor:MonitorSession.finish	method	coroutine	-
 member	otto.monitor:MonitorSession.open	method	coroutine	-
 member	otto.monitor:MonitorSession.spawn	method	sync	-
@@ -5860,11 +5870,11 @@ call	otto.monitor:partition_monitorable	sync	KO:hosts:-
 name	otto.monitor:resolve_monitor_tls	function
 call	otto.monitor:resolve_monitor_tls	sync	KO:projects:-
 name	otto.monitor:run_live	function
-call	otto.monitor:run_live	coroutine	KO:hosts:N KO:interval:F:0x1.4000000000000p+2 KO:db:N KO:label:N KO:note:N KO:bind:S:"0.0.0.0" KO:port:I:0
+call	otto.monitor:run_live	coroutine	KO:hosts:N KO:interval:F:0x1.4000000000000p+2 KO:db:N KO:label:N KO:note:N KO:bind:S:"0.0.0.0" KO:port:I:0 KO:duration:N KO:dashboard:B:true KO:export:N
 name	otto.monitor:select_monitor_hosts	function
 call	otto.monitor:select_monitor_hosts	sync	KO:pattern:-
 name	otto.monitor:serve_review	function
-call	otto.monitor:serve_review	coroutine	KO:path:- KO:projects:-
+call	otto.monitor:serve_review	coroutine	KO:path:- KO:projects:- KO:duration:N KO:dashboard:B:true KO:export:N
 name	otto.monitor:unmonitorable_reason	function
 call	otto.monitor:unmonitorable_reason	sync	KO:host:- KO:has_snmp:N
 name	otto.params:EVERY_VERB	value
@@ -6354,7 +6364,9 @@ call	otto.reservations:ReservationReport	sync	@manifest:construct=false
 member	otto.reservations:ReservationReport.__eq__	method	sync	PK:other:-
 member	otto.reservations:ReservationReport.__hash__	method	sync	-
 member	otto.reservations:ReservationReport.covered	property:g--
+member	otto.reservations:ReservationReport.ending_within	method	sync	KO:delta:- KO:now:N
 member	otto.reservations:ReservationReport.expiring	field
+member	otto.reservations:ReservationReport.held_needed	field
 member	otto.reservations:ReservationReport.in_play	field
 member	otto.reservations:ReservationReport.lab	field
 member	otto.reservations:ReservationReport.missing	field
@@ -6402,6 +6414,8 @@ name	otto.reservations:active_reservations	function
 call	otto.reservations:active_reservations	sync	KO:backend:-
 name	otto.reservations:announce_expiring	function
 call	otto.reservations:announce_expiring	sync	KO:report:- KO:now:N
+name	otto.reservations:announce_run_outlasts	function
+call	otto.reservations:announce_run_outlasts	sync	KO:report:- KO:run_seconds:- KO:now:N
 name	otto.reservations:build_backend	function
 call	otto.reservations:build_backend	sync	KO:settings:- KO:project_root:- KO:username:N KO:origin:N
 name	otto.reservations:build_report	function

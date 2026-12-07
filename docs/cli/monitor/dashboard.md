@@ -115,7 +115,7 @@ you keep it:
 | Started by | `otto monitor --live` | `otto monitor F.db` | `otto monitor F.json`, or an Import on a `.json` URL |
 | An edit goes to | the running session, and its `--db` file when given | the `.db` file, at once | the server's copy of the document; the file itself is never written |
 | Every tab shows it, and a reload keeps it | yes | yes | yes, until `otto monitor` stops |
-| How you keep it | run with `--db` (see [Persisting data](live.md#persisting-data--sessions)), or Export before it stops | nothing to do | Export (**⌘S** / **Ctrl S**) |
+| How you keep it | run with `--db` (see [Persisting data](live.md#persisting-data--sessions)) or `--export` (see [From a script](live.md#from-a-script)), or Export before it stops | nothing to do | Export (**⌘S** / **Ctrl S**) |
 | Import another file | not offered | not offered | yes, after a prompt; every tab moves to that file |
 | Unsaved-changes marker | never | never | from the first edit until an export |
 | Edits are lost by | stopping a run started without `--db` | — | switching source (asks first); stopping `otto monitor` (warns in its terminal) |

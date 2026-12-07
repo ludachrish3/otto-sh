@@ -19,7 +19,9 @@ from otto.labs.loader import Lab
 from otto.reservations import Reservation, ReservationBackendBase
 from otto.reservations.check import (
     EXPIRY_WARNING_WINDOW,
+    _local_clock,
     announce_expiring,
+    announce_run_outlasts,
     reset_expiry_warnings,
 )
 from otto.reservations.report import build_report
@@ -237,4 +239,82 @@ def test_announce_expiring_with_nothing_expiring_logs_nothing(caplog):
 
     with caplog.at_level("WARNING"):
         announce_expiring(report=_report(), now=NOW)
+    assert caplog.text == ""
+
+
+# ── announce_run_outlasts: the run-end warning ──────────────────────────────
+
+
+def _run_report(rows, needed=NEEDED, *, now=NOW):
+    lab = Lab(name="lab1", resources=set(needed))
+    return build_report(lab=lab, username="alice", backend=_Rows(rows), host_ids=[], now=now)
+
+
+def test_announce_run_outlasts_warns_with_both_times(caplog):
+    end = NOW + timedelta(minutes=30)
+    with caplog.at_level("WARNING"):
+        announce_run_outlasts(report=_run_report(_rows(end=end)), run_seconds=2 * 3600, now=NOW)
+    assert "'rack3'" in caplog.text
+    assert f"ends {_local_clock(end, NOW)};" in caplog.text
+    assert f"until about {_local_clock(NOW + timedelta(hours=2), NOW)}." in caplog.text
+    assert "Extend the booking to keep the hardware." in caplog.text
+    assert caplog.text.count("rack3") == 1
+
+
+def test_announce_run_outlasts_silent_when_booking_outlasts_run(caplog):
+    with caplog.at_level("WARNING"):
+        announce_run_outlasts(
+            report=_run_report(_rows(end=NOW + timedelta(hours=3))), run_seconds=3600, now=NOW
+        )
+        announce_run_outlasts(report=_run_report(_rows(end=None)), run_seconds=3600, now=NOW)
+    assert caplog.text == ""
+
+
+def test_announce_run_outlasts_shows_date_when_not_today(caplog):
+    end = NOW + timedelta(days=2)
+    with caplog.at_level("WARNING"):
+        announce_run_outlasts(report=_run_report(_rows(end=end)), run_seconds=4 * 86400, now=NOW)
+    run_end = NOW + timedelta(days=4)
+    assert f"ends {end.astimezone():%Y-%m-%d %H:%M};" in caplog.text
+    assert f"until about {run_end.astimezone():%Y-%m-%d %H:%M}." in caplog.text
+
+
+def test_announce_run_outlasts_repeats_and_is_not_suppressed(caplog):
+    report = _run_report(_rows(end=NOW + timedelta(minutes=30)))
+    with caplog.at_level("WARNING"):
+        announce_run_outlasts(report=report, run_seconds=7200, now=NOW)
+        announce_run_outlasts(report=report, run_seconds=7200, now=NOW)
+    assert caplog.text.count("rack3") == 2
+
+
+def test_both_nudge_and_run_warning_for_a_booking_inside_five_minutes(caplog):
+    report = _run_report(_rows(end=NOW + timedelta(minutes=2)))
+    with caplog.at_level("WARNING"):
+        announce_expiring(report=report, now=NOW)
+        announce_run_outlasts(report=report, run_seconds=3600, now=NOW)
+    assert "expires in 2 minute(s)" in caplog.text
+    assert "this 1h run will go on" in caplog.text
+
+
+def test_local_clock_shared_by_expiry_nudge(caplog):
+    end = NOW + timedelta(minutes=2)
+    with caplog.at_level("WARNING"):
+        announce_expiring(report=_run_report(_rows(end=end)), now=NOW)
+    clock = f"{end.astimezone():%H:%M}"
+    expected = f"\N{WARNING SIGN}  Reservation for 'rack3' expires in 2 minute(s) (at {clock})."
+    assert caplog.messages == [expected]
+    assert _local_clock(end, NOW) == f"{end.astimezone():%H:%M}"
+    assert _local_clock(end + timedelta(days=1), NOW) == (
+        f"{(end + timedelta(days=1)).astimezone():%Y-%m-%d %H:%M}"
+    )
+
+
+def test_a_resource_extended_by_a_later_row_gets_no_expiry_nudge(caplog):
+    """A 1-minute row beside a 90-minute one is no lapse: latest end per resource."""
+    rows = [
+        Reservation(user="alice", resource="rack3", end=NOW + timedelta(minutes=1)),
+        Reservation(user="alice", resource="rack3", end=NOW + timedelta(minutes=90)),
+    ]
+    with caplog.at_level("WARNING"):
+        _announce(rows, NEEDED, now=NOW)
     assert caplog.text == ""

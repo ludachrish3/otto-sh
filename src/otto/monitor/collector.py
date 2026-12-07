@@ -1122,6 +1122,13 @@ class MetricCollector:
         """
         return self._store.snapshot_chart_map()
 
+    def get_dropped_points(self) -> int:
+        """How many points the in-memory series have dropped to stay within their cap.
+
+        A memory-only export lacks exactly these; an archive keeps every point.
+        """
+        return self._store.dropped_points
+
     def get_events(self) -> list[MonitorEvent]:
         """Return all recorded events in chronological order."""
         return self._store.events()

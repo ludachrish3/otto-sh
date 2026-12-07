@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from .check import ResourceOrigin as ResourceOrigin
     from .check import active_reservations as active_reservations
     from .check import announce_expiring as announce_expiring
+    from .check import announce_run_outlasts as announce_run_outlasts
     from .check import check_reservations as check_reservations
     from .check import required_resource_origins as required_resource_origins
     from .check import required_resources as required_resources
@@ -60,6 +61,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "ResourceOrigin": "otto.reservations.check",
     "active_reservations": "otto.reservations.check",
     "announce_expiring": "otto.reservations.check",
+    "announce_run_outlasts": "otto.reservations.check",
     "check_reservations": "otto.reservations.check",
     "required_resource_origins": "otto.reservations.check",
     "required_resources": "otto.reservations.check",
@@ -127,6 +129,7 @@ __all__ = [
     "SupportsUsernameCompletion",
     "active_reservations",
     "announce_expiring",
+    "announce_run_outlasts",
     "build_backend",
     "build_report",
     "build_reservation_gate",
