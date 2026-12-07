@@ -193,7 +193,11 @@ audit.__cli_scoped__ = False
 A host verb ({doc}`cli-exposed-verbs`) opts out the same way: set the
 attribute on the `@cli_exposed` method, and `otto host <id> <verb>` then runs
 on a lab host the scope does not admit, while the host's other verbs still
-refuse it.  Four things stay scoped under an opt-out:
+refuse it.  TAB on a remote path takes the verb's own verdict too: an
+opted-out host verb completes remote paths on a host outside the scope, where
+the command runs.  (A project's own host verb is rebuilt from the cache on a
+warm TAB, and its remote path completer is the verb's live code, which a warm
+TAB never runs: there it completes no remote path, in or out of scope.)  Three things stay scoped under an opt-out:
 
 - **Who may run the command.**  A plugin command registered by a project
   that does not take part in the run is refused, `scoped=False` or not
@@ -209,9 +213,6 @@ refuse it.  Four things stay scoped under an opt-out:
   the whole lab may choose a different parent than the one its declared
   containers were placed on.  Name the parent explicitly rather than rely on
   the default.
-- **Remote path completion.**  TAB on a remote path is judged by the scope,
-  so for an opted-out host verb it offers no remote path on a host outside
-  the scope, though the command itself runs there.
 
 A command is **gated** when it runs the reservation gate before dispatch:
 `gate=True`, the default (see the spec table above), and not
