@@ -74,7 +74,7 @@ def _published_src(tmp_path: Path, remote: str = "origin") -> "tuple[Path, Path,
 
     The remote's main (A) seeds the module, its unit tree, and a minimal support matrix
     with one of its readers, so the oracle has a row for each. The tip (B) edits the
-    module: a src-leaf landing whose plan reaches the bed (``make coverage-bed``), and
+    module: a src-leaf landing whose plan reaches the bed (``make coverage-bed-unix``), and
     from which a later content edit of the matrix is a tests-leaf change over its reader
     (an edit of only its ``as_of`` date classes as ``none``, the oracle's re-date, so a
     content edit must change more than ``as_of``).

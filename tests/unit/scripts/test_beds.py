@@ -28,7 +28,7 @@ class TestLaneLabs:
         assert beds.lane_labs("make check-python") == frozenset()
 
     def test_unserved_names_the_missing_labs_sorted(self):
-        assert beds.unserved("coverage-bed", ["unix"]) == ["busybox", "chaos", "embedded"]
+        assert beds.unserved("coverage-bed-guests", ["unix"]) == ["busybox", "chaos", "embedded"]
         assert beds.unserved("kmodcov", ["unix"]) == []
 
 
@@ -38,7 +38,8 @@ class TestTheBeds:
 
     def test_slim_bed2_carries_the_unix_lab_alone_and_serves_its_lanes(self):
         assert beds.bed_labs("bed2") == ["unix"]
-        assert beds.lanes_served("bed2") == ["stability-tunnel", "kmodcov"]
+        # coverage-bed's unix half is the slim bed's gate lane (#1769)
+        assert beds.lanes_served("bed2") == ["coverage-bed-unix", "stability-tunnel", "kmodcov"]
 
     def test_bed2_s_hosts_are_tech1_s_unix_hosts_verbatim(self):
         from tests._fixtures.labdata import lab_document
@@ -81,7 +82,8 @@ class TestTheBeds:
         assert beds.main(["table"]) == 0
         table = json.loads(capsys.readouterr().out)
         assert table["kmodcov"] == {"labs": ["unix"], "beds": ["tech1", "bed2"]}
-        assert table["coverage-bed"]["beds"] == ["tech1"]
+        assert table["coverage-bed-guests"]["beds"] == ["tech1"]
+        assert table["coverage-bed-unix"] == {"labs": ["unix"], "beds": ["tech1", "bed2"]}
 
     def test_the_cli_refuses_a_lane_that_is_not_a_bed_lane(self, capsys):
         assert beds.main(["serves", "quick"]) == 2

@@ -298,7 +298,7 @@ job that enforces it on the pull request and again on the push to `main`.
 | docs | `docs` | `docs` | `docs` |
 | vendored-UI upstream drift | — | — | `untitledui-drift.yml` (its own workflow) |
 | Python coverage floor (96, lines + branches) | `coverage`, `validate`, `all` | — | **not in CI** — local only; `release` trusts the coverage stamp (`make coverage` passed on the released tree under this venv, with these assets) or runs `make coverage` itself first |
-| the bed half of the coverage selection (`(integration or embedded) and` `make coverage`'s markers), uninstrumented, pass/fail | `coverage-bed` | — | **not in CI** — every `BED_REACH` tip's stamped lane; the pull request's CI runs the hostless half |
+| the bed half of the coverage selection (`(integration or embedded) and` `make coverage`'s markers), uninstrumented, pass/fail, as two lanes by lab: `coverage-bed-unix` (test1-3 only) and `coverage-bed-guests` (`embedded` or `bed_guests`) | `coverage-bed` (both) | — | **not in CI** — every `BED_REACH` tip's stamped lane; the pull request's CI runs the hostless half |
 | The landing's gate: the oracle's tip lanes, stamped per lane on the committed tree | `gate-tip` (`make gate-scope` names the lanes) | — | the `local-gate` status on the head, required by `main`'s ruleset and verified by CI's `gate-admission`; the pre-push hook refuses an unstamped tip on every branch push |
 | the `local-gate` commit status: the head's tree, its merge base and the digest of its tip lanes, posted once every stamped lane is green (`scripts/local_gate_status.py`) | `gate-status` (and `gate-tip` on green) | — | `gate-admission` + the ruleset |
 | the maintainer's approval: a commit status, green at once on the maintainer's own pull request; on anyone else's pending until the maintainer's latest review approves the head, and red only on the maintainer's "Request changes" (`scripts/owner_approval.py`) | — | — | the `owner-approval` status (posted by `owner-approval.yml`, a `workflow_run` workflow, each time `owner-approval-trigger.yml` completes on a pull request event or review) + the ruleset; the release's CI verdict does not read it |
@@ -353,7 +353,8 @@ names for the tip (see
 [Gating a branch before it lands](../contributing.md#gating-a-branch-before-it-lands)):
 `make check-vocabulary` for every diff, `make check-python` and `make
 collect-check` for a diff that touches Python,
-`make coverage-bed` (the bed half of `make coverage`'s selection) for every
+`make coverage-bed-unix` and `make coverage-bed-guests` (the bed half of
+`make coverage`'s selection, split by the labs it reaches) for every
 `BED_REACH` tip, and the diff's bed lanes. It records each as a stamp under the
 clone's common git dir, keyed by the committed tree (`HEAD^{tree}`), and posts
 the `local-gate` commit status on the head, binding its tree, its merge base

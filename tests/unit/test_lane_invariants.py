@@ -2518,7 +2518,8 @@ BED_TARGETS_DIRECT = [
     "coverage-integration",
     "coverage-unix",
     "coverage-embedded",
-    "coverage-bed",
+    "coverage-bed-unix",
+    "coverage-bed-guests",
     "conformance-bed",
     "kmodcov",
     "stability-unix",
@@ -2543,6 +2544,7 @@ BED_TARGETS_DIRECT = [
 ]
 """Targets whose recipe touches the bed itself: a suite, or a probe of the consoles and guests."""
 BED_TARGETS_AGGREGATORS = [
+    "coverage-bed",
     "release",
     "release-campaign",
     "release-matrix",
@@ -2977,18 +2979,69 @@ def test_the_coverage_bed_lane_is_the_bed_half_of_the_coverage_selection() -> No
     clauses = [{c.strip() for c in leg.expr.split(" and ")} for leg in ci]
     assert [leg for leg, c in zip(ci, clauses, strict=True) if family in c] == guards, ci
     assert [leg for leg, c in zip(ci, clauses, strict=True) if f"not {family}" in c] == unit, ci
-    legs = make_legs("coverage-bed")
-    assert [leg.expr for leg in legs] == [
-        f"(integration or embedded) and {body} and not serial_timing",
-        f"serial_timing and (integration or embedded) and {body}",
-    ], legs
-    assert all(leg.roots == () for leg in legs), "marker-selected over the whole tree"
-    live = makefile_live_recipe(_MAKEFILE_TEXT, "coverage-bed")
-    recipe = _makefile_pytest_invocations("\n".join(live))
-    assert len(recipe) == 2, recipe
-    assert all("--no-cov" in argv for argv in recipe), recipe
-    assert "-n0" in recipe[1], recipe
-    assert "-n0" not in recipe[0], recipe
+    # The lane runs as its two halves (#1769), each the same shape the whole lane had:
+    # uninstrumented, marker-selected over the whole tree, a -n0 serial_timing twin.
+    bed = f"(integration or embedded) and {body}"
+    halves = {
+        "coverage-bed-unix": f"{bed} and not embedded and not bed_guests",
+        "coverage-bed-guests": f"(bed_guests or embedded) and {bed}",
+    }
+    assert variables["M_COVERAGE_BED_UNIX"] == halves["coverage-bed-unix"]
+    assert variables["M_COVERAGE_BED_GUESTS"] == halves["coverage-bed-guests"]
+    for lane, selection in halves.items():
+        legs = make_legs(lane)
+        assert [leg.expr for leg in legs] == [
+            f"{selection} and not serial_timing",
+            f"serial_timing and {selection}",
+        ], legs
+        assert all(leg.roots == () for leg in legs), "marker-selected over the whole tree"
+        live = makefile_live_recipe(_MAKEFILE_TEXT, lane)
+        recipe = _makefile_pytest_invocations("\n".join(live))
+        assert len(recipe) == 2, recipe
+        assert all("--no-cov" in argv for argv in recipe), recipe
+        assert "-n0" in recipe[1], recipe
+        assert "-n0" not in recipe[0], recipe
+    # `make coverage-bed` is both halves, in order, under one lease, and runs no pytest itself.
+    assert _logical_steps("coverage-bed") == [
+        "$(call bed_acquire,coverage-bed)",
+        "@$(MAKE) coverage-bed-unix $(call bed_fail)",
+        "@$(MAKE) coverage-bed-guests $(call bed_fail)",
+        "$(call bed_release)",
+    ]
+
+
+def test_the_bed_guests_guard_skips_what_m_coverage_skips() -> None:
+    """tests/_fixtures/bed_guests.py checks M_COVERAGE_BED's items: it skips M_COVERAGE's tiers."""
+    from tests._fixtures.bed_guests import COVERAGE_EXCLUDED
+
+    clauses = _makefile_marker_variables(_MAKEFILE_TEXT)["M_COVERAGE"].split(" and ")
+    assert all(re.fullmatch(r"not [a-z_]+", c) for c in clauses), clauses
+    assert {c.removeprefix("not ") for c in clauses} == COVERAGE_EXCLUDED
+
+
+@pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
+@pytest.mark.xdist_group("lane_leg_membership")
+def test_the_coverage_bed_halves_partition_the_bed_half(collect_marker_sets) -> None:
+    """Over one real collection the two halves select the bed half exactly, once each (#1769).
+
+    The spellings above are complements by construction; this is the measured proof that
+    the marker reads the way the spelling assumes (808 = 502 + 306 at the split).
+    """
+    items = collect_marker_sets(tuple(pyproject_testpaths(_REPO)))
+    variables = _makefile_marker_variables(_MAKEFILE_TEXT)
+    bed = variables["M_COVERAGE_BED"].replace("$(M_COVERAGE)", variables["M_COVERAGE"])
+
+    def selected(expr: str) -> "set[str]":
+        return _selected_node_ids([_Leg("x", expr, ())], items)
+
+    whole = selected(bed)
+    unix = selected(f"{bed} and not embedded and not bed_guests")
+    guests = selected(f"(bed_guests or embedded) and {bed}")
+    assert whole, "the bed half selects nothing, so this compares nothing"
+    assert unix, "the unix half selects nothing"
+    assert guests, "the guests half selects nothing"
+    assert not unix & guests, sorted(unix & guests)[:10]
+    assert unix | guests == whole, sorted(whole ^ (unix | guests))[:10]
 
 
 def test_the_oracle_names_no_bed_lane_the_makefile_does_not_lease() -> None:

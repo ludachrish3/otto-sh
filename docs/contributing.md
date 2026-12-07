@@ -576,7 +576,8 @@ local tip adds what CI cannot run, and the cheap static lanes beside it**:
 `make check-breaking` over the landing range; `make check-vocabulary` (the
 vocabulary guard, seconds long) for every diff; `make check-python` and `make
 collect-check` for any diff that touches Python; and the bed lanes the diff
-reaches, `make coverage-bed` (the bed half of `make coverage`'s selection) and
+reaches, `make coverage-bed-unix` and `make coverage-bed-guests` (the bed half of
+`make coverage`'s selection, as [its two halves](#the-bed-half-in-two-halves)) and
 the diff's own bed lanes ([the class table](#gate-class-table) below has every
 column). The hostless matrix, `make docs` and `make check-ts` are not local
 tip lanes: CI runs them before anything lands, and `make nox-hostless` stays
@@ -841,7 +842,7 @@ example captures and the two capture scripts) also runs `make
 docs-captures-check`, a bed lane.
 
 **`BED_REACH`** (`bed_reach()` in `scripts/gate_scope.py`) decides whether
-the tip runs `make coverage-bed`. It holds
+the tip runs the bed half, `make coverage-bed-unix` and `make coverage-bed-guests`. It holds
 when the diff's classes include `src-leaf`, `escalate` or `full`;
 when a changed script is one the bed half runs on (`BED_SCRIPTS` in the same
 file: a script that a bed-half test module or a conftest above one imports,
@@ -864,8 +865,8 @@ runs the whole bed half, not a `make quick` over the module: coarser and
 longer, the price of one lane.
 
 The full gate is the commit column of an `escalate` or `full` commit: `make
-check-python`, `make check-ts` (together, `make check`), `make docs` and `make
-coverage-bed`, in that order, plus the diff's bed lanes. The lint, type and
+check-python`, `make check-ts` (together, `make check`), `make docs`, `make
+coverage-bed-unix` and `make coverage-bed-guests`, in that order, plus the diff's bed lanes. The lint, type and
 docs checks run first, so that run by hand a lint, type or docs failure costs minutes rather
 than the seven minutes the bed half takes to reach it. The tip never runs the full
 gate. Beyond the `escalate`
@@ -1187,7 +1188,7 @@ refuses and says which, as in:
 
 ```text
 gate-tip: refusing refs/heads/ssh-retry (3f9a1c2d4e5b) — its gate is not stamped on tree 7b0c91ae2d44 (range 9e1d4b7a0c33..3f9a1c2d4e5b):
-  make coverage-bed: no stamp
+  make coverage-bed-unix: no stamp
 run: make gate-tip   (on commit 3f9a1c2d4e5b), then push again.
 git push --no-verify skips this check; the local-gate status then stays absent and gate-admission holds the pull request's CI.
 ```
@@ -1585,14 +1586,42 @@ bed2 from outside its namespace, and tech1 from inside one.
 
 A bed serves a lane when its lab file declares every lab the lane's tests
 reach (`BED_GOAL_LABS` in `scripts/gate_scope.py`). A slim bed serves
-`stability-tunnel` and `kmodcov`. Every other bed lane also reaches the BusyBox
-guests, test4 or the chaos guest. `make gate-tip` on a bed runs the lanes it
+`coverage-bed-unix`, `stability-tunnel` and `kmodcov`. Every other bed lane also
+reaches the BusyBox guests, test4 or the chaos guest. `make gate-tip` on a bed runs the lanes it
 serves and leaves each other bed lane unstamped. It then ends with the line
 `gate-tip: deferred to another bed: <lanes>` and exit status 3 (`make` reports
 any recipe failure as 2), and publishes nothing. Run the same gate on a bed
 that serves the rest: it skips every lane already stamped.
 `uv run python scripts/beds.py table` prints each bed lane, its labs and the
 beds that serve it.
+
+(the-bed-half-in-two-halves)=
+#### The bed half in two halves
+
+`make coverage-bed` runs as two lanes, split by the labs their tests reach (#1769):
+
+- `make coverage-bed-unix` selects the bed half without `embedded` and
+  `bed_guests` items. It reaches only test1, test2 and test3, so a slim bed
+  serves it. It carries about 80% of the bed half's test time and its longest
+  serial group (`docker_e2e`), so its wall time is close to the whole lane's.
+- `make coverage-bed-guests` selects the `embedded` or `bed_guests` items: the
+  BusyBox guests, test4 and its Zephyr boards, and ubu2404. Only a full bed serves
+  it. Its longest serial group is `busybox_bed`, about three minutes.
+
+One is the other's complement within `M_COVERAGE_BED`, so together they select
+the bed half exactly, once (`tests/unit/test_lane_invariants.py` pins the
+spelling and a real collection). Each is stamped on its own, so a slim bed runs
+the unix half while tech1 runs another gate, and tech1 later runs only the guests
+half. `make coverage-bed` still runs both, under one lease.
+
+A bed test that reaches a guest outside the unix lab and is not `embedded`
+carries `bed_guests`. The BusyBox bed suite (by directory) and the guest rows of
+the generic host suites (by parameter value) are stamped in their conftests.
+Elsewhere, declare the mark by hand. At collection, `tests/_fixtures/bed_guests.py`
+refuses an unmarked bed test whose parameter ids, xdist groups or string
+constants name a host the tech1 lab file keeps out of the `unix` lab, and an
+unmarked bed module that names one anywhere. `make collect-check` runs it over
+the whole tree.
 
 Two gates share `dev`'s CPUs. Pass `COVERAGE_WORKERS` and
 `PYTEST_XDIST_AUTO_NUM_WORKERS` in the environment (half of `dev`'s CPUs
@@ -3080,9 +3109,9 @@ the e2e tests marked `integration` or `embedded`; the hostless e2e items are
 the small remainder): docker e2e 381, console e2e 344, integration/host 292,
 cov e2e 251, cli e2e 215, tunnel e2e 125, busybox_bed 101, link impair 97,
 host e2e 92, the rest under 70 each. `make coverage-bed`'s reports
-(`reports/junit/coverage-bed/` and `coverage-bed-serial/`) measure the bed
-half alone. An escalating commit therefore runs no hostless half locally either:
-its full gate ends with `make coverage-bed`; `make coverage-hostless` is the
+(`reports/junit/coverage-bed-unix/`, `coverage-bed-guests/` and their `-serial/`
+twins) measure the bed half alone. An escalating commit therefore runs no hostless half locally either:
+its full gate ends with the bed half's two lanes; `make coverage-hostless` is the
 by-hand certificate when you want one, and CI owns the hostless sessions and
 the fold.
 

@@ -610,7 +610,7 @@ SPECIAL_TREES = [
     # `probe-cut-sweep` job plus one by-hand pass; a change to it names the lane
     # as a working check, and no tip runs it.
     ("tests/cut_sweep/*", ["make stability-cut-sweep"], []),
-    # its items are integration-marked: the tip's `make coverage-bed` runs them
+    # its items are integration-marked: the tip's `make coverage-bed-guests` runs them
     ("tests/integration/busybox_bed/*", ["make coverage-unix"], []),
     (
         "tests/e2e/monitor/dashboard/test_replay_soak.py",
@@ -675,8 +675,12 @@ STATIC_LANES = ["make check-python", "make check-ts", "make docs"]
 """The full commit column's lanes that run no test suite: lint and types (Python, then
 TypeScript), then docs. Together the first two are `make check`; they are spelled apart
 because the tip stamps `check-python` and runs no TypeScript lane (CI's `check-ts` job does)."""
-TEST_SUITE_LANES = ["make coverage-bed"]
+TEST_SUITE_LANES = ["make coverage-bed-unix", "make coverage-bed-guests"]
 """The full commit column's lanes that run test suites; every static lane precedes them.
+
+They are the bed half of the coverage selection (`make coverage-bed` by hand), as its two
+halves by lab (#1769): two lanes, two stamps, so a slim bed runs the unix half while a
+full bed runs the guests half. The unix half comes first: any bed serves it.
 
 The hostless half (`tests_hostless-3.10` … `3.14`) is not here: it is the pull request's
 CI, which runs before the landing (#795). The local gate owns what CI cannot run: the bed
@@ -696,7 +700,8 @@ every tracked file. They run first, cheapest first, and the commit column emits 
 STATIC_GOALS = ["check-python", "collect-check"]
 """Tree-pure, hostless, stamped: the tip runs them for any Python-touching diff."""
 BED_GOALS = [
-    "coverage-bed",
+    "coverage-bed-unix",
+    "coverage-bed-guests",
     "conformance-bed",
     "stability-unix",
     "stability-tunnel",
@@ -706,14 +711,17 @@ BED_GOALS = [
     "chaos",
     "chaos-embedded",
 ]
-"""The lanes that take the bed lease, stamped: the tip runs the bed half (`coverage-bed`)
-when the diff reaches it (`bed_reach`), plus the diff's bed lanes and bed special rows."""
+"""The lanes that take the bed lease, stamped: the tip runs the bed half (its two halves,
+`coverage-bed-unix` and `coverage-bed-guests`) when the diff reaches it (`bed_reach`),
+plus the diff's bed lanes and bed special rows."""
 _UNIX, _BUSYBOX, _EMBEDDED, _CHAOS = "unix", "busybox", "embedded", "chaos"
 BED_GOAL_LABS: "dict[str, frozenset[str]]" = {
-    # integration + e2e: the unix pool, the BusyBox rows (no marker of their own), the
-    # Zephyr rows and test4 (test_embedded_coverage_e2e, test_templating_e2e), and
-    # ubu2404 for test_probe_netcat_guest
-    "coverage-bed": frozenset({_UNIX, _BUSYBOX, _EMBEDDED, _CHAOS}),
+    # the bed half without `embedded` and `bed_guests`: test1-3 alone, which
+    # tests/_fixtures/bed_guests.py holds at collection (#1769)
+    "coverage-bed-unix": frozenset({_UNIX}),
+    # the rest, beside the unix pool: the BusyBox rows and test4 and ubu2404 (all three
+    # marked `bed_guests`) and the Zephyr rows (marked `embedded`)
+    "coverage-bed-guests": frozenset({_UNIX, _BUSYBOX, _EMBEDDED, _CHAOS}),
     # tests/conformance/_bed.py: BED_LABS crossed, plus ubu2404 for the netcat contract
     "conformance-bed": frozenset({_UNIX, _BUSYBOX, _EMBEDDED, _CHAOS}),
     # test_host_stability_contract's BusyBox rows run beside the unix ones
@@ -1648,7 +1656,8 @@ def commands(scope: Scope, *, tip: bool, base: str, tip_rev: str = "HEAD") -> "l
 
     The tip: `make check-vocabulary` (:data:`ALWAYS_GOALS`) for any range that changes a
     path, then `make check-python` and `make collect-check` when :func:`static_reach` holds,
-    `make coverage-bed` when :func:`bed_reach` holds, the diff's bed lanes, and the special
+    the bed half's two lanes (`make coverage-bed-unix`, `make coverage-bed-guests`) when
+    :func:`bed_reach` holds, the diff's bed lanes, and the special
     rows' tip lines whose every goal is a bed goal. Nothing else runs locally at the tip:
     the hostless matrix, docs and TypeScript are the pull request's CI.
 

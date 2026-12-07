@@ -142,7 +142,7 @@ class TestGoals:
     @pytest.mark.parametrize(
         ("line", "expected"),
         [
-            ("make coverage-bed", ["coverage-bed"]),
+            ("make coverage-bed-unix", ["coverage-bed-unix"]),
             ("make check-ts test-ts", ["check-ts", "test-ts"]),
             ('make quick PATHS="tests/unit/x.py tests/unit/y.py"', ["quick"]),
             ("make check-breaking RANGE=abc..HEAD", ["check-breaking"]),
@@ -170,7 +170,7 @@ class TestGoals:
         assert not set(gt.LIVE_GOALS) & set(gt.STAMPED_GOALS)
         assert gt.is_live("make check-breaking RANGE=abc..HEAD")
         assert not gt.is_live("make check-python")
-        assert not gt.is_live("make coverage-bed")
+        assert not gt.is_live("make coverage-bed-unix")
 
     def test_a_stored_stamp_for_a_retired_goal_is_not_evidence(self, tmp_path):
         """A `make coverage` stamp written before the goal retired reads as unreadable."""
@@ -189,7 +189,7 @@ class TestGoals:
         path.write_text(json.dumps(stored))
         assert gt.read_stamp(path) is None
         assert gt.lookup(repo, root, tree, "make coverage").reason == "unreadable stamp"
-        path.write_text(json.dumps({**stored, "command": "make coverage-bed"}))
+        path.write_text(json.dumps({**stored, "command": "make coverage-bed-unix"}))
         assert gt.read_stamp(path) is not None, "the control: a known goal reads"
 
 
@@ -197,7 +197,9 @@ class TestKeysAndFiles:
     def test_a_stamp_file_with_a_measured_key_still_loads_and_the_key_is_dropped(self, tmp_path):
         repo, root = _repo(tmp_path), _store(tmp_path)
         tree = tree_hash(repo)
-        path = gt.write_stamp(root, tree=tree, key="make coverage-bed", base="b", checkout="/x")
+        path = gt.write_stamp(
+            root, tree=tree, key="make coverage-bed-unix", base="b", checkout="/x"
+        )
         data = json.loads(path.read_text())
         data["measured"] = {"schemas/support_matrix.json": "0" * 40}
         path.write_text(json.dumps(data))
@@ -205,14 +207,14 @@ class TestKeysAndFiles:
         assert stamp is not None
         assert not hasattr(stamp, "measured")
         fresh = gt.write_stamp(
-            root, tree="e" * 40, key="make coverage-bed", base="b", checkout="/x"
+            root, tree="e" * 40, key="make coverage-bed-unix", base="b", checkout="/x"
         )
         assert "measured" not in json.loads(fresh.read_text())
 
     def test_the_only_promotion_is_the_carry(self):
         stamp = gt.Stamp(
             tree="a" * 40,
-            command="make coverage-bed",
+            command="make coverage-bed-unix",
             base="b" * 40,
             written_at="now",
             checkout="/x",
@@ -263,12 +265,12 @@ class TestKeysAndFiles:
 
     def test_a_malformed_stamp_is_unreadable_not_evidence(self, tmp_path):
         root = _store(tmp_path)
-        path = gt.stamp_path(root, "t" * 40, "make coverage-bed")
+        path = gt.stamp_path(root, "t" * 40, "make coverage-bed-unix")
         path.parent.mkdir(parents=True)
         good = {
             "format": 1,
             "tree": "t" * 40,
-            "command": "make coverage-bed",
+            "command": "make coverage-bed-unix",
             "base": "b" * 40,
             "written_at": "now",
             "checkout": "/x",
@@ -289,27 +291,32 @@ class TestKeysAndFiles:
             path.write_text(bad)
             assert gt.read_stamp(path) is None, bad
         repo = _repo(tmp_path)
-        assert gt.lookup(repo, root, "t" * 40, "make coverage-bed").reason == "unreadable stamp"
+        assert (
+            gt.lookup(repo, root, "t" * 40, "make coverage-bed-unix").reason == "unreadable stamp"
+        )
         store = gt.load_store(root)
         assert store.stamps == []
         assert store.unreadable == [path]
 
     def test_an_unreadable_file_under_another_tree_is_named_not_no_stamp(self, tmp_path):
         repo, root = _repo(tmp_path), _store(tmp_path)
-        other = gt.stamp_path(root, "o" * 40, "make coverage-bed")
+        other = gt.stamp_path(root, "o" * 40, "make coverage-bed-unix")
         other.parent.mkdir(parents=True)
         other.write_text("{not json")
         assert (
-            gt.lookup(repo, root, tree_hash(repo), "make coverage-bed").reason == "unreadable stamp"
+            gt.lookup(repo, root, tree_hash(repo), "make coverage-bed-unix").reason
+            == "unreadable stamp"
         )
 
     def test_a_stamp_whose_command_is_not_the_key_is_a_mismatch(self, tmp_path):
         repo, root = _repo(tmp_path), _store(tmp_path)
-        path = gt.write_stamp(root, tree="t" * 40, key="make coverage-bed", base="b", checkout="/x")
+        path = gt.write_stamp(
+            root, tree="t" * 40, key="make coverage-bed-unix", base="b", checkout="/x"
+        )
         data = json.loads(path.read_text())
         data["command"] = "make kmodcov"  # a digest collision, or a hand edit
         path.write_text(json.dumps(data))
-        found = gt.lookup(repo, root, "t" * 40, "make coverage-bed")
+        found = gt.lookup(repo, root, "t" * 40, "make coverage-bed-unix")
         assert found.stamp is None
         assert found.reason.startswith("command mismatch")
         store = gt.load_store(root)
@@ -318,7 +325,7 @@ class TestKeysAndFiles:
         assert gt.find_stamp(repo, root, "t" * 40, "make kmodcov") is None, (
             "never evidence for the claimed key either"
         )
-        assert gt.invalidate(repo, root, "make coverage-bed", tree="t" * 40) == [path]
+        assert gt.invalidate(repo, root, "make coverage-bed-unix", tree="t" * 40) == [path]
         assert not path.exists()
 
     def test_a_misnamed_file_is_never_a_candidate_at_another_tree(self, tmp_path):
@@ -335,40 +342,46 @@ class TestKeysAndFiles:
         data = json.loads(path.read_text())
         data["command"] = "make kmodcov"
         path.write_text(json.dumps(data))
-        gt.write_stamp(root, tree=s_tree, key="make coverage-bed", base="b", checkout=str(repo))
+        gt.write_stamp(
+            root, tree=s_tree, key="make coverage-bed-unix", base="b", checkout=str(repo)
+        )
         _measure(repo, '{"as_of": "2026-10-16"}\n')
         _git(repo, "commit", "-qam", "next")
         t_tree = tree_hash(repo)
         assert gt.find_stamp(repo, root, t_tree, "make kmodcov") is None
-        assert gt.find_stamp(repo, root, t_tree, "make coverage-bed") is None, (
-            "the misnamed file is no candidate for coverage-bed"
+        assert gt.find_stamp(repo, root, t_tree, "make coverage-bed-unix") is None, (
+            "the misnamed file is no candidate for coverage-bed-unix"
         )
 
     def test_exact_evidence_wins_without_a_store_scan(self, tmp_path, monkeypatch):
         repo, root = _repo(tmp_path), _store(tmp_path)
         s_tree = tree_hash(repo)
         # another tree's stamp sits in the store: the exact hit must not read it
-        gt.write_stamp(root, tree=s_tree, key="make coverage-bed", base="b", checkout="/elsewhere")
+        gt.write_stamp(
+            root, tree=s_tree, key="make coverage-bed-unix", base="b", checkout="/elsewhere"
+        )
         _measure(repo, '{"as_of": "2026-10-16"}\n')
         _git(repo, "commit", "-qam", "next")
         t_tree = tree_hash(repo)
-        gt.write_stamp(root, tree=t_tree, key="make coverage-bed", base="b", checkout=str(repo))
+        gt.write_stamp(
+            root, tree=t_tree, key="make coverage-bed-unix", base="b", checkout=str(repo)
+        )
         reads = []
         real = gt._read_record
         monkeypatch.setattr(gt, "_read_record", lambda p: (reads.append(p), real(p))[1])
-        found = gt.lookup(repo, root, t_tree, "make coverage-bed")
+        found = gt.lookup(repo, root, t_tree, "make coverage-bed-unix")
         assert found.stamp is not None
         assert found.stamp.tree == t_tree
         assert found.stamp.checkout == str(repo)
         assert found.store is None, "no store was loaded"
-        assert reads == [gt.stamp_path(root, t_tree, "make coverage-bed")], "one read, no scan"
+        assert reads == [gt.stamp_path(root, t_tree, "make coverage-bed-unix")], "one read, no scan"
 
     def test_a_genuine_file_name_collision_is_a_command_mismatch(self, tmp_path, monkeypatch):
         repo, root = _repo(tmp_path), _store(tmp_path)
         monkeypatch.setattr(gt, "slug", lambda key: "collide")  # two known keys, one file name
         tree = tree_hash(repo)
         gt.write_stamp(root, tree=tree, key="make kmodcov", base="b", checkout=str(repo))
-        found = gt.lookup(repo, root, tree, "make coverage-bed")
+        found = gt.lookup(repo, root, tree, "make coverage-bed-unix")
         assert found.stamp is None
         assert (
             found.reason == "command mismatch (the file at the key's path records 'make kmodcov')"
@@ -379,37 +392,41 @@ class TestKeysAndFiles:
 
     def test_an_exact_path_stamp_that_claims_another_tree_is_not_evidence(self, tmp_path):
         repo, root = _repo(tmp_path), _store(tmp_path)
-        path = gt.write_stamp(root, tree="t" * 40, key="make coverage-bed", base="b", checkout="/x")
+        path = gt.write_stamp(
+            root, tree="t" * 40, key="make coverage-bed-unix", base="b", checkout="/x"
+        )
         data = json.loads(path.read_text())
         data["tree"] = "u" * 40
         path.write_text(json.dumps(data))
-        assert gt.find_stamp(repo, root, "t" * 40, "make coverage-bed") is None
+        assert gt.find_stamp(repo, root, "t" * 40, "make coverage-bed-unix") is None
 
 
 class TestSatisfies:
     def test_the_exact_tree(self, tmp_path):
         repo, root = _repo(tmp_path), _store(tmp_path)
         tree = tree_hash(repo)
-        gt.write_stamp(root, tree=tree, key="make coverage-bed", base="b", checkout=str(repo))
-        assert gt.find_stamp(repo, root, tree, "make coverage-bed") is not None
+        gt.write_stamp(root, tree=tree, key="make coverage-bed-unix", base="b", checkout=str(repo))
+        assert gt.find_stamp(repo, root, tree, "make coverage-bed-unix") is not None
 
     def test_a_matrix_only_commit_with_no_run_behind_it_inherits_nothing(self, tmp_path):
         repo, root = _repo(tmp_path), _store(tmp_path)
         gt.write_stamp(
             root,
             tree=tree_hash(repo),
-            key="make coverage-bed",
+            key="make coverage-bed-unix",
             base="b",
             checkout=str(repo),
         )
         _measure(repo, '{"as_of": "hand-edited"}\n')
         _git(repo, "commit", "-qam", "edit")
-        assert gt.find_stamp(repo, root, tree_hash(repo), "make coverage-bed") is None
+        assert gt.find_stamp(repo, root, tree_hash(repo), "make coverage-bed-unix") is None
 
     def test_another_trees_stamp_is_never_evidence_without_a_carry(self, tmp_path):
         repo, root = _repo(tmp_path), _store(tmp_path)
         s_tree = tree_hash(repo)
-        gt.write_stamp(root, tree=s_tree, key="make coverage-bed", base="b", checkout=str(repo))
+        gt.write_stamp(
+            root, tree=s_tree, key="make coverage-bed-unix", base="b", checkout=str(repo)
+        )
         gt.write_stamp(
             root,
             tree=s_tree,
@@ -419,7 +436,7 @@ class TestSatisfies:
         )
         (repo / "tests" / "unit" / "test_a.py").write_text("def test_a():\n    assert True\n")
         _git(repo, "commit", "-qam", "code")
-        assert gt.find_stamp(repo, root, tree_hash(repo), "make coverage-bed") is None
+        assert gt.find_stamp(repo, root, tree_hash(repo), "make coverage-bed-unix") is None
 
     def test_a_pruned_tree_is_unreadable_never_an_exception(self, tmp_path):
         repo, root = _repo(tmp_path), _store(tmp_path)
@@ -434,9 +451,12 @@ class TestSatisfies:
         assert found.stamp is None
         assert found.reason == "unreadable stamp"
         # the same with NO witness under the pruned tree: still unreadable, never "differs beyond"
-        gt.write_stamp(root, tree="e" * 40, key="make coverage-bed", base="b", checkout=str(repo))
+        gt.write_stamp(
+            root, tree="e" * 40, key="make coverage-bed-unix", base="b", checkout=str(repo)
+        )
         assert (
-            gt.lookup(repo, root, tree_hash(repo), "make coverage-bed").reason == "unreadable stamp"
+            gt.lookup(repo, root, tree_hash(repo), "make coverage-bed-unix").reason
+            == "unreadable stamp"
         )
 
     def test_a_different_path_list_names_both_bases(self, tmp_path):
@@ -474,7 +494,7 @@ class TestSatisfies:
     def test_a_miss_hands_back_the_store_it_was_given(self, tmp_path):
         repo, root = _repo(tmp_path), _store(tmp_path)
         given = gt.load_store(root)
-        found = gt.lookup(repo, root, tree_hash(repo), "make coverage-bed", store=given)
+        found = gt.lookup(repo, root, tree_hash(repo), "make coverage-bed-unix", store=given)
         assert found.stamp is None
         assert found.store is given
 
@@ -488,29 +508,29 @@ class TestSatisfies:
                 base="b",
                 checkout="/x",
             )
-            gt.write_stamp(root, tree=tree, key="make coverage-bed", base="b", checkout="/x")
+            gt.write_stamp(root, tree=tree, key="make coverage-bed-unix", base="b", checkout="/x")
         reads = []
         real = gt._read_record
         monkeypatch.setattr(gt, "_read_record", lambda p: (reads.append(p), real(p))[1])
-        gt.lookup(repo, root, tree_hash(repo), "make coverage-bed")
+        gt.lookup(repo, root, tree_hash(repo), "make coverage-bed-unix")
         assert len(reads) == 1 + 6, "the exact probe, then one read per stamp file, no re-reads"
 
     def test_lookup_reads_each_non_stamp_file_once(self, tmp_path, monkeypatch):
         repo, root = _repo(tmp_path), _store(tmp_path)
         tree = tree_hash(repo)
-        gt.write_red(root, tree="a" * 40, key="make coverage-bed", checkout="/x")
-        bad = gt.stamp_path(root, "b" * 40, "make coverage-bed")
+        gt.write_red(root, tree="a" * 40, key="make coverage-bed-unix", checkout="/x")
+        bad = gt.stamp_path(root, "b" * 40, "make coverage-bed-unix")
         bad.parent.mkdir(parents=True)
         bad.write_text("{bad")
         reads = []
         real = gt._read_record
         monkeypatch.setattr(gt, "_read_record", lambda p: (reads.append(p), real(p))[1])
-        gt.lookup(repo, root, tree, "make coverage-bed")
+        gt.lookup(repo, root, tree, "make coverage-bed-unix")
         assert sorted(reads) == sorted(
             [
-                gt.stamp_path(root, tree, "make coverage-bed"),
+                gt.stamp_path(root, tree, "make coverage-bed-unix"),
                 bad,
-                gt.stamp_path(root, "a" * 40, "make coverage-bed"),
+                gt.stamp_path(root, "a" * 40, "make coverage-bed-unix"),
             ]
         ), "the exact probe once, then each file once"
 
@@ -520,22 +540,28 @@ class TestInvalidate:
 
     def test_an_unreadable_file_at_the_keys_name_goes_too(self, tmp_path):
         repo, root = _repo(tmp_path), _store(tmp_path)
-        path = gt.stamp_path(root, "z" * 40, "make coverage-bed")
+        path = gt.stamp_path(root, "z" * 40, "make coverage-bed-unix")
         path.parent.mkdir(parents=True)
         path.write_text("{bad")
-        assert gt.invalidate(repo, root, "make coverage-bed", tree="z" * 40) == [path]
+        assert gt.invalidate(repo, root, "make coverage-bed-unix", tree="z" * 40) == [path]
         assert not path.exists()
 
     def test_a_pruned_trees_stamps_and_markers_for_the_key_go_whoever_wrote_them(self, tmp_path):
         repo, root = _repo(tmp_path), _store(tmp_path)
         gated = tree_hash(repo)
         gone = [
-            gt.write_stamp(root, tree="a" * 40, key="make coverage-bed", base="b", checkout="/x"),
-            gt.write_stamp(root, tree="b" * 40, key="make coverage-bed", base="b", checkout="/y"),
-            gt.write_red(root, tree="c" * 40, key="make coverage-bed", checkout="/y"),
+            gt.write_stamp(
+                root, tree="a" * 40, key="make coverage-bed-unix", base="b", checkout="/x"
+            ),
+            gt.write_stamp(
+                root, tree="b" * 40, key="make coverage-bed-unix", base="b", checkout="/y"
+            ),
+            gt.write_red(root, tree="c" * 40, key="make coverage-bed-unix", checkout="/y"),
         ]
         kept = gt.write_stamp(root, tree="a" * 40, key="make kmodcov", base="b", checkout="/x")
-        assert sorted(gt.invalidate(repo, root, "make coverage-bed", tree=gated)) == sorted(gone)
+        assert sorted(gt.invalidate(repo, root, "make coverage-bed-unix", tree=gated)) == sorted(
+            gone
+        )
         assert not any(p.exists() for p in gone)
         assert gt.read_stamp(kept) is not None, "another key is never touched"
 
@@ -574,8 +600,10 @@ class TestInvalidate:
         """#650: gating tree A from checkout X never deletes tree B's stamp from checkout Y."""
         repo, root = _repo(tmp_path), _store(tmp_path)
         a_tree, b_tree = tree_hash(repo), _live_tree(repo, "b")
-        peer = gt.write_stamp(root, tree=b_tree, key="make coverage-bed", base="b", checkout="/y")
-        assert gt.invalidate(repo, root, "make coverage-bed", tree=a_tree) == []
+        peer = gt.write_stamp(
+            root, tree=b_tree, key="make coverage-bed-unix", base="b", checkout="/y"
+        )
+        assert gt.invalidate(repo, root, "make coverage-bed-unix", tree=a_tree) == []
         assert gt.read_stamp(peer) is not None
 
     def test_gating_landing_c_keeps_landing_as_stamps_from_this_checkout(self, tmp_path):
@@ -583,30 +611,32 @@ class TestInvalidate:
         repo, root = _repo(tmp_path), _store(tmp_path)
         a_tree, c_tree = _live_tree(repo, "a"), tree_hash(repo)
         a_stamp = gt.write_stamp(
-            root, tree=a_tree, key="make coverage-bed", base="b", checkout="/x"
+            root, tree=a_tree, key="make coverage-bed-unix", base="b", checkout="/x"
         )
-        assert gt.invalidate(repo, root, "make coverage-bed", tree=c_tree) == []
+        assert gt.invalidate(repo, root, "make coverage-bed-unix", tree=c_tree) == []
         assert gt.read_stamp(a_stamp) is not None
 
     def test_the_gated_trees_own_stamp_stays_for_the_lanes_outcome_to_replace(self, tmp_path):
         repo, root = _repo(tmp_path), _store(tmp_path)
         u_tree = tree_hash(repo)
-        own = gt.write_stamp(root, tree=u_tree, key="make coverage-bed", base="b", checkout="/y")
-        assert gt.invalidate(repo, root, "make coverage-bed", tree=u_tree) == []
+        own = gt.write_stamp(
+            root, tree=u_tree, key="make coverage-bed-unix", base="b", checkout="/y"
+        )
+        assert gt.invalidate(repo, root, "make coverage-bed-unix", tree=u_tree) == []
         assert gt.read_stamp(own) is not None
 
     def test_an_unreadable_or_mismatched_file_under_another_tree_is_left_alone(self, tmp_path):
         repo, root = _repo(tmp_path), _store(tmp_path)
-        unreadable = gt.stamp_path(root, "b" * 40, "make coverage-bed")
+        unreadable = gt.stamp_path(root, "b" * 40, "make coverage-bed-unix")
         unreadable.parent.mkdir(parents=True)
         unreadable.write_text("{bad")
         mismatched = gt.write_stamp(
-            root, tree="c" * 40, key="make coverage-bed", base="b", checkout="/x"
+            root, tree="c" * 40, key="make coverage-bed-unix", base="b", checkout="/x"
         )
         data = json.loads(mismatched.read_text())
         data["command"] = "make kmodcov"
         mismatched.write_text(json.dumps(data))
-        assert gt.invalidate(repo, root, "make coverage-bed", tree=tree_hash(repo)) == []
+        assert gt.invalidate(repo, root, "make coverage-bed-unix", tree=tree_hash(repo)) == []
         assert unreadable.exists()
         assert mismatched.exists()
 
@@ -704,20 +734,20 @@ class TestRedMarker:
     def test_a_red_marker_is_neither_a_stamp_nor_unreadable(self, tmp_path):
         repo, root = _repo(tmp_path), _store(tmp_path)
         tree = tree_hash(repo)
-        path = gt.write_red(root, tree=tree, key="make coverage-bed", checkout="/x")
-        assert path == gt.stamp_path(root, tree, "make coverage-bed")
+        path = gt.write_red(root, tree=tree, key="make coverage-bed-unix", checkout="/x")
+        assert path == gt.stamp_path(root, tree, "make coverage-bed-unix")
         assert gt.read_stamp(path) is None
-        assert gt.exact_stamp(root, tree, "make coverage-bed") is None
+        assert gt.exact_stamp(root, tree, "make coverage-bed-unix") is None
         store = gt.load_store(root)
         assert (store.stamps, store.unreadable, store.mismatched) == ([], [], [])
         assert [(r.tree, r.command, r.checkout) for r in store.red] == [
-            (tree, "make coverage-bed", "/x")
+            (tree, "make coverage-bed-unix", "/x")
         ]
 
     def test_a_red_marker_records_the_base_the_lane_went_red_against(self, tmp_path):
         root = tmp_path / "store"
         path = gt.write_red(
-            root, tree="t" * 40, key="make coverage-bed", checkout="c", base="b" * 40
+            root, tree="t" * 40, key="make coverage-bed-unix", checkout="c", base="b" * 40
         )
         red = gt.read_entry(path)
         assert isinstance(red, gt.Red)
@@ -726,7 +756,7 @@ class TestRedMarker:
 
     def test_a_marker_without_a_base_still_reads_as_a_marker(self, tmp_path):
         path = gt.write_red(
-            tmp_path / "store", tree="t" * 40, key="make coverage-bed", checkout="c"
+            tmp_path / "store", tree="t" * 40, key="make coverage-bed-unix", checkout="c"
         )
         assert "base" not in json.loads(path.read_text())
         red = gt.read_entry(path)
@@ -735,7 +765,7 @@ class TestRedMarker:
 
     def test_a_marker_with_a_non_string_base_is_unreadable(self, tmp_path):
         path = gt.write_red(
-            tmp_path / "store", tree="t" * 40, key="make coverage-bed", checkout="c"
+            tmp_path / "store", tree="t" * 40, key="make coverage-bed-unix", checkout="c"
         )
         record = json.loads(path.read_text())
         record["base"] = 7
@@ -744,7 +774,7 @@ class TestRedMarker:
 
     def test_a_marker_with_a_null_base_reads_like_one_without(self, tmp_path):
         path = gt.write_red(
-            tmp_path / "store", tree="t" * 40, key="make coverage-bed", checkout="c"
+            tmp_path / "store", tree="t" * 40, key="make coverage-bed-unix", checkout="c"
         )
         record = json.loads(path.read_text())
         record["base"] = None
@@ -757,12 +787,14 @@ class TestRedMarker:
         repo, _bare_repo, base, _tip = _published_src(tmp_path)
         spy = _lease_spy(
             monkeypatch,
-            FakeRunner(statuses={"make coverage-bed": 1}),
+            FakeRunner(statuses={"make coverage-bed-unix": 1}),
             fg.scripted_gh([fg.GhReply([], stdout="{}")]),
         )
         opts = _options(repo, spy.runner, gh=spy.gh)
         assert gt.run(opts) == 1
-        path = gt.stamp_path(gt.stamps_root(repo, gt.STORE), tree_hash(repo), "make coverage-bed")
+        path = gt.stamp_path(
+            gt.stamps_root(repo, gt.STORE), tree_hash(repo), "make coverage-bed-unix"
+        )
         red = gt.read_entry(path)
         assert isinstance(red, gt.Red)
         assert red.base == base
@@ -771,7 +803,7 @@ class TestRedMarker:
         repo, _bare_repo, base, tip = _published_src(tmp_path)
         plan = gt.range_plan(repo, base, tip)
         assert plan.bed is True
-        assert "make coverage-bed" in plan.stamped
+        assert "make coverage-bed-unix" in plan.stamped
 
     def test_a_red_marker_never_promotes_to_another_tree(self, tmp_path):
         repo, root = _repo(tmp_path), _store(tmp_path)
@@ -984,15 +1016,15 @@ class TestRunner:
         budget = ("BED_LEASE_WAIT", "BED_LEASE_TTL", "BED_LEASE_DRAIN")
         for name in budget:
             monkeypatch.setenv(name, "9")
-        lines = ["make check-breaking RANGE=x..HEAD", "make coverage-bed", LANE]
+        lines = ["make check-breaking RANGE=x..HEAD", "make coverage-bed-unix", LANE]
         runner = FakeRunner()
         status, out, _ = _go(monkeypatch, repo, lines, runner)
-        assert runner.keys == ["make coverage-bed", LANE]
+        assert runner.keys == ["make coverage-bed-unix", LANE]
         for _cmd, _cwd, env in runner.calls:
             assert not {"MAKEFLAGS", "MFLAGS", "PYTEST_ADDOPTS", "BASE"} & set(env)
             assert not set(budget) & set(env)
         root, tree = gt.stamps_root(repo, gt.STORE), tree_hash(repo)
-        assert gt.exact_stamp(root, tree, "make coverage-bed") is not None
+        assert gt.exact_stamp(root, tree, "make coverage-bed-unix") is not None
         assert gt.exact_stamp(root, tree, LANE) is not None
         assert "\ngate-tip: 2 stamped, 0 already stamped, 1 live at push, 0 red\n" in out
         assert status == 0
@@ -1064,18 +1096,22 @@ class TestRunner:
         repo = _repo(tmp_path)
         root = gt.stamps_root(repo, gt.STORE)
         p_tree = _live_tree(repo, "peer")
-        _stamp(repo, "make coverage-bed", tree="a" * 40)  # a and b: trees no object store holds
-        _stamp(repo, "make coverage-bed", tree="b" * 40, promoted_from="a" * 40)
-        _stamp(repo, "make coverage-bed", tree=p_tree, checkout="/peer")
-        lines = [LANE, "make coverage-bed", "make quick-guards"]
-        runner = FakeRunner(statuses={"make coverage-bed": 1})
+        _stamp(
+            repo, "make coverage-bed-unix", tree="a" * 40
+        )  # a and b: trees no object store holds
+        _stamp(repo, "make coverage-bed-unix", tree="b" * 40, promoted_from="a" * 40)
+        _stamp(repo, "make coverage-bed-unix", tree=p_tree, checkout="/peer")
+        lines = [LANE, "make coverage-bed-unix", "make quick-guards"]
+        runner = FakeRunner(statuses={"make coverage-bed-unix": 1})
         status, out, _ = _go(monkeypatch, repo, lines, runner, force=True)
         assert status == 1
         store = gt.load_store(root)
-        assert [(s.tree, s.checkout) for s in store.stamps if s.command == "make coverage-bed"] == [
-            (p_tree, "/peer")
-        ], "the pruned trees' stamps go; the peer's stays"
-        assert [(r.tree, r.command) for r in store.red] == [(tree_hash(repo), "make coverage-bed")]
+        assert [
+            (s.tree, s.checkout) for s in store.stamps if s.command == "make coverage-bed-unix"
+        ] == [(p_tree, "/peer")], "the pruned trees' stamps go; the peer's stays"
+        assert [(r.tree, r.command) for r in store.red] == [
+            (tree_hash(repo), "make coverage-bed-unix")
+        ]
         assert "make quick-guards" not in runner.keys
         assert gt.exact_stamp(root, tree_hash(repo), LANE) is not None
         assert "RED (exit 1" in out
@@ -1174,16 +1210,16 @@ class TestRunner:
     def test_force_runs_the_bed_half_even_with_a_valid_lane_stamp(self, tmp_path, monkeypatch):
         repo = _repo(tmp_path)
         root = gt.stamps_root(repo, gt.STORE)
-        _stamp(repo, "make coverage-bed", checkout="/old")
+        _stamp(repo, "make coverage-bed-unix", checkout="/old")
         runner = FakeRunner()
-        status, _out, _ = _go(monkeypatch, repo, ["make coverage-bed"], runner, force=True)
+        status, _out, _ = _go(monkeypatch, repo, ["make coverage-bed-unix"], runner, force=True)
         assert status == 0
-        assert runner.keys == ["make coverage-bed"]
-        stamp = gt.exact_stamp(root, tree_hash(repo), "make coverage-bed")
+        assert runner.keys == ["make coverage-bed-unix"]
+        stamp = gt.exact_stamp(root, tree_hash(repo), "make coverage-bed-unix")
         assert stamp is not None
         assert stamp.checkout == str(repo)
         runner = FakeRunner()
-        status, out, _ = _go(monkeypatch, repo, ["make coverage-bed"], runner)
+        status, out, _ = _go(monkeypatch, repo, ["make coverage-bed-unix"], runner)
         assert (status, runner.calls) == (0, [])
         assert "already stamped" in out
 
@@ -1369,7 +1405,7 @@ class TestCensus:
             "conformance-bed",
             "kmodcov",
             "docs-captures-check",
-            "coverage-bed",
+            "coverage-bed-unix",
         ],
     )
     def test_a_stamped_goal_dropped_from_the_set_fails_the_census(self, monkeypatch, goal):
@@ -1547,7 +1583,7 @@ class TestTheOraclesLanes:
     def test_a_lane_the_oracle_started_requiring_is_no_stamp(self, tmp_path, monkeypatch):
         repo, _bare_repo, remote_sha, base_tip = _published(tmp_path)
         tip = _commit_file(repo, "schemas/unrowed.json", "{}\n", "unrowed")
-        assert "make coverage-bed" in gs.plan(repo, remote_sha, tip).stamped
+        assert "make coverage-bed-unix" in gs.plan(repo, remote_sha, tip).stamped
         _stamp_tip(repo, remote_sha, tip)
         assert base_tip != tip
         monkeypatch.setattr(gs, "TEST_SUITE_LANES", [*gs.TEST_SUITE_LANES, "make kmodcov"])
@@ -1632,7 +1668,7 @@ class TestReleaseCommits:
         plan = gs.plan(r.repo, r.remote_sha, r.tip)
         lanes = [m.lane for m in gt.missing_stamps(r.repo, plan)]
         assert "make check-python" in lanes
-        assert "make coverage-bed" in lanes
+        assert "make coverage-bed-unix" in lanes
 
 
 # ── Lane timings: what a gate costs, recorded in the stamp and printed as a table ───────
@@ -1969,7 +2005,7 @@ class TestTimings:
         assert 'JUNIT_DIR="$REPO/reports/junit"' in watcher
 
 
-BED = ["make check-breaking", "make check-python", "make coverage-bed", gs.STABILITY_UNIX]
+BED = ["make check-breaking", "make check-python", "make coverage-bed-unix", gs.STABILITY_UNIX]
 STATIC = ["make check-breaking", "make check-python", "make collect-check"]
 
 
@@ -2009,7 +2045,7 @@ class TestLease:
         assert spy.events == [
             "run make check-python",
             "acquire",
-            "run make coverage-bed",
+            "run make coverage-bed-unix",
             f"run {gs.STABILITY_UNIX}",
             "release",
             "gh api",
@@ -2017,7 +2053,7 @@ class TestLease:
 
     def test_a_bed_tip_whose_bed_lanes_are_stamped_never_calls_acquire(self, monkeypatch, tmp_path):
         repo, spy = _spied(monkeypatch, tmp_path)
-        for key in ("make coverage-bed", gs.STABILITY_UNIX):
+        for key in ("make coverage-bed-unix", gs.STABILITY_UNIX):
             _stamp(repo, key)
         status, _out, _ = _go(monkeypatch, repo, BED, spy.runner, gh=spy.gh)
         assert status == 0
@@ -2403,18 +2439,21 @@ class TestStatus:
             tip_sha="d" * 40,
             tree="e" * 40,
             live=[],
-            stamped=["make coverage-bed"],
+            stamped=["make coverage-bed-unix"],
             bed=True,
             classes=["src-leaf"],
         )
         lines = gt.refusal_lines(
-            plan, [gt.Missing("make coverage-bed", "no stamp")], ref="refs/heads/x", who="gate-tip"
+            plan,
+            [gt.Missing("make coverage-bed-unix", "no stamp")],
+            ref="refs/heads/x",
+            who="gate-tip",
         )
         assert lines[0] == (
             "gate-tip: refusing refs/heads/x (dddddddddddd) — its gate is not stamped on tree "
             "eeeeeeeeeeee (range cccccccccccc..dddddddddddd):"
         )
-        assert lines[1] == "  make coverage-bed: no stamp"
+        assert lines[1] == "  make coverage-bed-unix: no stamp"
         assert lines[2] == "run: make gate-tip   (on commit dddddddddddd), then push again."
         assert lines[3] == (
             "git push --no-verify skips this check; the local-gate status then stays absent "
@@ -2782,21 +2821,21 @@ def test_a_suspended_lane_is_printed_never_run_never_stamped_never_demanded(monk
     """gate_scope.SUSPENDED_LANES holds a lane back everywhere at once: the runner lists it as
     suspended with its reason and runs nothing for it, the gate goes green without its
     stamp, and the push check (`missing_stamps`) wants none."""
-    monkeypatch.setattr(gs, "SUSPENDED_LANES", {"make coverage-bed": "#985 test: held back"})
+    monkeypatch.setattr(gs, "SUSPENDED_LANES", {"make coverage-bed-unix": "#985 test: held back"})
     repo, _bare_repo, base, tip = _published_src(tmp_path)
     runner = FakeRunner()
     opts = _options(repo, runner)
     assert gt.run(opts) == 0
     ran = [FakeRunner.key(cmd) for cmd, _cwd, _env in runner.calls]
-    assert "make coverage-bed" not in ran, ran
+    assert "make coverage-bed-unix" not in ran, ran
     out = opts.out.getvalue()
-    assert "make coverage-bed … suspended (#985 test: held back)" in out, out
-    assert re.search(r"suspended\s+make coverage-bed$", out, re.MULTILINE), out
+    assert "make coverage-bed-unix … suspended (#985 test: held back)" in out, out
+    assert re.search(r"suspended\s+make coverage-bed-unix$", out, re.MULTILINE), out
     plan = gt.range_plan(repo, base, tip)
-    assert plan.suspended == ["make coverage-bed"]
+    assert plan.suspended == ["make coverage-bed-unix"]
     assert gt.missing_stamps(repo, plan) == []
     assert (
-        gt.stamp_path(gt.stamps_root(repo, gt.STORE), plan.tree, "make coverage-bed").exists()
+        gt.stamp_path(gt.stamps_root(repo, gt.STORE), plan.tree, "make coverage-bed-unix").exists()
         is False
     )
 
@@ -2939,7 +2978,7 @@ def test_the_base_is_the_remote_s_main_now_not_the_tracking_ref(monkeypatch, tmp
     opts = gt.Options(repo=repo, runner=FakeRunner())
     assert gt.pre_push(opts, _branch("refs/heads/x", c_sha)) == 1
     assert f"(range {a_sha[:12]}..{c_sha[:12]}):" in err.getvalue()
-    assert "  make coverage-bed: no stamp" in err.getvalue()
+    assert "  make coverage-bed-unix: no stamp" in err.getvalue()
 
 
 def test_a_multi_commit_push_demands_the_last_tree_only(tmp_path):
@@ -3350,7 +3389,7 @@ class TestReplay:
         assert gt.replays_to(case.repo, case.b0, tree0, case.b1) is None
 
 
-K = "make coverage-bed"
+K = "make coverage-bed-unix"
 
 
 def _at(path: Path, written_at: str) -> Path:
@@ -4057,6 +4096,16 @@ class TestAnotherBed:
     labs ``gate_scope.BED_GOAL_LABS`` names. A lane runs whole on one bed or not at all.
     """
 
+    # coverage-bed's halves (#1769): a slim bed runs the unix half and leaves the guests'
+    LINES = (
+        "make check-breaking",
+        "make check-python",
+        "make coverage-bed-unix",
+        "make coverage-bed-guests",
+        gs.STABILITY_UNIX,
+        "make kmodcov",
+    )
+
     @staticmethod
     def _slim(monkeypatch):
         monkeypatch.setattr("scripts.beds.bed_labs_of", lambda lab_file: ["unix"])
@@ -4066,31 +4115,38 @@ class TestAnotherBed:
     ):
         self._slim(monkeypatch)
         repo, spy = _spied(monkeypatch, tmp_path, replies=[])
-        lines = [*BED, "make kmodcov"]
+        lines = list(self.LINES)
         status, out, _ = _go(monkeypatch, repo, lines, spy.runner, gh=spy.gh)
         assert status == gt.EXIT_DEFERRED == 3
-        assert spy.events == ["run make check-python", "acquire", "run make kmodcov", "release"]
+        assert spy.events == [
+            "run make check-python",
+            "acquire",
+            "run make coverage-bed-unix",
+            "run make kmodcov",
+            "release",
+        ]
         assert spy.gh.calls == []
-        assert "make coverage-bed … left for another bed" in out
+        assert "make coverage-bed-guests … left for another bed" in out
         assert "has no busybox, chaos, embedded lab" in out
         assert "2 left for another bed" in out
         root, tree = gt.stamps_root(repo, gt.STORE), tree_hash(repo)
-        assert not gt.stamp_path(root, tree, "make coverage-bed").exists()
+        assert not gt.stamp_path(root, tree, "make coverage-bed-guests").exists()
         assert gt.stamp_path(root, tree, "make kmodcov").exists()
+        assert gt.stamp_path(root, tree, "make coverage-bed-unix").exists()
 
     def test_the_full_bed_then_runs_only_what_the_slim_bed_left(self, monkeypatch, tmp_path):
         self._slim(monkeypatch)
         repo, spy = _spied(monkeypatch, tmp_path, replies=[])
-        _go(monkeypatch, repo, [*BED, "make kmodcov"], spy.runner, gh=spy.gh)
+        _go(monkeypatch, repo, list(self.LINES), spy.runner, gh=spy.gh)
         monkeypatch.setattr(
             "scripts.beds.bed_labs_of", lambda lab_file: ["busybox", "chaos", "embedded", "unix"]
         )
         spy2 = _lease_spy(monkeypatch, FakeRunner(), fg.scripted_gh([fg.GhReply([], stdout="{}")]))
-        status, _out, _ = _go(monkeypatch, repo, [*BED, "make kmodcov"], spy2.runner, gh=spy2.gh)
+        status, _out, _ = _go(monkeypatch, repo, list(self.LINES), spy2.runner, gh=spy2.gh)
         assert status == 0
         assert spy2.events == [
             "acquire",
-            "run make coverage-bed",
+            "run make coverage-bed-guests",
             f"run {gs.STABILITY_UNIX}",
             "release",
             "gh api",
@@ -4100,7 +4156,7 @@ class TestAnotherBed:
         self._slim(monkeypatch)
         runner = FakeRunner(statuses={"make kmodcov": 1})
         repo, spy = _spied(monkeypatch, tmp_path, runner=runner)
-        status, _out, _ = _go(monkeypatch, repo, [*BED, "make kmodcov"], spy.runner, gh=spy.gh)
+        status, _out, _ = _go(monkeypatch, repo, list(self.LINES), spy.runner, gh=spy.gh)
         assert status == 1
 
     def test_the_last_line_names_the_lanes_left_for_a_queue_behind_make(
@@ -4108,18 +4164,18 @@ class TestAnotherBed:
     ):
         self._slim(monkeypatch)
         repo, spy = _spied(monkeypatch, tmp_path, replies=[])
-        _status, out, _ = _go(monkeypatch, repo, [*BED, "make kmodcov"], spy.runner, gh=spy.gh)
+        _status, out, _ = _go(monkeypatch, repo, list(self.LINES), spy.runner, gh=spy.gh)
         last = out.strip().splitlines()[-1]
-        assert last == f"gate-tip: {gt.DEFERRED_PREFIX}make coverage-bed {gs.STABILITY_UNIX}"
+        assert last == f"gate-tip: {gt.DEFERRED_PREFIX}make coverage-bed-guests {gs.STABILITY_UNIX}"
 
     def test_a_dry_run_names_the_lanes_another_bed_must_run(self, monkeypatch, tmp_path):
         self._slim(monkeypatch)
         repo, spy = _spied(monkeypatch, tmp_path, replies=[])
         status, out, _ = _go(
-            monkeypatch, repo, [*BED, "make kmodcov"], spy.runner, dry_run=True, gh=spy.gh
+            monkeypatch, repo, list(self.LINES), spy.runner, dry_run=True, gh=spy.gh
         )
         assert status == 1
-        assert "make coverage-bed … left for another bed" in out
+        assert "make coverage-bed-guests … left for another bed" in out
         assert "make kmodcov … missing" in out
         assert spy.events == []
 
@@ -4138,5 +4194,5 @@ class TestAnotherBed:
             "scripts.beds.bed_labs_of", lambda lab_file: reads.append(lab_file) or ["unix"]
         )
         repo, spy = _spied(monkeypatch, tmp_path, replies=[])
-        _go(monkeypatch, repo, [*BED, "make kmodcov"], spy.runner, gh=spy.gh)
+        _go(monkeypatch, repo, list(TestAnotherBed.LINES), spy.runner, gh=spy.gh)
         assert reads == [Path("lab.json")]

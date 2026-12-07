@@ -231,6 +231,8 @@ MAINTAINER_TARGETS = frozenset(
         "console-release-bed",
         "coverage",
         "coverage-bed",
+        "coverage-bed-guests",
+        "coverage-bed-unix",
         "coverage-embedded",
         "coverage-hostless",
         "coverage-hostless-fold",

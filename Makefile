@@ -9,7 +9,7 @@
 # on -j.
 .NOTPARALLEL:
 
-.PHONY: help quick quick-guards gate-scope gate-tip gate-status land lock-check check-vocabulary all ci nox nox-release budget-delta nox-full nox-unit nox-integration nox-unix nox-embedded nox-hostless validate validate-python validate-ts clean-dist dev build coverage coverage-stamp-start coverage-python coverage-unit coverage-integration coverage-unix coverage-embedded coverage-bed coverage-hostless coverage-hostless-fold coverage-ts coverage-ts-unit docs docs-lint docs-prose docs-html docs-inventories docs-media docs-captures docs-captures-check agent-skills doctest doctest-src typecheck typecheck-python typecheck-ts lint lint-python lint-ts lint-arch check check-python check-ts format format-python format-ts schema monitor-fixtures clean changelog release release-preflight release-tag release-campaign stability stability-unit stability-cut-sweep stability-unix stability-tunnel stability-embedded console-release-bed chaos chaos-embedded repeat vm-health lab-reachability qemu-restart console-logout bed-status bed-lease bed-release bed-reap import-snapshot api-snapshot check-api-snapshot check-api-teaching api-surface-report check-breaking profile unit-outliers browsers dashboard dashboard-all dashboard-soak busybox busybox-preflight busybox-cache busybox-drift conformance conformance-bed shell-transcripts kmodcov kmodcov-matrix release-kmodcov-matrix support-matrix web-install web web-dev test-ts wheel-check wheel-smoke check-api-keywords check-jsonnet-markers
+.PHONY: help quick quick-guards gate-scope gate-tip gate-status land lock-check check-vocabulary all ci nox nox-release budget-delta nox-full nox-unit nox-integration nox-unix nox-embedded nox-hostless validate validate-python validate-ts clean-dist dev build coverage coverage-stamp-start coverage-python coverage-unit coverage-integration coverage-unix coverage-embedded coverage-bed coverage-bed-unix coverage-bed-guests coverage-hostless coverage-hostless-fold coverage-ts coverage-ts-unit docs docs-lint docs-prose docs-html docs-inventories docs-media docs-captures docs-captures-check agent-skills doctest doctest-src typecheck typecheck-python typecheck-ts lint lint-python lint-ts lint-arch check check-python check-ts format format-python format-ts schema monitor-fixtures clean changelog release release-preflight release-tag release-campaign stability stability-unit stability-cut-sweep stability-unix stability-tunnel stability-embedded console-release-bed chaos chaos-embedded repeat vm-health lab-reachability qemu-restart console-logout bed-status bed-lease bed-release bed-reap import-snapshot api-snapshot check-api-snapshot check-api-teaching api-surface-report check-breaking profile unit-outliers browsers dashboard dashboard-all dashboard-soak busybox busybox-preflight busybox-cache busybox-drift conformance conformance-bed shell-transcripts kmodcov kmodcov-matrix release-kmodcov-matrix support-matrix web-install web web-dev test-ts wheel-check wheel-smoke check-api-keywords check-jsonnet-markers
 
 # git-cliff's conventional-commit census decides the bump by default (see
 # scripts/release_bump.py); BUMP= only RAISES it, never lowers it. Override
@@ -205,6 +205,15 @@ M_COVERAGE := not stability and not browser and not busybox and not conformance 
 # half by its own spelling and tests/unit/test_lane_invariants.py pins the
 # partition.
 M_COVERAGE_BED := (integration or embedded) and $(M_COVERAGE)
+# Its two halves (#1769), by lab: the unix half reaches only test1, test2 and test3,
+# so a slim bed (the unix lab alone) serves it; the guests half is every item that
+# reaches a guest outside the unix lab (`embedded`: the Zephyr boards; `bed_guests`:
+# the BusyBox guests, test4, ubu2404), which only a full bed has. One is the other's
+# complement within M_COVERAGE_BED, so together they select it exactly, once
+# (tests/unit/test_lane_invariants.py pins the spelling and a real collection);
+# tests/_fixtures/bed_guests.py fails an unmarked guest test at collection.
+M_COVERAGE_BED_UNIX := $(M_COVERAGE_BED) and not embedded and not bed_guests
+M_COVERAGE_BED_GUESTS := (bed_guests or embedded) and $(M_COVERAGE_BED)
 
 # The scoped per-commit lane (#566). Tier exclusions only: the legs spell
 # `serial_timing` like every other lane (parallel leg excludes it, the -n0
@@ -1218,13 +1227,34 @@ BROWSER_SHARD_ENV = $(if $(filter-out 1,$(BROWSER_WORKERS)),OTTO_BROWSER_SHARD=1
 # sits below the dist variables on purpose: Make expands a rule's
 # prerequisites when it reads the rule, so a variable defined later is empty
 # there (tests/unit/test_lane_invariants.py pins the order for every rule).
-coverage-bed: $(COVAPP_DIST) ## Run the bed half of `make coverage`'s selection (tests/integration and the e2e tests marked integration or embedded), uninstrumented, pass/fail: no floor, no stamp. Requires lab VMs. JUnit XML in reports/junit/coverage-bed/ and reports/junit/coverage-bed-serial/.
+coverage-bed: ## Run the bed half of `make coverage`'s selection (tests/integration and the e2e tests marked integration or embedded), uninstrumented, pass/fail: no floor, no stamp: both its halves, `coverage-bed-unix` then `coverage-bed-guests`, under one lease. Requires lab VMs. JUnit XML in reports/junit/coverage-bed-{unix,guests}{,-serial}/.
 	$(call bed_acquire,coverage-bed)
+	@$(MAKE) coverage-bed-unix $(call bed_fail)
+	@$(MAKE) coverage-bed-guests $(call bed_fail)
+	$(call bed_release)
+
+# The halves (#1769; the selection note is at M_COVERAGE_BED_UNIX). The gate runs
+# them as two lanes, so a slim bed runs the unix half while a full bed runs the
+# guests half; `make coverage-bed` runs both. Each keeps the whole lane's shape: the
+# covapp prerequisite (either half may hold the SPA test), its own lease and reap,
+# a parallel leg and its -n0 serial_timing twin.
+coverage-bed-unix: $(COVAPP_DIST) ## The unix half of `coverage-bed` (#1769): the bed-half tests that reach only test1, test2 and test3, which a slim bed serves. Uninstrumented, pass/fail. Requires lab VMs. JUnit XML in reports/junit/coverage-bed-unix/ and reports/junit/coverage-bed-unix-serial/.
+	$(call bed_acquire,coverage-bed-unix)
 	$(call bed_reap)
-	@$(SAY) "pytest: the bed half of the coverage selection (-n $(COVERAGE_WORKERS), no coverage)"
-	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "$(M_COVERAGE_BED) and not serial_timing" -n $(COVERAGE_WORKERS) --no-cov $(call junitxml,coverage-bed) $(call bed_fail)
+	@$(SAY) "pytest: the unix half of the bed selection (-n $(COVERAGE_WORKERS), no coverage)"
+	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "$(M_COVERAGE_BED_UNIX) and not serial_timing" -n $(COVERAGE_WORKERS) --no-cov $(call junitxml,coverage-bed-unix) $(call bed_fail)
 	@$(SAY) "pytest: serial_timing twin, -n0"
-	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "serial_timing and $(M_COVERAGE_BED)" -n0 --no-cov $(call junitxml,coverage-bed-serial) $(call bed_fail)
+	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "serial_timing and $(M_COVERAGE_BED_UNIX)" -n0 --no-cov $(call junitxml,coverage-bed-unix-serial) $(call bed_fail)
+	$(call bed_reap)
+	$(call bed_release)
+
+coverage-bed-guests: $(COVAPP_DIST) ## The guests half of `coverage-bed` (#1769): the bed-half tests marked `embedded` or `bed_guests` (BusyBox guests, test4 and its Zephyr boards, ubu2404), which only a full bed serves. Uninstrumented, pass/fail. Requires lab VMs. JUnit XML in reports/junit/coverage-bed-guests/ and reports/junit/coverage-bed-guests-serial/.
+	$(call bed_acquire,coverage-bed-guests)
+	$(call bed_reap)
+	@$(SAY) "pytest: the guests half of the bed selection (-n $(COVERAGE_WORKERS), no coverage)"
+	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "$(M_COVERAGE_BED_GUESTS) and not serial_timing" -n $(COVERAGE_WORKERS) --no-cov $(call junitxml,coverage-bed-guests) $(call bed_fail)
+	@$(SAY) "pytest: serial_timing twin, -n0"
+	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "serial_timing and $(M_COVERAGE_BED_GUESTS)" -n0 --no-cov $(call junitxml,coverage-bed-guests-serial) $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 
