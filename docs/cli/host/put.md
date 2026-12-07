@@ -77,9 +77,15 @@ if it is a regular file with one link. Then:
   refused. With `-r` the user creates the tree's directories with
   `mkdir -p`, so the ones created are theirs.
 
-Root changes the owner or mode of nothing outside its own directory, which is
-removed afterwards, whether the transfer succeeded, failed or was
-interrupted. Two files with the same name are refused rather than one
+Root changes the owner or mode of nothing outside its own directory. Once
+made, the directory is removed afterwards, whether the transfer succeeded,
+failed or was interrupted, as long as the removal finishes within the
+interrupt's teardown deadline (a second Ctrl-C, or the deadline running out,
+abandons it). The inbox is emptied by its owner first. If that fails (a
+refused `su`, or a directory its owner cannot remove), root removes the
+rest but never recurses into a directory someone else made: that one is
+left in `/tmp` and named in a warning. Nothing reaps `otto-xfer-root-*`
+directories later, so remove a leftover one by hand. Two files with the same name are refused rather than one
 overwriting the other.
 
 Every file is staged in `/tmp` on the way, so the transfer needs room there
