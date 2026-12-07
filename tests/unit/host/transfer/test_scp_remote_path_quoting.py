@@ -3,7 +3,7 @@
 asyncssh builds the remote command as ``b"scp -f " + path`` / ``b"scp -t " +
 path`` without quoting, and sshd runs that through the login shell. A space
 split the path in two and a ``;`` ran the rest as a command. The remote side is
-now quoted by :func:`~otto.host.transfer.scp.scp_remote_operand`, as nc, shell
+now quoted by ``otto.host.transfer.scp._scp_remote_operand``, as nc, shell
 and the chmod step already quote theirs, except for a leading ``~`` /
 ``~name``, which the shell still expands to a home directory.
 """
@@ -19,7 +19,7 @@ import asyncssh
 import pytest
 
 from otto.host.options import ScpOptions
-from otto.host.transfer.scp import ScpFileTransfer, scp_remote_operand
+from otto.host.transfer.scp import ScpFileTransfer, _scp_remote_operand
 from otto.utils import Status
 
 AWKWARD = [
@@ -115,16 +115,16 @@ HOSTILE_TAILS = ["a b.txt", "x;touch INJECTED", "$(id)", "-rf", "*.log", "$HOME"
     ],
 )
 def test_a_leading_tilde_stays_outside_the_quotes(remote: str, expected: str):
-    assert scp_remote_operand(remote) == expected
+    assert _scp_remote_operand(remote) == expected
 
 
 @pytest.mark.parametrize(
     "remote",
-    ["~$(id)/x", "~;touch x", "~-x/y", "~a b/c", "x/~/y", "-~/x", "~`id`"],
+    ["~$(id)/x", "~;touch x", "~-x/y", "~a b/c", "x/~/y", "-~/x", "~`id`", "~\n", "~root\n"],
 )
 def test_a_tilde_that_is_not_a_plain_user_prefix_is_quoted_whole(remote: str):
     """Only ``~`` or ``~name`` followed by ``/`` or the end is left to the shell."""
-    sent = scp_remote_operand(remote)
+    sent = _scp_remote_operand(remote)
     words = shlex.split(sent)
     assert len(words) == 1
     assert words[0] in (remote, f"./{remote}")
@@ -138,7 +138,7 @@ def test_the_login_shell_reads_one_path_with_only_the_tilde_expanded(
 ):
     """What sshd's login shell makes of the operand: one word, home expanded, nothing else run."""
     home = tmp_path / "home"
-    sent = scp_remote_operand(prefix + tail)
+    sent = _scp_remote_operand(prefix + tail)
     out = subprocess.run(
         ["sh", "-c", f"printf '%s\n' {sent}"],
         cwd=tmp_path,

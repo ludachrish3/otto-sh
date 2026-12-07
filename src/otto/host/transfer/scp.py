@@ -43,7 +43,7 @@ from .unix_base import UnixFileTransfer
 
 _logger = logging.getLogger(__name__)
 
-_TILDE_PREFIX = re.compile(r"~(?:[A-Za-z_][A-Za-z0-9_.-]*)?(?=/|$)")
+_TILDE_PREFIX = re.compile(r"~(?:[A-Za-z_][A-Za-z0-9_.-]*)?(?=/|\Z)")
 """A leading ``~`` or ``~name`` the login shell expands to a home directory.
 
 ``name`` is a portable user name (letters, digits, ``_``, ``.``, ``-``, not
@@ -51,7 +51,7 @@ starting with ``-``), so the prefix holds no character the shell could split,
 run or expand further."""
 
 
-def scp_remote_operand(path: "Path | str") -> str:
+def _scp_remote_operand(path: "Path | str") -> str:
     """Quote a remote *path* for ``scp -f``/``scp -t``, leaving a leading ``~``/``~name`` bare.
 
     Over scp the login shell reads the remote path, and a leading ``~`` there
@@ -62,9 +62,9 @@ def scp_remote_operand(path: "Path | str") -> str:
     ``$(...)`` or glob in the rest is part of the name. A path with no such
     prefix is quoted whole.
 
-    >>> from otto.host.transfer.scp import scp_remote_operand
+    >>> from otto.host.transfer.scp import _scp_remote_operand
     >>> for path in ("~/a b", "~root", "/x/$(id)"):
-    ...     print(scp_remote_operand(path))
+    ...     print(_scp_remote_operand(path))
     ~/'a b'
     ~root
     '/x/$(id)'
@@ -234,7 +234,7 @@ class ScpFileTransfer(UnixFileTransfer):
     ``scp_options.max_concurrent_transfers``.
 
     The remote path (``get``'s source, ``put``'s destination) goes through
-    :func:`scp_remote_operand`: asyncssh appends it unquoted to
+    ``_scp_remote_operand``: asyncssh appends it unquoted to
     ``scp -f`` / ``scp -t``, and sshd runs that command through the login
     shell, so an unquoted space split it and a ``;`` ran the rest as a command.
     Quoted, it names the same file it names over sftp, nc and the shell
@@ -435,7 +435,7 @@ class ScpFileTransfer(UnixFileTransfer):
             )
             _logger.debug(f"{self._name}: SCP get {src} -> {dest_dir}")
             await asyncssh.scp(
-                (ssh_conn, scp_remote_operand(src)),
+                (ssh_conn, _scp_remote_operand(src)),
                 dest_dir,
                 progress_handler=_progress,
                 **self._scp_options._kwargs(),  # noqa: SLF001 — intra-package access to ScpOptions._kwargs
@@ -463,7 +463,7 @@ class ScpFileTransfer(UnixFileTransfer):
             _logger.debug(f"{self._name}: SCP put {src} -> {dest_dir}")
             await asyncssh.scp(
                 str(src),
-                (ssh_conn, scp_remote_operand(dest_dir)),
+                (ssh_conn, _scp_remote_operand(dest_dir)),
                 progress_handler=_progress,
                 **self._scp_options._kwargs(),  # noqa: SLF001 — intra-package access to ScpOptions._kwargs
             )
