@@ -463,6 +463,34 @@ def test_a_repair_failure_is_reported_as_failed(cell, doubles, lab, capsys):
     assert "bed-reap: failed edge: clear did not take on test1" in out
 
 
+def _hub_with_two_interfaces():
+    """tech1's shape: a hop-derived link with a bare hub end, on a hub declaring two."""
+    from tests.unit.link.test_resolve import BARE, _declaring
+
+    lab = _declaring(eth2="192.168.1.11", **{"bbeth-1350": "198.51.100.18"})
+    lab.hosts["test1"].ip = "10.10.201.11"
+    return lab, BARE
+
+
+def test_an_end_the_link_layer_cannot_place_is_no_reap_failure(capsys):
+    """#1771: ``repair_all`` counts the link as not repaired; the reap's sweep covers the end."""
+    lab, link = _hub_with_two_interfaces()
+    assert asyncio.run(bed_reap.repair_links(lab)) == []
+    out = capsys.readouterr().out
+    assert f"bed-reap: not placed, left to the qdisc sweep: {link.id}: " in out
+    assert "ambiguous interface" in out
+
+
+def test_an_unplaced_end_beside_a_host_that_does_not_answer_still_fails_the_reap(capsys):
+    lab, link = _hub_with_two_interfaces()
+    from tests.unit.link.test_resolve import _route_lookup_unanswered
+
+    _route_lookup_unanswered(lab.hosts["test2"])
+    (failure,) = asyncio.run(bed_reap.repair_links(lab))
+    assert failure.startswith(f"{link.id}: ")
+    assert "not placed" not in capsys.readouterr().out
+
+
 def test_an_unreachable_host_is_reported_and_the_others_are_reaped(cell, doubles, lab, capsys):
     doubles.unreachable = {"test1"}
     doubles.snapshots["test3"] = [_snap(staging=frozenset({"/tmp/otto-x"})), _snap()]
