@@ -17,18 +17,23 @@ otto --lab my_lab host router1 get /var/log/syslog /var/log/auth.log ./logs/
 ```
 Arguments mirror {doc}`put` — see its argument table.
 
-`--user root`, or `--user` naming a login with no direct credential, reads
-by elevating, as `put` does ({ref}`put-user-elevation`): root copies each
-source into a fresh directory only root can write (the login can reach
-into it but not list it), gives each copy to the login with mode 0600, and
-the login fetches it from there. A relative source is read from that user's home, a `--user` naming no
-account is refused even for an absolute source, and
-`-r` lists the tree as root, so a tree only root can read is fetched whole.
-The result is keyed by the sources as you typed them. The read is root's,
-not that user's: their own permissions are not checked, and a symbolic link
-is followed. A source that is not a regular file (a device, a FIFO) is
-refused, and two sources with the same name are refused rather than one
-overwriting the other.
+`--user root` whose own login is refused, or `--user` naming a login with no
+direct credential, reads by elevating, as `put` does
+({ref}`put-user-elevation`), and the read is *that user's*, with their
+permissions: `get --user alice /etc/shadow` fails as it would for alice. The
+user copies each source (a regular file only) into an inbox only they can
+write, inside a fresh directory only root can write (the login can reach into
+it but not list it), with `umask 077`, so no copy is ever readable by anyone
+else. Root then takes each copy out of the inbox, gives it to the login with
+mode 0600, and the login fetches it from there. `-r` lists the tree as that
+user.
+
+A relative source is read from that user's home, and a `--user` naming no
+account is refused even for an absolute source. The result is keyed by the
+sources as you typed them. A source that is not a regular file (a device, a
+FIFO) is refused, and two sources with the same name are refused rather than
+one overwriting the other. Every file is staged in `/tmp` on the way, so the
+transfer needs room there for it (often a `tmpfs`, held in memory).
 
 ```bash
 otto --lab my_lab host router1 get --user root /etc/shadow ./backup/

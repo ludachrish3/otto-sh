@@ -314,10 +314,12 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
             "`exec --user` reaches any login — direct creds authenticate on "
             "their own SSH connection; otherwise, and on a proxied or hooked "
             "host, it runs in a pooled shell opened as that user. "
-            "`put`/`get --user` reach root, or a user with no direct cred, by "
-            "moving the files as the login and elevating (sudo when the login "
-            "can use it, else su with root's password); any other user with a "
-            "direct cred is authenticated on their own SSH connection. Never "
+            "`put`/`get --user` act with that user's permissions: a user with "
+            "no direct cred, and root when root's own login is refused, are "
+            "reached by moving the files as the login and elevating (sudo when "
+            "the login can use it, else su with root's password); any other "
+            "user with a direct cred, root included, is authenticated on their "
+            "own SSH connection. Never "
             "over the `ftp` backend, which authenticates separately with "
             "its own credentials. `scp`, `sftp` and `nc` fan a batch out under "
             "`max_concurrent_transfers`; `shell` and `ftp` move one file at a "
@@ -424,6 +426,11 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
     """How each login reaches root for an elevated ``put``/``get --user``
     (:func:`~otto.host.elevated_transfer.transfer_elevation`), measured once
     per login and dropped by ``rebuild_connections``."""
+
+    _root_login_works: bool | None = field(default=None, init=False, repr=False)
+    """Whether root's own direct cred logs in, for ``put``/``get --user root``
+    (:func:`~otto.host.elevated_transfer.elevates_now`): ``None`` until asked,
+    dropped by ``rebuild_connections``."""
 
     _userland_cache: Userland | None = field(default=None, init=False, repr=False, compare=False)
     """Backing store for :meth:`_userland` — see there for why it is built on
@@ -564,6 +571,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         self._file_transfer = self._build_file_transfer()
         self._user_transfers = {}
         self._elevated_via = {}
+        self._root_login_works = None
 
     def _bridge_setup(self) -> BridgeSetup | None:
         """Return what ``otto login``'s bridge needs to run this host's hook, or ``None``."""
@@ -1179,13 +1187,14 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
     ) -> Result:
         """Transfer files from remote host to the local machine.
 
-        *user* reads as that user. ``root``, and a user with no direct cred,
-        are reached by elevating: root copies each source into a private
-        stage the login can read, and the login fetches it
-        (:mod:`~otto.host.elevated_transfer`); a relative source is read from
-        that user's home. Any other user is authenticated on a connection of
-        their own (spec 2026-09-01 §4), so the read happens with their
-        permissions.
+        *user* reads as that user, with their permissions. A user with no
+        direct cred, and ``root`` when root's own login is refused or it has
+        no cred, are reached by elevating: the user copies each source into a
+        private stage, root hands the copy to the login, and the login
+        fetches it (:mod:`~otto.host.elevated_transfer`); a relative source
+        is read from that user's home. Any other user, root with a working
+        login included, is authenticated on a connection of their own (spec
+        2026-09-01 §4).
 
         ``recursive`` transfers each directory among the sources as a tree;
         see :ref:`recursive-transfers`. ``concurrent`` bounds the files in
@@ -1202,7 +1211,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         src_files = self._as_sources(src_files)
         from . import elevated_transfer  # function-local: off the host import path
 
-        if user is not None and elevated_transfer.elevates(self, user):
+        if user is not None and await elevated_transfer.elevates_now(self, user):
             return await self._get_elevated(
                 src_files,
                 dest_dir,
@@ -1268,14 +1277,16 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         ``"0755"``, ``"0o755"``). It is applied in one batched ``chmod`` after
         the bytes land, whichever unix backend (scp/sftp/ftp/nc) carried them.
 
-        *user* lands the files as that user. ``root``, and a user with no
-        direct cred, are reached by elevating: the login uploads into a
-        private stage and root moves each file into place, then chowns it to
-        the user and their primary group and applies *mode*
-        (:mod:`~otto.host.elevated_transfer`); a relative *dest_dir* is in
-        that user's home, unless ``default_dest_dir`` is set. Any other user
-        is authenticated on a connection of their own (spec 2026-09-01 §4),
-        so the bytes land owned by them with no chown step.
+        *user* lands the files as that user, with their permissions. A user
+        with no direct cred, and ``root`` when root's own login is refused or
+        it has no cred, are reached by elevating: the login uploads into a
+        private stage, root hands each file to the user, and the user writes
+        it into place and applies *mode*; for root, root moves it into place
+        (:mod:`~otto.host.elevated_transfer`). A relative *dest_dir* is in
+        that user's home, unless ``default_dest_dir`` is set. Any other user,
+        root with a working login included, is authenticated on a connection
+        of their own (spec 2026-09-01 §4), so the bytes land owned by them
+        with no chown step.
 
         ``recursive`` transfers each directory among the sources as a tree;
         see :ref:`recursive-transfers`. ``concurrent`` bounds the files in
@@ -1293,7 +1304,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         dest_dir = self._resolve_dest(dest_dir)
         from . import elevated_transfer  # function-local: off the host import path
 
-        if user is not None and elevated_transfer.elevates(self, user):
+        if user is not None and await elevated_transfer.elevates_now(self, user):
             return await self._put_elevated(
                 src_files,
                 dest_dir,
@@ -1384,7 +1395,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
 
         The result is keyed by the sources as passed, a relative one included,
         though it is read from *user*'s home. A recursive get lists each tree as
-        root, so a tree only root can read is walked.
+        *user*, with their permissions.
         """
         from . import elevated_transfer  # function-local: off the host import path
         from .recursive_transfer import get_tree  # function-local: off the host import path
@@ -1401,9 +1412,9 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                 )
             return self._dry_run_transfer("GET", src_files, dest_dir)
         # Looked up even when every source is absolute: a --user naming no
-        # account is refused, as it is for a put.
-        home = (await elevated_transfer.account(self, user)).home
-        absolute = [elevated_transfer.against_home(p, home) for p in src_files]
+        # account is refused, as it is for a put, and the copies are made as them.
+        who = await elevated_transfer.account(self, user)
+        absolute = [elevated_transfer.against_home(p, who.home) for p in src_files]
         with SuppressCommandOutput(host=cast("Host", self)):
             if recursive:
                 result = await get_tree(
@@ -1413,18 +1424,18 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                     user=user,
                     show_progress=show_progress,
                     concurrent=concurrent,
-                    walk=elevated_transfer.walker(self),
+                    walk=elevated_transfer.walker(self, user),
                 )
             else:
                 result = await elevated_transfer.get(
                     self,
                     absolute,
                     dest_dir,
+                    user=user,
+                    who=who,
                     show_progress=show_progress,
                     concurrent=concurrent,
                 )
-        if absolute is src_files:
-            return result
         by_abs = result.value if isinstance(result.value, dict) else {}
         return aggregate_transfer(
             per_file={
@@ -1435,7 +1446,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
 
     @override
     async def _mkdir_all(self, paths: "list[Path]", *, user: str | None = None) -> Result:
-        """Create *paths*; for a user reached by elevating, as root and then theirs.
+        """Create *paths*; for a user reached by elevating, as that user (root's ``su`` to them).
 
         A recursive ``put(user=...)`` builds its skeleton here. A user who is
         authenticated as themselves runs ``mkdir -p`` as themselves
@@ -1443,7 +1454,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         """
         from . import elevated_transfer  # function-local: off the host import path
 
-        if user is not None and elevated_transfer.elevates(self, user):
+        if user is not None and await elevated_transfer.elevates_now(self, user):
             return await elevated_transfer.mkdir_all(self, paths, user=user)
         # Named, not super(): a slots dataclass is rebuilt, and super()'s cell names the old class.
         return await PosixFileOps._mkdir_all(self, paths, user=user)  # noqa: SLF001 — the inherited hook, named

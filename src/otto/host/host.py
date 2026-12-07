@@ -1364,11 +1364,12 @@ class Host(Protocol):
 
         ``user`` is accepted for interface uniformity with :meth:`put`.
         Containers ignore it — reads are ownership-indifferent, so there is
-        nothing to chown. Unix hosts honour it: ``root``, and a user with no
-        direct cred, are read by ELEVATING (root copies each source into a
-        private stage the login then fetches); any other user is
-        AUTHENTICATED on their own connection, so the read happens with their
-        permissions. Never over the ``ftp`` backend. Families with neither
+        nothing to chown. Unix hosts honour it, reading with that user's
+        permissions: a user with no direct cred, and ``root`` when root's own
+        login is refused, are read by ELEVATING (the user copies each source
+        into a private stage, root hands it to the login, the login fetches
+        it); any other user is AUTHENTICATED on their own connection. Never
+        over the ``ftp`` backend. Families with neither
         path refuse it loudly instead of silently ignoring it.
 
         Returns a :class:`~otto.result.Result` whose ``value`` is a
@@ -1429,10 +1430,12 @@ class Host(Protocol):
         failure fails the transfer loudly, per file. Any form ``chown``
         itself accepts is passed through verbatim: a name, a UID, or the
         ``UID:GID``/``name:group`` owner:group spelling. Unix hosts take a
-        login name: ``root``, and a user with no direct cred, are reached by
-        ELEVATING (the login uploads into a private stage, and root moves,
-        chowns and chmods each file); any other user is AUTHENTICATED on their
-        own connection, so the bytes land owned by them with no chown step.
+        login name and land with that user's permissions: a user with no
+        direct cred, and ``root`` when root's own login is refused, are
+        reached by ELEVATING (the login uploads into a private stage, root
+        hands each file to the user, and the user writes it into place; for
+        root, root moves it); any other user is AUTHENTICATED on their own
+        connection, so the bytes land owned by them with no chown step.
         Never over the ``ftp`` backend; a destination still relative after
         ``default_dest_dir`` resolution lands under *their* home. Host families with neither path
         refuse a non-``None`` ``user`` loudly rather than silently ignoring

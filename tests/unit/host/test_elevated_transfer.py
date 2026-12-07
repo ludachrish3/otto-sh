@@ -1,13 +1,15 @@
 """``put``/``get --user`` that elevate rather than authenticate (issue #1634).
 
-``--user root``, or a user with no direct cred, rides the login's connection
-and reaches the user through ONE simple root command at a time, inside a
-directory only root can write. These tests drive :class:`~otto.host.unix_host.UnixHost` with its two
+``--user root`` whose own login is refused, or a user with no direct cred,
+rides the login's connection and reaches the user by elevating: root's part
+as root, another user's part as them, inside a directory only root can write.
+These tests drive :class:`~otto.host.unix_host.UnixHost` with its two
 command entries (``run_own`` for root work, ``exec_own`` for the login's own
-commands) and the stage probe replaced by scripted fakes, and its shared
+commands) and the ``/tmp`` probe replaced by scripted fakes, and its shared
 transfer backend replaced, so every command otto would type is visible.
 """
 
+import asyncio
 import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -90,12 +92,9 @@ class Box:
         async def probe_ownership(
             h: Any, paths: list[Path], *, create: Any = None
         ) -> OwnershipProbe:
-            tmp, *stage = paths
+            assert create is None, "the login makes no stage of its own"
+            [tmp] = paths
             found = {tmp: PathOwnership(kind="directory", uid=0, mode=self.tmp_mode)}
-            if stage:
-                assert create == stage[0]
-                self.login_runs.append(f"mkdir -m 0700 {stage[0]}")
-                found[stage[0]] = PathOwnership(kind="directory", uid=1000, mode=0o700)
             return OwnershipProbe(uid=self.probe_uid, paths=found, unreadable=[])
 
         monkeypatch.setattr(elevated_transfer, "run_own", run_own)
@@ -108,25 +107,46 @@ class Box:
 
     def root_dir(self) -> str:
         """The directory root made for this call (``mkdir -m``, never ``-p``)."""
-        [made] = [c for c in self.roots() if c.startswith("mkdir -m 0")]
-        root_dir = made.split()[-1]
+        [made] = [c for c in self.roots() if c.startswith(_MAKE)]
+        root_dir = made.split()[-2]
         assert root_dir.startswith("/tmp/otto-xfer-root-")
         return root_dir
 
 
+_MAKE = f"sh -c {shlex.quote(elevated_transfer._MAKE_ROOT_DIR)} sh "
+
+
+def _make(root_dir: str, inbox_owner: int) -> str:
+    """Root making its directory and an inbox owned by *inbox_owner*."""
+    return f"{_MAKE}{root_dir} {inbox_owner}"
+
+
 def _mv(src: str, dst: str) -> str:
-    """The root move otto types: onto *dst*, never into a directory already there."""
-    return f"sh -c {shlex.quote(elevated_transfer._MOVE_ONTO)} sh {src} {dst}"
+    """The root move otto types for --user root: onto *dst*, never into a directory there."""
+    return f"mv -f -T -- {src} {dst}"
 
 
-def _take(src: str, dst: str) -> str:
-    """Root's rename out of the login's stage, keeping a regular file with one link only."""
-    return f"sh -c {shlex.quote(elevated_transfer._TAKE_OWN_FILE)} sh {src} {dst}"
+def _take(root_dir: str, name: str) -> str:
+    """Root's rename out of the inbox, keeping a regular file with one link only."""
+    return (
+        f"sh -c {shlex.quote(elevated_transfer._TAKE_OWN_FILE)} sh "
+        f"{root_dir}/in/{name} {root_dir}/{name}"
+    )
+
+
+def _as(user: str, command: str) -> str:
+    """*command* run as *user*: root's ``su`` to them."""
+    return f"su -s /bin/sh {user} -c {shlex.quote(command)}"
 
 
 def _cp(src: str, dst: str) -> str:
-    """The root copy otto types: a regular file only."""
+    """The copy otto types (as the named user): a regular file only, under umask 077."""
     return f"sh -c {shlex.quote(elevated_transfer._COPY_REGULAR)} sh {src} {dst}"
+
+
+def _write(src: str, dst: str) -> str:
+    """The user's write of a handed file onto its destination."""
+    return f"sh -c {shlex.quote(elevated_transfer._WRITE_ONTO)} sh {src} {dst}"
 
 
 def _staged_put(monkeypatch: pytest.MonkeyPatch, host: UnixHost) -> list[tuple[list[Path], Path]]:
@@ -157,8 +177,8 @@ def _src(tmp_path: Path, name: str = "f.txt") -> Path:
 
 
 class TestElevates:
-    def test_root_elevates_even_with_a_direct_root_cred(self):
-        """The issue's case: a root cred must not become an SSH login as root."""
+    def test_root_may_elevate_even_with_a_direct_root_cred(self):
+        """Whether it does is measured: root's own login is tried first."""
         host = _host(Cred(login=LOGIN, password="v"), Cred(login="root", password="r"))
         assert elevated_transfer.elevates(host, "root")
 
@@ -335,6 +355,15 @@ class TestElevatingWith:
             assert other._elevate("mv a b").command.endswith("sudo -S mv a b")
         assert host._elevate("mv a b").command.endswith("sudo -S mv a b")
 
+    def test_holds_the_host_itself_not_its_id(self):
+        """An ``id`` can be reused once a host is collected; the object cannot."""
+        host = _host()
+        with elevating_with(host, "su"):
+            forced = _FORCED_ELEVATION.get()
+            assert forced is not None
+            assert forced[0] is host
+        assert _FORCED_ELEVATION.get() is None
+
     def test_refuses_an_unknown_mechanism(self):
         with (
             pytest.raises(ValueError, match=r"no elevation mechanism 'doas'"),
@@ -344,25 +373,123 @@ class TestElevatingWith:
 
 
 # ---------------------------------------------------------------------------
+# --user root: root's own login first
+# ---------------------------------------------------------------------------
+
+
+def _refused_root_login(monkeypatch: pytest.MonkeyPatch, host: UnixHost) -> list[str]:
+    """Make root's own SSH login refused, as stock sshd refuses a root password."""
+    from otto.host._asyncssh import asyncssh
+
+    tried: list[str] = []
+
+    async def ssh_as(*, user: str) -> Any:
+        tried.append(user)
+        raise asyncssh.PermissionDenied("Permission denied")
+
+    monkeypatch.setattr(host._connections, "ssh_as", ssh_as)
+    return tried
+
+
+class TestRootLogin:
+    @pytest.mark.asyncio
+    async def test_a_working_root_login_is_used_as_it_is(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """A key-only root cred and a login with no sudo: root's own login carries it."""
+        host = _host(Cred(login=LOGIN, password="v"), Cred(login="root", password="r"))
+        box = Box()
+        box.install(monkeypatch, host)
+        direct: list[tuple[list[Path], Path]] = []
+
+        async def ssh_as(*, user: str) -> Any:
+            assert user == "root"
+            return object()
+
+        class Direct:
+            async def put_files(self, *, src_files, dest_dir, show_progress, mode, concurrent):
+                direct.append((list(src_files), dest_dir))
+                return Result(status=Status.Success)
+
+        monkeypatch.setattr(host._connections, "ssh_as", ssh_as)
+        monkeypatch.setattr(host, "_transfer_for", lambda user: Direct())
+        src = _src(tmp_path)
+
+        result = await host.put(src, Path("/usr/local"), user="root")
+
+        assert result.status is Status.Success, result.msg
+        assert direct == [([src], Path("/usr/local"))]
+        assert box.root_runs == []
+        assert host._root_login_works is True
+
+    @pytest.mark.asyncio
+    async def test_a_refused_root_login_elevates_and_is_asked_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        host = _host(Cred(login=LOGIN, password="v"), Cred(login="root", password="r"))
+        Box().install(monkeypatch, host)
+        _staged_put(monkeypatch, host)
+        tried = _refused_root_login(monkeypatch, host)
+
+        first = await host.put(_src(tmp_path), Path("/opt"), user="root")
+        second = await host.put(_src(tmp_path), Path("/opt"), user="root")
+
+        assert first.status is Status.Success, first.msg
+        assert second.status is Status.Success, second.msg
+        assert tried == ["root"]
+        assert host._root_login_works is False
+        host.rebuild_connections()
+        assert host._root_login_works is None
+
+    @pytest.mark.asyncio
+    async def test_an_unreachable_host_is_not_read_as_a_refused_root_login(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        host = _host(Cred(login=LOGIN, password="v"), Cred(login="root", password="r"))
+        box = Box()
+        box.install(monkeypatch, host)
+
+        async def ssh_as(*, user: str) -> Any:
+            raise ConnectionRefusedError("connection refused")
+
+        monkeypatch.setattr(host._connections, "ssh_as", ssh_as)
+        with pytest.raises(ConnectionRefusedError):
+            await host.put(_src(tmp_path), Path("/opt"), user="root")
+        assert box.root_runs == []
+        assert host._root_login_works is None
+
+    @pytest.mark.asyncio
+    async def test_no_root_cred_elevates_without_asking(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        host = _host()
+        Box().install(monkeypatch, host)
+        _staged_put(monkeypatch, host)
+
+        async def ssh_as(**_kw: Any) -> Any:
+            raise AssertionError("no root cred: nothing to log in with")
+
+        monkeypatch.setattr(host._connections, "ssh_as", ssh_as)
+        result = await host.put(_src(tmp_path), Path("/opt"), user="root")
+        assert result.status is Status.Success, result.msg
+
+
+# ---------------------------------------------------------------------------
 # put
 # ---------------------------------------------------------------------------
 
 
 class TestElevatedPut:
     @pytest.mark.asyncio
-    async def test_issue_1634_root_put_never_authenticates_as_root(
+    async def test_issue_1634_root_put_with_a_refused_root_login(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
-        """A root cred no longer opens an SSH connection as root: the login uploads, root moves."""
+        """The login uploads into root's inbox; root takes, owns and moves it."""
         host = _host(Cred(login=LOGIN, password="v"), Cred(login="root", password="r"))
         box = Box()
         box.install(monkeypatch, host)
         asked = _staged_put(monkeypatch, host)
-
-        async def no_ssh_as(**_kw: Any) -> Any:
-            raise AssertionError("put --user root authenticated as root")
-
-        monkeypatch.setattr(host._connections, "ssh_as", no_ssh_as)
+        _refused_root_login(monkeypatch, host)
         src = _src(tmp_path)
 
         result = await host.put(src, Path("/usr/local"), user="root")
@@ -370,41 +497,84 @@ class TestElevatedPut:
         assert result.status is Status.Success, result.msg
         assert result.value[src].value == Path("/usr/local/f.txt")
         assert host._user_transfers == {}
-        [(files, stage)] = asked
-        assert files == [src]
-        assert str(stage).startswith(f"/tmp/otto-xfer-{LOGIN}-")
         rd = box.root_dir()
+        assert asked == [([src], Path(rd) / "in")]
         assert box.roots() == [
-            f"mkdir -m 0700 -- {rd}",
-            _take(f"{stage}/f.txt", f"{rd}/f.txt"),
+            _make(rd, 1000),
+            _take(rd, "f.txt"),
             f"chown -h 0:0 -- {rd}/f.txt",
             _mv(f"{rd}/f.txt", "/usr/local/f.txt"),
             f"rm -rf -- {rd}",
         ], "taken into root's own directory, owned there, then moved: nothing else is chowned"
         assert all(m == "sudo" for c, s, m in box.root_runs if s)
-        assert box.login_runs[-1] == f"rm -rf {stage}"
+        assert box.login_runs == ["id -u root && id -g root && printf '%s\\n' ~root"], (
+            "the login makes and removes nothing of its own"
+        )
 
     @pytest.mark.asyncio
     async def test_mode_is_set_after_the_chown(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
-        """chown clears setuid, so the mode is set after it; both on the staged copies."""
+        """chown clears setuid, so the mode is set after it; both in root's directory."""
         host = _host()
         box = Box()
         box.install(monkeypatch, host)
         _staged_put(monkeypatch, host)
         a, b = _src(tmp_path, "a"), _src(tmp_path, "b")
 
-        result = await host.put([a, b], Path("/opt/bin"), user="alice", mode="4755")
+        result = await host.put([a, b], Path("/opt/bin"), user="root", mode="4755")
 
         assert result.status is Status.Success, result.msg
         rd = box.root_dir()
         assert box.roots()[3:-1] == [
-            f"chown -h 1001:1001 -- {rd}/a {rd}/b",
+            f"chown -h 0:0 -- {rd}/a {rd}/b",
             f"chmod 4755 -- {rd}/a {rd}/b",
             _mv(f"{rd}/a", "/opt/bin/a"),
             _mv(f"{rd}/b", "/opt/bin/b"),
         ]
+
+    @pytest.mark.asyncio
+    async def test_another_user_writes_the_file_into_place_as_themselves(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """Root only hands the file over; where it lands is up to alice's permissions."""
+        host = _host()
+        box = Box()
+        box.install(monkeypatch, host)
+        _staged_put(monkeypatch, host)
+        src = _src(tmp_path, "a")
+
+        result = await host.put(src, Path("/opt/bin"), user="alice", mode="4750")
+
+        assert result.status is Status.Success, result.msg
+        assert result.value[src].value == Path("/opt/bin/a")
+        rd = box.root_dir()
+        assert box.roots() == [
+            _make(rd, 1000),
+            _take(rd, "a"),
+            f"chmod 600 -- {rd}/a",
+            f"chown -h 1001:1001 -- {rd}/a",
+            _as("alice", _write(f"{rd}/a", "/opt/bin/a")),
+            _as("alice", "chmod 4750 -- /opt/bin/a"),
+            f"rm -rf -- {rd}",
+        ], "no root command names a path outside root's own directory"
+
+    @pytest.mark.asyncio
+    async def test_a_write_alice_may_not_make_is_that_files_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """``~alice/conf -> /etc/profile.d``: the write is alice's, so it is refused."""
+        host = _host()
+        box = Box(root_answers={"/home/alice/conf/a": ("sh: can't create: Permission denied", 1)})
+        box.install(monkeypatch, host)
+        _staged_put(monkeypatch, host)
+        a, b = _src(tmp_path, "a"), _src(tmp_path, "b")
+
+        result = await host.put([a, b], Path("conf"), user="alice", mode=0o644)
+
+        assert "writing it into /home/alice/conf as 'alice' failed" in result.value[a].msg
+        assert result.value[b].status is Status.Success
+        assert box.roots()[-2] == _as("alice", "chmod 644 -- /home/alice/conf/b")
 
     @pytest.mark.asyncio
     async def test_relative_destination_lands_in_the_users_home(
@@ -450,22 +620,15 @@ class TestElevatedPut:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         host = _host()
-        box = Box()
+        box = Box(root_answers={" /nope/a": ("mv: cannot overwrite directory", 1)})
         box.install(monkeypatch, host)
         _staged_put(monkeypatch, host)
         a, b = _src(tmp_path, "a"), _src(tmp_path, "b")
 
-        async def run_own(h: Any, cmd: str, *, sudo: bool = False, timeout: Any = None):
-            box.root_runs.append((cmd, sudo, None))
-            if "exec mv" in cmd and cmd.endswith("/a"):
-                return Results.collect(items=[_ok(cmd, "mv: cannot move: No such file", 1)])
-            return Results.collect(items=[_ok(cmd)])
-
-        monkeypatch.setattr(elevated_transfer, "run_own", run_own)
         result = await host.put([a, b], Path("/nope"), user="root")
 
         assert result.value[a].status is Status.Error
-        assert "moving it into /nope as root failed: mv: cannot move" in result.value[a].msg
+        assert "moving it into /nope as root failed: mv: cannot overwrite" in result.value[a].msg
         assert result.value[b].status is Status.Success
         assert any(c.endswith(" /nope/b") for c in box.roots())
 
@@ -474,7 +637,7 @@ class TestElevatedPut:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         host = _host()
-        box = Box(root_answers={"chown": ("chown: invalid group", 1)})
+        box = Box(root_answers={"chown -h 0:0": ("chown: invalid group", 1)})
         box.install(monkeypatch, host)
         _staged_put(monkeypatch, host)
         src = _src(tmp_path)
@@ -484,10 +647,10 @@ class TestElevatedPut:
         assert result.status is Status.Error
         msg = result.value[src].msg
         assert "chown to 'root' (0:0) failed, so it was not moved into /opt" in msg
-        assert not any(c.startswith("chmod") or "exec mv" in c for c in box.roots())
+        assert not any(c.startswith(("chmod", "mv ")) for c in box.roots())
 
     @pytest.mark.asyncio
-    async def test_a_failed_upload_keeps_its_verdict_and_the_stage_is_removed(
+    async def test_a_failed_upload_keeps_its_verdict_and_roots_directory_is_removed(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         host = _host()
@@ -506,8 +669,24 @@ class TestElevatedPut:
 
         assert result.value[src].msg == "scp: write failed"
         rd = box.root_dir()
-        assert box.roots() == [f"mkdir -m 0700 -- {rd}", f"rm -rf -- {rd}"]
-        assert box.login_runs[-1].startswith("rm -rf /tmp/otto-xfer-")
+        assert box.roots() == [_make(rd, 1000), f"rm -rf -- {rd}"]
+
+    @pytest.mark.asyncio
+    async def test_an_interrupted_put_still_removes_roots_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """The removal is held through the interrupt, then the interrupt goes on."""
+        host = _host()
+        box = Box()
+        box.install(monkeypatch, host)
+
+        async def put_files(**_kw: Any) -> Result:
+            raise asyncio.CancelledError
+
+        monkeypatch.setattr(host._file_transfer, "put_files", put_files)
+        with pytest.raises(asyncio.CancelledError):
+            await host.put(_src(tmp_path), Path("/opt"), user="root")
+        assert box.roots()[-1] == f"rm -rf -- {box.root_dir()}"
 
     @pytest.mark.asyncio
     async def test_an_untrusted_tmp_stages_nothing(
@@ -520,12 +699,13 @@ class TestElevatedPut:
         with pytest.raises(StagingRefusedError, match=r"sticky bit"):
             await host.put(_src(tmp_path), Path("/opt"), user="root")
         assert asked == []
+        assert box.roots() == []
 
     @pytest.mark.asyncio
     async def test_uploads_as_another_account_are_refused(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
-        """The stage is the login's: a backend uploading as someone else could not write it."""
+        """The inbox is the login's: a backend uploading as someone else could not write it."""
         host = _host(
             Cred(login=LOGIN, password="v", protocols=["telnet"]),
             Cred(login="sshuser", password="s", protocols=["ssh"]),
@@ -538,9 +718,14 @@ class TestElevatedPut:
 
     @pytest.mark.asyncio
     async def test_dry_run_contacts_nothing(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-        host = _host()
+        host = _host(Cred(login=LOGIN, password="v"), Cred(login="root", password="r"))
         box = Box()
         box.install(monkeypatch, host)
+
+        async def ssh_as(**_kw: Any) -> Any:
+            raise AssertionError("a dry run logs in as nobody")
+
+        monkeypatch.setattr(host._connections, "ssh_as", ssh_as)
         with active_context(dry_run=True):
             result = await host.put(_src(tmp_path), Path("rel"), user="root")
         assert result.status is Status.NotRun
@@ -548,12 +733,12 @@ class TestElevatedPut:
         assert box.login_runs == []
 
     @pytest.mark.asyncio
-    async def test_recursive_put_builds_the_skeleton_as_root_for_the_user(
+    async def test_recursive_put_builds_the_skeleton_as_the_user(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
+        """``mkdir -p`` as alice: what it creates is hers, missing parents included."""
         host = _host()
-        # The tree's root is already there (and keeps its owner); its sub is new.
-        box = Box(root_answers={"sh -c 'for p": ("y\nn\n", 0)})
+        box = Box()
         box.install(monkeypatch, host)
         _staged_put(monkeypatch, host)
         tree = tmp_path / "tree"
@@ -565,38 +750,17 @@ class TestElevatedPut:
 
         assert result.status is Status.Success, result.msg
         roots = box.roots()
-        assert roots[0].startswith("sh -c 'for p in")
-        assert roots[0].endswith(" sh /home/alice/app/tree /home/alice/app/tree/sub")
-        assert roots[1:3] == [
-            "mkdir -p -- /home/alice/app/tree /home/alice/app/tree/sub",
-            "chown -h 1001:1001 -- /home/alice/app/tree/sub",
-        ], "only the directory otto created changes owner"
-        assert any("exec mv" in c and c.endswith(" /home/alice/app/tree/sub/b") for c in roots)
-
-    @pytest.mark.asyncio
-    async def test_a_symlink_in_the_tree_is_refused_before_root_builds_through_it(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ):
-        """bob's ``~bob/tree -> /etc`` must not make root chown /etc or build under it."""
-        host = _host()
-        box = Box(root_answers={"sh -c 'for p": ("l\n", 0)})
-        box.install(monkeypatch, host)
-        _staged_put(monkeypatch, host)
-        tree = tmp_path / "tree"
-        tree.mkdir()
-        (tree / "a").write_text("a")
-
-        result = await host.put(tree, Path("/home/alice"), user="alice", recursive=True)
-
-        assert result.status is Status.Error
-        assert "is a symbolic link" in result.value[tree].msg
-        assert not any(c.startswith(("mkdir", "chown")) for c in box.roots())
+        assert roots[0] == _as("alice", "mkdir -p -- /home/alice/app/tree /home/alice/app/tree/sub")
+        assert not any(c.startswith("chown") and "/home/alice" in c for c in roots)
+        assert any(
+            c.startswith("su -s /bin/sh alice") and "/home/alice/app/tree/sub/b" in c for c in roots
+        )
 
     @pytest.mark.asyncio
     async def test_inside_as_user_is_refused_naming_it(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
-        """The stage would be the switched user's, which the login's upload cannot write."""
+        """The commands would run as the switched user while the login uploads."""
         host = _host()
         box = Box()
         box.install(monkeypatch, host)
@@ -607,24 +771,12 @@ class TestElevatedPut:
         assert box.login_runs == []
 
     @pytest.mark.asyncio
-    async def test_a_refused_stage_is_removed(
+    async def test_a_link_put_in_the_inbox_is_refused_before_root_touches_it(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
-        """The probe made the stage before /tmp was judged: it does not stay behind."""
+        """The inbox is the login's: root keeps only a regular file with one link from it."""
         host = _host()
-        box = Box(tmp_mode=0o777)
-        box.install(monkeypatch, host)
-        with pytest.raises(StagingRefusedError):
-            await host.put(_src(tmp_path), Path("/opt"), user="root")
-        assert box.login_runs[-1].startswith("rm -rf /tmp/otto-xfer-")
-
-    @pytest.mark.asyncio
-    async def test_a_link_swapped_into_the_stage_is_refused_before_root_touches_it(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ):
-        """The stage is the login's: root keeps only a regular file with one link from it."""
-        host = _host()
-        box = Box(root_answers={"find": ("/tmp/s/f.txt is not a regular file with one link", 3)})
+        box = Box(root_answers={"find": ("/tmp/r/in/f.txt is not a regular file with one link", 3)})
         box.install(monkeypatch, host)
         _staged_put(monkeypatch, host)
         src = _src(tmp_path)
@@ -633,7 +785,7 @@ class TestElevatedPut:
 
         assert result.status is Status.Error
         assert "root did not take it from the staging directory" in result.value[src].msg
-        assert not any(c.startswith(("chown", "chmod")) or "exec mv" in c for c in box.roots())
+        assert not any(c.startswith(("chown", "chmod", "mv ")) for c in box.roots())
         assert box.roots()[-1] == f"rm -rf -- {box.root_dir()}"
 
     @pytest.mark.asyncio
@@ -665,7 +817,7 @@ class TestElevatedPut:
         box.install(monkeypatch, host)
         _staged_put(monkeypatch, host)
 
-        result = await host.put(_src(tmp_path), Path("/opt"), user="root")
+        result = await host.put(_src(tmp_path), Path("/opt"), user="alice")
 
         assert result.status is Status.Success, result.msg
         assert box.roots()
@@ -678,6 +830,21 @@ class TestElevatedPut:
 # ---------------------------------------------------------------------------
 
 
+def _fetch_all(monkeypatch: pytest.MonkeyPatch, host: UnixHost) -> list[list[Path]]:
+    """Make the login's own fetch succeed for every file; return what it was asked."""
+    fetched: list[list[Path]] = []
+
+    async def get_files(*, src_files, dest_dir, show_progress, concurrent=True):
+        fetched.append(list(src_files))
+        return Result(
+            status=Status.Success,
+            value={f: Result(status=Status.Success, value=dest_dir / f.name) for f in src_files},
+        )
+
+    monkeypatch.setattr(host._file_transfer, "get_files", get_files)
+    return fetched
+
+
 class TestElevatedGet:
     @pytest.mark.asyncio
     async def test_root_get_copies_as_root_and_fetches_as_the_login(
@@ -686,18 +853,8 @@ class TestElevatedGet:
         host = _host(Cred(login=LOGIN, password="v"), Cred(login="root", password="r"))
         box = Box()
         box.install(monkeypatch, host)
-        fetched: list[list[Path]] = []
-
-        async def get_files(*, src_files, dest_dir, show_progress, concurrent=True):
-            fetched.append(list(src_files))
-            return Result(
-                status=Status.Success,
-                value={
-                    f: Result(status=Status.Success, value=dest_dir / f.name) for f in src_files
-                },
-            )
-
-        monkeypatch.setattr(host._file_transfer, "get_files", get_files)
+        _refused_root_login(monkeypatch, host)
+        fetched = _fetch_all(monkeypatch, host)
         shadow, rel = Path("/etc/shadow"), Path(".bashrc")
 
         result = await host.get([shadow, rel], tmp_path, user="root")
@@ -709,16 +866,45 @@ class TestElevatedGet:
         rd = box.root_dir()
         assert staged == [Path(rd) / "shadow", Path(rd) / ".bashrc"]
         assert box.roots() == [
-            f"mkdir -m 0711 -- {rd}",
-            _cp("/etc/shadow", f"{rd}/shadow"),
-            _cp("/root/.bashrc", f"{rd}/.bashrc"),
-            f"chown -h 1000 -- {rd}/shadow {rd}/.bashrc",
+            _make(rd, 0),
+            _cp("/etc/shadow", f"{rd}/in/shadow"),
+            _take(rd, "shadow"),
+            _cp("/root/.bashrc", f"{rd}/in/.bashrc"),
+            _take(rd, ".bashrc"),
             f"chmod 600 -- {rd}/shadow {rd}/.bashrc",
+            f"chown -h 1000 -- {rd}/shadow {rd}/.bashrc",
             f"rm -rf -- {rd}",
         ], "the copy keeps the source's mode, so the login (by UID) is given read of it"
         assert not any(c.startswith(("rm", "mkdir")) for c in box.login_runs), (
             "the login fetches from root's directory: it stages nothing of its own"
         )
+
+    def test_the_copy_is_never_readable_by_others(self):
+        """``cp`` keeps a 0644 source's mode: under umask 077 the copy is 0600 at most."""
+        assert elevated_transfer._COPY_REGULAR.startswith("umask 077; ")
+
+    @pytest.mark.asyncio
+    async def test_another_user_reads_with_their_own_permissions(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """``get --user alice /etc/shadow`` is alice's read, not root's."""
+        host = _host()
+        box = Box()
+        box.install(monkeypatch, host)
+        _fetch_all(monkeypatch, host)
+
+        result = await host.get(Path("/etc/hosts"), tmp_path, user="alice")
+
+        assert result.status is Status.Success, result.msg
+        rd = box.root_dir()
+        assert box.roots() == [
+            _make(rd, 1001),
+            _as("alice", _cp("/etc/hosts", f"{rd}/in/hosts")),
+            _take(rd, "hosts"),
+            f"chmod 600 -- {rd}/hosts",
+            f"chown -h 1000 -- {rd}/hosts",
+            f"rm -rf -- {rd}",
+        ]
 
     @pytest.mark.asyncio
     async def test_a_failed_copy_is_that_files_error(
@@ -727,23 +913,31 @@ class TestElevatedGet:
         host = _host()
         box = Box(root_answers={"sh /nope ": ("/nope is not a regular file", 3)})
         box.install(monkeypatch, host)
+        _fetch_all(monkeypatch, host)
 
-        async def get_files(*, src_files, dest_dir, show_progress, concurrent=True):
-            return Result(
-                status=Status.Success,
-                value={
-                    f: Result(status=Status.Success, value=dest_dir / f.name) for f in src_files
-                },
-            )
-
-        monkeypatch.setattr(host._file_transfer, "get_files", get_files)
         result = await host.get([Path("/nope"), Path("/etc/shadow")], tmp_path, user="root")
 
         assert (
-            "copying it as root failed: /nope is not a regular file"
+            "copying it as 'root' failed: /nope is not a regular file"
             in result.value[Path("/nope")].msg
         )
         assert result.value[Path("/etc/shadow")].status is Status.Success
+
+    @pytest.mark.asyncio
+    async def test_a_copy_root_will_not_take_is_that_files_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """alice swapped a link into her inbox: root refuses it, and hands nothing over."""
+        host = _host()
+        box = Box(root_answers={"find": ("is not a regular file with one link", 3)})
+        box.install(monkeypatch, host)
+        fetched = _fetch_all(monkeypatch, host)
+
+        result = await host.get(Path("/etc/hosts"), tmp_path, user="alice")
+
+        assert "root did not take the copy" in result.value[Path("/etc/hosts")].msg
+        assert fetched == []
+        assert not any(c.startswith(("chmod", "chown")) for c in box.roots())
 
     @pytest.mark.asyncio
     async def test_two_sources_with_one_name_are_refused_not_overwritten(
@@ -752,23 +946,14 @@ class TestElevatedGet:
         host = _host()
         box = Box()
         box.install(monkeypatch, host)
-
-        async def get_files(*, src_files, dest_dir, show_progress, concurrent=True):
-            return Result(
-                status=Status.Success,
-                value={
-                    f: Result(status=Status.Success, value=dest_dir / f.name) for f in src_files
-                },
-            )
-
-        monkeypatch.setattr(host._file_transfer, "get_files", get_files)
+        _fetch_all(monkeypatch, host)
         a, b = Path("/a/log"), Path("/b/log")
         result = await host.get([a, b], tmp_path, user="root")
 
         assert result.value[a].status is Status.Success
         assert "has the same name as /a/log" in result.value[b].msg
         assert [c for c in box.roots() if "exec cp" in c] == [
-            _cp("/a/log", f"{box.root_dir()}/log")
+            _cp("/a/log", f"{box.root_dir()}/in/log")
         ]
 
     @pytest.mark.asyncio
@@ -799,34 +984,40 @@ class TestElevatedGet:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         host = _host()
-        box = Box(
-            root_answers={
-                "sh -c": ("t d\nd /root/cfg/sub\nf /root/cfg/sub/k\nn 2\n", 0),
-            }
-        )
+        box = Box(root_answers={"sh -c": ("t d\nd /root/cfg/sub\nf /root/cfg/sub/k\nn 2\n", 0)})
         box.install(monkeypatch, host)
 
         async def no_login_walk(_path: Any) -> Any:
             raise AssertionError("the tree was listed as the login")
 
         monkeypatch.setattr(host, "_walk_remote", no_login_walk)
-
-        async def get_files(*, src_files, dest_dir, show_progress, concurrent=True):
-            return Result(
-                status=Status.Success,
-                value={
-                    f: Result(status=Status.Success, value=dest_dir / f.name) for f in src_files
-                },
-            )
-
-        monkeypatch.setattr(host._file_transfer, "get_files", get_files)
+        _fetch_all(monkeypatch, host)
         result = await host.get(Path("cfg"), tmp_path, user="root", recursive=True)
 
         assert result.status is Status.Success, result.msg
         assert set(result.value) == {Path("cfg")}
         assert result.value[Path("cfg")].value[Path("sub/k")].status is Status.Success
-        assert box.roots()[0].startswith("sh -c ")
-        assert any(" sh /root/cfg/sub/k " in c for c in box.roots()[1:])
+        assert box.roots()[0].startswith("sh -c "), "the tree was listed as root"
+        assert any(" sh /root/cfg/sub/k " in c for c in box.roots())
+
+    @pytest.mark.asyncio
+    async def test_recursive_get_lists_as_the_user(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        host = _host()
+        box = Box(
+            root_answers={
+                "su -s": ("t d\nd /home/alice/cfg/sub\nf /home/alice/cfg/sub/k\nn 2\n", 0)
+            }
+        )
+        box.install(monkeypatch, host)
+        _fetch_all(monkeypatch, host)
+
+        result = await host.get(Path("cfg"), tmp_path, user="alice", recursive=True)
+
+        assert result.status is Status.Success, result.msg
+        assert box.roots()[0].startswith("su -s /bin/sh alice -c ")
+        assert "/home/alice/cfg" in box.roots()[0]
 
 
 class TestCapabilities:

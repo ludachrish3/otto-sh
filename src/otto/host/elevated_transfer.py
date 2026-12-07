@@ -1,28 +1,53 @@
 """Elevated ``put``/``get --user``: move as the login, reach the named user by elevating.
 
-``put``/``get`` with ``--user root``, or with a user who has no direct cred,
-never authenticate as that user (issue #1634): most sshd refuse root
-(``PermitRootLogin prohibit-password``), and a user without a direct cred has
-no ssh login at all. Instead the bytes ride the login's own connection
-(through the hop as usual), and ONE simple root command at a time does the
-rest, always inside a fresh directory only root can write
-(``/tmp/otto-xfer-root-<random>``, ``mkdir`` without ``-p``):
+``put``/``get`` with ``--user root`` whose own login does not work, or with a
+user who has no direct cred, never authenticate as that user (issue #1634):
+most sshd refuse root (``PermitRootLogin prohibit-password``), and a user
+without a direct cred has no ssh login at all. A root cred that DOES log in
+is used as it is (:func:`elevates_now`). Otherwise the bytes ride the login's
+own connection (through the hop as usual), and the rest is done by elevating:
+root's part as root, the named user's part as them (root's ``su`` to them),
+so a user other than root reads and lands files with their own permissions,
+as direct authentication would.
 
-- ``put``: the login uploads into its own private stage; root renames each
-  upload into root's directory and keeps it only as a regular file with one
-  link (a symlink or hard link swapped into the stage is refused), gives it
-  to the named user's UID and primary group (``chown -h``), applies
-  ``--mode`` (after the chown, so a setuid mode survives it), and only then
-  moves it into place (``mv -f``). Root changes the owner or mode of nothing
-  outside its own directory, so neither the login nor a destination the named
-  user controls can redirect it, and a failed chown or chmod leaves nothing at
-  the destination.
-- ``get``: root copies each source into its directory (mode 0711; ``cp``,
-  regular files only), gives each copy to the login's UID with mode 0600, and
-  the login fetches it from there. Results are keyed by the sources as
-  passed, as :meth:`~otto.host.docker_host.DockerContainerHost.get` keys its
-  own. Two sources with the same name (either verb) are refused: both would
-  land on one path.
+Every call works in a fresh directory root makes (``mkdir`` without ``-p``,
+so never one already there), ``/tmp/otto-xfer-root-<random>``, mode 0711,
+holding an inbox, ``in``, owned by whoever writes into it, mode 0700:
+
+- ``put``: the login uploads into the inbox. Root renames each upload out of
+  it into root's directory and keeps it only as a regular file with one link
+  (a symlink or hard link put in the inbox is refused). Then:
+
+  - for ``--user root``, root gives it root's UID and group (``chown -h``),
+    applies ``--mode`` (after the chown, so a setuid mode survives it), and
+    moves it into place (``mv -T``: onto the destination name, never into a
+    directory there);
+  - for any other user, root makes it theirs, mode 0600, and the user copies
+    it to the destination as themselves, then applies ``--mode`` as
+    themselves. Where it lands, and through which links, is decided by their
+    permissions, not root's.
+
+- ``get``: the named user copies each source (a regular file only) into the
+  inbox with ``umask 077``, so no copy is ever readable by anyone else; root
+  takes it out of the inbox as ``put`` does, gives it to the login's UID with
+  mode 0600, and the login fetches it from root's directory. Results are
+  keyed by the sources as passed, as
+  :meth:`~otto.host.docker_host.DockerContainerHost.get` keys its own. Two
+  sources with the same name (either verb) are refused: both would land on
+  one path.
+
+Root never chowns, chmods, moves or copies through a path anyone else
+controls, except ``--user root``'s final move, which is root's own landing,
+as a root login's would be. The directory is root's, in a root-owned sticky
+``/tmp``, so no other account can rename it or swap what it holds.
+
+**What is trusted.** The login is: it authored the upload, and a process
+running as the login can change the bytes it uploads (or a copy it fetches)
+until root takes them, which is no more than it could do by sending other
+bytes. It cannot point root at another file: root renames entries of the
+inbox only, and keeps a regular file with one link only. ``--user root``'s
+final move follows the destination's parent directories as root, as a root
+login's own upload would.
 
 **Which elevation** (:func:`transfer_elevation`): a declared
 ``userland_options.elevation`` is used as declared. Otherwise sudo is used
@@ -36,17 +61,19 @@ that is already root elevates with nothing. The choice applies to these transfer
 (:func:`~otto.host.privilege.elevating_with`): every other elevated command
 keeps :attr:`~otto.host.userland.Userland.elevation`.
 
-**The stages** are trusted only when ``/tmp`` is a root-owned sticky
-directory (the check docker staging makes,
-:func:`~otto.host.docker_host.probe_ownership`); ``put``'s login stage,
-``/tmp/otto-xfer-<login>-<random>``, must also be a directory the login owns
-with mode 0700. Both are removed when the call ends, success or not.
+**Staging** is trusted only when ``/tmp`` is a root-owned sticky directory
+(the check docker staging makes,
+:func:`~otto.host.docker_host.probe_ownership`). Every file passes through
+``/tmp``, so the transfer needs room there for it (often a tmpfs), and the
+last step is a copy or move across filesystems. Root's directory is removed
+when the call ends, success, failure or interrupt.
 
 **A relative destination** (or the default) lands in the named user's home,
 or under the host's ``default_dest_dir`` when that is set; a relative
 ``get`` source is read from the named user's home.
 """
 
+import logging
 import re
 import shlex
 import uuid
@@ -59,7 +86,7 @@ from ..result import CommandResult, Result
 from ..utils import Status
 from .connections import teardown_step
 from .errors import PasswordRefusedError, StagingRefusedError, UnsupportedOnUserlandError
-from .host import exec_own, refuse_declined_fact, run_own
+from .host import exec_own, is_dry_run, refuse_declined_fact, run_own
 from .identity import is_root
 from .privilege import elevating_with
 from .shell_quote import path_operand
@@ -70,6 +97,8 @@ if TYPE_CHECKING:
     from .recursive_transfer import RemoteListing
     from .unix_host import UnixHost
 
+logger = logging.getLogger(__name__)
+
 ROOT_ALREADY = "root"
 """:func:`transfer_elevation`'s answer when the login is root: nothing to elevate."""
 
@@ -77,9 +106,12 @@ _PROBE_TIMEOUT_S = 10.0
 """Seconds each ``sudo``/``su`` usability question may take, its one password answer included."""
 
 _LOGIN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9._-]*")
-"""A login name the shell's ``~name`` and ``id`` read as one account, and nothing else."""
+"""A login name the shell's ``~name``, ``id`` and ``su`` read as one account, and nothing else."""
 
-_STAGE_PREFIX = "/tmp/otto-xfer-"  # noqa: S108 — deliberate staging path, checked before use
+_ROOT_DIR_PREFIX = "/tmp/otto-xfer-root-"  # noqa: S108 — deliberate staging path, checked before use
+
+_INBOX = "in"
+"""The one entry of root's directory another account writes into."""
 
 _UNBOUNDED = float("inf")
 """A move, a copy or a tree walk takes as long as its data is large: no bound means anything."""
@@ -89,15 +121,52 @@ _METADATA_TIMEOUT_S = 120.0
 
 
 def elevates(host: "UnixHost", user: str | None) -> bool:
-    """Whether ``put``/``get --user`` *user* elevates instead of authenticating as them.
+    """Whether ``put``/``get --user`` *user* MAY elevate instead of authenticating as them.
 
     True for ``root``, and for a user with no direct cred of their own
     (:meth:`~otto.host.connections.ConnectionManager.has_direct_cred`). Any
-    other user keeps an SSH connection authenticated as them.
+    other user keeps an SSH connection authenticated as them. Whether a
+    root with a direct cred actually elevates is :func:`elevates_now`'s answer.
     """
     if user is None:
         return False
     return is_root(user) or not host._connections.has_direct_cred(user=user)  # noqa: SLF001 — intra-package: the host's own creds
+
+
+async def elevates_now(host: "UnixHost", user: str | None) -> bool:
+    """Whether this ``put``/``get --user`` *user* elevates: :func:`elevates`, measured for root.
+
+    ``--user root`` with a direct root cred logs in as root when that login
+    works, and elevates only when it is refused (``PermitRootLogin
+    prohibit-password`` with a password cred, a wrong password). Asked once
+    per host, by opening the root connection the direct transfer then uses,
+    and remembered until ``rebuild_connections``. A dry run asks nothing and
+    previews the elevated path. Any other failure to connect is raised.
+    """
+    if not elevates(host, user):
+        return False
+    connections = host._connections  # noqa: SLF001 — intra-package: the host's own creds
+    if not is_root(user or "") or not connections.has_direct_cred(user="root") or is_dry_run():
+        return True
+    works = host._root_login_works  # noqa: SLF001 — intra-package: the host's own cache
+    if works is None:
+        try:
+            await connections.ssh_as(user="root")
+        except Exception as exc:
+            # Function-local: off the host import path.
+            from .survey.login import classify_login_error
+
+            if classify_login_error(exc, who="root").state != "login-failed":
+                raise
+            logger.info(
+                f"{host.name}: root's own login was refused ({exc}); "
+                f"elevating through the login for --user root"
+            )
+            works = False
+        else:
+            works = True
+        host._root_login_works = works  # noqa: SLF001 — intra-package: the host's own cache
+    return not works
 
 
 def require_login_name(host: "UnixHost", user: str) -> None:
@@ -258,12 +327,29 @@ async def run_elevated(
     return ran[0]
 
 
+async def run_as(
+    host: "UnixHost", how: str, user: str, command: str, *, timeout: float = _METADATA_TIMEOUT_S
+) -> CommandResult:
+    """Run *command* as *user*: as root itself, else through root's ``su`` to them.
+
+    Root's ``su`` asks no password, and ``-s /bin/sh`` reaches an account
+    whose login shell is ``nologin`` all the same. *command* runs with
+    *user*'s permissions, as it would on their own login.
+    """
+    if is_root(user):
+        return await run_elevated(host, how, command, timeout=timeout)
+    require_login_name(host, user)
+    return await run_elevated(
+        host, how, f"su -s /bin/sh {user} -c {shlex.quote(command)}", timeout=timeout
+    )
+
+
 def _failure(ran: CommandResult) -> str:
     return ran.output.strip() or f"exited {ran.retcode}"
 
 
-def _refuse_split_accounts(host: "UnixHost") -> str:
-    """Return the login, refusing a host whose uploads would run as another account."""
+def _refuse_split_accounts(host: "UnixHost") -> None:
+    """Refuse a host whose uploads would run as another account than its commands."""
     connections = host._connections  # noqa: SLF001 — intra-package: the host's own creds
     login = connections.login_target
     protocol = connection_protocol(host.transfer) or host.term
@@ -274,68 +360,50 @@ def _refuse_split_accounts(host: "UnixHost") -> str:
             f"{host.name}: an elevated transfer stages files as the login, but its commands "
             f"run as {login!r} while {host.transfer} uploads as {uploads_as!r}"
         )
-    return login
-
-
-async def make_stage(host: "UnixHost") -> Path:
-    """Create this call's private stage as the login and verify it; return it.
-
-    Raises:
-        ~otto.host.errors.StagingRefusedError: ``/tmp`` or the stage cannot be
-            trusted, or uploads and commands run as different accounts.
-    """
-    from .docker_host import (  # function-local: off the host import path
-        _shared_tmp_problem,
-        probe_ownership,
-    )
-
-    login = _refuse_split_accounts(host)
-    stage = Path(f"{_STAGE_PREFIX}{login}-{uuid.uuid4().hex}")
-    tmp = stage.parent
-    probe = await probe_ownership(host, [tmp, stage], create=stage)
-    shared = _shared_tmp_problem(probe, tmp)
-    problem = probe.problem(stage, kind="directory", private=True)
-    if shared is None and problem is None:
-        return stage
-    if not probe.missing(stage) and probe.owned_directory_problem(stage) is None:
-        # The probe made it, and it is the login's own: take it away again.
-        await _remove_stage(host, stage)
-    if shared is not None:
-        raise StagingRefusedError(_untrusted_tmp(host, tmp, shared))
-    raise StagingRefusedError(f"{host.name}: the staging directory {stage}: {problem}")
-
-
-def _untrusted_tmp(host: "UnixHost", tmp: Path, why: str) -> str:
-    return (
-        f"{host.name}: {tmp} {why}, so another account could replace the staging "
-        f"directory root moves files through; otto stages nothing there"
-    )
 
 
 async def _trusted_tmp_uid(host: "UnixHost") -> int:
-    """Refuse an untrusted ``/tmp``; return the login's UID (``get`` makes no login stage)."""
+    """Refuse an untrusted ``/tmp``, or split upload accounts; return the login's UID."""
     from .docker_host import (  # function-local: off the host import path
         _shared_tmp_problem,
         probe_ownership,
     )
 
     _refuse_split_accounts(host)
-    tmp = Path(_STAGE_PREFIX).parent
+    tmp = Path(_ROOT_DIR_PREFIX).parent
     probe = await probe_ownership(host, [tmp])
     shared = _shared_tmp_problem(probe, tmp)
     if shared is not None:
-        raise StagingRefusedError(_untrusted_tmp(host, tmp, shared))
+        raise StagingRefusedError(
+            f"{host.name}: {tmp} {shared}, so another account could replace the staging "
+            f"directory root moves files through; otto stages nothing there"
+        )
     return probe.uid
 
 
-async def _make_root_dir(host: "UnixHost", how: str, mode: str) -> Path:
-    """Create a fresh directory as root (``mkdir -m``, no ``-p``: never one already there).
+_MAKE_ROOT_DIR = (
+    'mkdir -m 0711 -- "$1" || exit; '
+    'if mkdir -m 0700 -- "$1/in" && chown -h "$2" -- "$1/in"; then exit 0; fi; '
+    'rm -rf -- "$1"; exit 1'
+)
+"""Make root's directory ``$1`` (0711) and its inbox ``$1/in`` (0700, owned by UID ``$2``).
 
-    Root's chown, chmod, move and copy name only paths inside it, so no
+``mkdir`` without ``-p``: a path already there is refused, never reused.
+Half made is removed again."""
+
+
+async def _make_root_dir(host: "UnixHost", how: str, *, inbox_owner: int) -> Path:
+    """Create a fresh directory as root, with an inbox only *inbox_owner* (a UID) can write.
+
+    Root's chown, chmod, rename and move name only paths inside it, so no
     other account can swap what they reach.
     """
-    root_dir = Path(f"{_STAGE_PREFIX}root-{uuid.uuid4().hex}")
-    made = await run_elevated(host, how, f"mkdir -m {mode} -- {path_operand(root_dir)}")
+    root_dir = Path(f"{_ROOT_DIR_PREFIX}{uuid.uuid4().hex}")
+    made = await run_elevated(
+        host,
+        how,
+        f"sh -c {shlex.quote(_MAKE_ROOT_DIR)} sh {path_operand(root_dir)} {inbox_owner}",
+    )
     if not made.status.is_ok:
         raise StagingRefusedError(
             f"{host.name}: creating root's private directory {root_dir} failed: {_failure(made)}"
@@ -343,14 +411,15 @@ async def _make_root_dir(host: "UnixHost", how: str, mode: str) -> Path:
     return root_dir
 
 
-async def _remove_stage(host: "UnixHost", stage: Path) -> None:
-    with teardown_step(host.name, "staging-dir removal"):
-        await exec_own(host, f"rm -rf {path_operand(stage)}")
-
-
 async def _remove_root_dir(host: "UnixHost", how: str, root_dir: Path) -> None:
-    with teardown_step(host.name, "root staging-dir removal"):
-        await run_elevated(host, how, f"rm -rf -- {path_operand(root_dir)}")
+    """Remove root's directory, held through an interrupt: a ``get``'s copies must not stay."""
+    from ..lifecycle import compensate  # function-local: off the host import path
+
+    async def remove() -> None:
+        with teardown_step(host.name, "root staging-dir removal"):
+            await run_elevated(host, how, f"rm -rf -- {path_operand(root_dir)}")
+
+    await compensate(remove(), what=f"{host.name}: removing {root_dir}")
 
 
 def _flip_landed(per_file: "dict[Path, Result]", why: Callable[[Path], str]) -> None:
@@ -358,6 +427,11 @@ def _flip_landed(per_file: "dict[Path, Result]", why: Callable[[Path], str]) -> 
     for f, r in per_file.items():
         if r.status is Status.Success:
             per_file[f] = Result(status=Status.Error, msg=why(f))
+
+
+def _held(per_file: "dict[Path, Result]") -> list[Path]:
+    """Return the path of every entry still ``Success`` (each one's ``value``)."""
+    return [r.value for r in per_file.values() if r.status is Status.Success]
 
 
 def _same_names(files: list[Path], dest_dir: Path, verb: str) -> "dict[Path, Result]":
@@ -374,6 +448,16 @@ def _same_names(files: list[Path], dest_dir: Path, verb: str) -> "dict[Path, Res
         else:
             first[f.name] = f
     return clashes
+
+
+async def _take(host: "UnixHost", how: str, root_dir: Path, name: str) -> CommandResult:
+    """Rename the inbox's *name* into root's directory, keeping a regular file with one link."""
+    return await run_elevated(
+        host,
+        how,
+        f"sh -c {shlex.quote(_TAKE_OWN_FILE)} sh "
+        f"{path_operand(root_dir / _INBOX / name)} {path_operand(root_dir / name)}",
+    )
 
 
 async def put(
@@ -400,27 +484,22 @@ async def put(
     sending = [f for f in files if f not in per_file]
     how = await transfer_elevation(host)
     who = await account(host, user)
-    stage = await make_stage(host)
-    root_dir: Path | None = None
+    login_uid = await _trusted_tmp_uid(host)
+    root_dir = await _make_root_dir(host, how, inbox_owner=login_uid)
     try:
-        root_dir = await _make_root_dir(host, how, "0700")
-        staged = await host.put(sending, stage, show_progress=show_progress, concurrent=concurrent)
+        staged = await host.put(
+            sending, root_dir / _INBOX, show_progress=show_progress, concurrent=concurrent
+        )
         entries = staged.value if isinstance(staged.value, dict) else {}
         for f in sending:
             entry = entries.get(f, Result(status=Status.Error, msg=staged.msg or "staging failed"))
             if entry.status is not Status.Success:
                 per_file[f] = entry
                 continue
-            # Root takes the upload out of the login's stage first (a rename,
-            # so nothing is read), and only a regular file with no other link
-            # is kept: a symlink or hard link swapped into the stage reaches
-            # nothing root changes next.
-            taken = await run_elevated(
-                host,
-                how,
-                f"sh -c {shlex.quote(_TAKE_OWN_FILE)} sh "
-                f"{path_operand(stage / f.name)} {path_operand(root_dir / f.name)}",
-            )
+            # A rename, so nothing is read; only a regular file with no other
+            # link is kept, so a link put in the inbox reaches nothing root
+            # changes next.
+            taken = await _take(host, how, root_dir, f.name)
             per_file[f] = (
                 Result(status=Status.Success, value=root_dir / f.name)
                 if taken.status.is_ok
@@ -430,58 +509,130 @@ async def put(
                     f"directory, so it was not moved into {dest_dir}: {_failure(taken)}",
                 )
             )
-        # Owner, then mode, in root's own directory: a chown clears
-        # setuid/setgid on most filesystems, so the mode set last is the one
-        # that sticks.
-        owner = f"{who.uid}:{who.gid}"
-        held = [r.value for r in per_file.values() if r.status is Status.Success]
-        if held:
-            ops = " ".join(path_operand(p) for p in held)
-            chown = await run_elevated(host, how, f"chown -h {owner} -- {ops}")
-            if not chown.status.is_ok:
-                _flip_landed(
-                    per_file,
-                    lambda f: (
-                        f"{f}: uploaded, but chown to {user!r} ({owner}) failed, so it was "
-                        f"not moved into {dest_dir}: {_failure(chown)}"
-                    ),
-                )
-        held = [r.value for r in per_file.values() if r.status is Status.Success]
-        if held and resolved_mode is not None:
-            chmod = await run_elevated(host, how, chmod_command(mode=resolved_mode, paths=held))
-            if not chmod.status.is_ok:
-                _flip_landed(
-                    per_file,
-                    lambda f: (
-                        f"{f}: uploaded, but setting mode 0o{resolved_mode:o} failed, so "
-                        f"it was not moved into {dest_dir}: {_failure(chmod)}"
-                    ),
-                )
-        for f, r in list(per_file.items()):
-            if r.status is not Status.Success:
-                continue
-            target = dest_dir / f.name
-            moved = await run_elevated(
-                host,
-                how,
-                f"sh -c {shlex.quote(_MOVE_ONTO)} sh "
-                f"{path_operand(root_dir / f.name)} {path_operand(target)}",
-                timeout=_UNBOUNDED,
-            )
-            per_file[f] = (
-                Result(status=Status.Success, value=target)
-                if moved.status.is_ok
-                else Result(
-                    status=Status.Error,
-                    msg=f"{f}: uploaded, but moving it into {dest_dir} as root failed: "
-                    f"{_failure(moved)}",
-                )
-            )
+        land = _land_as_root if is_root(user) else _land_as_user
+        await land(host, how, per_file, dest_dir, user=user, who=who, mode=resolved_mode)
         return aggregate_transfer(per_file={f: per_file[f] for f in files})
     finally:
-        if root_dir is not None:
-            await _remove_root_dir(host, how, root_dir)
-        await _remove_stage(host, stage)
+        await _remove_root_dir(host, how, root_dir)
+
+
+async def _land_as_root(
+    host: "UnixHost",
+    how: str,
+    per_file: "dict[Path, Result]",
+    dest_dir: Path,
+    *,
+    user: str,
+    who: Account,
+    mode: int | None,
+) -> None:
+    """Own, mode, then move each held file into *dest_dir*, all as root."""
+    # Owner, then mode, in root's own directory: a chown clears setuid/setgid
+    # on most filesystems, so the mode set last is the one that sticks.
+    owner = f"{who.uid}:{who.gid}"
+    held = _held(per_file)
+    if held:
+        ops = " ".join(path_operand(p) for p in held)
+        chown = await run_elevated(host, how, f"chown -h {owner} -- {ops}")
+        if not chown.status.is_ok:
+            _flip_landed(
+                per_file,
+                lambda f: (
+                    f"{f}: uploaded, but chown to {user!r} ({owner}) failed, so it was "
+                    f"not moved into {dest_dir}: {_failure(chown)}"
+                ),
+            )
+    held = _held(per_file)
+    if held and mode is not None:
+        chmod = await run_elevated(host, how, chmod_command(mode=mode, paths=held))
+        if not chmod.status.is_ok:
+            _flip_landed(
+                per_file,
+                lambda f: (
+                    f"{f}: uploaded, but setting mode 0o{mode:o} failed, so "
+                    f"it was not moved into {dest_dir}: {_failure(chmod)}"
+                ),
+            )
+    for f, r in list(per_file.items()):
+        if r.status is not Status.Success:
+            continue
+        target = dest_dir / f.name
+        moved = await run_elevated(
+            host,
+            how,
+            f"mv -f -T -- {path_operand(r.value)} {path_operand(target)}",
+            timeout=_UNBOUNDED,
+        )
+        per_file[f] = (
+            Result(status=Status.Success, value=target)
+            if moved.status.is_ok
+            else Result(
+                status=Status.Error,
+                msg=f"{f}: uploaded, but moving it into {dest_dir} as root failed: "
+                f"{_failure(moved)}",
+            )
+        )
+
+
+async def _land_as_user(
+    host: "UnixHost",
+    how: str,
+    per_file: "dict[Path, Result]",
+    dest_dir: Path,
+    *,
+    user: str,
+    who: Account,
+    mode: int | None,
+) -> None:
+    """Hand each held file to *user*, who writes it into *dest_dir* and sets *mode*."""
+    held = _held(per_file)
+    if held:
+        # Mode first, while root still owns the only way in: nobody but the
+        # user reads the copy once it is theirs.
+        ops = " ".join(path_operand(p) for p in held)
+        owner = f"{who.uid}:{who.gid}"
+        handed = await run_elevated(host, how, f"chmod 600 -- {ops}")
+        if handed.status.is_ok:
+            handed = await run_elevated(host, how, f"chown -h {owner} -- {ops}")
+        if not handed.status.is_ok:
+            _flip_landed(
+                per_file,
+                lambda f: (
+                    f"{f}: uploaded, but handing it to {user!r} ({owner}) failed, so it "
+                    f"was not written into {dest_dir}: {_failure(handed)}"
+                ),
+            )
+    landed: list[Path] = []
+    for f, r in list(per_file.items()):
+        if r.status is not Status.Success:
+            continue
+        target = dest_dir / f.name
+        wrote = await run_as(
+            host,
+            how,
+            user,
+            f"sh -c {shlex.quote(_WRITE_ONTO)} sh {path_operand(r.value)} {path_operand(target)}",
+            timeout=_UNBOUNDED,
+        )
+        if wrote.status.is_ok:
+            per_file[f] = Result(status=Status.Success, value=target)
+            landed.append(target)
+        else:
+            per_file[f] = Result(
+                status=Status.Error,
+                msg=f"{f}: uploaded, but writing it into {dest_dir} as {user!r} failed: "
+                f"{_failure(wrote)}",
+            )
+    if landed and mode is not None:
+        chmod = await run_as(host, how, user, chmod_command(mode=mode, paths=landed))
+        if not chmod.status.is_ok:
+            _flip_landed(
+                per_file,
+                lambda f: (
+                    f"{f}: written into {dest_dir} as {user!r}, but setting mode "
+                    f"0o{mode:o} failed: {_failure(chmod)}"
+                ),
+            )
 
 
 async def get(
@@ -489,52 +640,67 @@ async def get(
     files: list[Path],
     dest_dir: Path,
     *,
+    user: str,
+    who: Account,
     show_progress: bool,
     concurrent: bool,
 ) -> Result:
-    """Copy *files* (absolute) into root's own directory, hand them to the login, fetch them.
+    """Copy *files* (absolute) as *user* into root's directory, hand them to the login, fetch them.
 
-    The copies sit in a directory only root can list (mode 0711), each
-    owned by the login with mode 0600, so the login fetches them straight from
-    there and never writes anywhere root then reads. The result is keyed by
-    *files* as passed.
+    *user* (*who*) reads each source with their own permissions, into an
+    inbox only they can write, under ``umask 077``. Root takes each copy
+    out of the inbox into its own directory (mode 0711) and gives it to the
+    login, mode 0600, so the login fetches it straight from there and never
+    writes anywhere root then reads. The result is keyed by *files* as
+    passed.
     """
     how = await transfer_elevation(host)
     login_uid = await _trusted_tmp_uid(host)
     per_file = _same_names(files, dest_dir, "fetch")
-    root_dir = await _make_root_dir(host, how, "0711")
+    root_dir = await _make_root_dir(host, how, inbox_owner=who.uid)
     try:
         staged: list[Path] = []
         for f in files:
             if f in per_file:
                 continue
-            copy = root_dir / f.name
-            ran = await run_elevated(
+            ran = await run_as(
                 host,
                 how,
-                f"sh -c {shlex.quote(_COPY_REGULAR)} sh {path_operand(f)} {path_operand(copy)}",
+                user,
+                f"sh -c {shlex.quote(_COPY_REGULAR)} sh "
+                f"{path_operand(f)} {path_operand(root_dir / _INBOX / f.name)}",
                 timeout=_UNBOUNDED,
             )
-            if ran.status.is_ok:
-                staged.append(copy)
+            if not ran.status.is_ok:
+                per_file[f] = Result(
+                    status=Status.Error,
+                    msg=f"{f}: copying it as {user!r} failed: {_failure(ran)}",
+                )
+                continue
+            taken = await _take(host, how, root_dir, f.name)
+            if taken.status.is_ok:
+                staged.append(root_dir / f.name)
             else:
                 per_file[f] = Result(
-                    status=Status.Error, msg=f"{f}: copying it as root failed: {_failure(ran)}"
+                    status=Status.Error,
+                    msg=f"{f}: copied as {user!r}, but root did not take the copy: "
+                    f"{_failure(taken)}",
                 )
         if staged:
             ops = " ".join(path_operand(p) for p in staged)
-            handed = await run_elevated(host, how, f"chown -h {login_uid} -- {ops}")
+            # The copy keeps the source's mode, which may deny even its owner
+            # (a 0000 /etc/shadow): the login must be able to read its copy.
+            # Mode first, so it is never the login's with the source's mode.
+            handed = await run_elevated(host, how, f"chmod 600 -- {ops}")
             if handed.status.is_ok:
-                # cp keeps the source's mode, which may deny even its owner (a
-                # 0000 /etc/shadow): the login must be able to read its copy.
-                handed = await run_elevated(host, how, f"chmod 600 -- {ops}")
+                handed = await run_elevated(host, how, f"chown -h {login_uid} -- {ops}")
             if not handed.status.is_ok:
                 for f in files:
                     per_file.setdefault(
                         f,
                         Result(
                             status=Status.Error,
-                            msg=f"{f}: copied as root, but handing it to the login "
+                            msg=f"{f}: copied, but handing it to the login "
                             f"(UID {login_uid}) failed: {_failure(handed)}",
                         ),
                     )
@@ -553,70 +719,48 @@ async def get(
         await _remove_root_dir(host, how, root_dir)
 
 
-_EXISTS_EACH = (
-    'for p in "$@"; do if [ -L "$p" ]; then echo l; '
-    'elif [ -e "$p" ]; then echo y; else echo n; fi; done'
-)
-"""Prints ``l`` (a symbolic link), ``y`` (there) or ``n`` (absent) per argument, asked as root."""
-
 _TAKE_OWN_FILE = (
     'mv -f -- "$1" "$2" || exit; '
     'if [ -z "$(find "$2" -prune -type f -links 1)" ]; then '
     'echo "$1 is not a regular file with one link" >&2; exit 3; fi'
 )
-"""Rename ``$1`` (in the login's stage) to ``$2`` (in root's), keeping it only as a regular file.
+"""Rename ``$1`` (in the inbox) to ``$2`` (in root's directory), keeping it only as a regular file.
 
-``find -type f`` never follows a symbolic link, and ``-links 1`` refuses a
-hard link to some other file; whatever was refused is removed with root's
-directory."""
+The rename moves a symbolic link itself, never what it names; ``find -type
+f`` never follows one, and ``-links 1`` refuses a hard link to some other
+file. Whatever was refused is removed with root's directory."""
 
-_MOVE_ONTO = (
-    'if [ -d "$2" ]; then echo "$2 is a directory" >&2; exit 3; fi; exec mv -f -- "$1" "$2"'
-)
-"""Move ``$1`` onto ``$2``, never INTO a directory (or a link to one) already at ``$2``."""
+_WRITE_ONTO = 'exec cat -- "$1" > "$2"'
+"""Write ``$1``'s bytes onto ``$2``, as the user: a directory at ``$2`` is refused by the shell.
+
+An existing file keeps its owner and mode, as an upload onto it would."""
 
 _COPY_REGULAR = (
+    "umask 077; "
     'if [ ! -f "$1" ]; then echo "$1 is not a regular file" >&2; exit 3; fi; exec cp -- "$1" "$2"'
 )
-"""Copy ``$1`` to ``$2`` only when it is a regular file: no device or FIFO is read forever."""
+"""Copy ``$1`` to ``$2`` only when it is a regular file: no device or FIFO is read forever.
+
+``umask 077``: the copy is never readable by anyone but its maker, whatever
+the source's mode."""
 
 
 async def mkdir_all(host: "UnixHost", paths: list[Path], *, user: str) -> Result:
-    """Create *paths* (absolute) as root and give the ones it created to *user*.
+    """Create *paths* (absolute) as *user*: a recursive put's skeleton (``mkdir -p``).
 
-    A recursive put's skeleton. A directory that was already there keeps its
-    owner, as it does when a direct-cred user runs ``mkdir -p``.
+    Run with *user*'s permissions, so the directories otto creates, missing
+    parents included, are theirs, and one already there keeps its owner, as
+    when a direct-cred user runs ``mkdir -p``.
     """
     if not paths:
         return Result(status=Status.Success)
     how = await transfer_elevation(host)
-    ops = " ".join(path_operand(p) for p in paths)
-    seen = await run_elevated(host, how, f"sh -c {shlex.quote(_EXISTS_EACH)} sh {ops}")
-    answers = seen.output.split()
-    if not seen.status.is_ok or len(answers) != len(paths):
-        return Result(
-            status=Status.Error,
-            msg=f"could not tell which directories already exist: {_failure(seen)}",
-        )
-    linked = [p for p, there in zip(paths, answers, strict=True) if there == "l"]
-    if linked:
-        return Result(
-            status=Status.Error,
-            msg=f"{linked[0]} is a symbolic link; root does not build a tree through one",
-        )
-    fresh = [p for p, there in zip(paths, answers, strict=True) if there == "n"]
-    made = await run_elevated(host, how, f"mkdir -p -- {ops}")
-    if not made.status.is_ok or is_root(user) or not fresh:
-        return Result(status=made.status, msg=made.output)
-    who = await account(host, user)
-    owned = await run_elevated(
-        host, how, f"chown -h {who.uid}:{who.gid} -- {' '.join(path_operand(p) for p in fresh)}"
-    )
-    return Result(status=owned.status, msg=owned.output)
+    made = await run_as(host, how, user, f"mkdir -p -- {' '.join(path_operand(p) for p in paths)}")
+    return Result(status=made.status, msg=made.output)
 
 
-def walker(host: "UnixHost") -> "Callable[[Path], Awaitable[RemoteListing]]":
-    """Return a tree walk that lists as root: a recursive get's listing of a root-only tree."""
+def walker(host: "UnixHost", user: str) -> "Callable[[Path], Awaitable[RemoteListing]]":
+    """Return a tree walk that lists as *user*: a recursive get's listing of their tree."""
     from .recursive_transfer import (  # function-local: off the host import path
         ListingError,
         parse_listing,
@@ -626,10 +770,10 @@ def walker(host: "UnixHost") -> "Callable[[Path], Awaitable[RemoteListing]]":
     async def walk(path: Path) -> "RemoteListing":
         how = await transfer_elevation(host)
         script = walk_script(path_operand(path))
-        ran = await run_elevated(host, how, f"sh -c {shlex.quote(script)}", timeout=_UNBOUNDED)
+        ran = await run_as(host, how, user, f"sh -c {shlex.quote(script)}", timeout=_UNBOUNDED)
         refuse_declined_fact(ran, asked=f"walk({str(path)!r})")
         if not ran.status.is_ok:
-            raise ListingError(f"{path}: tree listing as root failed: {ran.output}")
+            raise ListingError(f"{path}: tree listing as {user!r} failed: {ran.output}")
         return parse_listing(ran.output, path)
 
     return walk
