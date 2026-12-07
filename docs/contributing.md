@@ -694,8 +694,9 @@ gh pr ready         # once gate-admission and the hostless checks are green
   a `-lane` name (`docs-lane`, `dashboard-e2e-lane (chromium)`), and its
   required name (`docs`, `dashboard-e2e (chromium)`) is a certificate that
   also needs `gate-admission`. Each certificate waits for every required
-  lane, so one red lane turns every `lane-certificate` context red as well:
-  the lane's own `-lane` check names the one that failed. `local-gate`,
+  lane but judges its own: a red `docs-lane` turns `docs` red, and a red
+  browser turns all three `dashboard-e2e` contexts red, since they share
+  the one matrix job's result. `local-gate`,
   `owner-approval` and the
   maintainer's merge are as before. A pull request that is ready for review
   holds its lanes until the gate as before, so push to one with `make land`,
