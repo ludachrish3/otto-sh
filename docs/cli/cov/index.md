@@ -86,16 +86,12 @@ has its own setup page — see {doc}`instrumenting/index`.
 The following system packages must be installed on the **otto host**
 (the machine running `otto test` and `otto cov`):
 
-| Package | Purpose                            | Required          |
-|---------|------------------------------------|-------------------|
-| `lcov`  | Capture `.gcda` into `.info` files | Yes, 2.0 or newer |
-| `gcov`  | Process `.gcda` files into `.info` | Yes               |
+| Package | Purpose                                 | Required |
+|---------|-----------------------------------------|----------|
+| `gcov`  | Read `.gcda` counters into `.info` files | Yes      |
 
-otto names lcov's options as lcov 2.0 does (`--rc branch_coverage=1`, where
-lcov 1.x spells it `lcov_branch_coverage`), and it does not check the
-version, so an older lcov is not refused but its captures are not
-supported. Check with `lcov --version`: some older distributions package
-lcov 1.x; install a release from lcov's own project when yours does.
+otto runs `gcov` itself and writes the `.info` tracefile itself, so `gcov`
+is the only coverage tool it needs.
 
 On **remote hosts** (the machines running the instrumented product):
 
@@ -120,18 +116,6 @@ On **remote hosts** (the machines running the instrumented product):
 For clang-built products the otto host additionally needs `llvm-cov`
 (the `llvm` package) — see {doc}`instrumenting/clang`.
 
-Install on Debian/Ubuntu:
-
-```bash
-sudo apt-get install lcov
-```
-
-Install on RHEL/CentOS:
-
-```bash
-sudo yum install lcov
-```
-
 `gcov` is included with GCC; the section below is how otto picks the one
 that can read a given product's counters.
 
@@ -140,14 +124,13 @@ that can read a given product's counters.
 
 The gcov that processes a product's `.gcda` files must be one that reads their
 format: another GCC major's gcov, or GNU gcov on clang's `408*` files, fails
-`otto cov report` with geninfo's *"Incompatible GCC/GCOV version"*. For each
+`otto cov report` with gcov's own version message. For each
 `<host>/<product>` directory of a run otto picks the tool in this order:
 
 1. **The host record's `toolchain.gcov`, when it names one.** A record
    whose gcov is not the default (`usr/bin/gcov` under sysroot `/`) is used
    as is; a cross gcov can only come from here, and otto does not
-   second-guess it. A record that names only an `lcov` is silent about
-   gcov and falls to step 2.
+   second-guess it.
 2. **The data's own stamp.** Every `.gcda` header carries a gcov format
    version, its *stamp*, and the stamp alone chooses the reader:
 
@@ -166,11 +149,11 @@ format: another GCC major's gcov, or GNU gcov on clang's `408*` files, fails
    ({ref}`coverage-unit-toolchain`). gcc 11.2 and later write their own
    stamps and need nothing.
 
-   A tool the data needs that is not installed is named before lcov runs —
+   A tool the data needs that is not installed is named before gcov runs —
    host, product, stamp and the package to install: `otto test --cov` logs
    it as a warning and writes no capture, `otto cov get` and
    `otto cov report` fail with it.
-3. **lcov's own diagnostics** for a directory with no readable `.gcda`.
+3. **gcov's own diagnostics** for a directory with no readable `.gcda`.
 
 So the common cases need no configuration: several gccs on one build
 machine, or clang. Only a cross gcov, which no stamp can name, and a gcc

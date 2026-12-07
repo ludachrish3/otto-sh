@@ -32,7 +32,7 @@ end-to-end tests, the unit tests and a call made by hand.
   example's lab is written for that. A board that serves its own shell over
   telnet is reached at its `ip` with the `telnet` term instead
   ({doc}`../../configuration/host-options`).
-- On the build machine, git, and CMake 3.24 or newer, g++ and lcov for the
+- On the build machine, git, and CMake 3.24 or newer and g++ for the
   unit tests and the report. [Coverage's
   prerequisites](../../cli/cov/index.md#prerequisites) list what the coverage
   commands need there.
@@ -97,9 +97,8 @@ these fields with your own:
 - on `dut`, `ip`: the board's own address. Over a console, otto does not use
   it to reach the board, but it still addresses the board for anything that
   reaches it over its own network ({doc}`../../configuration/lab/host-fields`);
-- on `dut`, `toolchain.sysroot`, `toolchain.gcov` and `toolchain.lcov`: the
-  SDK's cross-`gcov` that the report decodes counters with, and the build
-  machine's `lcov` ({doc}`../../configuration/lab/coverage-toolchain` lists the
+- on `dut`, `toolchain.sysroot` and `toolchain.gcov`: the
+  SDK's cross-`gcov` that the report decodes counters with ({doc}`../../configuration/lab/coverage-toolchain` lists the
   fields; {ref}`Toolchain for embedded coverage <coverage-embedded-toolchain>`
   names them for a board).
 

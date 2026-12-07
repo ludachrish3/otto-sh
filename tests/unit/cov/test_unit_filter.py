@@ -13,7 +13,6 @@ from otto.coverage.unit_filter import (
     filter_info,
     gcno_named_sources,
     gcno_project_sources,
-    include_patterns,
     product_source_set,
     select_unit_sources,
 )
@@ -98,6 +97,23 @@ def test_relative_clang_name_tail_matches(tmp_path):
     gcno.write_bytes(clang_gcno("../src/core/add.c", ["../src/core/add.h"]))
     got = gcno_project_sources(gcno, root, SourceResolver(root))
     assert set(got) == {Path("src/core/add.c"), Path("src/core/add.h")}
+
+
+def test_relative_clang_names_resolve_from_the_capture_source_base(tmp_path):
+    """Compiled from build/ into build/obj/core/: names resolve from the capture's base."""
+    root = _project(tmp_path)
+    (root / "lib/src/core").mkdir(parents=True)
+    (root / "lib/src/core/add.c").write_text("x\n")  # a same-tail decoy outside the base
+    gcno = root / "build/obj/core/add.c.gcno"
+    gcno.parent.mkdir(parents=True)
+    gcno.write_bytes(clang_gcno("../src/core/add.c", ["../src/core/add.h"]))
+    (root / "build/src/core").mkdir(parents=True)
+    (root / "build/src/core/add.c").write_text("x\n")
+    (root / "build/src/core/add.h").write_text("x\n")
+
+    got = gcno_project_sources(gcno, root, SourceResolver(root))
+
+    assert set(got) == {Path("build/src/core/add.c"), Path("build/src/core/add.h")}
 
 
 @pytest.mark.skipif(shutil.which("clang") is None, reason="clang not installed")
@@ -198,13 +214,6 @@ def test_select_splits_kept_and_dropped(tmp_path):
     assert sel.dropped == ["tests/test_add.cpp", "/usr/include/gtest/gtest.h"]
     # only the notes naming a kept source prove the compiler: a test-only object does not
     assert sel.notes == [hdir / "add.c.gcno"]
-
-
-def test_metacharacters_become_question_marks():
-    assert include_patterns([Path("src/a[b].c"), Path("src/x*?.c")]) == [
-        "*/src/a?b?.c",
-        "*/src/x??.c",
-    ]
 
 
 def test_exact_filter_drops_glob_false_positive(tmp_path):

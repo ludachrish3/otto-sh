@@ -35,7 +35,7 @@ session by hand.
 - `alpine:3.20` on the host, or a registry it can pull it from: both images
   start from it.
 - CMake 3.24 or newer, g++ with its static C and C++ libraries (Debian and
-  Ubuntu install them with g++), git and lcov on the build machine.
+  Ubuntu install them with g++) and git on the build machine.
   [Coverage's prerequisites](../../cli/cov/index.md#prerequisites) list what
   the coverage commands need there.
 - GoogleTest, installed (`libgtest-dev` on Debian and Ubuntu) or downloaded by

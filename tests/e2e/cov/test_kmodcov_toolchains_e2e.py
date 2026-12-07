@@ -12,21 +12,17 @@ overrides for clang (tests/e2e/cov/_project5_build.py has both) — the demo's
 compiler-independent assertions run through the shared helpers on a real
 ``otto test --cov`` run. otto reads each host's counters with the gcov the
 counters' own stamp names (``gcov-N`` for a gcc, ``llvm-cov`` for clang, from
-PATH), so the bed hosts are left unconfigured for every gcc and the run's
-green is that discovery's proof; clang's arm alone layers an overlay project
-over project5 with OTTOPATH (tests/e2e/cov/_project5_build.py) naming an lcov
-wrapper that ignores the kernel headers llvm-cov reports relative to the
-kernel tree. Unset or empty, the variable means the system's
-default compiler, so this module never collects an empty, skipped parameter
-set; a compiler that is not installed FAILS the run naming it — a release
-must be able to trust a green here, so nothing skips. Carries `kmodcov`:
+PATH), so the bed hosts are left unconfigured for every compiler, clang
+included, and the run's green is that discovery's proof. Unset or empty, the
+variable means the system's default compiler, so this module never collects
+an empty, skipped parameter set; a compiler that is not installed FAILS the
+run naming it — a release must be able to trust a green here, so nothing skips. Carries `kmodcov`:
 excluded from every default lane, selected by `make kmodcov`, which
 `make release` invokes. Pinned to one xdist worker like the routine e2e:
 both hosts' modules and /var/cov/otto_kmod_demo are shared bed state.
 """
 
 import asyncio
-import os
 import re
 import subprocess
 import uuid
@@ -58,7 +54,6 @@ from tests.e2e.cov._project5_build import (
     foreign_toolchain,
     init_array_symbols,
     note_toolchain,
-    overlay_project,
     toolchain,
 )
 
@@ -173,13 +168,8 @@ async def _refusal_on_the_bed(foreign_ko) -> "tuple[bool, str, list[str]]":
                 await host.unload(name)
 
 
-def _run_otto(argv, *, xdir, timeout, overlay=None):
-    # `roots` takes one Path; the two-project layout goes through extra_env,
-    # which run_otto merges last. project5 FIRST and the overlay second: the
-    # composite reads lab sources in OTTOPATH order and the later one's
-    # elements win, which is the whole point of the overlay.
-    env = {"OTTOPATH": os.pathsep.join([str(PROJECT5), str(overlay)])} if overlay else None
-    result = run_otto(argv, xdir=xdir, roots=PROJECT5, lab=_LAB, timeout=timeout, extra_env=env)
+def _run_otto(argv, *, xdir, timeout):
+    result = run_otto(argv, xdir=xdir, roots=PROJECT5, lab=_LAB, timeout=timeout)
     if result.returncode != 0:
         raise AssertionError(
             f"otto --lab {_LAB} {' '.join(argv)} exited {result.returncode}\n"
@@ -194,12 +184,10 @@ def coverage_run(built_with, tmp_path_factory):
     xdir = tmp / "xdir"
     xdir.mkdir()
     report_dir = tmp / "report"
-    overlay = overlay_project(built_with, tmp / "overlay")
     _run_otto(
         ["test", "--cov", "--cov-clean", "TestKmodDemo"],
         xdir=xdir,
         timeout=900,
-        overlay=overlay,
     )
     (log_dir,) = sorted(layout.command_output_dir(xdir, "test").glob("*"))
     cov_dir = layout.cov_dir(log_dir)
@@ -207,7 +195,6 @@ def coverage_run(built_with, tmp_path_factory):
         ["cov", "report", str(log_dir), "--dir", str(report_dir)],
         xdir=xdir,
         timeout=120,
-        overlay=overlay,
     )
     store = CoverageStore.load(path=report_dir / "store.json")
     return store, cov_dir, log_dir

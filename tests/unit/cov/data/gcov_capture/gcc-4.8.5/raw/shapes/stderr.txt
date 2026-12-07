@@ -1,0 +1,5 @@
+Cannot open source file /usr/include/c++/4.8.2/ext/new_allocator.h
+Cannot open source file /usr/include/c++/4.8.2/bits/basic_string.h
+Cannot open source file ../src/shapes.cpp
+Cannot open source file /usr/include/c++/4.8.2/ext/atomicity.h
+Cannot open source file /usr/include/c++/4.8.2/aarch64-redhat-linux/bits/gthr-default.h

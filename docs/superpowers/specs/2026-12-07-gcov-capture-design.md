@@ -144,10 +144,12 @@ capture meets a new one.
   report that is not a number, `#####`, `=====` or `-` fails the capture as
   unreadable output, where lcov would read it as 0, so a capture never
   silently records less than gcov reported.
-- *Two spellings of one source in one gcov output.* lcov keeps one of the
-  two records (`a.c` and `./a.c` in one JSON document or one intermediate
-  output), and which one depends on Perl's hash order, so it varies from run
-  to run; otto always keeps the later spelling's.
+- *Two spellings of one source in one gcov output.* This differs by form.
+  In JSON and intermediate text (`a.c` and `./a.c` in one JSON document or
+  one intermediate output) lcov keeps one of the two records, and which one
+  depends on Perl's hash order, so it varies from run to run; otto always
+  keeps the later spelling's. In classic text the two reports' records
+  add, as lcov adds them.
 
 **How each form maps to records.** These are the measured starting points;
 the differential tests are the authority, and where a test disagrees with a
@@ -308,6 +310,11 @@ holding only external files is still reported as empty.
 - The first two rows are recognised today by matching lcov's wording. They
   are recognised instead from gcov's own messages, measured per form and
   pinned by tests.
+- GNU gcov's `version '…', prefer '…'` line names the cause of a failure and
+  is not one by itself. A gcov one release off the compiler (11.5 over 11.4
+  data) prints it, exits 0 and reads the data in full, and lcov accepts that
+  run. It raises `CoverageToolVersionError` only when the process exits
+  non-zero or a data file has no result.
 - Messages that said "lcov --capture failed" say "gcov failed". The text of
   `CoverageToolVersionError` that names lcov's `geninfo` is reworded.
 

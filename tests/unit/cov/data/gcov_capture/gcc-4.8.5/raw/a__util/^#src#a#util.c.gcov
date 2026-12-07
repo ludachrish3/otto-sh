@@ -1,0 +1,17 @@
+        -:    0:Source:../src/a/util.c
+        -:    0:Graph:/tmp/otto-gcov-fixtures/gcc-4.8.5/data/a/util.gcno
+        -:    0:Data:/tmp/otto-gcov-fixtures/gcc-4.8.5/data/a/util.gcda
+        -:    0:Runs:1
+        -:    0:Programs:1
+function util_a called 1 returned 100% blocks executed 75%
+        1:    1:/*EOF*/
+        1:    1-block  0
+        -:    2:/*EOF*/
+        1:    3:/*EOF*/
+        1:    3-block  0
+branch  0 taken 1 (fallthrough)
+branch  1 taken 0
+        1:    4:/*EOF*/
+        1:    4-block  0
+    #####:    5:/*EOF*/
+    $$$$$:    5-block  0

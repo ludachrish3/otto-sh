@@ -144,16 +144,13 @@ naming `llvm-cov` there means for otto is [clang's own page](clang.md).
 A clang build records the inlined kernel-header records differently:
 clang's `.gcno` records no compilation directory, or a placeholder otto
 ignores (gcc 9+ records it), so those records are relative to the kernel
-tree, and the reporting machine usually has no such file. That no longer
-fails the capture: otto runs every capture with `--ignore-errors source`, so
+tree, and the reporting machine usually has no such file. That does not
+fail the capture: gcov reads the counters from the notes and data files, so
 a missing source file is never an error. Each header path otto cannot place in the project is logged — at INFO when no
 project file shares its name, the usual case for a kernel header, and as a
 warning when a project file of that name exists but its path does not match;
 those records are kernel headers,
-never the module's own files. If you have the kernel tree on the reporting
-machine, `["--base-directory", "<kernel tree>"]` in the bed host's
-`toolchain.lcov_args` ({doc}`../../../configuration/lab/coverage-toolchain`'s toolchain
-table) lets lcov resolve them instead.
+never the module's own files, and they need no setting.
 
 ## Kernel versions
 

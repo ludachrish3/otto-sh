@@ -34,5 +34,3 @@ def test_the_unit_toolchain_example_loads_through_the_settings_model() -> None:
     toolchain = settings.coverage.tiers["unit"].toolchain
     assert toolchain is not None
     assert toolchain.coverage_tool == "gcov-12"
-    assert toolchain.lcov == "/opt/lcov2/bin/lcov"
-    assert toolchain.lcov_args == ["--rc", "geninfo_unexecuted_blocks=1"]

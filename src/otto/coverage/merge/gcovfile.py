@@ -3,7 +3,7 @@
 A ``.gcda`` decodes only against the notes of the compilation that produced
 its binary. GNU gcov refuses a bad pair loudly; llvm-cov prints a complaint,
 exits 0 and records the file at zero hits. So the pair is checked structurally
-before lcov runs: for every pair, the header's format version and build stamp
+before gcov runs: for every pair, the header's format version and build stamp
 (bytes 4:12, compared raw so endianness never enters); for a pair llvm-cov
 reads (:func:`~otto.host.gcovformat.is_llvm_stamp`), the per-function
 checksums too, because LLVM's build stamp is a structure hash that does not
@@ -146,13 +146,37 @@ class _Reader:
         return raw.split(b"\0", 1)[0].decode("utf-8", "surrogateescape")
 
 
-def gcno_sources(path: Path) -> GcnoSources | None:
-    """Return every source name *path* records, or ``None`` for a file this reader does not know.
+@dataclass(frozen=True)
+class GcnoFunction:
+    """One function a notes file records: its name, its source as written, its first line."""
 
-    Function records name the file each function lives in; line records name
-    every file a block's lines come from, headers included. A recorded cwd of
-    ``"."`` or ``""`` is a placeholder (clang 21 writes ``"."``, older clang
-    forced to a gcc tag ``""``) and reads as ``None``, as no cwd at all does.
+    name: str
+    source: str
+    start_line: int
+
+
+@dataclass(frozen=True)
+class _NotesName:
+    """One source name met in a notes walk, with the function it belongs to, if any."""
+
+    source: str
+    function: GcnoFunction | None
+
+
+@dataclass(frozen=True)
+class _NotesWalk:
+    """What one walk of a notes file found, in file order."""
+
+    cwd: str | None
+    names: list[_NotesName]
+
+
+def _walk_notes(path: Path) -> _NotesWalk | None:
+    """Walk the records of notes file *path*; ``None`` for a file this reader does not know.
+
+    Each function record yields its source with the function (name, source,
+    start line, the first of the layout's location words); each lines record
+    yields every source name it holds.
     """
     try:
         data = path.read_bytes()
@@ -170,7 +194,7 @@ def gcno_sources(path: Path) -> GcnoSources | None:
     cwd = None if preamble.cwd in PLACEHOLDER_CWDS else preamble.cwd
     r = _Reader(data, byte_lengths=layout.byte_lengths)
     r.pos = preamble.end
-    names: dict[str, None] = {}
+    names: list[_NotesName] = []
     try:
         while r.pos < len(data):
             r.limit = len(data)
@@ -186,12 +210,13 @@ def gcno_sources(path: Path) -> GcnoSources | None:
             if tag == _TAG_FUNCTION:
                 for _ in range(layout.announce_words):
                     r.u32()
-                r.string()  # function name
+                function = r.string()
                 if layout.function_artificial:
                     r.u32()
-                names.setdefault(r.string(), None)
-                for _ in range(layout.function_tail_words):
-                    r.u32()  # start line (+ columns, end line on gcc) — mandatory
+                source = r.string()
+                # start line (+ columns, end line on gcc): all mandatory
+                tail = [r.u32() for _ in range(layout.function_tail_words)]
+                names.append(_NotesName(source, GcnoFunction(function, source, tail[0])))
             elif tag == _TAG_LINES:
                 r.u32()  # block
                 terminated = False
@@ -201,10 +226,37 @@ def gcno_sources(path: Path) -> GcnoSources | None:
                         if not name:
                             terminated = True
                             break
-                        names.setdefault(name, None)
+                        names.append(_NotesName(name, None))
                 if not terminated:
                     return None  # a lines record must end with an empty name
             r.pos = end
     except ValueError:
         return None
-    return GcnoSources(cwd=cwd, names=[n for n in names if n])
+    return _NotesWalk(cwd=cwd, names=names)
+
+
+def gcno_sources(path: Path) -> GcnoSources | None:
+    """Return every source name *path* records, or ``None`` for a file this reader does not know.
+
+    Function records name the file each function lives in; line records name
+    every file a block's lines come from, headers included. A recorded cwd of
+    ``"."`` or ``""`` is a placeholder (clang 21 writes ``"."``, older clang
+    forced to a gcc tag ``""``) and reads as ``None``, as no cwd at all does.
+    """
+    walk = _walk_notes(path)
+    if walk is None:
+        return None
+    names = dict.fromkeys(entry.source for entry in walk.names)
+    return GcnoSources(cwd=walk.cwd, names=[n for n in names if n])
+
+
+def gcno_functions(path: Path) -> list[GcnoFunction] | None:
+    """Return every function *path* records, in file order.
+
+    ``None`` exactly where :func:`gcno_sources` is ``None``: a file this
+    reader does not know or that does not walk cleanly.
+    """
+    walk = _walk_notes(path)
+    if walk is None:
+        return None
+    return [entry.function for entry in walk.names if entry.function is not None]

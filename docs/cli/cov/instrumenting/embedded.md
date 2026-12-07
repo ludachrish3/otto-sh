@@ -187,8 +187,7 @@ The report decodes an embedded board's counters with its cross-`gcov`. Name it
 on the board's host entry in `lab.json`, in a `toolchain` block:
 `sysroot` is the Zephyr SDK's target directory (for example
 `/opt/zephyr-sdk-0.16.8/arm-zephyr-eabi`), `gcov` is
-`bin/arm-zephyr-eabi-gcov`, and `lcov` is the otto host's own
-(`/usr/bin/lcov`). {ref}`per-host-toolchain` has the fields and this example.
+`bin/arm-zephyr-eabi-gcov`. {ref}`per-host-toolchain` has the fields and this example.
 
 ## Collecting and reporting
 

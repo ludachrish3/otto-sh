@@ -1,0 +1,80 @@
+{
+  "id": "gcc-8",
+  "gcov_version": "gcov (GCC) 8.5.0",
+  "form": "intermediate",
+  "options": [
+    "-b",
+    "-c",
+    "-x",
+    "-i"
+  ],
+  "languages": [
+    "c",
+    "c++"
+  ],
+  "runs": [
+    {
+      "data": "/tmp/otto-gcov-fixtures/gcc-8/data/a/util.gcda",
+      "raw": "raw/a__util",
+      "outputs": [
+        "util.gcda.gcov"
+      ],
+      "returncode": 0
+    },
+    {
+      "data": "/tmp/otto-gcov-fixtures/gcc-8/data/b/util.gcda",
+      "raw": "raw/b__util",
+      "outputs": [
+        "util.gcda.gcov"
+      ],
+      "returncode": 0
+    },
+    {
+      "data": "/tmp/otto-gcov-fixtures/gcc-8/data/main.gcda",
+      "raw": "raw/main",
+      "outputs": [
+        "main.gcda.gcov"
+      ],
+      "returncode": 0
+    },
+    {
+      "data": "/tmp/otto-gcov-fixtures/gcc-8/data/other.gcda",
+      "raw": "raw/other",
+      "outputs": [
+        "other.gcda.gcov"
+      ],
+      "returncode": 0
+    },
+    {
+      "data": "/tmp/otto-gcov-fixtures/gcc-8/data/shapes.gcda",
+      "raw": "raw/shapes",
+      "outputs": [
+        "shapes.gcda.gcov"
+      ],
+      "returncode": 0
+    }
+  ],
+  "batch": null,
+  "lcov": {
+    "version": "lcov: LCOV version 2.0-1",
+    "argv": [
+      "lcov",
+      "--capture",
+      "--directory",
+      "/tmp/otto-gcov-fixtures/gcc-8/data",
+      "--gcov-tool",
+      "/tmp/otto-gcov-fixtures/gcc-8/gcov",
+      "--rc",
+      "branch_coverage=1",
+      "--rc",
+      "derive_function_end_line=0",
+      "--ignore-errors",
+      "source",
+      "--config-file",
+      "/tmp/otto-gcov-fixtures/empty.lcovrc",
+      "--output-file",
+      "expected.info"
+    ],
+    "block_order_stable": true
+  }
+}

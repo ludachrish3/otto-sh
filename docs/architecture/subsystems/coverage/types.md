@@ -85,9 +85,9 @@ and anything else renders `name.replace("_", " ").title()`, so a tier named
 is, not what this particular store contains. Consumers must read it that
 way.
 
-**Line** coverage is lcov's `DA:` — an execution count per source line, kept
+**Line** coverage is the tracefile's `DA:` record — an execution count per source line, kept
 per tier in `LineHits.counts` and summed across everything that folds into
-that tier. **Branch** coverage is lcov's `BRDA:` — a `(block, branch,
+that tier. **Branch** coverage is the tracefile's `BRDA:` record — a `(block, branch,
 taken)` triple per line, where `taken == "-"` means the branch was never
 reached at all. `BranchHits` keeps that distinction as tri-state
 reachability *per tier* (`True` = observed reachable, `False` = observed

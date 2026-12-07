@@ -17,6 +17,8 @@ import logging
 import posixpath
 from pathlib import Path
 
+from .merge.tracefile import open_info, write_info_text
+
 logger = logging.getLogger(__name__)
 
 
@@ -102,11 +104,13 @@ class SourceResolver:
 def write_resolved_info(raw_info: Path, resolved_info: Path, resolver: SourceResolver) -> None:
     """Copy *raw_info* to *resolved_info* with each ``SF:`` line resolved."""
     out: list[str] = []
-    for line in raw_info.read_text().splitlines(keepends=True):
+    with open_info(raw_info) as f:
+        raw_lines = f.read().splitlines(keepends=True)
+    for line in raw_lines:
         if line.startswith("SF:"):
             raw = line[3:].rstrip("\n")
             resolved = resolver.resolve(raw)
             out.append(f"SF:{resolved if resolved is not None else raw}\n")
         else:
             out.append(line)
-    resolved_info.write_text("".join(out))
+    write_info_text(resolved_info, "".join(out))

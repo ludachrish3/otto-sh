@@ -1,5 +1,5 @@
 """Fixtures for coverage unit tests.
 
 These tests require:
-- ``gcc`` and ``lcov`` installed on the dev VM
+- ``gcc`` and ``gcov`` installed on the dev VM
 """

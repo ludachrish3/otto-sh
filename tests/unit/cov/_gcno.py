@@ -16,6 +16,22 @@ def bytes_str(s: str) -> bytes:
     return struct.pack("<I", len(raw)) + raw
 
 
+def clang_function(name: str, source: str, line: int, ident: int = 1) -> bytes:
+    """Build one clang notes function record, tag and length included."""
+    body = struct.pack("<III", ident, 2, 3) + words_str(name) + words_str(source)
+    body += struct.pack("<I", line)
+    return struct.pack("<II", 0x01000000, len(body) // 4) + body
+
+
+def clang_functions_gcno(functions: list[tuple[str, str, int]]) -> bytes:
+    """Build a clang notes file of *functions*, each ``(name, source, start line)``."""
+    records = b"".join(
+        clang_function(name, source, line, ident)
+        for ident, (name, source, line) in enumerate(functions, 1)
+    )
+    return b"oncg*804" + struct.pack("<I", 0xABCD) + records
+
+
 def clang_gcno(func_file: str, line_files: list[str]) -> bytes:
     """Build a clang notes file: one function in *func_file*, lines from *line_files*."""
     fn = struct.pack("<III", 1, 2, 3) + words_str("f") + words_str(func_file) + struct.pack("<I", 2)

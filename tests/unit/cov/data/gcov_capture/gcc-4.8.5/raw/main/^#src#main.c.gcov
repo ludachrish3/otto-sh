@@ -1,0 +1,66 @@
+        -:    0:Source:../src/main.c
+        -:    0:Graph:/tmp/otto-gcov-fixtures/gcc-4.8.5/data/main.gcno
+        -:    0:Data:/tmp/otto-gcov-fixtures/gcc-4.8.5/data/main.gcda
+        -:    0:Runs:1
+        -:    0:Programs:1
+        -:    1:/*EOF*/
+        -:    2:/*EOF*/
+        -:    3:/*EOF*/
+        -:    4:/*EOF*/
+        -:    5:/*EOF*/
+        -:    6:/*EOF*/
+function classify called 4 returned 100% blocks executed 100%
+        4:    7:/*EOF*/
+        4:    7-block  0
+        -:    8:/*EOF*/
+        4:    9:/*EOF*/
+        4:    9-block  0
+branch  0 taken 2 (fallthrough)
+branch  1 taken 2
+        2:    9-block  1
+branch  2 taken 1 (fallthrough)
+branch  3 taken 1
+        1:   10:/*EOF*/
+        1:   10-block  0
+        3:   11:/*EOF*/
+        3:   11-block  0
+        -:   12:/*EOF*/
+        -:   13:/*EOF*/
+function never_called called 0 returned 0% blocks executed 0%
+    #####:   14:/*EOF*/
+    $$$$$:   14-block  0
+        -:   15:/*EOF*/
+    #####:   16:/*EOF*/
+    $$$$$:   16-block  0
+branch  0 never executed
+branch  1 never executed
+    $$$$$:   16-block  1
+    $$$$$:   16-block  2
+    $$$$$:   16-block  3
+        -:   17:/*EOF*/
+        -:   18:/*EOF*/
+function main called 1 returned 100% blocks executed 100%
+        1:   19:/*EOF*/
+        1:   19-block  0
+        -:   20:/*EOF*/
+        -:   21:/*EOF*/
+        1:   22:/*EOF*/
+        5:   23:/*EOF*/
+        1:   23-block  0
+        5:   23-block  1
+branch  0 taken 4
+branch  1 taken 1 (fallthrough)
+        4:   24:/*EOF*/
+        4:   24-block  0
+call    0 returned 4
+        4:   25:/*EOF*/
+call    0 returned 4
+        -:   26:/*EOF*/
+        1:   27:/*EOF*/
+        1:   27-block  0
+call    0 returned 1
+        1:   28:/*EOF*/
+call    0 returned 1
+        1:   29:/*EOF*/
+call    0 returned 1
+        1:   30:/*EOF*/

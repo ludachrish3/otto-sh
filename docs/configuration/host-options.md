@@ -1103,7 +1103,7 @@ service listens elsewhere, prints the fragment to paste here — see
 
 ## Per-host toolchain
 
-A host can name the ``gcov`` and ``lcov`` binaries otto uses for its
+A host can name the ``gcov`` binary otto uses for its
 coverage reports in a ``toolchain`` object; the fields and examples are on
 {doc}`lab/coverage-toolchain`, and {ref}`coverage-gcov-resolution` gives the
 order otto uses to pick a host's `gcov` when that object does not name one.

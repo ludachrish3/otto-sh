@@ -1,0 +1,86 @@
+{
+  "id": "gcc-4.8.5",
+  "gcov_version": "gcov (GCC) 4.8.5 20150623 (Red Hat 4.8.5-44)",
+  "form": "text",
+  "options": [
+    "-b",
+    "-c",
+    "-p",
+    "-a"
+  ],
+  "languages": [
+    "c",
+    "c++"
+  ],
+  "runs": [
+    {
+      "data": "/tmp/otto-gcov-fixtures/gcc-4.8.5/data/a/util.gcda",
+      "raw": "raw/a__util",
+      "outputs": [
+        "^#src#a#util.c.gcov"
+      ],
+      "returncode": 0
+    },
+    {
+      "data": "/tmp/otto-gcov-fixtures/gcc-4.8.5/data/b/util.gcda",
+      "raw": "raw/b__util",
+      "outputs": [
+        "^#src#b#util.c.gcov"
+      ],
+      "returncode": 0
+    },
+    {
+      "data": "/tmp/otto-gcov-fixtures/gcc-4.8.5/data/main.gcda",
+      "raw": "raw/main",
+      "outputs": [
+        "^#src#main.c.gcov",
+        "^#src#shared.h.gcov"
+      ],
+      "returncode": 0
+    },
+    {
+      "data": "/tmp/otto-gcov-fixtures/gcc-4.8.5/data/other.gcda",
+      "raw": "raw/other",
+      "outputs": [
+        "#w#gcovfx#src#other.c.gcov",
+        "#w#gcovfx#src#shared.h.gcov"
+      ],
+      "returncode": 0
+    },
+    {
+      "data": "/tmp/otto-gcov-fixtures/gcc-4.8.5/data/shapes.gcda",
+      "raw": "raw/shapes",
+      "outputs": [
+        "#usr#include#c++#4.8.2#aarch64-redhat-linux#bits#gthr-default.h.gcov",
+        "#usr#include#c++#4.8.2#bits#basic_string.h.gcov",
+        "#usr#include#c++#4.8.2#ext#atomicity.h.gcov",
+        "#usr#include#c++#4.8.2#ext#new_allocator.h.gcov",
+        "^#src#shapes.cpp.gcov"
+      ],
+      "returncode": 0
+    }
+  ],
+  "batch": null,
+  "lcov": {
+    "version": "lcov: LCOV version 2.0-1",
+    "argv": [
+      "lcov",
+      "--capture",
+      "--directory",
+      "/tmp/otto-gcov-fixtures/gcc-4.8.5/data",
+      "--gcov-tool",
+      "/tmp/otto-gcov-fixtures/gcc-4.8.5/gcov",
+      "--rc",
+      "branch_coverage=1",
+      "--rc",
+      "derive_function_end_line=0",
+      "--ignore-errors",
+      "source",
+      "--config-file",
+      "/tmp/otto-gcov-fixtures/empty.lcovrc",
+      "--output-file",
+      "expected.info"
+    ],
+    "block_order_stable": false
+  }
+}

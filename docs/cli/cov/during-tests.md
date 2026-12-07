@@ -97,7 +97,7 @@ it:
   holding the short reason, when it did not. A directory with neither has
   not been captured yet. `otto cov report` captures it when it reads the
   run ({doc}`report`).
-- `board.info` and `board.resolved.info`, the lcov tracefiles the capture
+- `board.info` and `board.resolved.info`, the tracefiles the capture
   was built from, kept for debugging.
 
 (coverage-tristate)=

@@ -1,0 +1,38 @@
+File '/usr/include/c++/4.8.2/ext/new_allocator.h'
+Lines executed:0.00% of 3
+No branches
+No calls
+Creating '#usr#include#c++#4.8.2#ext#new_allocator.h.gcov'
+
+File '/usr/include/c++/4.8.2/bits/basic_string.h'
+Lines executed:0.00% of 1
+No branches
+Calls executed:0.00% of 1
+Creating '#usr#include#c++#4.8.2#bits#basic_string.h.gcov'
+
+File '/usr/include/c++/4.8.2/bits/allocator.h'
+No executable lines
+No branches
+No calls
+Removing '#usr#include#c++#4.8.2#bits#allocator.h.gcov'
+
+File '../src/shapes.cpp'
+Lines executed:95.83% of 24
+Branches executed:100.00% of 22
+Taken at least once:50.00% of 22
+Calls executed:65.63% of 32
+Creating '^#src#shapes.cpp.gcov'
+
+File '/usr/include/c++/4.8.2/ext/atomicity.h'
+Lines executed:0.00% of 10
+Branches executed:0.00% of 2
+Taken at least once:0.00% of 2
+Calls executed:0.00% of 3
+Creating '#usr#include#c++#4.8.2#ext#atomicity.h.gcov'
+
+File '/usr/include/c++/4.8.2/aarch64-redhat-linux/bits/gthr-default.h'
+Lines executed:0.00% of 2
+No branches
+No calls
+Creating '#usr#include#c++#4.8.2#aarch64-redhat-linux#bits#gthr-default.h.gcov'
+

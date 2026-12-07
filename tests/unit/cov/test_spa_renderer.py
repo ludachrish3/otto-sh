@@ -191,7 +191,7 @@ class TestExcludedLinesRoundTripThroughReporter:
         collection-model wiring end to end: the real ``run_coverage_report``
         entry point, through ``CoverageReporter.run()``, must land on the SPA
         artifacts (not the retired Jinja ones) and still save store.json last."""
-        from otto.coverage.merge import merger as merger_mod
+        from otto.coverage.capture import gcov_capture as capture_mod
         from otto.coverage.report_inputs import ReportInputs
         from otto.coverage.reporter import run_coverage_report
         from otto.coverage.tiers import load_tiers
@@ -207,11 +207,11 @@ class TestExcludedLinesRoundTripThroughReporter:
         hdir = tmp_path / "unit_build"
         unit_build(hdir, project, ["f.c"])
 
-        async def fake_capture(self, directory, output, toolchain=None, includes=None):
+        async def fake_capture(self, directory, output, toolchain=None, notes=None):
             output.write_text(f"TN:\nSF:{project / 'f.c'}\nDA:1,7\nend_of_record\n")
             return output
 
-        monkeypatch.setattr(merger_mod.LcovMerger, "capture_dir", fake_capture)
+        monkeypatch.setattr(capture_mod.GcovCapture, "capture_dir", fake_capture)
 
         cov_config = {
             "tiers": {"unit": {"kind": "unit", "precedence": 1, "products": {"core": [str(hdir)]}}},

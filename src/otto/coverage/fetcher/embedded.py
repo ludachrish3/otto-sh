@@ -6,7 +6,7 @@ no filesystem: a coverage-instrumented LLEXT extension built against NASA's
 embedded-gcov dumps its counters as an ASCII hexdump over the serial console
 (``call_fn cov_dump`` → ``__gcov_exit``).  This module reconstructs the binary
 ``.gcda`` files from that capture, mirroring embedded-gcov's ``serial_split.awk``
-+ ``xxd -r``, so everything downstream (lcov merge → report) is reused unchanged.
++ ``xxd -r``, so everything downstream (gcov capture → report) is reused unchanged.
 
 Each instrumented product on a board is dumped on its own — via its loader's
 call command — and staged under ``<staging_root>/<host_id>/<product>/``,
@@ -176,7 +176,7 @@ async def _dump_one_product(
 
     # Only create the per-product dir once we have files, matching
     # _GcdaFetcher and keeping the staging tree free of empty subdirs that
-    # lcov chokes on.
+    # the capture chokes on.
     dest = layout.cov_product_dir_in(staging_root, host.id, product.name)
     # Reset the leaf first: a .gcda left by an earlier collection into the
     # same output must never be reported as this dump's.

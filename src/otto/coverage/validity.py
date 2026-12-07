@@ -56,7 +56,7 @@ def register_capture_run(
 def _insert_branch_triples(
     line_rec: LineRecord, tier: str, triples: list[tuple[int, int, int | None]]
 ) -> None:
-    """Merge lcov branch triples into one line under *tier* (mirrors LCOVLoader).
+    """Merge lcov branch triples into one line under *tier* (mirrors TracefileLoader).
 
     ``taken`` is ``None`` for a never-reached branch, ``0`` for a reached
     but not-taken branch, and a positive count otherwise.

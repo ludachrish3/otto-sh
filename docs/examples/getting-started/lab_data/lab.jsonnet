@@ -74,7 +74,7 @@ local uart(port) = {
 // Loadable extensions, built with the toolchain under *sysroot*.
 local llext(sysroot) = {
   loader: 'llext-hex',
-  toolchain: { sysroot: sysroot, gcov: 'bin/arm-zephyr-eabi-gcov', lcov: '/usr/bin/lcov' },
+  toolchain: { sysroot: sysroot, gcov: 'bin/arm-zephyr-eabi-gcov' },
 };
 // doc: end zephyr-target
 

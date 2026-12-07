@@ -1,8 +1,15 @@
 """Tests for the Toolchain dataclass."""
 
+import dataclasses
 from pathlib import Path
 
+import otto.host.toolchain
 from otto.host.toolchain import Toolchain
+
+
+def test_no_lcov_surface():
+    assert {f.name for f in dataclasses.fields(Toolchain)} == {"sysroot", "gcov", "tools"}
+    assert not hasattr(otto.host.toolchain, "shell_unsafe")
 
 
 class TestToolchainDefaults:
@@ -16,10 +23,6 @@ class TestToolchainDefaults:
         tc = Toolchain()
         assert tc.gcov_bin == "/usr/bin/gcov"
 
-    def test_default_lcov_bin(self):
-        tc = Toolchain()
-        assert tc.lcov_bin == "/usr/bin/lcov"
-
 
 class TestToolchainCustomSysroot:
     """Verify sysroot-relative path resolution."""
@@ -28,23 +31,12 @@ class TestToolchainCustomSysroot:
         tc = Toolchain(sysroot=Path("/opt/arm"))
         assert tc.gcov_bin == "/opt/arm/usr/bin/gcov"
 
-    def test_custom_sysroot_lcov(self):
-        tc = Toolchain(sysroot=Path("/opt/arm"))
-        assert tc.lcov_bin == "/opt/arm/usr/bin/lcov"
-
     def test_custom_sysroot_with_custom_gcov(self):
         tc = Toolchain(
             sysroot=Path("/opt/arm"),
             gcov=Path("bin/arm-linux-gnueabihf-gcov"),
         )
         assert tc.gcov_bin == "/opt/arm/bin/arm-linux-gnueabihf-gcov"
-
-    def test_custom_sysroot_with_custom_lcov(self):
-        tc = Toolchain(
-            sysroot=Path("/opt/arm"),
-            lcov=Path("bin/lcov"),
-        )
-        assert tc.lcov_bin == "/opt/arm/bin/lcov"
 
 
 class TestToolchainCompilerDerivation:

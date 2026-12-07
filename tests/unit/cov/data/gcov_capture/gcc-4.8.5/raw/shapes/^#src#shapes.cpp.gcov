@@ -1,0 +1,162 @@
+        -:    0:Source:../src/shapes.cpp
+        -:    0:Graph:/tmp/otto-gcov-fixtures/gcc-4.8.5/data/shapes.gcno
+        -:    0:Data:/tmp/otto-gcov-fixtures/gcc-4.8.5/data/shapes.gcda
+        -:    0:Runs:1
+        -:    0:Programs:1
+        -:    1:/*EOF*/
+        -:    2:/*EOF*/
+        -:    3:/*EOF*/
+function _Z7largestIdET_S0_S0_ called 1 returned 100% blocks executed 75%
+function _Z7largestIiET_S0_S0_ called 1 returned 100% blocks executed 75%
+        2:    4:/*EOF*/
+        1:    4-block  0
+        1:    4-block  1
+        -:    5:/*EOF*/
+        2:    6:/*EOF*/
+        1:    6-block  0
+branch  0 taken 1 (fallthrough)
+branch  1 taken 0
+        1:    6-block  1
+branch  2 taken 0 (fallthrough)
+branch  3 taken 1
+        1:    7:/*EOF*/
+        1:    7-block  0
+    $$$$$:    7-block  1
+        1:    8:/*EOF*/
+    $$$$$:    8-block  0
+        1:    8-block  1
+        -:    9:/*EOF*/
+        -:   10:/*EOF*/
+function _ZN5ShapeC2Ev called 1 returned 100% blocks executed 100%
+        1:   11:/*EOF*/
+        1:   11-block  0
+function _ZN5ShapeD0Ev called 0 returned 0% blocks executed 0%
+function _ZN5ShapeD2Ev called 1 returned 100% blocks executed 75%
+        2:   12:/*EOF*/
+    $$$$$:   12-block  0
+    $$$$$:   12-block  1
+call    0 never executed
+call    1 never executed
+        1:   12-block  2
+        1:   12-block  3
+        1:   12-block  4
+branch  2 taken 0 (fallthrough)
+branch  3 taken 1
+    $$$$$:   12-block  5
+call    4 never executed
+function _ZNK5Shape5sidesEv called 0 returned 0% blocks executed 0%
+    #####:   13:/*EOF*/
+    $$$$$:   13-block  0
+    $$$$$:   13-block  1
+        -:   14:/*EOF*/
+        -:   15:/*EOF*/
+function _ZN6SquareC2Ev called 1 returned 100% blocks executed 100%
+        2:   16:/*EOF*/
+        1:   16-block  0
+        1:   16-block  1
+call    0 returned 1
+function _ZN6SquareD0Ev called 1 returned 100% blocks executed 100%
+function _ZN6SquareD2Ev called 1 returned 100% blocks executed 75%
+        4:   17:/*EOF*/
+        1:   17-block  0
+        1:   17-block  1
+call    0 returned 1
+call    1 returned 1
+        1:   17-block  2
+        1:   17-block  3
+call    2 returned 1
+branch  3 taken 0 (fallthrough)
+branch  4 taken 1
+    $$$$$:   17-block  4
+call    5 never executed
+function _ZNK6Square5sidesEv called 1 returned 100% blocks executed 100%
+        2:   18:/*EOF*/
+        1:   18-block  0
+        1:   18-block  1
+        -:   19:/*EOF*/
+        -:   20:/*EOF*/
+function _ZL7checkedi called 2 returned 50% blocks executed 69%
+        2:   21:/*EOF*/
+        2:   21-block  0
+        -:   22:/*EOF*/
+        2:   23:/*EOF*/
+        2:   23-block  0
+branch  0 taken 1 (fallthrough)
+branch  1 taken 1
+        1:   24:/*EOF*/
+        1:   24-block  0
+call    0 returned 1
+call    1 returned 1
+call    2 returned 1
+branch  3 taken 1 (fallthrough)
+branch  4 taken 0 (throw)
+        1:   24-block  1
+call    5 returned 1
+branch  6 taken 1 (fallthrough)
+branch  7 taken 0 (throw)
+        1:   24-block  2
+call    8 returned 1
+call    9 returned 1
+call   10 returned 0
+    %%%%%:   24-block  3
+call   11 never executed
+    %%%%%:   24-block  4
+call   12 never executed
+    %%%%%:   24-block  5
+call   13 never executed
+        1:   25:/*EOF*/
+        1:   25-block  0
+        1:   25-block  1
+        -:   26:/*EOF*/
+        -:   27:/*EOF*/
+function main called 1 returned 100% blocks executed 81%
+        1:   28:/*EOF*/
+        1:   28-block  0
+        -:   29:/*EOF*/
+        1:   30:/*EOF*/
+        1:   30-block  0
+call    0 returned 1
+call    1 returned 1
+        1:   31:/*EOF*/
+call    0 returned 1
+        1:   32:/*EOF*/
+branch  0 taken 1 (fallthrough)
+branch  1 taken 0
+        1:   32-block  0
+call    2 returned 1
+        1:   33:/*EOF*/
+        1:   33-block  0
+call    0 returned 1
+        1:   34:/*EOF*/
+call    0 returned 1
+        -:   35:/*EOF*/
+        1:   36:/*EOF*/
+call    0 returned 1
+branch  1 taken 0 (fallthrough)
+branch  2 taken 1 (throw)
+    $$$$$:   36-block  0
+        2:   37:/*EOF*/
+        1:   37-block  0
+call    0 returned 1
+        1:   37-block  1
+call    1 returned 1
+    %%%%%:   37-block  2
+call    2 never executed
+        1:   38:/*EOF*/
+call    0 returned 1
+branch  1 taken 1 (fallthrough)
+branch  2 taken 0 (throw)
+        -:   39:/*EOF*/
+        2:   40:/*EOF*/
+        1:   40-block  0
+branch  0 taken 0 (fallthrough)
+branch  1 taken 1
+    $$$$$:   40-block  1
+        1:   40-block  2
+        1:   40-block  3
+        1:   40-block  4
+        1:   40-block  5
+branch  2 taken 0 (fallthrough)
+branch  3 taken 1
+    %%%%%:   40-block  6
+call    4 never executed

@@ -1,0 +1,105 @@
+        -:    0:Source:/usr/include/c++/4.8.2/ext/atomicity.h
+        -:    0:Graph:/tmp/otto-gcov-fixtures/gcc-4.8.5/data/shapes.gcno
+        -:    0:Data:/tmp/otto-gcov-fixtures/gcc-4.8.5/data/shapes.gcda
+        -:    0:Runs:1
+        -:    0:Programs:1
+        -:    1:/*EOF*/
+        -:    2:/*EOF*/
+        -:    3:/*EOF*/
+        -:    4:/*EOF*/
+        -:    5:/*EOF*/
+        -:    6:/*EOF*/
+        -:    7:/*EOF*/
+        -:    8:/*EOF*/
+        -:    9:/*EOF*/
+        -:   10:/*EOF*/
+        -:   11:/*EOF*/
+        -:   12:/*EOF*/
+        -:   13:/*EOF*/
+        -:   14:/*EOF*/
+        -:   15:/*EOF*/
+        -:   16:/*EOF*/
+        -:   17:/*EOF*/
+        -:   18:/*EOF*/
+        -:   19:/*EOF*/
+        -:   20:/*EOF*/
+        -:   21:/*EOF*/
+        -:   22:/*EOF*/
+        -:   23:/*EOF*/
+        -:   24:/*EOF*/
+        -:   25:/*EOF*/
+        -:   26:/*EOF*/
+        -:   27:/*EOF*/
+        -:   28:/*EOF*/
+        -:   29:/*EOF*/
+        -:   30:/*EOF*/
+        -:   31:/*EOF*/
+        -:   32:/*EOF*/
+        -:   33:/*EOF*/
+        -:   34:/*EOF*/
+        -:   35:/*EOF*/
+        -:   36:/*EOF*/
+        -:   37:/*EOF*/
+        -:   38:/*EOF*/
+        -:   39:/*EOF*/
+        -:   40:/*EOF*/
+        -:   41:/*EOF*/
+        -:   42:/*EOF*/
+        -:   43:/*EOF*/
+        -:   44:/*EOF*/
+        -:   45:/*EOF*/
+        -:   46:/*EOF*/
+        -:   47:/*EOF*/
+function _ZN9__gnu_cxxL18__exchange_and_addEPVii called 0 returned 0% blocks executed 0%
+    #####:   48:/*EOF*/
+    $$$$$:   48-block  0
+    #####:   49:/*EOF*/
+    $$$$$:   49-block  0
+        -:   50:/*EOF*/
+        -:   51:/*EOF*/
+        -:   52:/*EOF*/
+        -:   53:/*EOF*/
+        -:   54:/*EOF*/
+        -:   55:/*EOF*/
+        -:   56:/*EOF*/
+        -:   57:/*EOF*/
+        -:   58:/*EOF*/
+        -:   59:/*EOF*/
+        -:   60:/*EOF*/
+        -:   61:/*EOF*/
+        -:   62:/*EOF*/
+        -:   63:/*EOF*/
+        -:   64:/*EOF*/
+function _ZN9__gnu_cxxL25__exchange_and_add_singleEPii called 0 returned 0% blocks executed 0%
+    #####:   65:/*EOF*/
+    $$$$$:   65-block  0
+        -:   66:/*EOF*/
+    #####:   67:/*EOF*/
+    #####:   68:/*EOF*/
+    #####:   69:/*EOF*/
+    $$$$$:   69-block  0
+        -:   70:/*EOF*/
+        -:   71:/*EOF*/
+        -:   72:/*EOF*/
+        -:   73:/*EOF*/
+        -:   74:/*EOF*/
+        -:   75:/*EOF*/
+        -:   76:/*EOF*/
+        -:   77:/*EOF*/
+function _ZN9__gnu_cxxL27__exchange_and_add_dispatchEPii called 0 returned 0% blocks executed 0%
+    #####:   78:/*EOF*/
+    $$$$$:   78-block  0
+        -:   79:/*EOF*/
+        -:   80:/*EOF*/
+    #####:   81:/*EOF*/
+    $$$$$:   81-block  0
+call    0 never executed
+branch  1 never executed
+branch  2 never executed
+    #####:   82:/*EOF*/
+    $$$$$:   82-block  0
+call    0 never executed
+        -:   83:/*EOF*/
+    #####:   84:/*EOF*/
+    $$$$$:   84-block  0
+call    0 never executed

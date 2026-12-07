@@ -1,0 +1,12 @@
+File '../src/main.c'
+Lines executed:88.24% of 17
+Branches executed:75.00% of 8
+Taken at least once:75.00% of 8
+No calls
+
+File '../src/shared.h'
+Lines executed:100.00% of 5
+Branches executed:100.00% of 4
+Taken at least once:100.00% of 4
+No calls
+

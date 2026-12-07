@@ -154,31 +154,27 @@ class TestToolchainDeserialization:
         )
         assert host.toolchain.sysroot == Path("/opt/arm")
         assert host.toolchain.gcov_bin == "/opt/arm/usr/bin/gcov"
-        assert host.toolchain.lcov_bin == "/opt/arm/usr/bin/lcov"
 
     def test_toolchain_with_all_fields(self):
-        """Full toolchain config: sysroot, gcov, and lcov."""
+        """Full toolchain config: sysroot and gcov."""
         host = create_host_from_dict(
             self._base_host(
                 toolchain={
                     "sysroot": "/opt/arm",
                     "gcov": "bin/arm-gcov",
-                    "lcov": "bin/lcov",
                 }
             ),
             element=Element(name="alt1"),
         )
         assert host.toolchain.gcov_bin == "/opt/arm/bin/arm-gcov"
-        assert host.toolchain.lcov_bin == "/opt/arm/bin/lcov"
 
     def test_toolchain_with_gcov_only(self):
-        """Partial config: only gcov path, sysroot and lcov use defaults."""
+        """Partial config: only gcov path, sysroot uses its default."""
         host = create_host_from_dict(
             self._base_host(toolchain={"gcov": "bin/custom-gcov"}), element=Element(name="alt1")
         )
         assert host.toolchain.sysroot == Path("/")
         assert host.toolchain.gcov_bin == "/bin/custom-gcov"
-        assert host.toolchain.lcov_bin == "/usr/bin/lcov"
 
 
 class TestProjectLevelOptionDefaults:
@@ -745,14 +741,13 @@ class TestEmbeddedToolchainDeserialization:
         assert host.toolchain.gcov_bin == "/usr/bin/gcov"
 
     def test_sysroot_only_uses_default_relative_tools(self):
-        """Partial config: sysroot only; gcov/lcov stay sysroot-relative."""
+        """Partial config: sysroot only; gcov stays sysroot-relative."""
         host = create_host_from_dict(
             self._embedded_host(toolchain={"sysroot": "/opt/arm"}),
             element=Element(name="zephyr_probe"),
         )
         assert host.toolchain.sysroot == Path("/opt/arm")
         assert host.toolchain.gcov_bin == "/opt/arm/usr/bin/gcov"
-        assert host.toolchain.lcov_bin == "/opt/arm/usr/bin/lcov"
 
     def test_cross_toolchain_resolves_gcov_under_sysroot(self):
         host = create_host_from_dict(
@@ -760,7 +755,6 @@ class TestEmbeddedToolchainDeserialization:
                 toolchain={
                     "sysroot": "/home/vagrant/zephyr-sdk-0.16.8/arm-zephyr-eabi",
                     "gcov": "bin/arm-zephyr-eabi-gcov",
-                    "lcov": "/usr/bin/lcov",
                 }
             ),
             element=Element(name="zephyr_probe"),
@@ -768,8 +762,6 @@ class TestEmbeddedToolchainDeserialization:
         assert host.toolchain.gcov_bin == (
             "/home/vagrant/zephyr-sdk-0.16.8/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcov"
         )
-        # lcov is absolute -> ignores the cross sysroot (host-side merge tool).
-        assert host.toolchain.lcov_bin == "/usr/bin/lcov"
 
 
 class TestSnmpBlock:

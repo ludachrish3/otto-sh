@@ -18,7 +18,7 @@ tools run.
 - A Linux host you can reach over SSH, with the same CPU architecture and C
   library as the machine you build on. The tools are built here and copied
   there.
-- CMake 3.24 or newer, g++, git and lcov on the build machine. [Coverage's
+- CMake 3.24 or newer, g++ and git on the build machine. [Coverage's
   prerequisites](../../cli/cov/index.md#prerequisites) list what the coverage
   commands need there.
 - GoogleTest, installed (`libgtest-dev` on Debian and Ubuntu) or downloaded by

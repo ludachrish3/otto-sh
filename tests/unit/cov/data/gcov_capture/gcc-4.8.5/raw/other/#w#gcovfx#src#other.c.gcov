@@ -1,0 +1,14 @@
+        -:    0:Source:/w/gcovfx/src/other.c
+        -:    0:Graph:/tmp/otto-gcov-fixtures/gcc-4.8.5/data/other.gcno
+        -:    0:Data:/tmp/otto-gcov-fixtures/gcc-4.8.5/data/other.gcda
+        -:    0:Runs:1
+        -:    0:Programs:1
+        -:    1:/*EOF*/
+        -:    2:/*EOF*/
+function other called 1 returned 100% blocks executed 100%
+        1:    3:/*EOF*/
+        1:    3-block  0
+        -:    4:/*EOF*/
+        1:    5:/*EOF*/
+        1:    5-block  0
+call    0 returned 1

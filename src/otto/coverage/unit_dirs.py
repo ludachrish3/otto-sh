@@ -30,7 +30,7 @@ pattern), never a normalized one. Two keys compare matches:
   the kernel's reading of the path) decides the one fold rule: a dir equal
   to, or inside, another of the product's dirs is counted once, under the
   outermost. The physical key of a listable directory is also where it is
-  captured (:attr:`Candidate.capture`), since lcov's walk follows no
+  captured (:attr:`Candidate.capture`), since the capture's walk follows no
   directory symlink. A path that names no listable directory has no
   physical key: its lexical key stands in, and its written path is kept.
 """

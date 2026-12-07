@@ -38,6 +38,7 @@ from otto.bootstrap import BootstrapError, DependencyError, ProjectScopeError
 from otto.check.errors import CheckCommandFailedError, CheckHostUnreachableError
 from otto.config.coverage_settings import CoverageConfigError
 from otto.config.scope import DuplicateProjectError, EmptySelectionError, HostOutOfScopeError
+from otto.coverage.capture.gcov_run import GcovOutputError
 from otto.coverage.capture.gitio import (
     GitCommandFailedError,
     GitMissingError,
@@ -257,6 +258,7 @@ CASES: list[tuple[type[BaseException], type[BaseException]]] = [
     (CoverageCaptureError, RuntimeError),
     (ProductFetchError, RuntimeError),
     (PairingError, ValueError),
+    (GcovOutputError, ValueError),
     (OverrideConfigError, ValueError),
     (TicketConfigError, ValueError),
     (StampError, Exception),

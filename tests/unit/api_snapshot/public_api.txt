@@ -3575,9 +3575,6 @@ member	otto.host:Toolchain.__eq__	method	sync	PK:other:-
 member	otto.host:Toolchain.compiler	property:g--
 member	otto.host:Toolchain.gcov	field
 member	otto.host:Toolchain.gcov_bin	property:g--
-member	otto.host:Toolchain.lcov	field
-member	otto.host:Toolchain.lcov_args	field
-member	otto.host:Toolchain.lcov_bin	property:g--
 member	otto.host:Toolchain.sysroot	field
 member	otto.host:Toolchain.tools	field
 abstract	otto.host:Toolchain	@final @manifest:subclass=false
@@ -5622,8 +5619,6 @@ name	otto.models:ToolchainSpec	model
 mro	otto.models:ToolchainSpec	{otto.models:OttoModel}
 input	otto.models:ToolchainSpec	@manifest:construct=false	-	-	-
 member	otto.models:ToolchainSpec.gcov	field
-member	otto.models:ToolchainSpec.lcov	field
-member	otto.models:ToolchainSpec.lcov_args	field
 member	otto.models:ToolchainSpec.model_config	attribute
 member	otto.models:ToolchainSpec.sysroot	field
 member	otto.models:ToolchainSpec.to_runtime	method	sync	-

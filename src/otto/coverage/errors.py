@@ -14,9 +14,9 @@ if TYPE_CHECKING:  # pragma: no cover — typing only; see CoverageNotInstrument
 class CoverageToolVersionError(OttoError, RuntimeError):
     """The gcov tool used for capture cannot read this build's coverage format.
 
-    geninfo probes the gcov tool and refuses when the ``.gcda``/``.gcno``
-    carry a gcov stamp the tool does not read ("Incompatible GCC/GCOV
-    version"). The classic trigger: data stamped ``402*`` or ``408*``, which
+    gcov refuses ``.gcda``/``.gcno`` files that carry a stamp it does not
+    read (GNU gcov's ``version '…', prefer '…'``, llvm-cov's ``Invalid .gcno
+    File!``). The classic trigger: data stamped ``402*`` or ``408*``, which
     only ``llvm-cov gcov`` reads (``clang --coverage`` up to clang 20),
     captured with GNU gcov. A cross-GCC build captured with the system gcov
     fails the same way.
@@ -29,7 +29,7 @@ class CoverageToolVersionError(OttoError, RuntimeError):
         setting: str = "the host toolchain's gcov",
         subject: str = "the product",
     ) -> None:
-        """Frame *detail* (raw lcov/geninfo output) with the likely cause and remedy.
+        """Frame *detail* (gcov's output) with the likely cause and remedy.
 
         *setting* is where the reader is named by hand: a host's
         ``toolchain.gcov`` for a product, a unit tier's
@@ -38,8 +38,8 @@ class CoverageToolVersionError(OttoError, RuntimeError):
         ``the tested code``.
         """
         super().__init__(
-            "The gcov tool cannot read this build's coverage data (geninfo "
-            f"reports an incompatible GCC/GCOV version). If {subject} was "
+            "The gcov tool cannot read this build's coverage data (gcov "
+            f"reports that it cannot read this version of the data). If {subject} was "
             "built with clang --coverage, capture needs `llvm-cov gcov`: "
             f"install llvm so otto can auto-discover it, or set {setting} "
             "to an llvm-cov path. For a cross-GCC build, "
@@ -124,7 +124,7 @@ class CoverageDataMismatchError(OttoError, RuntimeError):
 
     gcov embeds a build stamp in both files; a (partial) rebuild of the
     product after it was deployed changes the notes' stamps and breaks the
-    pairing. Raised at capture by the structural pairing check before lcov
+    pairing. Raised at capture by the structural pairing check before gcov
     runs — header format version and stamps, plus per-function checksums for
     the stamps llvm-cov reads (the only detection possible there, since
     llvm-cov zeroes the data silently) — or from GNU gcov's own ``stamp
@@ -132,7 +132,7 @@ class CoverageDataMismatchError(OttoError, RuntimeError):
     """
 
     def __init__(self, detail: str) -> None:
-        """Frame *detail* (mismatch lines or raw lcov output) with cause and remedy."""
+        """Frame *detail* (mismatch lines or gcov's output) with cause and remedy."""
         super().__init__(
             "Coverage data does not match the current product build: each .gcda "
             "data file below cannot be decoded against its .gcno notes file. "
@@ -145,7 +145,7 @@ class CoverageDataMismatchError(OttoError, RuntimeError):
 
 
 class CaptureFailedError(OttoError, RuntimeError):
-    """``lcov --capture`` failed; the message is the short failure, not the full output."""
+    """gcov failed; the message is the short failure, not the full output."""
 
 
 class CaptureCommitError(OttoError, RuntimeError):

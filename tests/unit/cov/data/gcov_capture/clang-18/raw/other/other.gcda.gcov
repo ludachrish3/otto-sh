@@ -1,0 +1,15 @@
+file:/tmp/otto-gcov-fixtures/clang-18/gcovfx/src/other.c
+function:3,1,other
+lcount:3,1
+lcount:5,1
+file:/tmp/otto-gcov-fixtures/clang-18/gcovfx/src/shared.h
+function:4,1,clamp
+lcount:4,1
+lcount:6,1
+branch:6,nottaken
+branch:6,taken
+lcount:7,0
+lcount:8,1
+branch:8,taken
+branch:8,nottaken
+lcount:9,1

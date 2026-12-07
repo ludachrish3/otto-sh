@@ -11,7 +11,7 @@ Capture and report from fetched counters are covered end to end by the
 
 **Prerequisites**:
 - Vagrant test VMs ``test1`` and ``test2`` must be running
-- ``gcc`` and ``lcov`` must be installed on the dev VM
+- ``gcc`` and ``gcov`` must be installed on the dev VM
 
 Run with::
 

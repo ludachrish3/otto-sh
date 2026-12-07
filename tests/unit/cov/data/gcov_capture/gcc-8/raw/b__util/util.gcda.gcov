@@ -1,0 +1,11 @@
+version:8.5.0
+file:../src/b/util.c
+function:1,9,1,util_b
+lcount:1,1,0
+lcount:3,1,0
+lcount:4,4,0
+branch:4,taken
+branch:4,taken
+lcount:5,3,0
+lcount:6,3,0
+lcount:8,1,0

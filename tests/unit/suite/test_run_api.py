@@ -930,7 +930,7 @@ def test_post_run_coverage_populates_ticket_data_end_to_end(tmp_path, monkeypatc
     import asyncio
     import json
 
-    from otto.coverage.merge import merger as merger_mod
+    from otto.coverage.capture import gcov_capture as capture_mod
     from otto.suite.run import _post_run_coverage
 
     sut = TmpGitRepo(tmp_path / "sut")
@@ -945,11 +945,11 @@ def test_post_run_coverage_populates_ticket_data_end_to_end(tmp_path, monkeypatc
     hdir = tmp_path / "unit_build"
     unit_build(hdir, project_root, ["f.c"])
 
-    async def fake_capture(self, directory, output, toolchain=None, includes=None):
+    async def fake_capture(self, directory, output, toolchain=None, notes=None):
         output.write_text(f"TN:\nSF:{project_root / 'f.c'}\nDA:1,5\nend_of_record\n")
         return output
 
-    monkeypatch.setattr(merger_mod.LcovMerger, "capture_dir", fake_capture)
+    monkeypatch.setattr(capture_mod.GcovCapture, "capture_dir", fake_capture)
     # cov_tickets_json now forces cov=True too (construction-time rule), so the
     # fetch machinery runs; stub it out — this test's subject is ticket harvesting
     # from the report path, not collection.
@@ -1889,7 +1889,7 @@ def test_capture_failure_and_clean_failure_both_surface(tmp_path, monkeypatch, c
     outcome = ProduceResult(
         [
             ProductCapture(ProductKey("t1", "app"), log_dir / "cov/t1/app/capture.json", None),
-            ProductCapture(ProductKey("t1", "lib"), None, "lcov --capture failed: boom"),
+            ProductCapture(ProductKey("t1", "lib"), None, "gcov capture failed: boom"),
         ]
     )
     bad = CleanReport(hosts={"t1": {"app": Result(status=Status.Error, msg="denied")}})
@@ -1904,7 +1904,7 @@ def test_capture_failure_and_clean_failure_both_surface(tmp_path, monkeypatch, c
         )
     warned = [r.getMessage() for r in caplog.records if "Coverage not collected" in r.getMessage()]
     assert warned == [
-        "Coverage not collected: t1/lib: failed to capture: lcov --capture failed: boom"
+        "Coverage not collected: t1/lib: failed to capture: gcov capture failed: boom"
     ]
 
 

@@ -50,7 +50,7 @@ def _produced(*captures: Path) -> ProduceResult:
 
 
 def _fake_capture(root):
-    """Stand in for ``LcovMerger.capture_pairs``: write a minimal valid lcov record."""
+    """Stand in for ``GcovCapture.capture_pairs``: write a minimal valid lcov record."""
 
     async def _capture(self, pairs, staging, output, toolchain=None):
         output.write_text(f"TN:\nSF:{root / 'f.c'}\nDA:1,3\nend_of_record\n")
@@ -627,7 +627,7 @@ async def test_resolve_get_tier_called_once_across_full_get_flow(all_hosts_of, g
     wholesale — as an earlier version of this test did — hides that branch
     entirely, so a mutation back to ``tier=resolved.name`` would still pass.
     This runs the real ``collect_coverage``, faking only the embedded
-    collector and the lcov merge step underneath it, so the ``isinstance``
+    collector and the gcov capture step underneath it, so the ``isinstance``
     check actually executes.
     """
     from otto.coverage import tiers as tiers_module
@@ -643,7 +643,7 @@ async def test_resolve_get_tier_called_once_across_full_get_flow(all_hosts_of, g
             "otto.coverage.fetcher.embedded.collect_embedded_coverage",
             _fake_collect_one_board(git_sut),
         ),
-        patch.object(produce_module.LcovMerger, "capture_pairs", _fake_capture(git_sut)),
+        patch.object(produce_module.GcovCapture, "capture_pairs", _fake_capture(git_sut)),
     ):
         report = await get_coverage(output_dir=tmp_path, projects=[project])
 
@@ -865,7 +865,7 @@ def _one_failed_capture(cov_dir: Path) -> "tuple[Path, CoverageCaptureError]":
     outcome = ProduceResult(
         [
             ProductCapture(ProductKey("board1", "good"), good, None),
-            ProductCapture(ProductKey("board1", "bad"), None, "lcov --capture failed: boom"),
+            ProductCapture(ProductKey("board1", "bad"), None, "gcov capture failed: boom"),
         ]
     )
     return good, CoverageCaptureError(outcome)

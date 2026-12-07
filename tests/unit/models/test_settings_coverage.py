@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from otto.models.settings import CoverageTierSpec, SettingsModel
+from otto.models.settings import CoverageTierSpec, CoverageTierToolchainSpec, SettingsModel
 
 BASE = {"name": "demo", "version": "1.0.0"}
 
@@ -180,30 +180,20 @@ def _unit_toolchain(toolchain: dict, kind: str = "unit") -> SettingsModel:
 
 
 def test_a_unit_tier_toolchain_parses_every_field() -> None:
-    s = _unit_toolchain(
-        {
-            "coverage_tool": "gcov-13",
-            "lcov": "/opt/lcov2/bin/lcov",
-            "lcov_args": ["--rc", "geninfo_unexecuted_blocks=1"],
-        }
-    )
-    toolchain = s.coverage.tiers["unit"].toolchain
+    toolchain = _unit_toolchain({"coverage_tool": "gcov-13"}).coverage.tiers["unit"].toolchain
     assert toolchain is not None
     assert toolchain.coverage_tool == "gcov-13"
-    assert toolchain.lcov == "/opt/lcov2/bin/lcov"
-    assert toolchain.lcov_args == ["--rc", "geninfo_unexecuted_blocks=1"]
 
 
 def test_an_empty_toolchain_table_is_the_same_as_none() -> None:
     toolchain = _unit_toolchain({}).coverage.tiers["unit"].toolchain
     assert toolchain is not None
-    assert (toolchain.coverage_tool, toolchain.lcov, toolchain.lcov_args) == (None, None, [])
+    assert toolchain.coverage_tool is None
 
 
 def test_paths_and_tilde_values_are_accepted_as_written() -> None:
-    toolchain = _unit_toolchain({"coverage_tool": "~/bin/gcov", "lcov": "./tools/lcov"})
+    toolchain = _unit_toolchain({"coverage_tool": "~/bin/gcov"})
     assert toolchain.coverage.tiers["unit"].toolchain.coverage_tool == "~/bin/gcov"
-    assert toolchain.coverage.tiers["unit"].toolchain.lcov == "./tools/lcov"
 
 
 def test_an_unknown_toolchain_key_is_refused_with_its_full_key() -> None:
@@ -213,35 +203,22 @@ def test_an_unknown_toolchain_key_is_refused_with_its_full_key() -> None:
         _unit_toolchain({"gcov": "gcov-13"})
 
 
-@pytest.mark.parametrize("field", ["coverage_tool", "lcov"])
-@pytest.mark.parametrize(
-    "value", ["", "llvm-cov gcov", "/opt/GCC 13/bin/gcov", "gcov;rm", "$(x)", "a\tb", "gc`ov`"]
-)
-def test_an_unusable_tool_value_is_refused_with_its_full_key(field: str, value: str) -> None:
-    with pytest.raises(
-        ValidationError,
-        match=rf"(?m)^coverage\.tiers\.unit\.toolchain\.{field}\n\s+Value error, ",
-    ):
-        _unit_toolchain({field: value})
+@pytest.mark.parametrize("value", [{"lcov": "/usr/bin/lcov"}, {"lcov_args": ["--rc", "x=1"]}])
+def test_a_tier_toolchain_naming_lcov_fails_to_load(value: dict) -> None:
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted") as exc:
+        CoverageTierToolchainSpec.model_validate(value)
+    assert next(iter(value)) in str(exc.value)
 
 
-@pytest.mark.parametrize("value", ["", "--ignore-errors source", "a\tb"])
-def test_an_unusable_lcov_argument_is_refused_with_its_full_key(value: str) -> None:
-    with pytest.raises(
-        ValidationError,
-        match=r"(?m)^coverage\.tiers\.unit\.toolchain\.lcov_args\n\s+Value error, ",
-    ):
-        _unit_toolchain({"lcov_args": ["--rc", value]})
-
-
-def test_lcov_arguments_may_carry_shell_metacharacters() -> None:
-    """otto quotes each lcov argument; only the reader's own path goes through geninfo's shell."""
-    args = ["--exclude", "*/tests/*", "--rc", "x='a|b'", "--rc", "y=$HOME"]
-    assert _unit_toolchain({"lcov_args": args}).coverage.tiers["unit"].toolchain.lcov_args == args
+def test_a_tool_path_with_a_space_is_accepted() -> None:
+    spec = CoverageTierToolchainSpec.model_validate({"coverage_tool": "/opt/my tools/gcov-12"})
+    assert spec.coverage_tool == "/opt/my tools/gcov-12"
+    with pytest.raises(ValidationError, match="name the llvm-cov binary alone"):
+        CoverageTierToolchainSpec.model_validate({"coverage_tool": "llvm-cov gcov"})
 
 
 @pytest.mark.parametrize("kind", ["e2e", "manual"])
-@pytest.mark.parametrize("toolchain", [{}, {"lcov": "lcov"}])
+@pytest.mark.parametrize("toolchain", [{}, {"coverage_tool": "gcov"}])
 def test_a_toolchain_table_on_another_kind_is_refused_even_when_empty(
     kind: str, toolchain: dict
 ) -> None:

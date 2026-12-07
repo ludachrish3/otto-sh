@@ -79,10 +79,10 @@ INFO     @dut > | otto-archive:/tmp/otto-fetch-<id>.<tmp>
 INFO     @dut   | rm -f "${TMPDIR:-/tmp}"/otto-fetch-<id>.*
 INFO     Coverage data collected to /tmp/otto-gs/xdir/e2e/cov (2 product dir(s))
 INFO     === Capturing dut/shout ===
-INFO     lcov capture: 1 file(s) -> /tmp/otto-gs/xdir/e2e/cov/dut/shout/board.info
+INFO     gcov capture: 1 file(s) -> /tmp/otto-gs/xdir/e2e/cov/dut/shout/board.info
 INFO     dut/shout: skipped 10 source file(s) outside the project root
 INFO     === Capturing dut/wordcount ===
-INFO     lcov capture: 2 file(s) -> /tmp/otto-gs/xdir/e2e/cov/dut/wordcount/board.info
+INFO     gcov capture: 2 file(s) -> /tmp/otto-gs/xdir/e2e/cov/dut/wordcount/board.info
 INFO     dut/wordcount: skipped 5 source file(s) outside the project root
 INFO     Coverage captures produced: 2 board(s)
 INFO     @dut   | { __otto_d=/tmp/wordcount; while ! test -e "$__otto_d" && ! test -L "$__otto_d";

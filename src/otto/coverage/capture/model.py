@@ -99,7 +99,7 @@ def parse_info(
 ) -> dict[str, tuple[dict[int, int], dict[int, list[tuple[int, int, int | None]]]]]:
     """Read an ``.info`` into the capture's shape: source path → (line hits, branch triples).
 
-    One reader for lcov's text, :func:`otto.coverage.merge.lcov_loader.read_info`,
+    One reader for lcov's text, :func:`otto.coverage.merge.tracefile.read_info`,
     serves the capture and the store loader alike, so a repeated source adds
     up the same way on both. Branch triples are ``(block, branch, taken)``
     where ``taken`` is ``None`` for lcov's ``-`` (branch never reached) and
@@ -109,7 +109,7 @@ def parse_info(
     """
     # Here, not at the top: the merge pipeline imports the store, which a
     # capture reader on the CLI's cov verbs need not load until it parses.
-    from ..merge.lcov_loader import read_info
+    from ..merge.tracefile import read_info
 
     files: dict[str, tuple[dict[int, int], dict[int, list[tuple[int, int, int | None]]]]] = {}
     for path, record in read_info(info_path).items():

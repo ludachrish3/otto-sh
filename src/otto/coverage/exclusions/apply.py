@@ -20,8 +20,8 @@ def apply_exclusions(store: CoverageStore, rules: "list[ExclusionRule]", root: P
     """Remove every line and branch the rules exclude, in place.
 
     The built-in ``LCOV_EXCL_*`` families always apply, so the standard
-    markers are enforced by otto itself rather than only by ``geninfo`` on
-    the paths otto captures.
+    markers are enforced on every tracefile, a user-supplied one included,
+    not only on the captures otto writes.
 
     *root* is resolved before any path rule sees it:
     :meth:`~otto.coverage.store.model.CoverageStore.get_or_create_file`

@@ -1,0 +1,9 @@
+file:../src/a/util.c
+function:1,1,util_a
+lcount:1,1
+lcount:3,1
+branch:3,taken
+branch:3,nottaken
+lcount:4,1
+lcount:5,0
+lcount:6,1

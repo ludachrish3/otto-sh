@@ -5,11 +5,21 @@ from pathlib import Path
 
 import pytest
 
+from otto.coverage.capture.gcov_run import absolute_source
 from otto.coverage.merge import gcovfile
-from otto.coverage.merge.gcovfile import GcnoSources, gcno_sources, incompatibility, read_header
+from otto.coverage.merge.gcovfile import (
+    GcnoFunction,
+    GcnoSources,
+    gcno_functions,
+    gcno_sources,
+    incompatibility,
+    read_header,
+)
+from tests._fixtures.gcov_records import expected, manifest, run_data_dir, run_notes
 from tests.unit.cov._gcno import (
     TAG_ARCS_COUNTER,
     TAG_FUNCTION,
+    clang_functions_gcno,
     clang_gcno,
     gcc9_data,
     gcc9_notes,
@@ -21,6 +31,12 @@ DATA = Path(__file__).parent / "data"
 
 MAGIC_GCDA = b"adcg"
 MAGIC_GCNO = b"oncg"
+
+
+def _assert_unreadable(p: Path) -> None:
+    """Both notes readers refuse *p*: they share one walk."""
+    assert gcno_sources(p) is None
+    assert gcno_functions(p) is None
 
 
 def _gcov(path: Path, magic: bytes, version: bytes, stamp: int, funcs=()) -> Path:
@@ -83,7 +99,7 @@ def test_synthetic_gcc13_names_and_cwd(tmp_path):
 def test_truncated_file_is_none(tmp_path):
     p = tmp_path / "a.gcno"
     p.write_bytes(gcc13_gcno("/work", ["/work/src/a.c"])[:-9])
-    assert gcno_sources(p) is None
+    _assert_unreadable(p)
 
 
 def test_function_fields_overrunning_their_record_is_none(tmp_path):
@@ -94,13 +110,13 @@ def test_function_fields_overrunning_their_record_is_none(tmp_path):
     struct.pack_into("<I", bad, tag_at + 4, 8)  # length 8 bytes: ident..cfg only partly
     p = tmp_path / "a.gcno"
     p.write_bytes(bytes(bad))
-    assert gcno_sources(p) is None
+    _assert_unreadable(p)
 
 
 def test_trailing_partial_record_header_is_none(tmp_path):
     p = tmp_path / "a.gcno"
     p.write_bytes(gcc13_gcno("/work", ["/work/src/a.c"]) + b"\x00\x00\x00\x01\x05")
-    assert gcno_sources(p) is None
+    _assert_unreadable(p)
 
 
 def test_clang_function_missing_its_line_word_is_none(tmp_path):
@@ -110,7 +126,7 @@ def test_clang_function_missing_its_line_word_is_none(tmp_path):
     )
     p = tmp_path / "a.gcno"
     p.write_bytes(data)
-    assert gcno_sources(p) is None
+    _assert_unreadable(p)
 
 
 def test_lines_record_without_terminator_is_none(tmp_path):
@@ -124,7 +140,7 @@ def test_lines_record_without_terminator_is_none(tmp_path):
     )
     p = tmp_path / "a.gcno"
     p.write_bytes(data)
-    assert gcno_sources(p) is None
+    _assert_unreadable(p)
 
 
 def test_gcc8_layout_has_no_cwd(tmp_path):
@@ -151,7 +167,7 @@ def test_gcc8_layout_has_no_cwd(tmp_path):
 def test_not_a_gcno_is_none(tmp_path):
     p = tmp_path / "a.gcno"
     p.write_bytes(b"not a notes file")
-    assert gcno_sources(p) is None
+    _assert_unreadable(p)
 
 
 def _compile(tmp_path, cc: str) -> GcnoSources | None:
@@ -202,7 +218,7 @@ def test_unsupported_version_is_none(tmp_path, version, body):
     # Each body walks cleanly in its own dialect: only the version gate rejects it.
     p = tmp_path / "a.gcno"
     p.write_bytes(b"oncg" + version + struct.pack("<I", 0xABCD) + body)
-    assert gcno_sources(p) is None
+    _assert_unreadable(p)
 
 
 def test_gcc9_layout_has_cwd_and_word_lengths(tmp_path):
@@ -423,3 +439,42 @@ def test_gcc_b11_notes_walk_by_layout(tmp_path):
     p = tmp_path / "a.gcno"
     p.write_bytes(gcc9_notes("/work", stamp=7, support=1, funcs=[(3, 4, 5)]))
     assert gcovfile.function_records(p) == {(3, 4, 5)}
+
+
+def test_gcno_functions_synthetic(tmp_path):
+    p = tmp_path / "a.gcno"
+    p.write_bytes(clang_functions_gcno([("f", "a.c", 3), ("g", "inc/h.h", 9)]))
+    assert gcno_functions(p) == [GcnoFunction("f", "a.c", 3), GcnoFunction("g", "inc/h.h", 9)]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        None,  # no file at all
+        b"not a notes file",
+        b"gcno*804" + struct.pack(">I", 0xABCD),  # big-endian
+        clang_functions_gcno([("f", "a.c", 3)])[:-2],
+    ],
+    ids=["missing", "not-notes", "big-endian", "truncated"],
+)
+def test_gcno_functions_is_none_where_sources_is_none(tmp_path, payload):
+    # every other refused input above goes through _assert_unreadable, which checks both
+    p = tmp_path / "a.gcno"
+    if payload is not None:
+        p.write_bytes(payload)
+    _assert_unreadable(p)
+
+
+def test_gcc_485_notes_name_lcovs_functions():
+    want = expected("gcc-4.8.5")
+    for run in manifest("gcc-4.8.5")["runs"]:
+        functions = gcno_functions(run_notes("gcc-4.8.5", run))
+        assert functions is not None, run["data"]
+        data_dir = run_data_dir(run)
+        for path in {absolute_source(f.source, data_dir) for f in functions} & set(want):
+            got = {
+                (f.name, f.start_line)
+                for f in functions
+                if absolute_source(f.source, data_dir) == path
+            }
+            assert got == {(n, r.start_line) for n, r in want[path].functions.items()}, path

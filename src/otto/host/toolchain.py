@@ -1,7 +1,7 @@
 """Per-host toolchain configuration for coverage and build tools.
 
-Every host carries a :class:`Toolchain` that describes where ``lcov``,
-``gcov``, and the compiler live.  Tool paths are stored **relative to the
+Every host carries a :class:`Toolchain` that describes where ``gcov``
+and the compiler live.  Tool paths are stored **relative to the
 sysroot** so that a single ``sysroot`` change is enough to switch an entire
 cross-toolchain.
 
@@ -19,47 +19,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from typing_extensions import final
-
-SHELL_METACHARACTERS = frozenset("|&;<>()$`\\\"'*?[]{}!#")
-"""Characters a shell gives a meaning to; ``~`` is not among them, since otto expands a
-leading one itself and a later one is literal."""
-
-
-def shell_unsafe(value: str) -> str | None:
-    """Return why *value* cannot reach lcov as one literal word, or ``None`` when it can.
-
-    lcov's ``geninfo`` runs the counter reader through a shell of its own, so
-    quoting by otto alone cannot make a path with white space, a control
-    character or a shell metacharacter work; such a value is refused instead.
-    """
-    if not value:
-        return "it is empty"
-    for c in value:
-        if c.isspace() or not c.isprintable():
-            return f"it contains white space or a control character ({c!r})"
-        if c in SHELL_METACHARACTERS:
-            return f"it contains the shell metacharacter {c!r}"
-    return None
-
-
-def one_lcov_argument_each(args: list[str]) -> list[str]:
-    """Return *args*, refusing an entry that is not exactly one lcov argument.
-
-    The one rule for every ``lcov_args`` list, a host's and a coverage tier's
-    alike. otto quotes each entry, so a glob or another shell metacharacter
-    reaches lcov as written, and a whole command line in one entry would reach
-    it as a single unknown argument.
-
-    Raises:
-        ValueError: an entry is empty or holds white space or a control character.
-    """
-    for arg in args:
-        if not arg or any(c.isspace() or not c.isprintable() for c in arg):
-            raise ValueError(
-                f"each entry is one argument; {arg!r} is empty or contains white space "
-                'or a control character — write it as ["--ignore-errors", "source"]'
-            )
-    return args
 
 
 @final
@@ -128,23 +87,8 @@ class Toolchain:
     sysroot: Path = Path("/")
     """Root directory of the toolchain installation."""
 
-    lcov: Path = Path("usr/bin/lcov")
-    """Path to ``lcov``, relative to *sysroot*."""
-
     gcov: Path = Path("usr/bin/gcov")
-    """Path to ``gcov`` (or ``llvm-cov`` wrapper), relative to *sysroot*."""
-
-    lcov_args: list[str] = field(default_factory=list)
-    """Extra arguments for the ``lcov`` capture of this host's data — none by default.
-
-    NO COLON in the summary line above (see *tools* below for why). One argv
-    token per entry, appended to the capture command.
-
-    A property of the host's COMPILER rather than of one command: a
-    clang-built kernel module's notes files record kernel headers by a path
-    geninfo cannot open, and ``["--ignore-errors", "source"]`` is lcov's own
-    remedy for it. otto applies none of these on its own — a blanket ignore
-    would also hide a genuinely missing SUT source."""
+    """Path to ``gcov``, relative to *sysroot*."""
 
     tools: list[ToolchainTool] = field(default_factory=list)
     """Tools this toolchain installs onto the host — none by default.
@@ -157,11 +101,6 @@ class Toolchain:
     Unlike the coverage binaries above — which otto *reads* out of the
     toolchain — these are artifacts otto *places* on the host, so they carry
     absolute source/destination paths rather than sysroot-relative ones."""
-
-    @property
-    def lcov_bin(self) -> str:
-        """Absolute path to the ``lcov`` binary."""
-        return str(self.sysroot / self.lcov)
 
     @property
     def gcov_bin(self) -> str:

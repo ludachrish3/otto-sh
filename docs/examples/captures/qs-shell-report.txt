@@ -2,7 +2,7 @@ $ otto --lab example_lab cov report /tmp/otto-gs/xdir/e2e --dir /tmp/otto-gs/xdi
 INFO     fleet of interest: 1 of 2 lab hosts (1 project(s), 0 excluded)
 INFO     unit unit/wordcount: kept 2 source files of product wordcount under
          /tmp/otto-gs/quickstart-shell/build, dropped 20 others
-INFO     lcov capture -> /tmp/otto-gs/xdir/report/_work/unit_unit_wordcount_0.raw.info
+INFO     gcov capture -> /tmp/otto-gs/xdir/report/_work/unit_unit_wordcount_0.raw.info
 INFO     Loading unit_unit_wordcount_0.info as unit coverage
 INFO     Loaded 1 files from unit_unit_wordcount_0.info
 INFO     === Rendering coverage report ===
