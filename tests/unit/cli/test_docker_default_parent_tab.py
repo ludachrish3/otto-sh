@@ -8,6 +8,7 @@ from otto import registry
 from otto.cli import docker as docker_cli
 from otto.config import completion_cache as cc
 from tests._fixtures.clickctx import chain
+from tests._fixtures.names_cache import write_names
 from tests._fixtures.project_scaffold import touch_settings
 
 
@@ -24,7 +25,7 @@ def stored_names(tmp_path, monkeypatch):
     project.libs = []
     project.tests = []
     project.settings = {}
-    cc.write_cache(
+    write_names(
         [project],
         instructions=[],
         hosts=[],

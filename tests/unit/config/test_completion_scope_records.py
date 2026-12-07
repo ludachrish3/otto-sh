@@ -26,6 +26,7 @@ from tests._fixtures.entry_runner import (
 )
 from tests._fixtures.fake_project import fake_project
 from tests._fixtures.generated_project import generate_project
+from tests._fixtures.names_cache import write_names
 
 
 def _dependency(name: str, *, required: bool, status: str) -> Any:
@@ -193,7 +194,6 @@ def test_unscoped_command_and_leaf_are_marked(unscoped_plugins):
 @pytest.fixture
 def written(tmp_path, monkeypatch):
     """A generated workspace with a valid cache written; returns its env and projects."""
-    from otto.config import completion_cache as cc
 
     project = generate_project(tmp_path, files=2, dirs=1)
     env = {"OTTOPATH": str(project), "OTTO_HOME": str(tmp_path / "home")}
@@ -201,7 +201,7 @@ def written(tmp_path, monkeypatch):
         monkeypatch.setenv(key, value)
     bootstrap.invalidate()
     discovered = config_project.discover().projects
-    cc.write_cache(discovered, [{"name": "zz-tool", "options": [], "owners": ["p"]}], [])
+    write_names(discovered, [{"name": "zz-tool", "options": [], "owners": ["p"]}], [])
     yield env, discovered
     bootstrap.invalidate()
 
@@ -260,7 +260,7 @@ def test_a_malformed_tree_node_makes_a_rebuild_worthwhile(written):
     shim = build_shim_payload(
         discovered, app=app, pending_key=PENDING_SUBCMD_ARGS_KEY, entry_scope=cli.entry_scope
     )
-    cc.write_cache(discovered, [], [], shim=shim)
+    write_names(discovered, [], [], shim=shim)
     assert cc.cache_is_stale(discovered) is False
     path = cc._cache_path()
     data = json.loads(path.read_text())

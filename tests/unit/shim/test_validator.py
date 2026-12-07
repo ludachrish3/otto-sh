@@ -14,12 +14,13 @@ from otto.cli.main import PENDING_SUBCMD_ARGS_KEY, app
 from otto.config import completion_cache as cc
 from otto.config.completion_tree import build_shim_payload
 from tests._fixtures.generated_project import generate_project
+from tests._fixtures.names_cache import write_names
 
 
 @pytest.fixture
 def workspace(tmp_path, monkeypatch):
     project = generate_project(tmp_path, files=3, dirs=1, top_level=1)
-    # Backdate every path under project by 2s BEFORE write_cache stat()s them: the
+    # Backdate every path under project by 2s BEFORE write_names stat()s them: the
     # kernel's coarse mtime clock (measured 1ms granularity on this VM) can
     # otherwise land generate_project's writes and a later test write in the same
     # tick, so a directory's mtime would not visibly move (see obligation 2,
@@ -34,7 +35,7 @@ def workspace(tmp_path, monkeypatch):
     monkeypatch.setenv("OTTO_HOME", str(home))
     bootstrap.invalidate()
     projects = config_project.discover().projects
-    cc.write_cache(
+    write_names(
         projects,
         [],
         ["local"],

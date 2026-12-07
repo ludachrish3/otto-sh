@@ -1,6 +1,7 @@
 """The declared docker names the cache offers without a lab or a bootstrap."""
 
 from otto.config import completion_cache as cc
+from tests._fixtures.names_cache import write_names
 from tests._fixtures.project_scaffold import make_project
 
 DOCKER = """
@@ -128,7 +129,7 @@ def test_the_names_section_carries_the_three_keys_and_read_cache_serves_them(tmp
     assert payload["docker_images"] == ["api", "ghcr.io/me/db"]
     assert payload["docker_services_by_use_case"]["smoke"] == ["api", "db"]
     assert payload["active_projects"] == ["one"]
-    cc.write_cache(
+    write_names(
         projects,
         payload["instructions"],
         payload["hosts"],
@@ -256,7 +257,7 @@ def test_the_names_payload_carries_every_owner_map_and_read_cache_serves_it(tmp_
     for key in ("docker_images", "docker_use_cases", "active_projects"):
         assert sorted(owners[key]) == payload[key], f"{key}: the payload is the owner map's keys"
     assert payload["builtin_markers"] == sorted(OTTO_MARKERS)
-    cc.write_cache(projects, payload["instructions"], payload["hosts"], owners=owners)
+    write_names(projects, payload["instructions"], payload["hosts"], owners=owners)
     view = cc.read_cache(projects)
     assert view is not None
     assert view["owners"] == owners
@@ -268,7 +269,7 @@ def test_a_malformed_owner_map_is_not_installed(tmp_path, monkeypatch):
     from otto.cli.main import _cached_names_payload
 
     projects = _projects(tmp_path, monkeypatch)
-    cc.write_cache(projects, [], [], owners=cc.collect_payload_owners(projects))
+    write_names(projects, [], [], owners=cc.collect_payload_owners(projects))
     assert cc.read_cache(projects) is not None, "positive control"
     data = json.loads(cc._cache_path().read_text())
     complete = data["sections"]["names"]["payload"]["owners"]
@@ -296,9 +297,9 @@ def test_the_owned_payloads_are_the_leafs_owned_keys():
     assert tuple(cc.PAYLOAD_OWNERS) == OWNED_PAYLOAD_KEYS
 
 
-def test_write_cache_not_given_owners_stores_every_key(tmp_path, monkeypatch):
+def test_a_names_write_not_given_owners_stores_every_key(tmp_path, monkeypatch):
     projects = _projects(tmp_path, monkeypatch)
-    cc.write_cache(projects, [], [])
+    write_names(projects, [], [])
     view = cc.read_cache(projects)
     assert view is not None
     assert view["owners"] == {key: {} for key in cc.PAYLOAD_OWNERS}

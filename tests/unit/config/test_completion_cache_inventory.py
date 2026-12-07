@@ -22,6 +22,7 @@ from otto.models.inventory import InventoryRecord
 from tests._fixtures.completion_deadline import expire_when
 from tests._fixtures.fake_project import fake_project
 from tests._fixtures.labdata import json_lab_sources, write_lab_json
+from tests._fixtures.names_cache import write_names
 from tests._fixtures.project_scaffold import touch_settings
 
 _REFERENCED = {"inventory": "dut-1", "element": "dut", "creds": [{"login": "u", "password": "p"}]}
@@ -217,7 +218,7 @@ def test_an_uncacheable_inventory_writes_nothing_at_all(tmp_path, monkeypatch):
         assert cache_path is not None
 
         for _ in range(2):
-            cc.write_cache([project], [], ["dut"])
+            write_names([project], [], ["dut"])
             cc.record_tunnel_ids([project], ["tun-abc123def456-22"])
 
         entries = json.loads(cache_path.read_text()) if cache_path.is_file() else {}
@@ -225,9 +226,9 @@ def test_an_uncacheable_inventory_writes_nothing_at_all(tmp_path, monkeypatch):
 
     # Positive control, same project shape with a CACHEABLE inventory: the
     # writers are not simply broken. Without this a `return` at the top of
-    # write_cache would pass the assertion above.
+    # write_names would pass the assertion above.
     cacheable = _project(tmp_path, _json_inventory(tmp_path, _RECORD))
-    cc.write_cache([cacheable], [], ["dut"])
+    write_names([cacheable], [], ["dut"])
     assert cc.read_cache([cacheable]) is not None
 
 
@@ -236,7 +237,7 @@ def test_a_backend_whose_freshness_probe_raises_does_not_crash_the_command(tmp_p
 
     ``construct_inventory`` wraps only ``TypeError``/``ValueError`` from a
     third-party CONSTRUCTOR, so a probe raising ``RuntimeError`` reaches
-    the section digest — which runs inside ``write_cache``, past
+    the section digest — which runs inside ``write_names``, past
     ``otto.cli.main``'s ``suppress(OSError)``, and would traceback an
     otherwise-successful command after its real work was already done.
     """
@@ -246,7 +247,7 @@ def test_a_backend_whose_freshness_probe_raises_does_not_crash_the_command(tmp_p
         digest = _digest([project])
         assert isinstance(digest, str)
         assert len(digest) == 64  # sha256 hex — a real digest, not a swallowed None
-        cc.write_cache([project], [], ["dut"])  # must not raise
+        write_names([project], [], ["dut"])  # must not raise
 
 
 def test_an_erroring_probe_writes_nothing_either(tmp_path, monkeypatch):
@@ -269,17 +270,17 @@ def test_an_erroring_probe_writes_nothing_either(tmp_path, monkeypatch):
         assert cache_path is not None
 
         for _ in range(2):
-            cc.write_cache([project], [], ["dut"])
+            write_names([project], [], ["dut"])
             cc.record_tunnel_ids([project], ["tun-abc123def456-22"])
 
         entries = json.loads(cache_path.read_text()) if cache_path.is_file() else {}
         assert entries == {}, f"a failed probe must leave no entry behind, got {entries}"
 
     # Positive control, same shape with a WORKING inventory: the writers are
-    # not simply broken. Without it a bare `return` in write_cache would
+    # not simply broken. Without it a bare `return` in write_names would
     # satisfy the assertion above.
     working = _project(tmp_path, _json_inventory(tmp_path, _RECORD))
-    cc.write_cache([working], [], ["dut"])
+    write_names([working], [], ["dut"])
     assert cc.read_cache([working]) is not None
 
 
@@ -913,7 +914,7 @@ def test_the_names_payload_carries_every_declared_inventory_name(tmp_path, monke
         names = cc.collect_inventory_names([project])
     assert names == ["default", "physical"]
 
-    cc.write_cache([project], [], ["local"], inventory_names=names)
+    write_names([project], [], ["local"], inventory_names=names)
     assert cc.read_cache([project])["inventory_names"] == ["default", "physical"]
 
 
@@ -941,7 +942,7 @@ def test_the_shim_answers_the_inventory_option_from_the_cache(tmp_path, monkeypa
     bootstrap.invalidate()
     try:
         projects = config_project.discover().projects
-        cc.write_cache(
+        write_names(
             projects,
             [],
             ["local"],

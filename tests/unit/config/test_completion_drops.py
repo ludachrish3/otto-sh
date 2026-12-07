@@ -28,6 +28,7 @@ from otto.labs.drops import HostDrop, collecting_drops, record_drop
 from tests._fixtures.completion_deadline import expire_when
 from tests._fixtures.fake_project import fake_project
 from tests._fixtures.labdata import json_lab_sources, write_lab_json
+from tests._fixtures.names_cache import write_names
 from tests._fixtures.project_scaffold import touch_settings
 
 _CREDS = [{"login": "u", "password": "p"}]
@@ -188,7 +189,7 @@ def test_host_drops_ride_the_names_payload(tmp_path, monkeypatch):
     project = _project(tmp_path, {}, hosts=[])
     recorded = [{"project": "sut", "where": "somewhere", "reason": "some reason"}]
 
-    cc.write_cache([project], instructions=[], hosts=["dut"], host_drops=recorded)
+    write_names([project], instructions=[], hosts=["dut"], host_drops=recorded)
 
     assert cc.read_cache([project])["host_drops"] == recorded
 
@@ -197,8 +198,8 @@ _DEADLINE = {"project": "sut", "where": "sut", "reason": "did not answer", "time
 _FAILED = {"project": "sut", "where": "sut", "reason": "host source failed", "timed_out": False}
 
 
-def _write_through_write_cache(project, drops):
-    cc.write_cache([project], instructions=[], hosts=["local"], host_drops=drops, shim={})
+def _write_through_write_names(project, drops):
+    write_names([project], instructions=[], hosts=["local"], host_drops=drops, shim={})
 
 
 def _write_through_write_section(project, drops):
@@ -207,7 +208,7 @@ def _write_through_write_section(project, drops):
     write_section([project], "names", {"hosts": ["local"], "host_drops": drops})
 
 
-_WRITERS = [_write_through_write_cache, _write_through_write_section]
+_WRITERS = [_write_through_write_names, _write_through_write_section]
 
 #: The last schema whose writer stored a deadline answer for the full TTL (#744).
 _PRE_FIX_SCHEMA = 29
@@ -270,7 +271,7 @@ def test_a_deadline_answer_expires_after_the_short_ttl_and_the_next_read_misses(
     """
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     project = _project(tmp_path, {}, hosts=[])
-    _write_through_write_cache(project, [_DEADLINE])
+    _write_through_write_names(project, [_DEADLINE])
     assert cc.read_cache([project]) is not None, "control: served inside the short TTL"
 
     written = _stored_sections()["sections"]["names"]["generated_at"]
@@ -292,7 +293,7 @@ def test_the_shim_enforces_the_ttl_the_writer_decided(tmp_path, monkeypatch, dro
 
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     project = _project(tmp_path, {}, hosts=[])
-    _write_through_write_cache(project, [drop])
+    _write_through_write_names(project, [drop])
     data = _stored_sections()
     written = data["sections"]["shim"]["generated_at"]
 
@@ -317,7 +318,7 @@ def test_the_shim_hands_over_when_the_names_entry_it_serves_has_expired(tmp_path
 
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     project = _project(tmp_path, {}, hosts=[])
-    _write_through_write_cache(project, [_DEADLINE])
+    _write_through_write_names(project, [_DEADLINE])
     data = _stored_sections()
     names = data["sections"]["names"]
     assert names["ttl_seconds"] == cc.UNFINGERPRINTED_CACHE_TTL_SECONDS
@@ -387,7 +388,7 @@ def test_a_pre_fix_cache_holding_a_deadline_answer_is_not_served(tmp_path, monke
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     project = _project(tmp_path, {}, hosts=[])
     pre_fix = {k: v for k, v in _DEADLINE.items() if k != "timed_out"}
-    cc.write_cache([project], instructions=[], hosts=["local"], host_drops=[pre_fix])
+    write_names([project], instructions=[], hosts=["local"], host_drops=[pre_fix])
     assert cc.read_cache([project]) is not None, "control: a v30 entry like this is served"
 
     path = cc._cache_path()
@@ -404,7 +405,7 @@ def test_a_names_payload_missing_host_drops_still_reads_as_an_empty_list(tmp_pat
     """Older payload shape without the key: empty, not a miss and not a crash."""
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     project = _project(tmp_path, {}, hosts=[])
-    cc.write_cache([project], instructions=[], hosts=["dut"])
+    write_names([project], instructions=[], hosts=["dut"])
     path = cc._cache_path()
     assert path is not None
     data = json.loads(path.read_text())
@@ -420,7 +421,7 @@ def test_a_names_payload_missing_host_drops_still_reads_as_an_empty_list(tmp_pat
 def test_inspect_reports_fresh_with_the_payload(tmp_path, monkeypatch):
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     project = _project(tmp_path, {}, hosts=[])
-    cc.write_cache([project], instructions=[], hosts=["dut"])
+    write_names([project], instructions=[], hosts=["dut"])
 
     status = cc.inspect_section([project], "names")
 
@@ -434,7 +435,7 @@ def test_inspect_reports_fresh_with_the_payload(tmp_path, monkeypatch):
 def test_inspect_reports_stale_after_a_key_file_moves_and_keeps_the_payload(tmp_path, monkeypatch):
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     project = _project(tmp_path, {}, hosts=[])
-    cc.write_cache([project], instructions=[], hosts=["dut"])
+    write_names([project], instructions=[], hosts=["dut"])
     lab_file = project.root / "lab" / "lab.json"
     later = lab_file.stat().st_mtime + 10
     os.utime(lab_file, (later, later))
@@ -451,10 +452,10 @@ def test_inspect_reports_expired_tainted_outdated_unreadable_and_missing(tmp_pat
     project = _project(tmp_path, {}, hosts=[])
     assert cc.inspect_section([project], "names").state == "missing"
 
-    cc.write_cache([project], instructions=[], hosts=["dut"], tainted=True)
+    write_names([project], instructions=[], hosts=["dut"], tainted=True)
     assert cc.inspect_section([project], "names").state == "tainted"
 
-    cc.write_cache([project], instructions=[], hosts=["dut"])
+    write_names([project], instructions=[], hosts=["dut"])
     path = cc._cache_path()
     assert path is not None
     data = json.loads(path.read_text())
@@ -526,7 +527,7 @@ def test_a_cache_with_the_narrower_by_lab_buckets_is_not_served(tmp_path, monkey
 
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     project = _project(tmp_path, {}, hosts=[])
-    cc.write_cache([project], instructions=[], hosts=["local"])
+    write_names([project], instructions=[], hosts=["local"])
     assert cc.read_cache([project]) is not None, "control: a current entry is served"
 
     path = cc._cache_path()
@@ -556,7 +557,7 @@ def test_a_cache_offering_container_ids_under_targeted_parents_only_is_not_serve
 
     monkeypatch.setenv("OTTO_HOME", str(tmp_path / "home"))
     project = _project(tmp_path, {}, hosts=[])
-    cc.write_cache([project], instructions=[], hosts=["local"])
+    write_names([project], instructions=[], hosts=["local"])
     assert cc.read_cache([project]) is not None, "control: a current entry is served"
 
     path = cc._cache_path()

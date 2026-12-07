@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from tests._fixtures.env_guard import preserved_env_var
+from tests._fixtures.names_cache import write_names
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.user_settings import set_cache_enabled
 
@@ -672,7 +673,6 @@ def test_a_settings_edit_makes_the_shim_hand_over(tmp_path, monkeypatch):
     from otto import _shim_complete as sc
     from otto import bootstrap
     from otto.cli.main import PENDING_SUBCMD_ARGS_KEY, app
-    from otto.config import completion_cache as cc
     from otto.config.completion_tree import build_shim_payload
     from tests._fixtures.generated_project import generate_project
 
@@ -685,7 +685,7 @@ def test_a_settings_edit_makes_the_shim_hand_over(tmp_path, monkeypatch):
     bootstrap.invalidate()
     try:
         projects = config_project.discover().projects
-        cc.write_cache(
+        write_names(
             projects,
             [],
             ["local"],

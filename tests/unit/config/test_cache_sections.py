@@ -10,7 +10,6 @@ keys either: test names live in the per-file test tables, which validate
 themselves.
 """
 
-import inspect
 import json
 
 import pytest
@@ -19,6 +18,7 @@ import otto.config.project as config_project
 from otto import bootstrap
 from tests._fixtures.fake_project import fake_project
 from tests._fixtures.generated_project import generate_project
+from tests._fixtures.names_cache import write_names
 
 
 @pytest.fixture
@@ -151,7 +151,7 @@ def test_a_miss_then_write_hashes_each_section_key_set_at_most_once(projects, mo
     ``corpus_snapshot()`` scope entry() opens around it.
 
     1. HASHING: the validity check computes each section's digest once, and
-       write_cache stores those digests instead of hashing every key set
+       write_names stores those digests instead of hashing every key set
        again: once PER OWNING SECTION.
     2. STAT SYSCALLS: the scope collapses those hashes, and the shim's stored
        triples, onto ONE ``os.stat`` per key path for the whole cycle.
@@ -163,7 +163,7 @@ def test_a_miss_then_write_hashes_each_section_key_set_at_most_once(projects, mo
     from otto.config.cache_sections import SECTIONS
 
     project, discovered = projects
-    cc.write_cache(discovered, [], [])
+    write_names(discovered, [], [])
     init = project / "pylib" / "genproject_instructions.py"
     init.write_text(init.read_text() + "\n# edited\n")
 
@@ -194,7 +194,7 @@ def test_a_miss_then_write_hashes_each_section_key_set_at_most_once(projects, mo
     with cs.corpus_snapshot():
         digests: dict[str, str] = {}
         assert cc.cache_rebuild_is_worthwhile(discovered, digests=digests) is True
-        cc.write_cache(discovered, [], [], digests=digests)
+        write_names(discovered, [], [], digests=digests)
 
     assert counts, "no hashing observed at all — the validity check never ran"
     budget: Counter = Counter()
@@ -238,7 +238,7 @@ def test_a_derived_digest_alone_computes_its_children(projects):
 def test_a_third_registered_section_does_not_break_read_cache(projects, monkeypatch):
     """Registering a Section must not turn every read_cache into a permanent miss.
 
-    read_cache/write_cache are the LEGACY pair over a FIXED membership
+    read_cache and the names writer are the LEGACY pair over a FIXED membership
     (``names``, plus ``shim`` required). If the reader validated every
     registered section while the writer wrote only those, appending a Section
     would make cache_rebuild_is_worthwhile True forever — entry() would pay
@@ -259,7 +259,7 @@ def test_a_third_registered_section_does_not_break_read_cache(projects, monkeypa
     # requires (unlike `throwaway`, which registering alone must not affect
     # the verdict) — a call site that omits it here would be pinning the
     # wrong thing.
-    cc.write_cache(discovered, [], [], shim={})
+    write_names(discovered, [], [], shim={})
     assert cc.cache_rebuild_is_worthwhile(discovered) is False, (
         "a freshly written cache reads as a permanent miss once a 3rd section is registered"
     )
@@ -295,7 +295,7 @@ def test_lab_file_edits_move_the_names_digest(tmp_path, monkeypatch):
     )
 
 
-def test_write_cache_preserves_reserved_namespaces_and_drops_old_entries(projects):
+def test_write_names_preserves_reserved_namespaces_and_drops_old_entries(projects):
     """Reserved ``__*__`` namespaces survive a sections write; pre-v15
     fingerprint-keyed entries do not — they can never be served again and
     would otherwise be parsed by every TAB forever."""
@@ -316,7 +316,7 @@ def test_write_cache_preserves_reserved_namespaces_and_drops_old_entries(project
         )
     )
 
-    cc.write_cache(discovered, [], [])
+    write_names(discovered, [], [])
 
     data = json.loads(cache_path.read_text())
     assert cc.COLLECTED_TESTS_KEY in data, "reserved namespace clobbered by the sections writer"
@@ -327,9 +327,9 @@ def test_write_cache_preserves_reserved_namespaces_and_drops_old_entries(project
 def test_key_table_drives_every_names_site(projects):
     """``NAMES_KEYS`` is the one list of ``names`` keys; every other site agrees with it.
 
-    The collector writes exactly its keys, in its order. The keyword writer
-    takes one keyword per key and stores the table's default for one it is
-    not given (a required key it derives is present and valid). The wall
+    The collector writes exactly its keys, in its order. The test writer
+    (``tests._fixtures.names_cache``) stores the table's default for each
+    optional key and a valid empty value for each required one (#1396). The wall
     serves exactly its keys, an absent optional key as its default and an
     absent required one as a miss. ``_cached_names_payload``'s two key sets
     split it with no key in both. Adding a key fails here, by name, until
@@ -344,15 +344,9 @@ def test_key_table_drives_every_names_site(projects):
     collected = section_by_name("names").collect(discovered, _completion_collectors(discovered))
     assert list(collected) == list(table)
 
-    writer = inspect.signature(cc.write_cache).parameters
-    assert set(table) <= set(writer)
-    for key, spec in table.items():
-        given = writer[key].default
-        if spec.default is None:
-            assert given is inspect.Parameter.empty or given is None, key
-        else:
-            assert given is None, key
-    cc.write_cache(discovered, [], [])
+    with pytest.raises(KeyError, match="not_a_key"):
+        write_names(discovered, not_a_key=[])
+    write_names(discovered)
     data = json.loads(cc._cache_path().read_text())
     stored = data["sections"]["names"]["payload"]
     assert list(stored) == list(table)
@@ -392,11 +386,11 @@ def test_a_wholly_tainted_rewrite_of_an_identical_entry_is_skipped(projects):
     from otto.config import completion_cache as cc
 
     _, discovered = projects
-    cc.write_cache(discovered, [], [], tainted=True)
+    write_names(discovered, [], [], tainted=True)
     cache = cc._cache_path()
     first = cache.stat().st_mtime_ns
 
-    cc.write_cache(discovered, [], [], tainted=True)
+    write_names(discovered, [], [], tainted=True)
     assert cache.stat().st_mtime_ns == first, "an identical tainted entry was rewritten"
 
 
@@ -414,12 +408,12 @@ def test_a_tainted_write_still_replaces_an_untainted_entry(projects):
     from otto.config import completion_cache as cc
 
     _, discovered = projects
-    cc.write_cache(discovered, [], [])  # clean
+    write_names(discovered, [], [])  # clean
     cache = cc._cache_path()
     before = json.loads(cache.read_text())["sections"]
     assert before["names"]["tainted"] is False
 
-    cc.write_cache(discovered, [], [], tainted=True)
+    write_names(discovered, [], [], tainted=True)
     after = json.loads(cache.read_text())["sections"]
     assert after["names"]["fingerprint"] == before["names"]["fingerprint"], (
         "the digests must MATCH, or this proves nothing about the taint arm"

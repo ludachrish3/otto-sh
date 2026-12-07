@@ -29,6 +29,7 @@ import pytest
 from otto.config import collected_tests as tr
 from otto.config import completion_cache as cc
 from otto.config.scope import TOML_SETTINGS_PATH
+from tests._fixtures.names_cache import write_names
 from tests._fixtures.project_scaffold import make_project
 
 _T = tr.RecordedTest
@@ -759,7 +760,7 @@ def test_a_whole_tree_merge_takes_what_the_collection_listed(project):
 def test_a_rebuild_leaves_the_records_alone(project):
     tr.write_tables([_table(project)])
     before = json.loads(cc._cache_path().read_text())[cc.COLLECTED_TESTS_KEY]
-    cc.write_cache([project], [], [])
+    write_names([project], [], [])
     after = json.loads(cc._cache_path().read_text())[cc.COLLECTED_TESTS_KEY]
     assert after == before
 
