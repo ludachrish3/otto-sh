@@ -1215,3 +1215,48 @@ class TestCapabilities:
 
         assert UnixHost.capabilities.put_user is UserSupport.chown
         assert UnixHost.capabilities.get_user is UserSupport.chown
+
+
+# ---------------------------------------------------------------------------
+# Removing root's directory
+# ---------------------------------------------------------------------------
+
+
+class TestStagingCleanup:
+    @pytest.mark.parametrize("verb", ["put", "get"])
+    @pytest.mark.asyncio
+    async def test_a_directory_root_did_not_make_is_never_cleaned_up(
+        self, verb: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """Issue #1775: another account planted the name first, holding ``in -> /etc``.
+
+        ``mkdir`` fails, and nothing more runs: no inbox emptying (as root, for
+        ``--user root``) and no removal.
+        """
+        host = _host()
+        box = Box(root_answers={_MAKE: ("mkdir: can't create directory: File exists", 1)})
+        box.install(monkeypatch, host)
+        _staged_put(monkeypatch, host)
+        sentinel = tmp_path / "etc"
+        sentinel.mkdir()
+        (sentinel / "passwd").write_text("keep")
+
+        transfer = (
+            host.put(_src(tmp_path), Path("/opt"), user="root")
+            if verb == "put"
+            else host.get([Path("/etc/shadow")], tmp_path / "back", user="root")
+        )
+        with pytest.raises(StagingRefusedError, match="File exists"):
+            await transfer
+
+        root_dir = box.root_dir()
+        ran = [c for c, _, _ in box.root_runs] + box.login_runs
+        assert not any(_EMPTY_MARK in c for c in ran), ran
+        assert not any(_REMOVE_MARK in c for c in ran), ran
+        owner = box.probe_uid if verb == "put" else 0
+        assert [c for c in box.roots() if root_dir in c] == [_make(root_dir, owner)]
+        assert (sentinel / "passwd").read_text() == "keep"
+
+
+_EMPTY_MARK = shlex.quote(elevated_transfer._EMPTY_DIR)
+_REMOVE_MARK = shlex.quote(elevated_transfer._REMOVE_ROOT_DIR)
