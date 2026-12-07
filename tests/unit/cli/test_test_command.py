@@ -89,6 +89,33 @@ def test_no_names_and_no_marker_is_a_usage_error(otto_test_cli, captured_run):
     assert captured_run == []
 
 
+@pytest.mark.parametrize("dry_run", [False, True], ids=["run", "dry-run"])
+def test_a_whitespace_only_name_is_no_name(otto_test_cli, captured_run, dry_run):
+    """Issue #1712: ``otto test " "`` is a bare ``otto test``, run or dry run alike.
+
+    It used to pass the parse-time check, then reach run_tests, which strips
+    it away and raised a raw ValueError; a dry run listed every test instead.
+    """
+    result = otto_test_cli([*(["-n"] if dry_run else []), "test", " ", "\t"])
+    assert result.exit_code == 2, result.output
+    assert "needs a test name, -m EXPR, or --all to run every test" in result.output
+    assert captured_run == []
+
+
+def test_names_reach_run_tests_stripped(otto_test_cli, captured_run):
+    result = otto_test_cli(["test", " test_one ", " "])
+    assert result.exit_code == 0, result.output
+    assert captured_run[0]["names"] == ["test_one"]
+
+
+def test_a_whitespace_only_name_beside_all_is_no_name(otto_test_cli, captured_run):
+    """With every name stripped away, ``--all`` stands alone, as run_tests sees it."""
+    result = otto_test_cli(["test", " ", "--all"])
+    assert result.exit_code == 0, result.output
+    assert captured_run[0]["names"] == []
+    assert captured_run[0]["all_tests"] is True
+
+
 def test_all_alone_asks_run_tests_for_every_test(otto_test_cli, captured_run):
     result = otto_test_cli(["test", "--all", "--iterations", "2"])
     assert result.exit_code == 0, result.output
