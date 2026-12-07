@@ -42,7 +42,7 @@ def test_the_bash_arm_hands_bash_the_address_as_its_first_positional_parameter(t
         # timeout 2 bash -c <script> _ <ip> <port>: the script is the constant, untouched.
         assert call[:4] == ["timeout", "2", "bash", "-c"]
         assert call[5:] == ["_", call[6], "23"]
-        assert call[4] == HOP_DIAL_BASH.format(r=1, n=256)
+        assert call[4] == HOP_DIAL_BASH.format(reader="timeout 1 cat", n=256)
         assert '"$1"' in call[4]
     assert not marker.exists()
 

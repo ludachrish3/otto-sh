@@ -2,6 +2,7 @@
 
 import asyncio
 import shlex
+import shutil
 import socket
 import struct
 
@@ -209,7 +210,7 @@ def _bash_script(t: int, ip: str, port: int) -> str:
 
     The address and port follow the quoted script as bash's ``$1`` and ``$2``.
     """
-    body = HOP_DIAL_BASH.format(r=_reader_timeout(t), n=256)
+    body = HOP_DIAL_BASH.format(reader=f"timeout {_reader_timeout(t):g} cat", n=256)
     return f"timeout {t} bash -c {shlex.quote(body)} _ {ip} {port} 2>&1; echo OTTO_RC=$?"
 
 
@@ -218,7 +219,8 @@ def test_hop_script_prefers_bash_dev_tcp_then_nc_z_then_none():
     bash_script = _bash_script(2, "192.0.2.1", 23)
     assert hop_dial_script("192.0.2.1", 23, timeout=2.0, userland=_Userland()) == bash_script
     ash = _Userland(dialect="ash", nc=True, timeout_style="dash-t")
-    nc_script = HOP_DIAL_NC.format(prefix="timeout -t 2 ", t=2, ip="192.0.2.1", port=23)
+    nc = HOP_DIAL_NC.format(t=2, ip="192.0.2.1", port=23)
+    nc_script = f"timeout -t 2 {nc} 2>&1; echo OTTO_RC=$?"
     assert hop_dial_script("192.0.2.1", 23, timeout=2.0, userland=ash) == nc_script
     no_nc = _Userland(dialect="ash", nc=False)
     assert hop_dial_script("192.0.2.1", 23, timeout=2.0, userland=no_nc) is None
@@ -226,6 +228,39 @@ def test_hop_script_prefers_bash_dev_tcp_then_nc_z_then_none():
     # A project's own frame over a bash shell is declared under its own name.
     own = _Userland(dialect="mybash")
     assert hop_dial_script("192.0.2.1", 23, timeout=2.0, userland=own) == bash_script
+
+
+def test_a_host_without_timeout_bounds_both_arms_with_the_posix_fallback():
+    """Issue #1765: neither arm may name ``timeout`` on a host that has none.
+
+    Before, the bash arm hard-coded ``timeout`` (failing with 127 there) and
+    the nc arm dropped its bound altogether.
+    """
+    bash_arm = hop_dial_script(
+        "192.0.2.1", 23, timeout=2.0, userland=_Userland(timeout_style="absent")
+    )
+    nc_arm = hop_dial_script(
+        "192.0.2.1", 23, timeout=2.0, userland=_Userland("ash", timeout_style="absent")
+    )
+    for script in (bash_arm, nc_arm):
+        assert script is not None
+        assert "timeout " not in script, script
+        assert script.startswith("sh -c "), script
+        assert "kill -TERM $p" in script, script
+        assert script.endswith(" 2>&1; echo OTTO_RC=$?"), script
+
+
+def test_a_dash_t_host_dials_in_whole_seconds():
+    """BusyBox's ``timeout -t`` is given whole seconds, the reader one inside the outer bound.
+
+    The sweep dials at 0.5s, which rendered ``timeout -t 0.5 cat`` for the
+    reader -- a bound older BusyBox ``timeout`` may not parse.
+    """
+    bash_over_busybox = _Userland(timeout_style="dash-t")
+    script = hop_dial_script("192.0.2.1", 23, timeout=0.5, userland=bash_over_busybox)
+    assert script is not None
+    assert script.startswith("timeout -t 2 bash -c "), script
+    assert "timeout -t 1 cat" in script, script
 
 
 class _HopRun:
@@ -408,6 +443,55 @@ async def test_the_real_hop_script_reads_a_banner_from_a_service_that_holds_the_
     assert "53 53 48" not in str(pre_fix.output), (
         "the pre-fix script emitted hex; the red this test controls for is gone"
     )
+
+
+@pytest.mark.asyncio
+async def test_without_timeout_the_real_hop_script_still_reads_the_held_banner(tmp_path):
+    """Issue #1765, run for real: the fallback keeps the reader-only bound's banner.
+
+    The same held-open ssh greeting as above, with ``timeout_style`` absent
+    and no ``timeout`` on ``PATH`` at all: the reader is stopped alone, so the
+    43 bytes it holds still reach ``od``.
+    """
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for tool in ("bash", "sh", "cat", "head", "od", "sleep", "kill"):
+        found = shutil.which(tool)
+        assert found is not None, f"this test needs {tool} on PATH"
+        (bin_dir / tool).symlink_to(found)
+
+    async def run_without_timeout(cmd: str):
+        proc = await asyncio.create_subprocess_exec(
+            "bash",
+            "-c",
+            cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            env={"PATH": str(bin_dir)},
+        )
+        out, _ = await proc.communicate()
+        return CommandResult(
+            status=Status.Success,
+            output=out.decode("utf-8", "replace"),
+            command=cmd,
+            retcode=proc.returncode or 0,
+        )
+
+    server, port = await _serve(_HELD_BANNER, hold=True)
+    try:
+        out = await dial_via_hop(
+            run_without_timeout,
+            "local",
+            "127.0.0.1",
+            port,
+            timeout=2.0,
+            userland=_Userland(timeout_style="absent"),
+        )
+    finally:
+        await _close(server)
+    assert out.state == "open", out
+    assert out.service == "ssh", out
+    assert out.banner.startswith("SSH-2.0-OpenSSH_9.6p1"), out
 
 
 @pytest.mark.asyncio

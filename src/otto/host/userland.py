@@ -28,7 +28,10 @@ what today:
 ``elevation``
     ``otto.host.privilege.PosixPrivilege._elevate``
 ``timeout_style``
-    ``otto.host.transfer.nc.NcFileTransfer._listener_prefix_for``
+    ``otto.host.transfer.nc.NcFileTransfer._listener_prefix_for``, and
+    :func:`bounded_command`, which spells every other bound otto puts on a
+    command it sends (``otto.host.survey.dial.hop_dial_script``) and gives a
+    host with no ``timeout`` a POSIX fallback rather than no bound at all
 ``stat_size``
     ``otto.host.transfer.shell.ShellFileTransfer.run_get`` (via
     ``_remote_size``) — ``transfer/nc.py`` still writes its own remote stat
@@ -136,7 +139,9 @@ rather than a second table somewhere else.
 import asyncio
 import json
 import logging
+import math
 import re
+import shlex
 import time
 from collections.abc import Callable, Coroutine
 from contextlib import AbstractAsyncContextManager, nullcontext
@@ -401,6 +406,74 @@ _APPLET_PREFIX = "applet_"
 # through `Userland._declared` for the fixed six, and the applet block
 # reads its declarations exactly the same way. A prefix written twice would let
 # the two drift into a declaration nothing consults.
+
+
+_KILL_GRACE_S = 2
+"""Seconds between the fallback's ``TERM`` and its ``KILL``, as ``timeout -k`` would give."""
+
+_FALLBACK_WATCHER = (
+    "(trap 'kill $s 2>/dev/null; exit 1' TERM; sleep {n} & s=$!; wait $s && kill -{sig} $p) "
+    "9<&- >/dev/null 2>&1"
+)
+"""One watcher of the fallback: after *n* seconds, send *sig* to the command.
+
+Stopped early (the command finished), it kills its own ``sleep`` and exits 1,
+so ``wait`` on it tells a watcher that fired (0) from one that was stopped.
+It closes fd 9, the saved standard input, so a watcher never holds the
+caller's input open."""
+
+
+def bounded_command(command: str, seconds: float, *, timeout_style: "str | None") -> str:
+    """Return *command* run under a time bound of *seconds*, spelled for *timeout_style*.
+
+    The one place a command otto sends to a host is bounded (issue #1765).
+    ``coreutils`` uses the host's own ``timeout`` with *seconds* as given.
+    ``dash-t`` (BusyBox's ``timeout -t``) uses it too, rounded up to whole
+    seconds, which every BusyBox ``timeout`` parses. Any other style
+    (``absent``, or ``None`` when nothing was measured) gets a POSIX ``sh``
+    equivalent that needs only ``sleep``, ``kill`` and ``wait``, likewise in
+    whole seconds: the command runs in the background, a watcher sends it
+    ``TERM`` after the bound and another ``KILL`` two seconds later, and the
+    exit status is the command's own, or ``124`` when the ``TERM`` was sent,
+    as ``timeout`` reports.
+
+    *command* is shell text: a simple command, without a trailing ``&`` or
+    ``;``. Append its redirections at the call site; in the fallback they
+    apply to the ``sh -c`` and reach the command through it, standard input
+    included (it is kept, not the ``/dev/null`` a background command gets).
+
+    Like BusyBox ``timeout``, the fallback stops the command itself, not the
+    processes it started. The ``sh -c`` has no job control, so no job notice
+    reaches the output otto reads. At the boundary the status can read either
+    way: a command that exits just as the ``TERM`` is sent may report ``124``,
+    and one the ``TERM`` reached as it was exiting may report ``143``.
+
+    >>> from otto.host.userland import bounded_command
+    >>> bounded_command("cat", 2.5, timeout_style="coreutils")
+    'timeout 2.5 cat'
+    >>> bounded_command("cat", 2.5, timeout_style="dash-t")
+    'timeout -t 3 cat'
+    >>> fallback = bounded_command("cat", 2.5, timeout_style="absent")
+    >>> fallback.startswith("sh -c 'exec 9<&0; 0<&9 9<&- cat & p=$!;")
+    True
+    >>> "sleep 3 & s=$!; wait $s && kill -TERM $p" in fallback
+    True
+    >>> "sleep 5 & s=$!; wait $s && kill -KILL $p" in fallback
+    True
+    """
+    if timeout_style == "coreutils":
+        return f"timeout {seconds:g} {command}"
+    t = max(1, math.ceil(seconds))
+    if timeout_style == "dash-t":
+        return f"timeout -t {t} {command}"
+    script = (
+        f"exec 9<&0; 0<&9 9<&- {command} & p=$!; "
+        f"{_FALLBACK_WATCHER.format(n=t, sig='TERM')} & w=$!; "
+        f"{_FALLBACK_WATCHER.format(n=t + _KILL_GRACE_S, sig='KILL')} & k=$!; "
+        "wait $p 2>/dev/null; rc=$?; kill $w $k 2>/dev/null; "
+        "wait $w 2>/dev/null && rc=124; wait $k 2>/dev/null; exit $rc"
+    )
+    return f"sh -c {shlex.quote(script)}"
 
 
 def applet_capability(applet: str) -> str:
