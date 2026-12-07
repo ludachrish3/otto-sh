@@ -420,18 +420,10 @@ def unreadable_user_catalog(
 
 
 def _identity(path: Path) -> tuple[int, int] | None:
-    """Return *path*'s ``(st_dev, st_ino)``; ``None`` when it is absent or cannot be statted.
+    """Return *path*'s ``(st_dev, st_ino)`` (:func:`otto.config.corpus_snapshot.identity`)."""
+    from ..config.corpus_snapshot import identity  # deferred: see module docstring
 
-    The stat is :func:`~otto.config.corpus_snapshot.classify`'s, the one stat
-    classification, so an unreadable path reads as no identity here exactly
-    as it reads as unreadable there.
-    """
-    from ..config.corpus_snapshot import classify  # deferred: see module docstring
-
-    found = classify(path)
-    if not isinstance(found, os.stat_result):
-        return None
-    return (found.st_dev, found.st_ino)
+    return identity(path)
 
 
 def _as_protected_path(value: str, anchor: Path) -> Path | None:

@@ -148,9 +148,10 @@ init = ["{init_module}"]           # modules imported at startup (register instr
 #color = "#22c55e"
 ## A unit tier harvests .gcda from the build tree at report time, one run
 ## per `products` view. Name each build dir in ONE view, under the product it
-## tests: a dir that equals or sits inside another dir of the tier is refused
-## at load. Each view is named after a [[products]] entry (any other name is
-## refused), so one product filter shows its e2e and unit evidence together.
+## tests: a dir another product also reaches is refused at report time. A dir
+## may be a glob pattern, e.g. app = ["build/app/test_*"]. Each view is named
+## after a [[products]] entry (any other name is refused), so one product
+## filter shows its e2e and unit evidence together.
 ## Each view needs its OWN build dir: .gcno sit beside the objects.
 ## Only the products' own sources count: build the products on this machine,
 ## under the project root, before `otto cov report` (it reads their notes).

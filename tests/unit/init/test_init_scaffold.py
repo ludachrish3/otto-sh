@@ -1482,6 +1482,8 @@ def test_init_writes_no_ignore_file_for_any_area(tmp_path: Path, areas: list[str
 # Without --lab-source the scaffold is the one otto scaffolded before user lab
 # sources existed, byte for byte: the golden is that release's settings.toml for
 # "widget", rendered once from its template (never regenerated from today's).
+# The golden changes only when the template's own text does, edited by hand to
+# match; a scaffold change that is not a template-text change fails this test.
 _SETTINGS_GOLDEN = GOLDENS / "init_settings_widget.toml"
 
 

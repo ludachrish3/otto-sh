@@ -44,7 +44,10 @@ class TierConfig:
     color: str
     max_age_days: int | None = None
     products: dict[str, list[Path]] = field(default_factory=dict)
-    """``unit``-kind only: each product view's build dirs, as written (unanchored)."""
+    """``unit``-kind only: each product view's build dirs, as written (unanchored).
+
+    An entry may be a glob pattern.
+    """
     toolchain: TierToolchain | None = None
     """``unit``-kind only: the tier's own capture tools; ``None`` when no table is set."""
 
@@ -102,7 +105,7 @@ def load_tiers(cov_config: dict[str, Any], *, root: Path) -> list[TierConfig]:
     # is the only coverage path that needs them.
     from pydantic import ValidationError
 
-    from ..config.coverage_settings import CoverageConfigError
+    from ..config.coverage_settings import tier_config_error
     from ..models.base import compact_validation_error
     from ..models.settings import CoverageTierSpec
 
@@ -111,9 +114,7 @@ def load_tiers(cov_config: dict[str, Any], *, root: Path) -> list[TierConfig]:
         try:
             spec = CoverageTierSpec.model_validate(entry, context={"root": root})
         except ValidationError as e:
-            raise CoverageConfigError(
-                f"[coverage.tiers.{name}] {compact_validation_error(e)}"
-            ) from None
+            raise tier_config_error(name, compact_validation_error(e)) from None
         tiers.append(_tier_from_spec(name, spec))
     return sorted(tiers, key=lambda t: t.precedence)
 
