@@ -198,8 +198,7 @@ class AcmeGatewayHost(UnixHost):
         *,
         min_rpm: Annotated[int, Opt(help="Slowest acceptable fan.")] = 1000,
         fans: Annotated[list[int], Opt(help="Fan numbers to check (all when omitted).")] = [],
-    ) -> bool:
-        ...
+    ) -> bool: ...
 ```
 
 A value that does not validate is a usage error, exit code 2, naming the option

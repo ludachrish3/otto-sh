@@ -32,6 +32,7 @@ def fetch_reservations(
     self, username: str, *, start: datetime | None = None, end: datetime | None = None
 ) -> list[Reservation]: ...
 
+
 def backend_name(self) -> str: ...
 ```
 
@@ -189,9 +190,7 @@ class BookingSheetBackend(ReservationBackendBase):
         now = datetime.now(timezone.utc)
         start = start if start is not None else now
         end = end if end is not None else now
-        return [
-            r for r in self._rows() if r.user == username and self._overlaps(r, start, end)
-        ]
+        return [r for r in self._rows() if r.user == username and self._overlaps(r, start, end)]
 
     def holders(self, resource: str) -> list[Reservation]:
         now = datetime.now(timezone.utc)

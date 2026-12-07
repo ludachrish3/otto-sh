@@ -533,8 +533,7 @@ import pytest
 
 
 @pytest.mark.ensure("installed")
-class TestWordcount:
-    ...
+class TestWordcount: ...
 ```
 
 A module that is still loaded is skipped by every install

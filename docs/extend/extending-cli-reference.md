@@ -17,9 +17,9 @@ register_cli_command(
     "mytool",
     "acme_otto.mytool:mytool_app",
     help="Project-specific device utilities.",
-    output_dir=True,         # make a per-invocation output directory (default)
-    gate=True,               # run the reservation gate first (default)
-    dry_run_preview=False,   # stop at validation under `otto -n` (default)
+    output_dir=True,  # make a per-invocation output directory (default)
+    gate=True,  # run the reservation gate first (default)
+    dry_run_preview=False,  # stop at validation under `otto -n` (default)
 )
 
 

@@ -116,7 +116,7 @@ it is worthless once the command ends.
 
 ```python
 async with host.as_user(user="root"):
-    await host.run("systemctl restart foo")   # runs as root
+    await host.run("systemctl restart foo")  # runs as root
 # session returns to the original user here
 ```
 
@@ -144,7 +144,7 @@ by `switch_user` and `as_user`:
 ```python
 async with host.as_user(user="root"):
     assert host.current_user == "root"
-assert host.current_user != "root"   # back to the login user
+assert host.current_user != "root"  # back to the login user
 ```
 
 Named sessions elevate independently, so each carries its own

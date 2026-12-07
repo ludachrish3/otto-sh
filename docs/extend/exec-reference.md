@@ -322,19 +322,19 @@ from otto.host import ReadMatch, ShellSession
 
 
 class SerialSession(ShellSession):
-    async def open_transport(self) -> None:
-        ...  # open the serial port
+    async def open_transport(self) -> None: ...  # open the serial port
 
-    async def write_transport(self, *, data: str | SecretStr) -> None:
-        ...  # write the text; reveal a SecretStr only here
+    async def write_transport(
+        self, *, data: str | SecretStr
+    ) -> None: ...  # write the text; reveal a SecretStr only here
 
-    async def read_transport_match(self, *, pattern: re.Pattern[str]) -> ReadMatch:
-        ...  # read until pattern matches; return ReadMatch.from_match(match)
+    async def read_transport_match(
+        self, *, pattern: re.Pattern[str]
+    ) -> ReadMatch: ...  # read until pattern matches; return ReadMatch.from_match(match)
 
     # ...and the required hook that returns unread text, described below.
 
-    async def close(self) -> None:
-        ...  # close the serial port
+    async def close(self) -> None: ...  # close the serial port
 ```
 
 A class implements one of the two hooks, and the other comes with it. A class

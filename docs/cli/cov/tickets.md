@@ -314,7 +314,7 @@ import json
 export = json.load(open("tickets.json"))
 for ticket in sorted(export["tickets"], key=lambda t: -t["lines"]["uncovered"])[:5]:
     lines = ticket["lines"]
-    print(f'{ticket["id"]}: {lines["uncovered"]} of {lines["owned"]} lines uncovered')
+    print(f"{ticket['id']}: {lines['uncovered']} of {lines['owned']} lines uncovered")
 ```
 
 ### Compatibility

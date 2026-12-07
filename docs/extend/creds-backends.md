@@ -113,7 +113,9 @@ class SecretsDirStore:
 
     def fingerprint(self) -> str | None:
         try:
-            stats = [(p.name, p.stat().st_mtime_ns, p.stat().st_size) for p in self.root.glob("*.json")]
+            stats = [
+                (p.name, p.stat().st_mtime_ns, p.stat().st_size) for p in self.root.glob("*.json")
+            ]
         except OSError:
             return None
         return repr(sorted(stats))

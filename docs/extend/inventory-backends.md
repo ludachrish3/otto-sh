@@ -117,7 +117,9 @@ class CsvInventory:
             except OSError as e:
                 raise InventoryError(f"{self.path}: cannot read: {e.strerror}") from e
             self._records = {
-                row["key"]: InventoryRecord.model_validate({c: row[c] for c in _COLUMNS if row.get(c)})
+                row["key"]: InventoryRecord.model_validate(
+                    {c: row[c] for c in _COLUMNS if row.get(c)}
+                )
                 for row in rows
             }
         return self._records

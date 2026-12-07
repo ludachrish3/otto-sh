@@ -203,7 +203,7 @@ from pathlib import Path
 
 result = await board.load(Path("build/hello.llext"), name="hello")
 if not result:
-    print(result.msg)          # the device's failure text
+    print(result.msg)  # the device's failure text
 await board.unload("hello")
 ```
 

@@ -61,9 +61,9 @@ class TestMyDaemon:
     @classmethod
     async def _daemon(cls):
         host = get_host("router1")
-        await host.exec("systemctl start myapp")   # after the pre-run clean
+        await host.exec("systemctl start myapp")  # after the pre-run clean
         yield
-        await host.exec("systemctl stop myapp")    # writes its .gcda before the fetch
+        await host.exec("systemctl stop myapp")  # writes its .gcda before the fetch
 ```
 
 On a compose container host the clean runs inside the container, so stop the

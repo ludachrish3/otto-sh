@@ -192,9 +192,9 @@ A silent or busy line fails as it would on connect
 ## From Python
 
 ```python
-await host.login(user="root")       # interactive; needs a real terminal
-result = await host.logout()        # console hosts only
-print(result.value)                 # the outcome line shown above
+await host.login(user="root")  # interactive; needs a real terminal
+result = await host.logout()  # console hosts only
+print(result.value)  # the outcome line shown above
 ```
 
 `logout()` returns a `Result` whose `value` is the outcome line; a failure

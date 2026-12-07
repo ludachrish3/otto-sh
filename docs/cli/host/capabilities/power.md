@@ -52,8 +52,8 @@ $ otto --lab bench1 host router1 power         # toggle (needs a status_cmd)
 From Python:
 
 ```python
-await host.power("on")     # or "off"
-await host.power()         # toggle; the controller must report state
+await host.power("on")  # or "off"
+await host.power()  # toggle; the controller must report state
 ```
 
 On success the result's `value` is the commanded `PowerState`. `power` raises
@@ -144,12 +144,12 @@ non-zero is a failure: the device answered, and it said no.
 From Python:
 
 ```python
-await host.reboot()                                   # soft: in-shell reboot
-await host.reboot(wait=True)                          # soft, then wait (10-minute default)
-await host.reboot(hard=True)                          # power-cycle through the controller
-await host.reboot(hard=True, wait=True)               # hard, then wait; Failed on timeout
+await host.reboot()  # soft: in-shell reboot
+await host.reboot(wait=True)  # soft, then wait (10-minute default)
+await host.reboot(hard=True)  # power-cycle through the controller
+await host.reboot(hard=True, wait=True)  # hard, then wait; Failed on timeout
 await host.reboot(hard=True, wait=True, timeout=300)  # override the wait bound (seconds)
-await host.shutdown()                                 # in-shell power-off
+await host.shutdown()  # in-shell power-off
 ```
 
 ### How `reboot --wait` waits
@@ -172,8 +172,8 @@ From Python, three methods tell you whether a host answers:
 ```python
 if await host.is_reachable():
     ...
-await host.wait_until_up(120)     # after a reboot or power-on; the timeout is required
-await host.wait_until_down(60)    # after a shutdown; the timeout is required
+await host.wait_until_up(120)  # after a reboot or power-on; the timeout is required
+await host.wait_until_down(60)  # after a shutdown; the timeout is required
 ```
 
 `wait_until_up` and `wait_until_down` return `True` when the host reached the
