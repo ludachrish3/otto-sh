@@ -40,6 +40,7 @@ import asyncio
 import concurrent.futures
 import dataclasses
 import re
+import threading
 
 from tests._ambient_env import ambient
 from tests.conformance._venue import BED, current_venue
@@ -189,20 +190,26 @@ def probe() -> BusyBoxAccel:
     Run on a thread of its own with its own event loop, because the caller may
     be a fixture running while a test's loop is current, and capped at
     :data:`PROBE_TIMEOUT` so an unreachable ``test1`` costs the session that
-    long and no more.
+    long and no more. A DAEMON thread rather than an executor's: a probe wedged
+    past its cap (a ``close()`` that never returns) must not hold the
+    interpreter's exit, and Python joins an executor's threads at exit.
     """
     units = expected_units()
+    answer: "concurrent.futures.Future[str]" = concurrent.futures.Future()
 
-    def _run() -> str:
-        return asyncio.run(asyncio.wait_for(_probe_output(probe_command(units)), PROBE_TIMEOUT))
+    def _run() -> None:
+        try:
+            answer.set_result(
+                asyncio.run(asyncio.wait_for(_probe_output(probe_command(units)), PROBE_TIMEOUT))
+            )
+        except BaseException as exc:  # noqa: BLE001 -- handed to the caller, which decides
+            answer.set_exception(exc)
 
-    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="busybox-accel")
+    threading.Thread(target=_run, name="busybox-accel", daemon=True).start()
     try:
-        output = pool.submit(_run).result(timeout=PROBE_TIMEOUT + 5)
+        output = answer.result(timeout=PROBE_TIMEOUT + 5)
     except Exception as exc:  # noqa: BLE001 -- every failure means "cannot tell": the family lock
         return family(f"probe of {PROBE_HOST} failed: {type(exc).__name__}: {exc}")
-    finally:
-        pool.shutdown(wait=False)
     return decide(output, units)
 
 

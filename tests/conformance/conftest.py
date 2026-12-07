@@ -480,7 +480,12 @@ def pytest_report_header(config):
 
 @pytest.hookimpl(optionalhook=True)
 def pytest_configure_node(node):
-    """Hand the controller's BusyBox KVM decision to each xdist worker, so they agree."""
+    """Hand the controller's BusyBox KVM decision to each xdist worker, so they agree.
+
+    A ``--collect-only`` run takes no lock at all, so it does not probe for one.
+    """
+    if node.config.option.collectonly:
+        return
     node.workerinput[WORKERINPUT_KEY] = _session_accel(node.config).to_wire()
 
 
@@ -515,8 +520,10 @@ def _shared_cpu_family(request: pytest.FixtureRequest):
         yield
         return
     lock, element = target
-    # Only the BusyBox lock narrows, and only a BusyBox item pays for the
-    # decision: a session that draws no BusyBox cell never probes test1.
+    # Only the BusyBox lock narrows, so only a BusyBox item asks for the
+    # decision. Under xdist the controller has already made it (its header
+    # and pytest_configure_node); a -n0 session makes it here, on the first
+    # BusyBox item, and never when it draws none.
     accel = _session_accel(request.config) if lock is BUSYBOX_FAMILY_LOCK else None
     with serialized_shared_cpu(lock, element=element, accel=accel):
         yield

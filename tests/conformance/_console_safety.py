@@ -257,11 +257,13 @@ def busybox_cpu_slot(slots: int, lock_dir: Path | None = None) -> "Iterator[int]
     if slots < 1:
         raise ValueError(f"a CPU slot count must be at least 1, not {slots}")
     root = lock_dir_or_root(lock_dir)
-    fds = [
-        os.open(str(root / BUSYBOX_SLOT_NAME.format(i)), os.O_RDWR | os.O_CREAT, 0o644)
-        for i in range(slots)
-    ]
+    fds: "list[int]" = []
     try:
+        # Opened inside the try, so a failure partway (EMFILE) closes the ones opened.
+        for i in range(slots):
+            fds.append(
+                os.open(str(root / BUSYBOX_SLOT_NAME.format(i)), os.O_RDWR | os.O_CREAT, 0o644)
+            )
         while True:
             for index, fd in enumerate(fds):
                 try:

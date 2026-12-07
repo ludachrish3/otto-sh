@@ -2029,6 +2029,15 @@ EOF
             export DEBIAN_FRONTEND=noninteractive
             apt -y install qemu-system-x86 zstd bzip2 curl
 
+            BED=/home/vagrant/busybox-bed
+            mkdir -p "$BED"
+
+            # Guests to restart at the end, one version per line (`all` for
+            # every guest). A file rather than a shell variable, so a run
+            # interrupted before the restarts leaves them pending for the
+            # next run, whose own compare would find nothing changed.
+            PENDING="$BED/restart-pending"
+
             # The guests' QEMU runs as vagrant, and /dev/kvm (present only
             # under nested virtualization) may be root:kvm 0660. A unit takes
             # its groups when it starts, so joining the group restarts every
@@ -2040,11 +2049,8 @@ EOF
             fi
             if getent group kvm >/dev/null && ! id -nG vagrant | grep -qw kvm; then
                 usermod -aG kvm vagrant
-                kvm_group_added=1
+                echo all >> "$PENDING"
             fi
-
-            BED=/home/vagrant/busybox-bed
-            mkdir -p "$BED"
 
             # The guest kernel and the dropbear libcrypt debs below are amd64
             # packages. On an x86_64 host this box is amd64 itself and its
@@ -2261,7 +2267,7 @@ EOF
                     rm -f "${wrapper}.new"
                 else
                     mv "${wrapper}.new" "${wrapper}"
-                    guests_changed="${guests_changed:-} ${ver}"
+                    echo "${ver}" >> "$PENDING"
                 fi
                 chown vagrant:vagrant "${wrapper}"
                 chmod +x "${wrapper}"
@@ -2295,23 +2301,24 @@ EOF
                     rm -f "${unit}.new"
                 else
                     mv "${unit}.new" "${unit}"
-                    guests_changed="${guests_changed:-} ${ver}"
+                    echo "${ver}" >> "$PENDING"
                 fi
             done
 
             systemctl daemon-reload
             for entry in "1.16.1" "1.21.1" "1.28.1" "1.31.0" "1.35.0"; do
                 systemctl enable busybox-qemu-${entry}.service
-                # Restart when the image, the wrapper or the unit changed,
-                # when vagrant just joined the kvm group, or when the unit is
-                # not running; leave healthy unchanged guests alone (spec §6).
+                # Restart when the image changed, when a restart is pending
+                # (its wrapper or unit changed, or vagrant joined the kvm
+                # group), or when the unit is not running; leave healthy
+                # unchanged guests alone (spec §6).
                 if grep -qx "${entry}" "$BED/changed.txt" 2>/dev/null \
-                    || case " ${guests_changed:-} " in *" ${entry} "*) true ;; *) false ;; esac \
-                    || [ -n "${kvm_group_added:-}" ] \
+                    || grep -qx -e "${entry}" -e all "$PENDING" 2>/dev/null \
                     || ! systemctl is-active --quiet busybox-qemu-${entry}.service; then
                     systemctl restart busybox-qemu-${entry}.service
                 fi
             done
+            rm -f "$PENDING"
         SHELL
     end
 

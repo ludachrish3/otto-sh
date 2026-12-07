@@ -109,10 +109,12 @@ def test_an_answer_it_cannot_read_keeps_the_family_lock(output):
     assert not decide(output, UNITS).narrow
 
 
-def test_a_unit_answered_twice_counts_its_first_answer():
-    """A repeat cannot turn a TCG guest into a KVM one."""
-    output = _answer({UNITS[0]: "tcg"}) + f"unit {UNITS[0]} kvm\n"
-    assert not decide(output, UNITS).narrow
+def test_a_unit_answered_twice_is_unreadable():
+    """A repeat cannot turn a TCG guest into a KVM one: the answer is refused whole."""
+    for first in ("tcg", "kvm"):
+        accel = decide(_answer({UNITS[0]: first}) + f"unit {UNITS[0]} kvm\n", UNITS)
+        assert not accel.narrow
+        assert "unreadable probe line" in accel.reason
 
 
 def test_no_expected_guest_keeps_the_family_lock():
@@ -221,9 +223,26 @@ def test_the_controller_hands_its_decision_to_each_worker(monkeypatch):
     from tests.conformance import conftest
 
     monkeypatch.setattr(conftest, "decide_for_session", lambda: NARROW)
-    node = types.SimpleNamespace(config=_config(), workerinput={})
+    config = _config()
+    config.option = types.SimpleNamespace(collectonly=False)
+    node = types.SimpleNamespace(config=config, workerinput={})
     conftest.pytest_configure_node(node)
     assert node.workerinput[accel_mod.WORKERINPUT_KEY] == NARROW.to_wire()
+
+
+def test_a_collect_only_run_does_not_probe(monkeypatch):
+    from tests.conformance import conftest
+
+    monkeypatch.setattr(
+        conftest, "decide_for_session", lambda: pytest.fail("probed for --collect-only")
+    )
+    config = _config()
+    config.option = types.SimpleNamespace(collectonly=True)
+    node = types.SimpleNamespace(config=config, workerinput={})
+    conftest.pytest_configure_node(node)
+    assert node.workerinput == {}
+    monkeypatch.setenv("OTTO_CONFORMANCE_BED", "1")
+    assert conftest.pytest_report_header(config) is None
 
 
 # --- the narrowed hold (tests/conformance/_console_safety.py) ----------------
