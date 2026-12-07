@@ -697,6 +697,21 @@ _WRONG_ROOT = Cred(login="root", password="not-the-root-password")
 and stock sshd refuses a root password anyway), so these tests elevate."""
 
 
+def _record_root_dirs(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """Record each staging directory the elevated transfers name, in order."""
+    from otto.host import elevated_transfer
+
+    made: list[Path] = []
+    name = elevated_transfer._new_root_dir
+
+    def recording() -> Path:
+        made.append(name())
+        return made[-1]
+
+    monkeypatch.setattr(elevated_transfer, "_new_root_dir", recording)
+    return made
+
+
 class TestUserRootElevates:
     """``put``/``get --user root`` elevate when root's own SSH login is refused.
 
@@ -733,8 +748,11 @@ class TestUserRootElevates:
 
     @pytest.mark.asyncio
     @pytest.mark.hops
-    async def test_put_and_get_user_root_through_a_hop_elevate_with_sudo(self, tmp_path: Path):
+    async def test_put_and_get_user_root_through_a_hop_elevate_with_sudo(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
         h = self._host("test2", "vagrant", hop="test1")
+        made = _record_root_dirs(monkeypatch)
         name = f"otto-1634-{uuid4().hex}"
         src = tmp_path / name
         src.write_text("landed as root")
@@ -764,7 +782,11 @@ class TestUserRootElevates:
             )
             assert h._connections._user_ssh_conns == {}, "an SSH connection as root was opened"
             assert h._root_login_works is False, "root's own login was not tried first"
-            leftovers = await self._as_root(h, "ls -d /tmp/otto-xfer-* 2>/dev/null || true")
+            # Only this test's own directories: other workers' transfers on
+            # test2 have theirs in /tmp at the same time.
+            assert len(made) == 3, made
+            listed = " ".join(str(d) for d in made)
+            leftovers = await self._as_root(h, f"ls -d {listed} 2>/dev/null || true")
             assert leftovers == "", f"staging directories left behind: {leftovers!r}"
         finally:
             with suppress(Exception):
@@ -791,10 +813,11 @@ class TestUserRootElevates:
     @pytest.mark.asyncio
     @pytest.mark.hops
     async def test_no_sudo_and_no_root_password_is_refused_before_anything_is_sent(
-        self, tmp_path: Path
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         """test2's ``test`` has no sudo, and the root cred's password is wrong."""
         h = self._host("test2", "test", hop="test1")
+        made = _record_root_dirs(monkeypatch)
         src = tmp_path / "never.txt"
         src.write_text("x")
         try:
@@ -804,8 +827,7 @@ class TestUserRootElevates:
             assert "sudo is not usable" in msg
             assert "su is not usable" in msg
             assert "not-the-root-password" not in msg
-            staged = (await h.run("ls -d /tmp/otto-xfer-test-* 2>/dev/null || true")).only
-            assert staged.output == "", f"a stage was made before the refusal: {staged.output!r}"
+            assert made == [], f"a staging directory was named before the refusal: {made}"
         finally:
             await h.close()
 
