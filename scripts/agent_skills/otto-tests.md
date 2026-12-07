@@ -168,9 +168,8 @@ Run it like any test: `otto --lab bench test test_parse_df_reads_back_what_df_pr
 - **Reproducing a failure:** Hypothesis saves each failing example in `.hypothesis/`
   in the directory you ran `otto` from and replays it first when the test runs
   there again. `otto test --seed` does not: it fixes only the test order. Add
-  `.hypothesis/` to the project's `.gitignore`. The failure report may not show the
-  failing input, so give the assertion a message that names it:
-  `assert parse_df(render(usages)) == usages, f"input: {usages!r}"`.
+  `.hypothesis/` to the project's `.gitignore`. The failure report names the
+  failing input, on Hypothesis's `Failing test case:` line.
 - **A strategy that never hits the special characters.** `st.text()` rarely
   produces the one character a format cares about (its separator, a quote, a
   newline). Give it a small alphabet that includes them, `st.text(alphabet="ab= #")`,

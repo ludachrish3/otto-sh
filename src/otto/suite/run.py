@@ -48,6 +48,40 @@ logger = logging.getLogger(__name__)
 RUN_OPTIONS_KEY = "otto_test_run_options"
 
 
+def _show_exception_notes() -> None:
+    """Make Python 3.10's tracebacks print an exception's ``__notes__``, as 3.11+ does.
+
+    Hypothesis attaches its failing example (``Failing test case: ...``) as a
+    note. 3.10 has no native note display; the ``exceptiongroup`` backport
+    adds it by patching :class:`traceback.TracebackException`, but only when
+    it is first imported while ``sys.excepthook`` is still the default.
+    Under ``otto`` Typer has replaced the hook by then, so the patch was
+    skipped and a failing property test lost its example (issue #1738).
+
+    This applies the backport's patch whatever the hook is. It touches
+    ``sys.excepthook`` only as the import itself would: a first import
+    under the default hook installs the backport's (as ``import pytest``
+    did before this ran), and a foreign hook is left alone. It is
+    idempotent, does nothing on 3.11+, and is called only on the path that
+    runs tests, so no other command pays for the import.
+    A backport without the patch class (a future release that renamed it)
+    leaves the run as it was, without notes, rather than failing it.
+    """
+    if sys.version_info >= (3, 11):
+        return
+    import traceback
+
+    try:
+        from exceptiongroup import _formatting  # the backport's own patch, a private module
+
+        patched = _formatting.PatchedTracebackException
+        methods = {a: getattr(patched, a) for a in ("__init__", "format", "format_exception_only")}
+    except (ImportError, AttributeError):  # pragma: no cover — pytest requires it on 3.10
+        return
+    for attr, method in methods.items():
+        setattr(traceback.TracebackException, attr, method)
+
+
 class NoTestsMatchedError(OttoError, ValueError):
     """A test-name / ``-m`` selection resolved to nothing to run.
 
@@ -1952,6 +1986,7 @@ def run_tests(
             "run_tests needs at least one test name, run_options.markers, or all_tests=True"
         )
 
+    _show_exception_notes()
     import pytest
 
     from ..config.home import workspace_home
