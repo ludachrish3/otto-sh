@@ -44,6 +44,15 @@ COVERAGERC = CHECKOUT_ROOT / ".coveragerc"
 COVERAGE_BOOTSTRAP = CHECKOUT_ROOT / "tests" / "_coverage_bootstrap"
 OTTO_BIN = Path(sys.executable).parent / "otto"
 
+SHARED_BED_CLEANUP = ("run", "cleanup", "--no-reset-impairments", "--no-remove-tunnels")
+"""The ``otto run cleanup`` argv a bed test runs: every step but the two lab-wide ones.
+
+Cleanup's impairment reset and tunnel reap act on the whole lab, whoever owns
+what they take down, and other xdist groups use the bed at the same time: an
+unscoped cleanup reaped the tunnels ``test_tunnel_e2e.py`` was asserting on
+(#1735). ``tests/unit/test_bed_oracle_honesty.py`` refuses a bed test's
+``run cleanup`` argv without both opt-outs; a dry run (``-n``) reaps nothing."""
+
 PREPARATION_TIMEOUT = 600
 """Seconds a fixture gives one otto child that PREPARES a test: a product build,
 an image build, an inner suite run, an installer filling a cold cache.
