@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Literal
 
 from ..connections import teardown_step
 from ..shell_quote import bash_script, shell_operand
+from ..userland import bounded_command
 
 if TYPE_CHECKING:
     from ...result import CommandResult
@@ -21,14 +22,17 @@ if TYPE_CHECKING:
 
 HOP_DIAL_BASH = (
     'exec 3<>/dev/tcp/"$1"/"$2" && echo OTTO_STATE=open && '
-    "timeout {r:g} cat <&3 | head -c {n} | od -An -v -tx1"
+    "{reader} <&3 | head -c {n} | od -An -v -tx1"
 )
 """The bash arm's script: connect, then read the banner with only the reader under a timeout.
 
 :func:`hop_dial_script` runs it as ``timeout {t} bash -c '<this>' _ <ip>
 <port> 2>&1; echo OTTO_RC=$?`` (:func:`~otto.host.shell_quote.bash_script`):
 the address and port reach it as ``$1`` and ``$2``, so a value from lab data
-is never part of the script text.
+is never part of the script text. ``{reader}`` is ``timeout {r} cat``. Both
+bounds are spelled by :func:`~otto.host.userland.bounded_command` for the
+host's ``timeout_style``, so a host with no ``timeout`` gets its POSIX
+fallback, which likewise stops only the command it runs (issue #1765).
 
 The reader has to be the last thing killed and the only thing killed. The
 first shape of this script was ``timeout {t} ... head -c 256 <&3 | od``, and
@@ -55,7 +59,7 @@ whole command still costs at most ``t`` -- the budget the sweep sizes itself
 against -- and ``OTTO_RC=124`` keeps meaning exactly one thing: the connect
 never completed.
 """
-HOP_DIAL_NC = "{prefix}nc -z -w {t} {ip} {port} 2>&1; echo OTTO_RC=$?"
+HOP_DIAL_NC = "nc -z -w {t} {ip} {port}"
 """The applet fallback: ``nc -z`` is zero-I/O by construction, so no banner.
 
 *ip* arrives quoted as one operand (:func:`~otto.host.shell_quote.shell_operand`).
@@ -68,7 +72,6 @@ mode gives no separable exit status once it is in a pipeline), and a second
 client on a port whose first verdict is already in hand is precisely what
 the embedded sweep was corrected NOT to do.
 """
-_TIMEOUT_PREFIX = {"coreutils": "timeout {t} ", "dash-t": "timeout -t {t} "}
 _BANNER_BYTES = 256
 _READER_GRACE_S = 1.0
 """Seconds of the outer bound reserved for the connect, ``od`` and the fork costs."""
@@ -165,14 +168,25 @@ def hop_dial_script(
 ) -> str | None:
     """Return the command the hop runs, or ``None`` when the hop offers no dial tool."""
     t = int(max(1, round(timeout)))
+    # No userland: the GNU convention otto assumed before it measured one.
+    style = "coreutils" if userland is None else userland.timeout_style
     # Every frame but ash dials with bash: a project's own frame over a bash shell
     # is declared under its own name.
     if userland is None or userland.command_frame != "ash":
-        body = HOP_DIAL_BASH.format(r=_reader_timeout(t), n=_BANNER_BYTES)
-        return f"timeout {t} {bash_script(body, ip, str(port))} 2>&1; echo OTTO_RC=$?"
+        r: float = _reader_timeout(t)
+        if style != "coreutils":
+            # BusyBox's `timeout -t` and the POSIX fallback count whole
+            # seconds, so the reader's bound stays strictly inside the outer
+            # one only with a second between.
+            t = max(2, t)
+            r = t - 1
+        reader = bounded_command("cat", r, timeout_style=style)
+        body = HOP_DIAL_BASH.format(reader=reader, n=_BANNER_BYTES)
+        dial = bounded_command(bash_script(body, ip, str(port)), t, timeout_style=style)
+        return f"{dial} 2>&1; echo OTTO_RC=$?"
     if userland.has_applet(applet="nc") == "present":
-        prefix = _TIMEOUT_PREFIX.get(userland.timeout_style, "").format(t=t)
-        return HOP_DIAL_NC.format(prefix=prefix, t=t, ip=shell_operand(ip), port=port)
+        nc = HOP_DIAL_NC.format(t=t, ip=shell_operand(ip), port=port)
+        return f"{bounded_command(nc, t, timeout_style=style)} 2>&1; echo OTTO_RC=$?"
     return None
 
 
