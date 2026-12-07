@@ -159,9 +159,10 @@ only the verbs the chosen host actually supports:
 ```
 
 `--user` completes to the logins the host's record declares, filtered to
-what the verb accepts: `exec`, `login` and `probe` offer every login (proxy
-hops are replayed), `get` and `put` offer only logins with a direct
-credential, and `--term` drops credentials scoped to a different protocol;
+what the verb accepts: `exec`, `login`, `probe`, `get` and `put` offer every
+login (`exec` and `login` replay proxy hops; `get` and `put` elevate to reach
+root or a login with no direct credential), and `--term` drops credentials
+scoped to a different protocol;
 credentials with no protocol scope are always offered. A host family that
 refuses `--user` offers nothing. Only login names reach the completion
 cache — never passwords.

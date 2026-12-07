@@ -56,6 +56,7 @@ host internals
    privilege
    file_ops
    recursive_transfer
+   elevated_transfer
    binary_loader
    app_shell
    parsing

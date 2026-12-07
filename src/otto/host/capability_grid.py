@@ -59,10 +59,10 @@ class UserSupport(str, Enum):
     chown = (
         "chown",
         (
-            "The verb runs under the login identity's privilege and switches "
-            "the result to the named user -- a `chown` over files that have "
-            "landed, or `docker exec -u` for a command. The named user's own "
-            "credentials are never needed."
+            "The verb runs as the login identity, elevating where it must, and "
+            "switches the result to the named user -- a `chown` over files that "
+            "have landed, or `docker exec -u` for a command. The named user's "
+            "own credentials are never needed."
         ),
     )
     switch = (

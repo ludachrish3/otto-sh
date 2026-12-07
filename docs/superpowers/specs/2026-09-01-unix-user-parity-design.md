@@ -17,6 +17,17 @@ at all, when the lab's cred store can authenticate AS the target user?
 
 ## 2. Decision summary
 
+> **Changed by issue #1634 (2026-12):** `put`/`get` with `user="root"`, or
+> with a user who has no direct cred, no longer authenticate as that user.
+> Most sshd refuse root logins (`PermitRootLogin prohibit-password`), and a
+> proxy-only user has no ssh login at all. Those transfers now ride the
+> login's connection into a private stage and elevate (sudo when the login
+> can use it, else su with root's password; refused up front when neither
+> works), then chown to the user (`otto.host.elevated_transfer`). Every
+> other direct-cred user keeps the authenticate-as-X behaviour below, and
+> `exec` is unchanged. Points 1, 3 and 4 below therefore hold for `exec`
+> and for non-root direct-cred transfers only.
+
 1. **On UnixHost, `user=X` means AUTHENTICATE AS X** — not elevation.
    otto opens (and caches) a second SSH connection whose transport is
    authenticated as X, using X's own cred from the host's cred chain.
@@ -57,6 +68,16 @@ at all, when the lab's cred store can authenticate AS the target user?
   pool is built from interactive shell sessions, a different story.
 
 ## 4. Per-verb semantics (UnixHost)
+
+> **Changed by issue #1634:** the `put` and `get` entries below apply to a
+> non-root user with a direct cred. For `root` and for a user with no
+> direct cred, `put` uploads as the login into a 0700 stage under `/tmp`;
+> root renames each upload into a fresh root-only directory (keeping only a
+> regular file with one link), runs `chown -h <X's uid>:<X's gid>` and
+> `chmod` there, and only then `mv -f` into place, one simple command each;
+> `get` copies each source as root into a fresh 0711 root directory, gives
+> the copy to the login's UID with mode 0600, and fetches it as the login. A relative
+> destination or source resolves against X's home.
 
 - **`exec(cmd, user=X)`** — the exec channel is created on X's
   connection; everything else (timeout, log, concurrency safety) is

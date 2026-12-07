@@ -155,12 +155,12 @@ def test_user_options_are_host_scoped_login_sources_per_verb_and_family():
         "flavour": "any",
         "sort": True,
     }
-    direct = {**any_, "flavour": "direct"}
     assert source("unix", "exec") == any_
     assert source("unix", "login") == any_
     assert source("unix", "probe") == any_
-    assert source("unix", "get") == direct
-    assert source("unix", "put") == direct
+    # get/put reach root, or a login with no direct cred, by elevating (#1634).
+    assert source("unix", "get") == any_
+    assert source("unix", "put") == any_
     assert source("embedded", "get") == {"kind": "none"}
     assert source("zephyr", "put") == {"kind": "none"}
 

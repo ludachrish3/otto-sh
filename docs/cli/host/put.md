@@ -41,14 +41,54 @@ missing `DEST` of a plain file.
 | Option | Default | Description |
 | ------ | ------- | ----------- |
 | `--mode TEXT` | backend default | **`put` only.** Octal permission bits for the uploaded file(s) — `755`, `0644`, `0o4755`. Always read as octal, never decimal |
-| `--user NAME` | none | Transfer as this owner. What each host family does with it — authenticate as them, chown after the fact, ignore it, or refuse — is declared per family in {doc}`families` |
+| `--user NAME` | none | Transfer as this owner. What each host family does with it — elevate and chown, authenticate as them, ignore it, or refuse — is declared per family in {doc}`families` |
 | `-r`, `--recursive` | off | Transfer each directory among `SRC...` as a tree, landing under `DEST` with its own name. Without it a directory source is refused. Semantics (layout, result shape, symlinks, dry run): {ref}`recursive-transfers` |
 | `--concurrent` / `--no-concurrent` | on | Move several files at once, up to the transfer protocol's `max_concurrent_transfers`; `--no-concurrent` moves one file at a time. Every file is attempted either way: {ref}`concurrent-transfers` |
 
-On a unix host the transfer rides that user's own connection, so a `DEST` that
-is still relative once
+(put-user-elevation)=
+### `--user` on a unix host
+
+`--user root`, and `--user` naming a login with no direct credential of its
+own, **elevate**: otto never opens an SSH connection as that user, so a
+target whose sshd refuses root (`PermitRootLogin prohibit-password`, the
+OpenSSH default) works, through a `--hop` too. The bytes ride the login's
+own connection into a private staging directory
+(`/tmp/otto-xfer-<login>-<random>`, mode 0700, checked before use). Root
+then takes each upload into a fresh directory only root can write, keeping it
+only if it is a regular file with one link, changes its owner to that user
+and their primary group, applies `--mode` after that (so a `setuid` bit
+survives), and only then moves the file into `DEST`. Root changes the owner
+or mode of nothing outside its own directory, and a failed chown or chmod
+leaves nothing in `DEST`. Both directories are removed afterwards, whether
+the transfer succeeded or not, and two files with the same name are refused
+rather than one overwriting the other. Because root does the move, the user's own permissions on `DEST` are
+not checked, but a file whose destination name is already a directory is
+refused rather than moved into it. With `-r`, root creates the tree's
+directories and gives the ones it created to that user; a directory that was
+already there keeps its owner, and a symbolic link where the tree goes is
+refused.
+
+Root is reached with `sudo` when the login can actually use it (otto asks
+once per host and login: `sudo -n true`, or `sudo true` answered with the
+login's password; without a password every root command runs as
+`sudo -n`, so none waits on a prompt), else with `su` and the password of the host's `root`
+credential. When neither works, the transfer is refused before anything is
+sent, and the message says why each one failed. A host that declares
+`userland_options.elevation` uses that mechanism without asking.
+
+A user with a direct credential who is not root is still authenticated on a
+connection of their own, so the files land owned by them with no chown step.
+
+Either way a `DEST` that is still relative once
 [`default_dest_dir`](../../configuration/lab/host-fields.md#common-optional) has been
-applied lands in *their* home directory, not the login user's.
+applied lands in *their* home directory, not the login user's. On a
+`console` term an elevated put runs its transfer and its root commands on
+the console's one session; a non-root user with a direct credential is
+refused there, as before.
+
+```console
+$ otto host web1 --hop jump1 put --user root ./app.conf /etc/app/
+```
 
 The mode is applied after the bytes land, in one batched `chmod` covering the
 whole transfer.  Hosts whose transfer backend has no permission model
