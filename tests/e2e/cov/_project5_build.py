@@ -43,14 +43,14 @@ import re
 import shutil
 import struct
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
 from otto.coverage.store.model import CoverageStore, FileRecord
 from tests._fixtures.gitrepo import git_env
-from tests._fixtures.labdata import lab_data_path, tech1_document
+from tests._fixtures.labdata import tech1_document
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.project_scaffold import make_project
 from tests.e2e._otto_subprocess import PROJECT5
@@ -105,18 +105,7 @@ GCC_OPTION_FLOORS = {
 
 @dataclass
 class Toolchain:
-    """One compiler for the kernel-module half, as ``kmod/build.sh``'s environment takes it."""
-
-    name: str
-    env: dict[str, str]
-    lcov_args: list[str] = field(default_factory=list)
-    """Extra arguments this compiler's output needs lcov to carry — usually none.
-
-    A property of the COMPILER, not of one call: whatever is here has to
-    reach the capture of every host this compiler's output lands on, which is
-    what otto's ``toolchain.lcov_args`` host field is for —
-    :func:`overlay_lab` puts it on the bed hosts' records. See
-    :data:`CLANG_LCOV_ARGS`.
+    """One compiler for the kernel-module half, as ``kmod/build.sh``'s environment takes it.
 
     No gcov is named anywhere: otto reads a Unix host's counters with the
     gcov the host record names only when it names one, and otherwise with
@@ -125,6 +114,9 @@ class Toolchain:
     matrix's green is that discovery's proof. :func:`toolchain` still
     requires the tool up front, so a missing one fails naming its package.
     """
+
+    name: str
+    env: dict[str, str]
     compiler_version: str = ""
     """The compiler's own full version (``-dumpfullversion``; clang ``-dumpversion``).
 
@@ -158,35 +150,6 @@ def note_toolchain(config: pytest.Config, tc: Toolchain) -> None:
         slot = {}
         config.stash[TOOLCHAINS_KEY] = slot
     slot[tc.name] = tc
-
-
-# Why clang, and only clang, needs lcov talked round.
-#
-# gcc records the compile's working directory in the .gcno — a gcc-built
-# demo_main.gcno holds `/usr/src/linux-headers-6.8.0-86-generic` beside
-# `./arch/arm64/include/asm/uaccess.h` — so gcov resolves the records for the
-# kernel headers the module inlined from. Clang writes the gcov-4.2-format
-# .gcno, which has no such record, and no clang flag adds one
-# (-fcoverage-compilation-dir and -fcoverage-prefix-map leave the recorded
-# path `./…`). llvm-cov therefore emits those header paths as kbuild gave
-# them, relative to the kernel tree, and geninfo resolves a relative path
-# against the DATA directory — the fetched .gcda directory, which holds no
-# `arch/` tree — and refuses the whole capture over it.
-#
-# They are kernel headers, never the demo's own files, and otto keeps only
-# files it can anchor to a committed blob in the checkout, so nothing measured is
-# lost by telling lcov to carry on: `--ignore-errors source` is lcov's own
-# remedy for exactly this. It reaches lcov as the bed hosts' record field
-# `toolchain.lcov_args` (issue #385) — no ~/.lcovrc for a test that must not
-# write into the developer's home, and no wrapper script standing in for the
-# lcov binary.
-CLANG_LCOV_ARGS = ["--ignore-errors", "source"]
-
-# The bed elements the overlay re-declares. The composite lab replaces an
-# element WHOLESALE by slug (later source wins), so each is copied from the
-# fixture's lab data key for key — dropping `labs` would take the host out of
-# the `unix` lab, dropping `creds` would lock otto out of it.
-OVERLAY_ELEMENTS = ("test1", "test2")
 
 
 LISTING_ENV = {"COLUMNS": "400"}
@@ -268,7 +231,6 @@ def toolchain(name: str, kdir: Path | None = None) -> Toolchain:
         return Toolchain(
             name,
             env,
-            lcov_args=list(CLANG_LCOV_ARGS),
             compiler_version=compiler_version_string("clang"),
             kernel_release=os.uname().release,
         )
@@ -364,56 +326,6 @@ def build_foreign_demo(tc: Toolchain, root: Path) -> Path:
     ko = demo / "otto_kmod_demo.ko"
     assert ko.is_file(), f"{tc.name} built no {ko}"
     return ko
-
-
-def overlay_lab(tc: Toolchain, root: Path) -> "Path | None":
-    """Write a lab file under *root* giving the bed hosts *tc*'s lcov arguments, or ``None``.
-
-    ``None`` when *tc* needs no lcov arguments — every gcc, and the default —
-    so those builds run against the fixture's lab data exactly as the routine
-    e2e does, and otto finds the gcov from the counters.
-
-    Otherwise the file re-declares the two bed elements and nothing else. The
-    composite lab replaces an element WHOLESALE by slug, later source winning,
-    so each element is copied from the fixture's lab data key for key and only
-    a ``toolchain`` carrying ``lcov_args`` is added to its host entries — no
-    ``lcov``, so the system one runs, and no ``gcov``, so the record stays
-    silent about it and otto reads the counters with the tool the stamp names.
-    The ``labs`` TABLE is deliberately absent: re-declaring it would replace
-    the lab's resource lists, and this overlay has nothing to say about them.
-    """
-    if not tc.lcov_args:
-        return None
-    fixture = tech1_document()
-    elements = [e for e in fixture["elements"] if e["name"] in OVERLAY_ELEMENTS]
-    assert len(elements) == len(OVERLAY_ELEMENTS), (
-        f"{lab_data_path()} holds {[e['name'] for e in elements]}, "
-        f"expected {list(OVERLAY_ELEMENTS)} — the bed elements were renamed?"
-    )
-    root.mkdir(parents=True, exist_ok=True)
-    for element in elements:
-        assert element.get("hosts"), f"{element['name']} has no host entry to configure"
-        for host in element["hosts"]:
-            host["toolchain"] = {"lcov_args": list(tc.lcov_args)}
-    lab = root / "lab.json"
-    lab.write_text(json.dumps({"elements": elements}, indent=4) + "\n")
-    return lab
-
-
-def overlay_project(tc: Toolchain, root: Path) -> "Path | None":
-    """A project under *root* contributing only :func:`overlay_lab`'s lab data.
-
-    Layered over project5 through ``OTTOPATH`` (``<project5>:<overlay>``):
-    ``build_lab_sources`` concatenates every project's ``[[lab.sources]]`` in that
-    order, so this project's source is read last and its two elements replace
-    project5's. It declares no tests, no project block and no products — it
-    exists to configure two hosts, and anything else it declared would shadow
-    project5's own.
-    """
-    lab = overlay_lab(tc, root)
-    if lab is None:
-        return None
-    return _overlay(root, "kmodcov_overlay", lab_sources=[lab])
 
 
 def _overlay(

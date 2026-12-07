@@ -62,7 +62,7 @@ def lab(tmp_path, monkeypatch):
 
     async def capture_pairs(self, pairs, staging, output, toolchain=None):
         if "bad" in str(output) and lab.broken:
-            raise CaptureFailedError("lcov --capture failed:\ngeninfo: ERROR: boom")
+            raise CaptureFailedError("gcov capture failed:\ngcov: boom")
         output.write_text("TN:\nend_of_record\n")
         return output
 
@@ -72,7 +72,9 @@ def lab(tmp_path, monkeypatch):
 
     monkeypatch.setattr("otto.coverage.fetcher.remote._GcdaFetcher.fetch_all", fetch_all)
     monkeypatch.setattr(collect, "clean_coverage", clean)
-    monkeypatch.setattr("otto.coverage.merge.merger.LcovMerger.capture_pairs", capture_pairs)
+    monkeypatch.setattr(
+        "otto.coverage.capture.gcov_capture.GcovCapture.capture_pairs", capture_pairs
+    )
     monkeypatch.setattr(produce, "build_capture", lambda **kw: _Cap())
     return lab
 

@@ -96,7 +96,9 @@ def layout_for(version: str) -> Layout | None:
     """Return the record layout of *version*, or ``None`` for one no reader here supports."""
     if version == "402*":
         return LLVM_402
-    if version == "408*":
+    if version[:3] == "408":
+        # llvm's ``408*`` emulates gcc 4.8, whose ``408`` plus a release
+        # letter has the same record shape
         return LLVM_408
     major = gcov_stamp_major(version)
     if major is None or major < _GCC_FIRST_SUPPORTED:

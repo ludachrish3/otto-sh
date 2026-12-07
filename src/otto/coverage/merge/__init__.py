@@ -1,7 +1,7 @@
-"""Coverage merge: LCOV capture and LCOV loading.
+"""Coverage merge: tracefile reading and writing.
 
 Every name is exported lazily (PEP 562), the shape every otto package shares:
-a caller that needs only the loader imports ``.lcov_loader``, not the merger.
+a caller that needs the loader imports ``.tracefile`` on first access.
 The resolver does not write a resolved name back into the module dict; see
 ``otto.config``'s ``__dir__`` for why.
 """
@@ -9,13 +9,11 @@ The resolver does not write a resolved name back into the module dict; see
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .lcov_loader import LCOVLoader as LCOVLoader
-    from .merger import LcovMerger as LcovMerger
+    from .tracefile import TracefileLoader as TracefileLoader
 
 # name -> the module that defines it, imported on first access by __getattr__.
 _LAZY_ATTRS: dict[str, str] = {
-    "LCOVLoader": "otto.coverage.merge.lcov_loader",
-    "LcovMerger": "otto.coverage.merge.merger",
+    "TracefileLoader": "otto.coverage.merge.tracefile",
 }
 
 
@@ -34,6 +32,5 @@ def __dir__() -> list[str]:
 
 
 __all__ = [
-    "LCOVLoader",
-    "LcovMerger",
+    "TracefileLoader",
 ]

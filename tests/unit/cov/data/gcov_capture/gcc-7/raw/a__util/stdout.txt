@@ -1,0 +1,7 @@
+File '../src/a/util.c'
+Lines executed:75.00% of 4
+Branches executed:100.00% of 2
+Taken at least once:50.00% of 2
+No calls
+Creating 'util.c##17fdbf254092c19342d6eba7a361edfb.gcov'
+

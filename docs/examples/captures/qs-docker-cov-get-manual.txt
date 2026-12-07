@@ -47,7 +47,7 @@ INFO     @docker-host:tools   | rm -f "${TMPDIR:-/tmp}"/otto-fetch-<id>.*
 INFO     Coverage data collected to /tmp/otto-gs/xdir/cov/<run>_get/cov (1 product
          dir(s))
 INFO     === Capturing docker-host.quickstart.tools/wordcount ===
-INFO     lcov capture: 2 file(s) ->
+INFO     gcov capture: 2 file(s) ->
          /tmp/otto-gs/xdir/cov/<run>_get/cov/docker-host.quickstart.tools/wordcount/bo
          ard.info
 INFO     docker-host.quickstart.tools/wordcount: skipped 5 source file(s) outside the project root

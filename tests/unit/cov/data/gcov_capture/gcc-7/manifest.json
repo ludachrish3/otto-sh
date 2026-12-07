@@ -1,0 +1,82 @@
+{
+  "id": "gcc-7",
+  "gcov_version": "gcov (GCC) 7.5.0",
+  "form": "intermediate",
+  "options": [
+    "-b",
+    "-c",
+    "-x",
+    "-i"
+  ],
+  "languages": [
+    "c",
+    "c++"
+  ],
+  "runs": [
+    {
+      "data": "/tmp/otto-gcov-fixtures/gcc-7/data/a/util.gcda",
+      "raw": "raw/a__util",
+      "outputs": [
+        "util.c##17fdbf254092c19342d6eba7a361edfb.gcov"
+      ],
+      "returncode": 0
+    },
+    {
+      "data": "/tmp/otto-gcov-fixtures/gcc-7/data/b/util.gcda",
+      "raw": "raw/b__util",
+      "outputs": [
+        "util.c##a9c5b64807880737d2e25fcf48b7b01d.gcov"
+      ],
+      "returncode": 0
+    },
+    {
+      "data": "/tmp/otto-gcov-fixtures/gcc-7/data/main.gcda",
+      "raw": "raw/main",
+      "outputs": [
+        "main.c##44beb8bf666e60edbea80e7dfe71b632.gcov",
+        "shared.h##33e0ea36bee22fdd5f39d8dfe2924e59.gcov"
+      ],
+      "returncode": 0
+    },
+    {
+      "data": "/tmp/otto-gcov-fixtures/gcc-7/data/other.gcda",
+      "raw": "raw/other",
+      "outputs": [
+        "other.c##611d557d54f6a3e970b1ddabd797cd69.gcov",
+        "shared.h##edf5b9573f0c03b56f2c465363740a0b.gcov"
+      ],
+      "returncode": 0
+    },
+    {
+      "data": "/tmp/otto-gcov-fixtures/gcc-7/data/shapes.gcda",
+      "raw": "raw/shapes",
+      "outputs": [
+        "shapes.cpp##7b43ac7590e96ce7223483d8259a75e3.gcov"
+      ],
+      "returncode": 0
+    }
+  ],
+  "batch": null,
+  "lcov": {
+    "version": "lcov: LCOV version 2.0-1",
+    "argv": [
+      "lcov",
+      "--capture",
+      "--directory",
+      "/tmp/otto-gcov-fixtures/gcc-7/data",
+      "--gcov-tool",
+      "/tmp/otto-gcov-fixtures/gcc-7/gcov",
+      "--rc",
+      "branch_coverage=1",
+      "--rc",
+      "derive_function_end_line=0",
+      "--ignore-errors",
+      "source",
+      "--config-file",
+      "/tmp/otto-gcov-fixtures/empty.lcovrc",
+      "--output-file",
+      "expected.info"
+    ],
+    "block_order_stable": true
+  }
+}

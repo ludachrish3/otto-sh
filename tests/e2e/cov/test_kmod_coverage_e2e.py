@@ -6,7 +6,7 @@
 and the same for ``TestKmodReload``: two loads of the demo in one session.
 
 Prerequisites: test1/test2 up (6.8.0-86-generic), the headers for that
-release on the dev VM, gcc and lcov on the dev VM. The modules are built by
+release on the dev VM, gcc and gcov on the dev VM. The modules are built by
 ``tests/project5/kmod/build.sh`` when missing. Pinned to one xdist worker: both
 hosts' modules and /var/cov/otto_kmod_demo are shared bed state.
 """

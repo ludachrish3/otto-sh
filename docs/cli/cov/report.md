@@ -128,7 +128,7 @@ produced them — and the moment they are paired is the **capture**, when
 with its `.gcno` ({ref}`coverage-build-requirement`).  If the product was
 rebuilt in between, the stamps disagree, and otto raises a
 `CoverageDataMismatchError` explaining the cause instead of dumping raw
-`lcov` output:
+`gcov` output:
 
 > Coverage data does not match the current product build: each .gcda data
 > file below cannot be decoded against its .gcno notes file. Counters are
@@ -311,7 +311,7 @@ configure.
   remembered. A query with no uppercase letter is case-insensitive; any
   uppercase letter makes it exact. Type `@name` to jump to a function
   definition instead (from the compiler's own `FN:` records; C++ names
-  appear as `lcov` emitted them). <kbd>Enter</kbd> opens the file with the
+  appear as `gcov` reported them). <kbd>Enter</kbd> opens the file with the
   line scrolled into view and every match painted; <kbd>Ctrl</kbd>+<kbd>Enter</kbd>
   keeps the palette open so you can step through results. The query rides
   along in the link (`?q=`), so a hit is shareable, and a pinned ticket

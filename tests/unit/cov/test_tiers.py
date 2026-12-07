@@ -52,11 +52,11 @@ def test_unit_tier_products_table_is_carried_through():
 
 
 def test_a_unit_tier_toolchain_is_carried_through_as_written():
-    toolchain = {"coverage_tool": "~/bin/gcov", "lcov_args": ["--rc", "x=1"]}
+    toolchain = {"coverage_tool": "~/bin/gcov"}
     (tier,) = load_tiers(
         {"tiers": {"unit": {"kind": "unit", "precedence": 1, "toolchain": toolchain}}}, root=ROOT
     )
-    assert tier.toolchain == TierToolchain(coverage_tool="~/bin/gcov", lcov_args=["--rc", "x=1"])
+    assert tier.toolchain == TierToolchain(coverage_tool="~/bin/gcov")
 
 
 def test_a_tier_without_a_toolchain_carries_none():

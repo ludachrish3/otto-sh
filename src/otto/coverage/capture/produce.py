@@ -14,8 +14,8 @@ directory this:
    ``.gcda`` with its own ``.gcno``
    (:func:`~otto.coverage.pairing.pair_product`).
 3. Stages the pairs under ``<cov_dir>/.otto-stage/<host>/<product>/`` and
-   runs one ``lcov --capture`` over them
-   (:meth:`~otto.coverage.merge.merger.LcovMerger.capture_pairs`),
+   runs gcov over them, writing the tracefile itself
+   (:meth:`~otto.coverage.capture.gcov_capture.GcovCapture.capture_pairs`),
    producing ``<host>/<product>/board.info``.
 4. Resolves each ``SF:`` path to its project file
    (:class:`~otto.coverage.sources.SourceResolver`), producing
@@ -47,7 +47,6 @@ from ..errors import (
     CoverageToolVersionError,
     PairingError,
 )
-from ..merge.merger import LcovMerger
 from ..objects import ObjectListCache, Unavailable
 from ..pairing import GcnoIndex, pair_product
 from ..reporter import read_cov_source_root, read_cov_source_roots, read_cov_toolchains
@@ -55,6 +54,7 @@ from ..sources import SourceResolver, write_resolved_info
 from ..toolchains import resolve_toolchains
 from ..tree import ProductKey, iter_product_dirs
 from . import gitio
+from .gcov_capture import GcovCapture
 from .model import build_capture
 
 if TYPE_CHECKING:
@@ -63,7 +63,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 STAGE_DIR = ".otto-stage"
-"""The dot-directory under a cov dir that stages each product's pairs for lcov."""
+"""The dot-directory under a cov dir that stages each product's pairs for gcov."""
 
 
 @dataclass(frozen=True)
@@ -143,7 +143,7 @@ async def produce_captures(  # noqa: PLR0913 — one keyword per capture annotat
     A product dir is any ``<cov_dir>/<host>/<product>/`` containing at
     least one ``.gcda`` file (recursively).  Products with no ``.gcda``
     files are skipped with a warning. Every product is attempted: one that
-    cannot be paired, has no usable gcov, or fails ``lcov --capture`` gets
+    cannot be paired, has no usable gcov, or fails its gcov capture gets
     a ``capture.failed`` (its short reason) and the others still capture.
     A product's earlier ``capture.json`` / ``capture.failed`` is removed
     before it is attempted again.
@@ -185,9 +185,7 @@ async def produce_captures(  # noqa: PLR0913 — one keyword per capture annotat
         otto.config.coverage_settings.CoverageConfigError: If a host dir holds
             coverage data directly (the pre-product one-level tree).
     """
-    from ...host.connections import teardown_step
     from ...host.errors import CoverageToolMissingError
-    from ...host.local_host import LocalHost
 
     if base_commit is not None:
         head = gitio.head_commit(project_root)
@@ -202,75 +200,69 @@ async def produce_captures(  # noqa: PLR0913 — one keyword per capture annotat
         objects = ObjectListCache(project_root)
     indexes: dict[Path, GcnoIndex] = {}
 
-    localhost = LocalHost()
-    merger = LcovMerger(localhost)
+    capture_runner = GcovCapture()
     results: list[ProductCapture] = []
-    try:
-        for board, product, board_dir in product_dirs:
-            key = ProductKey(board, product)
-            if only is not None and key not in only:
-                continue
-            label = key.label
-            for stale in ("capture.json", "capture.failed"):
-                (board_dir / stale).unlink(missing_ok=True)
-            logger.info("=== Capturing %s ===", label)
-            # geninfo writes absolute SF: paths under the --directory it is
-            # given; the resolver strips exactly that prefix, so both get
-            # the one resolved path.
-            staging = (cov_dir / STAGE_DIR / board / product).resolve()
-            try:
-                # One resolver with the reporter: a recorded gcov wins, else the
-                # product's own .gcda stamp names the tool, before any lcov runs.
-                (toolchain,) = resolve_toolchains([board_dir], toolchains)
-                gcno_dir = source_roots.get(board, fallback_root)
-                if gcno_dir not in indexes:
-                    indexes[gcno_dir] = GcnoIndex(gcno_dir)
-                if key in products:
-                    # The cache logs its own INFO when the list is unavailable.
-                    listed = objects.read(products[key])
-                else:
-                    reason = "no definition of this product in the active lab"
-                    logger.info("%s: object list unavailable: %s — pairing by path", label, reason)
-                    listed = Unavailable(product=product, reason=reason, kind="no-definition")
-                pairs = pair_product(board_dir, listed, indexes[gcno_dir], label=label)
-                raw_info = board_dir / "board.info"
-                await merger.capture_pairs(pairs, staging, raw_info, toolchain=toolchain)
-                resolved_info = board_dir / "board.resolved.info"
-                write_resolved_info(
-                    raw_info, resolved_info, SourceResolver(project_root, staging=staging)
-                )
-                capture = build_capture(
-                    info_path=resolved_info,
-                    tier=tier,
-                    project_root=project_root,
-                    board=board,
-                    product=product,
-                    labs=labs,
-                    tester=tester,
-                    ticket=ticket,
-                    note=note,
-                    base_commit=base_commit,
-                )
-                capture_path = board_dir / "capture.json"
-                capture.save(capture_path)
-                results.append(ProductCapture(key, capture_path, None))
-            except (
-                PairingError,
-                CoverageDataMismatchError,
-                CoverageToolVersionError,
-                CoverageToolMissingError,
-                CaptureFailedError,
-            ) as e:
-                # The aggregate error is the one console rendering of this.
-                (board_dir / "capture.failed").write_text(f"{e}\n")
-                logger.debug("%s: capture failed: %s", label, e)
-                results.append(ProductCapture(key, None, str(e)))
-            finally:
-                _drop_staging(cov_dir, staging)
-    finally:
-        merger.close()
-        with teardown_step("coverage capture", "localhost close"):
-            await localhost.close()
+    for board, product, board_dir in product_dirs:
+        key = ProductKey(board, product)
+        if only is not None and key not in only:
+            continue
+        label = key.label
+        for stale in ("capture.json", "capture.failed"):
+            (board_dir / stale).unlink(missing_ok=True)
+        logger.info("=== Capturing %s ===", label)
+        # Relative gcov names resolve under the staging directory; the
+        # resolver strips exactly that prefix, so both get the one
+        # resolved path.
+        staging = (cov_dir / STAGE_DIR / board / product).resolve()
+        try:
+            # One resolver with the reporter: a recorded gcov wins, else the
+            # product's own .gcda stamp names the tool, before gcov runs.
+            (toolchain,) = resolve_toolchains([board_dir], toolchains)
+            gcno_dir = source_roots.get(board, fallback_root)
+            if gcno_dir not in indexes:
+                indexes[gcno_dir] = GcnoIndex(gcno_dir)
+            if key in products:
+                # The cache logs its own INFO when the list is unavailable.
+                listed = objects.read(products[key])
+            else:
+                reason = "no definition of this product in the active lab"
+                logger.info("%s: object list unavailable: %s — pairing by path", label, reason)
+                listed = Unavailable(product=product, reason=reason, kind="no-definition")
+            pairs = pair_product(board_dir, listed, indexes[gcno_dir], label=label)
+            raw_info = board_dir / "board.info"
+            await capture_runner.capture_pairs(pairs, staging, raw_info, toolchain=toolchain)
+            resolved_info = board_dir / "board.resolved.info"
+            write_resolved_info(
+                raw_info, resolved_info, SourceResolver(project_root, staging=staging)
+            )
+            capture = build_capture(
+                info_path=resolved_info,
+                tier=tier,
+                project_root=project_root,
+                board=board,
+                product=product,
+                labs=labs,
+                tester=tester,
+                ticket=ticket,
+                note=note,
+                base_commit=base_commit,
+            )
+            capture_path = board_dir / "capture.json"
+            capture.save(capture_path)
+            results.append(ProductCapture(key, capture_path, None))
+        except (
+            PairingError,
+            CoverageDataMismatchError,
+            CoverageToolVersionError,
+            CoverageToolMissingError,
+            CaptureFailedError,
+        ) as e:
+            # The aggregate error is the one console rendering of this.
+            (board_dir / "capture.failed").write_text(f"{e}\n")
+            logger.debug("%s: capture failed: %s", label, e)
+            results.append(ProductCapture(key, None, str(e)))
+        finally:
+            _drop_staging(cov_dir, staging)
 
     result = ProduceResult(results)
     if result.failed:
@@ -281,7 +273,7 @@ async def produce_captures(  # noqa: PLR0913 — one keyword per capture annotat
 def _drop_staging(cov_dir: Path, staging: Path) -> None:
     """Remove *staging* and then each parent it leaves empty, up to ``.otto-stage``.
 
-    The staging tree is scratch for one ``lcov --capture``: the raw ``.gcda``
+    The staging tree is scratch for one gcov capture: the raw ``.gcda``
     stay in the product's own directory, and its notes are the build tree's.
     A sibling product's leaf (another host, or one *only* left out) keeps its
     parents.

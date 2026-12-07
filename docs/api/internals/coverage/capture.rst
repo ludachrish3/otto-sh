@@ -21,3 +21,18 @@ coverage.capture
 
 .. automodule:: otto.coverage.capture.produce
    :ignore-module-all:
+
+.. automodule:: otto.coverage.capture.gcov_capture
+   :ignore-module-all:
+
+.. automodule:: otto.coverage.capture.gcov_run
+   :ignore-module-all:
+
+.. automodule:: otto.coverage.capture.gcov_json
+   :ignore-module-all:
+
+.. automodule:: otto.coverage.capture.gcov_intermediate
+   :ignore-module-all:
+
+.. automodule:: otto.coverage.capture.gcov_text
+   :ignore-module-all:

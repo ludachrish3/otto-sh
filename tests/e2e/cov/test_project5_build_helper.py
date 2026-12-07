@@ -275,24 +275,19 @@ def test_init_array_symbols_fails_on_a_module_without_the_section(monkeypatch, t
         helper.init_array_symbols(tmp_path / "x.ko")
 
 
-# --- The overlay: only what otto cannot find from the data -------------------
+# --- Nothing to configure: otto finds the reader from the data --------------
 #
 # otto reads a Unix host's counters with the gcov the host RECORD names when
 # it names one, and otherwise with the gcov the counters' own stamp names —
-# gcov-N for a gcc, llvm-cov for clang, from PATH. So a gcc arm configures
-# nothing on the bed and the matrix's green is the discovery proof. Clang's
-# arm still needs lcov to ignore the kernel headers it cannot open, and that
-# is an lcov argument, not a gcov, so it travels as the host record's
-# toolchain.lcov_args. A compiler whose gcov is not installed fails HERE,
-# naming the package, rather than in otto's report.
+# gcov-N for a gcc, llvm-cov for clang, from PATH. So no arm configures
+# anything on the bed and the matrix's green is the discovery proof. A
+# compiler whose gcov is not installed fails HERE, naming the package, rather
+# than in otto's report.
 
 
-def test_a_gcc_requires_its_gcov_and_configures_nothing(gcc13_kdir, compilers_present):
+def test_a_gcc_requires_its_gcov(gcc13_kdir, compilers_present):
     compilers_present["gcc-12"] = "12.3.0"
-    tc = helper.toolchain("gcc-12", gcc13_kdir)
-    assert tc.lcov_args == []
-    assert helper.overlay_lab(tc, gcc13_kdir / "overlay") is None
-    assert helper.overlay_project(tc, gcc13_kdir / "overlay") is None
+    assert helper.toolchain("gcc-12", gcc13_kdir).name == "gcc-12"
 
 
 def test_a_gcc_whose_gcov_is_missing_fails_naming_the_compiler(gcc13_kdir, monkeypatch):
@@ -303,11 +298,6 @@ def test_a_gcc_whose_gcov_is_missing_fails_naming_the_compiler(gcc13_kdir, monke
         helper.toolchain("gcc-12", gcc13_kdir)
 
 
-def test_clang_requires_llvm_cov_and_carries_the_ignore_errors_pair(gcc13_kdir, compilers_present):
-    compilers_present["clang"] = "18.1.3"
-    assert helper.toolchain("clang", gcc13_kdir).lcov_args == ["--ignore-errors", "source"]
-
-
 def test_clang_without_llvm_cov_fails_naming_llvm(gcc13_kdir, monkeypatch):
     monkeypatch.setattr(
         helper.shutil, "which", lambda name: None if name == "llvm-cov" else f"/usr/bin/{name}"
@@ -316,70 +306,9 @@ def test_clang_without_llvm_cov_fails_naming_llvm(gcc13_kdir, monkeypatch):
         helper.toolchain("clang", gcc13_kdir)
 
 
-def test_the_default_toolchain_builds_no_overlay(tmp_path):
-    assert helper.DEFAULT_TOOLCHAIN.lcov_args == []
-    assert helper.overlay_lab(helper.DEFAULT_TOOLCHAIN, tmp_path) is None
-    assert helper.overlay_project(helper.DEFAULT_TOOLCHAIN, tmp_path) is None
-
-
-def test_extra_lcov_arguments_are_opt_in_and_clangs_are_the_ignore_errors_pair():
-    assert helper.Toolchain("gcc-12", {"CC": "gcc-12"}).lcov_args == []
-    assert helper.CLANG_LCOV_ARGS == ["--ignore-errors", "source"]
-
-
-@pytest.fixture
-def clang_overlay(tmp_path) -> Path:
-    tc = helper.Toolchain("clang", {"LLVM": "1"}, lcov_args=list(helper.CLANG_LCOV_ARGS))
-    lab = helper.overlay_lab(tc, tmp_path)
-    assert lab is not None
-    return lab
-
-
-def test_the_overlay_redeclares_only_the_two_bed_elements(clang_overlay):
-    data = json.loads(clang_overlay.read_text())
-    assert sorted(data) == ["elements"], data.keys()
-    assert [e["name"] for e in data["elements"]] == ["test1", "test2"]
-
-
-def test_the_overlay_copies_every_original_key_of_those_elements(clang_overlay):
-    fixture = tech1_document()
-    originals = {e["name"]: e for e in fixture["elements"] if e["name"] in ("test1", "test2")}
-    for element in json.loads(clang_overlay.read_text())["elements"]:
-        original = originals[element["name"]]
-        assert sorted(element) == sorted(original)
-        for key, value in original.items():
-            if key != "hosts":
-                assert element[key] == value, key
-        # `labs` in particular: the composite replaces an element WHOLESALE,
-        # so an overlay that dropped it would take the host out of the lab.
-        assert element["labs"] == original["labs"]
-
-
-def test_the_overlay_names_only_lcov_arguments_in_every_host_entry(clang_overlay):
-    for element in json.loads(clang_overlay.read_text())["elements"]:
-        assert element["hosts"]
-        for host in element["hosts"]:
-            # No lcov, no gcov and no sysroot: the arguments are all the bed
-            # needs told. The record stays silent about the binaries, so the
-            # system lcov runs and otto reads the counters with the llvm-cov
-            # the stamp names.
-            assert sorted(host["toolchain"]) == ["lcov_args"], host["toolchain"]
-            assert host["toolchain"]["lcov_args"] == ["--ignore-errors", "source"]
-
-
-def test_the_overlay_project_points_a_lab_source_at_that_lab_file(tmp_path):
-    tc = helper.Toolchain("clang", {"LLVM": "1"}, lcov_args=list(helper.CLANG_LCOV_ARGS))
-    project = helper.overlay_project(tc, tmp_path)
-    assert project is not None
-    settings = (project / ".otto" / "settings.toml").read_text()
-    assert 'backend = "json"' in settings
-    lab = helper.overlay_lab(tc, tmp_path)
-    assert lab is not None
-    assert str(lab) in settings
-    # Nothing else: the overlay contributes lab data and no products, tests
-    # or project block that could shadow project5's.
-    assert "[[products]]" not in settings
-    assert "tests =" not in settings
+def test_no_toolchain_carries_lcov_arguments():
+    assert not hasattr(helper.DEFAULT_TOOLCHAIN, "lcov_args")
+    assert not hasattr(helper, "overlay_lab")
 
 
 # --- The docker3 overlay: a test3-only lab for `otto run install` ------------

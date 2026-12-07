@@ -51,26 +51,46 @@ of it, the one build requirement and the errors, is in the GCC page's
    One survivor, or several byte-identical files, is the answer. Several
    differing files are `several-trees`, and none is `no-notes`. Each error
    names every candidate and why it lost. There is no basename fallback.
-3. **Staging.** `LcovMerger.capture_pairs` lays the pairs out under
+3. **Staging.** `GcovCapture.capture_pairs` lays the pairs out under
    `<cov>/.otto-stage/<host>/<product>/`. Each `.gcda` is copied to its
-   relative path with a symlink to its `.gcno` beside it, which is the
-   layout `geninfo` expects, wherever the build happened. The staging tree
+   relative path with a symlink to its `.gcno` beside it, wherever the build
+   happened. The staging tree
    is scratch: it is removed once the product is captured or has failed,
    and `.otto-stage` goes with its last product, so a finished run's `cov/`
    holds only `<host>/<product>/` directories and the metadata sidecar.
-4. **One capture.** One `lcov --capture --directory <staging>` per product,
-   with the product's gcov tool ({ref}`coverage-gcov-resolution`),
-   `--rc branch_coverage=1`, `--ignore-errors source` and the host's
-   `lcov_args`. By default the capture does not depend on source files, so a
-   build done on another machine still captures; the one exception is a
-   clang setting ({ref}`coverage-clang-branch-counts`). When the sources are present,
-   `geninfo` still reads them, and `LCOV_EXCL` markers keep working. lcov's
-   output goes to the run's log file only. A failure is summarised as its
-   first `ERROR:` line, the last 20 lines and the log path, typed when the
-   output names a stamp mismatch or an incompatible gcov.
+4. **One capture.** `GcovCapture` (in `otto.coverage.capture`) runs the
+   product's gcov ({ref}`coverage-gcov-resolution`) over the staged data
+   files and writes the tracefile itself.
+   - *Form.* It asks the binary's `--help` once and reads the richest output
+     it offers: JSON, else the intermediate text, else the classic text. The
+     options follow what the binary offers too.
+   - *Isolation.* gcov runs as an argument list with `LC_ALL=C`, never through
+     a shell, in an empty temporary directory, and every file it writes there
+     is taken as its result. JSON goes to standard output, in batches of data
+     files, when the binary offers that; otherwise gcov runs once per data
+     file. One deadline covers
+     the whole capture.
+   - *Accounting.* Any non-zero exit status fails the capture, and so does a
+     data file with no result: a capture never returns less than it read.
+     The full gcov output then goes to `<output>.gcov.log` beside the
+     tracefile; the error carries gcov's first diagnostic, its last 20 lines
+     and that path, and is typed when the output names a stamp mismatch or a
+     gcov that cannot read the data's version.
+
+   The capture does not depend on source files, so a build done on another
+   machine still captures. A relative source name in a JSON document resolves
+   against the working directory the document records. In the other forms it
+   resolves from a base directory: the data file's own directory, or the
+   first parent of it in which every relative name the notes record exists. `LCOV_EXCL` markers are
+   applied when the report is built, not at capture. Function end lines are
+   recorded only where gcov reports them (GCC 8 and newer), and a clang
+   build's branch counts are 1 or 0 ({ref}`coverage-clang-branch-counts`).
+   The classic form, a GCC 4.8-or-older gcov's only one, reads function
+   records from the notes file itself and cannot read notes written before
+   GCC 4.8 or big-endian notes: it fails naming the notes file.
 5. **Source resolution.** `otto.coverage.sources.SourceResolver` rewrites
    each `SF:` path on its own. A path under the staging tree (clang records
-   relative source names, which `geninfo` resolves against the staged
+   relative source names, which the capture resolves against the staged
    `.gcda`) loses the staging prefix and its `..` parts, then is
    tail-matched. An absolute path that exists is kept as is, without a log
    line. An absolute path that does not exist (a build done elsewhere) is
@@ -127,11 +147,11 @@ The order is not incidental; the last step depends on it.
    the same `-U0` diff and `LineRemapper` the manual chain uses, dropping
    hits on locally-modified lines rather than misaligning everything past
    the edit.
-3. **Unit harvest.** `_harvest_unit_tiers` lcov-captures each `kind ==
+3. **Unit harvest.** `_harvest_unit_tiers` captures each `kind ==
    "unit"` tier's `products` views out of the *current* build tree (relative
    entries resolved against the project root, not the process CWD — `otto
    cov report` may run from anywhere). A unit build writes each `.gcda`
-   beside its own `.gcno`, so `LcovMerger.capture_dir` captures in place,
+   beside its own `.gcno`, so `GcovCapture.capture_dir` captures in place,
    with no staging and no search, after checking that every `.gcda` has its
    notes. One run per **view**, one named `products` entry, not per
    directory: `_harvest_one` creates the run id
@@ -221,7 +241,7 @@ The run table is derived fresh at every report: `CoverageStore.add_run`
 appends a `RunRecord` and returns its index, and that index is the run id
 written into per-line data. Two properties fall out of the code:
 
-- **Only executed lines credit a run.** `LCOVLoader.load` and
+- **Only executed lines credit a run.** `TracefileLoader.load` and
   `validity._insert_lines` both write `run_hits[run_id] += count` under a
   `count > 0` guard, while the tier's own `LineHits` takes the zero too. A
   run that instrumented a line but never hit it is not listed for that line.
@@ -293,5 +313,5 @@ another tier's own column.
 **File identity is canonicalized once.** `CoverageStore.get_or_create_file`
 resolves a path to its canonical form whenever the file exists on disk, so
 the same source reached through a symlinked build tree, a relative `SF:`
-path out of lcov, and an absolute path out of a capture all collapse into
+path out of gcov, and an absolute path out of a capture all collapse into
 one `FileRecord` instead of three near-duplicate rows.

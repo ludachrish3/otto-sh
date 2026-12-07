@@ -5110,19 +5110,12 @@ class LocalSession(_PatternReaderTransport, ShellSession):
 
     @override
     async def open_transport(self) -> None:
-        # Drive loop.subprocess_exec() directly (rather than the higher-level
-        # asyncio.create_subprocess_exec) so that we hold an explicit reference
-        # to the transport. close() uses it to release the pipe fds without
-        # reaching into the private Process._transport attribute.
-        loop = asyncio.get_running_loop()
-
-        # The shell leads its own session and process group, as local exec's
-        # command does, so close() reaches what the session started.
-        # LeaderExitProtocol says when the shell itself is reaped, apart from
-        # pipe EOF a surviving member may hold off.
-        def protocol_factory() -> process_stop.LeaderExitProtocol:
-            return process_stop.LeaderExitProtocol(limit=2**16, loop=loop)
-
+        # process_stop.spawn_local_group drives loop.subprocess_exec() so that
+        # we hold an explicit reference to the transport: close() uses it to
+        # release the pipe fds. The shell leads its own session and process
+        # group, as local exec's command does, so close() reaches what the
+        # session started; leader_exited says when the shell itself is
+        # reaped, apart from pipe EOF a surviving member may hold off.
         shell: tuple[str, ...] = ("bash", "--norc", "--noprofile")
         if self.reads_a_terminal:
             from pathlib import Path
@@ -5133,18 +5126,16 @@ class LocalSession(_PatternReaderTransport, ShellSession):
             # The relay's stop grace is the local stop's own.
             grace = str(process_stop.relay_grace())
             shell = (sys.executable, "-I", str(relay), grace, *shell)
-        transport, protocol = await loop.subprocess_exec(
-            protocol_factory,
-            *shell,
+        group = await process_stop.spawn_local_group(
+            shell,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
-            start_new_session=True,
         )
-        self._leader_exited = protocol.leader_exited
+        self._leader_exited = group.leader_exited
         self._input_ended = False
-        self._transport = transport
-        self._process = asyncio.subprocess.Process(transport, protocol, loop)
+        self._transport = group.transport
+        self._process = group.process
         self._pid = self._process.pid
         assert self._process.stdout is not None  # noqa: S101 — internal invariant: stdout=PIPE above
         self._shell_pid = None

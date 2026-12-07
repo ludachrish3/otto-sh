@@ -2,7 +2,7 @@
 
 These tests require:
 - Vagrant test VMs (test1/test2) to be running
-- gcc and lcov installed on the dev VM
+- gcc and gcov installed on the dev VM
 """
 
 import asyncio

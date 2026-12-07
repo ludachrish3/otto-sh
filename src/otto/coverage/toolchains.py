@@ -23,9 +23,8 @@ def resolve_toolchains(
     as is — otto does not second-guess a configured gcov. Otherwise the
     directory's own ``.gcda`` stamp chooses (``llvm-cov``, ``gcov-<major>``,
     or ``None`` for the system gcov) and replaces only the gcov of whatever
-    record there is; a record that names an ``lcov`` keeps it. A ``None``
-    entry means the merger's own defaults. The system gcov's major is probed
-    once per call.
+    record there is. A ``None`` entry means the capture's own defaults. The
+    system gcov's major is probed once per call.
 
     Raises:
         otto.host.errors.CoverageToolMissingError: a tool the data needs is

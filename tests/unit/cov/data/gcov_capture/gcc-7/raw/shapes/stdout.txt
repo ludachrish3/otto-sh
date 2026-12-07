@@ -1,0 +1,7 @@
+File '../src/shapes.cpp'
+Lines executed:95.83% of 24
+Branches executed:100.00% of 18
+Taken at least once:55.56% of 18
+Calls executed:77.27% of 22
+Creating 'shapes.cpp##7b43ac7590e96ce7223483d8259a75e3.gcov'
+

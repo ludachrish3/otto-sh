@@ -301,8 +301,8 @@ class TestCovReportMergeErrors:
         assert mock_err.call_args[0][0] == str(error)
 
     def test_incompatible_gcov_tool_reports_cause_without_traceback(self, cov_dir):
-        """A clang build captured with GNU gcov (geninfo: Incompatible
-        GCC/GCOV version) must exit 1 with the cause and fix — no traceback."""
+        """A clang build captured with GNU gcov (a gcov version
+        mismatch) must exit 1 with the cause and fix — no traceback."""
         from otto.coverage.errors import CoverageToolVersionError
 
         with (
@@ -354,7 +354,7 @@ class TestCovReportMergeErrors:
             patch.object(
                 reporter_module,
                 "run_coverage_report",
-                side_effect=RuntimeError("lcov --capture failed:\nsome lcov noise"),
+                side_effect=RuntimeError("gcov capture failed:\nsome gcov noise"),
             ),
             patch.object(cov_module.logger, "error") as mock_err,
         ):
@@ -449,15 +449,15 @@ class TestCovReportUnitRefusals:
 
     def test_a_missing_default_tool_exits_1_naming_the_setting(self, tmp_path, monkeypatch):
         monkeypatch.setattr("otto.host.toolchain_discovery.system_gcov_major", lambda: 13)
-        monkeypatch.setattr("shutil.which", _which_but("lcov"))
+        monkeypatch.setattr("shutil.which", _which_but("gcov"))
         with patch.object(cov_module.logger, "error") as mock_err:
             result, _ = self._unit_report(tmp_path, monkeypatch, None)
 
         assert result.exit_code == 1, result.output
         assert "Traceback" not in result.output
         message = mock_err.call_args[0][0]
-        assert "needs `lcov`, but no `lcov` is on PATH" in message
-        assert "`coverage.tiers.unit.toolchain.lcov`" in message
+        assert "needs `gcov`, but no `gcov` is on PATH" in message
+        assert "`coverage.tiers.unit.toolchain.coverage_tool`" in message
         assert not (tmp_path / "report").exists()
 
 
@@ -1227,7 +1227,7 @@ class TestCovGetLeaf:
             ),
             (CoverageDataMismatchError("stamp"), "Coverage data does not match"),
             (HostUnreachableError("board1 is down"), "board1 is down"),
-            (RuntimeError("lcov exploded"), "Coverage merge failed: lcov exploded"),
+            (RuntimeError("gcov exploded"), "Coverage merge failed: gcov exploded"),
         ],
         ids=[
             "empty-selection",
@@ -1324,7 +1324,7 @@ class TestCovGetLeaf:
         outcome = ProduceResult(
             [
                 ProductCapture(ProductKey("t1", "app"), Path("/o/cov/t1/app/capture.json"), None),
-                ProductCapture(ProductKey("t1", "lib"), None, "lcov --capture failed: boom"),
+                ProductCapture(ProductKey("t1", "lib"), None, "gcov capture failed: boom"),
             ]
         )
         bad = CleanReport(hosts={"t1": {"app": Result(status=Status.Error, msg="denied")}})
@@ -1338,7 +1338,7 @@ class TestCovGetLeaf:
         logged = mock_err.call_args.args[0]
         assert "t1/lib" in logged
         out = _flat(result.output)
-        assert "lcov --capture failed: boom" in logged
+        assert "gcov capture failed: boom" in logged
         assert "t1/app: denied" in out
 
     def test_a_capture_failure_still_prints_the_clean_of_what_captured(self):

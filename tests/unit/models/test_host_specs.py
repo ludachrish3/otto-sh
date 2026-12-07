@@ -39,7 +39,6 @@ def test_toolchain_spec_defaults_match_runtime():
     rt = ToolchainSpec().to_runtime()
     assert isinstance(rt, Toolchain)
     assert rt.sysroot == Path("/")
-    assert rt.lcov == Path("usr/bin/lcov")
     assert rt.gcov == Path("usr/bin/gcov")
 
 
@@ -47,7 +46,6 @@ def test_toolchain_spec_coerces_str_paths():
     rt = ToolchainSpec(sysroot="/opt/arm", gcov="bin/arm-gcov").to_runtime()
     assert rt.sysroot == Path("/opt/arm")
     assert rt.gcov == Path("bin/arm-gcov")
-    assert rt.lcov == Path("usr/bin/lcov")  # untouched default
 
 
 def test_toolchain_spec_forbids_unknown():
@@ -80,52 +78,11 @@ def test_toolchain_spec_declares_no_tools_by_default():
     assert ToolchainSpec().to_runtime().tools == []
 
 
-def test_toolchain_spec_declares_no_lcov_args_by_default():
-    assert ToolchainSpec().to_runtime().lcov_args == []
-
-
-def test_toolchain_spec_lcov_args_reach_runtime():
-    # Kills: adding the spec field but forgetting the to_runtime() mapping —
-    # a lab.json-declared lcov argument would silently vanish before it could
-    # reach the capture command.
-    spec = ToolchainSpec(lcov_args=["--ignore-errors", "source"])
-    assert spec.to_runtime().lcov_args == ["--ignore-errors", "source"]
-
-
-def test_toolchain_spec_rejects_an_entry_holding_a_whole_command_line():
-    # One argv token per entry: otto quotes each entry, so a shell-style
-    # "--ignore-errors source" would reach lcov as ONE unknown argument.
-    with pytest.raises(ValidationError, match=r"'--ignore-errors source' is empty or contains"):
-        ToolchainSpec(lcov_args=["--ignore-errors source"])
-
-
-def test_toolchain_spec_rejects_a_whitespace_entry_naming_the_list_form():
-    with pytest.raises(ValidationError, match="each entry is one argument") as exc:
-        ToolchainSpec(lcov_args=["--rc", "geninfo_adjust_src_path=/a /b"])
-    assert 'write it as ["--ignore-errors", "source"]' in str(exc.value)
-    assert "lcov_args" in str(exc.value)
-
-
-@pytest.mark.parametrize("entry", ["", "--ignore-errors source", "a\tb", "a\x07b"])
-def test_a_host_and_a_coverage_tier_refuse_the_same_lcov_argument_alike(entry):
-    """One rule for ``lcov_args`` wherever it is declared: the same entry, the same refusal."""
-    from otto.models.settings import CoverageTierToolchainSpec
-
-    messages = []
-    for spec in (ToolchainSpec, CoverageTierToolchainSpec):
-        with pytest.raises(ValidationError, match="each entry is one argument") as exc:
-            spec(lcov_args=["--rc", entry])
-        messages.append(exc.value.errors()[0]["msg"])
-    assert messages[0] == messages[1]
-    assert "each entry is one argument" in messages[0]
-
-
-def test_a_host_and_a_coverage_tier_accept_the_same_lcov_arguments():
-    from otto.models.settings import CoverageTierToolchainSpec
-
-    args = ["--rc", "geninfo_unexecuted_blocks=1", "--exclude", "*/tests/*"]
-    assert ToolchainSpec(lcov_args=args).lcov_args == args
-    assert CoverageTierToolchainSpec(lcov_args=args).lcov_args == args
+@pytest.mark.parametrize("value", [{"lcov": "/usr/bin/lcov"}, {"lcov_args": ["--rc", "x=1"]}])
+def test_a_toolchain_naming_lcov_fails_to_load(value):
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted") as exc:
+        ToolchainSpec.model_validate(value)
+    assert next(iter(value)) in str(exc.value)
 
 
 def test_toolchain_tool_spec_forbids_unknown():

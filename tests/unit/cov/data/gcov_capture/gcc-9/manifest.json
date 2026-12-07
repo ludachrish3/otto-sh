@@ -1,0 +1,64 @@
+{
+  "id": "gcc-9",
+  "gcov_version": "gcov (Ubuntu 9.5.0-6ubuntu2.1) 9.5.0",
+  "form": "json",
+  "options": [
+    "-b",
+    "-c",
+    "-x",
+    "--json-format",
+    "--stdout"
+  ],
+  "languages": [
+    "c"
+  ],
+  "runs": [
+    {
+      "data": "/tmp/otto-gcov-fixtures/gcc-9/data/a/util.gcda",
+      "raw": "raw/a__util",
+      "outputs": [],
+      "returncode": 0
+    },
+    {
+      "data": "/tmp/otto-gcov-fixtures/gcc-9/data/b/util.gcda",
+      "raw": "raw/b__util",
+      "outputs": [],
+      "returncode": 0
+    },
+    {
+      "data": "/tmp/otto-gcov-fixtures/gcc-9/data/main.gcda",
+      "raw": "raw/main",
+      "outputs": [],
+      "returncode": 0
+    },
+    {
+      "data": "/tmp/otto-gcov-fixtures/gcc-9/data/other.gcda",
+      "raw": "raw/other",
+      "outputs": [],
+      "returncode": 0
+    }
+  ],
+  "batch": "raw/_batch",
+  "lcov": {
+    "version": "lcov: LCOV version 2.0-1",
+    "argv": [
+      "lcov",
+      "--capture",
+      "--directory",
+      "/tmp/otto-gcov-fixtures/gcc-9/data",
+      "--gcov-tool",
+      "gcov-9",
+      "--rc",
+      "branch_coverage=1",
+      "--rc",
+      "derive_function_end_line=0",
+      "--ignore-errors",
+      "source",
+      "--config-file",
+      "/tmp/otto-gcov-fixtures/empty.lcovrc",
+      "--output-file",
+      "expected.info"
+    ],
+    "block_order_stable": true
+  }
+}

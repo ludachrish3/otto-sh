@@ -347,8 +347,8 @@ _INTERNAL_ALIASES = {
     "DeclaredLabSource": "otto.labs.sources.DeclaredLabSource",
     # otto.coverage.reporter
     "TierSpec": "otto.coverage.reporter.TierSpec",
-    # TYPE_CHECKING-only imports in the coverage capture code: merger.py's
-    # capture_pairs takes ``list[Pair]`` and lcov_loader.py's LCOVLoader a
+    # TYPE_CHECKING-only imports in the coverage capture code: gcov_capture.py's
+    # capture_pairs takes ``list[Pair]`` and tracefile.py's TracefileLoader a
     # ``SourceResolver``, both named bare in their signatures.
     "Pair": "otto.coverage.pairing.Pair",
     "SourceResolver": "otto.coverage.sources.SourceResolver",

@@ -663,19 +663,10 @@ def _resolve_tier(
 def _toolchain_meta(tc: "Toolchain") -> dict[str, Any]:
     """One host's toolchain as the cov metadata carries it.
 
-    The three coverage paths always; ``lcov_args`` only when the host declares
-    some, so a host that declares none reads back exactly as it did before the
-    field existed. A deferred ``otto cov report`` builds its per-host capture
-    commands from this, which is why the arguments have to travel with it.
+    The two coverage paths, ``sysroot`` and ``gcov``: a deferred ``otto cov
+    report`` reads each host's counters with the reader recorded here.
     """
-    meta: dict[str, Any] = {
-        "sysroot": str(tc.sysroot),
-        "lcov": str(tc.lcov),
-        "gcov": str(tc.gcov),
-    }
-    if tc.lcov_args:
-        meta["lcov_args"] = list(tc.lcov_args)
-    return meta
+    return {"sysroot": str(tc.sysroot), "gcov": str(tc.gcov)}
 
 
 def _notes_toolchain(build_dir: Path) -> "Toolchain | None":

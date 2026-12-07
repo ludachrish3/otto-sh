@@ -25,7 +25,7 @@ root, which defaults to the project root, so
 every object's ``.gcda`` is written at its path relative to the project root —
 the one build rule the coverage docs state.
 
-**Prerequisites:** test1 up; ``cmake``, ``g++``, ``libgtest-dev`` and ``lcov``
+**Prerequisites:** test1 up; ``cmake``, ``g++`` and ``libgtest-dev``
 on the dev VM;
 test1 must share the dev VM's architecture and glibc, because
 ``app``, ``tool`` and ``libcore.so`` are built on the dev VM and run on test1

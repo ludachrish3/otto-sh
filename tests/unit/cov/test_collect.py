@@ -470,7 +470,7 @@ class TestCleanAfterFetch:
     def _outcome(self, cov_dir, *, lib_fails=False):
         """``test1/app`` captured; ``test1/lib`` failed when *lib_fails*, else left out."""
         app = ProductCapture(self.APP, cov_dir / "test1" / "app" / "capture.json", None)
-        lib = ProductCapture(self.LIB, None, "lcov --capture failed")
+        lib = ProductCapture(self.LIB, None, "gcov capture failed")
         return ProduceResult([app, lib] if lib_fails else [app])
 
     def test_true_default_cleans_only_the_pairs_that_captured(self, tmp_path):
@@ -529,7 +529,7 @@ class TestCleanAfterFetch:
         logged = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
         assert len(logged) == 1
         assert "test1/lib" in logged[0]
-        assert "lcov --capture failed" in logged[0]
+        assert "gcov capture failed" in logged[0]
 
 
 # ── Embedded collection + metadata sidecar (moved from TestRunCoverageEmbedded)
@@ -572,7 +572,7 @@ class TestCollectEmbedded:
         infrastructure, not a coverage target, and emits no ``.gcda``. The meta
         must therefore (a) keep ``project_root`` = the embedded build dir (the hop must
         not flip it to the project dir, which breaks ``.gcno`` discovery and made
-        ``geninfo`` skip the file on the real lab) and (b) carry only the embedded
+        the capture skip the file on the real lab) and (b) carry only the embedded
         host's toolchain, not the hop's. Regression for the test4-hop report bug.
         """
         from otto.host import UnixHost
@@ -599,7 +599,6 @@ class TestCollectEmbedded:
             toolchain=Toolchain(
                 sysroot=Path("/opt/sdk/arm-zephyr-eabi"),
                 gcov=Path("bin/arm-zephyr-eabi-gcov"),
-                lcov=Path("/usr/bin/lcov"),
             ),
         )
 
@@ -640,7 +639,6 @@ class TestCollectEmbedded:
             toolchain=Toolchain(
                 sysroot=Path("/home/vagrant/zephyr-sdk-0.16.8/arm-zephyr-eabi"),
                 gcov=Path("bin/arm-zephyr-eabi-gcov"),
-                lcov=Path("/usr/bin/lcov"),
             ),
         )
         cov_dir = tmp_path / "cov"
@@ -675,7 +673,7 @@ class TestCollectEmbedded:
         entry = meta["toolchains"]["zephyr37-llext"]
         assert entry["gcov"] == "bin/arm-zephyr-eabi-gcov"
         assert entry["sysroot"] == "/home/vagrant/zephyr-sdk-0.16.8/arm-zephyr-eabi"
-        assert entry["lcov"] == "/usr/bin/lcov"
+        assert "lcov" not in entry
 
     def test_embedded_toolchain_falls_back_to_gcno_discovery(self, tmp_path):
         """A host left at the default Toolchain() resolves via .gcno discovery."""
@@ -705,7 +703,6 @@ class TestCollectEmbedded:
         discovered = Toolchain(
             sysroot=Path("/discovered"),
             gcov=Path("bin/x-gcov"),
-            lcov=Path("/usr/bin/lcov"),
         )
 
         def _fake_discover(build_dir_arg):
@@ -809,7 +806,6 @@ class TestCollectEmbedded:
             toolchain=Toolchain(
                 sysroot=Path("/opt/sdk37/arm-zephyr-eabi"),
                 gcov=Path("bin/arm-zephyr-eabi-gcov"),
-                lcov=Path("/usr/bin/lcov"),
             ),
         )
         zephyr44_fat = ZephyrHost(
@@ -820,7 +816,6 @@ class TestCollectEmbedded:
             toolchain=Toolchain(
                 sysroot=Path("/opt/sdk44/gnu/arm-zephyr-eabi"),
                 gcov=Path("bin/arm-zephyr-eabi-gcov"),
-                lcov=Path("/usr/bin/lcov"),
             ),
         )
 
@@ -928,45 +923,13 @@ class TestFetchedToolchainMetadata:
             ],
         )
 
-        assert toolchains == {
-            "test1": {"sysroot": "/", "lcov": "usr/bin/lcov", "gcov": "/usr/bin/gcov-12"}
-        }
+        assert toolchains == {"test1": {"sysroot": "/", "gcov": "/usr/bin/gcov-12"}}
 
-    def test_extra_lcov_arguments_are_recorded_and_an_empty_list_is_not(self, tmp_path):
-        """A deferred report builds its lcov commands from this metadata, so a
-        host's extra lcov arguments have to be in it; an empty list would be
-        noise in every other host's entry (issue #385)."""
+    def test_metadata_records_no_lcov(self):
+        from otto.coverage.collect import _toolchain_meta
         from otto.host.toolchain import Toolchain
 
-        toolchains = self._collect(
-            tmp_path,
-            [
-                ("test1", "unix", Toolchain(lcov_args=["--ignore-errors", "source"])),
-                ("test2", "unix", Toolchain(gcov=Path("/usr/bin/gcov-12"))),
-            ],
-        )
-
-        assert toolchains == {
-            "test1": {
-                "sysroot": "/",
-                "lcov": "usr/bin/lcov",
-                "gcov": "usr/bin/gcov",
-                "lcov_args": ["--ignore-errors", "source"],
-            },
-            "test2": {"sysroot": "/", "lcov": "usr/bin/lcov", "gcov": "/usr/bin/gcov-12"},
-        }
-
-    def test_a_record_naming_only_an_lcov_is_recorded_as_it_was(self, tmp_path):
-        """The reporter treats its gcov as silent; what was configured is kept."""
-        from otto.host.toolchain import Toolchain
-
-        toolchains = self._collect(
-            tmp_path, [("test1", "unix", Toolchain(lcov=Path("/tmp/lcov-wrapper.sh")))]
-        )
-
-        assert toolchains == {
-            "test1": {"sysroot": "/", "lcov": "/tmp/lcov-wrapper.sh", "gcov": "usr/bin/gcov"}
-        }
+        assert _toolchain_meta(Toolchain()) == {"sysroot": "/", "gcov": "usr/bin/gcov"}
 
 
 @pytest.mark.usefixtures("fake_head")
@@ -995,7 +958,6 @@ class TestBuildDirPathAnchoring:
             Toolchain(
                 sysroot=Path("/opt/sdk/arm-zephyr-eabi"),
                 gcov=Path("bin/arm-zephyr-eabi-gcov"),
-                lcov=Path("/usr/bin/lcov"),
             ),
         )
         return ZephyrHost(**kwargs)
@@ -1158,7 +1120,7 @@ class TestCaptureTail:
             output.write_text(f"TN:\nSF:{project_root / 'f.c'}\nDA:1,3\nend_of_record\n")
             return output
 
-        monkeypatch.setattr(produce_mod.LcovMerger, "capture_pairs", fake_capture)
+        monkeypatch.setattr(produce_mod.GcovCapture, "capture_pairs", fake_capture)
 
         project = MagicMock()
         project.root = project_root
@@ -1188,7 +1150,7 @@ class TestCaptureTail:
             output.write_text(f"TN:\nSF:{project_root / 'f.c'}\nDA:1,3\nend_of_record\n")
             return output
 
-        monkeypatch.setattr(produce_mod.LcovMerger, "capture_pairs", fake_capture)
+        monkeypatch.setattr(produce_mod.GcovCapture, "capture_pairs", fake_capture)
 
         project = MagicMock()
         project.root = project_root
@@ -1222,7 +1184,7 @@ class TestCaptureTail:
             output.write_text(f"TN:\nSF:{project_root / 'f.c'}\nDA:1,3\nend_of_record\n")
             return output
 
-        monkeypatch.setattr(produce_mod.LcovMerger, "capture_pairs", fake_capture)
+        monkeypatch.setattr(produce_mod.GcovCapture, "capture_pairs", fake_capture)
 
         project = MagicMock()
         project.root = project_root
@@ -1255,7 +1217,7 @@ class TestCaptureTail:
             output.write_text(f"TN:\nSF:{notgit / 'f.c'}\nDA:1,3\nend_of_record\n")
             return output
 
-        monkeypatch.setattr(produce_mod.LcovMerger, "capture_pairs", fake_capture)
+        monkeypatch.setattr(produce_mod.GcovCapture, "capture_pairs", fake_capture)
 
         project = MagicMock()
         project.root = notgit
@@ -1501,7 +1463,7 @@ class TestPostRunSwallowPolicy:
             output.write_text(f"TN:\nSF:{notgit / 'f.c'}\nDA:1,3\nend_of_record\n")
             return output
 
-        monkeypatch.setattr(produce_mod.LcovMerger, "capture_pairs", fake_capture)
+        monkeypatch.setattr(produce_mod.GcovCapture, "capture_pairs", fake_capture)
 
         project = MagicMock()
         project.root = notgit
@@ -1550,7 +1512,7 @@ class TestContainerOnlyPattern:
             output.write_text(f"TN:\nSF:{project_root / 'f.c'}\nDA:1,3\nend_of_record\n")
             return output
 
-        monkeypatch.setattr(produce_mod.LcovMerger, "capture_pairs", fake_capture)
+        monkeypatch.setattr(produce_mod.GcovCapture, "capture_pairs", fake_capture)
 
         fetcher = MagicMock()
         fetcher.fetch_all = AsyncMock(side_effect=fetch_all)
@@ -1640,7 +1602,7 @@ def _two_targets(
         output.write_text(f"TN:\nSF:{project_root / 'f.c'}\nDA:1,3\nend_of_record\n")
         return output
 
-    monkeypatch.setattr(produce_mod.LcovMerger, "capture_pairs", fake_capture)
+    monkeypatch.setattr(produce_mod.GcovCapture, "capture_pairs", fake_capture)
     fetcher = MagicMock()
     fetcher.fetch_all = AsyncMock(side_effect=fetch_all)
     project = MagicMock()
@@ -1808,7 +1770,7 @@ class TestAFailedFetchIsAFailedProduct:
         from otto.coverage.errors import CoverageCaptureError
 
         cov_dir = tmp_path / "cov"
-        lib = ProductCapture(ProductKey("test1", "lib"), None, "lcov --capture failed")
+        lib = ProductCapture(ProductKey("test1", "lib"), None, "gcov capture failed")
         app = ProductCapture(self.APP, cov_dir / "test1" / "app" / "capture.json", None)
         produce_mock = AsyncMock(side_effect=CoverageCaptureError(ProduceResult([app, lib])))
         clean_mock = AsyncMock(return_value=self._app_cleaned())

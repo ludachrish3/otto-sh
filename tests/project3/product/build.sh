@@ -129,7 +129,7 @@ source zephyr/zephyr-env.sh
 #    object, named only inside the command string, not as a build input), so an
 #    incremental recompile updates cov_ext.c.{obj,gcno} with a fresh gcov stamp
 #    but never re-links cov_ext.llext — the stale extension's stamp then mismatches
-#    the new .gcno and `otto cov report` dies in geninfo with "stamp mismatch with
+#    the new .gcno and `otto cov report` dies in gcov with "stamp mismatch with
 #    notes file" (0% coverage). Removing the link-tail outputs makes ninja
 #    regenerate them from the current object, since it always rebuilds a *missing*
 #    output regardless of order-only input timestamps. Cheap: a copy + the strip

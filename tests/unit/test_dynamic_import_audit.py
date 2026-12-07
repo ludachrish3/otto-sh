@@ -98,6 +98,7 @@ COMPUTED_SITES: list[tuple[str, str, str]] = [
     ("otto/config/project.py", "Project.import_init_modules", USER_SUPPLIED),
     ("otto/context.py", "__getattr__", FACADE_RESOLVER),
     ("otto/coverage/__init__.py", "__getattr__", FACADE_RESOLVER),
+    ("otto/coverage/capture/__init__.py", "__getattr__", FACADE_RESOLVER),
     ("otto/coverage/fetcher/__init__.py", "__getattr__", FACADE_RESOLVER),
     ("otto/coverage/merge/__init__.py", "__getattr__", FACADE_RESOLVER),
     ("otto/coverage/store/__init__.py", "__getattr__", FACADE_RESOLVER),

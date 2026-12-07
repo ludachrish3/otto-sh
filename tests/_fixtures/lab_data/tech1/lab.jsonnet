@@ -256,7 +256,6 @@ local test4 = ubuntuVm(4, {
           toolchain: {
             sysroot: '/home/vagrant/zephyr-sdk-0.16.8/arm-zephyr-eabi',
             gcov: 'bin/arm-zephyr-eabi-gcov',
-            lcov: '/usr/bin/lcov',
           },
           hop: 'test4',
         },
@@ -286,7 +285,6 @@ local test4 = ubuntuVm(4, {
           toolchain: {
             sysroot: '/home/vagrant/zephyr-sdk-1.0.1/gnu/arm-zephyr-eabi',
             gcov: 'bin/arm-zephyr-eabi-gcov',
-            lcov: '/usr/bin/lcov',
           },
           hop: 'test4',
         },

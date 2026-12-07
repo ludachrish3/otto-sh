@@ -23,8 +23,7 @@
           },
           "toolchain": {
             "sysroot": "/opt/zephyr-sdk/arm-zephyr-eabi",
-            "gcov": "bin/arm-zephyr-eabi-gcov",
-            "lcov": "/usr/bin/lcov"
+            "gcov": "bin/arm-zephyr-eabi-gcov"
           }
         }
       ]

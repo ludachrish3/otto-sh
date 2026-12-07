@@ -1946,7 +1946,7 @@ class BaseHost(ABC):
 
     toolchain: "Toolchain" = field(default_factory=Toolchain, repr=False)
     """Toolchain associated with this host's products. Used by the coverage
-    pipeline to select the correct ``gcov`` and ``lcov`` binaries. Defaults to
+    pipeline to select the correct ``gcov`` binary. Defaults to
     system-installed tools."""
 
     power_control: "PowerController | None" = None

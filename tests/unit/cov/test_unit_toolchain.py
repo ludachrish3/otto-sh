@@ -13,8 +13,15 @@ from pathlib import Path
 import pytest
 
 from otto.coverage.errors import CoverageInputError
-from otto.coverage.unit_toolchain import ConfiguredTool, ConfiguredTools, UnitToolchains
-from tests.unit.cov._gcno import gcc9_notes
+from otto.coverage.tiers import TierConfig, TierToolchain
+from otto.coverage.unit_toolchain import (
+    ConfiguredTool,
+    ConfiguredTools,
+    UnitToolchains,
+    resolve_configured,
+)
+from otto.host.toolchain_discovery import discover_toolchain_from_gcda
+from tests.unit.cov._gcno import gcc9_notes, stamp_notes
 
 DATA = Path(__file__).parent / "data"
 
@@ -50,7 +57,7 @@ def _gcc_shaped_b11(directory: Path) -> list[Path]:
 @pytest.fixture
 def path_bin(tmp_path, monkeypatch):
     bin_dir = tmp_path / "bin"
-    _exe(bin_dir, "lcov")
+    bin_dir.mkdir()
     monkeypatch.setenv("PATH", str(bin_dir))
     return bin_dir
 
@@ -166,3 +173,37 @@ def test_a_directory_of_clang21_and_gcc15_notes_is_refused(tmp_path, path_bin):
         f"{notes[0]} is llvm-cov's (gcov stamp 'B11*') and {notes[1]} is gcc 15's (gcov stamp "
         "'B52*'). No single reader decodes both; build them into separate directories."
     )
+
+
+def test_a_tool_at_a_path_with_a_space_resolves(tmp_path):
+    gcov = _exe(tmp_path / "my tools", "gcov-12")
+    tier = TierConfig(
+        name="unit",
+        kind="unit",
+        precedence=1,
+        color="#000000",
+        toolchain=TierToolchain(coverage_tool=str(gcov)),
+    )
+
+    configured = resolve_configured(tier, tmp_path)
+
+    assert configured.coverage_tool is not None
+    assert configured.coverage_tool.path == gcov
+
+
+def test_a_product_and_a_unit_directory_build_one_toolchain_for_one_stamp(tmp_path, path_bin):
+    """A product's ``.gcda`` and a unit directory's notes, both gcc 12's, yield one toolchain."""
+    _exe(path_bin, "gcov-12")
+    product = tmp_path / "cov" / "h" / "app"
+    product.mkdir(parents=True)
+    (product / "main.gcda").write_bytes(b"adcg" + stamp_notes(1)[4:])
+    build = tmp_path / "build"
+    build.mkdir()
+    notes = build / "main.gcno"
+    notes.write_bytes(stamp_notes(1))
+
+    from_product = discover_toolchain_from_gcda(product, system_major=13)
+    from_unit = UnitToolchains().resolve(ConfiguredTools(tier="unit"), "unit", build, [notes])
+
+    assert from_product is not None
+    assert from_product == from_unit

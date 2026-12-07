@@ -3,7 +3,7 @@
 A unit build compiles product sources and test sources side by side. The
 unit report keeps only files some product's own objects were built from —
 read from the local product build's notes files — so test bodies, gtest and
-mocks never count, and never reach ``geninfo``.
+mocks never count, and never reach gcov.
 """
 
 import logging
@@ -13,7 +13,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..layout import product_label
+from .capture.gcov_run import source_base
 from .merge.gcovfile import gcno_sources
+from .merge.tracefile import open_info, write_info_text
 from .objects import ObjectList, ObjectListCache, Unavailable
 from .pairing import GcnoIndex, notes_for_stem
 from .sources import SourceResolver
@@ -43,13 +45,14 @@ def _under(path: Path, root: Path) -> Path | None:
         return None
 
 
-def _anchored(name: str, cwd: str | None, gcno: Path) -> list[str]:
+def _anchored(name: str, cwd: str | None, base: str) -> list[str]:
     """Return the paths *name* may stand for, made absolute the way the compiler's cwd would.
 
     An absolute cwd anchors a relative name, and that is the one candidate:
     a same-named file elsewhere is not the one compiled. With no cwd (clang)
-    the notes file's own directory does, the rule ``geninfo`` applies in
-    place, or the bare name when nothing is there. A relative cwd (gcc's
+    *base* does — the notes' source base the capture uses
+    (:func:`~otto.coverage.capture.gcov_run.source_base`) — or the bare name
+    when nothing is there. A relative cwd (gcc's
     ``-fprofile-prefix-map``) is relative to a directory the notes do not
     record: its join is tried first, then the no-cwd rule. A name that then
     exists nowhere still falls to the resolver's tail match.
@@ -61,7 +64,7 @@ def _anchored(name: str, cwd: str | None, gcno: Path) -> list[str]:
         candidates.append(posixpath.normpath(posixpath.join(cwd, name)))
         if posixpath.isabs(cwd):
             return candidates
-    beside = posixpath.normpath(posixpath.join(gcno.parent.as_posix(), name))
+    beside = posixpath.normpath(posixpath.join(base, name))
     candidates.append(beside if Path(beside).exists() else name)
     return candidates
 
@@ -81,8 +84,9 @@ def gcno_named_sources(gcno: Path, project_root: Path, resolver: SourceResolver)
     probe = SourceResolver(resolver.project_root, resolver.staging, quiet=True, index_from=resolver)
     kept: dict[Path, None] = {}
     external: dict[str, None] = {}
+    base = source_base(gcno.parent.as_posix(), got.names)
     for name in got.names:
-        *tries, last = _anchored(name, got.cwd, gcno)
+        *tries, last = _anchored(name, got.cwd, base)
         resolved = next(filter(None, map(probe.resolve, tries)), None) or resolver.resolve(last)
         rel = _under(resolved, root) if resolved is not None else None
         if rel is None:
@@ -133,9 +137,6 @@ _SHOWN = 3
 """How many objects without local notes the per-product INFO line names."""
 
 
-_GLOB_META = str.maketrans({"*": "?", "?": "?", "[": "?", "]": "?"})
-
-
 @dataclass(frozen=True)
 class UnitSelection:
     """A unit directory's sources split by ownership.
@@ -174,11 +175,6 @@ def select_unit_sources(
     return UnitSelection(kept=kept, dropped=dropped, notes=notes)
 
 
-def include_patterns(kept: list[Path]) -> list[str]:
-    """Return one unanchored tail glob per kept file; glob metacharacters become ``?``."""
-    return sorted(f"*/{p.as_posix().translate(_GLOB_META)}" for p in kept)
-
-
 def filter_info(
     info: Path, out: Path, keep: set[Path], project_root: Path, resolver: SourceResolver
 ) -> None:
@@ -191,7 +187,9 @@ def filter_info(
     lines_out: list[str] = []
     record: list[str] = []
     keep_record = False
-    for line in info.read_text().splitlines():
+    with open_info(info) as f:
+        info_lines = f.read().splitlines()
+    for line in info_lines:
         if line.startswith("SF:"):
             resolved = resolver.resolve(line[3:])
             try:
@@ -209,7 +207,7 @@ def filter_info(
             "unit: %s ends inside a record (no end_of_record): truncated, nothing kept from it",
             info,
         )
-    out.write_text("\n".join(lines_out) + ("\n" if lines_out else ""))
+    write_info_text(out, "\n".join(lines_out) + ("\n" if lines_out else ""))
 
 
 @dataclass(frozen=True)

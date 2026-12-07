@@ -1,0 +1,32 @@
+File '/usr/local/include/c++/4.9.4/ext/new_allocator.h'
+Lines executed:0.00% of 3
+No branches
+No calls
+
+File '/usr/local/include/c++/4.9.4/bits/basic_string.h'
+Lines executed:0.00% of 1
+No branches
+Calls executed:0.00% of 1
+
+File '/usr/local/include/c++/4.9.4/bits/allocator.h'
+No executable lines
+No branches
+No calls
+
+File '../src/shapes.cpp'
+Lines executed:95.83% of 24
+Branches executed:100.00% of 24
+Taken at least once:54.17% of 24
+Calls executed:70.00% of 30
+
+File '/usr/local/include/c++/4.9.4/ext/atomicity.h'
+Lines executed:0.00% of 10
+Branches executed:0.00% of 2
+Taken at least once:0.00% of 2
+Calls executed:0.00% of 3
+
+File '/usr/local/include/c++/4.9.4/aarch64-linux-gnu/bits/gthr-default.h'
+Lines executed:0.00% of 2
+No branches
+No calls
+

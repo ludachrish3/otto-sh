@@ -29,8 +29,6 @@ class TierToolchain:
     """
 
     coverage_tool: str | None = None
-    lcov: str | None = None
-    lcov_args: list[str] = field(default_factory=list)
 
 
 @final
@@ -68,11 +66,7 @@ def _tier_from_spec(name: str, spec: "CoverageTierSpec") -> TierConfig:
         products={product: list(dirs) for product, dirs in spec.products.items()},
         toolchain=None
         if toolchain is None
-        else TierToolchain(
-            coverage_tool=toolchain.coverage_tool,
-            lcov=toolchain.lcov,
-            lcov_args=list(toolchain.lcov_args),
-        ),
+        else TierToolchain(coverage_tool=toolchain.coverage_tool),
     )
 
 

@@ -27,8 +27,8 @@ from tests._fixtures.gitrepo import git_env
 
 _TIERS = {"tiers": {"system": {"kind": "e2e", "precedence": 1}}}
 _COMMIT = "c0ffee" + "0" * 34
-_DETAIL = "geninfo: ERROR: boom"
-_FAILURE = f"lcov --capture failed:\n{_DETAIL}\n"
+_DETAIL = "gcov: boom"
+_FAILURE = f"gcov capture failed:\n{_DETAIL}\n"
 
 
 def _git_repo(tmp_path: Path) -> Path:
@@ -176,7 +176,7 @@ async def test_report_time_failures_join_the_one_warning(tmp_path, monkeypatch, 
     assert store is not None
     warnings = [r.message for r in caplog.records if "failed to capture" in r.message]
     reasons = ", ".join(str(cov / "h" / p / "capture.failed") for p in ("app", "tool"))
-    # The detail is arbitrary lcov text, shown as written: the record does not
+    # The detail is arbitrary gcov text, shown as written: the record does not
     # opt in to Rich markup, so its brackets need no escape.
     assert warnings == [f"h/app, h/tool: failed to capture; see {reasons}\n\n{fresh}"]
     assert _DETAIL not in warnings[0]
@@ -278,7 +278,7 @@ async def test_bare_tier_system_is_refused(tmp_path):
 
 @pytest.mark.asyncio
 async def test_unit_harvest_uses_capture_dir(tmp_path, monkeypatch):
-    from otto.coverage.merge import merger as merger_mod
+    from otto.coverage.capture import gcov_capture as capture_mod
     from tests.unit.cov._unit_lab import own_files, stub_unit_tools, unit_build
 
     stub_unit_tools(monkeypatch, tmp_path / "stub-bin")
@@ -289,12 +289,12 @@ async def test_unit_harvest_uses_capture_dir(tmp_path, monkeypatch):
     unit_build(hdir, project, ["f.c"])
     seen: list[dict] = []
 
-    async def fake_capture_dir(self, directory, output, toolchain=None, includes=None):
-        seen.append({"directory": directory, "includes": includes})
+    async def fake_capture_dir(self, directory, output, toolchain=None, notes=None):
+        seen.append({"directory": directory, "notes": [n.name for n in notes or []]})
         output.write_text(f"TN:\nSF:{project / 'f.c'}\nDA:1,1\nend_of_record\n")
         return output
 
-    monkeypatch.setattr(merger_mod.LcovMerger, "capture_dir", fake_capture_dir)
+    monkeypatch.setattr(capture_mod.GcovCapture, "capture_dir", fake_capture_dir)
     cov_config = {
         "tiers": {"unit": {"kind": "unit", "precedence": 1, "products": {"core": [str(hdir)]}}}
     }
@@ -309,11 +309,11 @@ async def test_unit_harvest_uses_capture_dir(tmp_path, monkeypatch):
         ),
     )
 
-    assert seen == [{"directory": hdir, "includes": ["*/f.c"]}]
+    assert seen == [{"directory": hdir, "notes": ["f.c.gcno"]}]
 
 
 def test_an_unresolved_source_is_warned_once_by_the_resolver(tmp_path, caplog):
-    from otto.coverage.merge.lcov_loader import LCOVLoader
+    from otto.coverage.merge.tracefile import TracefileLoader
     from otto.coverage.sources import SourceResolver
     from otto.coverage.store.model import CoverageStore
 
@@ -324,7 +324,7 @@ def test_an_unresolved_source_is_warned_once_by_the_resolver(tmp_path, caplog):
     record = "SF:/nowhere/x.c\nDA:1,1\nend_of_record\n"
     info = tmp_path / "t.info"
     info.write_text("TN:\n" + record + record)
-    loader = LCOVLoader(CoverageStore(), SourceResolver(project))
+    loader = TracefileLoader(CoverageStore(), SourceResolver(project))
 
     with caplog.at_level(logging.WARNING):
         loader.load(info, "unit")

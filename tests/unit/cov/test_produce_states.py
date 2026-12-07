@@ -55,11 +55,13 @@ def fake_capture(monkeypatch):
     async def capture_pairs(self, pairs, staging, output, toolchain=None):
         calls.append(staging)
         if "bad" in str(output):
-            raise CaptureFailedError("lcov --capture failed:\ngeninfo: ERROR: boom")
+            raise CaptureFailedError("gcov capture failed:\ngcov: boom")
         output.write_text("TN:\nend_of_record\n")
         return output
 
-    monkeypatch.setattr("otto.coverage.merge.merger.LcovMerger.capture_pairs", capture_pairs)
+    monkeypatch.setattr(
+        "otto.coverage.capture.gcov_capture.GcovCapture.capture_pairs", capture_pairs
+    )
     monkeypatch.setattr(produce, "build_capture", lambda **kw: _FakeCapture())
     return calls
 
@@ -75,10 +77,10 @@ async def test_one_failure_does_not_stop_the_others(tmp_path, fake_capture):
     assert [p.key.product for p in result.failed] == ["bad"]
     assert [k.product for k in result.captured] == ["good"]
     assert result.written == [cov / "h/good/capture.json"]
-    assert (cov / "h/bad/capture.failed").read_text().startswith("lcov --capture failed")
+    assert (cov / "h/bad/capture.failed").read_text().startswith("gcov capture failed")
     assert (cov / "h/good/capture.json").is_file()
-    assert "geninfo: ERROR: boom" in str(e.value)
-    assert "h/bad:\nlcov --capture failed" in str(e.value)
+    assert "gcov: boom" in str(e.value)
+    assert "h/bad:\ngcov capture failed" in str(e.value)
 
 
 @pytest.mark.asyncio
@@ -152,7 +154,9 @@ async def test_pending_capture_at_other_commit_refused_before_pairing(tmp_path, 
     async def capture_pairs(self, *args, **kwargs):
         called.append(args)
 
-    monkeypatch.setattr("otto.coverage.merge.merger.LcovMerger.capture_pairs", capture_pairs)
+    monkeypatch.setattr(
+        "otto.coverage.capture.gcov_capture.GcovCapture.capture_pairs", capture_pairs
+    )
     with pytest.raises(CaptureCommitError):
         await produce.produce_captures(
             cov,
@@ -180,7 +184,9 @@ async def test_clang_staging_paths_resolve_through_the_staging_dir(tmp_path, mon
         output.write_text(f"TN:\nSF:{staging}/x/../src/a.c\nDA:1,1\nend_of_record\n")
         return output
 
-    monkeypatch.setattr("otto.coverage.merge.merger.LcovMerger.capture_pairs", capture_pairs)
+    monkeypatch.setattr(
+        "otto.coverage.capture.gcov_capture.GcovCapture.capture_pairs", capture_pairs
+    )
     monkeypatch.setattr(produce, "build_capture", lambda **kw: _FakeCapture())
     await produce.produce_captures(cov, tier="system", project_root=root, labs=["l"], products={})
 
@@ -304,7 +310,7 @@ def test_pending_capture_at_other_commit_is_refused(tmp_path, monkeypatch):
 
 @pytest.fixture
 def staging_capture(monkeypatch):
-    """A capture that stages like the real one: the leaf exists while lcov runs."""
+    """A capture that stages like the real one: the leaf exists while gcov runs."""
     seen = []
 
     async def capture_pairs(self, pairs, staging, output, toolchain=None):
@@ -312,11 +318,13 @@ def staging_capture(monkeypatch):
         (staging / "x" / "a.gcda").write_bytes(_DATA)
         seen.append(staging)
         if "bad" in str(output):
-            raise CaptureFailedError("lcov --capture failed:\ngeninfo: ERROR: boom")
+            raise CaptureFailedError("gcov capture failed:\ngcov: boom")
         output.write_text("TN:\nend_of_record\n")
         return output
 
-    monkeypatch.setattr("otto.coverage.merge.merger.LcovMerger.capture_pairs", capture_pairs)
+    monkeypatch.setattr(
+        "otto.coverage.capture.gcov_capture.GcovCapture.capture_pairs", capture_pairs
+    )
     monkeypatch.setattr(produce, "build_capture", lambda **kw: _FakeCapture())
     return seen
 

@@ -20,20 +20,13 @@ A cross toolchain cannot be *located* from a stamp (it names a compiler,
 never a target) and must be named by hand: in the host's ``toolchain`` for a
 product, in the tier's own ``toolchain`` for a unit capture. The rule
 (:func:`gcov_for_stamp`) names whichever subject its caller gives it.
-
-``lcov --gcov-tool`` takes a single command, but ``llvm-cov`` reads only
-as the two-word ``llvm-cov gcov`` — :func:`ensure_gcov_tool` bridges that
-with a generated one-word wrapper script at capture time.
 """
 
-import hashlib
 import itertools
 import logging
 import os
 import re
-import shlex
 import shutil
-import stat
 import subprocess
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -63,6 +56,23 @@ def read_gcno_version(gcno: Path) -> str | None:
     return read_gcov_version(gcno)
 
 
+def _probe(argv: list[str]) -> str | None:
+    """Return the stdout of *argv* run to a zero exit, or ``None``.
+
+    ``None`` when the program is missing, cannot run, times out or exits
+    non-zero. The one synchronous run of a gcov for what it says about itself.
+    """
+    try:
+        proc = subprocess.run(  # noqa: S603 — fixed argv, no shell
+            argv, capture_output=True, text=True, check=False, timeout=30
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    return proc.stdout
+
+
 def system_gcov_major(gcov: str = "gcov") -> int | None:
     """Return the major *gcov* reports for ``--version``, or ``None``.
 
@@ -73,15 +83,10 @@ def system_gcov_major(gcov: str = "gcov") -> int | None:
     when the tool is missing, exits non-zero, or prints no version on its
     first line; the caller then treats every GCC stamp as another major.
     """
-    try:
-        proc = subprocess.run(  # noqa: S603 — fixed argv, no shell
-            [gcov, "--version"], capture_output=True, text=True, check=False, timeout=30
-        )
-    except (OSError, subprocess.SubprocessError):
+    stdout = _probe([gcov, "--version"])
+    if stdout is None:
         return None
-    if proc.returncode != 0:
-        return None
-    first = proc.stdout.splitlines()[0] if proc.stdout else ""
+    first = stdout.splitlines()[0] if stdout else ""
     matches = list(_GCOV_VERSION_RE.finditer(first))
     return int(matches[-1].group(1)) if matches else None
 
@@ -95,11 +100,13 @@ def _first_stamp(files: Iterable[Path]) -> tuple[str, Path] | tuple[None, None]:
     return None, None
 
 
-def _toolchain_for(gcov: Path) -> Toolchain:
-    """Build a host toolchain reading counters with *gcov* and the host's own ``lcov``."""
-    host_lcov = shutil.which("lcov")
-    lcov = Path(host_lcov) if host_lcov else Path("usr/bin/lcov")
-    return Toolchain(sysroot=Path("/"), gcov=gcov, lcov=lcov)
+def toolchain_for(gcov: Path | None) -> Toolchain:
+    """Build the toolchain of a discovered reader: *gcov* at the root, or the default gcov.
+
+    The one constructor for a toolchain otto finds on its own, a product's
+    and a unit tier's alike; ``None`` keeps :class:`Toolchain`'s default.
+    """
+    return Toolchain(sysroot=Path("/")) if gcov is None else Toolchain(sysroot=Path("/"), gcov=gcov)
 
 
 @dataclass(frozen=True)
@@ -209,19 +216,19 @@ def discover_toolchain_from_gcda(gcda_dir: Path, *, system_major: int | None) ->
 
     *gcda_dir* is one ``<cov>/<host>/<product>`` directory; the stamp of its
     first readable ``.gcda`` decides, by :func:`gcov_for_stamp`. A directory
-    with no readable ``.gcda`` returns ``None`` and is left to lcov.
+    with no readable ``.gcda`` returns ``None`` and is left to gcov.
 
     Raises:
         CoverageToolMissingError: the tool the data needs is not on ``PATH``.
     """
     stamp, sample = _first_stamp(sorted(gcda_dir.rglob("*.gcda")))
     if stamp is None or sample is None:
-        logger.debug("No readable .gcda under %s; leaving the gcov choice to lcov", gcda_dir)
+        logger.debug("No readable .gcda under %s; leaving the choice to the default gcov", gcda_dir)
         return None
     gcov = gcov_for_stamp(
         stamp, sample, system_major=system_major, subject=_product_subject(gcda_dir)
     )
-    return None if gcov is None else _toolchain_for(gcov)
+    return None if gcov is None else toolchain_for(gcov)
 
 
 def discover_toolchain_from_gcno(gcno_dir: Path) -> Toolchain | None:
@@ -255,7 +262,7 @@ def discover_toolchain_from_gcno(gcno_dir: Path) -> Toolchain | None:
         )
         return None
     llvm_cov = gcov_for_stamp(stamp, sample, system_major=None, subject=_build_subject(gcno_dir))
-    return None if llvm_cov is None else _toolchain_for(llvm_cov)
+    return None if llvm_cov is None else toolchain_for(llvm_cov)
 
 
 def is_llvm_cov(tool: str) -> bool:
@@ -263,27 +270,51 @@ def is_llvm_cov(tool: str) -> bool:
     return _LLVM_COV_NAME.match(Path(tool).name) is not None
 
 
-def ensure_gcov_tool(gcov: str, work_dir: Path) -> str:
-    """Return *gcov* as a single-command tool that ``lcov --gcov-tool`` can exec.
+def gcov_argv(gcov: str) -> list[str]:
+    """Return the argv prefix that runs *gcov* as gcov.
 
-    ``llvm-cov`` is gcov-compatible only through its ``gcov`` subcommand,
-    and lcov rejects a two-word tool ("cannot access gcov tool"). When
-    *gcov* names an ``llvm-cov`` binary, return a one-word wrapper script in
-    *work_dir* that execs ``<llvm-cov> gcov``; every other tool passes
-    through unchanged. The wrapper is named after the executable it wraps,
-    so two readers share no wrapper, and it is rewritten whenever its
-    content is not the one *gcov* needs.
+    ``llvm-cov`` reads coverage only through its ``gcov`` subcommand.
     """
-    if not is_llvm_cov(gcov):
-        return gcov
-    work_dir.mkdir(parents=True, exist_ok=True)
-    key = hashlib.sha256(gcov.encode()).hexdigest()[:16]
-    wrapper = work_dir / f"llvm-gcov-{key}.sh"
-    content = f'#!/bin/sh\nexec {shlex.quote(gcov)} gcov "$@"\n'
-    if not wrapper.is_file() or wrapper.read_text() != content:
-        wrapper.write_text(content)
-    wrapper.chmod(wrapper.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
-    return str(wrapper)
+    return [gcov, "gcov"] if is_llvm_cov(gcov) else [gcov]
+
+
+# Short options a gcov ``--help`` line may offer without a long name (llvm-cov
+# lists only short ones), and the capability each one names.
+_SHORT_CAPABILITY = {
+    "a": "all-blocks",
+    "b": "branch-probabilities",
+    "c": "branch-counts",
+    "i": "intermediate-format",
+    "p": "preserve-paths",
+    "t": "stdout",
+    "x": "hash-filenames",
+}
+_LONG_OPTION = re.compile(r"--([a-z][a-z-]*)")
+_SHORT_OPTION = re.compile(r"\s*-([a-z])\b")
+
+
+def gcov_help_capabilities(help_text: str) -> frozenset[str]:
+    """Return the capabilities a gcov ``--help`` text offers.
+
+    Per line: the first ``--<word>`` names the capability; else a line
+    opening with ``-<letter>`` names the capability that letter stands for
+    in ``_SHORT_CAPABILITY``, and any other letter names nothing.
+    """
+    found: set[str] = set()
+    for line in help_text.splitlines():
+        long = _LONG_OPTION.search(line)
+        if long is not None:
+            found.add(long.group(1))
+            continue
+        short = _SHORT_OPTION.match(line)
+        if short is not None and short.group(1) in _SHORT_CAPABILITY:
+            found.add(_SHORT_CAPABILITY[short.group(1)])
+    return frozenset(found)
+
+
+def gcov_help_argv(gcov: str) -> list[str]:
+    """Return the argument list that asks *gcov* (or ``llvm-cov gcov``) for its ``--help``."""
+    return [*gcov_argv(gcov), "--help"]
 
 
 def _find_llvm_cov() -> Path | None:

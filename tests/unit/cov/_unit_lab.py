@@ -217,14 +217,13 @@ def stub_tool(bin_dir: Path, name: str, version: str = "") -> Path:
 
 
 def stub_unit_tools(monkeypatch, bin_dir: Path, *, only: bool = False) -> Path:
-    """Put a stub ``gcov`` (13.3.0) and ``lcov`` under *bin_dir* first on ``PATH``.
+    """Put a stub ``gcov`` (13.3.0) under *bin_dir* first on ``PATH``.
 
-    The unit preflight resolves the default tools from ``PATH`` before any
-    capture, so a test that fakes the capture still needs them there — CI
-    installs no lcov. With *only*, ``PATH`` is *bin_dir* alone.
+    The unit preflight resolves the default reader from ``PATH`` before any
+    capture, so a test that fakes the capture still needs it there. With
+    *only*, ``PATH`` is *bin_dir* alone.
     """
     stub_tool(bin_dir, "gcov", "gcov (stub) 13.3.0")
-    stub_tool(bin_dir, "lcov")
     path = str(bin_dir) if only else f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"
     monkeypatch.setenv("PATH", path)
     return bin_dir
@@ -240,20 +239,21 @@ def own_files(
 
 
 def install_capture(monkeypatch) -> list[dict[str, Any]]:
-    """Fake ``LcovMerger.capture_dir``: record each call, write one record per named source."""
-    from otto.coverage.merge import merger as merger_mod
+    """Fake ``GcovCapture.capture_dir``: record each call, one record per source its notes name."""
+    from otto.coverage.capture import gcov_capture as capture_mod
 
     calls: list[dict[str, Any]] = []
 
-    async def fake_capture(self, directory, output, toolchain=None, includes=None):
-        calls.append({"directory": directory, "toolchain": toolchain, "includes": includes})
+    async def fake_capture(self, directory, output, toolchain=None, notes=None):
+        calls.append({"directory": directory, "toolchain": toolchain, "notes": notes})
         records = []
-        for gcno in sorted(Path(directory).rglob("*.gcno")):
+        read = sorted(Path(directory).rglob("*.gcno")) if notes is None else sorted(notes)
+        for gcno in read:
             got = gcno_sources(gcno)
             names = got.names if got is not None else []
             records.extend(f"TN:\nSF:{name}\nDA:1,5\nend_of_record\n" for name in names)
         output.write_text("".join(records))
         return output
 
-    monkeypatch.setattr(merger_mod.LcovMerger, "capture_dir", fake_capture)
+    monkeypatch.setattr(capture_mod.GcovCapture, "capture_dir", fake_capture)
     return calls

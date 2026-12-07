@@ -48,6 +48,9 @@ import math
 import os
 import shlex
 import signal
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal, Protocol
 
 from typing_extensions import override
@@ -341,6 +344,54 @@ class LeaderExitProtocol(asyncio.subprocess.SubprocessStreamProtocol):
         """Record the leader's exit, then let asyncio retire the transport as usual."""
         self.leader_exited.set()
         super().process_exited()
+
+
+@dataclass(frozen=True)
+class LocalGroup:
+    """A local command started as the leader of its own session and process group."""
+
+    transport: asyncio.SubprocessTransport
+    """The command's transport; closing it releases the pipes."""
+    process: asyncio.subprocess.Process
+    """The command, with its piped streams."""
+    leader_exited: asyncio.Event
+    """Set once the leader itself is reaped, whoever still holds its output."""
+
+
+async def spawn_local_group(
+    argv: Sequence[str],
+    *,
+    stdin: int,
+    stdout: int,
+    stderr: int,
+    cwd: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> LocalGroup:
+    """Start *argv* locally as the leader of a new session and process group.
+
+    Spawned through the loop API, so the caller holds the transport and can
+    close it, and with :class:`LeaderExitProtocol`, so a stop waits on the
+    leader alone. *stdin*, *stdout* and *stderr* take the
+    ``asyncio.subprocess`` constants.
+    """
+    loop = asyncio.get_running_loop()
+
+    def protocol_factory() -> LeaderExitProtocol:
+        return LeaderExitProtocol(limit=2**16, loop=loop)
+
+    transport, protocol = await loop.subprocess_exec(
+        protocol_factory,
+        *argv,
+        stdin=stdin,
+        stdout=stdout,
+        stderr=stderr,
+        cwd=cwd,
+        env=env,
+        start_new_session=True,
+    )
+    return LocalGroup(
+        transport, asyncio.subprocess.Process(transport, protocol, loop), protocol.leader_exited
+    )
 
 
 class LocalStoppable:

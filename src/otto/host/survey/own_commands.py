@@ -78,7 +78,6 @@ _CORE_OWN_TOOLS: tuple[str, ...] = (
     "systemd-run",
     "command",
     "python",
-    "lcov",
     "cd",
     "read",
     "sort",

@@ -13,7 +13,7 @@ Each product's counters are discovered under its own `cov_dir`
 ({doc}`../../configuration/declared-products-tools`), parsed with the
 discovered toolchain, and written as one `capture.json` per host per product
 (anchored to `base_commit`) plus debug artifacts — the raw `.gcda` and the
-`.info` tracefiles lcov captured from them — into
+`.info` tracefiles otto captured from them — into
 `cov/<host_id>/<product>/` under the command's output directory
 ({ref}`the run tree <run-tree>`).
 

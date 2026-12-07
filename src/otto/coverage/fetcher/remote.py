@@ -91,7 +91,7 @@ async def _fetch_one_product(
     earlier collection is removed first, so stale counters are never
     reported as fetched — and the dir is removed again when the transfer
     fails or yields no ``.gcda``, so the staging tree never holds empty or
-    half-populated leaves: lcov chokes on them, and the report walk iterates
+    half-populated leaves: the capture chokes on them, and the report walk iterates
     ``<cov_dir>/<host>/<product>`` and would pick one up.
 
     A failed fetch and an empty result are NOT the same event: an archive

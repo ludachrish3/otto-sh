@@ -11,7 +11,6 @@ clang 18 (``oncg`` magic = little-endian file, stamp chars reversed on disk).
 """
 
 import logging
-import os
 import stat
 import subprocess
 from pathlib import Path
@@ -23,8 +22,10 @@ from otto.host.toolchain_discovery import (
     StampSubject,
     discover_toolchain_from_gcda,
     discover_toolchain_from_gcno,
-    ensure_gcov_tool,
+    gcov_argv,
     gcov_for_stamp,
+    gcov_help_argv,
+    gcov_help_capabilities,
     gcov_stamp_major,
     read_gcno_version,
     read_gcov_version,
@@ -171,72 +172,6 @@ class TestDiscoverToolchainFromGcno:
         assert tc is not None
         assert tc.gcov_bin == str(llvm_cov)
 
-    def test_discovered_toolchain_uses_host_lcov(self, tmp_path, monkeypatch):
-        """lcov is a host-side orchestrator; the discovered clang toolchain
-        must resolve the host lcov, not a path under a clang sysroot."""
-        _write_gcov_file(tmp_path / "build" / "a.gcno", CLANG18_LE_HEADER)
-        _fake_tool(tmp_path / "bin")
-        fake_lcov = _fake_tool(tmp_path / "bin", "lcov")
-        monkeypatch.setenv("PATH", str(tmp_path / "bin"))
-
-        tc = discover_toolchain_from_gcno(tmp_path / "build")
-
-        assert tc is not None
-        assert tc.lcov_bin == str(fake_lcov)
-
-
-class TestEnsureGcovTool:
-    """``lcov --gcov-tool`` accepts exactly one word, but llvm-cov is only
-    gcov-compatible via its ``gcov`` subcommand — llvm-cov paths are wrapped
-    in a one-word exec script; real gcov binaries pass through untouched."""
-
-    def test_plain_gcov_passes_through(self, tmp_path):
-        assert ensure_gcov_tool("/usr/bin/gcov", tmp_path) == "/usr/bin/gcov"
-
-    def test_cross_gcov_passes_through(self, tmp_path):
-        gcov = "/opt/zephyr-sdk/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcov"
-        assert ensure_gcov_tool(gcov, tmp_path) == gcov
-
-    def test_llvm_cov_gets_wrapped(self, tmp_path):
-        wrapped = ensure_gcov_tool("/usr/bin/llvm-cov", tmp_path)
-
-        wrapper = Path(wrapped)
-        assert wrapper.parent == tmp_path
-        content = wrapper.read_text()
-        assert 'exec /usr/bin/llvm-cov gcov "$@"' in content
-        assert os.access(wrapper, os.X_OK)
-
-    def test_versioned_llvm_cov_gets_wrapped(self, tmp_path):
-        wrapped = ensure_gcov_tool("/usr/lib/llvm-18/bin/llvm-cov-18", tmp_path)
-        assert 'exec /usr/lib/llvm-18/bin/llvm-cov-18 gcov "$@"' in Path(wrapped).read_text()
-
-    def test_wrapping_is_idempotent(self, tmp_path):
-        first = ensure_gcov_tool("/usr/bin/llvm-cov", tmp_path)
-        second = ensure_gcov_tool("/usr/bin/llvm-cov", tmp_path)
-        assert first == second
-
-    def test_creates_missing_work_dir(self, tmp_path):
-        wrapped = ensure_gcov_tool("/usr/bin/llvm-cov", tmp_path / "deep" / "dir")
-        assert Path(wrapped).exists()
-
-    def test_each_wrapped_executable_gets_its_own_wrapper(self, tmp_path):
-        """Two readers in one report each run their own: the wrapper is keyed by its target."""
-        first = ensure_gcov_tool("/usr/lib/llvm-17/bin/llvm-cov", tmp_path)
-        second = ensure_gcov_tool("/usr/lib/llvm-18/bin/llvm-cov", tmp_path)
-        assert first != second
-        assert "llvm-17" in Path(first).read_text()
-        assert "llvm-18" in Path(second).read_text()
-
-    def test_a_wrapper_whose_target_differs_is_rewritten(self, tmp_path):
-        wrapped = Path(ensure_gcov_tool("/usr/bin/llvm-cov", tmp_path))
-        wrapped.write_text('#!/bin/sh\nexec /elsewhere/llvm-cov gcov "$@"\n')
-        assert Path(ensure_gcov_tool("/usr/bin/llvm-cov", tmp_path)) == wrapped
-        assert "/usr/bin/llvm-cov gcov" in wrapped.read_text()
-
-    def test_the_wrapped_target_is_quoted(self, tmp_path):
-        wrapped = ensure_gcov_tool("/opt/llvm 18/bin/llvm-cov", tmp_path)
-        assert "exec '/opt/llvm 18/bin/llvm-cov' gcov \"$@\"" in Path(wrapped).read_text()
-
 
 class TestReadGcovVersion:
     """One reader for both file kinds: the stamp sits at the same offset."""
@@ -337,6 +272,29 @@ class TestSystemGcovMajor:
         assert system_gcov_major() is None
 
 
+def test_gcov_capabilities_come_from_long_options():
+    help_text = "  -a, --all-blocks   x\n  -t, --stdout   y\n  -i, --json-format  z\n"
+    assert gcov_help_capabilities(help_text) == frozenset({"all-blocks", "stdout", "json-format"})
+
+
+def test_llvm_capabilities_come_from_short_options():
+    help_text = (
+        "  -i    - Alias for --intermediate-format\n"
+        "  -p    - Preserve path components\n"
+        "  -t    - Print to stdout\n"
+    )
+    assert gcov_help_capabilities(help_text) == frozenset(
+        {"intermediate-format", "preserve-paths", "stdout"}
+    )
+
+
+def test_gcov_argv():
+    assert gcov_argv("/usr/bin/gcov-13") == ["/usr/bin/gcov-13"]
+    assert gcov_argv("/usr/bin/llvm-cov-18") == ["/usr/bin/llvm-cov-18", "gcov"]
+    assert gcov_help_argv("gcov-9") == ["gcov-9", "--help"]
+    assert gcov_help_argv("llvm-cov") == ["llvm-cov", "gcov", "--help"]
+
+
 def _gcda_dir(root: Path, host: str, product: str, header: bytes) -> Path:
     """A ``<cov>/<host>/<product>`` directory holding one ``.gcda`` with *header*."""
     d = root / "cov" / host / product
@@ -347,7 +305,7 @@ def _gcda_dir(root: Path, host: str, product: str, header: bytes) -> Path:
 class TestDiscoverToolchainFromGcda:
     """Per gcda directory: the stamp names the family and the GCC major; the
     tool comes from PATH; a missing tool is a named failure, never a
-    fall-through to a gcov geninfo would refuse."""
+    fall-through to a gcov that would refuse the data."""
 
     def test_an_llvm_stamp_resolves_llvm_cov(self, tmp_path, monkeypatch):
         d = _gcda_dir(tmp_path, "test1", "app", CLANG_LE_GCDA)
@@ -462,17 +420,6 @@ class TestDiscoverToolchainFromGcda:
         assert "app" in lines[0]
         assert "B24*" in lines[0]
         assert str(gcov_12) in lines[0]
-
-    def test_the_discovered_toolchain_uses_the_host_lcov(self, tmp_path, monkeypatch):
-        d = _gcda_dir(tmp_path, "test1", "app", GCC12_LE_GCDA)
-        _fake_tool(tmp_path / "bin", "gcov-12")
-        lcov = _fake_tool(tmp_path / "bin", "lcov")
-        monkeypatch.setenv("PATH", str(tmp_path / "bin"))
-
-        tc = discover_toolchain_from_gcda(d, system_major=13)
-
-        assert tc is not None
-        assert tc.lcov_bin == str(lcov)
 
 
 _UNIT = StampSubject(

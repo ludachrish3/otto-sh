@@ -927,18 +927,6 @@ _HOST_PREFERENCE_CAPABILITIES: frozenset[str] = frozenset({"term", "transfer", "
 _MAX_AGE_RE = re.compile(r"\d+d")
 
 
-def _toolchain_value(field: str, value: str) -> str:
-    from ..host.toolchain import shell_unsafe
-
-    problem = shell_unsafe(value)
-    if problem is not None:
-        raise ValueError(
-            f"{field} {value!r} is refused: {problem}. lcov runs this tool through a shell, "
-            "so its value must be one plain word"
-        )
-    return value
-
-
 _TWO_WORD_LLVM_COV = re.compile(r"^\S*llvm-cov(?:-\d+)?\s+gcov$")
 """``llvm-cov gcov`` as every page spells the reader; the setting names the binary alone."""
 
@@ -957,29 +945,15 @@ class CoverageTierToolchainSpec(OttoModel):
     ``PATH``; with one it is a path (``~`` expanded, a relative one anchored at the
     project root). Unset, the build's own stamps choose it."""
 
-    lcov: str | None = None
-    """The ``lcov`` executable for this tier's captures, classified like
-    *coverage_tool*; unset, ``lcov`` from ``PATH``."""
-
-    lcov_args: list[str] = Field(default_factory=list)
-    """Extra arguments appended to this tier's capture command, one argv token per entry."""
-
-    @field_validator("coverage_tool", "lcov")
+    @field_validator("coverage_tool")
     @classmethod
-    def _validate_tool(cls, v: str | None, info: ValidationInfo) -> str | None:
-        if v is not None and info.field_name == "coverage_tool" and _TWO_WORD_LLVM_COV.match(v):
+    def _validate_tool(cls, v: str | None) -> str | None:
+        if v is not None and _TWO_WORD_LLVM_COV.match(v):
             raise ValueError(
                 f"coverage_tool {v!r}: name the llvm-cov binary alone; otto adds `gcov` "
                 f"itself, so write {v.split()[0]!r}"
             )
-        return v if v is None else _toolchain_value(str(info.field_name), v)
-
-    @field_validator("lcov_args")
-    @classmethod
-    def _validate_lcov_args(cls, v: list[str]) -> list[str]:
-        from ..host.toolchain import one_lcov_argument_each  # as _toolchain_value imports
-
-        return one_lcov_argument_each(v)
+        return v
 
 
 class CoverageTierSpec(OttoModel):
@@ -990,8 +964,8 @@ class CoverageTierSpec(OttoModel):
     entry may be a glob pattern. Overlap is not judged at load: a report
     expands the patterns against the tree as it is then, refuses a dir two
     products share, and collapses equal or nested dirs within one product,
-    because lcov's ``-d`` recurses and its counters would otherwise be
-    captured twice.
+    because the capture reads every counter under a directory and would
+    otherwise capture those counters twice.
     """
 
     kind: Literal["e2e", "unit", "manual"]

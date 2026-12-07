@@ -18,8 +18,7 @@ the tracefile.
 
 ## The standard markers
 
-lcov's `geninfo` honors the standard markers natively, stripping them
-before otto parses anything:
+otto honors the standard markers when it builds a report:
 
 - `LCOV_EXCL_LINE` — exclude one line.
 - `LCOV_EXCL_START` / `LCOV_EXCL_STOP` — exclude a block.
@@ -27,9 +26,9 @@ before otto parses anything:
   branch-only variants (the line still counts, only its branches are
   excluded).
 
-otto **also enforces these itself**, as two always-on rules, so the
-marked lines of harvested data — a `.info` file produced by someone else's
-CI, never seen by your `geninfo` — are excluded too.
+otto enforces them as two always-on rules over every tracefile it reports,
+so the marked lines of harvested data — a `.info` file produced by someone
+else's CI — are excluded too.
 
 In the row-coloring precedence (see {ref}`coverage-colors`), excluded
 **always wins**, even over a covered, stale, or aging line.
@@ -88,8 +87,8 @@ simply gone.
 
 ## `marker`
 
-`name` is the family **base**, and otto derives its members the way lcov
-derives its own:
+`name` is the family **base**, and otto derives its members the way the
+`LCOV_EXCL` markers are derived:
 
 | | `stat = "line"` | `stat = "branch"` |
 | --- | --- | --- |

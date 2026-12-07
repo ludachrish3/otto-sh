@@ -40,7 +40,7 @@ INFO     @docker-host   | docker cp quickstart-banner:/opt/quickstart/banner
 INFO     @docker-host   | rm -rf "${TMPDIR:-/tmp}/otto-objlist.<uuid>"
 INFO     unit unit/banner: kept 2 source files of product banner under
          /tmp/otto-gs/quickstart-docker/build, dropped 21 others
-INFO     lcov capture ->
+INFO     gcov capture ->
          /tmp/otto-gs/xdir/quickstart-docker/report/_work/unit_unit_banner_0.raw.info
 INFO     Loading unit_unit_banner_0.info as unit coverage
 INFO     Loaded 1 files from unit_unit_banner_0.info

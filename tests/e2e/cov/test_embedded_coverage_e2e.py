@@ -12,7 +12,7 @@ path; only the real CLI does, and only over the real multi-hop transport:
   (``otto.suite.loops.sweep_runner_loop``; a stale telnet session reused
   across that boundary hangs, and the single-client QEMU socket blocks the
   collector's reconnect);
-* the cross-gcov report: a host ``lcov`` driving the SDK ``arm-zephyr-eabi-gcov``;
+* the cross-gcov report: otto driving the SDK ``arm-zephyr-eabi-gcov``;
 * the hop host (``test4``) being in the ``embedded`` lab for hop resolution
   *without* being mistaken for a Unix coverage target in the meta (it is
   excluded from coverage by the ``[coverage].hosts`` regex, not inference).
@@ -217,7 +217,7 @@ otto initialises, dumps or resets the extension."""
 
 def _product_function_hits(info_file: Path) -> dict[str, int]:
     """``FNDA`` hit count per function of the product cov_ext.c in an lcov .info."""
-    from otto.coverage.merge.lcov_loader import parse_fnda_record
+    from otto.coverage.merge.tracefile import parse_fnda_record
 
     hits: dict[str, int] = {}
     cur = None
@@ -241,7 +241,7 @@ def _decoded_gcda(cov_dir: Path, host_id: str) -> list[Path]:
 
 
 def _board_info(cov_dir: Path, host_id: str) -> Path:
-    """The lcov capture staged for *host_id*'s product at collect time."""
+    """The capture staged for *host_id*'s product at collect time."""
     info = cov_dir / host_id / PRODUCT / "board.resolved.info"
     if not info.exists():
         info = cov_dir / host_id / PRODUCT / "board.info"
@@ -279,7 +279,7 @@ def test_embedded_coverage_cli_e2e(built_extensions, clean_zephyr37_llext, tmp_p
     #   (2) bed-resident staleness — the QEMU bed is still serving an older
     #       resident extension (llext refcount never drained; see _drain_unload),
     #       cleared by `make qemu-restart`.
-    # Surface that as an actionable hint instead of the raw geninfo error.
+    # Surface that as an actionable hint instead of the raw gcov error.
     hint = ""
     if "stamp mismatch" in (result.stdout + result.stderr):
         hint = (
@@ -295,7 +295,7 @@ def test_embedded_coverage_cli_e2e(built_extensions, clean_zephyr37_llext, tmp_p
     )
 
     # The collector decoded a .gcda for the embedded host (cross-loop fix +
-    # real hop transport), and the report rendered (cross-gcov lcov fix).
+    # real hop transport), and the report rendered (cross-gcov fix).
     # Staged under <host>/<product>/<dumped path>: the host id is the slug of
     # element "zephyr37_llext" -> "zephyr37-llext", the product is the
     # [[products]] entry's name.
@@ -339,9 +339,9 @@ def test_embedded_coverage_cli_e2e(built_extensions, clean_zephyr37_llext, tmp_p
         )
 
     # The product file is covered (the cross-gcov processed the .gcda + .gcno).
-    # The collection model stages the per-host lcov capture next to the decoded
+    # The collection model stages the per-host gcov capture next to the decoded
     # .gcda at collect time (board.info, plus a path-resolved variant); the
-    # report's _work/ dir only holds cross-host lcov merge products, which a
+    # report's _work/ dir only holds cross-host merge products, which a
     # store-loaded run like this one never writes.
     info = cov_dir / "zephyr37-llext" / PRODUCT / "board.resolved.info"
     if not info.exists():
@@ -370,7 +370,7 @@ def test_embedded_cov_clean_zeroes_the_board_e2e(built_extensions, clean_zephyr3
     (what ``otto cov clean`` calls), and checks that an unexported
     ``reset_fn`` fails and that a board without the extension is a no-op.
     ``--cov`` then dumps the post-clean counters
-    through the real collector and lcov, so the zero is read by function name:
+    through the real collector and gcov, so the zero is read by function name:
     every product function the exercise ran — counted non-zero by the test
     above — reads zero hits on both boards.
     """

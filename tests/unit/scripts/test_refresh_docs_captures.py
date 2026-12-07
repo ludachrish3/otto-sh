@@ -1078,7 +1078,7 @@ def _two_file_store(path: Path, *, product: str, other_hits: int) -> Path:
     Loaded the way otto loads counters, so a zero-hit line keeps its tier
     entry and credits no run.
     """
-    from otto.coverage.merge.lcov_loader import LCOVLoader
+    from otto.coverage.merge.tracefile import TracefileLoader
     from otto.coverage.store.model import CoverageStore
 
     info = path.with_suffix(".info")
@@ -1087,7 +1087,7 @@ def _two_file_store(path: Path, *, product: str, other_hits: int) -> Path:
     )
     store = CoverageStore()
     run_id = store.add_run(tier="unit", source="unit", product=product)
-    LCOVLoader(store).load(info, "unit", run_id=run_id)
+    TracefileLoader(store).load(info, "unit", run_id=run_id)
     store.save(path=path)
     return path
 
@@ -1114,14 +1114,14 @@ def test_a_source_set_refuses_an_extra_file_the_tier_never_executed(tmp_path, pr
 
 
 def test_a_product_s_source_set_leaves_out_a_file_only_another_product_ran(tmp_path):
-    from otto.coverage.merge.lcov_loader import LCOVLoader
+    from otto.coverage.merge.tracefile import TracefileLoader
     from otto.coverage.store.model import CoverageStore
 
     store = CoverageStore()
     for product, sf in (("app", "/p/x.cpp"), ("other", "/p/foreign.cpp")):
         info = tmp_path / f"{product}.info"
         info.write_text(f"SF:{sf}\nDA:1,2\nend_of_record\n")
-        LCOVLoader(store).load(
+        TracefileLoader(store).load(
             info, "unit", run_id=store.add_run(tier="unit", source="unit", product=product)
         )
     store.save(path=tmp_path / "prepared.json")

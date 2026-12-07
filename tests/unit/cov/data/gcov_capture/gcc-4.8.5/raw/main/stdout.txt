@@ -1,0 +1,14 @@
+File '../src/main.c'
+Lines executed:86.67% of 15
+Branches executed:75.00% of 8
+Taken at least once:75.00% of 8
+Calls executed:100.00% of 5
+Creating '^#src#main.c.gcov'
+
+File '../src/shared.h'
+Lines executed:100.00% of 4
+Branches executed:100.00% of 2
+Taken at least once:100.00% of 2
+No calls
+Creating '^#src#shared.h.gcov'
+

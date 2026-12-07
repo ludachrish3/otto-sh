@@ -4,24 +4,24 @@ A unit build is captured on the machine otto runs on, over build trees no lab
 host owns, so its tools come from the tier's ``[coverage.tiers.<tier>.toolchain]``
 table, and what the table leaves unset from the build itself: the notes' gcov
 stamp chooses the counter reader by the rule e2e collection uses
-(:func:`~otto.host.toolchain_discovery.gcov_for_stamp`), and ``lcov`` comes from
-``PATH``. Everything resolves in the unit preflight, before the report touches
-its destination; the harvest only uses what it resolved.
+(:func:`~otto.host.toolchain_discovery.gcov_for_stamp`). Everything resolves in
+the unit preflight, before the report touches its destination; the harvest only
+uses what it resolved.
 """
 
 import logging
 import os
 import re
 import shutil
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..host import toolchain_discovery
 from ..host.errors import CoverageToolMissingError
 from ..host.gcovformat import LLVM_COV_STAMPS, gcov_stamp_major, is_llvm_stamp, read_gcov_version
-from ..host.toolchain import Toolchain, shell_unsafe
-from ..host.toolchain_discovery import StampSubject, gcov_for_stamp, is_llvm_cov
+from ..host.toolchain import Toolchain
+from ..host.toolchain_discovery import StampSubject, gcov_for_stamp, is_llvm_cov, toolchain_for
 from ..utils import anchor_path
 from .errors import CoverageInputError
 
@@ -67,12 +67,10 @@ class ConfiguredTools:
 
     tier: str
     coverage_tool: ConfiguredTool | None = None
-    lcov: ConfiguredTool | None = None
-    lcov_args: list[str] = field(default_factory=list)
 
 
 def resolve_configured(tier: "TierConfig", project_root: Path) -> ConfiguredTools:
-    """Resolve *tier*'s configured ``coverage_tool`` and ``lcov`` to absolute executables.
+    """Resolve *tier*'s configured ``coverage_tool`` to an absolute executable.
 
     A value without a ``/`` is a command looked up on ``PATH``; one with a
     ``/`` is a path, ``~`` expanded and a relative one anchored at
@@ -80,8 +78,7 @@ def resolve_configured(tier: "TierConfig", project_root: Path) -> ConfiguredTool
 
     Raises:
         otto.coverage.errors.CoverageInputError: a configured tool is not on
-            ``PATH``, is not an executable file, or resolves to a path lcov
-            cannot run through its shell (``field=None``).
+            ``PATH`` or is not an executable file (``field=None``).
     """
     configured = tier.toolchain
     if configured is None:
@@ -91,8 +88,6 @@ def resolve_configured(tier: "TierConfig", project_root: Path) -> ConfiguredTool
         coverage_tool=_resolve_value(
             tier.name, "coverage_tool", configured.coverage_tool, project_root
         ),
-        lcov=_resolve_value(tier.name, "lcov", configured.lcov, project_root),
-        lcov_args=list(configured.lcov_args),
     )
 
 
@@ -123,13 +118,6 @@ def _resolve_value(
                 field=None,
             )
         path = Path(found).absolute()
-    problem = shell_unsafe(str(path))
-    if problem is not None:
-        raise CoverageInputError(
-            f"{key} = {value!r} resolves to {path}, which lcov cannot run: {problem}. Name a "
-            "path without white space or shell metacharacters.",
-            field=None,
-        )
     return ConfiguredTool(written=value, path=path)
 
 
@@ -193,14 +181,14 @@ class UnitToolchains:
 
         *notes* are the directory's kept notes files (those naming a product
         source); their stamps choose the reader. A configured field wins over
-        what the stamps choose, field by field.
+        what the stamps choose.
 
         Raises:
             otto.coverage.errors.CoverageInputError: the kept notes' stamps
                 need two readers, or the configured ``coverage_tool``'s name
                 proves it cannot read one of them (``field=None``).
-            otto.host.errors.CoverageToolMissingError: a default tool the data
-                needs is not on ``PATH``, or is at a path lcov cannot run.
+            otto.host.errors.CoverageToolMissingError: the default tool the data
+                needs is not on ``PATH``.
         """
         family = _one_family(label, directory, notes)
         tool = configured.coverage_tool
@@ -209,13 +197,7 @@ class UnitToolchains:
             gcov = tool.path
         else:
             gcov = self._discover(configured.tier, label, directory, family)
-        if configured.lcov is not None:
-            lcov = configured.lcov.path
-        else:
-            lcov = _default_tool("lcov", "lcov", configured.tier, label, directory)
-        return Toolchain(
-            sysroot=Path("/"), gcov=gcov, lcov=lcov, lcov_args=list(configured.lcov_args)
-        )
+        return toolchain_for(gcov)
 
     def _discover(self, tier: str, label: str, directory: Path, family: _Family | None) -> Path:
         key = setting_key(tier, "coverage_tool")
@@ -234,9 +216,6 @@ class UnitToolchains:
             )
         if found is None:
             return _default_tool("gcov", "coverage_tool", tier, label, directory)
-        problem = shell_unsafe(str(found))
-        if problem is not None:
-            raise _unsafe_found(found, problem, label, key)
         return found
 
 
@@ -293,15 +272,4 @@ def _default_tool(tool: str, field_name: str, tier: str, label: str, directory: 
             f"unit tier {label}: capturing {directory} needs `{tool}`, but no `{tool}` is on "
             f"PATH. Install it, or set `{key}`."
         )
-    path = Path(found).absolute()
-    problem = shell_unsafe(str(path))
-    if problem is not None:
-        raise _unsafe_found(path, problem, label, key)
-    return path
-
-
-def _unsafe_found(path: Path, problem: str, label: str, key: str) -> CoverageToolMissingError:
-    return CoverageToolMissingError(
-        f"unit tier {label}: the tool found on PATH at {path} cannot be run by lcov: "
-        f"{problem}. Install it at a plain path, or set `{key}`."
-    )
+    return Path(found).absolute()

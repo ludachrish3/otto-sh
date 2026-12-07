@@ -160,15 +160,12 @@ init = ["{init_module}"]           # modules imported at startup (register instr
 #precedence = 20
 #[coverage.tiers.unit.products]
 #app = ["build/app-tests"]
-## The tools the unit captures run, all optional: unset, the build's own gcov
-## stamp picks the reader (gcov, gcov-<major> or llvm-cov) and `lcov` comes from
-## PATH. A bare name is looked up on PATH; a value with a `/` is a path, `~`
-## expanded and a relative one anchored at the project root. (A host's
-## `toolchain` is a different table.)
+## The tool the unit captures run, optional: unset, the build's own gcov stamp
+## picks the reader (gcov, gcov-<major> or llvm-cov). A bare name is looked up
+## on PATH; a value with a `/` is a path, `~` expanded and a relative one
+## anchored at the project root. (A host's `toolchain` is a different table.)
 #[coverage.tiers.unit.toolchain]
 #coverage_tool = "gcov-13"  # reads the build's .gcda counters: gcov, gcov-13, llvm-cov, ...
-#lcov = "lcov"
-#lcov_args = ["--rc", "geninfo_unexecuted_blocks=1"]
 #[coverage.tiers.manual]
 #kind = "manual"
 #precedence = 30

@@ -31,11 +31,10 @@ says so.
 
 | Tool | Needed for | Minimum version |
 |------|------------|-----------------|
-| `bash` | Commands otto runs on this machine itself, such as coverage captures | any |
+| `bash` | Commands otto runs on this machine itself, such as those of the {ref}`built-in local host <overview-local-host>` | any |
 | `git` | Coverage, which anchors every capture to a commit ({doc}`cli/cov/index`) | 2.15. From 2.10 to 2.14, coverage runs but treats a shallow clone as a full one; below 2.10 it fails |
-| `lcov` | Coverage captures | 2.0. lcov 1.x is not supported: its captures lose branch counts, and a unit tier's capture stops with `unknown argument for --ignore-errors` ([Prerequisites](cli/cov/index.md#prerequisites)) |
-| `gcov` or `gcov-<major>` | Coverage of a product built with GCC | the same major version as the GCC that built the product ({ref}`coverage-gcov-resolution`) |
-| `llvm-cov` | Coverage of a product built with Clang | one that reads the coverage format of the Clang that built the product |
+| `gcov` or `gcov-<major>` | Coverage of a product built with GCC: otto runs it to read the coverage data, and needs no other coverage tool. It ships with GCC | the same major version as the GCC that built the product ({ref}`coverage-gcov-resolution`) |
+| `llvm-cov` | Coverage of a product built with Clang: otto runs `llvm-cov gcov`. It ships with LLVM | one that reads the coverage format of the Clang that built the product |
 | `objcopy` | `otto cov embedded-gcov finish` only | any; you give its path |
 | `ip` | The monitor dashboard's list of this machine's addresses | any; optional |
 

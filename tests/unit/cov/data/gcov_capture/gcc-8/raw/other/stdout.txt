@@ -1,0 +1,11 @@
+File '/w/gcovfx/src/other.c'
+Lines executed:100.00% of 2
+No branches
+Calls executed:100.00% of 1
+
+File '/w/gcovfx/src/shared.h'
+Lines executed:75.00% of 4
+Branches executed:100.00% of 2
+Taken at least once:50.00% of 2
+No calls
+

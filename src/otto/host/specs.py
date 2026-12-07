@@ -95,7 +95,7 @@ from .option_specs import (
 from .os_profile import constructing_with
 from .power import POWER_CONTROLLERS, PowerConstructionError, PowerEnv
 from .remote_host import RemoteHost, make_host_id
-from .toolchain import Toolchain, ToolchainTool, one_lcov_argument_each
+from .toolchain import Toolchain, ToolchainTool
 from .transfer import TRANSFER_BACKENDS
 
 
@@ -158,31 +158,18 @@ class ToolchainToolSpec(OttoModel):
 
 @final
 class ToolchainSpec(OttoModel):
-    """Toolchain paths: the ``sysroot`` directory plus the ``lcov`` and ``gcov`` binaries."""
+    """Toolchain paths: the ``sysroot`` directory plus the ``gcov`` binary."""
 
     sysroot: Path = Path("/")
-    lcov: Path = Path("usr/bin/lcov")
     gcov: Path = Path("usr/bin/gcov")
     tools: list[ToolchainToolSpec] = Field(default_factory=list)
-    lcov_args: list[str] = Field(default_factory=list)
-    """Extra arguments for the ``lcov`` capture of this host's coverage data.
-    One argument per entry: otto quotes each one, so a whole command line in a
-    single entry would reach lcov as one unknown argument, which otto refuses
-    at validation."""
-
-    @field_validator("lcov_args")
-    @classmethod
-    def _validate_lcov_args(cls, v: list[str]) -> list[str]:
-        return one_lcov_argument_each(v)
 
     def to_runtime(self) -> Toolchain:
         """Build the runtime ``Toolchain`` dataclass from the validated fields."""
         return Toolchain(
             sysroot=self.sysroot,
-            lcov=self.lcov,
             gcov=self.gcov,
             tools=[t.to_runtime() for t in self.tools],
-            lcov_args=list(self.lcov_args),
         )
 
 

@@ -13,7 +13,7 @@ digraph coverage {
 
     test [label="otto test --cov /\notto cov get\ninstrumented run or retrieval"];
     fetch [label="fetch\n.gcda from covered hosts\n(transfer on Unix,\nconsole extraction embedded)"];
-    merge [label="pair + capture\npair each .gcda with its .gcno by path,\none lcov capture per product,\nresolve source paths"];
+    merge [label="pair + capture\npair each .gcda with its .gcno by path,\none gcov capture per product,\nresolve source paths"];
     capture [label="capture.json or capture.failed\nper host per product: parsed hits,\ngit-anchored coordinates"];
     render [label="otto cov report\ncaptures + unit harvest\n+ manual store → HTML"];
     err [label="CoverageDataMismatchError\nstale build → instructions,\nnot a wrong report", shape=note, style=dashed];
@@ -46,7 +46,7 @@ The stages (packages `otto.coverage.fetcher` → `merge` → `capture` →
    warning and no coverage, because a plain `otto test` asked for a test run
    and must not die of a coverage misconfiguration.
 2. **Pair and capture** — pair each fetched `.gcda` with its own `.gcno` by
-   path, using the object list read from the product's artifact, run one lcov
+   path, using the object list read from the product's artifact, run one gcov
    capture per product, and resolve each source path to the project file
    ({doc}`merging` walks the steps).
 3. **Capture file** — freeze the result into one `capture.json` per host
@@ -101,7 +101,7 @@ kernel-modules
 
 `otto cov report` runs *after* the fact, over directories `otto test --cov`
 or `otto cov get` already wrote: it still loads the lab — per-host toolchain
-resolution (`gcov`, `lcov`) comes from host configuration first, else the
+resolution (`gcov`) comes from host configuration first, else the
 product's own `.gcda` stamp per `<host>/<product>` directory (`llvm-cov`
 for `402*`, `408*` and `B11*`, `gcov-<major>` for another gcc major's; see
 {ref}`coverage-gcov-resolution`); a unit tier's build directories take the
@@ -153,8 +153,11 @@ a `cov_dir` that reset removed is never reported as lost at the fetch
   artifact (and its `DT_NEEDED` libraries)
 - `otto.coverage.pairing` — pairs each fetched `.gcda` with exactly one
   `.gcno`, by path
-- `otto.coverage.merge` — `LcovMerger`: stages the pairs and runs one
-  `lcov --capture` per product (or, for a unit tier, per build directory)
+- `otto.coverage.capture` — `GcovCapture`: stages the pairs, runs gcov
+  over them once per product (or, for a unit tier, per build directory) and
+  writes the tracefile
+- `otto.coverage.merge` — reads tracefiles (`TracefileLoader`) and merges
+  their records
 - `otto.coverage.sources` — `SourceResolver`: resolves each `SF:` path a
   capture names to its project file
 - `otto.coverage.capture` — freezes a capture into a per-(host, product)

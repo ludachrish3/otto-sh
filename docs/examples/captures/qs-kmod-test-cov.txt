@@ -66,7 +66,7 @@ INFO     @dut > | otto-archive:/tmp/otto-fetch-<id>.<tmp>
 INFO     @dut   | rm -f "${TMPDIR:-/tmp}"/otto-fetch-<id>.*
 INFO     Coverage data collected to /tmp/otto-gs/xdir/quickstart-kmod/e2e/cov (1 product dir(s))
 INFO     === Capturing dut/qs_wordcount ===
-INFO     lcov capture: 2 file(s) ->
+INFO     gcov capture: 2 file(s) ->
          /tmp/otto-gs/xdir/quickstart-kmod/e2e/cov/dut/qs_wordcount/board.info
 INFO     dut/qs_wordcount: skipped 1 source file(s) outside the project root
 INFO     Coverage captures produced: 1 board(s)

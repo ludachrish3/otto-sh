@@ -1,0 +1,11 @@
+File '/tmp/otto-gcov-fixtures/clang-18/gcovfx/src/other.c'
+Lines executed:100.00% of 2
+No branches
+No calls
+
+File '/tmp/otto-gcov-fixtures/clang-18/gcovfx/src/shared.h'
+Lines executed:80.00% of 5
+Branches executed:100.00% of 4
+Taken at least once:50.00% of 4
+No calls
+

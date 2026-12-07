@@ -41,16 +41,15 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from typing_extensions import final
 
 from ..layout import run_dir_of_cov
-from .merge.lcov_loader import LCOVLoader
-from .merge.merger import LcovMerger
+from .merge.tracefile import TracefileLoader, open_info
 from .report_inputs import ReportInputs
 from .store.model import CoverageStore, Thresholds, TicketRecord
 from .tree import ProductKey, iter_product_dirs
 
 if TYPE_CHECKING:
-    from ..host.local_host import LocalHost
     from ..host.product import Product
     from ..host.toolchain import Toolchain
+    from .capture.gcov_capture import GcovCapture
     from .capture.model import Capture
     from .capture.supersede import SupersedeKey
     from .exclusions.rules import ExclusionRule
@@ -222,16 +221,14 @@ def read_cov_toolchains(cov_dirs: list[Path]) -> "dict[str, Toolchain]":
     raw_toolchains: dict[str, Any] = meta.get("toolchains", {})
     result: "dict[str, Toolchain]" = {}
     for host_id, tc_data in raw_toolchains.items():
-        # Only the three coverage paths and ``lcov_args`` are serialized into
-        # cov metadata — a toolchain's installable ``tools`` are not — so start
-        # from the defaults and replace whichever of them the metadata carries.
+        # Only the two coverage paths are serialized into cov metadata — a
+        # toolchain's installable ``tools`` are not — so start from the
+        # defaults and replace whichever of them the metadata carries. The
+        # ``lcov`` and ``lcov_args`` keys an older otto wrote are ignored.
         # (Unpacking a ``dict[str, Path]`` straight into the constructor no
         # longer type-checks now that not every field is a Path.)
-        paths = {key: Path(tc_data[key]) for key in ("sysroot", "lcov", "gcov") if key in tc_data}
-        # ``lcov_args`` travels too: it is what the capture of this host's
-        # data has to carry, and a deferred report builds that command here.
-        extra = {"lcov_args": list(tc_data["lcov_args"])} if "lcov_args" in tc_data else {}
-        result[host_id] = replace(Toolchain(), **paths, **extra)
+        paths = {key: Path(tc_data[key]) for key in ("sysroot", "gcov") if key in tc_data}
+        result[host_id] = replace(Toolchain(), **paths)
     return result
 
 
@@ -321,143 +318,133 @@ class CoverageReporter:
         Returns:
             A populated :class:`~otto.coverage.store.model.CoverageStore` with all coverage data.
         """
-        from ..host.connections import teardown_step
-        from ..host.local_host import LocalHost
         from .sources import SourceResolver
 
-        localhost = LocalHost()
         work_dir = self.output_dir / "_work"
         work_dir.mkdir(parents=True, exist_ok=True)
 
-        try:
-            # Seed tier order from the declared tiers (precedence order)
-            # first, so the renderer's winner-take-all row coloring follows
-            # settings precedence even for a tier that has no data yet;
-            # then fold in any ``--tier`` tracefiles not already present.
-            tier_order = [t.name for t in self.tier_configs]
-            for name, _ in self.tiers:
-                if name not in tier_order:
-                    tier_order.append(name)
-            store = CoverageStore(tier_order=tier_order)
-            store.thresholds = self.thresholds
-            # "Active" tracks the override FILE's presence (parsed
-            # successfully into an OverrideConfig), not whether it happens to
-            # carry any asserted entries — a reattribute-only file must still
-            # export overrides_active=true with an empty overrides list. Set
-            # up front rather than inside the attribution/apply branch below
-            # so it stays correct even if that branch never runs.
-            store.overrides_file_active = self.overrides is not None
+        # Seed tier order from the declared tiers (precedence order)
+        # first, so the renderer's winner-take-all row coloring follows
+        # settings precedence even for a tier that has no data yet;
+        # then fold in any ``--tier`` tracefiles not already present.
+        tier_order = [t.name for t in self.tier_configs]
+        for name, _ in self.tiers:
+            if name not in tier_order:
+                tier_order.append(name)
+        store = CoverageStore(tier_order=tier_order)
+        store.thresholds = self.thresholds
+        # "Active" tracks the override FILE's presence (parsed
+        # successfully into an OverrideConfig), not whether it happens to
+        # carry any asserted entries — a reattribute-only file must still
+        # export overrides_active=true with an empty overrides list. Set
+        # up front rather than inside the attribution/apply branch below
+        # so it stays correct even if that branch never runs.
+        store.overrides_file_active = self.overrides is not None
 
-            # Tracefiles and harvested tiers name their sources as lcov wrote
-            # them; each is resolved to its project file, and the resolver
-            # alone logs one it cannot place.
-            # It shares the unit plan's walk of the project tree, when there is one.
-            resolver = (
-                SourceResolver(
-                    self.project_root,
-                    index_from=self.unit_plan.resolver if self.unit_plan is not None else None,
-                )
-                if self.project_root is not None
-                else None
+        # Tracefiles and harvested tiers name their sources as their writer
+        # wrote them; each is resolved to its project file, and the resolver
+        # alone logs one it cannot place.
+        # It shares the unit plan's walk of the project tree, when there is one.
+        resolver = (
+            SourceResolver(
+                self.project_root,
+                index_from=self.unit_plan.resolver if self.unit_plan is not None else None,
             )
-            loader = LCOVLoader(store, resolver)
-            for tier_name, tier_path in self.tiers:
-                if tier_path is None or not tier_path.exists():
-                    logger.warning(
-                        "Tier %r .info file not found: %s — skipping", tier_name, tier_path
-                    )
-                    store.register_tier(tier_name)
-                    continue
-                run_id = store.add_run(tier=tier_name, source="tracefile")
-                loader.load(tier_path, tier_name, run_id=run_id)
+            if self.project_root is not None
+            else None
+        )
+        loader = TracefileLoader(store, resolver)
+        for tier_name, tier_path in self.tiers:
+            if tier_path is None or not tier_path.exists():
+                logger.warning("Tier %r .info file not found: %s — skipping", tier_name, tier_path)
+                store.register_tier(tier_name)
+                continue
+            run_id = store.add_run(tier=tier_name, source="tracefile")
+            loader.load(tier_path, tier_name, run_id=run_id)
 
-            # Collection-model inputs, each a no-op without its constructor
-            # argument. Cross-source dedupe is a *key* hoist, not a
-            # load-order hoist: the manual store's run keys are computed up
-            # front and seeded into ``seen_runs`` before anything folds, so
-            # a verbatim cov-dir duplicate of an already-committed manual run
-            # is skipped before the base_commit guard gets a chance to raise
-            # — but the manual captures themselves still fold LAST. That
-            # preserves ``apply_manual_capture``'s stale guard (it reads all
-            # tiers' hits at fold time): a line the e2e capture or unit
-            # harvest already covers is not marked stale just because the
-            # manual anchor chain couldn't verify its own copy.
-            #
-            # ``seen_runs`` is seeded from *every* committed manual capture,
-            # not just supersede's winners: a cov-dir copy of a
-            # since-superseded capture must still be recognized and skipped
-            # by key here, or it falls through to the e2e base_commit guard
-            # as an unrecognized run (crash once the tree has moved past its
-            # base_commit, silent double-count if base_commit still equals
-            # HEAD). Only the winners fold into the store below.
-            from .capture.supersede import select_manual_captures
+        # Collection-model inputs, each a no-op without its constructor
+        # argument. Cross-source dedupe is a *key* hoist, not a
+        # load-order hoist: the manual store's run keys are computed up
+        # front and seeded into ``seen_runs`` before anything folds, so
+        # a verbatim cov-dir duplicate of an already-committed manual run
+        # is skipped before the base_commit guard gets a chance to raise
+        # — but the manual captures themselves still fold LAST. That
+        # preserves ``apply_manual_capture``'s stale guard (it reads all
+        # tiers' hits at fold time): a line the e2e capture or unit
+        # harvest already covers is not marked stale just because the
+        # manual anchor chain couldn't verify its own copy.
+        #
+        # ``seen_runs`` is seeded from *every* committed manual capture,
+        # not just supersede's winners: a cov-dir copy of a
+        # since-superseded capture must still be recognized and skipped
+        # by key here, or it falls through to the e2e base_commit guard
+        # as an unrecognized run (crash once the tree has moved past its
+        # base_commit, silent double-count if base_commit still equals
+        # HEAD). Only the winners fold into the store below.
+        from .capture.supersede import select_manual_captures
 
-            all_manual_captures = self._manual_captures()
-            manual_captures = select_manual_captures(all_manual_captures)
-            seen_runs: set[_CaptureRunKey] = set()
-            for cap in all_manual_captures:
-                seen_runs.add(_capture_run_key(cap))
-            self._load_captures(store, seen_runs)
-            await self._harvest_unit_tiers(localhost, work_dir, loader)
-            self._load_manual_store(store, manual_captures)
-            self._fill_tier_colors(store)
+        all_manual_captures = self._manual_captures()
+        manual_captures = select_manual_captures(all_manual_captures)
+        seen_runs: set[_CaptureRunKey] = set()
+        for cap in all_manual_captures:
+            seen_runs.add(_capture_run_key(cap))
+        self._load_captures(store, seen_runs)
+        await self._harvest_unit_tiers(work_dir, loader)
+        self._load_manual_store(store, manual_captures)
+        self._fill_tier_colors(store)
 
-            # Exclusion filter. Position is load-bearing three ways: after
-            # every fold (one pass covers captures, harvested tiers,
-            # tracefiles and the manual store); after the dirty-tree remap in
-            # _load_captures (so the line numbers deleted here share the
-            # working-tree coordinate space of the source being scanned); and
-            # before attribution (so an excluded line never reaches
-            # per-ticket coverage or override resolution).
-            #
-            # Runs unconditionally: the built-in LCOV_EXCL_* families apply
-            # even with no configured rules, which is how otto enforces the
-            # standard markers on harvested tracefiles that geninfo never
-            # touched. Deferred import keeps the package off the `otto cov
-            # --help` path (import-budget guard), same as SpaRenderer below.
-            from .exclusions.apply import apply_exclusions
+        # Exclusion filter. Position is load-bearing three ways: after
+        # every fold (one pass covers captures, harvested tiers,
+        # tracefiles and the manual store); after the dirty-tree remap in
+        # _load_captures (so the line numbers deleted here share the
+        # working-tree coordinate space of the source being scanned); and
+        # before attribution (so an excluded line never reaches
+        # per-ticket coverage or override resolution).
+        #
+        # Runs unconditionally: the built-in LCOV_EXCL_* families apply
+        # even with no configured rules, which is how otto enforces the
+        # standard markers on every tracefile, including one a user
+        # supplied. Deferred import keeps the package off the `otto cov
+        # --help` path (import-budget guard), same as SpaRenderer below.
+        from .exclusions.apply import apply_exclusions
 
-            apply_exclusions(store, self.exclusion_rules, self.project_root or self.source_root)
+        apply_exclusions(store, self.exclusion_rules, self.project_root or self.source_root)
 
-            # Per-ticket attribution: a no-op unless both ticket_spec is
-            # configured and project_root is known (a tracefile-only report
-            # never resolves one). Must run after every fold above so the
-            # store's final line set is what gets attributed, and before
-            # rendering so the SPA data build sees populated
-            # LineRecord.ticket / store.tickets.
-            if self.project_root is not None:
-                attribution = self._annotate_tickets(store, self.project_root)
-                # Manual-testing overrides: asserted entries fold in after
-                # attribution so the line->sha map and ticket->commits map
-                # they resolve against are final.
-                if self.overrides is not None and attribution is not None:
-                    self._apply_overrides(store, self.project_root, *attribution)
+        # Per-ticket attribution: a no-op unless both ticket_spec is
+        # configured and project_root is known (a tracefile-only report
+        # never resolves one). Must run after every fold above so the
+        # store's final line set is what gets attributed, and before
+        # rendering so the SPA data build sees populated
+        # LineRecord.ticket / store.tickets.
+        if self.project_root is not None:
+            attribution = self._annotate_tickets(store, self.project_root)
+            # Manual-testing overrides: asserted entries fold in after
+            # attribution so the line->sha map and ticket->commits map
+            # they resolve against are final.
+            if self.overrides is not None and attribution is not None:
+                self._apply_overrides(store, self.project_root, *attribution)
 
-            # Render the SPA report. Exclusion is not a render-time concern:
-            # the filter stage above already deleted the excluded records and
-            # annotated FileRecord.excluded_lines, so the renderer reads that
-            # annotation instead of scanning source itself.
-            logger.info("=== Rendering coverage report ===")
-            # Deferred so importing this module does not drag in
-            # SpaRenderer's transitive imports (spa_data, and through it
-            # colors); a row in tests/unit/test_import_contracts.py pins it.
-            from .renderer.spa_renderer import SpaRenderer
+        # Render the SPA report. Exclusion is not a render-time concern:
+        # the filter stage above already deleted the excluded records and
+        # annotated FileRecord.excluded_lines, so the renderer reads that
+        # annotation instead of scanning source itself.
+        logger.info("=== Rendering coverage report ===")
+        # Deferred so importing this module does not drag in
+        # SpaRenderer's transitive imports (spa_data, and through it
+        # colors); a row in tests/unit/test_import_contracts.py pins it.
+        from .renderer.spa_renderer import SpaRenderer
 
-            renderer = SpaRenderer(
-                self.output_dir,
-                report_title=self.report_title,
-                prefix=self.prefix,
-            )
-            renderer.render(store)
+        renderer = SpaRenderer(
+            self.output_dir,
+            report_title=self.report_title,
+            prefix=self.prefix,
+        )
+        renderer.render(store)
 
-            store.save(path=self.output_dir / "store.json")
+        store.save(path=self.output_dir / "store.json")
 
-            logger.info("Done. Report: %s", self.output_dir / "index.html")
-            return store
-
-        finally:
-            with teardown_step("coverage report", "localhost close"):
-                await localhost.close()
+        logger.info("Done. Report: %s", self.output_dir / "index.html")
+        return store
 
     # ------------------------------------------------------------------
     # Collection-model steps — each is a no-op unless the
@@ -531,9 +518,8 @@ class CoverageReporter:
 
     async def _harvest_unit_tiers(
         self,
-        localhost: "LocalHost",
         work_dir: Path,
-        loader: LCOVLoader,
+        loader: TracefileLoader,
     ) -> None:
         """Capture + load each unit view's directories: its products' sources only.
 
@@ -548,7 +534,7 @@ class CoverageReporter:
         if self.project_root is None:
             logger.warning("Unit tiers need the project root to read its products; skipping them")
             return
-        from .merge.merger import LcovMerger
+        from .capture.gcov_capture import GcovCapture
         from .sources import SourceResolver
 
         plan = self.unit_plan
@@ -566,39 +552,39 @@ class CoverageReporter:
                 SourceResolver(self.project_root, quiet=True, index_from=loader.resolver),
                 GcnoIndex(self.project_root),
             )
-        with LcovMerger(localhost) as merger:
-            for view in plan.views:
-                await self._harvest_one(
-                    self.project_root, view, work_dir, merger, loader, plan.resolver
-                )
+        capture = GcovCapture()
+        for view in plan.views:
+            await self._harvest_one(
+                self.project_root, view, work_dir, capture, loader, plan.resolver
+            )
 
     async def _harvest_one(
         self,
         project_root: Path,
         view: "UnitView",
         work_dir: Path,
-        merger: "LcovMerger",
-        loader: LCOVLoader,
+        capture: "GcovCapture",
+        loader: TracefileLoader,
         resolver: "SourceResolver",
     ) -> None:
         """Capture + load one unit view's directories into one run, keeping product sources only.
 
         Each directory the plan kept is captured in place with its resolved
-        toolchain and one tail-glob ``--include`` per kept file, so nothing
-        else reaches ``geninfo``, then filtered exactly on the resolved
+        toolchain, reading only the data files of the notes the plan kept, so
+        nothing else reaches gcov, then filtered exactly on the resolved
         ``SF:`` paths. The run id is created lazily, on the first directory
         captured — a view whose every directory is missing, empty or keeps
         nothing registers no run.
 
         Raises:
             otto.coverage.errors.CaptureFailedError: a capture failed, or one of
-                a non-empty kept source set yielded no record (a reader that read
-                nothing); either names the view and the tier's setting.
+                a non-empty kept source set yielded no record after the filter (a
+                reader that read nothing); either names the view and the tier's setting.
             otto.coverage.errors.CoverageToolVersionError: the reader cannot
                 read the build's format; its remedy names the tier's setting.
         """
         from .errors import CaptureFailedError, CoverageToolVersionError
-        from .unit_filter import filter_info, include_patterns
+        from .unit_filter import filter_info
         from .unit_toolchain import setting_key
 
         key = setting_key(view.tier, "coverage_tool")
@@ -611,11 +597,11 @@ class CoverageReporter:
                 run_id = loader.store.add_run(tier=view.tier, source="unit", product=view.product)
             kept = list(unit_dir.selection.kept)
             try:
-                await merger.capture_dir(
+                await capture.capture_dir(
                     unit_dir.path,
                     raw_info,
                     toolchain=unit_dir.toolchain,
-                    includes=include_patterns(kept),
+                    notes=list(unit_dir.selection.notes),
                 )
             except CoverageToolVersionError as e:
                 raise CoverageToolVersionError(
@@ -626,14 +612,14 @@ class CoverageReporter:
                     f"unit tier {view.label}: capturing {unit_dir.path} failed; if the counter "
                     f"reader is the wrong one, set `{key}`.\n{e}"
                 ) from e
-            if not _has_records(raw_info):
+            filter_info(raw_info, info_out, set(kept), project_root, resolver)
+            if not _has_records(info_out):
                 raise CaptureFailedError(
                     f"unit tier {view.label}: the capture of {unit_dir.path} with "
                     f"{unit_dir.toolchain.gcov_bin} recorded no source file, though {len(kept)} "
                     "product source file(s) are kept: the reader read nothing (a reader of "
                     f"another compiler's data does this). Check `{key}`."
                 )
-            filter_info(raw_info, info_out, set(kept), project_root, resolver)
             loader.load(info_out, view.tier, run_id=run_id)
 
     def _manual_captures(self) -> "list[Capture]":
@@ -882,7 +868,7 @@ def _classify_product_dirs(cov_dir: Path) -> _ProductStates:
 def _has_records(info: Path) -> bool:
     """Return whether the tracefile *info* records any source file."""
     try:
-        with info.open() as f:
+        with open_info(info) as f:
             return any(line.startswith("SF:") for line in f)
     except FileNotFoundError:
         return False
@@ -1184,8 +1170,8 @@ async def run_coverage_report(
     table it comes from, and what its feature-absent default means. Ticket
     attribution and overrides need ``project_root`` to walk. The exclusion
     filter always runs, because the built-in ``LCOV_EXCL_*`` families always
-    apply — so the standard markers are honored on harvested tracefiles that
-    ``geninfo`` never saw, not just on captures otto ran ``geninfo`` for.
+    apply — so the standard markers are honored on every tracefile, a
+    user-supplied one included, not just on captures otto ran gcov for.
 
     Returns:
         The populated :class:`~otto.coverage.store.model.CoverageStore`.

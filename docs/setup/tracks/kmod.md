@@ -44,7 +44,7 @@ tell which ones a module of your own would skip.
   must also share an architecture; a cross build is on [Another kernel, ISA or
   compiler](../../cli/cov/instrumenting/kmodcov-reference.md#another-kernel-isa-or-compiler).
 - `make`, gcc and `modinfo` (the `kmod` package on Debian and Ubuntu) for the
-  module, and CMake 3.24 or newer, g++, git and lcov for the unit tests and
+  module, and CMake 3.24 or newer, g++ and git for the unit tests and
   the report. [Coverage's
   prerequisites](../../cli/cov/index.md#prerequisites) list what the coverage
   commands need there.

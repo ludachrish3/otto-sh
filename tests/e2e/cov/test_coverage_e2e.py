@@ -15,7 +15,7 @@ mechanism ``tests/unit/config/test_completion_cache.py`` uses.
 **Prerequisites**:
 
 - Vagrant test VMs ``test1``, ``test2``, ``test3`` must be running.
-- ``gcc`` and ``lcov`` must be installed on the dev VM.
+- ``gcc`` and ``gcov`` must be installed on the dev VM.
 
 **Running**::
 

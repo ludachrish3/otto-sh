@@ -16,7 +16,7 @@ INFO     Decoded 1 .gcda file(s) for mathops from dut into
 INFO     Coverage data collected to /tmp/otto-gs/xdir/cov/<run>_get/cov (1 product
          dir(s))
 INFO     === Capturing dut/mathops ===
-INFO     lcov capture: 1 file(s) ->
+INFO     gcov capture: 1 file(s) ->
          /tmp/otto-gs/xdir/cov/<run>_get/cov/dut/mathops/board.info
 INFO     dut/mathops: skipped 3 source file(s) outside the project root
 INFO     Coverage captures produced: 1 board(s)

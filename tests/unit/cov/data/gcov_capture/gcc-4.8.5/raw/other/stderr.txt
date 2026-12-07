@@ -1,0 +1,2 @@
+Cannot open source file /w/gcovfx/src/other.c
+Cannot open source file /w/gcovfx/src/shared.h

@@ -1,4 +1,4 @@
-"""produce_captures orchestration (lcov capture stubbed, no lcov binary)."""
+"""produce_captures orchestration (gcov capture stubbed, no gcov run)."""
 
 import json
 import subprocess
@@ -50,12 +50,12 @@ def _counters(product_dir: Path, git_repo: Path, data: bytes = _DATA) -> None:
     (git_repo / "x.gcno").write_bytes(b"oncg" + data[4:])
 
 
-def _stub_merger(monkeypatch: pytest.MonkeyPatch, git_repo: Path) -> None:
+def _stub_capture(monkeypatch: pytest.MonkeyPatch, git_repo: Path) -> None:
     async def fake_capture_pairs(self, pairs, staging, output, toolchain=None):
         output.write_text(f"TN:\nSF:{git_repo / 'f.c'}\nDA:1,3\nend_of_record\n")
         return output
 
-    monkeypatch.setattr(produce_mod.LcovMerger, "capture_pairs", fake_capture_pairs)
+    monkeypatch.setattr(produce_mod.GcovCapture, "capture_pairs", fake_capture_pairs)
 
 
 @pytest.fixture(autouse=True)
@@ -84,7 +84,7 @@ def _capture_spy(monkeypatch: pytest.MonkeyPatch, git_repo: Path) -> list:
         output.write_text(f"TN:\nSF:{git_repo / 'f.c'}\nDA:1,3\nend_of_record\n")
         return output
 
-    monkeypatch.setattr(produce_mod.LcovMerger, "capture_pairs", fake_capture_pairs)
+    monkeypatch.setattr(produce_mod.GcovCapture, "capture_pairs", fake_capture_pairs)
     return seen
 
 
@@ -96,7 +96,7 @@ async def test_produce_writes_per_product_captures(
     for host in ("host1", "host2"):
         _counters(cov_dir / host / "app", git_repo)
     _write_meta(cov_dir, git_repo)
-    _stub_merger(monkeypatch, git_repo)
+    _stub_capture(monkeypatch, git_repo)
 
     written = (
         await produce_captures(
@@ -128,7 +128,7 @@ async def test_produce_writes_one_capture_per_product_under_one_host(
     for product in ("agent", "app"):
         _counters(cov_dir / "host1" / product, git_repo)
     _write_meta(cov_dir, git_repo)
-    _stub_merger(monkeypatch, git_repo)
+    _stub_capture(monkeypatch, git_repo)
 
     written = (
         await produce_captures(
@@ -155,7 +155,7 @@ async def test_produce_skips_product_dirs_without_counters(
     _counters(cov_dir / "host1" / "app", git_repo)
     (cov_dir / "host1" / "empty_dir").mkdir(parents=True)
     _write_meta(cov_dir, git_repo)
-    _stub_merger(monkeypatch, git_repo)
+    _stub_capture(monkeypatch, git_repo)
 
     with caplog.at_level("WARNING"):
         written = (
@@ -213,9 +213,7 @@ async def test_produce_keeps_a_recorded_gcov_over_the_stamp(
                 "project_root": str(git_repo),
                 "tier": "system",
                 "base_commit": "abc",
-                "toolchains": {
-                    "host1": {"sysroot": "/", "lcov": "usr/bin/lcov", "gcov": "/opt/cross/gcov"}
-                },
+                "toolchains": {"host1": {"sysroot": "/", "gcov": "/opt/cross/gcov"}},
                 "source_roots": {},
             }
         )
@@ -229,25 +227,3 @@ async def test_produce_keeps_a_recorded_gcov_over_the_stamp(
     (toolchain,) = seen
     assert toolchain is not None
     assert toolchain.gcov_bin == "/opt/cross/gcov"
-
-
-@pytest.mark.asyncio
-async def test_the_mergers_wrapper_dir_is_removed_when_production_ends(
-    tmp_path: Path, git_repo: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cov_dir = tmp_path / "out" / "cov"
-    _counters(cov_dir / "host1" / "app", git_repo)
-    _write_meta(cov_dir, git_repo)
-    made: list[Path] = []
-
-    async def capture_pairs(self, pairs, staging, output, toolchain=None):
-        made.append(self._wrapper_dir())  # what an llvm-cov reader would create
-        output.write_text(f"TN:\nSF:{git_repo / 'f.c'}\nDA:1,3\nend_of_record\n")
-        return output
-
-    monkeypatch.setattr(produce_mod.LcovMerger, "capture_pairs", capture_pairs)
-
-    await produce_captures(cov_dir, tier="system", project_root=git_repo, labs=[], products={})
-
-    assert len(made) == 1
-    assert not made[0].exists()

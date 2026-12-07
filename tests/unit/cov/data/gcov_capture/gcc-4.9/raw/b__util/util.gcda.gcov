@@ -1,0 +1,10 @@
+file:../src/b/util.c
+function:1,1,util_b
+lcount:1,1
+lcount:3,1
+lcount:4,5
+branch:4,taken
+branch:4,taken
+lcount:5,3
+lcount:6,3
+lcount:8,1

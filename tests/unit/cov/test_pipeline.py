@@ -82,7 +82,7 @@ class TestClassifyProductDirs:
         for product in ("app", "agent", "tool"):
             (cov / "h1" / product).mkdir(parents=True)
         (cov / "h1" / "app" / "capture.json").write_text("{}")
-        (cov / "h1" / "tool" / "capture.failed").write_text("lcov --capture failed\n")
+        (cov / "h1" / "tool" / "capture.failed").write_text("gcov capture failed\n")
         (cov / "h1" / "agent" / "x.gcda").write_bytes(b"adcg")
 
         states = _classify_product_dirs(cov)
@@ -186,7 +186,7 @@ class TestResolveToolchains:
 
         assert tc is not None
         assert tc.gcov_bin == str(llvm_cov)
-        assert tc.lcov == Path("usr/bin/lcov")  # the record's other fields stay
+        assert tc.sysroot == Path("/")  # the record's other fields stay
 
     def test_an_explicit_gcov_wins_over_a_disagreeing_stamp(self, tmp_path, bin_dir, monkeypatch):
         def never(*a, **k):
@@ -197,30 +197,6 @@ class TestResolveToolchains:
         d = _gcda_dir(tmp_path, "test1", "app", _CLANG_GCDA)
         assert self._resolve([d], {"test1": cross}) == [cross]
         assert self.probes == 0
-
-    def test_a_record_naming_only_an_lcov_keeps_it_and_takes_the_stamps_gcov(
-        self, tmp_path, bin_dir
-    ):
-        gcov_12 = _tool(bin_dir, "gcov-12")
-        d = _gcda_dir(tmp_path, "test1", "app", _GCC12_GCDA)
-        wrapper = Toolchain(lcov=Path("/tmp/lcov-wrapper.sh"))
-        (tc,) = self._resolve([d], {"test1": wrapper})
-
-        assert tc is not None
-        assert tc.gcov_bin == str(gcov_12)
-        assert tc.lcov_bin == "/tmp/lcov-wrapper.sh"
-
-    def test_a_record_naming_only_lcov_arguments_keeps_them(self, tmp_path, bin_dir):
-        """The stamp replaces only the gcov; the host's extra lcov arguments
-        are what the clang arm configures and must not be dropped."""
-        llvm_cov = _tool(bin_dir, "llvm-cov")
-        d = _gcda_dir(tmp_path, "test1", "app", _CLANG_GCDA)
-        record = Toolchain(lcov_args=["--ignore-errors", "source"])
-        (tc,) = self._resolve([d], {"test1": record})
-
-        assert tc is not None
-        assert tc.gcov_bin == str(llvm_cov)
-        assert tc.lcov_args == ["--ignore-errors", "source"]
 
     def test_a_mixed_run_resolves_each_directory_on_its_own(self, tmp_path, bin_dir):
         llvm_cov = _tool(bin_dir, "llvm-cov")
@@ -244,7 +220,7 @@ class TestResolveToolchains:
         recorded = Toolchain()
         assert self._resolve([d], {"test1": recorded}) == [recorded]
 
-    def test_a_missing_tool_fails_the_report_before_lcov_runs(self, tmp_path, bin_dir):
+    def test_a_missing_tool_fails_the_report_before_gcov_runs(self, tmp_path, bin_dir):
         d = _gcda_dir(tmp_path, "test2", "otto_kmod_demo", _GCC12_GCDA)
         with pytest.raises(CoverageToolMissingError, match=r"gcov-12.*apt install gcc-12"):
             self._resolve([d])
@@ -252,8 +228,8 @@ class TestResolveToolchains:
 
 class TestReadCovToolchains:
     """The cov metadata is where a deferred ``otto cov report`` gets its
-    toolchains from, so anything a host's capture command needs has to survive
-    the round trip — ``lcov_args`` included (issue #385)."""
+    toolchains from, so the reader a host's capture needs has to survive the
+    round trip."""
 
     @staticmethod
     def _meta(tmp_path: Path, toolchains: dict) -> Path:
@@ -271,23 +247,24 @@ class TestReadCovToolchains:
         )
         return cov_dir
 
-    def test_extra_lcov_arguments_survive_the_metadata(self, tmp_path):
+    def test_older_metadata_keys_are_ignored(self, tmp_path):
         cov_dir = self._meta(
             tmp_path,
             {
-                "test1": {
+                "h": {
                     "sysroot": "/",
                     "lcov": "usr/bin/lcov",
-                    "lcov_args": ["--ignore-errors", "source"],
+                    "gcov": "usr/bin/gcov-9",
+                    "lcov_args": ["--rc", "x=1"],
                 }
             },
         )
-        assert read_cov_toolchains([cov_dir])["test1"].lcov_args == ["--ignore-errors", "source"]
+        assert read_cov_toolchains([cov_dir]) == {"h": Toolchain(gcov=Path("usr/bin/gcov-9"))}
 
-    def test_a_record_without_them_stays_at_the_default(self, tmp_path):
+    def test_a_record_naming_only_a_gcov_keeps_the_default_sysroot(self, tmp_path):
         cov_dir = self._meta(tmp_path, {"test1": {"gcov": "/usr/bin/gcov-12"}})
         tc = read_cov_toolchains([cov_dir])["test1"]
-        assert tc.lcov_args == []
+        assert tc.sysroot == Path("/")
         assert tc.gcov == Path("/usr/bin/gcov-12")
 
 
@@ -539,7 +516,7 @@ def _store_paths(store, project: Path) -> list[str]:
 
 
 class TestUnitHarvest:
-    """kind==unit tiers' product views are captured+loaded via the merger."""
+    """kind==unit tiers' product views are captured+loaded via GcovCapture."""
 
     @pytest.fixture(autouse=True)
     def _tools(self, tmp_path, monkeypatch):
@@ -547,7 +524,7 @@ class TestUnitHarvest:
 
     @pytest.mark.asyncio
     async def test_harvest_dir_loads_under_unit_tier(self, tmp_path, monkeypatch):
-        from otto.coverage.merge import merger as merger_mod
+        from otto.coverage.capture import gcov_capture as capture_mod
 
         project = _init_git_repo(tmp_path)
         own_files(monkeypatch, project, ["f.c"])
@@ -557,13 +534,13 @@ class TestUnitHarvest:
 
         src = project / "f.c"
 
-        async def fake_capture(self, directory, output, toolchain=None, includes=None):
-            # The merger captures the harvest dir in place.
+        async def fake_capture(self, directory, output, toolchain=None, notes=None):
+            # The capture reads the harvest dir in place.
             assert directory == hdir
             output.write_text(f"TN:\nSF:{src}\nDA:1,5\nend_of_record\n")
             return output
 
-        monkeypatch.setattr(merger_mod.LcovMerger, "capture_dir", fake_capture)
+        monkeypatch.setattr(capture_mod.GcovCapture, "capture_dir", fake_capture)
 
         cov_config = {
             "tiers": {
@@ -582,8 +559,8 @@ class TestUnitHarvest:
     async def test_products_table_creates_one_run_per_product(self, tmp_path, monkeypatch):
         """A unit tier's ``products`` table gets one run record per named
         product, each loaded from its own info file."""
-        from otto.coverage.merge import lcov_loader as loader_mod
-        from otto.coverage.merge import merger as merger_mod
+        from otto.coverage.capture import gcov_capture as capture_mod
+        from otto.coverage.merge import tracefile as loader_mod
 
         project = _init_git_repo(tmp_path)
         app = product_build(project, "app", ["f.c"])
@@ -596,20 +573,20 @@ class TestUnitHarvest:
 
         src = project / "f.c"
 
-        async def fake_capture(self, directory, output, toolchain=None, includes=None):
+        async def fake_capture(self, directory, output, toolchain=None, notes=None):
             output.write_text(f"TN:\nSF:{src}\nDA:1,5\nend_of_record\n")
             return output
 
-        monkeypatch.setattr(merger_mod.LcovMerger, "capture_dir", fake_capture)
+        monkeypatch.setattr(capture_mod.GcovCapture, "capture_dir", fake_capture)
 
         load_calls: list[tuple[str, int | None]] = []
-        real_load = loader_mod.LCOVLoader.load
+        real_load = loader_mod.TracefileLoader.load
 
         def spy_load(self, info_path, tier, run_id=None):
             load_calls.append((Path(info_path).name, run_id))
             return real_load(self, info_path, tier, run_id=run_id)
 
-        monkeypatch.setattr(loader_mod.LCOVLoader, "load", spy_load)
+        monkeypatch.setattr(loader_mod.TracefileLoader, "load", spy_load)
 
         cov_config = {
             "tiers": {
@@ -641,7 +618,7 @@ class TestUnitHarvest:
         Two disjoint views whose test binaries both ran ``core.cpp:4`` 15 times
         are two independent executions: the tier counts 30, each run 15.
         """
-        from otto.coverage.merge import merger as merger_mod
+        from otto.coverage.capture import gcov_capture as capture_mod
 
         project = _init_git_repo(tmp_path)
         (project / "core.cpp").write_text("".join(f"int l{i};\n" for i in range(1, 7)))
@@ -653,11 +630,11 @@ class TestUnitHarvest:
         unit_build(build / "lib-tests", project, ["core.cpp"])
         src = project / "core.cpp"
 
-        async def fake_capture(self, directory, output, toolchain=None, includes=None):
+        async def fake_capture(self, directory, output, toolchain=None, notes=None):
             output.write_text(f"TN:\nSF:{src}\nDA:4,15\nend_of_record\n")
             return output
 
-        monkeypatch.setattr(merger_mod.LcovMerger, "capture_dir", fake_capture)
+        monkeypatch.setattr(capture_mod.GcovCapture, "capture_dir", fake_capture)
         products = {"app": [str(build / "app-tests")], "lib": [str(build / "lib-tests")]}
         cov_config = {"tiers": {"unit": {"kind": "unit", "precedence": 1, "products": products}}}
         store = await run_coverage_report(
@@ -692,15 +669,15 @@ class TestUnitHarvest:
 
     @pytest.mark.asyncio
     async def test_missing_harvest_dir_warns_and_skips(self, tmp_path, monkeypatch, caplog):
-        from otto.coverage.merge import merger as merger_mod
+        from otto.coverage.capture import gcov_capture as capture_mod
 
         project = _init_git_repo(tmp_path)
         own_files(monkeypatch, project, ["f.c"])
 
-        async def fail_capture(self, directory, output, toolchain=None, includes=None):
-            raise AssertionError("merger.capture_dir must not run for a missing harvest dir")
+        async def fail_capture(self, directory, output, toolchain=None, notes=None):
+            raise AssertionError("capture_dir must not run for a missing harvest dir")
 
-        monkeypatch.setattr(merger_mod.LcovMerger, "capture_dir", fail_capture)
+        monkeypatch.setattr(capture_mod.GcovCapture, "capture_dir", fail_capture)
 
         cov_config = {
             "tiers": {
@@ -724,17 +701,17 @@ class TestUnitHarvest:
     async def test_empty_harvest_dir_warns_and_skips(self, tmp_path, monkeypatch, caplog):
         """A harvest dir that exists but has no .gcda files under it warns and is skipped
         (distinct from the missing-dir case above)."""
-        from otto.coverage.merge import merger as merger_mod
+        from otto.coverage.capture import gcov_capture as capture_mod
 
         project = _init_git_repo(tmp_path)
         own_files(monkeypatch, project, ["f.c"])
         hdir = tmp_path / "unit_build_empty"
         hdir.mkdir()
 
-        async def fail_capture(self, directory, output, toolchain=None, includes=None):
-            raise AssertionError("merger.capture_dir must not run for a harvest dir with no .gcda")
+        async def fail_capture(self, directory, output, toolchain=None, notes=None):
+            raise AssertionError("capture_dir must not run for a harvest dir with no .gcda")
 
-        monkeypatch.setattr(merger_mod.LcovMerger, "capture_dir", fail_capture)
+        monkeypatch.setattr(capture_mod.GcovCapture, "capture_dir", fail_capture)
 
         cov_config = {
             "tiers": {
@@ -760,7 +737,7 @@ class TestUnitHarvest:
     async def test_stale_counters_warn_but_still_load(self, tmp_path, monkeypatch, caplog):
         """A .gcda older than the newest .gcno is flagged in the report but still loaded
         (Task 10's `_warn_if_stale_counters`, deferred-untested finding closed here)."""
-        from otto.coverage.merge import merger as merger_mod
+        from otto.coverage.capture import gcov_capture as capture_mod
 
         project = _init_git_repo(tmp_path)
         own_files(monkeypatch, project, ["f.c"])
@@ -775,11 +752,11 @@ class TestUnitHarvest:
 
         src = project / "f.c"
 
-        async def fake_capture(self, directory, output, toolchain=None, includes=None):
+        async def fake_capture(self, directory, output, toolchain=None, notes=None):
             output.write_text(f"TN:\nSF:{src}\nDA:1,5\nend_of_record\n")
             return output
 
-        monkeypatch.setattr(merger_mod.LcovMerger, "capture_dir", fake_capture)
+        monkeypatch.setattr(capture_mod.GcovCapture, "capture_dir", fake_capture)
 
         cov_config = {
             "tiers": {
@@ -825,7 +802,7 @@ class TestUnitHarvest:
         """A relative product view dir is project-root-relative (spec §4), not
         CWD-relative — it must resolve even when ``otto cov report`` runs
         from a directory other than the project root."""
-        from otto.coverage.merge import merger as merger_mod
+        from otto.coverage.capture import gcov_capture as capture_mod
 
         project = _init_git_repo(tmp_path)
         own_files(monkeypatch, project, ["f.c"])
@@ -834,13 +811,13 @@ class TestUnitHarvest:
 
         src = project / "f.c"
 
-        async def fake_capture(self, directory, output, toolchain=None, includes=None):
+        async def fake_capture(self, directory, output, toolchain=None, notes=None):
             # Resolved against project_root, matching the absolute harvest dir.
             assert directory == hdir
             output.write_text(f"TN:\nSF:{src}\nDA:1,5\nend_of_record\n")
             return output
 
-        monkeypatch.setattr(merger_mod.LcovMerger, "capture_dir", fake_capture)
+        monkeypatch.setattr(capture_mod.GcovCapture, "capture_dir", fake_capture)
 
         # CWD is a sibling of the project root, not the project root itself.
         elsewhere = tmp_path / "elsewhere"
@@ -868,7 +845,7 @@ class TestUnitHarvest:
         literally under ``project_root / "~" / "unit_build"``, which never exists —
         the harvest dir is silently skipped and no unit coverage loads.
         """
-        from otto.coverage.merge import merger as merger_mod
+        from otto.coverage.capture import gcov_capture as capture_mod
 
         project = _init_git_repo(tmp_path)
         own_files(monkeypatch, project, ["f.c"])
@@ -880,13 +857,13 @@ class TestUnitHarvest:
 
         src = project / "f.c"
 
-        async def fake_capture(self, directory, output, toolchain=None, includes=None):
+        async def fake_capture(self, directory, output, toolchain=None, notes=None):
             # Resolved against HOME, not project_root/"~"/... .
             assert directory == hdir
             output.write_text(f"TN:\nSF:{src}\nDA:1,5\nend_of_record\n")
             return output
 
-        monkeypatch.setattr(merger_mod.LcovMerger, "capture_dir", fake_capture)
+        monkeypatch.setattr(capture_mod.GcovCapture, "capture_dir", fake_capture)
 
         cov_config = {
             "tiers": {
@@ -916,7 +893,7 @@ class TestUnitHarvest:
                 [], output_dir=tmp_path / "report", inputs=_unit_inputs(project)
             )
 
-        assert [c["includes"] for c in calls] == [["*/src/core/add.c"]]
+        assert [[n.name for n in c["notes"]] for c in calls] == [["add.c.gcno"]]
         assert _store_paths(store, project) == ["src/core/add.c"]
         assert (
             f"unit unit/core: kept 1 source files of product core under {project / 'build/tests'}, "
@@ -1065,7 +1042,7 @@ class TestUnitHarvest:
 
     @pytest.mark.asyncio
     async def test_uninstrumented_product_refuses_before_any_capture(self, tmp_path, monkeypatch):
-        from otto.coverage.merge import merger as merger_mod
+        from otto.coverage.capture import gcov_capture as capture_mod
 
         project = _init_git_repo(tmp_path)
         core = product_build(project, "core", ["src/core/add.c"])
@@ -1079,7 +1056,7 @@ class TestUnitHarvest:
         async def spy_pairs(self, *args, **kwargs):
             pairs.append(args)
 
-        monkeypatch.setattr(merger_mod.LcovMerger, "capture_pairs", spy_pairs)
+        monkeypatch.setattr(capture_mod.GcovCapture, "capture_pairs", spy_pairs)
         produced = _spy_produce(monkeypatch)
         # A product dir collected but not yet captured: the report would capture it now.
         cov = tmp_path / "run" / "cov"
@@ -1133,7 +1110,7 @@ class TestUnitHarvest:
                 [], output_dir=tmp_path / "report", inputs=_unit_inputs(project)
             )
 
-        assert [c["includes"] for c in calls] == [["*/src/core/add.c"]]
+        assert [[n.name for n in c["notes"]] for c in calls] == [["add.c.gcno"]]
         assert _store_paths(store, project) == ["src/core/add.c"]
         assert "unit unit/core: drop src/other.c (not a source of product core)" in _messages(
             caplog, "DEBUG"
@@ -1172,18 +1149,18 @@ class TestUnitHarvest:
     @pytest.mark.asyncio
     async def test_one_artifact_read_per_report(self, tmp_path, monkeypatch):
         from otto.coverage import objects as objects_mod
+        from otto.coverage.capture import gcov_capture as capture_mod
         from otto.coverage.errors import CaptureFailedError
-        from otto.coverage.merge import merger as merger_mod
 
         project = _init_git_repo(tmp_path)
         own_files(monkeypatch, project, ["src/core/add.c"])
         unit_build(project / "build/tests", project, ["src/core/add.c"])
         install_capture(monkeypatch)
 
-        async def no_lcov(self, *args, **kwargs):
-            raise CaptureFailedError("lcov --capture failed:\nstub")
+        async def no_capture(self, *args, **kwargs):
+            raise CaptureFailedError("gcov capture failed:\nstub")
 
-        monkeypatch.setattr(merger_mod.LcovMerger, "capture_pairs", no_lcov)
+        monkeypatch.setattr(capture_mod.GcovCapture, "capture_pairs", no_capture)
         caches: list[objects_mod.ObjectListCache] = []
         real_init = objects_mod.ObjectListCache.__init__
 
@@ -1230,7 +1207,7 @@ class TestUnitHarvest:
             [], output_dir=tmp_path / "report", inputs=_unit_inputs(project, _IMG_COV)
         )
 
-        assert [c["includes"] for c in calls] == [["*/src/core/add.c"]]
+        assert [[n.name for n in c["notes"]] for c in calls] == [["add.c.gcno"]]
         assert _store_paths(store, project) == ["src/core/add.c"]
         assert any(
             c.startswith("docker exec -e OTTO_SCAN_ID=") and " img-c sh -c " in c
@@ -1441,15 +1418,13 @@ class TestUnitToolchain:
             [], output_dir=tmp_path / "report", inputs=_toolchain_inputs(project)
         )
 
-        assert [c["toolchain"] for c in calls] == [
-            Toolchain(gcov=tools / "gcov", lcov=tools / "lcov")
-        ]
+        assert [c["toolchain"] for c in calls] == [Toolchain(gcov=tools / "gcov")]
 
     @pytest.mark.asyncio
     async def test_a_declared_local_hosts_toolchain_is_ignored(self, tmp_path, monkeypatch, tools):
         project = _init_git_repo(tmp_path)
         core = product_build(project, "core", ["src/core/add.c"])
-        local = Toolchain(gcov=Path("usr/bin/gcov-12"), lcov_args=["--rc", "x=1"])
+        local = Toolchain(gcov=Path("usr/bin/gcov-12"))
         install_lab(monkeypatch, [FakeHost("local", [], local), FakeHost("h1", [core])])
         unit_build(project / "build/tests", project, ["src/core/add.c"])
         calls = install_capture(monkeypatch)
@@ -1458,35 +1433,14 @@ class TestUnitToolchain:
             [], output_dir=tmp_path / "report", inputs=_toolchain_inputs(project)
         )
 
-        assert [c["toolchain"] for c in calls] == [
-            Toolchain(gcov=tools / "gcov", lcov=tools / "lcov")
-        ]
+        assert [c["toolchain"] for c in calls] == [Toolchain(gcov=tools / "gcov")]
 
     @pytest.mark.asyncio
-    async def test_only_lcov_args_on_a_clang_directory_keeps_llvm_cov_discovery(
-        self, tmp_path, monkeypatch, tools
-    ):
-        llvm_cov = stub_tool(tools, "llvm-cov")
-        project = self._project(tmp_path, monkeypatch, "clang")
-        calls = install_capture(monkeypatch)
-        args = ["--rc", "geninfo_unexecuted_blocks=1"]
-
-        await run_coverage_report(
-            [],
-            output_dir=tmp_path / "report",
-            inputs=_toolchain_inputs(project, {"lcov_args": args}),
-        )
-
-        assert [c["toolchain"] for c in calls] == [
-            Toolchain(gcov=llvm_cov, lcov=tools / "lcov", lcov_args=args)
-        ]
-
-    @pytest.mark.asyncio
-    async def test_only_lcov_is_a_project_root_path_from_any_cwd(
+    async def test_a_tool_path_is_a_project_root_path_from_any_cwd(
         self, tmp_path, monkeypatch, tools
     ):
         project = self._project(tmp_path, monkeypatch)
-        my_lcov = stub_tool(project / "tools", "my-lcov")
+        my_gcov = stub_tool(project / "tools", "my-gcov")
         elsewhere = tmp_path / "elsewhere"
         elsewhere.mkdir()
         monkeypatch.chdir(elsewhere)
@@ -1495,10 +1449,10 @@ class TestUnitToolchain:
         await run_coverage_report(
             [],
             output_dir=tmp_path / "report",
-            inputs=_toolchain_inputs(project, {"lcov": "tools/my-lcov"}),
+            inputs=_toolchain_inputs(project, {"coverage_tool": "tools/my-gcov"}),
         )
 
-        assert [c["toolchain"] for c in calls] == [Toolchain(gcov=tools / "gcov", lcov=my_lcov)]
+        assert [c["toolchain"] for c in calls] == [Toolchain(gcov=my_gcov)]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("written", ["./gcov", "~/bin/gcov", "gcov-13"])
@@ -1594,7 +1548,7 @@ class TestUnitToolchain:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("field", "written"),
-        [("coverage_tool", "gcov-99"), ("lcov", "no-lcov"), ("coverage_tool", "tools/gcov")],
+        [("coverage_tool", "gcov-99"), ("coverage_tool", "tools/gcov")],
     )
     async def test_a_missing_configured_tool_is_an_input_error_before_anything(
         self, tmp_path, monkeypatch, tools, field, written
@@ -1640,10 +1594,16 @@ class TestUnitToolchain:
         project = _init_git_repo(tmp_path)
         own_files(monkeypatch, project, ["src/core/add.c"])
         cov = {
-            "tiers": {"unit": {"kind": "unit", "precedence": 1, "toolchain": {"lcov": "no-lcov"}}}
+            "tiers": {
+                "unit": {
+                    "kind": "unit",
+                    "precedence": 1,
+                    "toolchain": {"coverage_tool": "gcov-99"},
+                }
+            }
         }
 
-        with pytest.raises(CoverageInputError, match=r"toolchain\.lcov = 'no-lcov'"):
+        with pytest.raises(CoverageInputError, match=r"toolchain\.coverage_tool = 'gcov-99'"):
             await run_coverage_report(
                 [], output_dir=tmp_path / "report", inputs=_unit_inputs(project, cov)
             )
@@ -1651,10 +1611,10 @@ class TestUnitToolchain:
         assert not (tmp_path / "report").exists()
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(("missing", "key"), [("gcov", "coverage_tool"), ("lcov", "lcov")])
     async def test_a_missing_default_tool_fails_before_the_destination(
-        self, tmp_path, monkeypatch, tools, missing, key
+        self, tmp_path, monkeypatch, tools
     ):
+        missing, key = "gcov", "coverage_tool"
         project = self._project(tmp_path, monkeypatch)
         # The system gcov reads gcc 13 data: the stamp asks for the default `gcov`.
         monkeypatch.setattr("otto.host.toolchain_discovery.system_gcov_major", lambda: 13)
@@ -1818,69 +1778,40 @@ class TestUnitToolchain:
         )
         assert calls == []
 
-    # -- shell-safe paths -----------------------------------------------------
+    # -- paths with white space ---------------------------------------------
 
     @pytest.mark.asyncio
-    async def test_a_configured_tool_lcov_cannot_run_is_an_input_error(
-        self, tmp_path, monkeypatch, tools
-    ):
-        from otto.coverage.errors import CoverageInputError
-
+    async def test_a_configured_tool_on_a_spaced_path_is_used(self, tmp_path, monkeypatch, tools):
         project = self._project(tmp_path, monkeypatch)
         spaced = tmp_path / "my tools"
-        stub_tool(spaced, "gcov-15")
+        gcov_15 = stub_tool(spaced, "gcov-15")
         monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{spaced}")
+        calls = install_capture(monkeypatch)
 
-        with pytest.raises(CoverageInputError) as excinfo:
-            await run_coverage_report(
-                [],
-                output_dir=tmp_path / "report",
-                inputs=_toolchain_inputs(project, {"coverage_tool": "gcov-15"}),
-            )
-
-        assert str(excinfo.value) == (
-            f"coverage.tiers.unit.toolchain.coverage_tool = 'gcov-15' resolves to "
-            f"{spaced / 'gcov-15'}, which lcov cannot run: it contains white space or a control "
-            "character (' '). Name a path without white space or shell metacharacters."
+        await run_coverage_report(
+            [],
+            output_dir=tmp_path / "report",
+            inputs=_toolchain_inputs(project, {"coverage_tool": "gcov-15"}),
         )
 
-    @pytest.mark.asyncio
-    async def test_a_default_tool_lcov_cannot_run_is_a_missing_tool(
-        self, tmp_path, monkeypatch, tools
-    ):
-        project = self._project(tmp_path, monkeypatch)
-        spaced = tmp_path / "my tools"
-        (tools / "lcov").rename(spaced.mkdir() or spaced / "lcov")
-        monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{spaced}")
-
-        with pytest.raises(CoverageToolMissingError) as excinfo:
-            await run_coverage_report(
-                [], output_dir=tmp_path / "report", inputs=_toolchain_inputs(project)
-            )
-
-        assert str(excinfo.value).startswith(
-            f"unit tier unit/core: the tool found on PATH at {spaced / 'lcov'} cannot be run "
-            "by lcov"
-        )
-        assert "`coverage.tiers.unit.toolchain.lcov`" in str(excinfo.value)
-        assert not (tmp_path / "report").exists()
+        assert [c["toolchain"] for c in calls] == [Toolchain(gcov=gcov_15)]
 
     # -- after the capture ----------------------------------------------------
 
     @pytest.mark.asyncio
     async def test_a_capture_that_records_nothing_fails(self, tmp_path, monkeypatch, tools):
-        """A reader of the wrong family that no name revealed: lcov reports success, empty."""
+        """A reader of the wrong family that no name revealed: gcov succeeds, records nothing."""
+        from otto.coverage.capture import gcov_capture as capture_mod
         from otto.coverage.errors import CaptureFailedError
-        from otto.coverage.merge import merger as merger_mod
 
         project = self._project(tmp_path, monkeypatch)
         stub_tool(project / "tools", "wrap.sh")
 
-        async def empty_capture(self, directory, output, toolchain=None, includes=None):
+        async def empty_capture(self, directory, output, toolchain=None, notes=None):
             output.write_text("")
             return output
 
-        monkeypatch.setattr(merger_mod.LcovMerger, "capture_dir", empty_capture)
+        monkeypatch.setattr(capture_mod.GcovCapture, "capture_dir", empty_capture)
 
         with pytest.raises(CaptureFailedError) as excinfo:
             await run_coverage_report(
@@ -1897,18 +1828,39 @@ class TestUnitToolchain:
         assert "`coverage.tiers.unit.toolchain.coverage_tool`" in message
 
     @pytest.mark.asyncio
-    async def test_a_failed_capture_names_the_view_and_the_tier_setting(
+    async def test_a_capture_of_only_external_files_is_reported_empty(
         self, tmp_path, monkeypatch, tools
     ):
+        """A capture whose every record is outside the project is empty after the filter."""
+        from otto.coverage.capture import gcov_capture as capture_mod
         from otto.coverage.errors import CaptureFailedError
-        from otto.coverage.merge import merger as merger_mod
 
         project = self._project(tmp_path, monkeypatch)
 
-        async def failing_capture(self, directory, output, toolchain=None, includes=None):
-            raise CaptureFailedError("lcov --capture failed:\ngeninfo: ERROR: no data")
+        async def external_capture(self, directory, output, toolchain=None, notes=None):
+            output.write_text("TN:\nSF:/usr/include/x.h\nDA:1,1\nend_of_record\n")
+            return output
 
-        monkeypatch.setattr(merger_mod.LcovMerger, "capture_dir", failing_capture)
+        monkeypatch.setattr(capture_mod.GcovCapture, "capture_dir", external_capture)
+
+        with pytest.raises(CaptureFailedError, match="recorded no source file"):
+            await run_coverage_report(
+                [], output_dir=tmp_path / "report", inputs=_toolchain_inputs(project)
+            )
+
+    @pytest.mark.asyncio
+    async def test_a_failed_capture_names_the_view_and_the_tier_setting(
+        self, tmp_path, monkeypatch, tools
+    ):
+        from otto.coverage.capture import gcov_capture as capture_mod
+        from otto.coverage.errors import CaptureFailedError
+
+        project = self._project(tmp_path, monkeypatch)
+
+        async def failing_capture(self, directory, output, toolchain=None, notes=None):
+            raise CaptureFailedError("gcov capture failed:\ngcov: no data")
+
+        monkeypatch.setattr(capture_mod.GcovCapture, "capture_dir", failing_capture)
 
         with pytest.raises(CaptureFailedError) as excinfo:
             await run_coverage_report(
@@ -1918,20 +1870,20 @@ class TestUnitToolchain:
         assert str(excinfo.value) == (
             f"unit tier unit/core: capturing {project / 'build/tests'} failed; if the counter "
             "reader is the wrong one, set `coverage.tiers.unit.toolchain.coverage_tool`.\n"
-            "lcov --capture failed:\ngeninfo: ERROR: no data"
+            "gcov capture failed:\ngcov: no data"
         )
 
     @pytest.mark.asyncio
     async def test_a_version_mismatch_names_the_tier_setting(self, tmp_path, monkeypatch, tools):
+        from otto.coverage.capture import gcov_capture as capture_mod
         from otto.coverage.errors import CoverageToolVersionError
-        from otto.coverage.merge import merger as merger_mod
 
         project = self._project(tmp_path, monkeypatch)
 
-        async def refusing_capture(self, directory, output, toolchain=None, includes=None):
-            raise CoverageToolVersionError("geninfo: Incompatible GCC/GCOV version")
+        async def refusing_capture(self, directory, output, toolchain=None, notes=None):
+            raise CoverageToolVersionError("gcov: version mismatch")
 
-        monkeypatch.setattr(merger_mod.LcovMerger, "capture_dir", refusing_capture)
+        monkeypatch.setattr(capture_mod.GcovCapture, "capture_dir", refusing_capture)
 
         with pytest.raises(CoverageToolVersionError) as excinfo:
             await run_coverage_report(
@@ -1943,7 +1895,7 @@ class TestUnitToolchain:
         assert "If the tested code was built with clang --coverage" in message
         assert "host" not in message
         assert "product" not in message
-        assert message.endswith("geninfo: Incompatible GCC/GCOV version")
+        assert message.endswith("gcov: version mismatch")
 
 
 def _write_meta(cov: Path, project: Path) -> None:
@@ -2010,9 +1962,9 @@ _REAL_UNIT_COV = {
 
 
 class TestUnitHarvestRealTools:
-    """The unit capture in place with the real lcov, gcov and compilers."""
+    """The unit capture in place with the real gcov and compilers."""
 
-    @_needs("lcov", "clang", "llvm-cov")
+    @_needs("clang", "llvm-cov")
     @pytest.mark.asyncio
     async def test_real_clang_unit_capture_in_place(self, tmp_path, monkeypatch):
         """The built-in ``local``: the notes' clang stamp picks ``llvm-cov`` over ``gcov``."""
@@ -2029,7 +1981,7 @@ class TestUnitHarvestRealTools:
         assert "test_add.c" not in raw
         assert _store_paths(store, project) == ["src/core/add.c"]
 
-    @_needs("lcov", "gcc", "gcov")
+    @_needs("gcc", "gcov")
     @pytest.mark.asyncio
     async def test_real_gcc_unit_capture_in_place(self, tmp_path, monkeypatch):
         project = _c_unit_project(tmp_path, "gcc")
@@ -2045,7 +1997,7 @@ class TestUnitHarvestRealTools:
         assert "test_add.c" not in raw
         assert _store_paths(store, project) == ["src/core/add.c"]
 
-    @_needs("lcov", "gcc", "gcov")
+    @_needs("gcc", "gcov")
     @pytest.mark.asyncio
     async def test_real_gcc_of_another_major_reads_with_its_gcov(
         self, tmp_path, monkeypatch, caplog
@@ -2073,12 +2025,12 @@ class TestUnitHarvestRealTools:
             for m in _messages(caplog, "INFO")
         )
 
-    @_needs("lcov", "gcc", "gcov", "llvm-cov")
+    @_needs("gcc", "gcov", "llvm-cov")
     @pytest.mark.asyncio
     async def test_real_llvm_cov_over_gcc_data_is_refused_in_the_preflight(
         self, tmp_path, monkeypatch
     ):
-        """lcov itself would report success with an empty tracefile here."""
+        """llvm-cov itself would report success with zero counts here."""
         from otto.coverage.errors import CoverageInputError
 
         project = _c_unit_project(tmp_path, "gcc")
@@ -2094,52 +2046,33 @@ class TestUnitHarvestRealTools:
 
         assert not (tmp_path / "report").exists()
 
-    @_needs("lcov", "clang", "llvm-cov")
+    @_needs("clang", "llvm-cov")
     @pytest.mark.asyncio
-    async def test_real_clang_with_only_lcov_args_into_a_spaced_output_dir(
-        self, tmp_path, monkeypatch
-    ):
-        """The overlay keeps llvm-cov discovery; its wrapper lives outside the output dir,
-        whose space would otherwise break geninfo's shell."""
+    async def test_real_clang_into_a_spaced_output_dir(self, tmp_path, monkeypatch):
+        """gcov runs as an argument list, so a space in the output path is only a character."""
         project = _c_unit_project(tmp_path, "clang")
         core = FakeProduct("core", artifact=str(project / "build/prod/add.c.o"))
         install_lab(monkeypatch, [FakeHost("h1", [core])])
-        cov = {"tiers": {"unit": {**_REAL_UNIT_COV["tiers"]["unit"]}}}
-        cov["tiers"]["unit"]["toolchain"] = {"lcov_args": ["--rc", "geninfo_unexecuted_blocks=1"]}
         out = tmp_path / "my report"
-        from otto.host.local_host import LocalHost
 
-        commands: list[str] = []
-        real_exec = LocalHost.exec
-
-        async def recording_exec(self, cmd, *args, **kwargs):
-            commands.append(cmd)
-            return await real_exec(self, cmd, *args, **kwargs)
-
-        monkeypatch.setattr(LocalHost, "exec", recording_exec)
-
-        store = await run_coverage_report([], output_dir=out, inputs=_unit_inputs(project, cov))
+        store = await run_coverage_report(
+            [], output_dir=out, inputs=_unit_inputs(project, _REAL_UNIT_COV)
+        )
 
         assert _store_paths(store, project) == ["src/core/add.c"]
-        (capture,) = [c for c in commands if "--capture" in c]
-        assert " --rc geninfo_unexecuted_blocks=1 " in capture
         assert "SF:" in (out / "_work/unit_unit_core_0.raw.info").read_text()
-        assert not list(out.rglob("llvm-gcov-*"))
 
-    @_needs("lcov", "gcc", "g++", "gcov")
+    @_needs("gcc", "g++", "gcov")
     @pytest.mark.skipif(not Path("/usr/include/gtest").is_dir(), reason="gtest not installed")
     @pytest.mark.asyncio
-    async def test_gtest_file_never_reaches_geninfo(self, tmp_path, monkeypatch, caplog):
-        from otto.coverage.errors import CaptureFailedError
-        from otto.coverage.merge.merger import LcovMerger
-        from otto.host.local_host import LocalHost
+    async def test_a_test_only_object_is_never_read(self, tmp_path, monkeypatch, caplog):
 
         project = _init_git_repo(tmp_path)
         (project / "src/core").mkdir(parents=True)
         (project / "src/core/add.c").write_text(_ADD_C)
         (project / "tests").mkdir()
-        # A value-parameterised test: lcov 2 refuses gtest's expansion of it
-        # ("mismatched exception tag") when the file reaches geninfo.
+        # A value-parameterised test, gtest's expansion of which a capture would read
+        # were the test object's data handed to gcov.
         (project / "tests/test_add.cpp").write_text(
             "#include <gtest/gtest.h>\n"
             'extern "C" int add(int);\n'
@@ -2164,15 +2097,10 @@ class TestUnitHarvestRealTools:
         prod.mkdir()
         _run(["gcc", "--coverage", "-c", "../../src/core/add.c", "-o", "add.c.o"], prod)
 
-        # (a) unfiltered, geninfo fails on the gtest file
-        localhost = LocalHost()
-        try:
-            with pytest.raises(CaptureFailedError):
-                await LcovMerger(localhost).capture_dir(unit, tmp_path / "unfiltered.info")
-        finally:
-            await localhost.close()
+        # Unreadable data on the test-only object: reading it would fail the capture.
+        test_data = unit / "test_add.cpp.gcda"
+        test_data.write_bytes(test_data.read_bytes()[:40])
 
-        # (b) the filtered unit harvest never hands it to geninfo
         core = FakeProduct("core", artifact=str(prod / "add.c.o"))
         install_lab(monkeypatch, [FakeHost("h1", [core])])
         with caplog.at_level("DEBUG"):
@@ -2184,6 +2112,43 @@ class TestUnitHarvestRealTools:
         debug = _messages(caplog, "DEBUG")
         assert "unit unit/core: drop tests/test_add.cpp (not a source of product core)" in debug
         assert any(m.startswith("unit unit/core: drop /usr/include/gtest/") for m in debug)
+
+
+@_needs("gcc", "gcov")
+@pytest.mark.asyncio
+async def test_real_capture_with_sources_absent(tmp_path):
+    """The source moved away after the run: gcov still reports its lines and branches."""
+    from pathlib import PurePosixPath
+
+    from otto.coverage.capture.gcov_capture import GcovCapture
+    from otto.coverage.merge.tracefile import read_info
+    from otto.coverage.pairing import Pair
+
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "m.c").write_text(
+        "int main(int argc, char **argv)\n{\n    (void)argv;\n"
+        "    if (argc > 1)\n        return 1;\n    return 0;\n}\n"
+    )
+    _run(["gcc", "--coverage", "-c", "m.c", "-o", "m.o"], src)
+    _run(["gcc", "--coverage", "m.o", "-o", "m"], src)
+    _run(["./m"], src)
+    moved = tmp_path / "fetched/x/m.gcda"
+    moved.parent.mkdir(parents=True)
+    shutil.move(src / "m.gcda", moved)
+    shutil.move(src / "m.c", tmp_path / "m.c.away")
+
+    out = await GcovCapture().capture_pairs(
+        [Pair(gcda=moved, rel=PurePosixPath("x/m.gcda"), gcno=src / "m.gcno")],
+        tmp_path / "st",
+        tmp_path / "o.info",
+    )
+
+    (record,) = read_info(out).values()
+    assert record.path.endswith("/m.c")
+    assert record.lines[4] == 1
+    assert record.lines[6] == 1
+    assert sorted(taken for (line, _, _), taken in record.branches.items() if line == 4) == [0, 1]
 
 
 @pytest.mark.asyncio
@@ -3162,7 +3127,7 @@ class TestUnitDirGlobs:
 
     @pytest.mark.asyncio
     async def test_glob_tracefile_names_are_distinct(self, tmp_path, monkeypatch):
-        from otto.coverage.merge import merger as merger_mod
+        from otto.coverage.capture import gcov_capture as capture_mod
 
         project = _init_git_repo(tmp_path)
         own_files(monkeypatch, project, ["src/core/add.c"])
@@ -3170,13 +3135,13 @@ class TestUnitDirGlobs:
             unit_build(project / "build" / t, project, ["src/core/add.c"])
         outputs: list[Path] = []
         calls = install_capture(monkeypatch)
-        fake = merger_mod.LcovMerger.capture_dir
+        fake = capture_mod.GcovCapture.capture_dir
 
-        async def spy(self, directory, output, toolchain=None, includes=None):
+        async def spy(self, directory, output, toolchain=None, notes=None):
             outputs.append(output)
-            return await fake(self, directory, output, toolchain=toolchain, includes=includes)
+            return await fake(self, directory, output, toolchain=toolchain, notes=notes)
 
-        monkeypatch.setattr(merger_mod.LcovMerger, "capture_dir", spy)
+        monkeypatch.setattr(capture_mod.GcovCapture, "capture_dir", spy)
 
         await run_coverage_report(
             [], output_dir=tmp_path / "report", inputs=_unit_inputs(project, _glob_cov("build/t*"))

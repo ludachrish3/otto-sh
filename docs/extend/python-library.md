@@ -705,7 +705,7 @@ failure should not abort your script:
   cannot read the build's coverage format (`CoverageToolVersionError`, e.g. a
   clang build captured with GNU `gcov`), when the `gcov` the data needs is not
   installed (`otto.host.errors.CoverageToolMissingError`, naming the package),
-  or when `lcov --capture` fails (`CaptureFailedError`). Each
+  or when gcov fails (`CaptureFailedError`). Each
   product's message is in the aggregate error and in its `capture.failed`.
 
 `CoverageConfigError` and `NoCoverageDataError` both subclass `ValueError`, so
