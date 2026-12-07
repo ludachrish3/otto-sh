@@ -32,18 +32,25 @@ import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn, cast
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast
 
-from typing_extensions import override
+from typing_extensions import final, override
 
+from ..logger.mode import LogMode
 from ..models.base import Cred
 from ..result import CommandResult
 from ..utils import Status
 from .capability import menu_capability
-from .connections import LOGINLESS, ConsoleEndpoint, connect_and_describe
+from .connections import (
+    LOGINLESS,
+    ConsoleEndpoint,
+    SessionEnds,
+    connect_and_describe,
+    parse_session_ends,
+)
 from .construction import LabEntry, RuntimeOnly
 from .errors import ConsoleError
-from .host import PROBE_TIMEOUT_S, BaseHost, _ProbeAnswer, is_dry_run
+from .host import PROBE_TIMEOUT_S, BaseHost, _ProbeAnswer, is_dry_run, run_own
 from .options import ConsoleOptions, SshOptions, TelnetOptions
 
 if TYPE_CHECKING:
@@ -64,6 +71,20 @@ _FRESH_CLOSE_S = 10.0
 """Bound on closing a fresh probe's throwaway manager: SSH teardown awaits
 ``wait_closed()`` without a bound of its own, so a stalled close would
 otherwise eat the down window."""
+
+
+class _NoLabError(RuntimeError):
+    """A host with no lab back-reference and no active context looked up another host."""
+
+
+def _check_hop_cycle(hop_id: str, visited: set[str]) -> None:
+    """Add *hop_id* to the hops *visited* so far, or raise ``ValueError`` when it is there already.
+
+    The one cycle check for a hop chain: the tunnel and the list of dials both walk with it.
+    """
+    if hop_id in visited:
+        raise ValueError(f"Circular hop detected: {hop_id!r} already in chain {visited}")
+    visited.add(hop_id)
 
 
 _SLUG_RUN = re.compile(r"[^a-z0-9]+")
@@ -149,6 +170,51 @@ Built-ins: ``unix`` (:class:`~otto.host.unix_host.UnixHost`), ``embedded`` (gene
 more names. The base *family* (unix vs embedded) is derived from the host
 class, not from this string.
 """
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Dial:
+    """One connection otto depends on to reach a host: who opens it, to where, on which port.
+
+    :meth:`RemoteHost.session_dials` lists them in order, from otto outward.
+    """
+
+    dialer: str | None
+    """The id of the host that opens the connection, or ``None`` for otto's own machine."""
+
+    host_id: str
+    """The id of the host whose listener answers."""
+
+    address: str
+    """The address dialled, as the lab gives it: a literal or a hostname."""
+
+    port: int | None
+    """The port dialled, or ``None`` when the lab cannot say."""
+
+    kind: str
+    """What answers: ``"ssh"``, ``"telnet"``, ``"console"``, or a custom term's name."""
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ConsoleRoute:
+    """How the ``console`` term reaches a host's console: through which server, and how.
+
+    Returned by :meth:`RemoteHost.console_route`.
+    """
+
+    server_id: str
+    """The id of the lab host that serves the console."""
+
+    dial: Literal["ssh", "direct"]
+    """``"ssh"`` to log in to the server and forward the port from there.
+
+    ``"direct"`` to dial the port itself.
+    """
+
+    port: int
+    """The console port on the server."""
 
 
 @dataclass(kw_only=True)
@@ -689,7 +755,7 @@ class RemoteHost(BaseHost):
 
         lab = self._lab if self._lab is not None else installed_resolver()
         if lab is None:
-            raise RuntimeError(
+            raise _NoLabError(
                 f"Host {self.name!r} cannot resolve {role} {host_id!r}: the host has no lab "
                 f"back-reference and there is no active OttoContext. Add the host to a Lab "
                 f"(Lab.add_host) or run within `otto.open_context(...)`."
@@ -767,9 +833,7 @@ class RemoteHost(BaseHost):
             _visited: set[str] | None = None,
         ) -> "SSHClientConnection":
             visited = _visited or set()
-            if hop_id in visited:
-                raise ValueError(f"Circular hop detected: {hop_id!r} already in chain {visited}")
-            visited.add(hop_id)
+            _check_hop_cycle(hop_id, visited)
 
             hop_host = self._lab_host(hop_id, role="hop")
 
@@ -836,6 +900,25 @@ class RemoteHost(BaseHost):
         this host itself, and ``KeyError`` (naming this host) when the server
         is not in the lab.
         """
+        route = self.console_route()
+        server = self._lab_host(route.server_id, role="console server")
+        if route.dial == "ssh":
+            return ConsoleEndpoint(
+                server_ip=server.ip, hop=self._build_hop_transport(hop_id=route.server_id)
+            )
+        server_hop = server._build_hop_transport() if server.hop else None  # noqa: SLF001 — intra-package access to RemoteHost._build_hop_transport
+        return ConsoleEndpoint(server_ip=server.ip, hop=server_hop)
+
+    def console_route(self) -> ConsoleRoute:
+        """Return which server the ``console`` term dials for this host, and how.
+
+        Read from :attr:`console_options`. The server must be another host of
+        the lab.
+
+        Raises :class:`~otto.host.errors.ConsoleError` when the server is
+        this host itself, and ``KeyError`` (naming this host) when the server
+        is not in the lab.
+        """
         opts = self.console_options
         if opts.server == self.id:
             raise ConsoleError(
@@ -847,9 +930,125 @@ class RemoteHost(BaseHost):
             server = self._lab_host(opts.server, role="console server")
         except KeyError as exc:
             raise KeyError(f"{self.name}: {exc.args[0]}") from None
-        if opts.dial == "ssh":
-            return ConsoleEndpoint(
-                server_ip=server.ip, hop=self._build_hop_transport(hop_id=opts.server)
+        dial: Literal["ssh", "direct"] = "ssh" if opts.dial == "ssh" else "direct"
+        return ConsoleRoute(server_id=server.id, dial=dial, port=opts.port)
+
+    def dial_port(self, term: str | None = None) -> int | None:
+        """Return the port otto dials on this host for *term*, or ``None`` when the lab cannot say.
+
+        *term* defaults to this host's own. ``ssh`` dials the port in
+        ``ssh_options``, ``telnet`` the port in :attr:`telnet_options`. Any
+        other term gives ``None``: a console is dialled at its server, and a
+        custom term's port is its own business. A host family without
+        ``ssh_options`` gives ``None`` for ``ssh``.
+        """
+        term = term or self.term
+        if term == "ssh":
+            ssh_options = getattr(self, "ssh_options", None)
+            return ssh_options.port if ssh_options is not None else None
+        if term == "telnet":
+            return self.telnet_options.port
+        return None
+
+    def session_dials(self) -> list[Dial]:
+        """Return the connections otto opens to reach this host's session, from otto outward.
+
+        Hops are always dialled by ssh, each from the hop before it. Then:
+
+        - an ``ssh`` or ``telnet`` host is dialled at :meth:`dial_port` from
+          its last hop;
+        - a ``console`` host is reached at its console server
+          (:meth:`console_route`). With ``dial: ssh`` that is an ssh login to
+          the server, through the server's hops, whatever the server's own
+          term is; the console port is then dialled on the server itself, so
+          it is no dial of its own. With ``dial: direct`` the server's console
+          port is dialled from the server's last hop;
+        - a host on a custom term is dialled from its last hop with an
+          unknown port.
+
+        A host outside a lab cannot look up its hop or console server. It
+        gets only its own dial, from its ``hop`` when one is named, and a
+        console host gets none.
+
+        Raises ``ValueError`` when the hops form a cycle.
+        """
+        try:
+            if self.term == "console":
+                return self._console_dials()
+            return [*self._hop_dials(), self._own_dial()]
+        except _NoLabError:
+            if self.term == "console":
+                return []
+            return [self._own_dial()]
+
+    def _own_dial(self) -> Dial:
+        """Return the dial of this host's own term, from its last hop."""
+        return Dial(
+            dialer=self.hop, host_id=self.id, address=self.ip, port=self.dial_port(), kind=self.term
+        )
+
+    def _console_dials(self) -> list[Dial]:
+        route = self.console_route()
+        server = self._lab_host(route.server_id, role="console server")
+        hops = server._hop_dials()  # noqa: SLF001 — the same walk, on the server
+        if route.dial == "ssh":
+            last = Dial(
+                dialer=server.hop,
+                host_id=server.id,
+                address=server.ip,
+                port=server.dial_port("ssh"),
+                kind="ssh",
             )
-        server_hop = server._build_hop_transport() if server.hop else None  # noqa: SLF001 — intra-package access to RemoteHost._build_hop_transport
-        return ConsoleEndpoint(server_ip=server.ip, hop=server_hop)
+        else:
+            last = Dial(
+                dialer=server.hop,
+                host_id=server.id,
+                address=server.ip,
+                port=route.port,
+                kind="console",
+            )
+        return [*hops, last]
+
+    def _hop_dials(self) -> list[Dial]:
+        """Return the ssh dials of this host's hop chain, from otto outward.
+
+        The cycle check and its text are the tunnel's own
+        (:meth:`_build_hop_transport`).
+        """
+        chain: list[RemoteHost] = []
+        visited: set[str] = set()
+        hop_id = self.hop
+        while hop_id is not None:
+            _check_hop_cycle(hop_id, visited)
+            hop_host = self._lab_host(hop_id, role="hop")
+            chain.append(hop_host)
+            hop_id = hop_host.hop
+        chain.reverse()
+        return [
+            Dial(
+                dialer=hop_host.hop,
+                host_id=hop_host.id,
+                address=hop_host.ip,
+                port=hop_host.dial_port("ssh"),
+                kind="ssh",
+            )
+            for hop_host in chain
+        ]
+
+    async def session_ends(self) -> SessionEnds | None:
+        """Return the two ends of otto's session on this host, as the host sees them, or ``None``.
+
+        Asks the term for its command
+        (:meth:`~otto.host.connections.ConnectionManager.session_ends_command`)
+        and runs it in otto's own session, never elevated: ``sudo`` and ``su``
+        drop the variable it reads. ``None`` when the term cannot report its
+        ends, the command fails, its line is empty or cannot be read, or this
+        is a dry run. Needs no lab.
+        """
+        command = self._live_connections().session_ends_command()
+        if command is None or is_dry_run():
+            return None
+        result = (await run_own(self, command, log=LogMode.NEVER)).only
+        if not result.is_ok:
+            return None
+        return parse_session_ends(result.output)

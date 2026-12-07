@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from .command_frame import build_command_frame as build_command_frame
     from .command_frame import register_command_frame as register_command_frame
     from .connections import ConnectionManager as ConnectionManager
+    from .connections import SessionEnds as SessionEnds
     from .connections import TermBackendError as TermBackendError
     from .connections import TermConstructionError as TermConstructionError
     from .connections import TermContext as TermContext
@@ -127,6 +128,8 @@ if TYPE_CHECKING:
     from .product import registered_product_providers as registered_product_providers
     from .product import staged_file as staged_file
     from .product import staged_path as staged_path
+    from .remote_host import ConsoleRoute as ConsoleRoute
+    from .remote_host import Dial as Dial
     from .remote_host import OsType as OsType
     from .remote_host import RemoteHost as RemoteHost
     from .session import Expect as Expect
@@ -171,6 +174,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "build_command_frame": "otto.host.command_frame",
     "register_command_frame": "otto.host.command_frame",
     "ConnectionManager": "otto.host.connections",
+    "SessionEnds": "otto.host.connections",
     "TermBackendError": "otto.host.connections",
     "TermConstructionError": "otto.host.connections",
     "TermContext": "otto.host.connections",
@@ -260,6 +264,8 @@ _LAZY_ATTRS: dict[str, str] = {
     "staged_path": "otto.host.product",
     "ReadMatch": "otto.host.output_codec",
     "planned_final_path": "otto.host.product",
+    "ConsoleRoute": "otto.host.remote_host",
+    "Dial": "otto.host.remote_host",
     "OsType": "otto.host.remote_host",
     "RemoteHost": "otto.host.remote_host",
     "Expect": "otto.host.session",
@@ -319,11 +325,13 @@ __all__ = [
     "CommandPowerConfig",
     "CommandResult",
     "ConnectionManager",
+    "ConsoleRoute",
     "Consume",
     "Convert",
     "DeclaredEntry",
     "DevTool",
     "DevToolProvider",
+    "Dial",
     "DockerContainerHost",
     "DockerImageProduct",
     "Element",
@@ -382,6 +390,7 @@ __all__ = [
     "Resolve",
     "Results",
     "RuntimeOnly",
+    "SessionEnds",
     "SessionIdentity",
     "SessionManager",
     "SessionMarkers",

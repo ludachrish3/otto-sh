@@ -669,19 +669,25 @@ def _vantage(host: "RemoteHost") -> str:
     return f"hop:{host.hop}" if host.hop else "controller"
 
 
+def _term_port(host: "UnixHost", term: str) -> int:
+    """Return the port *host* is dialled on for the ``ssh`` or ``telnet`` *term*."""
+    port = host.dial_port(term)
+    if port is None:  # pragma: no cover - a UnixHost always has both ports
+        raise AssertionError(f"{host.name}: no port for the {term} term")
+    return port
+
+
 def _declared_port_unix(host: "UnixHost", name: str, _kind: Kind) -> int:
-    if name == "ssh":
-        return host.ssh_options.port
-    if name == "telnet":
-        return host.telnet_options.port
+    if name in ("ssh", "telnet"):
+        return _term_port(host, name)
     if name == "ftp":
         return host.ftp_options.port
     if name == "snmp":
         return host.snmp.port if host.snmp is not None else DEFAULT_PORTS["snmp"]
     if connection_protocol(name) == "ssh":
-        return host.ssh_options.port
+        return _term_port(host, "ssh")
     if name in ("shell", "nc"):
-        return host.ssh_options.port if host.term == "ssh" else host.telnet_options.port
+        return _term_port(host, "ssh" if host.term == "ssh" else "telnet")
     return DEFAULT_PORTS.get(name, 0)
 
 
