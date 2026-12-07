@@ -1526,20 +1526,27 @@ def test_the_family_fixture_locks_busybox_cells_and_only_those(monkeypatch):
     deleting it and watching this import fail.
     """
     import tests.conformance.conftest as _conftest
+    from tests.conformance._busybox_accel import family
 
     held: list[str] = []
+    decided = family("a recorded decision")
 
     @contextlib.contextmanager
-    def _recording(lock, lock_dir=None):
+    def _recording(lock, lock_dir=None, *, element=None, accel=None):
         held.append("family" if lock.resource_name == FAMILY_RESOURCE_NAME else lock.name)
+        # The BusyBox hold is handed its guest and the session's decision.
+        assert element == "bb1281"
+        assert accel is decided
         yield
 
     monkeypatch.setattr(_conftest, "serialized_shared_cpu", _recording)
+    monkeypatch.setattr(_conftest, "_session_accel", lambda config: decided)
     fixture_fn = _conftest._shared_cpu_family.__wrapped__
 
     class _Req:
         def __init__(self, node):
             self.node = node
+            self.config = None
 
     class _Node:
         def __init__(self, resolved):

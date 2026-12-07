@@ -86,6 +86,19 @@ emulated on ``test4`` takes a third lock of the same kind, for the same
 reason; :func:`shared_cpu_lock` is the one place that decides which of the
 two shared-CPU locks a cell takes.
 
+THE BUSYBOX LOCK NARROWS WHEN THE GUESTS RUN ON KVM (#1729). With
+``test1`` opted into nested virtualization the guests stop being TCG
+guests, and the family lock became conformance-bed's critical path (about 520
+cells at 2.3 s each, one at a time). So when ``tests/conformance/_busybox_accel.py``
+finds every guest's QEMU holding KVM vCPUs, a BusyBox item holds THREE things
+instead of one, always in this order: the family lock SHARED, its own guest's
+lock (:func:`busybox_guest_lock`) EXCLUSIVE, and one of ``nproc(test1)`` CPU
+slots (:func:`busybox_cpu_slot`). One item per guest, never more busy guests
+than ``test1`` has cores, and the SHARED family hold keeps every session that
+decided "family" (an EXCLUSIVE hold) out, so two decisions never overlap.
+Measured 2026-12-06 with per-guest locks on KVM: conformance-bed 984 s, all
+green, against 1226 s with the family lock on KVM. On TCG nothing changes.
+
 WHY NOT ``xdist_group``, which is what the integration tree uses -- AND THE
 PLAN'S REASON FOR RULING IT OUT DOES NOT HOLD HERE, so this records the one
 that does. ``tests/integration/host/conftest.py`` documents an
@@ -131,6 +144,8 @@ than accidental. The lock keeps all 55.
 
 import fcntl
 import os
+import re
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -141,6 +156,7 @@ from tests._fixtures._console_lock import RESOURCE_NAME, console_access
 from tests._fixtures.bed_locks import lock_dir_or_root
 from tests._fixtures.labdata import host_data
 from tests.conformance._bed import BED_BUSYBOX, BED_TECH, BED_UNIX, BED_ZEPHYR
+from tests.conformance._busybox_accel import BusyBoxAccel
 from tests.conformance._entry import on_console
 from tests.conformance._resolved import ResolvedCell
 
@@ -209,6 +225,57 @@ TEST4_GUESTS_LOCK = SharedCpuLock(
 _HELD: "list[Path]" = []
 
 
+# The per-guest BusyBox lock's file names, and the CPU slots' (#1729). A guest
+# element becomes part of a file name, so it must look like one.
+_GUEST_ELEMENT = re.compile(r"^[A-Za-z0-9_-]+$")
+BUSYBOX_SLOT_NAME = "busybox_cpu_slot_{}.lock"
+SLOT_POLL = 0.05
+"""Seconds between rounds of non-blocking tries for a free CPU slot."""
+
+
+def busybox_guest_lock(element: str) -> SharedCpuLock:
+    """The lock of the ONE BusyBox guest *element*, taken when the family lock narrows."""
+    if not _GUEST_ELEMENT.match(element):
+        raise ValueError(f"BusyBox guest element {element!r} cannot name a lock file")
+    return SharedCpuLock(
+        f"the BusyBox guest {element}",
+        f"busybox_guest_{element}.gate",
+        f"busybox_guest_{element}.resource",
+    )
+
+
+@contextmanager
+def busybox_cpu_slot(slots: int, lock_dir: Path | None = None) -> "Iterator[int]":
+    """Hold one of *slots* CPU slots for the block; yields the slot's index.
+
+    A counting semaphore out of *slots* lock files: each round tries every
+    slot without blocking and sleeps :data:`SLOT_POLL` when all are taken.
+    Polling rather than blocking on one file, because a waiter parked on slot
+    0 would sit out slot 1 coming free. Closing the fd releases the slot even
+    through a pytest-timeout signal.
+    """
+    if slots < 1:
+        raise ValueError(f"a CPU slot count must be at least 1, not {slots}")
+    root = lock_dir_or_root(lock_dir)
+    fds = [
+        os.open(str(root / BUSYBOX_SLOT_NAME.format(i)), os.O_RDWR | os.O_CREAT, 0o644)
+        for i in range(slots)
+    ]
+    try:
+        while True:
+            for index, fd in enumerate(fds):
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                yield index
+                return
+            time.sleep(SLOT_POLL)
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
 def opens_a_single_client_console(resolved: ResolvedCell) -> bool:
     """Whether standing *resolved* up puts a client on a single-client console."""
     return resolved.kind in SINGLE_CLIENT_CONSOLE_KINDS or on_console(resolved)
@@ -238,8 +305,20 @@ def shared_cpu_lock(kind: str, element: str) -> "SharedCpuLock | None":
 
 
 @contextmanager
-def serialized_shared_cpu(lock: SharedCpuLock, lock_dir: Path | None = None) -> "Iterator[None]":
+def serialized_shared_cpu(
+    lock: SharedCpuLock,
+    lock_dir: Path | None = None,
+    *,
+    element: str | None = None,
+    accel: "BusyBoxAccel | None" = None,
+) -> "Iterator[None]":
     """Hold the shared-CPU *lock* EXCLUSIVELY for the duration of the block.
+
+    Unless the block is a BusyBox guest's and *accel* narrowed the family
+    lock: then the family lock SHARED, *element*'s own guest lock EXCLUSIVE
+    and one of ``accel.slots`` CPU slots, in that order (the module
+    docstring's #1729 paragraph). Every holder takes the family lock first,
+    so no two holders can wait on each other in a cycle.
 
     One item of *lock*'s guests at a time across every session's workers — the
     runtime-lock translation of the integration tree's family ``xdist_group``.
@@ -251,6 +330,27 @@ def serialized_shared_cpu(lock: SharedCpuLock, lock_dir: Path | None = None) -> 
     one first (``tests/conformance/conftest.py``'s console fixture depends on
     the shared-CPU one).
     """
+    if lock is BUSYBOX_FAMILY_LOCK and accel is not None and accel.narrow:
+        if element is None:
+            raise ValueError("a narrowed BusyBox hold needs the guest's element")
+        guest = busybox_guest_lock(element)
+        with (
+            console_access(
+                lock_dir,
+                exclusive=False,
+                gate_name=lock.gate_name,
+                resource_name=lock.resource_name,
+            ),
+            console_access(
+                lock_dir,
+                exclusive=True,
+                gate_name=guest.gate_name,
+                resource_name=guest.resource_name,
+            ),
+            busybox_cpu_slot(accel.slots, lock_dir),
+        ):
+            yield
+        return
     with console_access(
         lock_dir,
         exclusive=True,

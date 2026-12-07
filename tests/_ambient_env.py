@@ -93,6 +93,13 @@ AMBIENT_OPT_INS: "dict[str, str]" = {
         "(`all`) and by `make conformance-bed` -- nightly deliberately runs at "
         "the default sample size (spec s4), so nothing in CI sets it"
     ),
+    "OTTO_BUSYBOX_CPU_LOCK": (
+        "`family` keeps the bed conformance suite's BusyBox family lock even "
+        "when test1's guests run on KVM; `auto` (default) probes test1 and "
+        "narrows the lock to one item per guest when every guest is on KVM "
+        "(tests/conformance/_busybox_accel.py, #1729). Set by hand. Stripped, "
+        "a run that asked for the family lock would probe and narrow anyway"
+    ),
     "OTTO_CONFORMANCE_OBSERVATIONS": (
         "redirects where the conformance suite writes its per-cell observation "
         "records (tests/conformance/_observation.py); default "

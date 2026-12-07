@@ -603,6 +603,18 @@ one console can make the guest re-initialise its telnet backend, after which
 it refuses every connection until `make qemu-restart` (issue #260). The
 re-init is terminal and does not self-clear.
 
+**The BusyBox lock's KVM decision is made once per run.** The BusyBox cells
+share `test1`'s CPU, so `tests/conformance/_console_safety.py` runs them one
+at a time on a family lock, unless every guest's QEMU held KVM vCPUs when the
+run started (`tests/conformance/_busybox_accel.py`). Then each guest takes its
+own lock, and no more BusyBox cells run at once than `test1` has vCPUs. The
+run does not check again. A guest that lost KVM during the run would keep the
+narrow lock, though only reloading `test1` without nested virtualization takes
+KVM away, and the bed lease rules that out while a lane runs. Neither lock
+holds back a client that is not one of this suite's items: the BusyBox
+tests under `tests/integration/busybox_bed/` in another session, a person on
+`telnet`, or a `scripts/` tool.
+
 **The timeout contract does not apply to Zephyr cells, and is covered
 nowhere else.** `test_timeout_contract.applicable_cell` narrows the domain to
 cells whose vocabulary has a long-running command, which excludes exactly the
