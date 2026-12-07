@@ -3022,10 +3022,11 @@ def test_the_bed_guests_guard_skips_what_m_coverage_skips() -> None:
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
 @pytest.mark.xdist_group("lane_leg_membership")
 def test_the_coverage_bed_halves_partition_the_bed_half(collect_marker_sets) -> None:
-    """Over one real collection the two halves select the bed half exactly, once each (#1769).
+    """Over one real collection the halves split the bed half where the guests are (#1769).
 
-    The spellings above are complements by construction; this is the measured proof that
-    the marker reads the way the spelling assumes (808 = 502 + 306 at the split).
+    The spellings are complements by construction, so the partition alone proves little;
+    the membership does: every BusyBox bed item, every `embedded` item and the known
+    guest modules land in the guests half, and the all-unix modules in the unix half.
     """
     items = collect_marker_sets(tuple(pyproject_testpaths(_REPO)))
     variables = _makefile_marker_variables(_MAKEFILE_TEXT)
@@ -3042,6 +3043,28 @@ def test_the_coverage_bed_halves_partition_the_bed_half(collect_marker_sets) -> 
     assert guests, "the guests half selects nothing"
     assert not unix & guests, sorted(unix & guests)[:10]
     assert unix | guests == whole, sorted(whole ^ (unix | guests))[:10]
+    embedded = selected(f"embedded and {bed}")
+    assert embedded, "no embedded item, so this checks nothing"
+    assert embedded <= guests, sorted(embedded - guests)[:10]
+    guest_files = (
+        "tests/integration/busybox_bed/",
+        "tests/integration/test_probe_netcat_guest.py",
+        "tests/e2e/cov/test_embedded_coverage_e2e.py",
+    )
+    for prefix in guest_files:
+        in_file = {n for n in whole if n.startswith(prefix)}
+        assert in_file, f"{prefix} has no bed item"
+        assert in_file <= guests, sorted(in_file - guests)[:10]
+    # a guest row of a mixed generic suite goes with its guest
+    contract = [n for n in whole if "test_host_contract" in n]
+    rows = [n for n in contract if "busybox_1161" in n or "bb1161" in n]
+    assert rows, "test_host_contract has no BusyBox row"
+    assert set(rows) <= guests, sorted(set(rows) - guests)[:10]
+    unix_files = ("tests/integration/host/test_hop_integration.py", "tests/e2e/docker/")
+    for prefix in unix_files:
+        in_file = {n for n in whole if n.startswith(prefix)}
+        assert in_file, f"{prefix} has no bed item"
+        assert in_file <= unix, sorted(in_file - unix)[:10]
 
 
 def test_the_oracle_names_no_bed_lane_the_makefile_does_not_lease() -> None:

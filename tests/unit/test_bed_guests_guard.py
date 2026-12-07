@@ -21,7 +21,8 @@ GROUPS = frozenset({"busybox_bed", "zephyr_fat"})
 
 @dataclass
 class _Mark:
-    args: tuple[Any, ...]
+    name: str
+    args: tuple[Any, ...] = ()
     kwargs: dict[str, Any] = field(default_factory=dict)
 
 
@@ -29,13 +30,15 @@ class _Mark:
 class _Item:
     nodeid: str
     path: Path
-    keywords: set[str]
+    marks: set[str]
     groups: tuple[str, ...] = ()
     function: Any = None
+    keywords: set[str] = field(default_factory=set)
 
-    def iter_markers(self, name: str):
-        assert name == "xdist_group"
-        return [_Mark((g,)) for g in self.groups]
+    def iter_markers(self, name: "str | None" = None):
+        found = [_Mark(m) for m in sorted(self.marks)]
+        found += [_Mark("xdist_group", (g,)) for g in self.groups]
+        return [m for m in found if name is None or m.name == name]
 
 
 def _unix_function():
@@ -59,7 +62,7 @@ def module(tmp_path: Path) -> Path:
 
 
 def _item(path: Path, *, name: str = "test_x", keywords=("integration",), **kw) -> _Item:
-    return _Item(f"{path.name}::{name}", path, {name, *keywords}, **kw)
+    return _Item(f"{path.name}::{name}", path, set(keywords), **kw)
 
 
 def _guard(items):
@@ -70,6 +73,8 @@ def test_the_lab_file_s_guests_are_the_hosts_outside_the_unix_lab() -> None:
     tokens = bed_guests.lab_guest_tokens()
     assert {"test4", "ubu2404", "bb1161", "zephyr37_llext", "10.10.200.14"} <= tokens
     assert not {"test1", "test2", "test3", "10.10.200.11"} & tokens
+    # the guests' RFC 5737 addresses are the ones tests dial to reach nothing
+    assert not [t for t in tokens if t.startswith(("192.0.2.", "198.51.100.", "203.0.113."))]
 
 
 def test_a_unix_item_passes(module: Path) -> None:
@@ -81,6 +86,7 @@ def test_a_unix_item_passes(module: Path) -> None:
     [
         ({"name": "test_x[shell-bb1161]"}, "parameter id names bb1161"),
         ({"name": "test_x[busybox_1161]"}, "parameter id names busybox_1161"),
+        ({"name": "test_x[ubu2404:nc.openbsd]"}, "parameter id names ubu2404"),
         ({"groups": ("zephyr_fat",)}, "guest xdist group zephyr_fat"),
         ({"function": _test4_function}, "function spells 'test4'"),
     ],
@@ -136,3 +142,23 @@ def test_the_root_conftest_passes_every_guest_group() -> None:
 
     assert {BUSYBOX_BED_GROUP, NETCAT_GUEST_GROUP, ZEPHYR_LLEXT_GROUP} <= GUEST_XDIST_GROUPS
     assert set(EMBEDDED_BACKENDS) <= GUEST_XDIST_GROUPS
+
+
+def test_a_throwaway_documentation_address_is_no_reach(module: Path) -> None:
+    def dials_nothing():
+        return "192.0.2.1"
+
+    assert _guard([_item(module, function=dials_nothing)]) == []
+
+
+def test_node_names_are_not_marks(tmp_path: Path) -> None:
+    """`-m` reads marks; a directory, module or function named like a mark is none."""
+    path = tmp_path / "integration" / "test_bed_guests.py"
+    path.parent.mkdir()
+    path.write_text('HOP = "test4"\n', encoding="utf-8")
+    hostless = _Item(f"{path.name}::test_x", path, set(), function=_test4_function)
+    hostless.keywords = {"integration", "test_bed_guests.py", "bed_guests", "test_x"}
+    assert _guard([hostless]) == []
+    marked_by_name_only = _item(path, function=_test4_function)
+    marked_by_name_only.keywords = {"integration", "bed_guests"}
+    assert _guard([marked_by_name_only]), "a node named bed_guests does not mark it"

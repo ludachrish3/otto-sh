@@ -812,12 +812,12 @@ check-vocabulary` first among its stamped lanes, at the tip and per commit (see
 | `none` | `docs/superpowers/specs/`, `todo/`, `AGENTS.md` | `make check-breaking` only | `make check-breaking` |
 | `docs` | `README.md`, `docs/` (not `conf.py`, `_ext/`, `examples/`) | `make docs` | `make check-breaking` (plus `make docs-captures-check` for a capture input) |
 | `web` | `web/src/` (not generated `*.gen.ts`) | `make check-ts`, `make test-ts` | `make check-breaking` |
-| `tests-leaf` | a test module whose tests and marks are unchanged (an added test is a leaf change unless it carries a mark), and the two measured matrices, over their reader modules | `make quick` over its package, ruff, `make lint-arch`; a module whose every test carries `interpreter_agnostic` runs `make quick-guards` instead of `make quick` | `make check-breaking`, `make check-python`, `make collect-check`, and `make coverage-bed` when a changed module is in the bed half (`BED_REACH`) |
+| `tests-leaf` | a test module whose tests and marks are unchanged (an added test is a leaf change unless it carries a mark), and the two measured matrices, over their reader modules | `make quick` over its package, ruff, `make lint-arch`; a module whose every test carries `interpreter_agnostic` runs `make quick-guards` instead of `make quick` | `make check-breaking`, `make check-python`, `make collect-check`, and `make coverage-bed-unix` and `make coverage-bed-guests` when a changed module is in the bed half (`BED_REACH`) |
 | `tests-structural` | a test module that removes or renames a test, adds a marked one, or changes a mark (its arguments too) | the leaf lines plus `make quick-guards` | as `tests-leaf` |
-| `src-leaf` | one or two `src/otto/` packages | `make quick` over the package's unit and bed trees plus the tree-wide guards, ty, ruff, `make lint-arch`, `make quick-guards` | `make check-breaking` and the static lanes, `make coverage-bed`, the package's bed lane |
-| `scripts` | `scripts/` | `make quick-guards`, ty, ruff | `make check-breaking` and the static lanes, and `make coverage-bed` when a changed script is one the bed half runs on (`BED_SCRIPTS`) |
+| `src-leaf` | one or two `src/otto/` packages | `make quick` over the package's unit and bed trees plus the tree-wide guards, ty, ruff, `make lint-arch`, `make quick-guards` | `make check-breaking` and the static lanes, `make coverage-bed-unix` and `make coverage-bed-guests`, the package's bed lane |
+| `scripts` | `scripts/` | `make quick-guards`, ty, ruff | `make check-breaking` and the static lanes, and `make coverage-bed-unix` and `make coverage-bed-guests` when a changed script is one the bed half runs on (`BED_SCRIPTS`) |
 | `workflow` | every `.github/workflows/` file except `ci.yml`, each a row in `WORKFLOW_ROWS` (a new workflow needs one) | `make quick` over the test modules that read the workflows, `make quick-guards` for those in the `interpreter_agnostic` family | `make check-breaking` |
-| `escalate` | a conftest, `tests/_fixtures/`, the registry, a package `__init__`, a build file (`Makefile`, `noxfile.py`, `pyproject.toml`, CI's `ci.yml`, which decides what a pull request runs), three or more packages | the full gate, the bed lanes, plus `make quick-guards` (a build file or a `workflow` path in the diff) | `make check-breaking` and the static lanes, `make coverage-bed` and the bed lanes |
+| `escalate` | a conftest, `tests/_fixtures/`, the registry, a package `__init__`, a build file (`Makefile`, `noxfile.py`, `pyproject.toml`, CI's `ci.yml`, which decides what a pull request runs), three or more packages | the full gate, the bed lanes, plus `make quick-guards` (a build file or a `workflow` path in the diff) | `make check-breaking` and the static lanes, `make coverage-bed-unix` and `make coverage-bed-guests` and the bed lanes |
 | `full` | any path with no row | the full gate | as `escalate` |
 
 (the-always-lane)=
@@ -855,7 +855,7 @@ all count, so a module mixing hostless and bed tests is in the bed half); and
 when the oracle recorded a reason for the diff (an unreadable `pytestmark` or
 mark decorator, no surviving root, a package's test trees gone), the
 conservative fallback, printed under the tip as `(bed half: <reason>)`. A
-hostless unit-test change therefore does not select `make coverage-bed`.
+hostless unit-test change therefore does not select `make coverage-bed-unix` and `make coverage-bed-guests`.
 Neither does a change to any other script: what it can break, the pull
 request's CI can see. That includes `scripts/gate_tip.py`, the runner around
 the lanes, and the scripts that build the web bundle. A script with a row of
@@ -881,7 +881,7 @@ bed trees, which need the lab VMs: run them on the dev VM.
 (gate-stability-lanes)=
 
 **Stability lanes and the test-isolation guard (`nox-unit-repeat`).**
-A package's bed lane rides every tip whose diff touches the package, beside `make coverage-bed`: `make conformance-bed`
+A package's bed lane rides every tip whose diff touches the package, beside `make coverage-bed-unix` and `make coverage-bed-guests`: `make conformance-bed`
 for `src/otto/host/`, and a stability tier for `src/otto/link/`
 (`stability-unix`), `src/otto/tunnel/` (`stability-tunnel`) and
 `src/otto/console.py` (`stability-embedded`). The stability tiers have two more
@@ -1767,7 +1767,7 @@ what you want to exercise:
 | Unit + integration tiers (level) | `make coverage-integration` / `make nox-integration` | full lab |
 | No-testbed CI gate (tests/unit + no-VM e2e) | `make coverage-hostless` (pinned; the floor's by-hand certificate) / `make nox-hostless` (the three hostless sessions across their Pythons; no floor — see [the cross-Python matrix](architecture/testing.md#other-axes-typescript-doctests-cross-python)) | none |
 | Full coverage gate (all tiers, excludes `stability`) | `make coverage` | lab VMs |
-| The bed half of that gate (tests/integration plus the e2e tests marked `integration` or `embedded`), uninstrumented, pass/fail: every `BED_REACH` tip's lane, never a floor | `make coverage-bed` | lab VMs |
+| The bed half of that gate (tests/integration plus the e2e tests marked `integration` or `embedded`), uninstrumented, pass/fail: every `BED_REACH` tip's lane, never a floor | `make coverage-bed` (its [two halves](#the-bed-half-in-two-halves): `make coverage-bed-unix`, `make coverage-bed-guests`) | lab VMs |
 | Unix VMs, incl. multi-hop (resource) | `make coverage-unix` / `make nox-unix` | test1/test2/test3 |
 | Embedded / Zephyr (resource) | `make coverage-embedded` / `make nox-embedded` | zephyr VM |
 | Multi-hop only | `uv run pytest -m "hops and not stability"` | three VMs |
@@ -3101,7 +3101,7 @@ uv run python scripts/junit_durations.py --top 40 reports/junit/coverage-python/
 
 The suite's time splits by venue, and the split is what [the landing's
 tip](#gating-a-branch-before-it-lands) is built on: the pull request's CI runs
-the hostless half, and the tip runs the bed half (`make coverage-bed`). Of
+the hostless half, and the tip runs the bed half (`make coverage-bed-unix` and `make coverage-bed-guests`). Of
 `make coverage`'s 5,721 test-seconds on
 2026-11-01 (22,887 tests), `tests/unit` held 3,542 and everything outside it
 about 2,180, nearly all of it the bed half (the `tests/integration` tree and

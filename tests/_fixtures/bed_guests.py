@@ -29,9 +29,12 @@ One more rule, per module: a bed-half module whose string constants name a guest
 anywhere (a helper, a module constant) must mark at least one of its items, so a
 new module that reaches test4 through a helper does not pass unremarked.
 
-The residual gap, named: a test that reaches a guest only through a fixture or helper
-defined in ANOTHER module, under a name that spells no guest, is invisible here. It
-is not silent: on a slim bed it fails, loudly, since the guest is not there.
+The residual gaps, named: a test that reaches a guest only through a fixture, helper,
+class attribute or module constant that spells the guest elsewhere (another module,
+or a module where some other item is already marked) is invisible here, and so is a
+guest the lab file does not declare. None is silent: on a slim bed such a test fails,
+loudly, since the guest is not there. RFC 5737 addresses are no evidence (the guests
+sit there, but so do the addresses tests dial to reach nothing); names are.
 """
 
 from __future__ import annotations
@@ -39,6 +42,7 @@ from __future__ import annotations
 import ast
 import functools
 import inspect
+import ipaddress
 import re
 import textwrap
 from collections.abc import Iterable
@@ -60,25 +64,50 @@ carrying one is in neither half, so the guard leaves it to its own lane."""
 _NODEID_ID = re.compile(r"\[([^\[\]]*)\](?:@[^\[\]]*)?$")
 
 
+_DOCUMENTATION_NETS = tuple(
+    ipaddress.ip_network(net) for net in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")
+)
+"""RFC 5737's example ranges. The guests behind test1 and test4 sit there, and so do the
+throwaway addresses many tests dial to reach nothing, so an address there is no evidence."""
+
+
+def _is_evidence_address(value: str) -> bool:
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return not any(address in net for net in _DOCUMENTATION_NETS)
+
+
 @functools.cache
 def lab_guest_tokens(tech: str = "tech1") -> frozenset[str]:
-    """Return the names and addresses of every host *tech*'s lab file keeps out of `unix`."""
+    """Return the names of every host *tech*'s lab file keeps out of `unix`, and the
+    addresses of those reached on the lab network (test4's), not RFC 5737's."""
     from tests._fixtures.labdata import flat_hosts
 
     tokens: set[str] = set()
     for host in flat_hosts(tech, with_labs=True):
         if UNIX_LAB in host.get("labs", []):
             continue
-        for key in ("element", "name", "ip"):
+        for key in ("element", "name"):
             value = host.get(key)
             if isinstance(value, str) and value:
                 tokens.add(value)
+        ip = host.get("ip")
+        if isinstance(ip, str) and _is_evidence_address(ip):
+            tokens.add(ip)
     return frozenset(tokens)
 
 
-def _token_pattern(tokens: Iterable[str]) -> re.Pattern[str]:
+@functools.cache
+def _token_pattern(tokens: frozenset[str]) -> re.Pattern[str]:
     words = sorted(tokens, key=len, reverse=True)
     return re.compile(r"(?<![\w.])(?:" + "|".join(map(re.escape, words)) + r")(?![\w.])")
+
+
+def marks_of(item: Any) -> set[str]:
+    """The names of *item*'s marks: what `-m` reads (``keywords`` also holds node names)."""
+    return {mark.name for mark in item.iter_markers()}
 
 
 def _strings(node: ast.AST) -> Iterable[str]:
@@ -111,25 +140,33 @@ def _module_tree(path: Path) -> ast.Module | None:
         return None
 
 
-def _function_strings(item: Any) -> list[str]:
+def _function_strings(item: Any) -> tuple[str, ...]:
     function = getattr(item, "function", None)
     if function is None:
-        return []
+        return ()
+    return _strings_of_function(function)
+
+
+@functools.cache
+def _strings_of_function(function: Any) -> tuple[str, ...]:
+    """One parse per function, however many parametrized items share it."""
     try:
         source = textwrap.dedent(inspect.getsource(function))
         tree = ast.parse(source)
     except (OSError, TypeError, SyntaxError):
-        return []
-    return list(_strings(tree))
+        return ()
+    return tuple(_strings(tree))
 
 
 def item_evidence(item: Any, tokens: frozenset[str], guest_groups: frozenset[str]) -> str | None:
     """Return why *item* reaches a guest, or None when nothing it names is a guest's."""
+    pattern = _token_pattern(tokens)
     match = _NODEID_ID.search(item.nodeid)
     if match:
-        named = set(match.group(1).split("-")) & tokens
+        # whole components however they are joined: `-`, `:`, `[`; never inside a word
+        named = sorted(set(pattern.findall(match.group(1))))
         if named:
-            return f"its parameter id names {', '.join(sorted(named))}"
+            return f"its parameter id names {', '.join(named)}"
     groups = {
         (mark.args[:1] or (mark.kwargs.get("name"),))[0]
         for mark in item.iter_markers(name="xdist_group")
@@ -137,7 +174,6 @@ def item_evidence(item: Any, tokens: frozenset[str], guest_groups: frozenset[str
     held = groups & guest_groups
     if held:
         return f"it joins the guest xdist group {', '.join(sorted(held))}"
-    pattern = _token_pattern(tokens)
     for text in _function_strings(item):
         found = pattern.search(text)
         if found:
@@ -159,10 +195,10 @@ def _module_evidence(path: Path, tokens: frozenset[str]) -> str | None:
 
 def in_the_bed_half(item: Any) -> bool:
     """Whether *item* is in M_COVERAGE_BED: integration or embedded, and no excluded tier."""
-    keywords = item.keywords
-    if COVERAGE_EXCLUDED & set(keywords):
+    marks = marks_of(item)
+    if COVERAGE_EXCLUDED & marks:
         return False
-    return "integration" in keywords or "embedded" in keywords
+    return "integration" in marks or "embedded" in marks
 
 
 def guard(items: list[Any], extra_tokens: Iterable[str], guest_groups: Iterable[str]) -> list[str]:
@@ -176,13 +212,13 @@ def guard(items: list[Any], extra_tokens: Iterable[str], guest_groups: Iterable[
     by_module: dict[Path, list[Any]] = {}
     for item in bed:
         by_module.setdefault(Path(item.path), []).append(item)
-        if MARKS & set(item.keywords):
+        if MARKS & marks_of(item):
             continue
         why = item_evidence(item, tokens, groups)
         if why:
             problems.append(f"{item.nodeid}: {why}")
     for path, members in by_module.items():
-        if any(MARKS & set(item.keywords) for item in members):
+        if any(MARKS & marks_of(item) for item in members):
             continue
         named = _module_evidence(path, tokens)
         if named:

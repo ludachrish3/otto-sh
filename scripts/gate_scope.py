@@ -340,8 +340,8 @@ BED_LANES = {
     "console": [STABILITY_EMBEDDED],
 }
 """The lane lines a change to these sources adds to the tip and to a full commit column:
-`make coverage-bed` selects by tier, and a change to these packages is what the beds'
-own lanes exercise."""
+the bed half (`make coverage-bed-unix`, `make coverage-bed-guests`) selects by tier, and a
+change to these packages is what the beds' own lanes exercise."""
 BED_SCRIPTS = frozenset(
     {
         "scripts/_lab_document.py",
@@ -356,7 +356,7 @@ BED_SCRIPTS = frozenset(
         "scripts/regen_gcov_fixtures.py",
     }
 )
-"""The scripts the bed half runs on: a change to one sends the tip to `make coverage-bed`.
+"""The scripts the bed half runs on: a change to one sends the tip to the bed half.
 
 A script is here when a bed-half test module (`in_bed_half`) or a conftest above one
 imports it, directly or through other `tests` and `scripts` modules, or when every bed
@@ -364,7 +364,7 @@ lane's recipe runs it (the lease and the reap). The tests pin the set against th
 tree by following static absolute imports; a script a bed test reaches another way (a
 subprocess, a dynamic import) is listed here by hand.
 
-Any other script does not select `make coverage-bed`: what it can break, CI can see. That
+Any other script does not select the bed half: what it can break, CI can see. That
 includes the scripts that build the web bundle the lane depends on (`make web` runs in
 CI's own jobs). A script with a special row (the docs-capture scripts) still selects that
 row's bed lane."""
@@ -1451,7 +1451,7 @@ def static_reach(scope: Scope) -> bool:
 
 
 def bed_reach(scope: Scope) -> bool:
-    """Report whether the tip earns the bed half (`make coverage-bed`).
+    """Report whether the tip earns the bed half (`coverage-bed-unix`, `coverage-bed-guests`).
 
     A source or escalating change; a changed script the bed half runs on
     (:data:`BED_SCRIPTS`); a changed test module in the bed half; or any `full_at_commit`
