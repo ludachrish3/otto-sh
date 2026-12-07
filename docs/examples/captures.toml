@@ -57,8 +57,9 @@
 #
 # [ordered] -> sets = ["<project>", ...]: each project's captures form one
 #   ordered set, selected whole or not at all. Each is a project some capture
-#   runs. quickstart-shell and quickstart-kmod are two: in each, the build,
-#   test and coverage steps feed each other.
+#   runs, and its captures are all labless or none is, so --labless runs a set
+#   whole or not at all. quickstart-shell and quickstart-kmod are two: in each,
+#   the build, test and coverage steps feed each other.
 
 [snippets]
 # The docker host's private build cache records, one id per line, sorted, in
@@ -81,7 +82,7 @@ quickstart-embedded = "bed/quickstart-embedded"
 quickstart-docker = "bed/quickstart-docker"
 
 [ordered]
-sets = ["quickstart-shell", "quickstart-kmod", "quickstart-embedded", "quickstart-docker"]
+sets = ["quickstart-shell", "quickstart-kmod", "quickstart-embedded", "quickstart-docker", "agent-skills"]
 
 [leases]
 docker_host = ["quickstart-docker"]
@@ -97,6 +98,11 @@ id = "run-install-help"
 labless = true
 project = "getting-started"
 argv = ["{otto}", "run", "install", "--help"]
+
+[[capture]]
+id = "help-skill-install"
+labless = true
+argv = ["{otto}", "skill", "install", "--help"]
 
 [[capture]]
 id = "probe-test1"
@@ -1728,3 +1734,288 @@ record = false
 always = true
 env = { OTTO_COMPOSE_SUFFIX = "docs" }
 argv = ["{otto}", "--lab", "example_lab", "host", "docker-host", "exec", '''c=$(docker ps -aq --filter label=com.docker.compose.project=example_lab-quickstart-docs) && test -z "$c" && c=$(docker ps -aq --filter 'name=^/?quickstart-banner$') && test -z "$c" && n=$(docker network ls -q --filter label=com.docker.compose.project=example_lab-quickstart-docs) && test -z "$n" && i=$(docker image ls -q quickstart-runtime) && test -z "$i" && i=$(docker image ls -q quickstart-banner) && test -z "$i" && test ! -e /tmp/quickstart-docker && {snippet:docker_staging_root} && test ! -e "$s/example_lab-quickstart-docs" && test ! -e "$s/otto-quickstart-docker-docs" && a=$(docker image inspect -f '{{.Id}}' alpine:3.20) && b=$(cat /tmp/quickstart-docker-baseline/alpine) && test "$a" = "$b" && {snippet:private_cache_records} && d=$(printf '%s\n' "$k" | comm -13 /tmp/quickstart-docker-baseline/cache -) && test -z "$d" && rm -rf /tmp/quickstart-docker-baseline''']
+
+# ---- Agent skills (src/otto/.agents/skills) ----------------------------------
+# One ordered set against docs/examples/agent-skills, all labless: its tests and
+# instructions drive only the built-in `local` host. The skills generated from
+# these captures quote what a user sees. Each newcomer mistake runs in a copy of
+# its own under {tmp}, never the shared project copy, so it breaks nothing later.
+
+[[capture]]
+id = "skills-run-dry"
+labless = true
+project = "agent-skills"
+argv = ["{otto}", "--lab", "bench", "-n", "run", "acme-disk"]
+redact = [["\\d{8}_\\d{6}_\\d{3}", "<run>"]]
+
+[[capture]]
+id = "skills-list-hosts"
+labless = true
+project = "agent-skills"
+argv = ["{otto}", "--lab", "bench", "--list-hosts"]
+
+[[capture]]
+id = "skills-list-tests"
+labless = true
+project = "agent-skills"
+argv = ["{otto}", "test", "--list-tests"]
+
+# Random order, so the two tests' lines may come either way round.
+[[capture]]
+id = "skills-test-run"
+labless = true
+project = "agent-skills"
+unordered = true
+argv = ["{otto}", "--lab", "bench", "test", "--all"]
+redact = [
+    ["seed \\d+ \\(reproduce with --seed \\d+\\)", "seed <n> (reproduce with --seed <n>)"],
+    ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
+    ["=+ (\\d+ passed[^=\\n]*?) in [\\d.]+s =+", "=== \\1 in <t>s ==="],
+]
+
+[[capture]]
+id = "skills-run-help"
+labless = true
+project = "agent-skills"
+argv = ["{otto}", "run", "--help"]
+
+# The doctor validates a project that has every area `otto init --all` writes,
+# so it asks nothing: a copy of its own gains the schemas area first.
+[[capture]]
+id = "skills-init-doctor-copy"
+labless = true
+project = "agent-skills"
+record = false
+argv = ["cp", "-R", "{project}", "{tmp}/skills-doctor"]
+
+[[capture]]
+id = "skills-init-doctor-schemas"
+labless = true
+project = "agent-skills"
+record = false
+argv = ["{otto}", "init", "--schemas", "--path", "{tmp}/skills-doctor"]
+
+[[capture]]
+id = "skills-init-doctor"
+labless = true
+project = "agent-skills"
+argv = ["{otto}", "init", "--path", "{tmp}/skills-doctor"]
+
+# Mistake: OTTOPATH unset. otto never searches the current directory.
+[[capture]]
+id = "skills-mistake-no-project"
+labless = true
+project = "agent-skills"
+expect_exit = 1
+argv = ["env", "-u", "OTTOPATH", "{otto}", "--list-labs"]
+
+# Mistake: a lab file in the pre-v2 shape, hosts in a top-level array.
+[[capture]]
+id = "skills-mistake-old-hosts-array-copy"
+labless = true
+project = "agent-skills"
+record = false
+argv = ["cp", "-R", "{project}", "{tmp}/skills-old-hosts"]
+
+[[capture]]
+id = "skills-mistake-old-hosts-array-write"
+labless = true
+project = "agent-skills"
+record = false
+argv = ["{python}", "-c", "import sys; open(sys.argv[1], 'w').write(sys.argv[2])", "{tmp}/skills-old-hosts/lab_data/lab.json", '''{"labs": {"bench": {}}, "hosts": [{"element": "devbox", "labs": ["bench"], "ip": "10.0.0.5", "os_type": "unix"}]}
+''']
+
+[[capture]]
+id = "skills-mistake-old-hosts-array"
+labless = true
+project = "agent-skills"
+expect_exit = 1
+argv = ["env", "OTTOPATH={tmp}/skills-old-hosts", "{otto}", "--lab", "bench", "--list-hosts"]
+
+# Mistake: an instruction written as a plain `def`.
+[[capture]]
+id = "skills-mistake-sync-instruction-copy"
+labless = true
+project = "agent-skills"
+record = false
+argv = ["cp", "-R", "{project}", "{tmp}/skills-sync"]
+
+[[capture]]
+id = "skills-mistake-sync-instruction-write"
+labless = true
+project = "agent-skills"
+record = false
+argv = ["{python}", "-c", "import sys; open(sys.argv[1], 'a').write(sys.argv[2])", "{tmp}/skills-sync/pylib/acme_instructions/__init__.py", '''
+
+@instruction("acme-sync")
+def sync() -> None:
+    logger.info("not async")
+''']
+
+[[capture]]
+id = "skills-mistake-sync-instruction"
+labless = true
+project = "agent-skills"
+expect_exit = 1
+argv = ["env", "OTTOPATH={tmp}/skills-sync", "{otto}", "--lab", "bench", "run", "acme-disk"]
+
+# Mistake: an init module outside every `libs` directory (otto-projects).
+[[capture]]
+id = "skills-mistake-outside-libs-copy"
+labless = true
+project = "agent-skills"
+record = false
+argv = ["cp", "-R", "{project}", "{tmp}/skills-outside-libs"]
+
+[[capture]]
+id = "skills-mistake-outside-libs-write"
+labless = true
+project = "agent-skills"
+record = false
+argv = ["{python}", "-c", "import sys; root = sys.argv[1]; open(root + '/acme_more.py', 'w').write('import otto\\n'); p = root + '/.otto/settings.toml'; s = open(p).read(); open(p, 'w').write(s.replace('init = [\"acme_instructions\"]', 'init = [\"acme_instructions\", \"acme_more\"]', 1))", "{tmp}/skills-outside-libs"]
+
+[[capture]]
+id = "skills-mistake-outside-libs"
+labless = true
+project = "agent-skills"
+expect_exit = 1
+argv = ["env", "OTTOPATH={tmp}/skills-outside-libs", "{otto}", "--lab", "bench", "run", "acme-disk"]
+
+# A lab with a host on a non-default SSH port and a host behind a hop: it loads.
+[[capture]]
+id = "skills-hop-lab-copy"
+labless = true
+project = "agent-skills"
+record = false
+argv = ["cp", "-R", "{project}", "{tmp}/skills-hop"]
+
+[[capture]]
+id = "skills-hop-lab-write"
+labless = true
+project = "agent-skills"
+record = false
+argv = ["cp", "{tmp}/skills-hop/lab_more/lab.json", "{tmp}/skills-hop/lab_data/lab.json"]
+
+[[capture]]
+id = "skills-hop-lab"
+labless = true
+project = "agent-skills"
+argv = ["env", "OTTOPATH={tmp}/skills-hop", "{otto}", "--lab", "bench", "--show-lab"]
+
+# `otto skill install` and its --check (docs/setup/ai-agents.md), in a directory
+# of their own under {tmp} holding only an empty .otto/ (so the install has no
+# note to print): the .agents/ it writes never reaches the shared project copy
+# or a later capture.
+[[capture]]
+id = "skills-install"
+labless = true
+project = "agent-skills"
+mkdir = ["{tmp}/skills-install-demo/.otto"]
+argv = ["{otto}", "skill", "install", "--path", "{tmp}/skills-install-demo"]
+
+[[capture]]
+id = "skills-install-check-clean"
+labless = true
+project = "agent-skills"
+argv = ["{otto}", "skill", "install", "--check", "--path", "{tmp}/skills-install-demo"]
+
+# One skill removed and another changed, as a hand edit or an older otto's copy would.
+[[capture]]
+id = "skills-install-drift"
+labless = true
+project = "agent-skills"
+record = false
+argv = ["sh", "-c", "rm -r {tmp}/skills-install-demo/.agents/skills/otto-tests && echo x >> {tmp}/skills-install-demo/.agents/skills/otto-labs/SKILL.md"]
+
+[[capture]]
+id = "skills-install-check-drift"
+labless = true
+project = "agent-skills"
+expect_exit = 1
+argv = ["{otto}", "skill", "install", "--check", "--path", "{tmp}/skills-install-demo"]
+
+[[capture]]
+id = "skills-install-again"
+labless = true
+project = "agent-skills"
+argv = ["{otto}", "skill", "install", "--path", "{tmp}/skills-install-demo"]
+
+# `--claude` (docs/setup/ai-agents.md), in a directory of its own.
+[[capture]]
+id = "skills-install-claude"
+labless = true
+project = "agent-skills"
+mkdir = ["{tmp}/skills-install-claude-demo/.otto"]
+argv = ["{otto}", "skill", "install", "--claude", "--path", "{tmp}/skills-install-claude-demo"]
+
+# The skills' interpreter one-liner ("Where the reference is") through a link to
+# `otto`, as a uv tool or pipx install puts on PATH: it must find otto's package.
+# tests/unit/skill/test_skill_guards.py holds the skills' text to this one.
+[[capture]]
+id = "skills-interpreter-through-link"
+labless = true
+project = "agent-skills"
+record = false
+mkdir = ["{tmp}/skills-link-bin"]
+argv = ["sh", "-c", '''ln -sf {otto} {tmp}/skills-link-bin/otto && PATH={tmp}/skills-link-bin:/usr/bin:/bin && d=$("$(dirname "$(readlink -f "$(command -v otto)")")/python" -c "import otto, pathlib; print(pathlib.Path(otto.__file__).parent)") && test -f "$d/__init__.py"''']
+
+# The doctor as a check only (otto-projects): `yes n` declines every area it
+# offers to scaffold, so it exits 0 and writes nothing to a project that lacks one.
+[[capture]]
+id = "skills-init-check-only-copy"
+labless = true
+project = "agent-skills"
+record = false
+argv = ["cp", "-R", "{project}", "{tmp}/skills-check-only"]
+
+[[capture]]
+id = "skills-init-check-only"
+labless = true
+project = "agent-skills"
+record = false
+argv = ["sh", "-c", "yes n | {otto} init --path {tmp}/skills-check-only && test ! -e {tmp}/skills-check-only/.otto/schemas"]
+
+# Mistake: a key settings.toml does not know (`lib` for `libs`).
+[[capture]]
+id = "skills-mistake-unknown-key-copy"
+labless = true
+project = "agent-skills"
+record = false
+argv = ["cp", "-R", "{project}", "{tmp}/skills-unknown-key"]
+
+[[capture]]
+id = "skills-mistake-unknown-key-write"
+labless = true
+project = "agent-skills"
+record = false
+argv = ["{python}", "-c", "import sys; p = sys.argv[1]; s = open(p).read(); open(p, 'w').write(s.replace('libs = ', 'lib = ', 1))", "{tmp}/skills-unknown-key/.otto/settings.toml"]
+
+[[capture]]
+id = "skills-mistake-unknown-key"
+labless = true
+project = "agent-skills"
+expect_exit = 1
+argv = ["env", "OTTOPATH={tmp}/skills-unknown-key", "{otto}", "--list-labs"]
+
+# A probe that cannot connect (otto-labs): a host on 127.0.0.1 whose every
+# port is 9, which nothing serves, so each dial is refused at once.
+[[capture]]
+id = "skills-probe-unreachable-copy"
+labless = true
+project = "agent-skills"
+record = false
+argv = ["cp", "-R", "{project}", "{tmp}/skills-probe"]
+
+[[capture]]
+id = "skills-probe-unreachable-write"
+labless = true
+project = "agent-skills"
+record = false
+argv = ["{python}", "-c", "import sys; open(sys.argv[1], 'w').write(sys.argv[2])", "{tmp}/skills-probe/lab_data/lab.json", '''{"labs": {"bench": {}}, "elements": [{"name": "devbox", "labs": ["bench"], "hosts": [{"ip": "127.0.0.1", "os_type": "unix", "creds": [{"login": "dev", "password": "secret"}], "ssh_options": {"port": 9}, "telnet_options": {"port": 9}, "ftp_options": {"port": 9}, "snmp": {"port": 9}}]}]}
+''']
+
+[[capture]]
+id = "skills-probe-unreachable"
+labless = true
+project = "agent-skills"
+argv = ["env", "OTTOPATH={tmp}/skills-probe", "{otto}", "--lab", "bench", "host", "devbox", "probe"]

@@ -90,13 +90,19 @@ def write_sshd_config(
     authorized_keys: Path,
     user: str,
     session_env: "dict[str, str] | None" = None,
+    force_command: "str | None" = None,
 ) -> Path:
     """Write a minimal non-root sshd config (pubkey only, loopback only).
 
     *session_env* is set in every session the daemon starts (``SetEnv``,
-    which sshd applies after its own default ``PATH``).
+    which sshd applies after its own default ``PATH``). *force_command*, when
+    given, runs instead of every session's own command (``ForceCommand``; the
+    original is in ``$SSH_ORIGINAL_COMMAND``): the agent-skill eval confines
+    each session with it.
     """
     set_env = "".join(f'SetEnv {name}="{value}"\n' for name, value in (session_env or {}).items())
+    if force_command is not None:
+        set_env += f"ForceCommand {force_command}\n"
     cfg_path.write_text(
         f"""\
 ListenAddress 127.0.0.1:{port}
@@ -199,7 +205,10 @@ class LoopbackEndpoint:
 
 @contextlib.contextmanager
 def loopback_sshd(
-    root: Path, *, session_env: "dict[str, str] | None" = None
+    root: Path,
+    *,
+    session_env: "dict[str, str] | None" = None,
+    force_command: "str | None" = None,
 ) -> Iterator[LoopbackEndpoint]:
     """Keys, a reserved port, a config and a running sshd under *root*; torn down on exit.
 
@@ -207,7 +216,8 @@ def loopback_sshd(
     chaos lane's target, the hermetic conformance cell, the docker e2e
     parent). The port stays reserved (:func:`tests._fixtures.ports.reserved_port`)
     until sshd has stopped, so no other worker can be handed it while this
-    daemon may still hold it. *session_env* is :func:`write_sshd_config`'s.
+    daemon may still hold it. *session_env* and *force_command* are
+    :func:`write_sshd_config`'s.
     """
     host_key, client_key = generate_keypairs(root / "keys")
     with reserved_port() as port:
@@ -218,6 +228,7 @@ def loopback_sshd(
             authorized_keys=root / "keys" / "authorized_keys",
             user=getpass.getuser(),
             session_env=session_env,
+            force_command=force_command,
         )
         sshd = LoopbackSshd(config, root / "sshd.log")
         sshd.start(port)

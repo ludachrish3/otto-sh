@@ -506,3 +506,26 @@ replace = 'version = "{new_version}"'
 filename = "uv.lock"
 search = "name = \"otto-sh\"\nversion = \"{current_version}\""
 replace = "name = \"otto-sh\"\nversion = \"{new_version}\""
+
+# The bundled agent skills stamp the otto version they were generated with
+# (scripts/gen_agent_skills.py); bump it with the release so the drift guard
+# (tests/unit/skill/test_skill_guards.py) stays green.
+[[tool.bumpversion.files]]
+filename = "src/otto/.agents/skills/otto-instructions/SKILL.md"
+search = 'otto_version: "{current_version}"'
+replace = 'otto_version: "{new_version}"'
+
+[[tool.bumpversion.files]]
+filename = "src/otto/.agents/skills/otto-projects/SKILL.md"
+search = 'otto_version: "{current_version}"'
+replace = 'otto_version: "{new_version}"'
+
+[[tool.bumpversion.files]]
+filename = "src/otto/.agents/skills/otto-labs/SKILL.md"
+search = 'otto_version: "{current_version}"'
+replace = 'otto_version: "{new_version}"'
+
+[[tool.bumpversion.files]]
+filename = "src/otto/.agents/skills/otto-tests/SKILL.md"
+search = 'otto_version: "{current_version}"'
+replace = 'otto_version: "{new_version}"'

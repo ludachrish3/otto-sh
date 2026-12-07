@@ -1,0 +1,16 @@
+$ otto --lab bench test --all
+INFO     fleet of interest: 1 of 2 lab hosts (1 project(s), 0 excluded)
+INFO     random test order, seed <n> (reproduce with --seed <n>)
+======================================= test session starts ========================================
+INFO     @localhost   | echo ready
+INFO     @localhost > | ready
+INFO     === test_shell_answers ===
+INFO     @localhost   | true
+INFO     === test_the_mount_is_a_directory ===
+INFO     @localhost   | test -d /
+INFO     === test_parse_df_reads_back_what_df_prints ===
+
+------------- generated xml file: /tmp/otto-gs/xdir/test/<run>/junit.xml -------------
+=== 3 passed in <t>s ===
+
+Output directory: /tmp/otto-gs/xdir/test/<run>

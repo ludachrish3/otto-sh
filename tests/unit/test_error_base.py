@@ -33,6 +33,7 @@ import builtins
 
 import pytest
 
+from otto._agent_skills import SkillInstallError
 from otto.bootstrap import BootstrapError, DependencyError, ProjectScopeError
 from otto.check.errors import CheckCommandFailedError, CheckHostUnreachableError
 from otto.config.coverage_settings import CoverageConfigError
@@ -360,6 +361,7 @@ CASES: list[tuple[type[BaseException], type[BaseException]]] = [
     (RegistrationRefused, ValueError),
     (DuplicateRegistration, ValueError),
     (IncompleteRegistration, ValueError),
+    (SkillInstallError, Exception),
 ]
 
 
@@ -475,6 +477,10 @@ DELIBERATELY_ROOTLESS: frozenset[type[BaseException]] = frozenset(
         # a lab's power controller is otto's own concept, like the backends
         # above; the construction error beneath keeps ValueError.
         PowerControlError,
+        # An agent-skills install or check that refuses (a foreign skill, a
+        # symlinked parent, no symlink support): otto's own policy over the
+        # files it ships, never a stdlib error a caller was already catching.
+        SkillInstallError,
     }
 )
 

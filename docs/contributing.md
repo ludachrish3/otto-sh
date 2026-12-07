@@ -2537,6 +2537,33 @@ renders the `jsonnet` blocks the reference pages mark
 `<!-- template: <name> -->` (and the source table marked
 `<!-- template-source: <name> -->`) against `goldens/pages/<name>.json`.
 
+### Agent skills are generated
+
+The four skills under `src/otto/.agents/skills/` are generated: edit their
+templates in `scripts/agent_skills/` (and the guards in
+`scripts/agent_skills/facts.toml`), never a `SKILL.md`.
+`scripts/gen_agent_skills.py` expands the templates from the docs' captures,
+example files and fragments (`docs/examples/agent-skills/`), so:
+
+- After you edit a capture, an example file or a fragment a skill uses, or
+  refresh the captures, run `make agent-skills` and commit the regenerated
+  `SKILL.md` files. Check that each `lines=A-B` excerpt still shows what the
+  skill means: its `[[excerpt]]` anchors in `facts.toml` fail
+  `tests/unit/skill/test_skill_guards.py` when the lines move.
+- After you edit a docs section that a `<!-- skill:derived DOC#ANCHOR -->`
+  block summarises, re-read the skill's summary against the new section and
+  update it if what it says changed, then run
+  `uv run python scripts/gen_agent_skills.py --stamp` to record the section's
+  new hash.
+
+When a skill is out of date, `make docs-lint` fails with
+`stale: src/otto/.agents/skills/<name>/SKILL.md (run make agent-skills)`. When
+a summarised section changed, generation stops with `error:
+scripts/agent_skills/<name>.md:<line>: docs section <DOC#ANCHOR> changed (sha
+<new>, stamped <old>); review the summary, then run gen_agent_skills.py
+--stamp`, and `test_derived_blocks_current` fails with `<name>.md: <DOC#ANCHOR>
+changed; review the summary, then python scripts/gen_agent_skills.py --stamp`.
+
 ### Configuration and host pages
 
 Parts of the Configuration tree and the host pages are tied to the code or to

@@ -29,8 +29,8 @@ same name, otto reports the clash
 A class can name only some commands
 instead ([Naming commands](options-advanced.md#naming-commands)).
 
-Put the class in your project's **init module**, which otto imports at
-startup for every command.
+```{include} ../examples/agent-skills/fragments/options-rule.md
+```
 
 - In a project made by `otto init`, the init module is
   `pylib/<name>_instructions/__init__.py`, where `<name>` is the project's name

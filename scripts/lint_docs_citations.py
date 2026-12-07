@@ -198,6 +198,7 @@ EXEMPT: dict[str, Exemption] = {}
 GENERIC_TARGETS = frozenset({"all", "build", "check", "clean", "dev", "format", "help", "lint"})
 MAINTAINER_TARGETS = frozenset(
     {
+        "agent-skills",
         "api-snapshot",
         "api-surface-report",
         "bed-lease",

@@ -1,0 +1,17 @@
+$ otto skill install --help
+
+ Usage: otto skill install [OPTIONS]
+
+ Copy otto's agent skills into .agents/skills/ under the project root.
+
+ Each skill is reported as installed, upgraded (it differed from this otto's
+ version) or unchanged. Anything in the way that otto did not install, such
+ as a skill of your own with the same name, is refused before anything is
+ written.
+
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --claude          <bool>  Also link each skill into .claude/skills/, where Claude Code looks.    │
+│ --path            <dir>   Project root to operate on. [default: .]                               │
+│ --check           <bool>  Write nothing; exit 1 naming each skill (or link) that differs.        │
+│ --help    -h      <bool>  Show this message and exit.                                            │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

@@ -1,0 +1,3 @@
+$ env OTTOPATH=/tmp/otto-gs/skills-unknown-key otto --list-labs
+warning: project root /tmp/otto-gs/skills-unknown-key: failed to load .otto/settings.toml: lib: Extra inputs are not permitted [type=extra_forbidden]
+error: no otto project found: none of the OTTOPATH roots loaded as a project (/tmp/otto-gs/skills-unknown-key); see the warnings above for why

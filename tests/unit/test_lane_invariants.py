@@ -2627,6 +2627,8 @@ HOSTLESS_TARGETS = [
     "docs-prose",
     "docs-inventories",
     "docs-media",
+    # expands scripts/agent_skills into the bundled skills; reads the tree only
+    "agent-skills",
     # renders the committed netcat compatibility page from the bed table; opens no host
     "netcat-compatibility",
     "doctest",

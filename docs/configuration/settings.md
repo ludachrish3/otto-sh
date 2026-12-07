@@ -149,27 +149,8 @@ version
   the `[lab]` table holds nothing but `sources`.  See {doc}`host-sources` for
   the full treatment.
 
-libs
-: List of Python package directories to add to `sys.path` at startup.
-  This is where you put your instruction modules, shared options, and helper
-  libraries.  Defaults to `[]`.
-
-tests
-: The project's test directories.  `otto test` hands them to pytest, one session
-  per project, and pytest collects them the way it always does: `test_*.py` files
-  at any depth, each directory's `conftest.py`, `norecursedirs` honored.  otto
-  imports test files only inside a pytest session: `otto test`'s own, and the
-  background collection that fills test-name completion.  No other command
-  imports them, so a test file or conftest may not register anything;
-  registrations belong in `init`.  Defaults to `[]`.  See
-  {doc}`../cli/test/index`.
-
-init
-: List of Python module names (dot-separated) to import at startup.  Use
-  this to register instructions (`@instruction()`) and shared option classes.
-  These modules must be importable from a `libs` directory or `sys.path`.
-  Defaults to `[]`; omitted or `[]` means the project has no init modules, which
-  is legitimate (`otto init` reports the instructions area as not present).
+```{include} ../examples/agent-skills/fragments/settings-fields.md
+```
 
 (settings-halt-install-on-failure)=
 `halt_install_on_failure`

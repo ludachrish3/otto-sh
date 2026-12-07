@@ -67,6 +67,8 @@ docs/release-notes/
 
 # Superpowers SDD scratch (task briefs, reports, diffs, progress ledger)
 .superpowers/
+# scripts/agent_skill_eval.py's sessions
+/.agent-skill-eval/
 
 # Generated JSON Schema (otto schema export default output), EXCEPT the two
 # support-matrix files, which spec 2026-08-22 §4/§5 name at this path and which

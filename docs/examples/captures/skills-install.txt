@@ -1,0 +1,6 @@
+$ otto skill install --path /tmp/otto-gs/skills-install-demo
+installed  otto-instructions
+installed  otto-labs
+installed  otto-projects
+installed  otto-tests
+For agents that load no skills on their own, add to their instructions: for otto work, read .agents/skills/<name>/SKILL.md

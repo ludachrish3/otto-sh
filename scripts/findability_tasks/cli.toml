@@ -192,3 +192,9 @@ id = "impair-management-interface"
 ask = "I want to add packet loss on the only network interface of a lab host, the one otto logs in through. Will otto lose the host, and what traffic stays unaffected?"
 answers = ["cli/link/safety"]
 source = "a task for #596: an interface otto depends on is impaired behind a guard"
+
+[[task]]
+id = "skill-install-check"
+ask = "How do I check in CI that my project's otto agent skills match the installed otto?"
+answers = ["cli/skill", "setup/ai-agents"]
+source = "#970"

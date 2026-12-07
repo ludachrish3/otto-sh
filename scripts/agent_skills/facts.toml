@@ -1,0 +1,515 @@
+# The docs-only facts each agent skill carries (design: "The docs-only facts each job
+# carries"), so a later trim cannot drop one silently.
+#
+# Each [[fact]]: `id` (the template's <!-- skill:fact ID --> marker), `skill` (the
+# skill, or "preamble" for all four), `text` (the fact), `source` (where its wording
+# comes from: fragment:NAME, capture:ID, derived:DOCPATH#ANCHOR, or "template" for the
+# template's own text, the paragraph after the marker), and `must_contain`
+# (a short literal that block holds and the generated SKILL.md must carry).
+# tests/unit/skill/test_skill_guards.py checks every entry.
+#
+# Each [[excerpt]] anchors one `lines=A-B` directive, so a capture refresh or an
+# example edit that moves the lines fails a guard instead of shifting the excerpt:
+# `skill` (the template, or "preamble"), `directive` (the directive's words after
+# `skill:`, exactly), `first` and `last` (literals the first and the last picked
+# line each hold) and, optionally, `contains` (a literal some picked line holds).
+# Every `lines=` directive needs exactly one entry.
+
+# ── preamble (every skill) ───────────────────────────────────────────────────
+
+[[fact]]
+id = "preamble-ottopath"
+skill = "preamble"
+text = "otto finds a project only through OTTOPATH, never the current directory"
+source = "capture:skills-mistake-no-project"
+must_contain = "no otto project found"
+
+[[fact]]
+id = "preamble-global-options"
+skill = "preamble"
+text = "global options go before the verb: otto --lab L -n run name"
+source = "derived:docs/cli/global-options.md#global-options"
+must_contain = "before the verb"
+
+[[fact]]
+id = "preamble-init-registers"
+skill = "preamble"
+text = "registrations happen only in the init modules settings.toml lists, importable from libs"
+source = "derived:docs/configuration/settings.md#what-happens-at-startup"
+must_contain = "registers nothing"
+
+[[fact]]
+id = "preamble-lab-patterns"
+skill = "preamble"
+text = "a lab comes through [[lab.sources]]; with [project] lab_patterns its name must match them"
+source = "derived:docs/configuration/settings.md#field-reference"
+must_contain = "lab_patterns"
+
+# ── otto-instructions ────────────────────────────────────────────────────────
+
+[[fact]]
+id = "async-def"
+skill = "otto-instructions"
+text = "an instruction is async def; a plain def is a TypeError"
+source = "capture:skills-mistake-sync-instruction"
+must_contain = "must be `async def`"
+
+[[fact]]
+id = "no-blocking"
+skill = "otto-instructions"
+text = "an instruction must not block: local blocking work goes in asyncio.to_thread"
+source = "derived:docs/setup/writing-instructions.md#defining-an-instruction"
+must_contain = "asyncio.to_thread"
+
+[[fact]]
+id = "result-exit-code"
+skill = "otto-instructions"
+text = "returning a Result or None sets the exit code"
+source = "derived:docs/setup/writing-instructions.md#defining-an-instruction"
+must_contain = "sets the exit code"
+
+[[fact]]
+id = "host-accessors"
+skill = "otto-instructions"
+text = "hosts come from otto.lab through all_hosts(filter=) and get_host(id)"
+source = "derived:docs/setup/writing-instructions.md#accessing-hosts"
+must_contain = "all_hosts(filter="
+
+[[fact]]
+id = "local-not-in-fleet"
+skill = "otto-instructions"
+text = "local is not in the fleet helpers unless include_local=True"
+source = "derived:docs/setup/selecting-hosts.md#what-the-fleet-holds"
+must_contain = "include_local=True"
+
+[[fact]]
+id = "empty-walk"
+skill = "otto-instructions"
+text = "a selection that matches nothing yields no hosts; allow_empty=False raises EmptySelectionError"
+source = "derived:docs/setup/selecting-hosts.md#allow-empty"
+must_contain = "EmptySelectionError"
+
+[[fact]]
+id = "run-vs-exec"
+skill = "otto-instructions"
+text = "run is the persistent shell; exec is independent and safe to gather"
+source = "derived:docs/extend/async-patterns.md#when-to-use-run-vs-exec"
+must_contain = "asyncio.gather"
+
+[[fact]]
+id = "result-only-truthiness"
+skill = "otto-instructions"
+text = "a result's .only.output, and truthiness is success"
+source = "derived:docs/overview.md#results"
+must_contain = "if not result"
+
+[[fact]]
+id = "options-three-ways"
+skill = "otto-instructions"
+text = "the three ways options reach an instruction, and ctx.options(Cls)"
+source = "derived:docs/setup/writing-instructions.md#options"
+must_contain = "ctx.options("
+
+[[fact]]
+id = "flag-names"
+skill = "otto-instructions"
+text = "a parameter show_env is the flag --show-env"
+source = "derived:docs/setup/options-classes.md#a-project-wide-option"
+must_contain = "--show-env"
+
+# ── otto-projects ────────────────────────────────────────────────────────────
+
+[[fact]]
+id = "name-version-required"
+skill = "otto-projects"
+text = "name and version are required"
+source = "derived:docs/configuration/settings.md#field-reference"
+must_contain = "`name` and `version` are required"
+
+[[fact]]
+id = "libs-tests-init"
+skill = "otto-projects"
+text = "libs, tests and init: what each holds"
+source = "fragment:settings-fields"
+must_contain = "sys.path"
+
+[[fact]]
+id = "tests-cannot-register"
+skill = "otto-projects"
+text = "test files and conftest.py cannot register anything"
+source = "fragment:settings-fields"
+must_contain = "may not register anything"
+
+[[fact]]
+id = "relative-paths"
+skill = "otto-projects"
+text = "relative paths resolve against the project root"
+source = "derived:docs/configuration/settings.md#path-resolution"
+must_contain = "resolves against the project root"
+
+[[fact]]
+id = "startup-order"
+skill = "otto-projects"
+text = "the startup order: OTTOPATH, settings, libs and init, then the lab"
+source = "derived:docs/configuration/settings.md#what-happens-at-startup"
+must_contain = "then loads the lab"
+
+[[fact]]
+id = "project-scope"
+skill = "otto-projects"
+text = "[project] lab_patterns and host_patterns"
+source = "derived:docs/configuration/settings.md#field-reference"
+must_contain = "host_patterns"
+
+[[fact]]
+id = "two-clones"
+skill = "otto-projects"
+text = "two clones of one project are refused"
+source = "derived:docs/overview.md#projects-project-roots-and-ottopath"
+must_contain = "two clones"
+
+[[fact]]
+id = "user-settings"
+skill = "otto-projects"
+text = "the user-level ~/.otto/settings.toml and key = sources"
+source = "derived:docs/configuration/settings.md#user-level-settings"
+must_contain = "key = "
+
+[[fact]]
+id = "ottopath-rule"
+skill = "otto-projects"
+text = "OTTOPATH lists project roots; the current directory is never searched"
+source = "fragment:ottopath"
+must_contain = "never searched"
+
+[[fact]]
+id = "unknown-key"
+skill = "otto-projects"
+text = "a key settings.toml does not know stops the project loading"
+source = "capture:skills-mistake-unknown-key"
+must_contain = "Extra inputs are not permitted"
+
+# ── otto-labs ────────────────────────────────────────────────────────────────
+
+[[fact]]
+id = "labs-table"
+skill = "otto-labs"
+text = "a lab exists only if it is in the labs table"
+source = "derived:docs/configuration/lab-config.md#a-minimal-lab"
+must_contain = "`labs` table"
+
+[[fact]]
+id = "element-host-id"
+skill = "otto-labs"
+text = "elements contain hosts, and a host's id comes from its element"
+source = "derived:docs/configuration/lab-config.md#a-minimal-lab"
+must_contain = "element's name"
+
+[[fact]]
+id = "probe-pin"
+skill = "otto-labs"
+text = "probe a Unix host, then paste the pin it prints into its entry"
+source = "derived:docs/configuration/lab-config.md#a-minimal-lab"
+must_contain = "host devbox probe"
+
+[[fact]]
+id = "minimal-lab"
+skill = "otto-labs"
+text = "the minimal lab file: one lab, one element, one host"
+source = "fragment:minimal-lab"
+must_contain = "\"elements\""
+
+[[fact]]
+id = "old-hosts-array"
+skill = "otto-labs"
+text = "a top-level hosts array is the old shape"
+source = "capture:skills-mistake-old-hosts-array"
+must_contain = "top-level 'hosts' has moved"
+
+[[fact]]
+id = "lab-source"
+skill = "otto-labs"
+text = "the minimal [[lab.sources]] snippet"
+source = "fragment:lab-source"
+must_contain = "[[lab.sources]]"
+
+[[fact]]
+id = "list-hosts"
+skill = "otto-labs"
+text = "--list-labs, --lab L --list-hosts, --show-lab"
+source = "capture:skills-list-hosts"
+must_contain = "--list-hosts"
+
+[[fact]]
+id = "hop"
+skill = "otto-labs"
+text = "a hop: reaching a host through another"
+source = "derived:docs/configuration/lab/hops-and-embedded.md#hops"
+must_contain = "\"hop\""
+
+[[fact]]
+id = "combine-labs"
+skill = "otto-labs"
+text = "combining labs with +"
+source = "derived:docs/overview.md#labs"
+must_contain = "--lab bench+rig"
+
+[[fact]]
+id = "lab-patterns-inactive"
+skill = "otto-labs"
+text = "a lab name that matches no lab_patterns leaves the project inactive"
+source = "derived:docs/configuration/lab/project-scope.md#project-scope-active"
+must_contain = "inactive"
+
+[[fact]]
+id = "jsonnet"
+skill = "otto-labs"
+text = "Jsonnet in one line"
+source = "derived:docs/configuration/lab/templating.md#lab-templating"
+must_contain = "backend = \"jsonnet\""
+
+[[fact]]
+id = "probe-failure"
+skill = "otto-labs"
+text = "a probe that cannot connect still exits 0; its ssh row says why"
+source = "capture:skills-probe-unreachable"
+must_contain = "connection refused"
+
+# ── otto-tests ───────────────────────────────────────────────────────────────
+
+[[fact]]
+id = "no-asyncio-marker"
+skill = "otto-tests"
+text = "no asyncio marker is needed"
+source = "derived:docs/setup/test-reference.md#event-loops"
+must_contain = "@pytest.mark.asyncio"
+
+[[fact]]
+id = "fixtures"
+skill = "otto-tests"
+text = "the fixtures ctx, module_dir, test_dir, expect, monitor"
+source = "derived:docs/setup/test-reference.md#what-every-test-gets"
+must_contain = "module_dir"
+
+[[fact]]
+id = "hosts-not-from-ctx"
+skill = "otto-tests"
+text = "hosts do not come from ctx"
+source = "derived:docs/setup/writing-tests.md#hosts-in-a-test"
+must_contain = "not from `ctx`"
+
+[[fact]]
+id = "options-in-init"
+skill = "otto-tests"
+text = "an options class lives in an init module"
+source = "fragment:options-rule"
+must_contain = "init module"
+
+[[fact]]
+id = "bare-test-runs-nothing"
+skill = "otto-tests"
+text = "a bare otto test runs nothing: names, -m or --all"
+source = "derived:docs/cli/test/index.md#run-every-test"
+must_contain = "runs nothing"
+
+[[fact]]
+id = "list-tests-no-lab"
+skill = "otto-tests"
+text = "--list-tests needs no lab"
+source = "capture:skills-list-tests"
+must_contain = "no lab selected"
+
+[[fact]]
+id = "random-seed"
+skill = "otto-tests"
+text = "the order is random and --seed reproduces it"
+source = "capture:skills-test-run"
+must_contain = "reproduce with --seed"
+
+[[fact]]
+id = "async-fixtures"
+skill = "otto-tests"
+text = "async fixtures use pytest_asyncio.fixture"
+source = "derived:docs/setup/writing-tests.md#setup-and-teardown-as-fixtures"
+must_contain = "pytest_asyncio.fixture"
+
+[[fact]]
+id = "classmethod-fixture"
+skill = "otto-tests"
+text = "a class-scoped fixture on a class is a @classmethod"
+source = "derived:docs/setup/writing-tests.md#setup-and-teardown-as-fixtures"
+must_contain = "@classmethod"
+
+# The Hypothesis section's wording is the template's own (no docs page carries it).
+
+[[fact]]
+id = "hypothesis-boundary"
+skill = "otto-tests"
+text = "no @given on a test that drives a host; property tests are for host-free logic"
+source = "template"
+must_contain = "Never put `@given`"
+
+[[fact]]
+id = "hypothesis-check-first"
+skill = "otto-tests"
+text = "check that Hypothesis imports first: otto does not install it, and installing it is the user's call"
+source = "template"
+must_contain = "import hypothesis"
+
+[[fact]]
+id = "hypothesis-fallback"
+skill = "otto-tests"
+text = "without Hypothesis, one parametrized test over chosen edge cases, never a random loop"
+source = "template"
+must_contain = "@pytest.mark.parametrize"
+
+[[fact]]
+id = "hypothesis-property-first"
+skill = "otto-tests"
+text = "for a pure function (an output parser, an options validation), write a property test first, not hand-picked examples"
+source = "template"
+must_contain = "write a property test first"
+
+[[fact]]
+id = "hypothesis-no-self-install"
+skill = "otto-tests"
+text = "when Hypothesis is missing, never install it: a dependency is the user's decision"
+source = "template"
+must_contain = "do not install it yourself"
+
+[[fact]]
+id = "hypothesis-no-random-loop"
+skill = "otto-tests"
+text = "the fallback is not a loop over random: no shrinking, no saved failing example"
+source = "template"
+must_contain = "Not a loop over `random`"
+
+[[fact]]
+id = "hypothesis-say-missing"
+skill = "otto-tests"
+text = "the answer says Hypothesis is missing and the test is a parametrized stand-in"
+source = "template"
+must_contain = "Say in your answer that Hypothesis is missing"
+
+[[fact]]
+id = "hypothesis-fixture-health-check"
+skill = "otto-tests"
+text = "a per-test fixture in a @given test fails the function_scoped_fixture health check"
+source = "template"
+must_contain = "function_scoped_fixture"
+
+[[fact]]
+id = "hypothesis-database"
+skill = "otto-tests"
+text = "a failing example is saved in .hypothesis/ and replayed; --seed does not reproduce it"
+source = "template"
+must_contain = "saves each failing example in `.hypothesis/`"
+
+[[fact]]
+id = "hypothesis-no-retry"
+skill = "otto-tests"
+text = "no retry marker on a property: a failure is a real counterexample"
+source = "template"
+must_contain = "@pytest.mark.retry"
+
+[[fact]]
+id = "hypothesis-special-characters"
+skill = "otto-tests"
+text = "a strategy must hit the format's special characters, and the property must fail every run on broken code"
+source = "template"
+must_contain = "never hits the special characters"
+
+[[fact]]
+id = "hypothesis-strategies"
+skill = "otto-tests"
+text = "the table of strategies that cover most needs"
+source = "template"
+must_contain = "`st.from_regex(r\"...\", fullmatch=True)`"
+
+# ── excerpts: every lines=A-B directive, anchored ──────────────────────────────
+
+[[excerpt]]
+skill = "otto-instructions"
+directive = "file docs/examples/agent-skills/.otto/settings.toml lines=1-6"
+first = "name = \"acme\""
+last = "init = [\"acme_instructions\"]"
+
+[[excerpt]]
+skill = "otto-instructions"
+directive = "capture skills-mistake-sync-instruction lines=2-3"
+first = "failed to load acme_instructions: TypeError"
+last = "Cannot run commands while a project fails to load"
+
+[[excerpt]]
+skill = "otto-instructions"
+directive = "capture skills-run-help lines=29-30"
+first = "│ acme-disk "
+last = "│ acme-hello "
+
+[[excerpt]]
+skill = "otto-projects"
+directive = "capture skills-mistake-unknown-key lines=2-3"
+first = "failed to load .otto/settings.toml: lib:"
+last = "error: no otto project found"
+
+[[excerpt]]
+skill = "otto-projects"
+directive = "capture skills-mistake-outside-libs lines=2-3"
+first = "failed to load acme_more: ModuleNotFoundError"
+last = "Cannot run commands while a project fails to load"
+
+[[excerpt]]
+skill = "otto-projects"
+directive = "capture skills-init-doctor lines=1-13"
+first = "$ otto init --path"
+last = "└───"
+
+[[excerpt]]
+skill = "otto-projects"
+directive = "capture skills-run-help lines=29-30"
+first = "│ acme-disk "
+last = "│ acme-hello "
+
+[[excerpt]]
+skill = "otto-labs"
+directive = "capture skills-mistake-old-hosts-array lines=1-2"
+first = "--list-hosts"
+last = "top-level 'hosts' has moved"
+
+[[excerpt]]
+skill = "otto-labs"
+directive = "file docs/examples/agent-skills/lab_more/lab.json lines=15-26"
+first = "        {"
+last = "        },"
+contains = "\"name\": \"sshbox\""
+
+[[excerpt]]
+skill = "otto-labs"
+directive = "file docs/examples/agent-skills/lab_more/lab.json lines=27-38"
+first = "        {"
+last = "        }"
+contains = "\"name\": \"board1\""
+
+[[excerpt]]
+skill = "otto-labs"
+directive = "capture skills-hop-lab lines=11-13"
+first = "board1  UnixHost"
+last = "transports: ssh, scp"
+
+[[excerpt]]
+skill = "otto-labs"
+directive = "capture skills-probe-unreachable lines=37-40"
+first = "╭──"
+last = "│ ssh "
+
+[[excerpt]]
+skill = "otto-tests"
+directive = "file docs/examples/agent-skills/pylib/acme_instructions/options.py lines=10-14"
+first = "@otto.options(verbs="
+last = "--acme-mount"
+
+[[excerpt]]
+skill = "otto-tests"
+directive = "file docs/examples/agent-skills/pylib/acme/parse.py lines=6-22"
+first = "@dataclass(frozen=True)"
+last = "    return rows"

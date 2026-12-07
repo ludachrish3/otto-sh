@@ -130,7 +130,9 @@ layer = "entry"
 # cov_report_dir). Function-local, like otto.labs.
 # otto.console: print_literal, the one "print this exactly" decision for paths,
 # ids and argvs. Function-local, so no verb's `--help` loads rich.console.
-depends_on = ["otto._shim_complete", "otto.invocation", "otto.instruction_catalog", "otto.instructions", "otto.registry", "otto.logger", "otto.link", "otto.link.params", "otto.reservations", "otto.coverage", "otto.tunnel", "otto.utils", "otto.models", "otto.bootstrap", "otto.suite", "otto.monitor", "otto.host", "otto.docker", "otto.config", "otto.inventory", "otto.labs", "otto.kmodcov", "otto.coverage.embedded_gcov", "otto.params", "otto.version", "otto.result", "otto.lifecycle", "otto.run_context", "otto.errors", "otto.check", "otto.project", "otto.init", "otto.env", "otto.session.activation", "otto.session.dependencies", "otto.session.errors", "otto.session.lab", "otto.session.logs", "otto.session.projects", "otto.monitor.errors", "otto.config.scope", "otto.config.home", "otto.config.user_settings", "otto.config.corpus_snapshot", "otto.declared", "otto.fleet", "otto.layout", "otto.console", "otto.home_root", "otto.pre_lab_scope"]
+# otto._agent_skills: skill.py's `otto skill install` is a thin layer over its
+# install_skills()/check_skills().
+depends_on = ["otto._agent_skills", "otto._shim_complete", "otto.invocation", "otto.instruction_catalog", "otto.instructions", "otto.registry", "otto.logger", "otto.link", "otto.link.params", "otto.reservations", "otto.coverage", "otto.tunnel", "otto.utils", "otto.models", "otto.bootstrap", "otto.suite", "otto.monitor", "otto.host", "otto.docker", "otto.config", "otto.inventory", "otto.labs", "otto.kmodcov", "otto.coverage.embedded_gcov", "otto.params", "otto.version", "otto.result", "otto.lifecycle", "otto.run_context", "otto.errors", "otto.check", "otto.project", "otto.init", "otto.env", "otto.session.activation", "otto.session.dependencies", "otto.session.errors", "otto.session.lab", "otto.session.logs", "otto.session.projects", "otto.monitor.errors", "otto.config.scope", "otto.config.home", "otto.config.user_settings", "otto.config.corpus_snapshot", "otto.declared", "otto.fleet", "otto.layout", "otto.console", "otto.home_root", "otto.pre_lab_scope"]
 
 [[modules]]
 path = "otto.config"
@@ -1266,6 +1268,15 @@ layer = "foundation"
 # otto.pre_lab_scope: the scope rule (re and typing only), imported inside the
 # functions that filter a TAB by the run's projects, never at module level.
 depends_on = ["otto.home_root", "otto.pre_lab_scope"]
+
+[[modules]]
+path = "otto._agent_skills"
+layer = "foundation"
+# The agent skills the wheel ships (otto/.agents/skills/), with the install and
+# check `otto skill install` runs over them: standard library at module level,
+# PyYAML inside the front-matter read. otto.errors: SkillInstallError is rooted
+# at OttoError, like every error otto defines (tests/unit/test_error_base.py).
+depends_on = ["otto.errors"]
 
 [[modules]]
 path = "otto._terminal"

@@ -1,0 +1,3 @@
+$ otto skill install --check --path /tmp/otto-gs/skills-install-demo
+stale  otto-labs  /tmp/otto-gs/skills-install-demo/.agents/skills/otto-labs
+missing  otto-tests  /tmp/otto-gs/skills-install-demo/.agents/skills/otto-tests

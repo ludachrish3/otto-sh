@@ -60,3 +60,9 @@ id = "install-one-product-first"
 ask = "How do I make one product install before another, on a different host?"
 answers = ["setup/defining-products-and-tools"]
 source = "#1612: product install order"
+
+[[task]]
+id = "agent-skills-install"
+ask = "I use a coding agent on my otto project. How do I give it otto's skills?"
+answers = ["setup/ai-agents"]
+source = "#970"

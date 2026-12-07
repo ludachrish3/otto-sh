@@ -19,6 +19,7 @@ line links to the one place that answers it.
 - follow a worked example for a Zephyr board — {doc}`setup/tracks/embedded`
 - follow a worked example for tools in containers — {doc}`setup/tracks/docker`
 - start working in a project someone else set up — {doc}`use/joining`
+- help an AI coding agent write otto code — {doc}`setup/ai-agents`
 - give several projects one Python environment — [Multi-project workspaces](installation.md#multi-project-workspaces)
 - build my project's Python environment — {doc}`cli/env/index`
 - find where a run wrote its output — [Output directories](cli/output-directories.md)

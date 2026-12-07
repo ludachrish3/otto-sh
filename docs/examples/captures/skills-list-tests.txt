@@ -1,0 +1,10 @@
+$ otto test --list-tests
+no lab selected, showing every project; -l <lab> narrows
+acme 0.1.0
+├── test_local_class.py
+│   └── TestLocal
+│       └── test_shell_answers
+├── test_local_host.py
+│   └── test_the_mount_is_a_directory
+└── test_parse_property.py
+    └── test_parse_df_reads_back_what_df_prints

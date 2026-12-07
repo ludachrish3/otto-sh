@@ -1,0 +1,2 @@
+$ otto skill install --check --path /tmp/otto-gs/skills-install-demo
+all 4 skills match this otto's own

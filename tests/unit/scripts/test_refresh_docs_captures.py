@@ -1185,6 +1185,16 @@ def test_an_ordered_set_selected_whole_or_not_at_all_is_accepted(tmp_path, capsy
     assert listed == ["build", "use", "other", "build", "use", "other", "other"]
 
 
+def test_an_ordered_set_of_labless_and_bed_captures_is_refused_at_load(tmp_path):
+    body = (
+        '[ordered]\nsets = ["p"]\n'
+        '\n[[capture]]\nid = "a"\nproject = "p"\nlabless = true\nargv = ["{python}", "-c", "1"]\n'
+        '\n[[capture]]\nid = "b"\nproject = "p"\nargv = ["{python}", "-c", "1"]\n'
+    )
+    with pytest.raises(rdc.CaptureError, match=r"set 'p' mixes labless and bed captures"):
+        rdc.load_manifest(_manifest(tmp_path, body))
+
+
 @pytest.mark.parametrize(
     ("table", "said"),
     [
@@ -1203,7 +1213,7 @@ def test_an_ordered_set_no_capture_runs_or_a_malformed_table_is_refused_at_load(
         rdc.load_manifest(_manifest(tmp_path, body))
 
 
-def test_the_shared_manifest_s_full_check_selects_every_capture_and_labless_none_of_a_set():
+def test_the_shared_manifest_s_full_check_selects_every_capture_and_labless_each_set_whole_or_not():
     manifest = rdc.read_manifest(rdc.DEFAULT_MANIFEST)
     assert "quickstart-shell" in manifest.ordered
     assert "quickstart-kmod" in manifest.ordered
@@ -1211,7 +1221,9 @@ def test_the_shared_manifest_s_full_check_selects_every_capture_and_labless_none
     full = rdc.select(every, labless=False, only=[], ordered=manifest.ordered)
     assert full == every
     labless = rdc.select(every, labless=True, only=[], ordered=manifest.ordered)
-    assert not [c for c in labless if c.project in manifest.ordered]
+    for name in manifest.ordered:
+        members = [c for c in every if c.project == name]
+        assert [c for c in labless if c.project == name] in ([], members), name
 
 
 def test_no_two_projects_share_a_coverage_or_report_destination():

@@ -510,13 +510,20 @@ def test_the_shim_entry_imports_only_stdlib_at_module_level():
 
     Everything otto costs is deferred into the branch that needs it: the resolver
     and the version reader on the answered paths, and `otto.cli.main` — the whole
-    framework — only once the shim has decided to hand over. Pinning both halves
+    framework — only once the shim has decided to hand over; `otto.cli.skill`
+    alone for `otto skill`, which loads no project. Pinning both halves
     says which names may appear at all, and that none of them is paid up front.
     """
     module_level, deferred = _shim_imports("_shim.py")
 
     assert module_level == {"os", "sys"}
-    assert deferred == {"otto._shim_complete", "otto._terminal", "otto.cli.main", "otto.version"}
+    assert deferred == {
+        "otto._shim_complete",
+        "otto._terminal",
+        "otto.cli.main",
+        "otto.cli.skill",
+        "otto.version",
+    }
 
 
 def test_a_candidate_stdout_cannot_encode_falls_through_to_the_full_path(monkeypatch):

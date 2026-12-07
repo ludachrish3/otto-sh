@@ -102,6 +102,7 @@ def test_surfaces_table_well_formed():
                 "inventory",
                 "lab",
                 "schema",
+                "skill",
             ]
         ),
         "tracked_host_probe",
