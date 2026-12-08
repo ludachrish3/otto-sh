@@ -84,7 +84,10 @@ GIT_SENSE: dict[str, list[str]] = {
     "tests/unit/test_docs_build_stamp.py": ["repo=_make_git_repo(", "repo=tmp_path"],
     # scripts/local_gate_status.py's --repo-slug flag: the GitHub repository the
     # admission job reads the local-gate status from.
-    "tests/unit/test_ci_gate_admission.py": ['--repo-slug "$GITHUB_REPOSITORY"'],
+    "tests/unit/test_ci_gate_admission.py": [
+        '--repo-slug "$GITHUB_REPOSITORY"',
+        '"--repo-slug", "o/r"',
+    ],
 }
 
 KEPT_WORDS: dict[str, list[str]] = {

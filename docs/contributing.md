@@ -681,14 +681,16 @@ gh pr ready         # once gate-admission and the hostless checks are green
   landing range. Set it for one push, never in your shell's profile. Without
   it the hook refuses an unstamped tip as before.
 - **CI.** On a draft from a branch of this repository, `ci-admission` admits
-  at once, so every lane starts. `gate-admission` keeps waiting for the
-  `local-gate` status, up to 100 minutes, polling once a minute. The status a
-  green `make gate-tip` posts turns it green, and the certificates with it.
-  If the gate takes longer, `gate-admission` fails with the remedy and `make
-  gate-status` re-runs it with the certificates, never a lane. GitHub re-runs
-  jobs only in a finished run, so while the lanes still run that re-run is
-  refused; run `make gate-status` again once they finish. The wait holds one
-  runner per draft run; a new push cancels the old run with it.
+  at once, so every lane starts. `gate-admission` waits for the `local-gate`
+  status for the same five minutes as on any pull request. A draft's gate
+  usually takes longer, since it queues for the one bed behind other
+  branches' gates, so `gate-admission` fails and the certificates go red,
+  each with an annotation saying it waits only for the gate. Each lane's own
+  `-lane` check shows that lane's result meanwhile. Once `make gate-tip` is
+  green, `make gate-status` re-runs `gate-admission` with the certificates,
+  never a lane. GitHub re-runs jobs only in a finished run, so while the
+  lanes still run that re-run is refused; run `make gate-status` again once
+  they finish.
 - **What does not change.** Every required check still needs the gate: a
   lane passing on a draft satisfies none of them. A required lane runs under
   a `-lane` name (`docs-lane`, `dashboard-e2e-lane (chromium)`), and its

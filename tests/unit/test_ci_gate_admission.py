@@ -10,7 +10,6 @@ and waits for the status on any other pull request
 """
 
 import json
-import re
 
 import pytest
 import yaml
@@ -59,6 +58,26 @@ CERTIFICATES_OF_THE_GATE = {
     "lane-certificate",
 }
 """Every job that needs ``gate-admission``, besides the failure report."""
+
+
+UNMET_NOTE = {
+    "name": "Name the unmet gate-admission",
+    "if": "needs.gate-admission.result != 'success'",
+    "run": 'echo "::error title=gate-admission ${{ needs.gate-admission.result }}::$GATE_UNMET"',
+}
+"""A certificate's first step: on a draft its red waits only for the gate, and says so."""
+
+
+def _verdict(job: dict) -> dict:
+    """The step that decides *job*, a certificate, after the note naming an unmet admission.
+
+    The note only echoes, and the verdict keeps the default ``success()``: the note cannot
+    turn a certificate green, and a failed note would only skip the verdict, which fails.
+    """
+    note, verdict = job["steps"]
+    assert note == UNMET_NOTE
+    assert "if" not in verdict
+    return verdict
 
 
 def _needs(job: dict) -> "list[str]":
@@ -112,34 +131,27 @@ def test_ci_admission_lets_a_draft_from_this_repository_through_and_awaits_every
     assert CI["jobs"][LANES_GATE]["timeout-minutes"] == 8
 
 
-def test_gate_admission_waits_longer_on_the_same_draft_test_and_within_its_limit():
-    """The draft test is spelt three times (``timeout-minutes`` cannot read env); one string.
+def test_both_admissions_wait_the_same_default_poll_within_their_limit():
+    """A draft's gate queues for the one bed behind other branches' gates, so a longer
+    draft wait would rarely see it land and would hold a runner idle meanwhile; ``make
+    gate-status`` re-runs gate-admission once the gate is green instead.
 
-    The wait (polls x interval) fits inside the job's limit with room for checkout and
-    setup, so a gate that comes too late fails with the remedy instead of a cancel.
+    The script's default wait (polls x interval) fits inside the job's limit with room for
+    checkout and setup, so a gate that is not there yet fails with the remedy, not a cancel.
     """
-    job = CI["jobs"][GATE]
-    assert job["env"]["DRAFT_WAIT"] == f"${{{{ {DRAFT_HERE} }}}}"
-    limits = re.fullmatch(
-        rf"\$\{{\{{ \({re.escape(DRAFT_HERE)}\) && (\d+) \|\| (\d+) \}}\}}", job["timeout-minutes"]
+    wait = local_gate_status._parser().parse_args(
+        ["await", "--repo-slug", "o/r", "--sha", "s", "--base", "b"]
     )
-    assert limits, job["timeout-minutes"]
-    draft_limit, ready_limit = map(int, limits.groups())
-    (polling,) = [s for s in job["steps"] if "local_gate_status.py await" in s.get("run", "")]
-    run = polling["run"]
-    waits = re.fullmatch(
-        r'(?s)\s*wait="--attempts (\d+) --interval (\d+)"\n'
-        r'if \[ "\$DRAFT_WAIT" = true \]; then wait="--attempts (\d+) --interval (\d+)"; fi\n.*',
-        run,
-    )
-    assert waits, run
-    ready_polls, ready_every, draft_polls, draft_every = map(int, waits.groups())
-    assert run.rstrip().endswith(" $wait")
-    # minutes of polling, plus room for checkout, uv, Python and the last gh call
-    assert draft_polls * draft_every / 60 + 5 <= draft_limit
-    assert ready_polls * ready_every / 60 + 2 <= ready_limit
-    assert draft_every >= 60, "a long wait at 10 s would spend the token's API budget"
-    assert (ready_polls, ready_every) == (30, 10), "a ready pull request waits as before"
+    runs = []
+    for job_id in sorted(ADMISSIONS):
+        job = CI["jobs"][job_id]
+        assert set(job["env"]) == {"GH_TOKEN", "AWAIT_LOCAL_GATE"}, job_id
+        assert wait.attempts * wait.interval / 60 + 2 <= job["timeout-minutes"], job_id
+        (polling,) = [s for s in job["steps"] if "local_gate_status.py await" in s.get("run", "")]
+        assert "--attempts" not in polling["run"], job_id
+        assert "--interval" not in polling["run"], job_id
+        runs.append(polling["run"])
+    assert runs[0] == runs[1]
 
 
 def test_every_lane_needs_ci_admission_and_only_the_certificates_need_gate_admission():
@@ -157,7 +169,7 @@ def test_a_certificate_always_runs_and_fails_unless_both_admissions_succeeded(jo
     job = CI["jobs"][job_id]
     assert job["if"] == "always()"
     assert _needs(job)[:2] == [GATE, LANES_GATE]
-    (step,) = job["steps"]
+    step = _verdict(job)
     run = step["run"]
     if job_id == "lane-certificate":
         assert step["env"]["NEEDS"] == "${{ toJSON(needs) }}"
@@ -168,6 +180,15 @@ def test_a_certificate_always_runs_and_fails_unless_both_admissions_succeeded(jo
             'test "${{ needs.gate-admission.result }}" = success'
             ' && test "${{ needs.ci-admission.result }}" = success && '
         )
+
+
+def test_the_unmet_gate_note_tells_a_reader_what_the_red_waits_for():
+    """A workflow command ends at a newline, so the note must be one line."""
+    note = CI["env"]["GATE_UNMET"]
+    assert note == " ".join(note.split())
+    assert "make gate-tip" in note
+    assert "make gate-status" in note
+    assert "never a lane" in note
 
 
 def test_every_required_context_a_ci_job_produces_comes_from_a_certificate_of_the_gate():
@@ -198,7 +219,7 @@ def test_the_lane_certificate_names_each_lane_s_required_contexts_and_the_lanes_
     for lane_id, contexts in by_lane.items():
         names = [n.replace("-lane", "", 1) for n in _expand(lane_id, CI["jobs"][lane_id])]
         assert sorted(names) == sorted(contexts), lane_id
-    (step,) = cert["steps"]
+    step = _verdict(cert)
     assert step["env"]["LANE"] == "${{ matrix.lane }}"
     assert step["run"] == (
         'jq -e --arg lane "$LANE" '
@@ -416,7 +437,7 @@ def test_a_hostless_certificate_keeps_its_names_and_accepts_success_or_a_skipped
     assert job["needs"] == [*needs, repeat]
     assert job["if"] == "always()"
     assert CI["jobs"][repeat]["if"] == "github.event_name == 'pull_request'"
-    (step,) = job["steps"]
+    step = _verdict(job)
     result = f'"${{{{ needs.{repeat}.result }}}}"'
     assert step["run"] == " && ".join(
         [
@@ -592,7 +613,7 @@ def test_the_budget_certificate_is_required_always_runs_and_accepts_a_skipped_le
     assert job["needs"] == ["gate-admission", "ci-admission", "budget-scope", "import-budget-delta"]
     assert job["if"] == "always()"
     assert job["timeout-minutes"] == 5
-    (step,) = job["steps"]
+    step = _verdict(job)
     assert step["run"] == (
         'test "${{ needs.gate-admission.result }}" = success'
         ' && test "${{ needs.ci-admission.result }}" = success'

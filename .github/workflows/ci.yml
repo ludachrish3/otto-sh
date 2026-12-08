@@ -39,6 +39,15 @@ env:
   CLICOLOR_FORCE: ""
   PY_COLORS: ""
   CLICOLOR: ""
+  # What a certificate annotates when `gate-admission` did not succeed: on a
+  # draft that is the expected red while the local gate is still queued.
+  GATE_UNMET: >-
+    This required check certifies its lane only once gate-admission finds the
+    local gate's local-gate status on this head, and gate-admission did not.
+    The lane's own check shows the lane's result. On a draft the lanes run
+    before the gate, so this red waits only for the gate: run make gate-tip,
+    then make gate-status, which re-runs gate-admission and these certificates,
+    never a lane.
 
 jobs:
   # ADMISSION is two jobs (docs/superpowers/specs/2026-12-06-draft-pr-hostless-ci-design.md).
@@ -60,11 +69,12 @@ jobs:
   # Any other pull request, a fork's draft included, waits for the `local-gate`
   # status here as before, so its lanes never start ungated.
   #
-  # On a draft `gate-admission` waits longer, because the gate is running: 100
-  # polls a minute apart, within a 110-minute limit. The draft test is spelt
-  # three times (`ci-admission`'s AWAIT_LOCAL_GATE, `gate-admission`'s
-  # DRAFT_WAIT and its timeout-minutes, which cannot read env);
-  # tests/unit/test_ci_gate_admission.py holds the three to one string.
+  # Both admissions wait the same five minutes. A draft's gate queues for the
+  # one bed behind other branches' gates, so a longer wait would rarely see it
+  # land and would hold a runner idle meanwhile. When it lands later, `make
+  # gate-status` re-runs `gate-admission`, which re-runs the certificates and
+  # no lane. Until then each certificate names `gate-admission` in an
+  # annotation (GATE_UNMET), so a red read on a draft says what it waits for.
   #
   # A Dependabot pull request is admitted by both without the wait. Nobody runs
   # a local gate on a bump: when this workflow passes on one, the
@@ -78,14 +88,13 @@ jobs:
   gate-admission:
     name: gate-admission
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ (github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository) && 110 || 8 }}
+    timeout-minutes: 8
     permissions:
       statuses: read
       contents: read
     env:
       GH_TOKEN: ${{ github.token }}
       AWAIT_LOCAL_GATE: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]' }}
-      DRAFT_WAIT: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
       - name: A push to main or a Dependabot pull request awaits no local-gate status
         if: env.AWAIT_LOCAL_GATE != 'true'
@@ -103,15 +112,11 @@ jobs:
       - name: Set up Python 3.10
         if: env.AWAIT_LOCAL_GATE == 'true'
         run: uv python install 3.10
-      # --attempts and --interval are flags every head's copy of the script
-      # takes, so a draft branch forked before this change still parses them.
       - name: Wait for the local-gate status that matches this head
         if: env.AWAIT_LOCAL_GATE == 'true'
         run: |
-          wait="--attempts 30 --interval 10"
-          if [ "$DRAFT_WAIT" = true ]; then wait="--attempts 100 --interval 60"; fi
           base="$(git merge-base "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}")"
-          uv run --no-project --with tomli python scripts/local_gate_status.py await --repo-slug "$GITHUB_REPOSITORY" --sha "${{ github.event.pull_request.head.sha }}" --base "$base" $wait
+          uv run --no-project --with tomli python scripts/local_gate_status.py await --repo-slug "$GITHUB_REPOSITORY" --sha "${{ github.event.pull_request.head.sha }}" --base "$base"
 
   # CI's first job for the lanes: every validation job needs it (see above).
   ci-admission:
@@ -406,6 +411,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Name the unmet gate-admission
+        if: needs.gate-admission.result != 'success'
+        run: echo "::error title=gate-admission ${{ needs.gate-admission.result }}::$GATE_UNMET"
       - name: Every primary leg, the fold and every repeat succeeded
         run: test "${{ needs.gate-admission.result }}" = success && test "${{ needs.ci-admission.result }}" = success && test "${{ needs.tests-primary.result }}" = success && test "${{ needs.coverage-hostless.result }}" = success && { test "${{ needs.repeat-primary.result }}" = success || test "${{ needs.repeat-primary.result }}" = skipped; }
 
@@ -417,6 +425,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Name the unmet gate-admission
+        if: needs.gate-admission.result != 'success'
+        run: echo "::error title=gate-admission ${{ needs.gate-admission.result }}::$GATE_UNMET"
       - name: Every canary leg and every repeat succeeded
         run: test "${{ needs.gate-admission.result }}" = success && test "${{ needs.ci-admission.result }}" = success && test "${{ needs.tests-canary.result }}" = success && { test "${{ needs.repeat-canary.result }}" = success || test "${{ needs.repeat-canary.result }}" = skipped; }
 
@@ -435,6 +446,9 @@ jobs:
       matrix:
         python: ["3.11", "3.12", "3.13"]
     steps:
+      - name: Name the unmet gate-admission
+        if: needs.gate-admission.result != 'success'
+        run: echo "::error title=gate-admission ${{ needs.gate-admission.result }}::$GATE_UNMET"
       - name: Every interior leg and every repeat succeeded
         run: test "${{ needs.gate-admission.result }}" = success && test "${{ needs.ci-admission.result }}" = success && test "${{ needs.tests.result }}" = success && { test "${{ needs.repeat-interior.result }}" = success || test "${{ needs.repeat-interior.result }}" = skipped; }
 
@@ -1098,6 +1112,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Name the unmet gate-admission
+        if: needs.gate-admission.result != 'success'
+        run: echo "::error title=gate-admission ${{ needs.gate-admission.result }}::$GATE_UNMET"
       - run: test "${{ needs.gate-admission.result }}" = success && test "${{ needs.ci-admission.result }}" = success && test "${{ needs.budget-scope.result }}" = success && { test "${{ needs.import-budget-delta.result }}" = success || test "${{ needs.import-budget-delta.result }}" = skipped; }
 
   # THE LANE CERTIFICATES keep the other required contexts. Each lane job
@@ -1135,6 +1152,9 @@ jobs:
           - {context: api-dump-invariance-3.14, lane: api-dump-invariance}
           - {context: uv-floor, lane: uv-floor}
     steps:
+      - name: Name the unmet gate-admission
+        if: needs.gate-admission.result != 'success'
+        run: echo "::error title=gate-admission ${{ needs.gate-admission.result }}::$GATE_UNMET"
       - name: Both admissions and the lane succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}

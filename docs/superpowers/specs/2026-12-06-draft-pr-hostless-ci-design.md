@@ -52,8 +52,8 @@ roles now part.
 
 - **`gate-admission`** (required, name unchanged) verifies the status on every
   non-Dependabot pull request, draft or not, with the same `await` against
-  the same expected description. Its draft-ness changes only how long it
-  waits, never what it accepts. No lane needs it: its dependents are the
+  the same expected description, and waits the same five minutes on every
+  pull request: its draft-ness changes nothing about it. No lane needs it: its dependents are the
   certificates (below) and the failure report. So re-running it re-runs the
   certificates, never a lane.
 - **`ci-admission`** (new, not required) is what every lane `needs:`. It
@@ -64,9 +64,7 @@ roles now part.
 
 The draft test, `github.event.pull_request.draft &&
 github.event.pull_request.head.repo.full_name == github.repository`, appears
-three times: in `ci-admission`'s `AWAIT_LOCAL_GATE`, in `gate-admission`'s
-`DRAFT_WAIT`, and in `gate-admission`'s `timeout-minutes`, which cannot read
-`env`. A test holds all three to one string. Forks are excluded: today a fork
+once, in `ci-admission`'s `AWAIT_LOCAL_GATE`. Forks are excluded: today a fork
 gets no CI until the maintainer gates it, and the draft path must not change
 that.
 
@@ -94,15 +92,22 @@ browser turns all three dashboard contexts red, and the lane's own check
 names the browser). Merging needs every one of them, so nothing that merges
 changes.
 
-On a draft, the lanes run at once. The certificates wait for
-`gate-admission`, which waits for the gate: up to 100 polls a minute apart
-(60 s, not 10 s, so several long drafts stay well under the token's API
-budget), within a `timeout-minutes` of 110. Once a green `make gate-tip`
-posts the status on the pushed head, `gate-admission` turns green within a
-minute and the certificates follow with nothing re-run. The wait uses the
-`--attempts` and `--interval` flags every head's copy of
-`local_gate_status.py` already takes, because `gate-admission` runs the head's
-copy, and a draft branch forked before this change must still parse them.
+On a draft, the lanes run at once, and the certificates wait for
+`gate-admission`. It waits five minutes, like on any pull request, so on a
+draft it usually fails first and the certificates go red. Each certificate's
+first step then writes an annotation (the workflow's `GATE_UNMET`) saying that
+the red waits only for the gate and that each lane's own `-lane` check shows
+the lane's result. Once a green `make gate-tip` posts the status on the pushed
+head, `make gate-status` re-runs `gate-admission`, which re-runs the
+certificates and no lane.
+
+**Revised 2026-12-07.** The first version waited up to 100 polls a minute
+apart on a draft, within a 110-minute limit, so that a gate landing in time
+would turn the checks green with nothing re-run. In the first week the lab
+queue ran about a dozen gates deep, so a 45-minute gate almost never landed
+inside the wait. The wait went red anyway and held one runner idle per open
+draft. The re-run it was meant to save costs a minute. The note on the
+certificates is what makes the red readable instead.
 
 ### `make gate-status` reads both admissions
 
@@ -110,8 +115,8 @@ copy, and a draft branch forked before this change must still parse them.
 this change has `gate-admission` alone) to finish.
 
 - Both passed: nothing to re-run.
-- `ci-admission` passed and `gate-admission` failed (a draft whose gate took
-  longer than the wait): it re-runs the `gate-admission` job alone
+- `ci-admission` passed and `gate-admission` failed (a draft pushed before
+  its gate): it re-runs the `gate-admission` job alone
   (`gh run rerun --job <id>`), which re-runs the certificates and no lane.
 - Otherwise, `gh run rerun <run> --failed` runs as today. That covers a ready
   pull request pushed without its gate, an old run, and the race where the
@@ -163,14 +168,17 @@ The author marks the pull request ready (`gh pr ready`) once
 - `tests/unit/test_ci_gate_admission.py`:
   - both admissions' expressions, and the draft test spelt once and only in
     `ci-admission`'s, the fork clause included;
-  - `gate-admission`'s wait, and that its timeout fits the wait;
+  - both admissions run the same default wait, and it fits their timeout;
   - every lane needs `ci-admission`, and only the certificates and the
     failure report need `gate-admission`;
   - every required context a job produces comes from a certificate of the
     gate;
   - the lane certificate's rows are its lanes' names less `-lane`, and its
     step tests both admissions;
-  - the hostless and budget certificates test both admissions.
+  - the hostless and budget certificates test both admissions;
+  - every certificate's first step is the note naming an unmet
+    `gate-admission`, which only echoes, and its verdict step keeps the
+    default condition.
 - The other workflow guards that name the admission job follow the change:
   `test_changed_repeat_lanes.py` and `test_ci_playwright_container.py`.
 - `tests/unit/scripts/test_local_gate_status.py`: `admit_pr_run` re-runs
