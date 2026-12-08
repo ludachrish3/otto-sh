@@ -216,8 +216,8 @@ creds:    json:/home/you/.otto/creds.json
 In each host entry, delete every field the inventory now supplies, along with
 `creds`, and add `"inventory": "<key>"`. Here is `test3` before and after:
 
-::::{tab-set}
-:::{tab-item} Before (inline)
+::::{md-tab-set}
+:::{md-tab-item} Before (inline)
 
 ```json
 {
@@ -249,7 +249,7 @@ In each host entry, delete every field the inventory now supplies, along with
 ```
 
 :::
-:::{tab-item} After (referenced)
+:::{md-tab-item} After (referenced)
 
 ```json
 {

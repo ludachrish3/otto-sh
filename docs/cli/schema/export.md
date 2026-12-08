@@ -15,7 +15,8 @@ Usage: otto schema export [OPTIONS]
 
 `otto schema export` needs no `--lab` and creates no run directory.
 
-:::{dropdown} Full `otto schema export --help` output
+:::{admonition} Full `otto schema export --help` output
+:collapsible:
 ```text
  Usage: otto schema export [OPTIONS]
 

@@ -322,8 +322,8 @@ failed: url: Extra inputs are not permitted [type=extra_forbidden]
 
 A complete user settings file for each built-in backend:
 
-::::{tab-set}
-:::{tab-item} json
+::::{md-tab-set}
+:::{md-tab-item} json
 
 ```toml
 [inventory]
@@ -337,7 +337,7 @@ path = "~/.otto/creds.json"            # the creds store; optional
 ```
 
 :::
-:::{tab-item} netbox
+:::{md-tab-item} netbox
 
 ```toml
 [inventory]
@@ -839,8 +839,8 @@ A worked case. The store has `vagrant` and `test` with passwords, the record
 has no credentials, and the lab file lists `vagrant`, `test` and a `root`
 login reached through a proxy:
 
-::::{tab-set}
-:::{tab-item} creds.json (lowest)
+::::{md-tab-set}
+:::{md-tab-item} creds.json (lowest)
 
 ```json
 {
@@ -852,7 +852,7 @@ login reached through a proxy:
 ```
 
 :::
-:::{tab-item} lab.json host entry (highest)
+:::{md-tab-item} lab.json host entry (highest)
 
 ```json
 {
@@ -935,8 +935,8 @@ The `netbox` backend takes no `max_stale` setting
 
 Some typical tables:
 
-::::{tab-set}
-:::{tab-item} Primary address
+::::{md-tab-set}
+:::{md-tab-item} Primary address
 
 ```toml
 [inventory]
@@ -946,7 +946,7 @@ filter = { site = "lab-a", status = "active" }
 ```
 
 :::
-:::{tab-item} Out-of-band address
+:::{md-tab-item} Out-of-band address
 
 ```toml
 [inventory]
@@ -958,7 +958,7 @@ timeout = 10
 ```
 
 :::
-:::{tab-item} Custom fields
+:::{md-tab-item} Custom fields
 
 ```toml
 [inventory]

@@ -121,13 +121,13 @@ summary line, `Coverage captured: <n> product(s) -> <cov dir>`. With
 `--clean`, one line per product follows, as {doc}`clean` prints them
 (`<host>/<product>: counters cleared`).
 
-::::{tab-set}
-:::{tab-item} CLI
+::::{md-tab-set}
+:::{md-tab-item} CLI
 ```console
 $ otto --lab my_lab cov get --tier manual --ticket PROJ-123
 ```
 :::
-:::{tab-item} Python
+:::{md-tab-item} Python
 ```python
 import asyncio
 

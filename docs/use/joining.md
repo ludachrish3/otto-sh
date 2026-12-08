@@ -73,8 +73,8 @@ $ otto --lab my_lab --list-products        # what the project installs, and wher
 
 For the shell track's example project, the output reads:
 
-::::{dropdown} Output of the three list commands
-:open:
+::::{admonition} Output of the three list commands
+:collapsible: open
 
 ```console
 $ otto --list-labs

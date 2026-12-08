@@ -48,8 +48,8 @@ Keep the team's lab files in a lab repository of their own. Each user clones
 it and declares it once, by name, in `~/.otto/settings.toml`, and the project
 references that name:
 
-::::{tab-set}
-:::{tab-item} Each user's ~/.otto/settings.toml
+::::{md-tab-set}
+:::{md-tab-item} Each user's ~/.otto/settings.toml
 ```toml
 [[lab.sources]]
 name = "site-labs"
@@ -57,7 +57,7 @@ backend = "json"
 paths = ["~/src/acme-labs/labs"]
 ```
 :::
-:::{tab-item} The project's .otto/settings.toml
+:::{md-tab-item} The project's .otto/settings.toml
 ```toml
 [[lab.sources]]
 key = "site-labs"

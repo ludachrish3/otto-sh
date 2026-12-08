@@ -101,7 +101,8 @@ $ otto --lab unix docker compose down integration --parent test3
 This is a full teardown of the {doc}`../../../setup/tracks/docker` track's
 stack, with otto's log of each command it ran on the parent:
 
-:::{dropdown} `otto docker compose down quickstart`
+:::{admonition} `otto docker compose down quickstart`
+:collapsible:
 ```{literalinclude} ../../../examples/captures/qs-docker-down.txt
 :language: text
 ```

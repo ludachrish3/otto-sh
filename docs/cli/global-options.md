@@ -45,7 +45,8 @@ Usage: otto [OPTIONS] COMMAND [ARGS]...
 `otto --help` (or `otto -h`) prints the full list. With no arguments, `otto`
 prints the same help.
 
-:::{dropdown} Full `otto --help` output
+:::{admonition} Full `otto --help` output
+:collapsible:
 ```text
  Usage: otto [OPTIONS] COMMAND [ARGS]...
 

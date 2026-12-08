@@ -63,13 +63,13 @@ $ otto --lab example_lab cov clean
 example-device: no instrumented products
 ```
 
-::::{tab-set}
-:::{tab-item} CLI
+::::{md-tab-set}
+:::{md-tab-item} CLI
 ```console
 $ otto --lab my_lab cov clean
 ```
 :::
-:::{tab-item} Python
+:::{md-tab-item} Python
 ```python
 import asyncio
 

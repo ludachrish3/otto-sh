@@ -16,7 +16,7 @@ These four rules break every job first. Check them before anything else.
    Fix: `export OTTOPATH=/abs/path/to/project` (the directory holding `.otto/`).
 
 <!-- skill:fact preamble-global-options -->
-<!-- skill:derived docs/cli/global-options.md#global-options sha=e5e2f14cd1b3 -->
+<!-- skill:derived docs/cli/global-options.md#global-options sha=89a29c781265 -->
 2. **Global options go before the verb**: `otto --lab bench -n run acme-disk`, never
    `otto run acme-disk --lab bench`. `--lab`/`-l` (or `OTTO_LAB`), `-n` (dry run) and
    `--log-level` belong to `otto` itself; the verb's own flags come after its name.
@@ -31,7 +31,7 @@ These four rules break every job first. Check them before anything else.
 <!-- skill:end-derived -->
 
 <!-- skill:fact preamble-lab-patterns -->
-<!-- skill:derived docs/configuration/settings.md#field-reference sha=992bd946e144 -->
+<!-- skill:derived docs/configuration/settings.md#field-reference sha=622f3c8e02f6 -->
 4. **A lab comes from a `[[lab.sources]]` entry** in `.otto/settings.toml`. If the
    file has a `[project]` table, its `lab_patterns` (regexes, whole-name match) must
    match the lab's name, or the project sits that lab out: its instructions and

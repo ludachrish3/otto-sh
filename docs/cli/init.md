@@ -21,7 +21,8 @@ Usage: otto init [OPTIONS]
 `otto init` needs no `--lab` and no `OTTOPATH`, and it never creates a run
 directory.
 
-:::{dropdown} Full `otto init --help` output
+:::{admonition} Full `otto init --help` output
+:collapsible:
 ```text
  Usage: otto init [OPTIONS]
 

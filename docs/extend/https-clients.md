@@ -101,8 +101,8 @@ the example does, like any other failure to reach the server.
 {func}`otto.tls.os_trust_context` returns the bare `ssl.SSLContext`, for a
 client that takes one directly, such as `httpx`, `aiohttp` or `urllib`:
 
-::::{tab-set}
-:::{tab-item} `httpx`
+::::{md-tab-set}
+:::{md-tab-item} `httpx`
 ```python
 import httpx
 
@@ -112,7 +112,7 @@ client = httpx.Client(verify=os_trust_context(), timeout=DEFAULT_TIMEOUT_SECONDS
 response = client.get("https://vault.example.com/v1/sys/health")
 ```
 :::
-:::{tab-item} `aiohttp`
+:::{md-tab-item} `aiohttp`
 ```python
 import aiohttp
 
@@ -127,7 +127,7 @@ async def vault_health() -> dict:
             return await response.json()
 ```
 :::
-:::{tab-item} `urllib`
+:::{md-tab-item} `urllib`
 ```python
 import urllib.request
 

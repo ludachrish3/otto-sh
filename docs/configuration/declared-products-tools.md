@@ -1007,8 +1007,8 @@ not there.
 
 The image comes in one of two forms:
 
-::::{tab-set}
-:::{tab-item} Registry reference
+::::{md-tab-set}
+:::{md-tab-item} Registry reference
 ```toml
 [[products]]
 name = "banner"
@@ -1018,7 +1018,7 @@ pull = true
 run_args = "-p 8080:8080"
 ```
 :::
-:::{tab-item} docker save tarball
+:::{md-tab-item} docker save tarball
 ```toml
 [[products]]
 name = "banner"
@@ -1206,7 +1206,8 @@ conflicting users for one service, for example) reads as installed but not
 current, with a WARNING naming why; the install that follows then stops with
 that error.
 
-:::{dropdown} How otto knows a stack is current: the deploy receipt
+:::{admonition} How otto knows a stack is current: the deploy receipt
+:collapsible:
 
 Each deploy leaves a small receipt in its staging directory on the host: a
 digest of its inputs. It covers the compose files and the `env_file:` files

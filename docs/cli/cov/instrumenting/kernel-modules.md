@@ -71,8 +71,8 @@ Compile the module with the kernel's own profiling switch, `GCOV_PROFILE := y`
 in the module's `Kbuild` (the kernel's gcov documentation,
 `Documentation/dev-tools/gcov.rst`, covers it):
 
-::::{tab-set}
-:::{tab-item} Kbuild
+::::{md-tab-set}
+:::{md-tab-item} Kbuild
 ```make
 obj-m := mymod.o
 mymod-y := main.o util.o
@@ -81,7 +81,7 @@ mymod-y := main.o util.o
 GCOV_PROFILE := y
 ```
 :::
-:::{tab-item} Makefile
+:::{md-tab-item} Makefile
 ```make
 KDIR ?= /lib/modules/$(shell uname -r)/build
 

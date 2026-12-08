@@ -17,8 +17,8 @@ Compile *and link* the product with `--coverage`. It is shorthand for
 `-fprofile-arcs -ftest-coverage` when compiling and for the gcov runtime
 library when linking.
 
-::::{tab-set}
-:::{tab-item} Makefile
+::::{md-tab-set}
+:::{md-tab-item} Makefile
 ```make
 CC      := gcc
 CFLAGS  += --coverage -O0 -g
@@ -33,7 +33,7 @@ $(BUILD)/%.o: %.c
 	$(CC) $(CFLAGS) -c -o $@ $<
 ```
 :::
-:::{tab-item} CMake
+:::{md-tab-item} CMake
 ```cmake
 cmake_minimum_required(VERSION 3.16)
 project(myproduct C)
@@ -51,7 +51,7 @@ To instrument one target only, use
 project-wide form after any third-party code you pull in (for example with
 `FetchContent`), so that code is built without it.
 :::
-:::{tab-item} Command line
+:::{md-tab-item} Command line
 ```console
 $ gcc --coverage -O0 -g -c -o build/src/main.o src/main.c
 $ gcc --coverage -o build/myproduct build/src/main.o
@@ -424,8 +424,8 @@ objects linked into the shipped binary. `.gcno` files from other targets
 sharing the tree (unit tests, tools) would fail the check. For a CMake build,
 that is the target's own object directory:
 
-::::{tab-set}
-:::{tab-item} CMake
+::::{md-tab-set}
+:::{md-tab-item} CMake
 ```cmake
 add_custom_command(TARGET myproduct POST_BUILD
   COMMAND otto cov check-stamp $<TARGET_FILE:myproduct>
@@ -433,7 +433,7 @@ add_custom_command(TARGET myproduct POST_BUILD
   VERBATIM)
 ```
 :::
-:::{tab-item} Makefile
+:::{md-tab-item} Makefile
 ```make
 .PHONY: deploy
 deploy: $(BUILD)/myproduct

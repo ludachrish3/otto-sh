@@ -148,27 +148,27 @@ would, and pass them to kbuild unchanged:
 | `CC` | One specific compiler, such as `gcc-12`, passed on kbuild's command line, where it overrides the kernel's own choice. |
 | `KMAKEFLAGS` | Extra `make` arguments, passed as they are: the place for `CONFIG_*` overrides. |
 
-::::{tab-set}
-:::{tab-item} Another release
+::::{md-tab-set}
+:::{md-tab-item} Another release
 ```console
 $ third_party/otto_kmodcov/build.sh build/kmodcov 5.15.0-91-generic
 $ make -C module KDIR=/lib/modules/5.15.0-91-generic/build
 ```
 :::
-:::{tab-item} A specific GCC
+:::{md-tab-item} A specific GCC
 ```console
 $ CC=gcc-12 third_party/otto_kmodcov/build.sh build/kmodcov
 $ make -C module CC=gcc-12
 ```
 :::
-:::{tab-item} Cross build (arm64)
+:::{md-tab-item} Cross build (arm64)
 ```console
 $ export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KDIR=/srv/kernels/linux-6.8-arm64
 $ third_party/otto_kmodcov/build.sh build/kmodcov-arm64
 $ make -C module KMODCOV="$PWD/build/kmodcov-arm64/lib"
 ```
 :::
-:::{tab-item} clang-built kernel
+:::{md-tab-item} clang-built kernel
 ```console
 $ LLVM=1 third_party/otto_kmodcov/build.sh build/kmodcov
 $ LLVM=1 make -C module

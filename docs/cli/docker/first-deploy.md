@@ -117,13 +117,15 @@ $ otto -n docker compose up demo
 The {doc}`../../setup/tracks/docker` track shows what these print for its own
 project:
 
-:::{dropdown} `otto docker use-cases quickstart`
+:::{admonition} `otto docker use-cases quickstart`
+:collapsible:
 ```{literalinclude} ../../examples/captures/qs-docker-use-cases.txt
 :language: text
 ```
 :::
 
-:::{dropdown} `otto -n docker compose up quickstart`
+:::{admonition} `otto -n docker compose up quickstart`
+:collapsible:
 ```{literalinclude} ../../examples/captures/qs-docker-up-dry.txt
 :language: text
 ```

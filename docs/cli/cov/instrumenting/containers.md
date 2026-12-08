@@ -128,8 +128,8 @@ for the full parameter list.
 | a reference, `pull = false` (the default) | checks it is present with `docker image inspect`; an absent image fails `install`, naming itself |
 | a reference, `pull = true` | runs `docker pull` on every install |
 
-::::{tab-set}
-:::{tab-item} Reference
+::::{md-tab-set}
+:::{md-tab-item} Reference
 ```toml
 [[products]]
 name = "banner"
@@ -139,7 +139,7 @@ instrumented = true
 match = { id = "docker-host" }
 ```
 :::
-:::{tab-item} Tarball
+:::{md-tab-item} Tarball
 ```toml
 [[products]]
 name = "banner"

@@ -85,8 +85,8 @@ with a `common-libs` project beside it in `OTTOPATH` and a `site-labs` source
 in the user file, otto listed its labs and products from it. Copy the parts
 you need; every key is optional except `name` and `version`.
 
-::::{dropdown} A complete .otto/settings.toml
-:open:
+::::{admonition} A complete .otto/settings.toml
+:collapsible: open
 
 ```toml
 #:schema ./schemas/settings.schema.json
@@ -701,8 +701,8 @@ file format and the `--holder` and `-R` overrides.
 The `json` backend's table takes one key, `path` (required): the reservation
 file, anchored to the project root.
 
-::::{tab-set}
-:::{tab-item} A reservation file
+::::{md-tab-set}
+:::{md-tab-item} A reservation file
 ```toml
 [reservations]
 backend = "json"
@@ -711,7 +711,7 @@ backend = "json"
 path = "lab_data/reservations.json"
 ```
 :::
-:::{tab-item} No scheduler yet
+:::{md-tab-item} No scheduler yet
 ```toml
 [reservations]
 backend = "none"
@@ -769,8 +769,8 @@ non-empty, unique in the file), `backend` and `cache_ttl` (as above), and
 binds the inventory that bare references use, as `[inventory]` would. See
 {ref}`named-inventories`.
 
-::::{tab-set}
-:::{tab-item} JSON files
+::::{md-tab-set}
+:::{md-tab-item} JSON files
 ```toml
 [inventory]
 backend = "json"
@@ -782,7 +782,7 @@ backend = "json"
 path = "lab_data/creds.json"
 ```
 :::
-:::{tab-item} NetBox
+:::{md-tab-item} NetBox
 ```toml
 [inventory]
 backend = "netbox"
@@ -792,7 +792,7 @@ filter = { site = "lab-a", status = "active" }
 cache_ttl = "12h"
 ```
 :::
-:::{tab-item} Named inventories
+:::{md-tab-item} Named inventories
 ```toml
 [[inventories]]
 name = "default"

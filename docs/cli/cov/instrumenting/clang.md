@@ -13,8 +13,8 @@ clang takes the same `--coverage` flag as GCC, at compile and link time, and
 writes the same two kinds of file: a `.gcno` notes file beside each object at
 build time, and `.gcda` counter files at run time.
 
-::::{tab-set}
-:::{tab-item} Makefile
+::::{md-tab-set}
+:::{md-tab-item} Makefile
 ```make
 CC      := clang
 CFLAGS  += --coverage -O0 -g
@@ -29,7 +29,7 @@ $(BUILD)/%.o: %.c
 	$(CC) $(CFLAGS) -c -o $@ $<
 ```
 :::
-:::{tab-item} CMake
+:::{md-tab-item} CMake
 ```console
 $ cmake -S . -B build -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
 $ cmake --build build
@@ -38,7 +38,7 @@ $ cmake --build build
 with the same `add_compile_options(--coverage -O0 -g)` and
 `add_link_options(--coverage)` lines the {doc}`GCC page <gcc>` shows.
 :::
-:::{tab-item} Command line
+:::{md-tab-item} Command line
 ```console
 $ clang --coverage -O0 -g -c -o build/src/main.o src/main.c
 $ clang --coverage -o build/myproduct build/src/main.o
@@ -155,8 +155,8 @@ otto passes no setting of its own for either, so the entry is all it takes.
 
 This setting makes lcov read the `.gcov` text files, which carry the counts:
 
-::::{tab-set}
-:::{tab-item} lab.json (a lab host)
+::::{md-tab-set}
+:::{md-tab-item} lab.json (a lab host)
 ```json
 {
   "toolchain": {
@@ -165,7 +165,7 @@ This setting makes lcov read the `.gcov` text files, which carry the counts:
 }
 ```
 :::
-:::{tab-item} settings.toml (a unit tier)
+:::{md-tab-item} settings.toml (a unit tier)
 ```toml
 [coverage.tiers.unit.toolchain]
 lcov_args = ["--rc", "geninfo_intermediate=0"]

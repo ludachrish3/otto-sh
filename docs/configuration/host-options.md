@@ -98,8 +98,8 @@ on the copy of the host it returns, so build the complete options object you
 want. `--term` and `--transfer` on the command line choose which protocol a
 command uses; they do not change option values.
 
-::::{tab-set}
-:::{tab-item} lab.json
+::::{md-tab-set}
+:::{md-tab-item} lab.json
 ```json
 {
     "ip": "10.10.200.12",
@@ -108,7 +108,7 @@ command uses; they do not change option values.
 }
 ```
 :::
-:::{tab-item} settings.toml (preferences)
+:::{md-tab-item} settings.toml (preferences)
 ```toml
 # .otto/settings.toml
 [host_preferences.".*"]
@@ -118,7 +118,7 @@ ssh_options = { connect_timeout = 5.0, keepalive_interval = 30 }
 verify_host_key = false
 ```
 :::
-:::{tab-item} settings.toml (OS profile)
+:::{md-tab-item} settings.toml (OS profile)
 ```toml
 # .otto/settings.toml
 [os_profiles.busybox]
@@ -127,7 +127,7 @@ init_timeout = 30
 ssh_options = { connect_timeout = 10.0 }
 ```
 :::
-:::{tab-item} Python (per call)
+:::{md-tab-item} Python (per call)
 ```python
 from otto import get_host
 from otto.host.options import SshOptions
@@ -327,21 +327,21 @@ Two `ssh_options` fields control how otto checks a host's SSH key:
 Turn checking off for one host, either for the whole project or in that
 host's own entry:
 
-::::{tab-set}
-:::{tab-item} settings.toml
+::::{md-tab-set}
+:::{md-tab-item} settings.toml
 ```toml
 [host_preferences."router1".ssh_options]
 verify_host_key = false
 ```
 :::
-:::{tab-item} lab.json
+:::{md-tab-item} lab.json
 ```json
 {
     "ssh_options": { "verify_host_key": false }
 }
 ```
 :::
-:::{tab-item} Python
+:::{md-tab-item} Python
 ```python
 from otto.host.options import SshOptions
 
@@ -794,7 +794,8 @@ A serial line has one shell, so otto uses one session on it:
   `login_timeout` before it gives up on the line, so it can tell a login
   prompt from a shell or a silent line.
 
-:::{dropdown} When a reboot over the console did not take
+:::{admonition} When a reboot over the console did not take
+:collapsible:
 
 A poll that finds output but no `login:` (the "already logged in" failure)
 reads the device as not up: shutdown and boot messages look the same as a
@@ -940,7 +941,8 @@ runs a shell straight on the line, with no `getty` or `login` in front of it,
 has none, so there only the second fix works. A refused open changes no shell
 setting in the console's own shell.
 
-:::{dropdown} What can be left behind or seen on such a console
+:::{admonition} What can be left behind or seen on such a console
+:collapsible:
 
 - **A close that did not leave the work shell.** otto types nothing at close
   when it was killed or the link dropped, when a command it ran timed out and
@@ -1165,26 +1167,26 @@ through the layers at the top of this page, key by key, so a host that sets
 only `down_timeout` still gets `timeout` from a preference. The last word is
 the `reboot` verb's own flag or keyword:
 
-::::{tab-set}
-:::{tab-item} lab.json
+::::{md-tab-set}
+:::{md-tab-item} lab.json
 ```json
 {
     "reboot_options": { "timeout": 300, "down_timeout": 30 }
 }
 ```
 :::
-:::{tab-item} settings.toml
+:::{md-tab-item} settings.toml
 ```toml
 [host_preferences."dut-.*".reboot_options]
 poll_interval = 5
 ```
 :::
-:::{tab-item} CLI
+:::{md-tab-item} CLI
 ```console
 $ otto --lab bed host dut1 reboot --wait --timeout 900 --down-timeout 0
 ```
 :::
-:::{tab-item} Python
+:::{md-tab-item} Python
 ```python
 from otto.host.options import RebootOptions
 
@@ -1359,8 +1361,8 @@ box where the history file is the record of what touched it. History expansion
 (`!word`) is off whatever this field says
 ({ref}`what otto sets in a shell it drives <per-host-session-setup>`).
 
-::::{tab-set}
-:::{tab-item} lab.json
+::::{md-tab-set}
+:::{md-tab-item} lab.json
 ```json
 {
     "ip": "10.10.200.12",
@@ -1369,7 +1371,7 @@ box where the history file is the record of what touched it. History expansion
 }
 ```
 :::
-:::{tab-item} settings.toml (OS profile)
+:::{md-tab-item} settings.toml (OS profile)
 ```toml
 [os_profiles.audited]
 base = "unix"

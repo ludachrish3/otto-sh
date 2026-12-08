@@ -91,8 +91,8 @@ under `[host_preferences."<selector>".<protocol>_options]`.
 
 ## Connect SSH on a non-standard port
 
-::::{tab-set}
-:::{tab-item} Python
+::::{md-tab-set}
+:::{md-tab-item} Python
 ```{doctest}
 >>> from otto.host import Element, UnixHost
 >>> from otto.host.login_proxy import Cred
@@ -107,7 +107,7 @@ under `[host_preferences."<selector>".<protocol>_options]`.
 2222
 ```
 :::
-:::{tab-item} lab.json
+:::{md-tab-item} lab.json
 The constructor's `Element` carries the element's `name`; the rest is its one
 host entry:
 
@@ -147,8 +147,8 @@ instead ({ref}`forget-key`).
 Open a tunnel to an internal web service every time the SSH connection to a
 host opens:
 
-::::{tab-set}
-:::{tab-item} Python
+::::{md-tab-set}
+:::{md-tab-item} Python
 ```{doctest}
 >>> from otto.host.options import LocalPortForward, SshOptions
 >>> ssh_options = SshOptions(
@@ -163,7 +163,7 @@ host opens:
 80
 ```
 :::
-:::{tab-item} lab.json
+:::{md-tab-item} lab.json
 `local_forwards`, `remote_forwards` and `socks_forwards` are lists of plain
 objects whose keys match the forward's fields. This is one entry of an
 element's `hosts` array:

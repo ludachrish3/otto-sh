@@ -51,13 +51,13 @@ The Python API
 The two meet in your project: the instructions and tests you write in Python
 become commands on the `otto` command line.
 
-::::{tab-set}
-:::{tab-item} CLI
+::::{md-tab-set}
+:::{md-tab-item} CLI
 ```console
 $ otto --lab my_lab host router1 exec "uname -r"
 ```
 :::
-:::{tab-item} Python
+:::{md-tab-item} Python
 ```python
 import otto
 

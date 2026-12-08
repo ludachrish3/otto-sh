@@ -83,15 +83,15 @@ step in between: a settings file cannot give a value to a registered flag
 `valid_terms` and `valid_transfers`, and a command's `--term` or `--transfer`
 overrides that choice for the one session:
 
-::::{tab-set}
-:::{tab-item} settings.toml
+::::{md-tab-set}
+:::{md-tab-item} settings.toml
 ```toml
 [host_preferences.".*"]
 term = ["ssh", "telnet"]
 transfer = ["sftp", "scp"]
 ```
 :::
-:::{tab-item} Command line
+:::{md-tab-item} Command line
 ```console
 $ otto --lab acme-bench host --term telnet router1 exec "uname -a"
 ```
@@ -101,8 +101,8 @@ $ otto --lab acme-bench host --term telnet router1 exec "uname -a"
 A Docker build merges the image's `build_args` with every `--build-arg` you
 pass, and the flag wins for a key both name:
 
-::::{tab-set}
-:::{tab-item} settings.toml
+::::{md-tab-set}
+:::{md-tab-item} settings.toml
 ```toml
 [[docker.images]]
 name = "acme-api"
@@ -111,7 +111,7 @@ context = "docker"
 build_args = { APP_VERSION = "1.4.0", CHANNEL = "stable" }
 ```
 :::
-:::{tab-item} Command line
+:::{md-tab-item} Command line
 ```console
 $ otto --lab acme-bench docker build acme-api --build-arg APP_VERSION=1.5.0-rc1
 ```

@@ -338,8 +338,8 @@ declared in another, so the declarations can live apart from the equipment.
 For example, `labs.json` declares the lab and `elements/bench1.json` adds a
 machine to it:
 
-::::{tab-set}
-:::{tab-item} labs.json
+::::{md-tab-set}
+:::{md-tab-item} labs.json
 
 ```json
 {
@@ -350,7 +350,7 @@ machine to it:
 ```
 
 :::
-:::{tab-item} elements/bench1.json
+:::{md-tab-item} elements/bench1.json
 
 ```json
 {
@@ -827,15 +827,15 @@ ValueError: creds is now a list of cred objects: [{"login": "user", "password": 
 
 Rewrite every entry as `[{"login": ..., "password": ...}, ...]`:
 
-::::{tab-set}
-:::{tab-item} Before (refused)
+::::{md-tab-set}
+:::{md-tab-item} Before (refused)
 
 ```json
 "creds": {"admin": "hunter2", "mysql": "s3cret"}
 ```
 
 :::
-:::{tab-item} After
+:::{md-tab-item} After
 
 ```json
 "creds": [

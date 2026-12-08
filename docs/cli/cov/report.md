@@ -104,13 +104,13 @@ INFO     Report: /home/me/r3/index.html
 Every lab-bound command also ends with `Output directory: <path>`, this
 invocation's own directory; it is left out of the examples above.
 
-::::{tab-set}
-:::{tab-item} CLI
+::::{md-tab-set}
+:::{md-tab-item} CLI
 ```console
 $ otto --lab my_lab cov report path/to/run_output/ --dir ./my_report --overwrite-dir
 ```
 :::
-:::{tab-item} Python
+:::{md-tab-item} Python
 ```python
 import asyncio
 from pathlib import Path

@@ -9,8 +9,7 @@ otto
 
    <div class="otto-index-hero">
      <img src="_static/otto-hero.png" alt="otto-sh: an otter hugging a turtle shell above a >_otto-sh prompt" width="450">
-     <p class="otto-tagline">Our Trusty Testing Orchestrator</p>
-     <p class="otto-subtagline">Deploy your products to the machines in your lab, run your tests on them, and watch them while they run, from one command line and one Python API.</p>
+     <p><em>Our Trusty Testing Orchestrator</em> — deploy your products to the machines in your lab, run your tests on them, and watch them while they run, from one command line and one Python API.</p>
    </div>
 
 otto drives the hardware you test on: Linux servers and BusyBox boards over SSH
@@ -28,49 +27,21 @@ section that answers it.
 Find your way
 -------------
 
-.. grid:: 1 2 2 3
-   :gutter: 3
-
-   .. grid-item-card:: Set up a project
-      :link: setup/index
-      :link-type: doc
-
-      Start a project of your own: describe your lab, declare the products
-      otto installs, and write your first tests and instructions.
-
-   .. grid-item-card:: Use a project
-      :link: use/index
-      :link-type: doc
-
-      Someone handed you a project and a lab. Find out what is in it, install
-      it, run its tests and read the results.
-
-   .. grid-item-card:: Extend otto
-      :link: extend/index
-      :link-type: doc
-
-      Support a new kind of device, add your own ``otto`` commands, chart your
-      own metrics, or connect your team's inventory and reservation systems.
-
-   .. grid-item-card:: CLI reference
-      :link: cli/index
-      :link-type: doc
-
-      Every ``otto`` command and flag, what it prints and how it exits.
-
-   .. grid-item-card:: Configuration
-      :link: configuration/index
-      :link-type: doc
-
-      The settings file, lab files, host options and inventories, and where
-      each value a host ends up with comes from.
-
-   .. grid-item-card:: Python API
-      :link: api/index
-      :link-type: doc
-
-      The classes and functions you import when you write instructions,
-      tests, or scripts that use otto as a library.
+- :doc:`Set up a project <setup/index>`: Start a project of your own: describe
+  your lab, declare the products otto installs, and write your first tests and
+  instructions.
+- :doc:`Use a project <use/index>`: Someone handed you a project and a lab.
+  Find out what is in it, install it, run its tests and read the results.
+- :doc:`Extend otto <extend/index>`: Support a new kind of device, add your own
+  ``otto`` commands, chart your own metrics, or connect your team's inventory
+  and reservation systems.
+- :doc:`CLI reference <cli/index>`: Every ``otto`` command and flag, what it
+  prints and how it exits.
+- :doc:`Configuration <configuration/index>`: The settings file, lab files,
+  host options and inventories, and where each value a host ends up with comes
+  from.
+- :doc:`Python API <api/index>`: The classes and functions you import when you
+  write instructions, tests, or scripts that use otto as a library.
 
 What it looks like
 ------------------

@@ -43,8 +43,8 @@ This writes two files:
 
 Do this once on every machine whose browser opens the dashboard.
 
-::::{tab-set}
-:::{tab-item} Linux
+::::{md-tab-set}
+:::{md-tab-item} Linux
 
 ```console
 $ sudo cp otto-lab-ca.crt /usr/local/share/ca-certificates/
@@ -52,7 +52,7 @@ $ sudo update-ca-certificates
 ```
 
 :::
-:::{tab-item} macOS
+:::{md-tab-item} macOS
 
 Import the certificate into Keychain Access, under **System**, and set it to
 **Always Trust**. Or, from a terminal:
@@ -62,7 +62,7 @@ $ sudo security add-trusted-cert -d -k /Library/Keychains/System.keychain otto-l
 ```
 
 :::
-:::{tab-item} Windows
+:::{md-tab-item} Windows
 
 From an administrator prompt:
 
@@ -71,7 +71,7 @@ $ certutil -addstore Root otto-lab-ca.crt
 ```
 
 :::
-:::{tab-item} Firefox
+:::{md-tab-item} Firefox
 
 Firefox keeps its own certificate store. Import the certificate under
 **Settings → Certificates → Import**, or set

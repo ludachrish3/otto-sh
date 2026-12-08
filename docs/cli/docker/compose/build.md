@@ -90,7 +90,8 @@ no image was built.
 
 The {doc}`../../../setup/tracks/docker` track previews a use-case with two images:
 
-:::{dropdown} `otto -n docker compose build quickstart`
+:::{admonition} `otto -n docker compose build quickstart`
+:collapsible:
 ```{literalinclude} ../../../examples/captures/qs-docker-build-dry.txt
 :language: text
 ```

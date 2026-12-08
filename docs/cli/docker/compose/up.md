@@ -127,7 +127,8 @@ $ otto --lab example_lab docker compose up deliverable --force-recreate --pull a
 This is a full deployment of the {doc}`../../../setup/tracks/docker` track's
 stack, with otto's log of each command it ran on the parent:
 
-:::{dropdown} `otto docker compose up quickstart`
+:::{admonition} `otto docker compose up quickstart`
+:collapsible:
 ```{literalinclude} ../../../examples/captures/qs-docker-up.txt
 :language: text
 ```

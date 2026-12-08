@@ -63,15 +63,15 @@ otto finds out what the host has and adapts ({ref}`userland-capabilities`).
 
 Install the latest release from PyPI into a virtual environment:
 
-::::{tab-set}
-:::{tab-item} pip
+::::{md-tab-set}
+:::{md-tab-item} pip
 ```console
 $ python3 -m venv .venv
 $ source .venv/bin/activate
 $ pip install otto-sh
 ```
 :::
-:::{tab-item} uv
+:::{md-tab-item} uv
 ```console
 $ uv venv
 $ source .venv/bin/activate
