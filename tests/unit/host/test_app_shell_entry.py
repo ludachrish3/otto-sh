@@ -25,6 +25,7 @@ from otto.host.app_shell import (
     AppShellTimeoutError,
 )
 from otto.host.command_frame import ZephyrFrame
+from otto.host.docker_host import DockerContainerHost
 from otto.host.errors import UnsupportedOptionError, UntypableCommandError
 from otto.host.login_proxy import Cred, LoginProxyError
 from otto.host.session import DeclinedSession, identity_fold
@@ -480,6 +481,56 @@ async def test_a_host_target_switches_user_on_its_own_session_without_an_undo():
     assert _su_at(writes) < launch_at < writes.index("quit\n")
     assert "exit\n" not in writes
     assert not inner.alive
+
+
+class _RecordingHost(_ProtocolHost):
+    """A host recording the keywords each ``open_session`` was called with."""
+
+    def __init__(self, opened):
+        super().__init__(opened)
+        self.keywords: list[dict] = []
+
+    async def open_session(self, name, **keywords):
+        self.keywords.append(keywords)
+        return await super().open_session(name)
+
+
+class _ContainerLikeHost(_RecordingHost):
+    """A host that chooses a session's user when it opens it, as a container does."""
+
+    capabilities = DockerContainerHost.capabilities
+
+
+@pytest.mark.asyncio
+async def test_a_host_that_picks_the_user_at_open_opens_the_app_session_as_it_and_types_no_su():
+    session, inner, _commands, _outputs = await _user_session()
+    inner.current_user = "mysql"  # what a session opened as mysql reports
+    host = _ContainerLikeHost(session)
+    async with MysqlShell(host):
+        assert session.current_user == "mysql"
+    assert host.keywords == [{"user": "mysql"}]
+    writes = _writes(inner)
+    assert "su - mysql\n" not in writes
+    assert len(_launch_writes(writes)) == 1
+
+
+@pytest.mark.asyncio
+async def test_any_other_host_opens_the_app_session_without_a_user_and_switches_it():
+    session, inner, _commands, _outputs = await _user_session()
+    host = _RecordingHost(session)
+    async with MysqlShell(host):
+        assert session.current_user == "mysql"
+    assert host.keywords == [{}]
+    assert _su_at(_writes(inner)) >= 0
+
+
+@pytest.mark.asyncio
+async def test_a_host_that_picks_the_user_at_open_gets_no_user_when_the_app_names_none():
+    session, _inner, _commands, _outputs = await _user_session()
+    host = _ContainerLikeHost(session)
+    async with DemoShell(host):
+        pass
+    assert host.keywords == [{}]
 
 
 @pytest.mark.asyncio

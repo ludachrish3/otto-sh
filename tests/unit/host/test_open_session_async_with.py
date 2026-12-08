@@ -348,3 +348,74 @@ def test_conformance_accepts_an_async_override_and_reports_a_staticmethod():
     assert_host_conforms(Wrapped)
     with pytest.raises(AssertionError, match=r"open_session: must return an AwaitableContext"):
         assert_host_conforms(Static)
+
+
+# ---------------------------------------------------------------------------
+# open_session(name, user=...) on a family that switches users
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_open_session_with_a_user_opens_then_switches_on_the_manager(monkeypatch):
+    """Every family but a container: the manager opens the session and switches it."""
+    host = LocalHost()
+    manager = MagicMock()
+    manager.open_session = AsyncMock(return_value="session")
+    monkeypatch.setattr(host, "_live_session_mgr", lambda: manager)
+    assert await host.open_session("aux", user="app") == "session"
+    assert await host.open_session("plain") == "session"
+    assert [c.kwargs for c in manager.open_session.await_args_list] == [
+        {"name": "aux", "as_user": "app"},
+        {"name": "plain"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_dry_run_open_session_refuses_a_user_it_would_switch_to():
+    from otto.result import CommandNotRunError
+    from tests.conftest import active_context
+
+    host = LocalHost()
+    login = host.configured_login_user()
+    with active_context(dry_run=True):
+        with pytest.raises(CommandNotRunError):
+            await host.open_session("aux", user=f"{login}x")
+        declined = await host.open_session("own", user=login)
+    assert declined.current_user == login
+
+
+@pytest.mark.asyncio
+async def test_an_open_session_hook_written_before_user_still_opens(monkeypatch):
+    """``user`` reaches ``_open_session`` only when given, so an older override keeps working."""
+    calls: list[tuple[str, object]] = []
+
+    class OlderHook(LocalHost):
+        async def _open_session(self, name, *, terminal):
+            calls.append((name, terminal))
+            return _Session()
+
+    host = OlderHook()
+    async with host.open_session("aux"):
+        pass
+    assert calls == [("aux", None)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("own_login", [True, False], ids=["own-ssh-login", "switch"])
+async def test_a_dry_run_refuses_only_a_user_the_manager_would_switch_to(monkeypatch, own_login):
+    """The refusal asks the manager's own question: a user with a direct ssh
+    credential is opened over their own login, with no switch to refuse."""
+    from otto.result import CommandNotRunError
+    from tests.conftest import active_context
+
+    host = LocalHost()
+    mgr = host._session_mgr
+    monkeypatch.setattr(mgr, "can_ssh_as", lambda *, user: own_login and user == "alice")
+    assert mgr._opens_by_switch(as_user="alice") is not own_login
+    with active_context(dry_run=True):
+        if own_login:
+            declined = await host.open_session("aux", user="alice")
+            assert declined.current_user == host.configured_login_user()
+        else:
+            with pytest.raises(CommandNotRunError):
+                await host.open_session("aux", user="alice")

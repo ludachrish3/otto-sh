@@ -204,6 +204,20 @@ async def _close_quietly(session: "HostSession", host_name: str) -> None:
         await session.close()
 
 
+def _opens_as_its_user(host: object) -> bool:
+    """Whether *host* chooses a session's user when it opens it (a container's ``docker exec -u``).
+
+    Read off the host's class
+    (:attr:`~otto.host.capability_grid.HostCapabilities.session_identity`);
+    an object that only imitates a host may declare no capabilities, and is
+    then opened as any other host is.
+    """
+    from .capability_grid import SessionIdentity  # read only when a session is opened
+
+    capabilities = getattr(type(host), "capabilities", None)
+    return getattr(capabilities, "session_identity", None) is SessionIdentity.bound_at_open
+
+
 class AppShell:
     r"""Base class for an application REPL living inside a shell session.
 
@@ -292,7 +306,11 @@ class AppShell:
         *user*, else :attr:`user`, is the user the application runs as: a
         borrowed session is switched back when the block ends, a session of
         its own is not (it is closed). Nothing is switched when the session
-        already runs as that user.
+        already runs as that user. On a container a session of its own opens
+        as *user* (``docker exec -u``) and nothing is switched; a borrowed
+        container session that runs as another user is refused, since its
+        user is fixed when it opens: open it with
+        ``host.open_session(name, user=...)``.
 
         *timeout*, if given, is this run's default prompt-wait: it governs the
         launch wait and every :meth:`cmd` that passes no ``timeout=`` of its
@@ -477,7 +495,14 @@ class AppShell:
         self._entered = True
 
     async def _open(self, exits: AsyncExitStack) -> "HostSession":
-        """Return the borrowed session, or open one on the host and schedule its close."""
+        """Return the borrowed session, or open one on the host and schedule its close.
+
+        On a host that chooses a session's user when it opens it (a
+        container: ``docker exec -u``), a session for this run's user is
+        opened as that user, so :meth:`_become` has nothing to switch.
+        Anywhere else, and with no user, the session opens as the host's own
+        and :meth:`_become` switches it.
+        """
         if self._host is None:
             return self.session
         from .session import _APP_SHELL_PREFIX, HostSession
@@ -485,7 +510,10 @@ class AppShell:
         host = self._host
         host_name = str(getattr(host, "name", type(host).__name__))
         name = f"{_APP_SHELL_PREFIX}{type(self).__name__.lower()}_{uuid.uuid4().hex[:6]}__"
-        opened = await host.open_session(name)
+        if self._user is not None and _opens_as_its_user(host):
+            opened = await host.open_session(name, user=self._user)
+        else:
+            opened = await host.open_session(name)
         if not isinstance(opened, HostSession):
             close = getattr(opened, "close", None)
             if inspect.iscoroutinefunction(close):
@@ -544,7 +572,8 @@ class AppShell:
         A borrowed session is switched for the block (``as_user``) and the
         switch back is scheduled; a session of its own is switched for good
         (``switch_user``): it is closed next. A switch refused before
-        anything was typed (no terminal, no credentials, a dry run) is raised
+        anything was typed (no terminal, no credentials, a dry run, a
+        container's session, whose user is chosen when it opens) is raised
         with this class named in front of its message.
         """
         user = self._user

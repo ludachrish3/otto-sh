@@ -520,14 +520,14 @@ def _container() -> DockerContainerHost:
     ("family", "read"),
     [
         ("unix", lambda h: h._ambient_user()),
-        ("docker", lambda h: h._ambient_user()),
-        ("docker", lambda h: h._run_channel_is_bound),
+        ("docker", lambda h: h.current_user),
+        ("docker", lambda h: h._run_session_mgr("root")),
         ("local", lambda h: h.current_user),
     ],
     ids=[
         "unix-ambient-user",
-        "docker-ambient-user",
-        "docker-run-channel-bound",
+        "docker-current-user",
+        "docker-run-session-mgr",
         "local-current-user",
     ],
 )

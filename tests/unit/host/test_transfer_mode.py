@@ -441,6 +441,10 @@ async def test_docker_put_chmods_inside_the_container(monkeypatch):
     # reads `self.user` unconditionally via `_effective_user`, so a declared
     # default of None must be stamped here too.
     monkeypatch.setattr(host, "user", None, raising=False)
+    # ...and what it resolves a call with no user through: no switch_user,
+    # and its own key for an enclosing as_user().
+    monkeypatch.setattr(host, "_switched_user", None, raising=False)
+    monkeypatch.setattr(host, "_scope_key", object(), raising=False)
 
     result = await host.put([src], dest_dir, mode="755")
 

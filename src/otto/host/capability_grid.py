@@ -109,9 +109,9 @@ class SessionIdentity(str, Enum):
     bound_at_open = (
         "bound at open",
         (
-            "The run channel settles its user when it opens and cannot "
-            "renegotiate one on a live shell, so a later call naming a "
-            "different user refuses until the channel is dropped."
+            "Each user's channel picks its user when it opens; `as_user` and "
+            "`switch_user` route calls to another user's channel, and nothing "
+            "switches a live shell."
         ),
     )
     none = (

@@ -560,7 +560,7 @@ async def test_session_factory_resolves_container_id_lazily():
 
 
 # ---------------------------------------------------------------------------
-# run(user=...) — the persistent channel binds its user at its OPEN
+# run(user=...) — one persistent channel per identity, each opened with its own -u
 # ---------------------------------------------------------------------------
 
 
@@ -570,23 +570,36 @@ def _channel_container(user: str | None = None) -> DockerContainerHost:
     return _make_container(_build_fake_ssh_remote_host(), user=user)
 
 
+class _Opened(list):
+    """The sessions a stubbed channel opened, oldest first, and what each was given."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.ran: list[tuple[object, str]] = []
+        self.sent: list[tuple[object, str]] = []
+
+    def opened_as(self, session) -> str:
+        """The ``-u`` value (or ``"-"`` for none) *session*'s channel opened with."""
+        words = session._open_cmd.split()
+        return words[words.index("-u") + 1] if "-u" in words else "-"
+
+
 @contextmanager
 def _stubbed_docker_channel():
     """Run the REAL channel machinery with only the transport stubbed.
 
-    The bind seam is made of the session factory (which wires ``user_getter``
-    and ``on_open``), ``_DockerSshSession.open_transport`` (which builds the command
-    and fires the callback), and ``alive``. All of those run for real here;
-    what is replaced is the ssh channel underneath and the marker handshake.
-    Tests therefore enter at ``host.run``/``host.send``/``host.open_session``
-    and observe what the channel ACTUALLY opened with — a helper that composed
-    the open itself could not tell a live binding from a dead one.
+    The session factory (which gives each session its user),
+    ``_DockerSshSession.open_transport`` (which builds the ``docker exec``
+    command) and ``alive`` all run for real; what is replaced is the ssh
+    channel underneath and the marker handshake. Tests enter at
+    ``host.run``/``host.send``/``host.open_session`` and observe what each
+    channel ACTUALLY opened with and what was typed on it.
 
-    Yields the list of sessions opened, oldest first.
+    Yields the sessions opened, oldest first (:class:`_Opened`).
     """
     from otto.host.session import ShellSession, SshSession
 
-    opened: list = []
+    opened = _Opened()
 
     async def _fake_transport_open(self):
         return None
@@ -600,10 +613,11 @@ def _stubbed_docker_channel():
         opened.append(self)
 
     async def _fake_run_cmd(self, cmd, **kwargs):
+        opened.ran.append((self, cmd))
         return _ok(cmd)
 
     async def _fake_send(self, text):
-        return None
+        opened.sent.append((self, text))
 
     async def _fake_expect(self, pattern, timeout=None):
         return pattern if isinstance(pattern, str) else pattern.pattern
@@ -623,349 +637,289 @@ def _stubbed_docker_channel():
         yield opened
 
 
-@pytest.mark.asyncio
-async def test_run_channel_binds_user_at_open():
-    host = _channel_container(user="postgres")
-    with _stubbed_docker_channel() as opened:
-        # the first open binds the declared default...
-        await host.run("id")
-        assert " -u postgres " in opened[-1]._open_cmd
-        assert host._bound_run_user == "postgres"
-        assert host._run_channel_is_bound is True
-        # ...and a differing per-call user now refuses loudly
-        with pytest.raises(RuntimeError, match="persistent run channel is bound to user"):
-            await host.run("id", user="root")
+def _no_elevation(host: DockerContainerHost):
+    """Make any generic elevation step fail loudly: a container never reaches one."""
+    boom = AssertionError("a container's sudo reached the generic elevation")
+    return (
+        patch.object(host, "_prepare_elevation", new=AsyncMock(side_effect=boom)),
+        patch.object(host, "_apply_sudo", new=MagicMock(side_effect=boom)),
+    )
 
 
 @pytest.mark.asyncio
-async def test_run_open_command_carries_the_per_call_user():
-    """End to end: ``run(user=...)`` reaches the channel's ``docker exec -u``."""
+async def test_run_sudo_runs_on_the_root_channel_and_types_no_sudo():
+    from otto.host.host import run_own
+
+    host = _channel_container(user="app")
+    prepare, apply = _no_elevation(host)
+    with _stubbed_docker_channel() as opened, prepare, apply:
+        single = await host.run("id", sudo=True)
+        sequence = await host.run(["id", "whoami"], sudo=True)
+        owned = await run_own(host, "id -u", sudo=True)
+    assert single.only.status is Status.Success
+    assert [r.status for r in sequence] == [Status.Success, Status.Success]
+    assert owned.only.status is Status.Success
+    assert [opened.opened_as(s) for s in opened] == ["root"], "one root channel, reused"
+    assert [cmd for _, cmd in opened.ran] == ["id", "id", "whoami", "id -u"]
+    assert not any("sudo" in cmd for _, cmd in opened.ran)
+    assert host._default_identity == "app", "sudo is per call: the default is untouched"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dry", [False, True], ids=["live", "dry"])
+async def test_run_sudo_with_a_user_refuses_like_exec(dry):
+    host = _channel_container()
+    with (
+        _stubbed_docker_channel() as opened,
+        active_context(dry_run=dry),
+        pytest.raises(
+            NotImplementedError,
+            match=r"run\(user=\.\.\., sudo=True\) — on a container both choose the user; pass one",
+        ),
+    ):
+        await host.run("id", user="app", sudo=True)
+    assert opened == []
+
+
+@pytest.mark.asyncio
+async def test_each_user_has_its_own_channel_reused_and_closed_together():
     host = _channel_container()
     with _stubbed_docker_channel() as opened:
-        await host.run("id", user="root")
-    assert " -u root " in opened[-1]._open_cmd
-    assert opened[-1]._open_cmd.index(" -u root ") < opened[-1]._open_cmd.index(host.container_id)
-    assert host._bound_run_user == "root"
-
-
-@pytest.mark.asyncio
-async def test_per_call_user_wins_the_bind_over_the_declared_default():
-    """Precedence AT THE BIND, not just inside ``_effective_user``."""
-    host = _channel_container(user="postgres")
-    with _stubbed_docker_channel() as opened:
-        await host.run("id", user="root")
-    assert " -u root " in opened[-1]._open_cmd
-    assert " -u postgres " not in opened[-1]._open_cmd
-    assert host._bound_run_user == "root"
-
-
-@pytest.mark.asyncio
-async def test_send_opens_the_channel_and_a_differing_run_then_refuses():
-    """``send()`` opens the SAME channel ``run()`` uses, and binds it.
-
-    The bind record has to describe the shell that is actually running, not
-    the last thing ``run()`` intended — otherwise this call would "bind" root
-    on a channel already running as postgres and answer as postgres.
-    """
-    host = _channel_container(user="postgres")
-    with _stubbed_docker_channel() as opened:
-        await host.send("echo hi\n")
-        assert len(opened) == 1
-        assert " -u postgres " in opened[-1]._open_cmd
-        assert host._bound_run_user == "postgres"
-        with pytest.raises(
-            RuntimeError,
-            match=r"bound to user 'postgres' and this call asked for 'root'",
-        ):
-            await host.run("id", user="root")
-        # the refused call left no intent behind: a channel opened after it
-        # still opens as the declared user, not as the user that was refused
-        assert host._pending_run_user is None
-
-
-@pytest.mark.asyncio
-async def test_exec_inherits_an_enclosing_as_user_like_run_does(monkeypatch):
-    """D11 on the container family: a switch on the default session is what
-    ``exec`` runs as too.
-
-    The container's ``as_user`` is real (``PosixPrivilege`` → ``su`` on the
-    persistent channel), so without an ``_ambient_user`` of its own
-    ``async with container.as_user("app")`` would run ``run`` as ``app`` and
-    ``exec`` as the declared default — the silent split D11 removes.
-    """
-    from otto.host.unix_host import UnixHost
-
-    host = _channel_container(user="postgres")
-    sent: list[str] = []
-
-    async def _parent_exec(self, cmd, **kwargs):
-        sent.append(cmd)
-        return _ok(cmd)
-
-    monkeypatch.setattr(UnixHost, "_exec_delegated", _parent_exec)
-
-    with _stubbed_docker_channel():
-        await host.run("id")  # opens the default session
-        mgr = host._session_mgr
-        assert mgr._baseline_user is not None, (
-            "the container's default session records no baseline user, so no "
-            "switch on it could ever be reported as ambient"
-        )
-        assert host._ambient_user() is None, "an unswitched session has no ambient identity"
-        await host.exec("id")
-        assert " -u postgres " in sent[-1], "outside a switch: the declared default"
-
-        # What `PosixPrivilege.as_user` records once the real `su` has run.
-        mgr._set_current_user("app")
-        assert host._ambient_user() == "app"
-        await host.exec("id")
-        assert " -u app " in sent[-1]
-        assert " -u postgres " not in sent[-1]
-
-
-@pytest.mark.asyncio
-async def test_send_then_a_plain_run_shares_the_bound_channel():
-    host = _channel_container(user="postgres")
-    with _stubbed_docker_channel() as opened:
-        await host.send("echo hi\n")
-        result = await host.run("id")
-    assert result.only.status == Status.Success
-    assert len(opened) == 1  # reused, not reopened
-    assert host._bound_run_user == "postgres"
-
-
-@pytest.mark.asyncio
-async def test_expect_also_binds_the_channel_it_opens():
-    """``expect()`` is the third opener of the same channel."""
-    host = _channel_container(user="postgres")
-    with _stubbed_docker_channel() as opened:
-        assert await host.expect("hi", timeout=1.0) == "hi"
-        assert len(opened) == 1
-        assert " -u postgres " in opened[-1]._open_cmd
-        assert host._bound_run_user == "postgres"
-        with pytest.raises(RuntimeError, match="persistent run channel is bound to user"):
-            await host.run("id", user="root")
-
-
-@pytest.mark.asyncio
-async def test_a_failed_run_before_the_open_leaves_no_bind():
-    """``_ensure_running`` raising is a call that never reached a channel.
-
-    Recording the intent here (the first cut did) left a bind that refused the
-    next legitimate call even though no channel had ever opened.
-    """
-    host = _channel_container()
-    with _stubbed_docker_channel() as opened:
-        down = AsyncMock(side_effect=RuntimeError("container is down"))
-        with (
-            patch.object(host, "_ensure_running", new=down),
-            pytest.raises(RuntimeError, match="container is down"),
-        ):
-            await host.run("id", user="root")
-        assert opened == []
-        assert host._run_user_bound is False
-        assert host._run_channel_is_bound is False
-
-        await host.run("id", user="postgres")  # no stale refusal
-    assert host._bound_run_user == "postgres"
-    assert " -u postgres " in opened[-1]._open_cmd
-
-
-@pytest.mark.asyncio
-async def test_an_open_that_raises_leaves_no_bind():
-    """Same rule one layer down: the transport, not the intent, is the writer."""
-    from otto.host.session import SshSession
-
-    host = _channel_container()
-    with _stubbed_docker_channel() as opened:
-        with (
-            patch.object(
-                SshSession, "open_transport", new=AsyncMock(side_effect=RuntimeError("no channel"))
-            ),
-            pytest.raises(RuntimeError, match="no channel"),
-        ):
-            await host.run("id", user="root")
-        assert host._run_user_bound is False
-
-        await host.run("id", user="postgres")
-    assert host._bound_run_user == "postgres"
-    assert " -u postgres " in opened[-1]._open_cmd
-
-
-@pytest.mark.asyncio
-async def test_a_failed_run_leaves_no_pending_user_for_the_next_opener():
-    """A ``run(user=...)`` that dies before its channel opens must leave the
-    host exactly as it found it.
-
-    The residue is not a cosmetic leak. ``send()`` takes no ``user``, so it
-    would open the channel as the user the failed call asked for and never
-    obtained — and every plain ``run()`` afterwards would then refuse against
-    a binding the caller never asked for and cannot clear without a close.
-    """
-    host = _channel_container(user="postgres")
-    with _stubbed_docker_channel() as opened:
-        down = AsyncMock(side_effect=RuntimeError("container is down"))
-        with (
-            patch.object(host, "_ensure_running", new=down),
-            pytest.raises(RuntimeError, match="container is down"),
-        ):
-            await host.run("id", user="root")
-        assert host._pending_run_user is None
-
-        await host.send("echo hi\n")  # no user parameter to correct a stale one
-        assert " -u postgres " in opened[-1]._open_cmd
-        assert " -u root " not in opened[-1]._open_cmd
-        assert host._bound_run_user == "postgres"
-
-        result = await host.run("id")  # and the host is not bricked
-    assert result.only.status == Status.Success
-
-
-@pytest.mark.asyncio
-async def test_a_transport_failure_inside_run_cmd_leaves_no_pending_user():
-    """Same rule when the attempt dies INSIDE ``run_cmd`` rather than above it."""
-    from otto.host.session import SshSession
-
-    host = _channel_container(user="postgres")
-    with _stubbed_docker_channel() as opened:
-        with (
-            patch.object(
-                SshSession, "open_transport", new=AsyncMock(side_effect=RuntimeError("no channel"))
-            ),
-            pytest.raises(RuntimeError, match="no channel"),
-        ):
-            await host.run("id", user="root")
-        assert host._pending_run_user is None
-
-        await host.send("echo hi\n")
-    assert " -u postgres " in opened[-1]._open_cmd
-    assert host._bound_run_user == "postgres"
-
-
-@pytest.mark.asyncio
-async def test_a_successful_run_also_drops_its_pending_user():
-    """The intent is scoped to the attempt, not held until the next one."""
-    host = _channel_container(user="postgres")
-    with _stubbed_docker_channel():
-        await host.run("id", user="root")
-        assert host._pending_run_user is None
-        # ...and the live channel's own record is what later openers read
-        assert host._bound_run_user == "root"
-
-
-@pytest.mark.asyncio
-async def test_a_handshake_that_fails_after_the_open_leaves_no_live_bind():
-    """The record is written by the open, but consulted only while the channel
-    is LIVE. A transport that came up and then failed its readiness handshake
-    is discarded by ``SessionManager`` — it must not keep refusing calls."""
-    from otto.host.session import ShellSession
-
-    host = _channel_container()
-    with _stubbed_docker_channel() as opened:
-
-        async def _open_then_fail(self):
-            await self.open_transport()  # fires the on-open callback for real
-            raise RuntimeError("handshake failed")
-
-        with (
-            patch.object(ShellSession, "_ensure_initialized", new=_open_then_fail),
-            pytest.raises(RuntimeError, match="handshake failed"),
-        ):
-            await host.run("id", user="root")
-
-        assert host._run_user_bound is True  # the open really did happen...
-        assert host._run_channel_is_bound is False  # ...but nothing is live
-        await host.run("id", user="postgres")  # so no stale refusal
-    assert host._bound_run_user == "postgres"
-    assert " -u postgres " in opened[-1]._open_cmd
-
-
-@pytest.mark.asyncio
-async def test_run_channel_rebinds_after_rebuild():
-    host = _channel_container()
-    with _stubbed_docker_channel() as opened:
-        await host.run("id", user="root")
-        assert host._bound_run_user == "root"
-        host.rebuild_connections()
-        assert host._run_user_bound is False
-        assert host._pending_run_user is None
-        await host.run("id", user="postgres")  # rebinding after rebuild is allowed
-    assert host._bound_run_user == "postgres"
-    assert " -u postgres " in opened[-1]._open_cmd
-
-
-@pytest.mark.asyncio
-async def test_run_channel_rebinds_after_close():
-    host = _channel_container(user="postgres")
-    with _stubbed_docker_channel() as opened:
-        await host.run("id")
+        await host.run("id", user="a")
+        await host.run("id", user="b")  # no refusal: b gets its own channel
+        await host.run("pwd", user="a")  # a's channel again
+        await host.run("id")  # the image's USER: the default channel
+        assert [opened.opened_as(s) for s in opened] == ["a", "b", "-"]
+        assert [opened.opened_as(s) for s, _ in opened.ran] == ["a", "b", "a", "-"]
+        assert {s.current_user for s in opened} == {"a", "b", ""}
+        assert all(s.alive for s in opened)
         await host.close()
-        assert host._run_user_bound is False
-        assert host._bound_run_user is None
-        await host.run("id", user="root")
-    assert host._bound_run_user == "root"
-    assert " -u root " in opened[-1]._open_cmd
+        assert not any(s.alive for s in opened)
+        assert list(host._identity_mgrs) == [None]
 
 
 @pytest.mark.asyncio
-async def test_a_raising_close_still_forgets_the_binding():
-    """A teardown that fails half-way still leaves no channel this host may
-    claim to know the user of — otherwise a raising ``close()`` also poisons
-    every later ``run(user=...)`` with a refusal it can never clear."""
+async def test_identities_are_keyed_verbatim():
+    """``1000``, ``app`` and ``app:grp`` are three channels: nothing is canonicalized."""
+    host = _channel_container()
+    with _stubbed_docker_channel() as opened:
+        for user in ("1000", "app", "app:grp", "app"):
+            await host.run("id", user=user)
+    assert [opened.opened_as(s) for s in opened] == ["1000", "app", "app:grp"]
+
+
+@pytest.mark.asyncio
+async def test_a_declared_user_opens_the_default_channel_and_send_expect_stay_on_it():
     host = _channel_container(user="postgres")
-    with _stubbed_docker_channel():
+    with _stubbed_docker_channel() as opened:
+        await host.run("id", user="root")  # does not capture send/expect
+        await host.send("echo hi\n")
+        assert await host.expect("hi", timeout=1.0) == "hi"
         await host.run("id")
-        assert host._run_user_bound is True
+    assert [opened.opened_as(s) for s in opened] == ["root", "postgres"]
+    default = opened[1]
+    assert opened.sent == [(default, "echo hi\n")]
+    assert opened.ran[-1] == (default, "id")
+    assert host.current_user == "postgres"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_open_registers_nothing_and_the_next_call_opens_afresh():
+    from otto.host.session import SshSession
+
+    host = _channel_container(user="postgres")
+    with _stubbed_docker_channel() as opened:
+        with (
+            patch.object(
+                SshSession, "open_transport", new=AsyncMock(side_effect=RuntimeError("no channel"))
+            ),
+            pytest.raises(RuntimeError, match="no channel"),
+        ):
+            await host.run("id", user="root")
+        assert "root" not in host._identity_mgrs, "a failed first open left a manager"
+        await host.run("id", user="root")
+        await host.send("echo hi\n")
+    assert [opened.opened_as(s) for s in opened] == ["root", "postgres"]
+
+
+@pytest.mark.asyncio
+async def test_rebuild_drops_every_identity_and_restores_the_declared_default():
+    host = _channel_container(user="postgres")
+    with _stubbed_docker_channel() as opened:
+        await host.run("id", user="root")
+        await host.switch_user(user="app")
+        host.rebuild_connections()
+        assert list(host._identity_mgrs) == ["postgres"]
+        assert host._default_identity == "postgres"
+        await host.run("id")
+    assert opened.opened_as(opened[-1]) == "postgres"
+
+
+@pytest.mark.asyncio
+async def test_a_failing_close_still_closes_the_other_identities_and_resets():
+    host = _channel_container(user="postgres")
+    with _stubbed_docker_channel() as opened:
+        await host.run("id")
+        await host.run("id", user="root")
+        await host.switch_user(user="app")
         boom = AsyncMock(side_effect=RuntimeError("drain failed"))
         with (
-            patch.object(host._session_mgr, "close_all", new=boom),
+            patch.object(host._identity_mgrs["postgres"], "close_all", new=boom),
             pytest.raises(RuntimeError, match="drain failed"),
         ):
             await host.close()
-        assert host._run_user_bound is False
-        assert host._bound_run_user is None
-        assert host._pending_run_user is None
-        # and the next call is not refused
+        root = next(s for s in opened if opened.opened_as(s) == "root")
+        assert not root.alive, "one manager's failure kept another open"
+        assert host._default_identity == "postgres"
+        assert host._session_mgr is host._identity_mgrs["postgres"]
         result = await host.run("id", user="root")
     assert result.only.status == Status.Success
 
 
+def _hold_close(mgr):
+    """Make *mgr*'s next ``close_all`` wait for the returned gate; later ones close normally."""
+    real = mgr.close_all
+    entered, gate = asyncio.Event(), asyncio.Event()
+
+    async def held():
+        mgr.close_all = real  # one hold only
+        entered.set()
+        await gate.wait()
+        await real()
+
+    mgr.close_all = held
+    return entered, gate
+
+
 @pytest.mark.asyncio
-async def test_run_same_bound_user_is_fine():
+async def test_a_cancelled_close_keeps_the_undrained_managers_for_the_next_close():
+    host = _channel_container()
+    with _stubbed_docker_channel() as opened:
+        await host.run("id")
+        await host.run("id", user="root")
+        await host.run("id", user="app")
+        root = host._identity_mgrs["root"]
+        entered, _gate = _hold_close(root)
+        closing = asyncio.ensure_future(host.close())
+        await asyncio.wait_for(entered.wait(), 5)
+        closing.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await closing
+        assert host._identity_mgrs["root"] is root
+        assert "app" in host._identity_mgrs
+        assert [s.alive for s in opened] == [False, True, True]
+        await host.close()
+    assert not any(s.alive for s in opened)
+    assert list(host._identity_mgrs) == [None]
+
+
+@pytest.mark.asyncio
+async def test_a_manager_whose_close_raised_stays_for_the_next_close():
+    host = _channel_container()
+    with _stubbed_docker_channel() as opened:
+        await host.run("id", user="root")
+        await host.run("id", user="app")
+        root = host._identity_mgrs["root"]
+        real = root.close_all
+        root.close_all = AsyncMock(side_effect=RuntimeError("drain failed"))
+        with pytest.raises(RuntimeError, match="drain failed"):
+            await host.close()
+        assert host._identity_mgrs["root"] is root
+        assert "app" not in host._identity_mgrs, "a closed manager was kept"
+        root.close_all = real
+        await host.close()
+    assert not any(s.alive for s in opened)
+    assert "root" not in host._identity_mgrs
+
+
+@pytest.mark.asyncio
+async def test_a_manager_added_while_closing_survives_and_the_next_close_closes_it():
+    host = _channel_container()
+    with _stubbed_docker_channel() as opened:
+        await host.run("id")
+        entered, gate = _hold_close(host._session_mgr)
+        closing = asyncio.ensure_future(host.close())
+        await asyncio.wait_for(entered.wait(), 5)
+        await host.run("id", user="late")
+        gate.set()
+        await asyncio.wait_for(closing, 5)
+        late = next(s for s in opened if opened.opened_as(s) == "late")
+        assert late.alive
+        assert "late" in host._identity_mgrs
+        await host.close()
+    assert not late.alive
+
+
+@pytest.mark.asyncio
+async def test_a_failed_open_keeps_a_manager_whose_sibling_open_is_in_flight():
+    """One open of a new user fails while another of the same user is mid-handshake:
+    the manager is kept, so the sibling's channel is registered and closed later."""
+    from otto.host.session import ShellSession
+
+    host = _channel_container()
+    with _stubbed_docker_channel() as opened:
+        real_init = ShellSession._ensure_initialized
+        gate, waiting = asyncio.Event(), asyncio.Event()
+
+        async def init(self):
+            if self._user == "app" and not waiting.is_set():
+                waiting.set()
+                await gate.wait()
+                return await real_init(self)
+            if self._user == "app":
+                raise RuntimeError("the second open failed")
+            return await real_init(self)
+
+        with patch.object(ShellSession, "_ensure_initialized", new=init):
+            pending = asyncio.ensure_future(host.run("id", user="app"))
+            await asyncio.wait_for(waiting.wait(), 5)
+            with pytest.raises(RuntimeError, match="the second open failed"):
+                await host.open_session("b", user="app")
+            assert "app" in host._identity_mgrs, "a manager with an open in flight was dropped"
+            gate.set()
+            await asyncio.wait_for(pending, 5)
+        app = next(s for s in opened if opened.opened_as(s) == "app")
+        assert app.alive
+        await host.close()
+    assert not app.alive
+
+
+@pytest.mark.asyncio
+async def test_a_closed_manager_reopened_while_another_drains_is_kept():
+    host = _channel_container()
+    with _stubbed_docker_channel() as opened:
+        await host.run("id")
+        await host.run("id", user="root")
+        await host.run("id", user="app")
+        root = host._identity_mgrs["root"]
+        entered, gate = _hold_close(host._identity_mgrs["app"])
+        closing = asyncio.ensure_future(host.close())
+        await asyncio.wait_for(entered.wait(), 5)
+        await host.run("id", user="root")  # root's manager closed; this reopens it
+        gate.set()
+        await asyncio.wait_for(closing, 5)
+        assert host._identity_mgrs.get("root") is root, "a reopened manager was forgotten"
+        reopened = [s for s in opened if opened.opened_as(s) == "root"][-1]
+        assert reopened.alive
+        await host.close()
+    assert not reopened.alive
+
+
+@pytest.mark.asyncio
+async def test_assigning_user_moves_the_default_unless_switch_user_chose_one():
     host = _channel_container(user="postgres")
     with _stubbed_docker_channel() as opened:
+        host.user = "app"
         await host.run("id")
-        await host.run("id", user="postgres")  # equal to the bound user — no refusal
-    assert len(opened) == 1
-
-
-@pytest.mark.asyncio
-async def test_run_binds_none_and_refuses_a_later_named_user():
-    """``None`` is itself a binding (the image's USER) — not "unbound"."""
-    host = _channel_container()
-    with _stubbed_docker_channel() as opened:
+        await host.send("echo hi\n")
+        assert host.current_user == "app"
+        await host.switch_user(user="root")
+        host.user = "nobody"  # a switch outlives a new declaration...
         await host.run("id")
-        assert " -u " not in opened[-1]._open_cmd
-        assert host._run_user_bound is True
-        assert host._bound_run_user is None
-        with pytest.raises(RuntimeError, match="persistent run channel is bound to user"):
-            await host.run("id", user="root")
-
-
-@pytest.mark.asyncio
-async def test_run_sequence_form_threads_user_and_binds_once():
-    """The multi-command arm of ``run`` reaches ``_run_one`` through
-    ``_run_sc``/``_run_cmds_with_budget`` — a SECOND call site that has to
-    carry ``user`` too. Without it the sequence form would silently run on a
-    channel opened as the image's user while the single-command form honoured
-    the request.
-    """
-    host = _channel_container()
-    with _stubbed_docker_channel() as opened:
-        await host.run(["id", "whoami"], user="root")
-    assert len(opened) == 1
-    assert " -u root " in opened[-1]._open_cmd
-    assert host._bound_run_user == "root"
+        await host.close()  # ...until close, which follows the declaration again
+        await host.run("id")
+    assert [opened.opened_as(s) for s, _ in opened.ran] == ["app", "root", "nobody"]
+    assert opened.opened_as(opened.sent[0][0]) == "app"
 
 
 @pytest.mark.asyncio
@@ -977,54 +931,431 @@ async def test_run_user_bad_form_refused_before_anything_opens():
     ):
         await host.run("id", user="a b")
     assert opened == []
-    assert host._run_user_bound is False
 
 
 @pytest.mark.asyncio
-async def test_run_dry_run_never_opens_or_binds_the_channel():
+async def test_run_dry_run_never_opens_a_channel_or_builds_a_manager():
     host = _channel_container()
     with _stubbed_docker_channel() as opened, active_context(dry_run=True):
         await host.run("id", user="root")
+        await host.run("id", sudo=True)
     assert opened == []
-    assert host._run_user_bound is False
-    assert host._bound_run_user is None
-    assert host._pending_run_user is None
+    assert list(host._identity_mgrs) == [None]
 
 
-# --- named auxiliary sessions: same user, no bind record -------------------
+# --- as_user / switch_user: choose the channel, type nothing ----------------
 
 
 @pytest.mark.asyncio
-async def test_named_session_before_any_run_opens_as_the_declared_user():
+async def test_as_user_routes_run_exec_and_open_session_and_nests(monkeypatch):
+    from otto.host.unix_host import UnixHost
+
+    host = _channel_container(user="postgres")
+    sent: list[str] = []
+
+    async def _parent_exec(self, cmd, **kwargs):
+        sent.append(cmd)
+        return _ok(cmd)
+
+    monkeypatch.setattr(UnixHost, "_exec_delegated", _parent_exec)
+    with _stubbed_docker_channel() as opened:
+        async with host.as_user(user="app") as scoped:
+            assert scoped is host
+            assert host.current_user == "app"
+            await host.run("id")
+            await host.exec("id")
+            assert " -u app " in sent[-1]
+            mon = await host.open_session("mon")
+            assert mon.current_user == "app"
+            async with host.as_user():  # root by default; nests
+                await host.run("id")
+                await host.exec("id")
+                assert " -u root " in sent[-1]
+                await host.run("id", user="nobody")  # a call's own user still wins
+            await host.run("pwd")  # back to app
+            await mon.close()
+        await host.run("id")  # back to the declared default
+        await host.exec("id")
+    assert " -u postgres " in sent[-1]
+    assert [opened.opened_as(s) for s, _ in opened.ran] == [
+        "app",
+        "root",
+        "nobody",
+        "app",
+        "postgres",
+    ]
+    assert host.current_user == "postgres"
+    assert not any(cmd.startswith("su") for _, cmd in opened.ran)
+    assert opened.sent == [], "as_user typed something"
+
+
+@pytest.mark.asyncio
+async def test_as_user_is_task_local():
+    host = _channel_container()
+    inside = asyncio.Event()
+    leave = asyncio.Event()
+
+    async def scoped():
+        async with host.as_user(user="app"):
+            inside.set()
+            await leave.wait()
+
+    task = asyncio.ensure_future(scoped())
+    await inside.wait()
+    assert host._effective_user(None) is None, "another task's scope leaked"
+    leave.set()
+    await task
+
+
+async def _switch(target, verb: str, **keywords) -> None:
+    """Call *target*'s ``switch_user``, or enter and leave its ``as_user``, with *keywords*."""
+    if verb == "switch_user":
+        await target.switch_user(**keywords)
+        return
+    async with target.as_user(**keywords):
+        pass
+
+
+@pytest.mark.asyncio
+async def test_as_user_reaches_child_tasks_and_no_other_host():
+    host, other = _channel_container(), _channel_container()
+    async with host.as_user(user="app"):
+
+        async def read():
+            return host._effective_user(None), other._effective_user(None)
+
+        assert await asyncio.ensure_future(read()) == ("app", None)
+    assert host._effective_user(None) is None
+
+
+@pytest.mark.asyncio
+async def test_as_user_left_in_another_context_restores_the_previous_scope():
+    """``reset(token)`` refuses a context other than the one that set it; the exit
+    then puts the previous mapping back instead of raising."""
+    host = _channel_container()
+    scope = host.as_user(user="app")
+    await scope.__aenter__()
+    assert host._effective_user(None) == "app"
+
+    async def leave_elsewhere():
+        await scope.__aexit__(None, None, None)
+        return host._effective_user(None)
+
+    assert await asyncio.ensure_future(leave_elsewhere()) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verb", ["as_user", "switch_user"])
+async def test_a_password_is_refused(verb):
+    host = _channel_container()
+    with pytest.raises(ValueError, match="uses no password"):
+        await _switch(host, verb, user="app", password="x")
+    assert host._effective_user(None) is None
+
+
+@pytest.mark.asyncio
+async def test_switch_user_changes_the_default_until_close():
     host = _channel_container(user="postgres")
     with _stubbed_docker_channel() as opened:
-        await host.open_session("mon")
-        assert " -u postgres " in opened[-1]._open_cmd
-        # ...and records nothing, so a later run is free to bind whatever it likes
-        assert host._run_user_bound is False
-        await host.run("id", user="root")
-    assert host._bound_run_user == "root"
+        await host.switch_user()  # root by default
+        await host.run("id")
+        await host.send("echo hi\n")
+        assert host.current_user == "root"
+        await host.switch_user(user="app")
+        await host.run("id")
+        await host.close()
+        await host.run("id")
+    assert [opened.opened_as(s) for s, _ in opened.ran] == ["root", "app", "postgres"]
+    assert opened.opened_as(opened.sent[0][0]) == "root"
+    assert opened.sent == [(opened.sent[0][0], "echo hi\n")]
 
 
 @pytest.mark.asyncio
-async def test_named_session_before_any_run_has_no_user_flag_when_none_declared():
+async def test_switch_user_under_a_dry_run_takes_effect_and_contacts_nothing():
+    """A placeholder's every live step asks the daemon first (its id is unresolved),
+    so any contact under the dry run reaches ``parent.exec``; and the declined
+    session reports the user the switch chose."""
+    parent = _mock_parent()
+    host = _make_container(parent, container_id="")
+    with active_context(dry_run=True):
+        await host.switch_user(user="app")
+        declined = await host.open_session("mon")
+        ran = await host.run("id")
+        async with host.as_user(user="root"):
+            scoped = await host.open_session("as-root")
+    assert declined.current_user == "app"
+    assert scoped.current_user == "root"
+    assert ran.only.status is Status.NotRun
+    assert host._default_identity == "app"
+    parent.exec.assert_not_called()
+
+
+# --- open_session(name, user=...) ------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_open_session_opens_as_the_user_given_else_the_default():
+    host = _channel_container(user="postgres")
+    with _stubbed_docker_channel() as opened:
+        as_app = await host.open_session("as-app", user="app")
+        default = await host.open_session("default")
+    assert as_app.current_user == "app"
+    assert default.current_user == "postgres"
+    assert [opened.opened_as(s) for s in opened] == ["app", "postgres"]
+
+
+@pytest.mark.asyncio
+async def test_a_name_is_one_session_per_host_whichever_user_holds_it():
+    from otto.host.errors import SessionNameInUseError
+
     host = _channel_container()
     with _stubbed_docker_channel() as opened:
-        await host.open_session("mon")
-    assert " -u " not in opened[-1]._open_cmd
-    assert host._run_user_bound is False
+        mon = await host.open_session("mon", user="app")
+        with pytest.raises(SessionNameInUseError, match="'mon' is already open"):
+            await host.open_session("mon", user="root")
+        with pytest.raises(SessionNameInUseError, match="'mon' is already open"):
+            await host.open_session("mon")
+        await mon.close()
+        again = await host.open_session("mon", user="root")
+    assert again.current_user == "root"
+    assert [opened.opened_as(s) for s in opened] == ["app", "root"]
 
 
 @pytest.mark.asyncio
-async def test_named_session_after_a_bound_run_opens_as_the_bound_user():
+async def test_open_session_under_a_dry_run_declines_as_the_user():
+    from otto.host.session import DeclinedSession
+
+    host = _channel_container(user="postgres")
+    with _stubbed_docker_channel() as opened, active_context(dry_run=True):
+        declined = await host.open_session("mon", user="app")
+        default = await host.open_session("other")
+    assert isinstance(declined, DeclinedSession)
+    assert declined.current_user == "app"
+    assert default.current_user == "postgres"
+    assert opened == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dry", [False, True], ids=["live", "dry"])
+@pytest.mark.parametrize("verb", ["switch_user", "as_user"])
+async def test_a_container_session_refuses_a_switch_up_front(verb, dry):
+    host = _channel_container()
+    with _stubbed_docker_channel() as opened, active_context(dry_run=dry):
+        session = await host.open_session("mon", user="app")
+        with pytest.raises(
+            NotImplementedError,
+            match=r"a container session's user is fixed when it opens.*open_session\(name, user=",
+        ):
+            await _switch(session, verb, user="root")
+    assert opened.ran == [], "the refusal typed something"
+    assert opened.sent == [], "the refusal typed something"
+
+
+@pytest.mark.asyncio
+async def test_an_app_shell_on_a_container_opens_its_session_as_its_user():
+    from contextlib import AsyncExitStack
+
+    from tests.unit.host.test_app_shell import DemoShell
+
     host = _channel_container(user="postgres")
     with _stubbed_docker_channel() as opened:
+        async with AsyncExitStack() as exits:
+            app = DemoShell(host, user="app")
+            session = await app._open(exits)
+            await app._become(session, exits)  # nothing to switch: it opened as app
+            assert session.current_user == "app"
+    assert [opened.opened_as(s) for s in opened] == ["app"]
+    assert opened.ran == []
+    assert opened.sent == []
+
+
+@pytest.mark.asyncio
+async def test_an_app_shell_on_a_container_runs_end_to_end_as_its_user_with_no_su():
+    """``async with DemoShell(container, user=...)``: the session opens on that
+    user's channel, the application launches and quits on it, and no ``su`` is typed."""
+    from tests._fixtures.dialect_shell import DialectShell, DialectStreamSession
+    from tests.unit.host.test_app_shell import DemoShell, _launch_writes, _writes
+
+    host = _channel_container(user="postgres")
+    built: list[tuple[str | None, DialectStreamSession]] = []
+    real_build = DockerContainerHost._build_session_mgr
+
+    def build(self, identity):
+        mgr = real_build(self, identity)
+
+        def make():
+            shell = DialectShell(
+                user=identity or "",
+                app_launch="mysql\n",
+                app_prompt="mysql> ",
+                app_quit="quit\n",
+                app_dies_on_interrupt=True,
+            )
+            session = DialectStreamSession(shell)
+            built.append((identity, session))
+            return session
+
+        mgr._session_factory = make
+        return mgr
+
+    with (
+        patch.object(DockerContainerHost, "_build_session_mgr", new=build),
+        patch.object(DockerContainerHost, "_ensure_running", new=AsyncMock()),
+    ):
+        async with DemoShell(host, user="app") as app:
+            assert app.session.current_user == "app"
+    assert [identity for identity, _ in built] == ["app"]
+    writes = _writes(built[0][1])
+    assert not any(w.startswith(("su ", "sudo ")) for w in writes), writes
+    assert len(_launch_writes(writes)) == 1, writes
+    assert writes[-1] == "quit\n"
+
+
+@pytest.mark.asyncio
+async def test_install_toolchain_tools_on_a_container_runs_as_root_with_no_sudo():
+    from otto.host.toolchain import Toolchain, ToolchainTool
+
+    parent = _mock_parent()
+    host = _make_container(parent, user="app")
+    host.toolchain = Toolchain(
+        tools=[ToolchainTool(name="gdb", source=Path("/build/arm-gdb"), dest=Path("/usr/bin"))]
+    )
+    with patch.object(host, "put", new=AsyncMock(return_value=Result(status=Status.Success))):
+        result = await host.install_toolchain_tools()
+    assert result.is_ok, result.msg
+    commands = _probes(parent)
+    assert len(commands) == 2, commands
+    for command in commands:
+        assert command.startswith(f"docker exec -i -u root {host.container_id} sh -c "), command
+        assert "sudo" not in command
+        assert " su " not in command
+    assert "mv /usr/bin/arm-gdb /usr/bin/gdb" in commands[0], commands[0]
+    assert "chown root /usr/bin/gdb" in commands[1], commands[1]
+    assert host._effective_user(None) == "app", "the root scope outlived the install"
+
+
+@pytest.mark.asyncio
+async def test_a_borrowed_container_session_of_another_user_is_refused_naming_open_session():
+    from tests.unit.host.test_app_shell import DemoShell
+
+    host = _channel_container()
+    with _stubbed_docker_channel() as opened:
+        session = await host.open_session("mon", user="app")
+        with pytest.raises(
+            NotImplementedError,
+            match=(
+                r"^DemoShell\(user='root'\): .*as_user on session 'mon'"
+                r".*open_session\(name, user="
+            ),
+        ):
+            async with DemoShell(session, user="root"):
+                pytest.fail("the body must not run")
+    assert opened.ran == []
+    assert opened.sent == []
+
+
+# --- what a channel that never answers says --------------------------------
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_user_fails_at_once_with_dockers_message_and_registers_nothing():
+    """``docker exec -u nosuchuser`` prints why and exits: the open says so, once."""
+    from otto.host.output_codec import PatternReader
+    from otto.host.session import SshSession
+
+    host = _channel_container()
+    opens: list[str] = []
+    said = b"unable to find user nosuchuser: no matching entries in passwd file\r\n"
+
+    async def _exits_at_once(self):
+        opens.append(self._open_cmd)
+        chunks = [said, b""]
+
+        async def read_chunk() -> bytes:
+            return chunks.pop(0) if chunks else b""
+
+        self._reader = PatternReader(read_chunk)
+
+    async def _write(self, *, data):
+        return None
+
+    with (
+        patch.object(SshSession, "open_transport", new=_exits_at_once),
+        patch.object(SshSession, "write_transport", new=_write),
+        patch.object(SshSession, "close", new=AsyncMock()),
+    ):
+        started = asyncio.get_running_loop().time()
+        with pytest.raises(ConnectionError, match="unable to find user nosuchuser") as raised:
+            await host.run("id", user="nosuchuser")
+        elapsed = asyncio.get_running_loop().time() - started
+    assert len(opens) == 1, "a docker exec that said why was opened again"
+    assert elapsed < 1.0
+    assert "docker exec -it -u nosuchuser" in str(raised.value)
+    assert "nosuchuser" not in host._identity_mgrs, "an unknown user left a manager behind"
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_user_on_open_session_registers_nothing():
+    from otto.host.session import SshSession
+
+    host = _channel_container()
+    with (
+        patch.object(SshSession, "open_transport", new=AsyncMock(side_effect=RuntimeError("gone"))),
+        pytest.raises(RuntimeError, match="gone"),
+    ):
+        await host.open_session("mon", user="nosuchuser")
+    assert "nosuchuser" not in host._identity_mgrs
+
+
+def _docker_session():
+    from otto.host.session import _DockerSshSession
+
+    return _DockerSshSession(conn_provider=AsyncMock(), container_id_getter=lambda: "c")
+
+
+@pytest.mark.asyncio
+async def test_a_channel_that_ended_is_quoted_and_not_reopened():
+    session = _docker_session()
+    marker_echo = f"echo __OTTO_{session._session_id}_READY\r\n"
+    said = "unable to find user nosuchuser: no matching entries in passwd file\r\n"
+    seen = await session._seen_at_open(marker_echo + said)
+    assert "unable to find user nosuchuser" in seen
+    assert session._session_id not in seen
+    assert session._retry_failed_handshake is False
+
+
+@pytest.mark.asyncio
+async def test_a_handshake_that_timed_out_quotes_nothing_and_is_retried():
+    """A timeout leaves no end-of-channel text: whatever sits unread (a banner, a
+    prompt) is not docker's message, and the open is retried as any ssh one is."""
+    session = _docker_session()
+    session._take_unread = AsyncMock(return_value="Welcome to the container\r\n$ ")
+    assert await session._seen_at_open("") == ""
+    assert session._retry_failed_handshake is True
+
+
+@pytest.mark.asyncio
+async def test_a_refused_channel_names_the_users_holding_channels():
+    from otto.host._asyncssh import asyncssh
+    from otto.host.errors import HostUnreachableError
+    from otto.host.session import SshSession
+
+    host = _channel_container()
+    with _stubbed_docker_channel():
         await host.run("id", user="root")
-        await host.open_session("mon")
-        assert " -u root " in opened[-1]._open_cmd
-        # the run channel's own record is untouched by the named open
-        assert host._bound_run_user == "root"
-        assert host._run_channel_is_bound is True
+        await host.run("id")
+        refused = AsyncMock(side_effect=asyncssh.ChannelOpenError(4, "open failed"))
+        with (
+            patch.object(SshSession, "open_transport", new=refused),
+            pytest.raises(HostUnreachableError) as raised,
+        ):
+            await host.run("id", user="app")
+    msg = str(raised.value)
+    assert "refused a new ssh channel for 'app' (open failed)" in msg
+    assert "holds channels for: the image's USER, 'root'." in msg
+    assert "close()" in msg
+    assert "exec(user=...)" in msg
+    assert refused.await_count == 1, "a refused channel was retried"
 
 
 # ---------------------------------------------------------------------------
@@ -2263,6 +2594,27 @@ async def test_docker_login_carries_effective_user(declared, per_call, expected_
         assert cmd == f"docker exec -it {quoted_cid} /bin/sh"
     else:
         assert cmd == f"docker exec -it -u {shlex.quote(expected_u)} {quoted_cid} /bin/sh"
+
+
+@pytest.mark.asyncio
+async def test_docker_login_takes_an_enclosing_as_user_and_a_switched_default():
+    parent = _build_fake_ssh_remote_host()
+    h = _make_container(parent, user="postgres")
+    quoted_cid = shlex.quote(h.container_id)
+
+    with patch("otto.host.interact.run_ssh_login", new_callable=AsyncMock) as mock_login:
+        async with h.as_user(user="app"):
+            await h.run_login()
+            await h.run_login(user="nobody")
+        await h.switch_user(user="root")
+        await h.run_login()
+
+    commands = [c.kwargs["command"] for c in mock_login.call_args_list]
+    assert commands == [
+        f"docker exec -it -u app {quoted_cid} /bin/sh",
+        f"docker exec -it -u nobody {quoted_cid} /bin/sh",
+        f"docker exec -it -u root {quoted_cid} /bin/sh",
+    ]
 
 
 # ---------------------------------------------------------------------------
