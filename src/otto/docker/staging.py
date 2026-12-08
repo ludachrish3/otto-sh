@@ -301,7 +301,7 @@ async def stage_image_context(
         )
 
     with tempfile.NamedTemporaryFile(
-        prefix=f"otto-docker-{image.name}-",
+        prefix=f"otto-docker-{stage_key(image.name)}-",
         suffix=".tar",
         delete=False,
     ) as tmp:

@@ -9,8 +9,10 @@ is one line naming the image, the settings key and the resolved path.
 import io
 import os
 import tarfile
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NamedTuple
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -281,23 +283,37 @@ async def test_the_context_files_checks_run_under_a_dry_run(tmp_path):
 # -- the staged tar --
 
 
-async def _staged_tar(monkeypatch, image: DockerImage) -> bytes:
-    """Stage *image* against a fake parent; return the tar bytes it was handed."""
+class _Staged(NamedTuple):
+    """What one staging run handed the fake parent's ``put``."""
+
+    data: bytes
+    local_tar: Path
+    dest: Path
+    remote_dir: Path
+
+
+async def _stage(monkeypatch, image: DockerImage) -> _Staged:
+    """Stage *image* against a fake parent; return what its ``put`` was handed."""
     from otto.docker import staging
 
     monkeypatch.setattr(staging, "ensure_private_root", AsyncMock(return_value=Path("/r")))
-    captured: list[bytes] = []
+    captured: list[tuple[bytes, Path, Path]] = []
 
-    async def put(paths, _dest):
+    async def put(paths, dest):
         # Read inside the call: staging deletes the temp tar once put returns.
-        captured.append(Path(paths[0]).read_bytes())
+        captured.append((Path(paths[0]).read_bytes(), Path(paths[0]), dest))
         return Result(status=Status.Success, value={})
 
     parent = _parent()
     parent.put = AsyncMock(side_effect=put)
-    await staging.stage_image_context(parent, "mix", image)
+    remote_dir = await staging.stage_image_context(parent, "mix", image)
     assert len(captured) == 1
-    return captured[0]
+    return _Staged(*captured[0], remote_dir=remote_dir)
+
+
+async def _staged_tar(monkeypatch, image: DockerImage) -> bytes:
+    """Stage *image* against a fake parent; return the tar bytes it was handed."""
+    return (await _stage(monkeypatch, image)).data
 
 
 def _members(data: bytes) -> dict[str, tarfile.TarInfo]:
@@ -404,3 +420,34 @@ async def test_without_context_files_the_tar_members_are_unchanged(tmp_path, mon
     (image.context / "alias").symlink_to("app/main.py")
     (image.context / "dangling").symlink_to("nowhere")
     assert await _staged_tar(monkeypatch, image) == _legacy_tar(image)
+
+
+# -- a namespaced image name (#1789) --
+
+
+@pytest.mark.parametrize("name", ["library/ubuntu", "registry.local:5000/team/app"])
+async def test_a_namespaced_image_stages_with_a_one_segment_local_tarball(
+    tmp_path, monkeypatch, name
+):
+    """An image name may carry a registry, port and path; staging still tars it.
+
+    The local tarball was named after the raw name, so each ``/`` became a
+    directory under the temp dir that nothing made, and staging failed before a
+    byte was sent. A fresh, empty temp dir stands in for ``/tmp``, so no
+    directory left by an earlier manual ``mkdir`` can mask the bug.
+    """
+    from otto.docker import staging
+
+    tmp_dir = tmp_path / "tmp"
+    tmp_dir.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_dir))
+    ctx = _ctx_image(tmp_path, {})
+    image = DockerImage(name=name, dockerfile=ctx.dockerfile, context=ctx.context)
+
+    staged = await _stage(monkeypatch, image)
+
+    assert staged.local_tar.parent == tmp_dir
+    assert staged.local_tar.name.startswith(f"otto-docker-{staging.stage_key(name)}-")
+    assert staged.dest == staged.remote_dir == staging.image_build_dir(Path("/r"), "mix", name)
+    # The temp tarball is gone, and nothing else was left in the temp dir.
+    assert list(tmp_dir.iterdir()) == []

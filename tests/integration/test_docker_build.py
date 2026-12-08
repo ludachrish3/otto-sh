@@ -9,6 +9,7 @@ Run with:
 
 from __future__ import annotations
 
+import tempfile
 from types import SimpleNamespace
 
 import pytest
@@ -42,7 +43,7 @@ pytestmark = [
 async def parent(test3_lease):
     """Direct (non-hopped) connection to test3 / test3 for docker tests.
 
-    Module-scoped so the three tests in this file share a single SSH
+    Module-scoped so the tests in this file share a single SSH
     connection — the connection has no per-test state, and the savings
     are real (~1s of asyncssh handshake per test). The host outlives the test
     that connected it, so the fixture holds the module loop's cleanup boundary
@@ -64,6 +65,16 @@ async def parent(test3_lease):
 @pytest.fixture
 def project1():
     return Project(root=PROJECT1_DIR)
+
+
+def _project1_with(image: DockerImage) -> Project:
+    """A project declaring only *image*, under project1's name.
+
+    project1's name, so the build stages under the key this module's tests share.
+    """
+    return fake_project(
+        "project1", docker_settings=SimpleNamespace(images=(image,), composes=(), use_cases=())
+    )
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -101,15 +112,44 @@ async def test_context_files_reach_the_build(parent, tmp_path):
         context=context,
         context_files=(("vendor/payload.txt", linked),),
     )
-    # project1's name, so the build stages under the key this module's tests share.
-    project = fake_project(
-        "project1", docker_settings=SimpleNamespace(images=(image,), composes=(), use_cases=())
-    )
+    project = _project1_with(image)
     try:
         built = await build_images(project=project, parent=parent)
         assert built[image.name].is_ok, f"build failed: {built[image.name].result.output}"
         shown = await parent.exec(f"docker run --rm {image.name}:latest cat /payload.txt")
         assert shown.status.is_ok, shown.output
         assert shown.output == "context-files-payload"
+    finally:
+        await parent.exec(f"docker image rm -f {image.name}:latest")
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_namespaced_image_builds(parent, tmp_path, monkeypatch):
+    """An image name with a registry, port and path builds as a plain name does (#1789).
+
+    Staging named its local tarball after the raw name, so each ``/`` was a
+    directory under ``/tmp`` that nothing made. A fresh, empty temp dir stands
+    in for ``/tmp``, so a directory left by an earlier manual ``mkdir`` cannot
+    mask the bug. Tagging with a registry name is local: nothing contacts it.
+    """
+    temp_dir = tmp_path / "tmp"
+    temp_dir.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp_dir))
+    context = tmp_path / "ctx"
+    context.mkdir()
+    (context / "Dockerfile").write_text("FROM alpine:3.20\n")
+    image = DockerImage(
+        name="registry.local:5000/otto/project1-namespaced",
+        dockerfile=context / "Dockerfile",
+        context=context,
+    )
+    project = _project1_with(image)
+    try:
+        built = await build_images(project=project, parent=parent)
+        assert built[image.name].is_ok, f"build failed: {built[image.name].result.output}"
+        assert built[image.name].references == [f"{image.name}:latest"]
+        shown = await parent.exec(f"docker image inspect {image.name}:latest")
+        assert shown.status.is_ok, f"image missing: {shown.output}"
+        assert list(temp_dir.iterdir()) == []
     finally:
         await parent.exec(f"docker image rm -f {image.name}:latest")
