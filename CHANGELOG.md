@@ -5,7 +5,148 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.21.0] - 2026-12-02
+## [0.22.0] - 2026-12-08
+
+### Added
+
+- **BREAKING** **cov**: capture coverage by running gcov directly, without lcov
+- **coverage**: a unit tier's product build dirs accept glob patterns (#1755)
+- **monitor**: timed and headless runs, and a JSON export (#682)
+- **link**: a link end with no interface is placed on the interface its route names
+- **skill**: agent skills for developers who use otto
+- **link**: an interface otto depends on is impaired behind a guard, not refused
+- **link**: otto works out which traffic an interface must keep unimpaired
+- **host**: a term reports the two ends of its session
+- **link**: a whole-link impairment's netem root carries otto's handle
+- **BREAKING** **fleet**: a host walk that selects no host yields nothing
+- **BREAKING** **link**: otto impairs only hosts marked netem_capable
+- **host**: a named session's log lines show its name beside the host's
+- **test**: otto test --all runs every test
+- **BREAKING** **host**: opening a session name that is already open is refused
+- **install**: products and dev tools take install_dir, and kmod products and tools keep their .ko
+- **host**: otto host load keeps the .ko unless --delete
+- **host**: an application's exit status is read after its block, and the leave waits for it to end instead of probing
+- **host**: an application's launch line is its environment, the application and its arguments, quoted by otto
+- **BREAKING** **host**: an application's cmd() output follows the command output contract, as run()'s does
+- **BREAKING** **host**: an application shell is constructed on a session or a host and used in async with
+- **BREAKING** **host**: an application's `cmd()` is read and logged like a command: the line once, output as it arrives, no echo and no prompt
+- **install**: --list-products shows each product's install wave
+- **tunnel**: `otto tunnel add --port 8080,10000-10010` adds one tunnel per port as one burst (#1619)
+- **BREAKING** **tunnel**: `otto tunnel add --exist-ok` returns a tunnel already up when every setting matches, and `--ensure` rebuilds it when degraded (#1621)
+- **BREAKING** **install**: products install in waves by `install_order`, across hosts at once
+- **host**: reading `value` on a command's result warns that it goes in 0.23.0, and otto's own code reads `output` and `parsed`
+- **BREAKING** **host**: a command's result has `output`, `parsed` and `raise_for_status()`, and `run()`, `exec()` and `ShellCommand` take `parse=`
+- **cov**: `[coverage.report] fail_under` fails `otto cov report` when coverage is below a floor
+- **schema**: `otto schema export` writes a schema for the user settings file, `[[lab.sources]]` included
+- **test**: `--list-markers` lists each project's own markers, and pytest's and its plugins' once
+- **log**: a run's output directory holds a `command` file with the otto command line as entered
+- **host**: `otto.host.staged_path` and `staged_file` name a product's staged file, and the docs examples use them
+- **BREAKING** **host**: `async with host.open_session(name)` opens a session and closes it when the block ends
+
+
+### Changed
+
+- **tunnel,link**: the tunnel and link checks read every host at once; traffic probes still run one at a time (#1618)
+- **link**: otto link --help no longer loads the impair machinery
+- **link**: impair, clear, read and restore work on one interface at a time
+- **cli**: one function words the "reservation backend unavailable" line for `otto reservation` and every lab command
+
+
+### Dependencies
+
+- **deps-dev**: bump knip from 6.45.1 to 6.50.0 in /web
+- **deps**: bump astral-sh/setup-uv from 10.3.3 to 10.4.2
+- **deps-dev**: bump @types/react
+- **deps**: bump the routine group across 1 directory with 14 updates
+- **deps-dev**: bump monocart-coverage-reports in /web
+- **deps-dev**: bump the commitlint group across 1 directory with 3 updates
+- **deps-dev**: bump the vitest group across 1 directory with 2 updates
+- **deps**: bump actions/setup-node from 7.1.0 to 7.2.0
+- **deps-dev**: bump ruff from 0.17.5 to 0.17.6
+- **deps-dev**: bump @biomejs/biome from 2.6.7 to 2.6.9 in /web
+- **deps**: bump the routine group across 1 directory with 5 updates
+- **deps-dev**: bump cross-spawn from 7.0.6 to 7.1.2 in /web
+- **deps-dev**: bump ty from 0.0.102 to 1.0.0
+- **deps**: Dependabot's routine groups are named for what they hold: routine-runtime, routine-dev and routine-web
+
+
+### Documentation
+
+- **specs**: docker container identity — --user and --sudo pick the docker exec user, and app shells open as their user (#1788, #1793)
+- **spec**: capture coverage by running gcov directly
+- **spec**: a unit tier's product build dirs accept glob patterns (#1755)
+- **tests**: word the shared-bed cleanup scan as its own gate
+- **spec**: otto monitor runs for a set time, without a dashboard, and exports JSON (#682)
+- **install**: list the system tools otto runs, with minimum versions
+- **spec**: agent skills for developers who use otto
+- **spec**: the old userland accepts the guard's forms (#596)
+- **spec**: an empty host walk yields nothing; allow_empty=False refuses it (#1617)
+- **spec**: a named session's log lines show its name (#1591)
+- **spec**: a session name is one session at a time (#1589)
+- **spec**: products and dev tools take an install_dir; the staged file moves there (#1647)
+- **host**: a how-to for driving an interactive application
+- **spec**: products install in layers and waves by `install_order` (#1612)
+- **spec**: design for one engine behind commands and application shells
+- **quickstart**: each track's four kinds of option drive its own tools on the lab, and kmod's every-command flag becomes the module's insmod parameter (#1506)
+- the "I want to…" page links the coverage floor from "Collect coverage" (#1453)
+- **search**: the search box, its Area filter and its results read clearly in light and dark mode, and follow the theme's own dark-mode toggle (#1624)
+- the "I want to…" page answers project, multi-project and environment tasks, and the options guide says where a flag's value comes from (#1543)
+- **docker**: the first-deploy page answers what a newcomer guessed at, and each Docker page links the parent's creds rule (#1524)
+- **install**: an air-gapped project's `environments` names the machine type (#1588)
+- **spec**: design for an AppShell that notices at once when its launch fails or its app exits
+- **cli**: CLI Reference lists only the commands, and every other CLI page moves under CLI topics (#1483)
+- **extend**: every extend page opens with a lead line saying what it is for and where to go instead (#1429)
+- **spec**: design for impairing an interface on a host, and links through it
+- **spec**: design for removing docker staging that holds files the login cannot delete
+- **cli**: every CLI page opens with a lead line saying what it is for and where to go instead (#1429)
+- **contributing**: every pull request that adds or changes a user page runs a findability study on the tasks it touches
+- **contributing**: a repeatable findability study measures whether a newcomer can find the page that answers a real task (#1431)
+- **readme**: the README's examples match today's CLI: `otto monitor --live`, the current lab.json shape, and a coverage report built from a run
+- **config**: every configuration page opens with a lead line saying what it is for and where to go instead (#1429)
+- **setup**: every setup page opens with a lead line saying what it is for and where to go instead (#1429)
+
+
+### Fixed
+
+- **BREAKING** **host**: --user and --sudo on a docker container pick the docker exec user, and app shells open as their user (#1788, #1793)
+- **docker**: building a namespaced image (library/ubuntu, registry:5000/team/app) no longer fails on a missing temp folder (#1789)
+- **host**: a host with no timeout command still gets its time bounds, from a POSIX shell fallback (#1765)
+- **host**: host probe reports base64_flag absent unless a decode really prints the decoded text (#1764)
+- **host**: root never recurses into, or lands, anything another account holds
+- **host**: put/get --user act with that user's permissions, and root logs in when it can
+- **host**: key the transfer's forced elevation by the host itself, not its id
+- **BREAKING** **host**: put/get --user root elevate through the login instead of logging in as root
+- **docs**: keep the lab's architecture and network out of the docs captures
+- **lab**: pin the Zephyr guests to the releases the tests expect, and let an x86_64 lab run the arm64 container fixture
+- **link**: an impairment cancels its interface's timer whichever link launched it
+- **project**: cleanup reports a clear it declined on a link with one named end
+- **host**: a root login reboots and powers off without sudo or su
+- **host**: an expects pattern that matches inside otto's marker lines no longer stops the command from being read
+- **ssh**: follow asyncssh 2.24.2's defaults and its new nettle lookup
+- **host**: a put onto an unmounted Zephyr filesystem no longer makes the device log an error
+- **host**: cryptography 51's DSA deprecation from asyncssh's import no longer prints
+- **host**: output read over telnet no longer starts with the NUL a telnet server sends after its own negotiation
+- **test**: otto test shows otto's log once, as an instruction does
+- **ci**: owner-approval posts its status from a workflow_run, since GitHub now blocks pull_request_target by default
+- **host**: closing a local terminal session lets the shell's EXIT handler finish
+- **install**: an air-gapped project's `requires-python` names the Pythons Step 1 staged, and nightly runs the page's project flow (#1588)
+- **BREAKING** **host**: on the local host, a named session and an app shell run on a terminal
+- **host**: a named session's `run()` refuses a command line too long to type, as the host's `run()` does
+- **log**: a host verb that cannot reach its host keeps the failure's traceback in both log files
+- **host**: cmd() on an AppShell whose app has exited raises AppShellExitedError at once
+- **host**: an AppShell launch whose command fails raises AppShellLaunchError at once
+- **docker**: cleanup and re-staging survive files a container left that the login cannot delete
+- **init**: the scaffold says a declared [[products]] or [[dev_tools]] entry needs the [project] table
+
+
+### Maintenance
+
+- **matrix**: re-measure the kmodcov matrix
+- **matrix**: re-measure the bed support matrix
+- **github**: the bug report template sets the Bug issue type, not the deleted bug label
+
+
+## [0.21.0] - 2026-12-03
 
 ### Added
 
@@ -2865,7 +3006,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - added GitHub templates
 - set up release management
 
-[Unreleased]: https://github.com/ludachrish3/otto-sh/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/ludachrish3/otto-sh/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/ludachrish3/otto-sh/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/ludachrish3/otto-sh/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/ludachrish3/otto-sh/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/ludachrish3/otto-sh/compare/v0.18.0...v0.19.0

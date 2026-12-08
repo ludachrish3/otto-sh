@@ -3,7 +3,7 @@ name: otto-instructions
 description: "Write or fix an otto instruction: an async function registered with @instruction that becomes an `otto run <name>` command, its flags and options class, and the host calls it makes (get_host, all_hosts, host.run, host.exec). Use when a project has .otto/settings.toml or code does `from otto.instructions import instruction`, or the user asks for a new `otto run` command. Not for test options (otto-tests), settings.toml or OTTOPATH (otto-projects), or lab files and hosts (otto-labs)."
 metadata:
   generator: otto
-  otto_version: "0.21.0"
+  otto_version: "0.22.0"
 ---
 
 # Writing an otto instruction
