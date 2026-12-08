@@ -177,7 +177,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_reports_the_documented_exit_code",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1161"
         ],
@@ -211,7 +211,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_reports_the_documented_exit_code",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1211"
         ],
@@ -245,7 +245,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_reports_the_documented_exit_code",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1281"
         ],
@@ -279,7 +279,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_reports_the_documented_exit_code",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1310"
         ],
@@ -313,7 +313,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_reports_the_documented_exit_code",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1350"
         ],
@@ -397,7 +397,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_reports_the_documented_exit_code",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "test1",
           "test2",
@@ -634,7 +634,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_reports_the_documented_exit_code",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -668,7 +668,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_reports_the_documented_exit_code",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs",
@@ -765,7 +765,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_reports_the_documented_exit_code",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr44_lfs",
           "zephyr44_llext"
@@ -822,7 +822,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_frames_output_without_prompt_noise",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1161"
         ],
@@ -856,7 +856,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_frames_output_without_prompt_noise",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1211"
         ],
@@ -890,7 +890,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_frames_output_without_prompt_noise",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1281"
         ],
@@ -924,7 +924,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_frames_output_without_prompt_noise",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1310"
         ],
@@ -958,7 +958,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_frames_output_without_prompt_noise",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1350"
         ],
@@ -1042,7 +1042,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_frames_output_without_prompt_noise",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "test1",
           "test2",
@@ -1279,7 +1279,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_frames_output_without_prompt_noise",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -1313,7 +1313,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_frames_output_without_prompt_noise",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs",
@@ -1410,7 +1410,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_exec_frames_output_without_prompt_noise",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr44_lfs",
           "zephyr44_llext"
@@ -1467,7 +1467,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_output_contract.py::test_a_commands_value_is_its_exact_output",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1161"
         ],
@@ -1501,7 +1501,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_output_contract.py::test_a_commands_value_is_its_exact_output",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1211"
         ],
@@ -1535,7 +1535,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_output_contract.py::test_a_commands_value_is_its_exact_output",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1281"
         ],
@@ -1569,7 +1569,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_output_contract.py::test_a_commands_value_is_its_exact_output",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1310"
         ],
@@ -1603,7 +1603,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_output_contract.py::test_a_commands_value_is_its_exact_output",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1350"
         ],
@@ -1687,7 +1687,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_output_contract.py::test_a_commands_value_is_its_exact_output",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "test1",
           "test2",
@@ -1924,7 +1924,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_output_contract.py::test_a_commands_value_is_its_exact_output",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -1958,7 +1958,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_output_contract.py::test_a_commands_value_is_its_exact_output",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs",
@@ -2055,7 +2055,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_output_contract.py::test_a_commands_value_is_its_exact_output",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr44_lfs",
           "zephyr44_llext"
@@ -2112,7 +2112,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1161"
         ],
@@ -2136,7 +2136,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1211"
         ],
@@ -2160,7 +2160,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1281"
         ],
@@ -2184,7 +2184,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1310"
         ],
@@ -2208,7 +2208,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1350"
         ],
@@ -2252,7 +2252,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "test1",
           "test2",
@@ -2359,7 +2359,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -2383,7 +2383,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs",
@@ -2440,7 +2440,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr44_lfs",
           "zephyr44_llext"
@@ -2477,7 +2477,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_signal_contract.py::test_a_command_killed_by_a_signal_reports_128_plus_n",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1161"
         ],
@@ -2511,7 +2511,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_signal_contract.py::test_a_command_killed_by_a_signal_reports_128_plus_n",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1211"
         ],
@@ -2545,7 +2545,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_signal_contract.py::test_a_command_killed_by_a_signal_reports_128_plus_n",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1281"
         ],
@@ -2579,7 +2579,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_signal_contract.py::test_a_command_killed_by_a_signal_reports_128_plus_n",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1310"
         ],
@@ -2613,7 +2613,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_signal_contract.py::test_a_command_killed_by_a_signal_reports_128_plus_n",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1350"
         ],
@@ -2697,7 +2697,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_signal_contract.py::test_a_command_killed_by_a_signal_reports_128_plus_n",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "test1",
           "test2",
@@ -2933,7 +2933,7 @@
       "zephyr-2.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:exec]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -2949,7 +2949,7 @@
       "zephyr-3.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:exec]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:run]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:exec]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:run]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:exec]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:run]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:exec]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -2980,7 +2980,7 @@
       "zephyr-4.4": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:exec]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:run]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec]); tests/conformance/test_signal_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -3004,7 +3004,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_an_exec_starts_from_its_own_state_and_leaves_none",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1161"
         ],
@@ -3028,7 +3028,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_an_exec_starts_from_its_own_state_and_leaves_none",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1211"
         ],
@@ -3052,7 +3052,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_an_exec_starts_from_its_own_state_and_leaves_none",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1281"
         ],
@@ -3076,7 +3076,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_an_exec_starts_from_its_own_state_and_leaves_none",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1310"
         ],
@@ -3100,7 +3100,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_an_exec_starts_from_its_own_state_and_leaves_none",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1350"
         ],
@@ -3154,7 +3154,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_an_exec_starts_from_its_own_state_and_leaves_none",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "test1",
           "test2",
@@ -3300,7 +3300,7 @@
       "zephyr-2.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:exec])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -3316,7 +3316,7 @@
       "zephyr-3.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:exec]); tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:exec]); tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:exec]); tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:exec])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -3347,7 +3347,7 @@
       "zephyr-4.4": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:exec]); tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -3371,7 +3371,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_what_one_run_does_to_its_session_the_next_run_sees",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1161"
         ],
@@ -3395,7 +3395,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_what_one_run_does_to_its_session_the_next_run_sees",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1211"
         ],
@@ -3419,7 +3419,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_what_one_run_does_to_its_session_the_next_run_sees",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1281"
         ],
@@ -3443,7 +3443,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_what_one_run_does_to_its_session_the_next_run_sees",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1310"
         ],
@@ -3467,7 +3467,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_what_one_run_does_to_its_session_the_next_run_sees",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1350"
         ],
@@ -3511,7 +3511,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_state_contract.py::test_what_one_run_does_to_its_session_the_next_run_sees",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "test1",
           "test2",
@@ -3617,7 +3617,7 @@
       "zephyr-2.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -3633,7 +3633,7 @@
       "zephyr-3.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:run]); tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:run]); tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:run]); tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -3664,7 +3664,7 @@
       "zephyr-4.4": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:run]); tests/conformance/test_state_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -3688,7 +3688,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_stdin_contract.py::test_an_exec_without_expects_reads_end_of_file",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1161"
         ],
@@ -3712,7 +3712,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_stdin_contract.py::test_an_exec_without_expects_reads_end_of_file",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1211"
         ],
@@ -3736,7 +3736,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_stdin_contract.py::test_an_exec_without_expects_reads_end_of_file",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1281"
         ],
@@ -3760,7 +3760,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_stdin_contract.py::test_an_exec_without_expects_reads_end_of_file",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1310"
         ],
@@ -3784,7 +3784,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_stdin_contract.py::test_an_exec_without_expects_reads_end_of_file",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1350"
         ],
@@ -3838,7 +3838,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_stdin_contract.py::test_an_exec_without_expects_reads_end_of_file",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "test1",
           "test2",
@@ -3984,7 +3984,7 @@
       "zephyr-2.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_stdin_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:exec])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -4000,7 +4000,7 @@
       "zephyr-3.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_stdin_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:exec]); tests/conformance/test_stdin_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:exec]); tests/conformance/test_stdin_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:exec]); tests/conformance/test_stdin_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:exec])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -4031,7 +4031,7 @@
       "zephyr-4.4": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_stdin_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:exec]); tests/conformance/test_stdin_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -4055,7 +4055,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_concurrency_contract.py::test_concurrent_execs_each_return_their_own_result",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1161"
         ],
@@ -4079,7 +4079,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_concurrency_contract.py::test_concurrent_execs_each_return_their_own_result",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1211"
         ],
@@ -4103,7 +4103,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_concurrency_contract.py::test_concurrent_execs_each_return_their_own_result",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1281"
         ],
@@ -4127,7 +4127,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_concurrency_contract.py::test_concurrent_execs_each_return_their_own_result",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1310"
         ],
@@ -4151,7 +4151,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_concurrency_contract.py::test_concurrent_execs_each_return_their_own_result",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1350"
         ],
@@ -4205,7 +4205,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_concurrency_contract.py::test_concurrent_execs_each_return_their_own_result",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "test1",
           "test2",
@@ -4352,7 +4352,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_concurrency_contract.py::test_concurrent_execs_each_return_their_own_result",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -4376,7 +4376,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_concurrency_contract.py::test_concurrent_execs_each_return_their_own_result",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs",
@@ -4433,7 +4433,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_concurrency_contract.py::test_concurrent_execs_each_return_their_own_result",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr44_lfs",
           "zephyr44_llext"
@@ -4470,7 +4470,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_cancel_contract.py::test_cancelling_an_exec_stops_its_command_and_leaves_the_host_usable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1161"
         ],
@@ -4494,7 +4494,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_cancel_contract.py::test_cancelling_an_exec_stops_its_command_and_leaves_the_host_usable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1211"
         ],
@@ -4518,7 +4518,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_cancel_contract.py::test_cancelling_an_exec_stops_its_command_and_leaves_the_host_usable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1281"
         ],
@@ -4542,7 +4542,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_cancel_contract.py::test_cancelling_an_exec_stops_its_command_and_leaves_the_host_usable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1310"
         ],
@@ -4566,7 +4566,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_cancel_contract.py::test_cancelling_an_exec_stops_its_command_and_leaves_the_host_usable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1350"
         ],
@@ -4610,7 +4610,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_cancel_contract.py::test_cancelling_an_exec_stops_its_command_and_leaves_the_host_usable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "test1",
           "test2",
@@ -4746,7 +4746,7 @@
       "zephyr-2.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_cancel_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:exec])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -4762,7 +4762,7 @@
       "zephyr-3.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_cancel_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:exec]); tests/conformance/test_cancel_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:exec]); tests/conformance/test_cancel_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:exec]); tests/conformance/test_cancel_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:exec])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -4793,7 +4793,7 @@
       "zephyr-4.4": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_cancel_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:exec]); tests/conformance/test_cancel_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -4817,7 +4817,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_log_contract.py::test_the_log_receives_the_lines_of_value",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1161"
         ],
@@ -4851,7 +4851,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_log_contract.py::test_the_log_receives_the_lines_of_value",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1211"
         ],
@@ -4885,7 +4885,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_log_contract.py::test_the_log_receives_the_lines_of_value",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1281"
         ],
@@ -4919,7 +4919,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_log_contract.py::test_the_log_receives_the_lines_of_value",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1310"
         ],
@@ -4953,7 +4953,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_log_contract.py::test_the_log_receives_the_lines_of_value",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1350"
         ],
@@ -5037,7 +5037,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_log_contract.py::test_the_log_receives_the_lines_of_value",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "test1",
           "test2",
@@ -5274,7 +5274,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_log_contract.py::test_the_log_receives_the_lines_of_value",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -5308,7 +5308,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_log_contract.py::test_the_log_receives_the_lines_of_value",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs",
@@ -5405,7 +5405,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_log_contract.py::test_the_log_receives_the_lines_of_value",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr44_lfs",
           "zephyr44_llext"
@@ -5462,7 +5462,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_dry_run_contract.py::test_a_dry_run_reaches_no_device_and_returns_one_shape",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1161"
         ],
@@ -5496,7 +5496,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_dry_run_contract.py::test_a_dry_run_reaches_no_device_and_returns_one_shape",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1211"
         ],
@@ -5530,7 +5530,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_dry_run_contract.py::test_a_dry_run_reaches_no_device_and_returns_one_shape",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1281"
         ],
@@ -5564,7 +5564,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_dry_run_contract.py::test_a_dry_run_reaches_no_device_and_returns_one_shape",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1310"
         ],
@@ -5598,7 +5598,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_dry_run_contract.py::test_a_dry_run_reaches_no_device_and_returns_one_shape",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1350"
         ],
@@ -5682,7 +5682,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_dry_run_contract.py::test_a_dry_run_reaches_no_device_and_returns_one_shape",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "test1",
           "test2",
@@ -5918,7 +5918,7 @@
       "zephyr-2.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:exec]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -5934,7 +5934,7 @@
       "zephyr-3.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:exec]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:run]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:exec]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:run]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:exec]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:run]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:exec]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -5965,7 +5965,7 @@
       "zephyr-4.4": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:exec]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:run]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec]); tests/conformance/test_dry_run_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -5989,7 +5989,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1161"
         ],
@@ -6023,7 +6023,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1211"
         ],
@@ -6057,7 +6057,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1281"
         ],
@@ -6091,7 +6091,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1310"
         ],
@@ -6125,7 +6125,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1350"
         ],
@@ -6209,7 +6209,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "test1",
           "test2",
@@ -6446,7 +6446,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -6480,7 +6480,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs",
@@ -6577,7 +6577,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr44_lfs",
           "zephyr44_llext"
@@ -6634,7 +6634,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_input_contract.py::test_a_typed_command_reaches_the_shell_byte_for_byte",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1161"
         ],
@@ -6668,7 +6668,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_input_contract.py::test_a_typed_command_reaches_the_shell_byte_for_byte",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1211"
         ],
@@ -6702,7 +6702,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_input_contract.py::test_a_typed_command_reaches_the_shell_byte_for_byte",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1281"
         ],
@@ -6736,7 +6736,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_input_contract.py::test_a_typed_command_reaches_the_shell_byte_for_byte",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1310"
         ],
@@ -6770,7 +6770,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_input_contract.py::test_a_typed_command_reaches_the_shell_byte_for_byte",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1350"
         ],
@@ -6854,7 +6854,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_input_contract.py::test_a_typed_command_reaches_the_shell_byte_for_byte",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "test1",
           "test2",
@@ -7090,7 +7090,7 @@
       "zephyr-2.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:exec]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -7106,7 +7106,7 @@
       "zephyr-3.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:exec]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:run]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:exec]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:run]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:exec]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:run]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:exec]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -7137,7 +7137,7 @@
       "zephyr-4.4": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:exec]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:run]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec]); tests/conformance/test_input_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -7161,7 +7161,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1161"
         ],
@@ -7195,7 +7195,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1211"
         ],
@@ -7229,7 +7229,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1281"
         ],
@@ -7263,7 +7263,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1310"
         ],
@@ -7297,7 +7297,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1350"
         ],
@@ -7381,7 +7381,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "test1",
           "test2",
@@ -7618,7 +7618,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -7652,7 +7652,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs",
@@ -7749,7 +7749,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr44_lfs",
           "zephyr44_llext"
@@ -7806,7 +7806,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_preserves_content",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1161"
         ],
@@ -7838,7 +7838,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_preserves_content",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1211"
         ],
@@ -7870,7 +7870,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_preserves_content",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1281"
         ],
@@ -7902,7 +7902,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_preserves_content",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1310"
         ],
@@ -7934,7 +7934,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_preserves_content",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1350"
         ],
@@ -7993,7 +7993,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_preserves_content",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "test1",
           "test2",
@@ -8325,7 +8325,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_preserves_content",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -8348,7 +8348,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_preserves_content",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs"
@@ -8392,7 +8392,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_preserves_content",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr44_lfs"
         ],
@@ -8423,7 +8423,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_lands_the_documented_mode_on_the_host",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1161"
         ],
@@ -8455,7 +8455,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_lands_the_documented_mode_on_the_host",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1211"
         ],
@@ -8487,7 +8487,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_lands_the_documented_mode_on_the_host",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1281"
         ],
@@ -8519,7 +8519,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_lands_the_documented_mode_on_the_host",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1310"
         ],
@@ -8551,7 +8551,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_lands_the_documented_mode_on_the_host",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1350"
         ],
@@ -8610,7 +8610,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_lands_the_documented_mode_on_the_host",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "test1",
           "test2",
@@ -8942,7 +8942,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_lands_the_documented_mode_on_the_host",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -8965,7 +8965,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_lands_the_documented_mode_on_the_host",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs"
@@ -9009,7 +9009,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_lands_the_documented_mode_on_the_host",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr44_lfs"
         ],
@@ -9040,7 +9040,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_progress_contract.py::test_progress_events_track_the_bytes_in_both_directions",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1161"
         ],
@@ -9072,7 +9072,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_progress_contract.py::test_progress_events_track_the_bytes_in_both_directions",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1211"
         ],
@@ -9104,7 +9104,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_progress_contract.py::test_progress_events_track_the_bytes_in_both_directions",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1281"
         ],
@@ -9136,7 +9136,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_progress_contract.py::test_progress_events_track_the_bytes_in_both_directions",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1310"
         ],
@@ -9168,7 +9168,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_progress_contract.py::test_progress_events_track_the_bytes_in_both_directions",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1350"
         ],
@@ -9227,7 +9227,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_progress_contract.py::test_progress_events_track_the_bytes_in_both_directions",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "test1",
           "test2",
@@ -9559,7 +9559,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_progress_contract.py::test_progress_events_track_the_bytes_in_both_directions",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -9582,7 +9582,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_progress_contract.py::test_progress_events_track_the_bytes_in_both_directions",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs"
@@ -9626,7 +9626,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_progress_contract.py::test_progress_events_track_the_bytes_in_both_directions",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr44_lfs"
         ],
@@ -9657,7 +9657,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_recursive_tree",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1161"
         ],
@@ -9689,7 +9689,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_recursive_tree",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1211"
         ],
@@ -9721,7 +9721,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_recursive_tree",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1281"
         ],
@@ -9753,7 +9753,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_recursive_tree",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1310"
         ],
@@ -9785,7 +9785,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_recursive_tree",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1350"
         ],
@@ -9844,7 +9844,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_recursive_tree",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "test1",
           "test2",
@@ -10176,7 +10176,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_recursive_tree",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -10199,7 +10199,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_recursive_tree",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs"
@@ -10243,7 +10243,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_recursive_tree",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr44_lfs"
         ],
@@ -10274,7 +10274,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_batch_lands_every_file_in_both_modes",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1161"
         ],
@@ -10306,7 +10306,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_batch_lands_every_file_in_both_modes",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1211"
         ],
@@ -10338,7 +10338,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_batch_lands_every_file_in_both_modes",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1281"
         ],
@@ -10370,7 +10370,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_batch_lands_every_file_in_both_modes",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1310"
         ],
@@ -10402,7 +10402,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_batch_lands_every_file_in_both_modes",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1350"
         ],
@@ -10461,7 +10461,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_batch_lands_every_file_in_both_modes",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "test1",
           "test2",
@@ -10793,7 +10793,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_batch_lands_every_file_in_both_modes",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr27_fat"
         ],
@@ -10816,7 +10816,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_batch_lands_every_file_in_both_modes",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr37_fat",
           "zephyr37_lfs"
@@ -10860,7 +10860,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_transfer_contract.py::test_put_get_batch_lands_every_file_in_both_modes",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "zephyr44_lfs"
         ],
@@ -10891,7 +10891,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_timeout_contract.py::test_a_command_exceeding_its_budget_fails_the_documented_way",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1161"
         ],
@@ -10925,7 +10925,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_timeout_contract.py::test_a_command_exceeding_its_budget_fails_the_documented_way",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1211"
         ],
@@ -10959,7 +10959,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_timeout_contract.py::test_a_command_exceeding_its_budget_fails_the_documented_way",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1281"
         ],
@@ -10993,7 +10993,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_timeout_contract.py::test_a_command_exceeding_its_budget_fails_the_documented_way",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1310"
         ],
@@ -11027,7 +11027,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_timeout_contract.py::test_a_command_exceeding_its_budget_fails_the_documented_way",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "bb1350"
         ],
@@ -11111,7 +11111,7 @@
         "status": "measured-ok",
         "nodeid": "tests/conformance/test_timeout_contract.py::test_a_command_exceeding_its_budget_fails_the_documented_way",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "observed_on": [
           "test1",
           "test2",
@@ -11347,7 +11347,7 @@
       "zephyr-2.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:exec]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr27_fat:telnet:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -11363,7 +11363,7 @@
       "zephyr-3.7": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:exec]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr37_fat:telnet:console:run]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:exec]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr37_lfs:telnet:console:run]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:exec]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr37_llext:console:console:run]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:exec]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr37_nofs:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
@@ -11394,7 +11394,7 @@
       "zephyr-4.4": {
         "status": "not-observable",
         "venue": "bed",
-        "as_of": "2026-12-02",
+        "as_of": "2026-12-08",
         "probed": "tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:exec]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr44_lfs:telnet:console:run]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:exec]); tests/conformance/test_timeout_contract.py::applicable_cell(bed-zephyr[zephyr44_llext:console:console:run])",
         "probe_result": "False -- the contract declares this drawn cell outside its applicable domain",
         "observed_on": [],
