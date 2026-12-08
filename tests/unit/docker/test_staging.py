@@ -7,6 +7,7 @@ returns a plain :class:`~otto.result.Result` with no ``timed_out`` to ask
 about, so its failures are only ever the first kind.
 """
 
+import tempfile
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -22,6 +23,7 @@ from otto.docker.staging import (
     image_archive_path,
     image_build_dir,
     stage_compose_files,
+    stage_image_context,
     stage_key,
     use_case_compose_paths,
     use_case_launcher,
@@ -407,3 +409,32 @@ def test_warn_names_the_staged_path_verbatim_not_a_local_symlink_target(tmp_path
 def test_stage_key_flattens_a_reference_into_one_path_segment(name, key):
     assert stage_key(name) == key
     assert "/" not in stage_key(name)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["library/ubuntu", "registry.local:5000/team/app"])
+async def test_a_namespaced_image_stages_its_context_without_a_premade_directory(
+    tmp_path, monkeypatch, name
+):
+    """#1789: a `/` in the image name made the local tarball's prefix a missing directory."""
+    temp_root = tmp_path / "tmp"
+    temp_root.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp_root))
+    context = tmp_path / "ctx"
+    context.mkdir()
+    (context / "Dockerfile").write_text("FROM scratch\n")
+    image = DockerImage(name=name, dockerfile=context / "Dockerfile", context=context)
+    parent = _parent()
+    parent.exec = AsyncMock(
+        return_value=CommandResult(status=Status.Success, output="", command="")
+    )  # type: ignore[method-assign]
+    parent.put = AsyncMock(return_value=Result(status=Status.Success))  # type: ignore[method-assign]
+
+    staged = await stage_image_context(parent, "proj", image)
+
+    assert staged == image_build_dir(parent_staging_root(parent), "proj", name)
+    ((sent, _dest), _kwargs) = parent.put.call_args
+    (tarball,) = sent
+    assert tarball.parent == temp_root, tarball
+    assert tarball.name.startswith(f"otto-docker-{stage_key(name)}-")
+    assert list(temp_root.iterdir()) == [], "the local tarball is removed after staging"
