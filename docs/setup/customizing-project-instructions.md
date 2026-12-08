@@ -112,6 +112,36 @@ Three things that code relies on:
   already narrowed to the hosts this project declared an interest in, and already
   scoped to this project's products.
 
+### Which of my products go on which hosts
+
+A body that installs only some products, or only on some hosts, starts from
+`self.products()`. It returns an {class}`~otto.host.OwnedItems`: this project's
+products host by host, in fleet order. Those are the same hosts and products the
+default body acts on. It never contacts a host. `self.dev_tools()` returns the
+same view of the project's dev tools.
+
+```python
+owned = self.products()
+for host, products in owned.items():  # every fleet host carrying one of ours
+    ...
+agent_hosts = owned.hosts_for("agent")  # product -> hosts
+names = owned.names()  # every product name, first seen first
+mine = owned.for_host("router1")  # host (or its id) -> products
+```
+
+It is a snapshot of the fleet as listed when you ask. Two cases differ from
+what the default body does:
+
+- A host that a `creates_hosts` product brings up during install is not in a
+  view taken before that install; the default install lists the fleet again
+  after the creating phase, so ask again after it.
+- A container whose stack is stopped is listed, though the default bodies pass
+  it over.
+
+Outside an override, `host.owned_products(owner="widget")` returns the same
+answer for one host. On the command line, `otto -l <lab> --list-products`
+prints the table, and `otto -n run install` previews each step.
+
 `otto run install --help` now shows otto's two flags and the new one side by
 side:
 

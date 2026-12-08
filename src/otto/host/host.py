@@ -4065,6 +4065,24 @@ class BaseHost(ABC):
 
         return _owned_by(self.products, owner)
 
+    def owned_products(self, *, owner: str) -> "list[Product]":
+        """Return the products on this host that project *owner* attached, in declaration order.
+
+        The filter the host verbs and :class:`~otto.project.ProjectActions`' defaults
+        use (an unowned product belongs to no project). Configuration only: nothing
+        is asked of the host. Inside a ``ProjectActions`` override,
+        ``self.products()`` gives the same answer for every fleet host at once.
+        """
+        return self._owned_products(owner)
+
+    def owned_dev_tools(self, *, owner: str) -> "list[DevTool]":
+        """Return the dev tools on this host that project *owner* attached, in declaration order.
+
+        The twin of :meth:`owned_products`; ``self.dev_tools()`` inside a
+        ``ProjectActions`` override answers it for every fleet host at once.
+        """
+        return self._owned_dev_tools(owner)
+
     @cli_exposed
     async def stage(self, *, owner: str | None = None) -> Result:
         """Stage every product onto this host (transfer/place, no install).

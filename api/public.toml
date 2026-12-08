@@ -2167,6 +2167,18 @@ subclass = false
 [symbols."otto.host:Pass"]
 subclass = false
 
+[symbols."otto.host:OwnedItems"]
+construct = false
+subclass = false
+
+[symbols."otto.host:OwnedItems.for_host"]
+positional = ["host"]
+why = "mapping-shaped lookup, as dict.get(key)"
+
+[symbols."otto.host:OwnedItems.hosts_for"]
+positional = ["name"]
+why = "mapping-shaped lookup, as dict.get(key)"
+
 [symbols."otto.host:PosixFileOps"]
 construct = false
 subclass = false

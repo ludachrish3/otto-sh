@@ -52,7 +52,6 @@ from typing import TYPE_CHECKING, Protocol, TypeVar
 
 from ..result import Result
 from ..utils import Status
-from .product import _owned_by
 
 if TYPE_CHECKING:
     from .host import BaseHost, Host
@@ -125,12 +124,13 @@ def distinct_orders(hosts: "Sequence[Host]", owner: str | None) -> int:
 def _owned_products(host: "Host", owner: str | None) -> "list[Product]":
     """Return *host*'s *owner*-scoped products as the runner reads them.
 
-    Through the host's own ``_owned_products``, so a class that specialises it
-    counts the same way the run walks; a ``Host`` that is no ``BaseHost`` (and
-    so has no such method) is scoped by the same filter.
+    :func:`otto.host.owned_items.read_owned_products`, the one reader the
+    runner and ``ProjectContextView.products()`` share, so a class that
+    specialises ``_owned_products`` counts the same way in both.
     """
-    owned = getattr(host, "_owned_products", None)
-    return owned(owner) if owned is not None else _owned_by(host.products, owner)
+    from .owned_items import read_owned_products
+
+    return read_owned_products(host, owner)
 
 
 async def _layer(steps: Sequence[Awaitable[_T]]) -> list[_T | Exception]:

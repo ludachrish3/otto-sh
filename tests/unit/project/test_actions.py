@@ -1305,6 +1305,138 @@ def test_owns_products_sees_only_this_projects_products():
     assert _actions(ctx, fake_project("docs")).owns_products is False
 
 
+# ── products() / dev_tools(): which owned items land on which hosts ─────
+
+
+def _owned_items_ctx():
+    """Three hosts: h0 carries agent + other's db, h1 nothing of acme's, h2 agent + kmod."""
+    h0 = _FakeHost(
+        "h0",
+        products=[_FakeItem("agent", "acme"), _FakeItem("db", "other")],
+        dev_tools=[_FakeItem("probe", "acme")],
+    )
+    h1 = _FakeHost("h1", products=[_FakeItem("db", "other")], dev_tools=[_FakeItem("t", "other")])
+    h2 = _FakeHost("h2", products=[_FakeItem("agent", "acme"), _FakeItem("kmod", "acme")])
+    return _FakeCtx([h0, h1, h2]), (h0, h1, h2)
+
+
+def test_products_maps_each_fleet_host_to_its_owned_products_in_order():
+    # Kills: a view that keeps another project's product, keeps a host that
+    # carries none of ours, or loses fleet/declaration order.
+    ctx, (h0, _h1, h2) = _owned_items_ctx()
+    owned = _actions(ctx).products()
+    assert [(h.id, [p.name for p in ps]) for h, ps in owned.items()] == [
+        ("h0", ["agent"]),
+        ("h2", ["agent", "kmod"]),
+    ]
+    assert list(owned) == [h0, h2]
+    assert len(owned) == 2
+
+
+def test_products_answers_both_directions():
+    ctx, (h0, h1, h2) = _owned_items_ctx()
+    owned = _actions(ctx).products()
+    assert owned.hosts_for("agent") == [h0, h2]
+    assert owned.hosts_for("kmod") == [h2]
+    assert owned.hosts_for("db") == []  # another project's product is not ours
+    assert owned.names() == ["agent", "kmod"]
+    assert [p.name for p in owned.for_host(h2)] == ["agent", "kmod"]
+    assert [p.name for p in owned.for_host("h0")] == ["agent"]
+    assert owned.for_host(h1) == []
+    assert h0 in owned
+    assert "h2" in owned
+    assert h1 not in owned
+    assert "nope" not in owned
+
+
+def test_products_walks_the_bound_fleet():
+    # Kills: a view that reads an unbound fleet — it would describe hosts the
+    # default install never reaches for this project.
+    ctx, _ = _owned_items_ctx()
+    _actions(ctx).products()
+    assert ctx.scope_owners == ["acme"]
+
+
+def test_dev_tools_is_the_twin_over_dev_tools():
+    ctx, (h0, _h1, _h2) = _owned_items_ctx()
+    owned = _actions(ctx).dev_tools()
+    assert owned.hosts() == [h0]
+    assert owned.names() == ["probe"]
+    assert _actions(ctx, OTHER_REPO).dev_tools().names() == ["t"]
+
+
+def test_products_is_empty_for_a_project_that_owns_none():
+    ctx, _ = _owned_items_ctx()
+    owned = _actions(ctx, fake_project("docs")).products()
+    assert owned.items() == []
+    assert owned.names() == []
+    assert len(owned) == 0
+
+
+def test_owned_items_finds_a_copied_host_by_id():
+    # Kills: identity lookup — an option-override walk yields dataclasses.replace
+    # copies of fleet hosts, and the copy must find the same entry.
+    ctx, (h0, _h1, _h2) = _owned_items_ctx()
+    owned = _actions(ctx).products()
+    copy = _FakeHost("h0")
+    assert copy is not h0
+    assert [p.name for p in owned.for_host(copy)] == ["agent"]
+    assert copy in owned
+    assert _FakeHost("h1") not in owned
+    assert object() not in owned
+
+
+def test_owned_items_compares_by_identity_and_shows_ids():
+    # Kills: a value-compared view, whose hash raises on unhashable hosts.
+    ctx, _ = _owned_items_ctx()
+    owned = _actions(ctx).products()
+    assert {owned}  # hashable
+    assert owned != _actions(ctx).products()
+    assert repr(owned) == "OwnedItems({h0: [agent], h2: [agent, kmod]})"
+
+
+def test_owned_items_returns_copies():
+    ctx, (h0, _h1, _h2) = _owned_items_ctx()
+    owned = _actions(ctx).products()
+    owned.for_host(h0).clear()
+    owned.items()[0][1].clear()
+    assert [p.name for p in owned.for_host(h0)] == ["agent"]
+
+
+def test_products_reads_the_hosts_own_owner_filter():
+    # Kills: drift from the wave runner — a host class that narrows
+    # _owned_products installs the narrowed set (otto.host.waves), so the view
+    # must report the narrowed set too.
+    class _Narrow(_FakeHost):
+        def _owned_products(self, owner):
+            return [p for p in self.products if p.owner == owner and p.name != "hidden"]
+
+    host = _Narrow("n0", products=[_FakeItem("agent", "acme"), _FakeItem("hidden", "acme")])
+    assert _actions(_FakeCtx([host])).products().names() == ["agent"]
+
+
+def test_products_leaves_out_unowned_items():
+    # Kills: an owner filter that treats an unowned (owner=None) product as ours.
+    host = _FakeHost("h0", products=[_FakeItem("stray", None), _FakeItem("agent", "acme")])
+    assert _actions(_FakeCtx([host])).products().names() == ["agent"]
+
+
+def test_context_view_products_is_the_same_answer():
+    ctx, _ = _owned_items_ctx()
+    view = ctx.for_project(name="acme")
+    assert view.products().items() == _actions(ctx).products().items()
+    assert view.dev_tools().names() == ["probe"]
+
+
+def test_host_owned_products_is_the_owner_filter():
+    host = LocalHost()
+    host.products = [_FakeItem("a", "acme"), _FakeItem("b", "other"), _FakeItem("c", None)]
+    host.dev_tools = [_FakeItem("t", "acme")]
+    assert [p.name for p in host.owned_products(owner="acme")] == ["a"]
+    assert [t.name for t in host.owned_dev_tools(owner="acme")] == ["t"]
+    assert host.owned_dev_tools(owner="other") == []
+
+
 def test_owns_products_is_false_for_an_empty_fleet():
     ctx, _ = _fake_ctx(n=0)
     assert _actions(ctx).owns_products is False

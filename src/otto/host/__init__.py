@@ -108,6 +108,7 @@ if TYPE_CHECKING:
     from .os_profile import register_os_profile as register_os_profile
     from .os_profile import resolve_os_profile as resolve_os_profile
     from .output_codec import ReadMatch as ReadMatch
+    from .owned_items import OwnedItems as OwnedItems
     from .power import CommandPowerConfig as CommandPowerConfig
     from .power import PowerConstructionError as PowerConstructionError
     from .power import PowerControlError as PowerControlError
@@ -257,6 +258,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "EmbeddedProduct": "otto.host.embedded_kind",
     "KmodTool": "otto.host.kmod_tool_kind",
     "KmodcovTool": "otto.host.kmod_tool_kind",
+    "OwnedItems": "otto.host.owned_items",
     "ProductPlan": "otto.host.product",
     "register_product_provider": "otto.host.product",
     "registered_product_providers": "otto.host.product",
@@ -369,6 +371,7 @@ __all__ = [
     "OptionSupport",
     "OsProfile",
     "OsType",
+    "OwnedItems",
     "Pass",
     "PosixFileOps",
     "PosixPrivilege",

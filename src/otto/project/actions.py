@@ -76,7 +76,10 @@ logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from ..config.project import Project
+    from ..host.dev_tool import DevTool
     from ..host.host import BaseHost, Host
+    from ..host.owned_items import OwnedItems
+    from ..host.product import Product
     from ..run_context import OttoContext, ProjectContextView
 
 
@@ -1130,6 +1133,29 @@ class ProjectActions:
     ####################
     #  Questions
     ####################
+
+    def products(self) -> "OwnedItems[Product]":
+        """Return which of this project's products land on which fleet hosts.
+
+        ``self.ctx.products()``: one entry per fleet host carrying a product this
+        project attached, in fleet order, with those products in declaration
+        order -- what the default :meth:`install` and :meth:`uninstall` act on.
+        An override that installs a chosen subset reads it::
+
+            for host in self.products().hosts_for("agent"):
+                ...
+
+        Configuration only: no host is contacted.
+        """
+        return self.ctx.products()
+
+    def dev_tools(self) -> "OwnedItems[DevTool]":
+        """Return which of this project's dev tools land on which fleet hosts.
+
+        ``self.ctx.dev_tools()``: the twin of :meth:`products`, over what the
+        default :meth:`install_tools` and :meth:`uninstall_tools` act on.
+        """
+        return self.ctx.dev_tools()
 
     @property
     def owns_products(self) -> bool:
