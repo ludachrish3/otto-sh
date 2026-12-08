@@ -40,7 +40,9 @@ fails any ``serial_timing`` test that reaches an xdist worker.
 """
 
 import ast
+import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -81,6 +83,8 @@ _PYTEST_TIMEOUT_FLOOR_S = 60
 _MAKE_SESSION_CAP_FLOOR_S = 1800
 # The conformance bed lane has its own wrap. Derived below, next to its test.
 _CONFORMANCE_BED_CAP_FLOOR_S = 1527
+# coverage-python's legs have their own wrap. Derived below, next to its test.
+_COVERAGE_CAP_FLOOR_S = 3000
 # A CI job that invokes a wrapped lane must outlast the wrap AND the setup
 # steps ahead of it, or GitHub cancels the job before `timeout` reports.
 _CI_SETUP_MARGIN_S = 300
@@ -386,8 +390,110 @@ def test_make_declares_a_conformance_bed_cap_above_the_measured_lane() -> None:
     )
 
 
-def makefile_wrapped_targets(text: str) -> "set[str]":
-    """Every Makefile target that reaches a ``$(TIMEOUT_CMD)`` recipe line.
+# coverage-python's two legs are not wrapped by LANE_TIMEOUT but by
+# `COVERAGE_TIMEOUT`, whose default is `COVERAGE_TIMEOUT_DEFAULT` unless
+# LANE_TIMEOUT is set (then it takes LANE_TIMEOUT's value). The main leg (all
+# tiers, COVERAGE_WORKERS=3, the release run on the dev VM) took 2348 s on
+# 2026-12-08; the run before it was killed by
+# the 2400 s LANE_TIMEOUT while writing its data, after all 38192 tests had
+# passed. The floor is that leg plus about a quarter: a cap under it is inside
+# the leg's spread under a second session's load, the same failure #566 recorded
+# one level down.
+
+
+def test_make_declares_a_coverage_cap_above_the_measured_leg() -> None:
+    makefile = (CHECKOUT_ROOT / "Makefile").read_text()
+    cap = makefile_session_cap(makefile, "COVERAGE_TIMEOUT_DEFAULT")
+    assert cap >= _COVERAGE_CAP_FLOOR_S, (
+        f"COVERAGE_TIMEOUT_DEFAULT is {cap}s, below the {_COVERAGE_CAP_FLOOR_S}s floor. "
+        f"coverage-python's main leg has been measured at 2348s on the dev VM; a cap "
+        f"near that reddens a healthy release run on machine load alone"
+    )
+    legs = [
+        line
+        for line in makefile.splitlines()
+        if line.startswith("\t")
+        and (
+            '"$(M_COVERAGE) and not serial_timing"' in line
+            or '"serial_timing and $(M_COVERAGE)"' in line
+        )
+    ]
+    assert len(legs) == 2, f"premise: expected coverage-python's two legs, found {legs}"
+    assert all("$(COVERAGE_TIMEOUT_CMD)" in leg for leg in legs), (
+        "a coverage-python leg is not wrapped by $(COVERAGE_TIMEOUT_CMD), so the cap bounds "
+        f"nothing there: {legs}"
+    )
+
+
+# What a parent make or the environment hands a child: the two caps as
+# exports, any command-line assignment (`make coverage LANE_TIMEOUT=7200s`)
+# inside MAKEFLAGS (or GNUMAKEFLAGS, read the same way), where it beats the
+# child's environment, and extra makefiles to read first.
+_INHERITED_MAKE_STATE = (
+    "LANE_TIMEOUT",
+    "COVERAGE_TIMEOUT",
+    "MAKEFLAGS",
+    "GNUMAKEFLAGS",
+    "MFLAGS",
+    "MAKELEVEL",
+    "MAKEOVERRIDES",
+    "MAKEFILES",
+)
+
+
+def _expanded_wrappers(inherited: "dict[str, str] | None" = None, **env: str) -> "tuple[str, str]":
+    """``$(TIMEOUT_CMD)`` and ``$(COVERAGE_TIMEOUT_CMD)`` as make expands them under *env*.
+
+    *inherited* (default: this process's environment) loses every cap and
+    every piece of parent-make state first, so a developer's export, or a
+    suite run under ``make coverage LANE_TIMEOUT=…``, cannot decide the case.
+    """
+    parent = os.environ if inherited is None else inherited
+    base = {k: v for k, v in parent.items() if k not in _INHERITED_MAKE_STATE}
+    printer = "print-wrappers: ; @echo '$(TIMEOUT_CMD)|$(COVERAGE_TIMEOUT_CMD)'"
+    out = subprocess.run(
+        ["make", "--no-print-directory", "--eval", printer, "print-wrappers"],
+        cwd=CHECKOUT_ROOT,
+        env={**base, **env},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    lane, coverage = out.split("|")
+    return lane, coverage
+
+
+def test_the_coverage_wrapper_applies_its_own_cap() -> None:
+    """The declarations above are only half: the wrapper must expand to COVERAGE_TIMEOUT.
+
+    ``COVERAGE_TIMEOUT_CMD := $(TIMEOUT_CMD)`` would pass the declaration and
+    recipe checks while bringing back the 2400 s cap that killed a release run.
+    Distinct environment overrides prove each wrapper reads its own cap.
+    """
+    makefile = (CHECKOUT_ROOT / "Makefile").read_text()
+    lane_cap = makefile_session_cap(makefile)
+    coverage_cap = makefile_session_cap(makefile, "COVERAGE_TIMEOUT_DEFAULT")
+    flags = "timeout --foreground --kill-after=10s"
+    assert _expanded_wrappers() == (f"{flags} {lane_cap}s", f"{flags} {coverage_cap}s")
+    assert _expanded_wrappers(LANE_TIMEOUT="1111s", COVERAGE_TIMEOUT="2222s") == (
+        f"{flags} 1111s",
+        f"{flags} 2222s",
+    )
+    # A raised LANE_TIMEOUT alone (a slower machine's profile, written before
+    # COVERAGE_TIMEOUT existed) raises the coverage cap with it.
+    assert _expanded_wrappers(LANE_TIMEOUT="9000s") == (f"{flags} 9000s", f"{flags} 9000s")
+    # A suite run under `make … LANE_TIMEOUT=9999s` inherits that override in
+    # MAKEFLAGS, where it would beat both the defaults and the cases above.
+    under_make = {
+        **os.environ,
+        "MAKEFLAGS": " -- LANE_TIMEOUT=9999s COVERAGE_TIMEOUT=8888s",
+        "MAKELEVEL": "1",
+    }
+    assert _expanded_wrappers(under_make) == (f"{flags} {lane_cap}s", f"{flags} {coverage_cap}s")
+
+
+def makefile_wrapped_targets(text: str, cmd: str = "$(TIMEOUT_CMD)") -> "set[str]":
+    """Every Makefile target that reaches a *cmd* recipe line (``$(TIMEOUT_CMD)`` unless named).
 
     Directly, through a prerequisite, or through a ``$(MAKE) other`` recursion
     — closed over all three, because `make coverage` reaches its wrapped legs
@@ -404,7 +510,7 @@ def makefile_wrapped_targets(text: str) -> "set[str]":
             recipes.setdefault(current, [])
         elif line.startswith("\t") and current is not None:
             recipes[current].append(line)
-    wrapped = {t for t, lines in recipes.items() if any("$(TIMEOUT_CMD)" in x for x in lines)}
+    wrapped = {t for t, lines in recipes.items() if any(cmd in x for x in lines)}
     while True:
         grown = set(wrapped)
         for target, lines in recipes.items():
@@ -436,6 +542,18 @@ def workflow_jobs_invoking(targets: "set[str]") -> "list[tuple[str, str, int, st
     return hits
 
 
+def jobs_cancelled_before_the_wrap(
+    hits: "list[tuple[str, str, int, str]]", cap: int
+) -> "list[str]":
+    """One line per job in *hits* whose limit does not outlast *cap* plus its setup."""
+    return [
+        f"{workflow} `{job}`: timeout-minutes {minutes} ({minutes * 60}s) reaches `make {target}` "
+        f"wrapped at {cap}s; needs at least {(cap + _CI_SETUP_MARGIN_S + 59) // 60} minutes"
+        for workflow, job, minutes, target in hits
+        if minutes * 60 < cap + _CI_SETUP_MARGIN_S
+    ]
+
+
 def test_ci_jobs_that_invoke_a_wrapped_lane_outlast_the_cap() -> None:
     """A job limit at or under the wrap cancels the job before `timeout` can report.
 
@@ -451,17 +569,40 @@ def test_ci_jobs_that_invoke_a_wrapped_lane_outlast_the_cap() -> None:
     assert wrapped, "premise: no Makefile target reaches $(TIMEOUT_CMD) — the parser is broken"
     hits = workflow_jobs_invoking(wrapped)
     assert hits, "premise: no CI job invokes a wrapped lane — the workflow parser is broken"
-    offenders = [
-        f"{workflow} `{job}`: timeout-minutes {minutes} ({minutes * 60}s) reaches `make {target}` "
-        f"wrapped at {cap}s; needs at least {(cap + _CI_SETUP_MARGIN_S + 59) // 60} minutes"
-        for workflow, job, minutes, target in hits
-        if minutes * 60 < cap + _CI_SETUP_MARGIN_S
-    ]
+    offenders = jobs_cancelled_before_the_wrap(hits, cap)
+    assert not offenders, "\n  ".join(["", *offenders])
+
+
+def test_ci_jobs_that_invoke_a_coverage_wrapped_lane_outlast_its_cap() -> None:
+    """The same relation for COVERAGE_TIMEOUT, which wraps coverage-python's legs.
+
+    No CI job runs coverage-python today (CI's coverage target is
+    coverage-hostless), so this finds no job; a job that starts running it must
+    outlast the longer cap, not LANE_TIMEOUT's.
+    """
+    makefile = (CHECKOUT_ROOT / "Makefile").read_text()
+    cap = makefile_session_cap(makefile, "COVERAGE_TIMEOUT_DEFAULT")
+    wrapped = makefile_wrapped_targets(makefile, "$(COVERAGE_TIMEOUT_CMD)")
+    assert "coverage-python" in wrapped, (
+        "premise: coverage-python does not reach $(COVERAGE_TIMEOUT_CMD) — the parser is broken"
+    )
+    offenders = jobs_cancelled_before_the_wrap(workflow_jobs_invoking(wrapped), cap)
     assert not offenders, "\n  ".join(["", *offenders])
 
 
 def test_declared_bound_scanners_observe_red() -> None:
     """Positive controls: each Part A scanner seen failing on its own shape."""
+    # The CI relation's comparator, on both sides of a 3600 s wrap plus setup.
+    assert len(jobs_cancelled_before_the_wrap([("ci.yml", "j", 45, "coverage")], 3600)) == 1
+    assert jobs_cancelled_before_the_wrap([("ci.yml", "j", 65, "coverage")], 3600) == []
+    # The wrapped-target scan follows the wrap it is asked about, and only that one.
+    toy = (
+        "outer: inner\n"
+        "inner:\n\t@$(COVERAGE_TIMEOUT_CMD) uv run pytest\n"
+        "plain:\n\t@$(TIMEOUT_CMD) uv run pytest\n"
+    )
+    assert makefile_wrapped_targets(toy, "$(COVERAGE_TIMEOUT_CMD)") == {"outer", "inner"}
+    assert makefile_wrapped_targets(toy) == {"plain"}
     good = "export default { test: {\n  testTimeout: 60_000,\n  hookTimeout: 60_000,\n} }\n"
     assert ts_bound_gaps(good) == []
     assert ts_bound_gaps(good.replace("  testTimeout: 60_000,\n", "")) == [

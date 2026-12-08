@@ -287,7 +287,8 @@ M_QUICK := not stability and not busybox and not conformance and not kmodcov and
 # and a second session's load pushed it past 900s on 2026-10-02 and 2026-10-12:
 # killed with zero FAILED lines again (#566). 2400s is about 2.7x the leg, still
 # catches a genuine hang inside forty minutes, and is floored at 1800s by
-# tests/unit/test_declared_harness_bounds.py.
+# tests/unit/test_declared_harness_bounds.py. That leg has since outgrown
+# this cap too and now has its own, COVERAGE_TIMEOUT (below).
 # The same test pins that every CI job invoking a wrapped lane sets its
 # `timeout-minutes` above this cap plus its setup: a job limit at or under
 # the wrap cancels the job before `timeout` can report exit 124, which is the
@@ -308,7 +309,26 @@ M_QUICK := not stability and not busybox and not conformance and not kmodcov and
 # number, so `PYTEST_TIMEOUT=7200s` aborted every leg at startup (#734).
 LANE_TIMEOUT ?= 2400s
 $(if $(strip $(LANE_TIMEOUT)),,$(error LANE_TIMEOUT is empty: unset it, or give a duration such as 7200s))
-TIMEOUT_CMD := timeout --foreground --kill-after=10s $(LANE_TIMEOUT)
+# The wrap's flags, the same for every lane cap (this one and the per-lane
+# caps below); only the duration differs.
+TIMEOUT_FLAGS := --foreground --kill-after=10s
+TIMEOUT_CMD := timeout $(TIMEOUT_FLAGS) $(LANE_TIMEOUT)
+# coverage-python's main leg outgrew LANE_TIMEOUT: at COVERAGE_WORKERS=3 (the
+# release run on the dev VM) it took 2348s on 2026-12-08, and the run before it
+# was killed at 2400s while writing its data after every test had passed --
+# exit 124 with no defect behind it. So the coverage-python legs have their own
+# cap, about 1.5x that leg; the floor is in
+# tests/unit/test_declared_harness_bounds.py. No CI job runs coverage-python,
+# so the CI jobs' limits stay pinned to LANE_TIMEOUT.
+# A LANE_TIMEOUT set from the environment or the command line (a slower
+# machine's profile exports one) is taken here too: COVERAGE_TIMEOUT then
+# defaults to LANE_TIMEOUT's value, so an export written before this cap
+# existed keeps covering coverage-python. That value may be under the 3600s
+# default; set COVERAGE_TIMEOUT itself to decide this cap separately.
+COVERAGE_TIMEOUT_DEFAULT := 3600s
+COVERAGE_TIMEOUT ?= $(if $(filter file,$(origin LANE_TIMEOUT)),$(COVERAGE_TIMEOUT_DEFAULT),$(LANE_TIMEOUT))
+$(if $(strip $(COVERAGE_TIMEOUT)),,$(error COVERAGE_TIMEOUT is empty: unset it, or give a duration such as 7200s))
+COVERAGE_TIMEOUT_CMD := timeout $(TIMEOUT_FLAGS) $(COVERAGE_TIMEOUT)
 
 # ═══ The bed lease ═══════════════════════════════════════════════════════════
 # The lab bed is single-tenant: every target that touches it takes the cell's
@@ -1035,10 +1055,10 @@ coverage-python: dashboard ## Run the full Python suite (all tiers, pinned Pytho
 	$(call bed_reap)
 	@$(COVERAGE_STAMP) mark dashboard $(call bed_fail)
 	@$(SAY) "pytest: all tiers, pinned Python (browser lane folded in)"
-	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "$(M_COVERAGE) and not serial_timing" -n $(COVERAGE_WORKERS) --cov-append --cov-fail-under=0 $(call junitxml,coverage-python) $(call bed_fail)
+	@$(LEAK_DETECT) $(COVERAGE_TIMEOUT_CMD) uv run pytest -m "$(M_COVERAGE) and not serial_timing" -n $(COVERAGE_WORKERS) --cov-append --cov-fail-under=0 $(call junitxml,coverage-python) $(call bed_fail)
 	@$(COVERAGE_STAMP) mark coverage-python $(call bed_fail)
 	@$(SAY) "pytest: serial_timing discriminators, -n0 (gate: $(COVERAGE_THRESHOLD)% lines+branches on the full fold)"
-	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "serial_timing and $(M_COVERAGE)" -n0 --cov-append --cov-fail-under=$(COVERAGE_THRESHOLD) --cov-report=html $(call junitxml,coverage-python-serial) $(call bed_fail)
+	@$(LEAK_DETECT) $(COVERAGE_TIMEOUT_CMD) uv run pytest -m "serial_timing and $(M_COVERAGE)" -n0 --cov-append --cov-fail-under=$(COVERAGE_THRESHOLD) --cov-report=html $(call junitxml,coverage-python-serial) $(call bed_fail)
 	@$(SAY) "unit outliers, the ten slowest files (a report, never a gate; all of them: make unit-outliers)"
 	@-$(call unit_outliers,--top 10)
 	@$(COVERAGE_STAMP) mark coverage-python-serial $(call bed_fail)
@@ -1483,7 +1503,7 @@ conformance-bed: ## Run the host-contract conformance suite against the REAL BED
 	$(call bed_reap)
 	@$(SAY) "pytest: host-contract conformance, BED venue (real lab hosts, cells=$(CONFORMANCE_CELLS))"
 	@OTTO_CONFORMANCE_BED=1 OTTO_CONFORMANCE_CELLS=$(CONFORMANCE_CELLS) \
-	    timeout --foreground --kill-after=10s $(CONFORMANCE_BED_TIMEOUT) \
+	    timeout $(TIMEOUT_FLAGS) $(CONFORMANCE_BED_TIMEOUT) \
 	    uv run pytest -m "conformance" --no-cov $(call junitxml,conformance-bed); \
 	  lane=$$?; $(call verify_matrix,schemas/support_matrix.json,scripts.collate_support_matrix,$(MATRIX_CANDIDATE)); verify=$$?; \
 	  rc=$$lane; [ $$rc -ne 0 ] || rc=$$verify; ( exit $$rc ) $(call bed_fail)
@@ -1494,7 +1514,7 @@ shell-transcripts: ## Record the raw buffer every bed Zephyr guest, one BusyBox 
 	$(call bed_acquire,shell-transcripts)
 	$(call bed_reap)
 	@$(SAY) "capture: raw shell transcripts from the bed"
-	@timeout --foreground --kill-after=10s 900 uv run python -m scripts.capture_shell_transcripts $(call bed_fail)
+	@timeout $(TIMEOUT_FLAGS) 900 uv run python -m scripts.capture_shell_transcripts $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 
@@ -1535,7 +1555,7 @@ kmodcov: ## Run the otto_kmodcov toolchain proofs (`kmodcov`-marked; excluded fr
 	$(call bed_reap)
 	@$(SAY) "pytest: otto_kmodcov toolchain proofs ($(KMODCOV_TOOLCHAINS); kernels $(KMODCOV_KERNELS); cross tree $(KMODCOV_CROSS_KDIR))"
 	@OTTO_KMODCOV_TOOLCHAINS="$(KMODCOV_TOOLCHAINS)" OTTO_KMODCOV_CROSS_KDIR="$(KMODCOV_CROSS_KDIR)" OTTO_KMODCOV_KERNELS="$(KMODCOV_KERNELS)" OTTO_KMODCOV_KERNELS_DIR="$(KMODCOV_KERNELS_DIR)" \
-	    timeout --foreground --kill-after=10s $(KMODCOV_TIMEOUT) \
+	    timeout $(TIMEOUT_FLAGS) $(KMODCOV_TIMEOUT) \
 	    uv run pytest -m "kmodcov" -n0 --no-cov $(call junitxml,kmodcov); \
 	  lane=$$?; $(call verify_matrix,schemas/kmodcov_matrix.json,scripts.collate_kmodcov_matrix,$(KMODCOV_MATRIX_CANDIDATE)); verify=$$?; \
 	  rc=$$lane; [ $$rc -ne 0 ] || rc=$$verify; ( exit $$rc ) $(call bed_fail)
