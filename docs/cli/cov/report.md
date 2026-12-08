@@ -279,7 +279,7 @@ click away, in the app bar's **⋮** overflow menu present on every page.
 {ref}`this invocation's output directory <invocation-output-directory>`) — there is no
 build step and nothing to serve: open `index.html` straight off disk
 (`file://`) or point any static host or CI artifacts browser at the
-directory. Routes are **hash-based** (`#/coverage/...`, `#/runs`), so deep
+directory. It opens on the root directory page (`#/coverage`). Routes are **hash-based** (`#/coverage/...`, `#/runs`), so deep
 links resolve identically from disk, from a CI job's artifacts browser, or
 from a GitLab Pages subpath at any URL depth — no server rewrite rule to
 configure.

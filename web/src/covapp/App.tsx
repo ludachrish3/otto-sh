@@ -6,11 +6,12 @@
 // "/coverage" and "/coverage/*" share one dispatcher (CoverageRoute):
 // `findNode` resolves the (possibly decoded, possibly empty) path segments
 // against the tree, then renders DirectoryPage for a DirNode, FilePage for a
-// FileNode, or NotFoundPlaceholder when nothing resolves.
-import { Route, Router, Switch, useParams } from "wouter";
+// FileNode, or NotFoundPlaceholder when nothing resolves. The empty location
+// ("/", index.html opened directly) redirects to "/coverage" (RootRedirect).
+import { Redirect, Route, Router, Switch, useParams } from "wouter";
 import { ToastViewport } from "@/ui/Toast";
 import { dataGuard, getIndex } from "./data";
-import { FocusProvider, useHashLocation } from "./focus";
+import { FocusProvider, parseHashQuery, useHashLocation } from "./focus";
 import { DirectoryPage } from "./pages/DirectoryPage";
 import { FilePage } from "./pages/FilePage";
 import { GuardScreen } from "./pages/GuardScreen";
@@ -49,6 +50,15 @@ function finishDecodeSegment(segment: string): string {
  * strings. */
 function segmentsFromWildcard(raw: string | undefined): string[] {
   return (raw ?? "").split("/").filter(Boolean).map(finishDecodeSegment);
+}
+
+/** The empty location — the report's index.html opened directly, so no
+ * fragment, which `useHashLocation` reads as "/" — lands on the coverage
+ * root, keeping any hash query (`#?ticket=…`). A replace, so Back does not
+ * return to the empty page. Any other unknown path stays NotFoundPlaceholder. */
+function RootRedirect() {
+  const query = parseHashQuery().toString();
+  return <Redirect to={query ? `/coverage?${query}` : "/coverage"} replace />;
 }
 
 function NotFoundPlaceholder() {
@@ -101,6 +111,9 @@ function CoverageApp() {
         </Route>
         <Route path="/tickets">
           <TicketsPage index={index} />
+        </Route>
+        <Route path="/">
+          <RootRedirect />
         </Route>
         <Route>
           <NotFoundPlaceholder />
