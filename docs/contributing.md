@@ -1403,13 +1403,16 @@ make coverage                 # run the full suite and enforce the coverage gate
 uv run pytest -k test_host    # run a subset by keyword
 ```
 
-Most make lanes stop each pytest leg after 40 minutes, so a hang fails the
-lane instead of stalling it (`conformance-bed` and `kmodcov` have their own
-caps, `CONFORMANCE_BED_TIMEOUT` and `KMODCOV_TIMEOUT`). A slower machine
-raises it from the environment with `LANE_TIMEOUT` ({ref}`slower-machines`).
-Set on the make command line instead, like any variable there, it marks that
-`make coverage` run as overridden, so the run is not stamped, and
-`make gate-tip` refuses it outright. The cap is separate from pytest-timeout's
+Most make lanes stop each pytest leg after 40 minutes (`LANE_TIMEOUT`), so a
+hang fails the lane instead of stalling it. `make coverage`'s two full-suite
+legs stop after 60 minutes (`COVERAGE_TIMEOUT`), and `conformance-bed` and
+`kmodcov` have fixed caps of their own (`CONFORMANCE_BED_TIMEOUT` and
+`KMODCOV_TIMEOUT`). A slower machine raises `LANE_TIMEOUT` from the
+environment ({ref}`slower-machines`). `COVERAGE_TIMEOUT` then takes the same
+value, so if yours is under 60 minutes, set `COVERAGE_TIMEOUT` too.
+Set on the make command line instead, like any variable there, either cap marks
+that `make coverage` run as overridden, so the run is not stamped, and
+`make gate-tip` refuses it outright. The caps are separate from pytest-timeout's
 per-test limit (`timeout` in `pyproject.toml`).
 
 (slower-machines)=
@@ -1426,7 +1429,8 @@ them from the environment, once, in a shell profile. The tests run inside the
 # in the dev VM's ~/.bashrc
 export OTTO_INIT_TIMEOUT=30          # each shell's readiness deadline (default 10, embedded 15)
 export PYTEST_TIMEOUT=540            # pytest-timeout's per-test limit (default 180)
-export LANE_TIMEOUT=10800s           # each make lane's per-leg cap (default 2400s)
+export LANE_TIMEOUT=10800s           # each make lane's per-leg cap (default 2400s);
+                                     # make coverage's full-suite legs follow it
 ```
 
 The fourth goes where you run `vagrant`, on the machine hosting the lab:
