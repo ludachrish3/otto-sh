@@ -614,8 +614,13 @@ class RemoteHost(BaseHost):
     #  Dest dir resolution
     ####################
 
-    def _resolve_dest(self, dest_dir: Path) -> Path:
+    def _resolve_dest(self, dest_dir: Path, *, prefix: "Path | None" = None) -> Path:
         """Resolve a caller-supplied destination against ``default_dest_dir``.
+
+        *prefix* stands in for ``default_dest_dir`` when given: a ``put`` that
+        expands its destination passes the default spelled literally
+        (:func:`~otto.host.remote_path.escape`), so only the caller's part is
+        read as a pattern.
 
         - Absolute paths are returned unchanged (the caller asked for that
           exact location).
@@ -628,11 +633,12 @@ class RemoteHost(BaseHost):
         behavior (an empty caller dest stays empty → SCP/SFTP resolve to the
         SSH user's home directory).
         """
+        default = self.default_dest_dir if prefix is None else prefix
         if dest_dir.is_absolute():
             return dest_dir
         if str(dest_dir) in ("", "."):
-            return self.default_dest_dir
-        return self.default_dest_dir / dest_dir
+            return default
+        return default / dest_dir
 
     ####################
     #  Naming

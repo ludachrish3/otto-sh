@@ -118,7 +118,16 @@ from .os_profile import ProfileFields, construction_fields, resolve_console_prom
 from .power import power_control_from_spec
 from .privilege import PosixPrivilege
 from .remote_host import RemoteHost
-from .remote_path import dest_refused, expand_dest, expand_sources, leads_with_tilde
+from .remote_path import (
+    FTP_IS_ANOTHER_LOGIN,
+    dest_refused,
+    escape,
+    expand_dest,
+    expand_sources,
+    leads_with_tilde,
+    literally,
+    refuse_expansion,
+)
 from .session import (
     BridgeSetup,
     SessionManager,
@@ -1187,9 +1196,11 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                     f"{self.name}: get(user=...) over ftp — the ftp backend "
                     f"authenticates separately with its own creds"
                 ) from None
-        expansion = await expand_sources(
-            self, self._as_sources(src_files), expand=expand, user=user
-        )
+        src_files = self._as_sources(src_files)
+        if expand and self.transfer == "ftp":
+            refuse_expansion(self.name, "get", src_files, why=FTP_IS_ANOTHER_LOGIN)
+            expand = False
+        expansion = await expand_sources(self, src_files, expand=expand, user=user)
         if expansion.nothing_to_transfer:
             return expansion.refused()
         src_files = expansion.sources
@@ -1270,16 +1281,24 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                     f"authenticates separately with its own creds"
                 ) from None
         src_files = self._as_sources(src_files)
+        if expand and self.transfer == "ftp":
+            refuse_expansion(self.name, "put", [dest_dir], why=FTP_IS_ANOTHER_LOGIN)
+            expand = False
         # A leading `~` names a home, so it is expanded before default_dest_dir
-        # could be joined in front of it; any other relative path joins first,
-        # and a glob in it then matches under default_dest_dir.
+        # could be joined in front of it. Any other relative path joins first,
+        # under default_dest_dir spelled literally: it is config, not a pattern.
         home_first = expand and leads_with_tilde(dest_dir)
         if not home_first:
-            dest_dir = self._resolve_dest(dest_dir)
+            prefix = Path(escape(self.default_dest_dir)) if expand else None
+            dest_dir = self._resolve_dest(dest_dir, prefix=prefix)
         expanded = await expand_dest(self, dest_dir, expand=expand, user=user)
         if isinstance(expanded, Result):
             return dest_refused(src_files, expanded)
-        dest_dir = self._resolve_dest(expanded) if home_first else expanded
+        # Still `~...` only where the home was not looked up (a dry run, or no
+        # such user): sent as written, it stays home-relative, as in the shell.
+        dest_dir = expanded
+        if home_first and not leads_with_tilde(expanded):
+            dest_dir = self._resolve_dest(expanded)
         if recursive:
             with SuppressCommandOutput(host=cast("Host", self)):
                 return await self._put_tree(
@@ -1471,7 +1490,9 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
             # `<home>/<home>/x.ko` on a real board.
             dest_dir = await resolve_stage_dir(Path(), self, who=f"host {self.id}")
         dest = staged_file(dest_dir, file)
-        put_result = await self.put(file, dest_dir, show_progress=show_progress, expand=False)
+        put_result = await self.put(
+            file, dest_dir, show_progress=show_progress, **literally(self.put)
+        )
         if not put_result.is_ok:
             return Result(status=put_result.status, msg=f"staging {file} failed: {put_result.msg}")
         inserted = await self.insmod(dest, params=params, name=name)

@@ -1480,8 +1480,11 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         files = self._as_sources(src_files)
         if user is not None:
             _validate_user(user)
-        # A relative path in a container starts at `/`, as `docker cp` reads it.
-        expanded = await expand_dest(self, dest_dir, expand=expand, base="root")
+        # A relative path in a container starts at `/`, as `docker cp` reads it,
+        # and `~` is the home of the user the landed files are chowned to.
+        expanded = await expand_dest(
+            self, dest_dir, expand=expand, user=self._effective_user(user), base="/"
+        )
         if isinstance(expanded, Result):
             return dest_refused(files, expanded)
         dest_dir = expanded
@@ -1676,7 +1679,11 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         if user is not None:
             _validate_user(user)
         expansion = await expand_sources(
-            self, self._as_sources(src_files), expand=expand, base="root"
+            self,
+            self._as_sources(src_files),
+            expand=expand,
+            user=self._effective_user(user),
+            base="/",
         )
         if expansion.nothing_to_transfer:
             return expansion.refused()

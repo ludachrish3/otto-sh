@@ -5,6 +5,7 @@ is this machine's, so every rule below is the shell's own answer rather than
 a fake's. The rules are stated once in :ref:`remote-path-expansion`.
 """
 
+import asyncio
 import pwd
 import shutil
 import subprocess
@@ -14,11 +15,13 @@ import pytest
 
 from otto.host.local_host import LocalHost
 from otto.host.remote_path import (
+    escape,
     expansion_command,
     literally,
     needs_expansion,
     refuse_expansion,
 )
+from otto.result import Result
 from otto.utils import Status
 
 
@@ -173,6 +176,8 @@ async def test_a_leading_tilde_is_the_home_and_the_key_is_the_path_as_passed(
 
 
 def test_tilde_name_is_that_users_home_and_an_unknown_name_stays_as_written():
+    """``~name`` is that user's home; an all-digit name is not one (bash's ``~0`` is its stack)."""
+    assert not needs_expansion("~0/x")
     root_home = pwd.getpwnam("root").pw_dir
     run = subprocess.run(
         ["sh", "-c", expansion_command("~root/x")], capture_output=True, text=True, check=True
@@ -187,32 +192,50 @@ def test_tilde_name_is_that_users_home_and_an_unknown_name_stays_as_written():
     assert run.stdout == "~no_such_user_otto\n"
 
 
+def _run_matching_with(shell: str, command: str) -> "subprocess.CompletedProcess[str]":
+    """Run *command* with *shell* as the ``sh`` that does the matching."""
+    assert command.startswith("sh -c ")
+    inner = "busybox sh" if shell == "busybox" else shell
+    return subprocess.run(
+        ["sh", "-c", f"{inner} -c {command[len('sh -c ') :]}"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+
 @pytest.mark.parametrize("shell", ["sh", "bash", "dash", "busybox"])
-def test_every_posix_shell_matches_the_escaped_pattern_alike(tmp_path: Path, shell: str):
-    """The pattern rides an unquoted ``$p``; every shell otto meets must glob it the same way."""
+def test_every_shell_that_can_be_sh_matches_the_escaped_pattern_alike(tmp_path: Path, shell: str):
+    """Whatever ``sh`` is on the host (dash, bash, BusyBox ash), the match is the same."""
     if shutil.which(shell) is None:
         pytest.skip(f"{shell} is not installed")
-    argv = [shell, "sh", "-c"] if shell == "busybox" else [shell, "-c"]
     _files(tmp_path / "d d", "a*1.log", "ab1.log", "c.log", ".hidden.log")
 
-    run = subprocess.run(
-        [*argv, expansion_command(f"{tmp_path}/d d/a\\*?.log", base=None)],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
+    run = _run_matching_with(shell, expansion_command(f"{tmp_path}/d d/a\\*?.log"))
     assert run.stdout == f"{tmp_path}/d d/a*1.log\n"
-    run = subprocess.run(
-        [*argv, expansion_command(f"{tmp_path}/d d/*.log", base=None)],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
+    run = _run_matching_with(shell, expansion_command(f"{tmp_path}/d d/*.log"))
     assert run.stdout.splitlines() == [
         f"{tmp_path}/d d/a*1.log",
         f"{tmp_path}/d d/ab1.log",
         f"{tmp_path}/d d/c.log",
     ]
+
+
+@pytest.mark.parametrize("login_shell", ["bash", "zsh", "dash"])
+def test_the_login_shell_only_starts_the_match(tmp_path: Path, login_shell: str):
+    """zsh does not glob an unquoted parameter, and a session may have run ``set -f``."""
+    if shutil.which(login_shell) is None:
+        pytest.skip(f"{login_shell} is not installed")
+    _files(tmp_path, "a.log", "b.log")
+
+    run = subprocess.run(
+        [login_shell, "-c", f"set -f; {expansion_command(f'{tmp_path}/*.log')}"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert run.stdout.splitlines() == [f"{tmp_path}/a.log", f"{tmp_path}/b.log"]
 
 
 @pytest.mark.asyncio
@@ -281,8 +304,8 @@ async def test_a_put_destination_glob_must_match_exactly_one_path(tmp_path: Path
 
 def test_embedded_hosts_refuse_a_path_that_needs_a_shell():
     with pytest.raises(NotImplementedError, match=r"zephyr1: get path '\*\.log' needs a shell"):
-        refuse_expansion("zephyr1", "get", [Path("/RAM:/a"), Path("*.log")])
-    refuse_expansion("zephyr1", "get", [Path("/RAM:/a b")])
+        refuse_expansion("zephyr1", "get", [Path("/RAM:/a"), Path("*.log")], why="none")
+    refuse_expansion("zephyr1", "get", [Path("/RAM:/a b")], why="none")
 
 
 def test_literally_passes_expand_false_only_to_a_get_that_declares_it():
@@ -301,3 +324,245 @@ def test_literally_passes_expand_false_only_to_a_get_that_declares_it():
     assert literally(Older().get) == {}
     assert literally(Swallows().get) == {}
     assert literally(LocalHost().get) == {"expand": False}
+
+
+@pytest.mark.asyncio
+async def test_a_match_whose_name_holds_a_newline_refuses_its_source(tmp_path: Path):
+    """Printed one per line, ``x\\nb.log`` would read as ``x`` and ``b.log``, two other files."""
+    _files(tmp_path, "x\nb.log", "x", "b.log")
+    dest = tmp_path / "dest"
+    dest.mkdir()
+
+    result = await LocalHost().get([tmp_path / "*.log"], dest)
+
+    assert result.status is Status.Error
+    assert "newline" in result.value[tmp_path / "*.log"].msg
+    assert list(dest.iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_two_sources_reporting_under_one_key_is_an_error_in_either_order(tmp_path: Path):
+    r"""The glob ``a*`` matches the file ``a\*``; the escaped ``a\*`` names a missing ``a*``."""
+    _files(tmp_path, "a\\*")
+    glob, escaped = Path(f"{tmp_path}/a*"), Path(f"{tmp_path}/a\\*")
+    for order in ([glob, escaped], [escaped, glob]):
+        dest = tmp_path / f"dest{len(list(tmp_path.iterdir()))}"
+        dest.mkdir()
+
+        result = await LocalHost().get(order, dest)
+
+        assert result.status is Status.Error
+        assert "names both" in result.value[escaped].msg
+
+
+def test_a_base_that_cannot_be_entered_matches_nothing_there(tmp_path: Path):
+    """A failed ``cd`` must not leave the pattern to match wherever the shell happened to be."""
+    run = subprocess.run(
+        ["sh", "-c", expansion_command("*", base=str(tmp_path / "gone"))],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert run.returncode == 3
+    assert run.stdout == ""
+
+
+@pytest.mark.asyncio
+async def test_a_relative_glob_reports_absolute_matches_from_the_process_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The local copy reads a relative path from otto's cwd, not the session's moved one."""
+    _files(tmp_path / "work", "a.log")
+    monkeypatch.chdir(tmp_path / "work")
+    host = LocalHost()
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    try:
+        await host.run("cd /")
+        result = await host.get([Path("*.log")], dest)
+    finally:
+        await host.close()
+
+    assert result.status is Status.Success, result.msg
+    assert list(result.value) == [tmp_path / "work" / "a.log"]
+    assert (dest / "a.log").read_text() == "a.log"
+
+
+@pytest.mark.asyncio
+async def test_a_dry_run_expands_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from otto.host import remote_path
+    from tests.conftest import active_context
+
+    async def no_command(*a, **k):  # pragma: no cover — failing is the point
+        raise AssertionError("a dry run sent an expansion command")
+
+    monkeypatch.setattr(remote_path, "exec_own", no_command)
+    with active_context(dry_run=True):
+        expansion = await remote_path.expand_sources(
+            LocalHost(), [Path("~/x"), tmp_path / "*.log"], expand=True
+        )
+        dest = await remote_path.expand_dest(LocalHost(), Path("~/d*"), expand=True)
+
+    assert expansion.sources == [Path("~/x"), tmp_path / "*.log"]
+    assert dest == Path("~/d*")
+
+
+def test_escape_reads_back_as_exactly_itself():
+    for text in ("/srv/drop[1]", "/a*b/c?d", "~x/y", "/back\\slash"):
+        assert escape(text) != text
+        assert remote_path_unescape(escape(text)) == text
+    assert escape("/plain/dir") == "/plain/dir"
+
+
+def remote_path_unescape(text: str) -> str:
+    from otto.host.remote_path import _unescape
+
+    return _unescape(text)
+
+
+class _Recorder:
+    """A unix host's shell and transfer, recorded: the shell is this machine's ``sh``."""
+
+    def __init__(self) -> None:
+        self.commands: list[tuple[str, "str | None"]] = []
+        self.dests: list[Path] = []
+        self.sources: list[list[Path]] = []
+
+    async def exec_own(self, host, command, **kw):
+        from otto.result import CommandResult
+
+        self.commands.append((command, kw.get("user")))
+        proc = await asyncio.create_subprocess_exec(
+            "sh", "-c", command, stdout=asyncio.subprocess.PIPE
+        )
+        out, _ = await proc.communicate()
+        status = Status.Success if proc.returncode == 0 else Status.Failed
+        return CommandResult(
+            status=status, output=out.decode(), command=command, retcode=proc.returncode or 0
+        )
+
+    def transfer(self, user):
+        recorder = self
+
+        class _Transfer:
+            async def put_files(self, *, src_files, dest_dir, **_):
+                from otto.host.transfer.base import aggregate_transfer
+
+                recorder.dests.append(dest_dir)
+                return aggregate_transfer(
+                    per_file={f: Result(status=Status.Success, value=dest_dir) for f in src_files}
+                )
+
+            async def get_files(self, *, src_files, dest_dir, **_):
+                from otto.host.transfer.base import aggregate_transfer
+
+                recorder.sources.append(list(src_files))
+                return aggregate_transfer(
+                    per_file={f: Result(status=Status.Success, value=dest_dir) for f in src_files}
+                )
+
+        return _Transfer()
+
+
+@pytest.fixture
+def unix(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    from otto.host import remote_path
+    from otto.host.unix_host import UnixHost
+    from otto.logger.mode import LogMode
+    from otto.host.element import Element
+    from otto.host.login_proxy import Cred
+
+    def make(**fields):
+        host = UnixHost(
+            ip="10.0.0.1",
+            element=Element(name="box"),
+            creds=[Cred(login="user", password="pass")],
+            log=LogMode.QUIET,
+            **fields,
+        )
+        recorder = _Recorder()
+        monkeypatch.setattr(remote_path, "exec_own", recorder.exec_own)
+        monkeypatch.setattr(host, "_transfer_for", recorder.transfer)
+        monkeypatch.setattr(host, "_refuse_establishing", lambda verb: None)
+        return host, recorder
+
+    return make
+
+
+@pytest.mark.asyncio
+async def test_unix_put_keeps_a_default_dest_dir_literal(unix, tmp_path: Path):
+    """``default_dest_dir`` is config: its ``[1]`` is a name, never a character class."""
+    drop = tmp_path / "drop[1]"
+    (drop / "sub1").mkdir(parents=True)
+    (tmp_path / "drop1").mkdir()
+    host, recorder = unix(default_dest_dir=drop)
+    src = tmp_path / "f.txt"
+    src.write_text("x")
+
+    plain = await host.put([src], Path("."))
+    globbed = await host.put([src], Path("sub*"))
+
+    assert plain.is_ok, plain.msg
+    assert globbed.is_ok, globbed.msg
+    assert recorder.dests == [drop, drop / "sub1"]
+    assert len(recorder.commands) == 1, "a literal destination costs no command"
+
+
+@pytest.mark.asyncio
+async def test_unix_put_expands_a_tilde_before_default_dest_dir(
+    unix, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    host, recorder = unix(default_dest_dir=Path("/opt"))
+    src = tmp_path / "f.txt"
+    src.write_text("x")
+
+    result = await host.put([src], Path("~/drop"))
+
+    assert result.is_ok, result.msg
+    assert recorder.dests == [tmp_path / "home" / "drop"]
+
+
+@pytest.mark.asyncio
+async def test_unix_get_expands_as_the_transfer_user(unix, tmp_path: Path):
+    _files(tmp_path, "a.log")
+    host, recorder = unix()
+
+    result = await host.get([tmp_path / "*.log"], tmp_path / "dest", user="deploy")
+
+    assert result.is_ok, result.msg
+    assert [user for _, user in recorder.commands] == ["deploy"]
+    assert recorder.sources == [[tmp_path / "a.log"]]
+
+
+@pytest.mark.asyncio
+async def test_unix_ftp_refuses_a_path_its_own_login_may_not_see(unix, tmp_path: Path):
+    host, _ = unix(transfer="ftp")
+
+    with pytest.raises(NotImplementedError, match="ftp transfer logs in with its own"):
+        await host.get([Path("~/core")], tmp_path)
+    with pytest.raises(NotImplementedError, match="ftp transfer logs in with its own"):
+        await host.put([tmp_path / "f"], Path("/srv/*"))
+
+
+@pytest.mark.asyncio
+async def test_a_container_expands_as_the_user_its_files_are_chowned_to(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from otto.host import docker_host
+    from otto.host.docker_host import DockerContainerHost
+
+    seen: list = []
+
+    async def refusing(host, dest, **kw):
+        seen.append((dest, kw.get("user"), kw.get("base")))
+        return Result(status=Status.Error, msg="stop here")
+
+    monkeypatch.setattr(docker_host, "expand_dest", refusing)
+    host = DockerContainerHost.__new__(DockerContainerHost)
+    object.__setattr__(host, "user", "svc")
+
+    await DockerContainerHost.put(host, [Path("f")], Path("~/cfg"))
+    await DockerContainerHost.put(host, [Path("f")], Path("~/cfg"), user="app")
+
+    assert seen == [(Path("~/cfg"), "svc", "/"), (Path("~/cfg"), "app", "/")]

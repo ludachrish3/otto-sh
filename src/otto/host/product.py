@@ -52,6 +52,7 @@ from ..registry import Ref, Registry, Subscription, registration_boundary
 from ..result import Result
 from ..utils import Status
 from .log_haul import haul_globs
+from .remote_path import literally
 
 if TYPE_CHECKING:
     from ..result import CommandResult, Results
@@ -1692,7 +1693,7 @@ async def stage_artifact(item: "StagedEntry", host: "Host", *, who: str) -> Resu
     made = await ensure_stage_dir(host=host, directory=directory, who=who)
     if not made.is_ok:
         return made
-    put = await host.put(item.artifact, directory)
+    put = await host.put(item.artifact, directory, **literally(host.put))
     if not put.is_ok:
         return put
     moved = await move_to_install_dir(item, host, who=who, directory=directory)

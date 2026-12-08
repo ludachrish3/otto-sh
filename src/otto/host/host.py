@@ -1438,12 +1438,14 @@ class Host(Protocol):
         ``[...]`` match names on the host, and a backslash makes the next
         character literal. Nothing else is expanded, so a space or ``;`` is part
         of the name. A source without a glob is keyed as passed; a glob is keyed
-        by each path it matched, and one that matched nothing is an error entry
-        keyed by the pattern. ``expand=False`` sends every path as written: pass
-        it for names that came from the host (a listing, a ``glob``), which are
-        real names, not patterns. Families with no POSIX shell (embedded)
-        refuse a path that needs expanding. Documented once, in
-        :ref:`remote-path-expansion`.
+        by each absolute path it matched, and one that matched nothing is an
+        error entry keyed by the pattern. A host that never answers an
+        expansion raises :class:`~otto.host.errors.HostUnreachableError`.
+        ``expand=False`` sends every path as written: pass it for names that
+        came from the host (a listing, a ``glob``), which are real names, not
+        patterns. Where no shell sees the transfer's files (embedded hosts, the
+        ``ftp`` transfer) a path that needs expanding is refused. Documented
+        once, in :ref:`remote-path-expansion`.
         """
         ...
 
@@ -4764,6 +4766,7 @@ class BaseHost(ABC):
         """
         # Function-local: every host imports this module, and only the
         # toolchain verbs need the quoting module.
+        from .remote_path import literally
         from .shell_quote import path_operand
 
         # Every declared user first, as put/get do: a bad one never leaves the
@@ -4771,7 +4774,7 @@ class BaseHost(ABC):
         for tool in self.toolchain.tools:
             _validate_user(tool.user)
         for tool in self.toolchain.tools:
-            result = await self.put(tool.source, tool.dest, mode=tool.mode)
+            result = await self.put(tool.source, tool.dest, mode=tool.mode, **literally(self.put))
             if not result.is_ok:
                 return result
             # ``put`` lands every file under its SOURCE basename — no transfer

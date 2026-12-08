@@ -69,6 +69,7 @@ from .product import (
     staged_file,
     staged_path,
 )
+from .remote_path import literally
 from .shell_kind import (
     bool_param,
     build_root_param,
@@ -302,7 +303,7 @@ class DockerImageProduct(ArtifactProduct):
         made = await ensure_stage_dir(host=host, directory=directory, who=f"product {self.name!r}")
         if not made.is_ok:
             return made
-        return await host.put(self.artifact, directory)
+        return await host.put(self.artifact, directory, **literally(host.put))
 
     @override
     async def install(self, host: "Host") -> Result:

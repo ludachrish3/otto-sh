@@ -9,10 +9,11 @@ which is what legacy scp gave every caller by handing the path to that shell:
 - a backslash makes the next character literal (``a\*b`` is the file ``a*b``).
 
 Nothing else the shell does applies: no splitting on spaces, no variables, no
-command substitution. The host's shell expands only the parts above, and the
-pattern reaches it as data in a variable, never as script text, so a space,
-``;`` or ``$(...)`` in a path is part of the name. A path with no ``~``, glob
-character or backslash costs nothing: it is transferred as it stands.
+command substitution. The matching runs in a fixed ``sh -c`` script that
+receives the pattern as an argument, never as script text, so a space, ``;``
+or ``$(...)`` in a path is part of the name, and neither the login shell
+(zsh does not glob a parameter) nor a session's own options (``set -f``)
+changes the answer. A path with no ``~`` or glob character costs no command.
 
 ``expand=False`` on ``get``/``put`` skips all of this. Every path otto
 itself passes (a walked tree, a haul of globbed logs, a staging path) is a
@@ -23,27 +24,53 @@ real name that must not be read as a pattern, so it goes with
 import re
 import shlex
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Literal, TypedDict
+from pathlib import Path, PurePath
+from typing import TypedDict
 
 from ..result import Result
 from ..utils import Status
 from .host import _takes_own, exec_own, is_dry_run, refuse_unanswered_fact
 
-Base = Literal["home", "root"] | None
-"""Where a relative path starts: the user's home (``scp``/``sftp``), ``/``
-(``docker cp``), or the process's own working directory (a local host)."""
+HOME = "~"
+"""The ``base`` that starts a relative path in the user's home, as scp and sftp do.
 
-_CD = {"home": "cd && ", "root": "cd / && ", None: ""}
+Any other ``base`` is an absolute directory: ``/`` for a container (``docker
+cp`` reads a relative path from there), or the controller's working directory
+for the local host.
+"""
 
-_TILDE_NAME = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._-]*\Z")
+_TILDE_NAME = re.compile(r"(?!\d+\Z)[A-Za-z0-9._][A-Za-z0-9._-]*\Z")
 """A login name the shell's tilde expansion looks up, spelled with characters
-that need no quoting, so ``~name`` can be written into the command as is."""
+that need no quoting, so ``~name`` can be written into the script as is. An
+all-digit name is not one: bash reads ``~0`` as its directory stack."""
 
 _GLOB_CHARS = frozenset("*?[")
 
 _SHOWN = 3
 """How many matches a refused ``put`` destination names before ``...``."""
+
+_NEWLINE_EXIT = 4
+
+_MATCH_SCRIPT = """set +f; IFS=
+nl='
+'
+if [ "$1" = '~' ]; then cd || exit 3; else cd -- "$1" || exit 3; fi
+p=$2
+for f in "$h"$p; do
+  if [ -e "$f" ] || [ -L "$f" ]; then
+    case $f in *"$nl"*) printf 'a match holds a newline\\n'; exit 4;; esac
+    case $f in /*) ;; *) case $PWD in /) f=/$f;; *) f=$PWD/$f;; esac;; esac
+    printf '%s\\n' "$f"
+  fi
+done"""
+"""Print each match of ``"$h"$2`` under ``$1``, as an absolute path, one per line.
+
+``$2`` unquoted with ``IFS`` empty is matched as a pattern and never split or
+run; ``"$h"``, the home in front of it, is quoted, so a ``*`` in a home's own
+name matches only itself. Each match is printed absolute, so every backend
+reads the same file whatever its own working directory. A name holding a
+newline cannot be told apart from two names here, so it refuses the source.
+"""
 
 
 @dataclass(frozen=True)
@@ -59,6 +86,11 @@ class _Word:
     def literal(self) -> bool:
         """Answer whether the word is exactly the path it names."""
         return self.tilde is None and not self.glob and "\\" not in self.text
+
+    @property
+    def needs_host(self) -> bool:
+        """Answer whether only the host can say what the word names."""
+        return self.tilde is not None or self.glob
 
 
 def _has_glob(text: str) -> bool:
@@ -78,8 +110,13 @@ def _unescape(text: str) -> str:
     return re.sub(r"\\(.)", r"\1", text, flags=re.DOTALL)
 
 
-def _word(path: "Path | str") -> _Word:
-    text = str(path)
+def _text(path: "PurePath | str") -> str:
+    """Return *path* with ``/`` separators, whatever the controller's own are."""
+    return path.as_posix() if isinstance(path, PurePath) else str(path)
+
+
+def _word(path: "PurePath | str") -> _Word:
+    text = _text(path)
     tilde: str | None = None
     rest = text
     if text.startswith("~"):
@@ -88,6 +125,11 @@ def _word(path: "Path | str") -> _Word:
         if name == "" or _TILDE_NAME.match(name):
             tilde, rest = name, text[1 + len(name) :]
     return _Word(text=text, tilde=tilde, rest=rest, glob=_has_glob(rest))
+
+
+def _absolute(text: str) -> Path:
+    """Return a printed path as a Path, with a home of ``/`` (``//x``) folded to ``/x``."""
+    return Path(re.sub(r"\A//+", "/", text))
 
 
 class Literally(TypedDict, total=False):
@@ -108,7 +150,21 @@ def literally(method: object) -> Literally:
     return Literally(expand=False) if _takes_own(method, "expand") else Literally()
 
 
-def needs_expansion(path: "Path | str") -> bool:
+def escape(path: "PurePath | str") -> str:
+    r"""Return *path* spelled so that expansion reads it back as exactly itself.
+
+    For a prefix otto joins in front of a caller's path, such as a host's
+    ``default_dest_dir``: config, not a pattern.
+
+    >>> from otto.host.remote_path import escape
+    >>> print(escape("/srv/drop[1]"), escape("~x"))
+    /srv/drop\[1] \~x
+    """
+    text = re.sub(r"([\\*?\[])", r"\\\1", _text(path))
+    return "\\" + text if text.startswith("~") else text
+
+
+def needs_expansion(path: "PurePath | str") -> bool:
     r"""Answer whether *path* holds a leading ``~``, a glob character or a backslash.
 
     >>> from otto.host.remote_path import needs_expansion
@@ -118,43 +174,42 @@ def needs_expansion(path: "Path | str") -> bool:
     return not _word(path).literal
 
 
-def expansion_command(path: "Path | str", *, base: Base = "home") -> str:
-    r"""Return the command that prints what *path* expands to on the host, one path per line.
+def expansion_command(path: "PurePath | str", *, base: str = HOME) -> str:
+    """Return the command that prints what *path* names on the host, one absolute path per line.
 
-    It runs in a subshell, so its ``IFS`` and ``cd`` never reach a session
-    the host keeps open. A glob is matched by an unquoted ``$p`` with ``IFS``
-    empty, which the shell expands as a pattern and never splits or runs;
-    the home directory is the quoted ``"$h"`` in front of it, so a ``*`` in a
-    home's own name matches only itself. A pattern that matches nothing
-    prints nothing.
+    A fixed ``sh -c`` script, with *base* and the pattern as its arguments
+    (see ``_MATCH_SCRIPT``): the login shell only starts it, so its own
+    dialect and options never decide a match, and nothing reaches a session
+    the host keeps open. A pattern that matches nothing prints nothing; a
+    match whose name holds a newline exits 4.
 
     >>> from otto.host.remote_path import expansion_command
-    >>> print(expansion_command("~/a b/*.log"))  # doctest: +NORMALIZE_WHITESPACE
-    (cd && IFS=; h=~; p='/a b/*.log'; for f in "$h"$p; do if [ -e "$f" ] || [ -L "$f" ];
-    then printf '%s\n' "$f"; fi; done)
+    >>> expansion_command("~/a b/*.log").endswith("sh '~' '/a b/*.log'")
+    True
     """
     word = _word(path)
-    home = f"~{word.tilde}" if word.tilde is not None else ""
+    home = f"h=~{word.tilde}" if word.tilde is not None else "h="
     if not word.glob:
-        return f"(h={home}; printf '%s\\n' \"$h\")"
-    return (
-        f"({_CD[base]}IFS=; h={home}; p={shlex.quote(word.rest)}; "
-        'for f in "$h"$p; do if [ -e "$f" ] || [ -L "$f" ]; '
-        "then printf '%s\\n' \"$f\"; fi; done)"
-    )
+        script = home + "; printf '%s\\n' \"$h\""
+        return f"sh -c {shlex.quote(script)}"
+    script = f"{home}\n{_MATCH_SCRIPT}"
+    return f"sh -c {shlex.quote(script)} sh {shlex.quote(base)} {shlex.quote(word.rest)}"
 
 
 async def _expand_one(
-    host: object, word: _Word, *, user: str | None, base: Base, asked: str
+    host: object, word: _Word, *, user: str | None, base: str, asked: str
 ) -> list[Path] | Result:
     """Return the paths *word* names on *host*, or an Error Result saying why there are none."""
-    if word.tilde is None and not word.glob:
+    if not word.needs_host:
         return [Path(_unescape(word.text))]
     command = expansion_command(word.text, base=base)
     result = await (exec_own(host, command, user=user) if user else exec_own(host, command))
     refuse_unanswered_fact(result, host=str(getattr(host, "id", "")), asked=asked)
     if not result.status.is_ok:
-        reason = result.output.strip() or f"exit status {result.retcode}"
+        if result.retcode == _NEWLINE_EXIT:
+            reason = "a match holds a newline, which a transfer cannot name; pass it with --no-expand"
+        else:
+            reason = result.output.strip() or f"exit status {result.retcode}"
         return Result(
             status=Status.Error, msg=f"{word.text}: could not expand on the host: {reason}"
         )
@@ -162,9 +217,11 @@ async def _expand_one(
     if word.glob:
         if not lines:
             return Result(status=Status.Error, msg=f"{word.text}: no match on the host")
-        return [Path(line) for line in lines]
-    home = lines[0] if lines else word.text[: len(word.text) - len(word.rest)]
-    return [Path(home + _unescape(word.rest))]
+        return [_absolute(line) for line in lines]
+    if not lines or lines[0].startswith("~"):
+        # No such user: the shell leaves `~name` as written, and so does otto.
+        return [Path(word.text[: len(word.text) - len(word.rest)] + _unescape(word.rest))]
+    return [_absolute((lines[0].rstrip("/") + _unescape(word.rest)) or "/")]
 
 
 @dataclass
@@ -172,8 +229,8 @@ class SourceExpansion:
     """The sources a transfer moves, and how to report its result against the paths as passed.
 
     A path with no glob reports under the path as passed (``~/core``, not
-    ``/home/me/core``); a glob reports each match under the match itself, and
-    a glob that matched nothing reports its failure under the pattern.
+    ``/home/me/core``); a glob reports each match under the absolute match,
+    and a glob that matched nothing reports its failure under the pattern.
     """
 
     sources: list[Path]
@@ -190,18 +247,33 @@ class SourceExpansion:
         return not self.trivial and not self.sources
 
     def fold(self, result: Result) -> Result:
-        """Return *result* keyed by the paths as passed, each failed expansion its own entry."""
+        r"""Return *result* keyed by the paths as passed, each failed expansion its own entry.
+
+        Two sources that report under one key but moved different files (the
+        glob ``a*`` matching a file named ``a\*``, and the escaped ``a\*``
+        naming ``a*``) would hide one outcome behind the other, so that key
+        is an error naming both instead.
+        """
         from .transfer.base import aggregate_transfer
 
         if self.trivial:
             return result
         moved = result.value if isinstance(result.value, dict) else {}
         per_file: dict[Path, Result] = {}
+        owner: dict[Path, Path] = {}
         for original, group in self.groups:
             if isinstance(group, Result):
                 per_file.setdefault(original, group)
                 continue
             for key, concrete in group:
+                first = owner.setdefault(key, concrete)
+                if first != concrete:
+                    per_file[key] = Result(
+                        status=Status.Error,
+                        msg=f"{key}: names both {first} and {concrete}; "
+                        f"transfer them in separate calls",
+                    )
+                    continue
                 entry = moved.get(concrete)
                 if entry is None:
                     entry = Result(status=result.status, msg=result.msg)
@@ -219,7 +291,7 @@ async def expand_sources(
     *,
     expand: bool,
     user: str | None = None,
-    base: Base = "home",
+    base: str = HOME,
 ) -> SourceExpansion:
     """Expand each of ``get``'s remote *sources* on *host*; see the module docstring.
 
@@ -259,12 +331,16 @@ async def expand_dest(
     *,
     expand: bool,
     user: str | None = None,
-    base: Base = "home",
+    base: str = HOME,
 ) -> Path | Result:
-    """Expand ``put``'s remote *dest* on *host*: the one directory it names, or an Error Result.
+    """Expand ``put``'s remote *dest* on *host*: the one path it names, or an Error Result.
 
     A glob must match exactly one path, as the shell's ``scp -t`` needed one
     target. Under a dry run, or with *expand* false, *dest* is returned as passed.
+
+    Raises:
+        ~otto.host.errors.HostUnreachableError: the host never answered the
+            expansion.
     """
     word = _word(dest)
     if not expand or is_dry_run() or word.literal:
@@ -279,7 +355,7 @@ async def expand_dest(
         return Result(
             status=Status.Error,
             msg=f"{word.text}: matches {len(expanded)} paths ({shown}{more}); "
-            f"a destination is one directory",
+            f"a destination is one path",
         )
     return expanded[0]
 
@@ -296,8 +372,15 @@ def leads_with_tilde(path: Path) -> bool:
     return _word(path).tilde is not None
 
 
-def refuse_expansion(host_name: str, verb: str, paths: "list[Path]") -> None:
-    """Refuse a ``~``, glob or backslash on a host with no POSIX shell to expand it.
+EMBEDDED_HAS_NO_SHELL = "an embedded host has no POSIX shell to expand it"
+FTP_IS_ANOTHER_LOGIN = (
+    "the ftp transfer logs in with its own credentials, and may see another "
+    "filesystem than the shell that would expand it"
+)
+
+
+def refuse_expansion(host_name: str, verb: str, paths: "list[Path]", *, why: str) -> None:
+    """Refuse a ``~``, glob or backslash where no shell can expand it for the transfer.
 
     Raises:
         NotImplementedError: a path in *paths* needs expanding.
@@ -305,7 +388,7 @@ def refuse_expansion(host_name: str, verb: str, paths: "list[Path]") -> None:
     for path in paths:
         if needs_expansion(path):
             raise NotImplementedError(
-                f"{host_name}: {verb} path {str(path)!r} needs a shell to expand its "
-                f"'~', glob or backslash, and an embedded host has none; pass the "
-                f"literal path, or expand=False (--no-expand) to send it as written"
+                f"{host_name}: {verb} path {_text(path)!r} needs a shell to expand its "
+                f"'~', glob or backslash, and {why}; pass the literal path, or "
+                f"expand=False (--no-expand) to send it as written"
             ) from None

@@ -307,9 +307,10 @@ class LocalHost(PosixPrivilege, PosixFileOps, BaseHost):
                 f"{self.name}: get(user=...) is not supported on LocalHost — "
                 f"local transfers keep the invoking user's ownership"
             ) from None
-        # A relative path starts where the copy reads it: this process's cwd.
+        # A relative path starts where the copy reads it: this process's cwd,
+        # not the persistent session's, which a `cd` may have moved.
         expansion = await expand_sources(
-            self, self._as_sources(src_files), expand=expand, base=None
+            self, self._as_sources(src_files), expand=expand, base=str(Path.cwd())
         )
         if expansion.nothing_to_transfer:
             return expansion.refused()
@@ -378,7 +379,7 @@ class LocalHost(PosixPrivilege, PosixFileOps, BaseHost):
                 f"local transfers keep the invoking user's ownership"
             ) from None
         src_files = self._as_sources(src_files)
-        expanded = await expand_dest(self, dest_dir, expand=expand, base=None)
+        expanded = await expand_dest(self, dest_dir, expand=expand, base=str(Path.cwd()))
         if isinstance(expanded, Result):
             return dest_refused(src_files, expanded)
         dest_dir = expanded

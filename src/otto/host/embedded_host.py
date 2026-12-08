@@ -77,7 +77,7 @@ from .host import (
 from .limitation import Limitation
 from .power import power_control_from_spec
 from .remote_host import OsType, RemoteHost
-from .remote_path import refuse_expansion
+from .remote_path import EMBEDDED_HAS_NO_SHELL, refuse_expansion
 from .session import (
     SessionManager,
 )
@@ -532,7 +532,7 @@ class EmbeddedHost(UserlandHost, RemoteHost):
         if not isinstance(src_files, list):
             src_files = [src_files]
         if expand:
-            refuse_expansion(self.name, "get", src_files)
+            refuse_expansion(self.name, "get", src_files, why=EMBEDDED_HAS_NO_SHELL)
         if is_dry_run():
             return self._dry_run_transfer("GET", src_files, dest_dir)
         with SuppressCommandOutput(host=cast("Host", self)):
@@ -603,7 +603,7 @@ class EmbeddedHost(UserlandHost, RemoteHost):
         if not isinstance(src_files, list):
             src_files = [src_files]
         if expand:
-            refuse_expansion(self.name, "put", [dest_dir])
+            refuse_expansion(self.name, "put", [dest_dir], why=EMBEDDED_HAS_NO_SHELL)
         dest_dir = self._resolve_dest(dest_dir)
         if is_dry_run():
             return self._dry_run_transfer("PUT", src_files, dest_dir, mode)

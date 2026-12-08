@@ -47,7 +47,9 @@ $ otto host web1 put ./app.conf '~deploy/etc'
 
 Each match of a glob is its own entry in the result, and a glob that matches
 nothing fails that source while the others still transfer. In `put`'s `DEST`
-a glob must match exactly one directory. `--no-expand` sends the path as
+a glob must match exactly one path. Embedded hosts and the `ftp` transfer have
+no shell that sees the transfer's files, so they refuse a path that needs
+expanding. `--no-expand` sends the path as
 written, for a file whose name holds one of these characters. The full rules:
 {ref}`remote-path-expansion`.
 
