@@ -5367,43 +5367,38 @@ class LocalSession(_PatternReaderTransport, ShellSession):
 class _DockerSshSession(SshSession):
     r"""Persistent shell inside a docker container, reached via the parent's SSH conn.
 
-    Wraps ``docker exec -it <container_id> sh`` on top of a multiplexed channel of
-    the parent's existing :class:`SSHClientConnection`. ``-it`` allocates a TTY
-    for the container so that ``\\x03`` sent on timeout is delivered as SIGINT
-    to the in-container foreground process — recovery semantics match plain
-    :class:`SshSession`.
+    Wraps ``docker exec -it [-u <user>] <container_id> sh`` on top of a
+    multiplexed channel of the parent's existing :class:`SSHClientConnection`.
+    ``-it`` allocates a TTY for the container so that ``\\x03`` sent on
+    timeout is delivered as SIGINT to the in-container foreground process —
+    recovery semantics match plain :class:`SshSession`.
 
     The container id is resolved lazily at session-open time so that hosts
     constructed with a placeholder ``container_id=""`` (declared but not yet
     up) work correctly once :meth:`DockerContainerHost._ensure_running`
     populates the id.
 
-    ``user_getter`` is read at the same moment and for the same reason. The
-    ``-u`` flag is fixed for the life of the channel, so the user has to be
-    decided by whoever opens it — and an open can be initiated by ``run``,
-    ``send`` or ``expect`` alike. The getter answers "what user would this
-    host open a channel as, right now"; ``on_open`` is how the host learns
-    what it actually got.
-
-    ``on_open`` is invoked with that user AFTER the transport is up, and only
-    for the DEFAULT run channel — named auxiliary sessions are built from a
-    factory that leaves it ``None``, so they open with the same user but do
-    not touch the host's record of which user the run channel is on. See
-    :meth:`DockerContainerHost._record_run_channel_open`.
+    *user* is the ``-u`` the channel opens with, passed verbatim; ``None``
+    leaves it out, so the image's ``USER`` applies. It is fixed for the life
+    of the channel: the container host keeps one session manager per user,
+    each building its sessions with its own user, so a channel never needs
+    to change who it runs as.
     """
 
     def __init__(
         self,
         conn_provider: "Callable[[], Awaitable[SSHClientConnection]]",
         container_id_getter: Callable[[], str],
-        user_getter: "Callable[[], str | None] | None" = None,
-        on_open: "Callable[[str | None], None] | None" = None,
+        user: str | None = None,
+        channel_refused: "Callable[[str], Exception] | None" = None,
     ) -> None:
         super().__init__(conn=None)
         self._conn_provider = conn_provider
         self._cid_getter = container_id_getter
-        self._user_getter = user_getter
-        self._on_open = on_open
+        self._user = user
+        # Builds the error raised when the parent's sshd refuses the channel,
+        # from its reason: the host names which of its users hold channels.
+        self._channel_refused = channel_refused
 
     @override
     async def open_transport(self) -> None:
@@ -5416,14 +5411,43 @@ class _DockerSshSession(SshSession):
                 "DockerSshSession opened with empty container_id — "
                 "DockerContainerHost._ensure_running must populate the id first."
             )
-        opened_as = self._user_getter() if self._user_getter is not None else None
-        u = f" -u {shlex.quote(opened_as)}" if opened_as is not None else ""
+        u = f" -u {shlex.quote(self._user)}" if self._user is not None else ""
         self._open_cmd = f"docker exec -it{u} {shlex.quote(cid)} sh"
-        await super().open_transport()
-        # AFTER the transport is up, never before: an open that raises must
-        # leave the host's bind record untouched.
-        if self._on_open is not None:
-            self._on_open(opened_as)
+        # Named in a failed open's message: which `docker exec` never answered.
+        self._failure_context = f"`{self._open_cmd}`"
+        from ._asyncssh import asyncssh
+
+        try:
+            await super().open_transport()
+        except asyncssh.ChannelOpenError as exc:
+            # The parent's sshd caps the channels one connection may hold
+            # (OpenSSH's MaxSessions); nothing is retried or closed for it.
+            if self._channel_refused is None:
+                raise
+            raise self._channel_refused(exc.reason) from exc
+
+    @override
+    async def _seen_at_open(self, partial: str) -> str:
+        """Quote what ``docker exec`` printed before its channel ended, and open it once only.
+
+        A ``docker exec`` that ends at once (an unknown ``-u`` user, a stopped
+        container) prints why and closes the channel; that text is the error's
+        substance. *partial* is what the read that met the end of the channel
+        gathered, so it holds text only when the channel ENDED: a handshake
+        that merely timed out leaves it empty, quotes nothing, and is retried
+        as on any ssh session. Lines carrying this session's marker are otto's
+        own probe, echoed by the terminal, and are dropped. When the channel
+        ended with docker's words, the open is not tried again: a second
+        ``docker exec`` would only say the same.
+        """
+        from .console import seen_suffix  # off the session import path: a failed open only
+
+        lines = partial.splitlines(keepends=True)
+        said = "".join(line for line in lines if self._session_id not in line)
+        if not said.strip():
+            return ""
+        self._retry_failed_handshake = False
+        return seen_suffix(said, None)
 
 
 def _stamp_of(session: "ShellSession") -> Callable[[str], None]:
@@ -5623,6 +5647,30 @@ class HostSession:
         """
         refuse_declined_elevation(verb, user, self._host_id, self._log_command)
 
+    def _refuse_switch_on_a_fixed_user(self, verb: str) -> None:
+        """Refuse a user switch on a session whose user was chosen when it opened (a container's).
+
+        Read off the session's host: a family whose
+        :attr:`~otto.host.capability_grid.HostCapabilities.session_identity`
+        is ``bound_at_open`` chooses each session's user with
+        ``docker exec -u`` and never types ``su`` into one. Raised before
+        anything is typed, a dry run's included; a session with no host, or
+        a host with no capabilities, is not refused here.
+
+        Raises:
+            NotImplementedError: the session belongs to such a host.
+        """
+        from .capability_grid import SessionIdentity  # read only by a switch
+
+        capabilities = getattr(type(self._host), "capabilities", None)
+        if getattr(capabilities, "session_identity", None) is not SessionIdentity.bound_at_open:
+            return
+        raise NotImplementedError(
+            f"{self._host_id}: {verb} on session {self._name!r}: a container session's "
+            f"user is fixed when it opens (docker exec -u); open the session as that user "
+            f"with open_session(name, user=...)"
+        )
+
     def _refuse_switch_without_a_terminal(self) -> None:
         """Refuse a user switch on a session opened with ``terminal=False``.
 
@@ -5643,7 +5691,9 @@ class HostSession:
         """``su`` *this* session to *user* (default root), tracking :attr:`current_user`.
 
         Posix-only — raises ``NotImplementedError`` on
-        hosts whose sessions do not support elevation (no creds).
+        hosts whose sessions do not support elevation (no creds), and on a
+        container's session, whose user was chosen when it opened: open
+        another with ``host.open_session(name, user=...)``.
 
         See Also:
             :meth:`as_user` — the scoped form; prefer it unless the switch
@@ -5653,6 +5703,7 @@ class HostSession:
             ~otto.result.CommandNotRunError: this is a dry run — see
                 ``_refuse_elevation``.
         """
+        self._refuse_switch_on_a_fixed_user("switch_user")
         if self._creds is None:
             raise NotImplementedError("switch_user is not supported on this host's sessions")
         self._refuse_switch_without_a_terminal()
@@ -5683,12 +5734,16 @@ class HostSession:
         The scoped form of :meth:`switch_user` — same engine
         (:func:`~otto.host.login_proxy.perform_switch`), plus undo.
 
+        Refused with ``NotImplementedError`` where :meth:`switch_user` is,
+        a container's session included.
+
         Raises:
             ~otto.result.CommandNotRunError: this is a dry run — see
                 ``_refuse_elevation``. It fires on ENTRY, above the
                 ``try``, so no undo is scheduled for a switch that never
                 happened.
         """
+        self._refuse_switch_on_a_fixed_user("as_user")
         if self._creds is None:
             raise NotImplementedError("as_user is not supported on this host's sessions")
         self._refuse_switch_without_a_terminal()
@@ -6447,7 +6502,10 @@ class DeclinedSession(HostSession):
         Raises:
             ~otto.result.CommandNotRunError: always — see
                 ``HostSession._refuse_elevation``.
+            NotImplementedError: a container's session, whose user is chosen
+                when it opens (``_refuse_switch_on_a_fixed_user``).
         """
+        self._refuse_switch_on_a_fixed_user("switch_user")
         self._refuse_elevation("switch_user", user or ROOT_LOGIN)
 
     @asynccontextmanager
@@ -6463,7 +6521,10 @@ class DeclinedSession(HostSession):
         Raises:
             ~otto.result.CommandNotRunError: always, on ENTRY, so no undo is
                 scheduled for a switch that never happened.
+            NotImplementedError: a container's session, whose user is chosen
+                when it opens (``_refuse_switch_on_a_fixed_user``).
         """
+        self._refuse_switch_on_a_fixed_user("as_user")
         self._refuse_elevation("as_user", user)
         yield self  # pragma: no cover — unreachable; the line above always raises
 
@@ -7263,8 +7324,7 @@ class SessionManager:
         self._session_factory = session_factory
         # How to build a NAMED auxiliary session, when that differs from the
         # default channel. ``None`` (the norm) means "same factory as the
-        # default"; DockerContainerHost passes a distinct one whose sessions do
-        # not record a run-channel binding. Resolved at USE, not folded into
+        # default". Resolved at USE, not folded into
         # ``_session_factory`` here, because ``_session_factory`` is a seam
         # tests reassign on a live manager — snapshotting the fallback would
         # silently ignore every such reassignment.
@@ -7346,6 +7406,10 @@ class SessionManager:
         # names (notably the unique `__exec_pool_N__` names) connect in
         # parallel while same-name callers still resolve to one session.
         self._named_session_locks: dict[str, asyncio.Lock] = {}
+        # Opens begun and not yet finished (waiting for their lock included):
+        # a session is registered only once its open completes, so a manager
+        # with one in flight is not empty however empty it looks.
+        self._opens_in_flight = 0
 
     @property
     def has_live_default_session(self) -> bool:
@@ -7359,6 +7423,32 @@ class SessionManager:
         one.
         """
         return self._session is not None and self._session.alive
+
+    @property
+    def _holds_no_session(self) -> bool:
+        """Whether this manager holds no session, live, dead or opening: nothing to close.
+
+        A failed open leaves nothing behind, so a manager whose every open
+        failed holds none and may be dropped unclosed. An open still in
+        flight counts as held: its session is registered only once it
+        completes.
+        """
+        return (
+            self._opens_in_flight == 0
+            and self._session is None
+            and self._plain_session is None
+            and not self._named_sessions
+        )
+
+    @asynccontextmanager
+    async def _open_slot(self, lock: asyncio.Lock) -> "AsyncGenerator[None, None]":
+        """Hold *lock* for one open, counted in flight from before the wait until it ends."""
+        self._opens_in_flight += 1
+        try:
+            async with lock:
+                yield
+        finally:
+            self._opens_in_flight -= 1
 
     @property
     def has_live_sessions(self) -> bool:
@@ -7587,6 +7677,16 @@ class SessionManager:
         has_direct_cred = getattr(self._connections, "has_direct_cred", None)
         return has_direct_cred is not None and has_direct_cred(user=user)
 
+    def _opens_by_switch(self, *, as_user: str | None) -> bool:
+        """Whether :meth:`open_session` with *as_user* switches users on the session it opens.
+
+        It does unless *as_user* is ``None``, the login, or a user opened over
+        their own ssh login (``_own_ssh_login``), who needs no switch.
+        """
+        if as_user is None or as_user == self._login_user():
+            return False
+        return self._own_ssh_login(as_user) is None
+
     def _own_ssh_login(self, as_user: str | None) -> str | None:
         """*as_user* when a session for them is opened over their own ssh login, else ``None``.
 
@@ -7796,7 +7896,7 @@ class SessionManager:
         if current and current.alive:
             return current
 
-        async with self._ensure_session_lock:
+        async with self._open_slot(self._ensure_session_lock):
             # Re-check after acquiring the lock — another task may have
             # created the session while we waited.
             current = self._default_session(plain=plain)
@@ -8732,7 +8832,7 @@ class SessionManager:
         # ``setdefault`` is atomic here — no ``await`` between lookup and use —
         # so concurrent callers for the same name share one lock instance.
         lock = self._named_session_locks.setdefault(name, asyncio.Lock())
-        async with lock:
+        async with self._open_slot(lock):
             # The dead session leaves the registry before the new one is
             # built: its handle deregisters only its own entry, so the slot
             # need not be held, and a failed open leaves the name free.

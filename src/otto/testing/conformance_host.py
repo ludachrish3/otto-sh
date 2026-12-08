@@ -130,14 +130,20 @@ def _keyword_names(func: object) -> list[str]:
 
 
 def _check_signature(
-    c: ExpectCollector, label: str, expected_on: object, actual_on: object
+    c: ExpectCollector,
+    label: str,
+    expected_on: object,
+    actual_on: object,
+    *,
+    optional: "frozenset[str]" = frozenset(),
 ) -> None:
     """Expect every keyword *expected_on* names to be one *actual_on* accepts.
 
     The expected set is READ OFF the reference implementation rather than
     retyped here, so this rule cannot drift from the interface it guards: add a
     parameter to the protocol and every conforming class is asked for it on the
-    next run.
+    next run. A name in *optional* may be left out: a keyword production
+    passes only to some hosts (``open_session``'s ``user``).
     """
     try:
         expected = _keyword_names(expected_on)
@@ -147,11 +153,40 @@ def _check_signature(
         return
     if "**" in actual:
         return
-    missing = [name for name in expected if name not in actual]
+    missing = [name for name in expected if name not in actual and name not in optional]
     c.expect(
         not missing,
         msg=f"{label}: does not accept {', '.join(missing)} by keyword; "
         f"production passes {', '.join(expected)}",
+    )
+
+
+def _expect_open_session_user(
+    c: ExpectCollector, capabilities: "HostCapabilities | None", actual: object
+) -> None:
+    """Check ``open_session``'s keywords; ``user`` only where the host chooses it at open.
+
+    ``user`` came to the protocol after hosts of their own had overridden
+    ``open_session``, and production passes it only to a host whose
+    :attr:`~otto.host.capability_grid.HostCapabilities.session_identity` is
+    ``bound_at_open`` (an application shell opens its session as its user
+    there). So an override without it conforms on any other host, and one on
+    such a host must take it.
+    """
+    _check_signature(
+        c, "Host.open_session", Host.open_session, actual, optional=frozenset({"user"})
+    )
+    if capabilities is None or capabilities.session_identity is not SessionIdentity.bound_at_open:
+        return
+    try:
+        names = _keyword_names(actual)
+    except (TypeError, ValueError):
+        return  # reported as unreadable by the check above
+    c.expect(
+        "user" in names or "**" in names,
+        msg="Host.open_session: does not accept user by keyword; a host whose "
+        "session_identity is bound_at_open must, because production opens its "
+        "sessions as a user with open_session(name, user=...)",
     )
 
 
@@ -409,6 +444,9 @@ def assert_host_conforms(cls: type, *, instance: "Host | None" = None) -> None:
                 inspect.iscoroutinefunction(actual),
                 msg=f"Host.{verb}: must be an async def — production awaits it",
             )
+        if verb == "open_session":
+            _expect_open_session_user(c, capabilities if declared else None, actual)
+            continue
         _check_signature(c, f"Host.{verb}", getattr(Host, verb), actual)
     _expect_identity_members(c, cls)
     if instance is not None and declared:

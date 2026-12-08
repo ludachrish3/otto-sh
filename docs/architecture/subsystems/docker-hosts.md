@@ -427,6 +427,39 @@ allocates the PTY for free.
 parent and remains concurrent-safe; where its lines are logged is
 {ref}`docker-exec-logging`.
 
+### Who a session runs as
+
+A container's identity is chosen by `docker exec -u` when a channel opens,
+and otto never types `su` or `sudo` inside a container: a container has no
+credentials to answer either with, and many images have neither binary. So
+the container host keeps one session manager per identity, keyed by the
+requested `-u` value verbatim (`1000`, `app` and `app:grp` are three
+identities; `None` is the image's `USER`). Each manager's sessions open with
+its identity and report it as their `current_user`, so no channel ever
+changes who it runs as.
+
+- The default identity (the declared `user`, else the image's `USER`, or a
+  `switch_user()`'s) owns the host's `_session_mgr`, the manager every
+  `BaseHost` path reaches through `_live_session_mgr()`: `send`, `expect`
+  and an `open_session` with no user stay on it.
+- `run(user=X)` reaches X's manager through the `_run_session_mgr` hook in
+  `BaseHost._run_one`, and opens X's channel on first use.
+- `sudo=True` is decided once, by the `_sudo_identity` hook in `run` and by
+  the same helper in `exec`: it becomes `user=root` before the generic
+  elevation and terminal checks, so `_prepare_elevation` and `_apply_sudo`
+  never run for a container.
+- Host-level `as_user(X)` is a task-local scope (a context variable keyed by
+  the host) that `run`, `exec`, `login`, `put` and `open_session` read; it
+  types nothing. `switch_user(X)` moves the default identity.
+- A named session's name is unique across all of a host's managers.
+  `HostSession.switch_user`/`as_user` on a container's session are refused,
+  since the session's user is fixed at open.
+
+`close()` closes every manager; it and `rebuild_connections()` put the
+declared user back as the default identity. otto does not cap the number of
+channels: when the parent's ssh server refuses one, the error names the
+identities holding channels on the container.
+
 The container id is resolved lazily at session-open time so that
 hosts pre-registered as placeholders (with `container_id=""`) work
 correctly once `compose_up` populates the id.

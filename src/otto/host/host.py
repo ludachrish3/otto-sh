@@ -16,7 +16,6 @@ from collections.abc import (
 )
 from contextlib import (
     AbstractAsyncContextManager,
-    AbstractContextManager,
     asynccontextmanager,
     contextmanager,
     nullcontext,
@@ -174,6 +173,28 @@ def _set_choices(**keywords: Any) -> dict[str, Any]:
 def _terminal_choice(terminal: bool | None) -> _TerminalChoice:
     """Return the ``terminal=`` keyword to pass on for a caller's choice; nothing when unset."""
     return cast("_TerminalChoice", _set_choices(terminal=terminal))
+
+
+class _AsUserChoice(TypedDict, total=False):
+    """The ``as_user=`` keyword ``open_session`` passes its manager, absent with no user."""
+
+    as_user: str
+
+
+class _UserChoice(TypedDict, total=False):
+    """The ``user=`` keyword a call passes on, absent when the caller named no user."""
+
+    user: str
+
+
+def _user_choice(user: str | None) -> _UserChoice:
+    """Return the ``user=`` keyword to pass on for a caller's user; nothing when unset."""
+    return cast("_UserChoice", _set_choices(user=user))
+
+
+def _as_user_choice(user: str | None) -> _AsUserChoice:
+    """Return the ``as_user=`` keyword to pass on for a caller's user; nothing when unset."""
+    return cast("_AsUserChoice", _set_choices(as_user=user))
 
 
 class _ParseChoice(TypedDict, total=False):
@@ -851,6 +872,16 @@ def _resolve_command(
 
 
 @dataclass(frozen=True, slots=True)
+class _RunIdentity:
+    """The ``sudo`` and ``user`` one ``run`` goes on with (``BaseHost._sudo_identity``)."""
+
+    sudo: bool
+    """Whether the commands are elevated through the host's mechanism."""
+    user: "str | None"
+    """The user the commands run as; ``None`` is the session's own."""
+
+
+@dataclass(frozen=True, slots=True)
 class _PreparedCommand:
     """A resolved command as a family runner receives it, elevation applied.
 
@@ -1279,13 +1310,19 @@ class Host(Protocol):
         self,
         name: str,
         *,
+        user: str | None = None,
         terminal: bool | None = None,
     ) -> "AwaitableContext[HostSession]":
         """Open a named auxiliary session on this host.
 
-        *terminal* chooses whether the session has a terminal, as on
-        :meth:`run`; a session keeps the mode it was opened with. A name is
-        one session at a time: a name a live session holds is refused with
+        *user* opens it as that user: a container's channel opens with
+        ``docker exec -u``, and other families open the session and switch
+        it. ``None`` is the host's own identity. An implementation may omit
+        *user* unless its host declares ``session_identity`` ``bound_at_open``.
+        *terminal* chooses whether
+        the session has a terminal, as on :meth:`run`; a session keeps the
+        mode it was opened with. A name is one session at a time: a name a
+        live session holds is refused with
         :class:`~otto.host.errors.SessionNameInUseError`.
 
         Named sessions are independent of the host's default persistent
@@ -2233,7 +2270,7 @@ class BaseHost(ABC):
         mgr = getattr(self, "_session_mgr", None)
         return mgr._login_user() if mgr is not None else ""  # noqa: SLF001 — intra-package read of the manager's configured login user
 
-    def _dry_run_session(self, name: str) -> "HostSession":
+    def _dry_run_session(self, name: str, *, user: str | None = None) -> "HostSession":
         """Announce the session a dry run declines to open, and return the decline.
 
         The :class:`~otto.result.NotRunResult` philosophy one level up: the
@@ -2259,19 +2296,23 @@ class BaseHost(ABC):
 
         Args:
             name: the session name the caller asked for.
+            user: the user the session would have opened as, where the
+                family chooses it at open (a container); ``None`` is the
+                configured login user.
 
         Returns:
             A :class:`~otto.host.session.DeclinedSession` for *name*.
         """
         from .session import DeclinedSession, _session_sinks
 
-        self._log_command(f"[DRY RUN] open_session({name!r}) — no session opened")
+        as_user = "" if user is None else f", user={user!r}"
+        self._log_command(f"[DRY RUN] open_session({name!r}{as_user}) — no session opened")
         # The declined handle's preview logs under the name the caller gave,
         # as a live one would; the banner above is the host's own line.
         log_command, log_output = _session_sinks(self._log_command, self._log_output, name)
         # The login user is CONFIGURATION, not a measurement, so the declined
         # handle reports it exactly as a real one would.
-        login_user = self.configured_login_user()
+        login_user = self.configured_login_user() if user is None else user
         # The frame a live session of this host ends in, from the manager
         # that builds them (none on a base-typed double: bash).
         mgr = getattr(self, "_session_mgr", None)
@@ -2612,7 +2653,10 @@ class BaseHost(ABC):
                 execution, using whichever mechanism this host's userland resolved
                 (``sudo`` or ``su``). Resolving that mechanism is a real cost the
                 first time — see ``timeout`` above and
-                :meth:`otto.host.userland.Userland.resolve`. Hosts that do not
+                :meth:`otto.host.userland.Userland.resolve`. On a container
+                ``sudo`` is the root user's channel (``docker exec -u root``):
+                nothing is typed and no mechanism is resolved, and ``sudo``
+                with ``user`` is refused, as on its ``exec``. Hosts that do not
                 support elevation at all
                 (e.g. embedded/RTOS) raise :exc:`NotImplementedError`; a host whose
                 userland offers neither mechanism raises
@@ -2621,8 +2665,9 @@ class BaseHost(ABC):
             user: Run the commands as this user. Families whose persistent
                 session switches identity (unix) run the whole call inside
                 ``as_user(user)`` and restore the previous identity after;
-                containers bind the user when the channel opens; embedded and
-                local refuse. Which is which is declared per family on
+                containers run them on that user's own channel, opened with
+                ``docker exec -u`` on first use and kept until ``close()``;
+                embedded and local refuse. Which is which is declared per family on
                 :class:`~otto.host.capability_grid.HostCapabilities`.
             terminal: Whether the session the commands run on has a terminal.
                 ``None`` (the default) is the host's own session, which every
@@ -2727,6 +2772,8 @@ class BaseHost(ABC):
         self._refuse_options(
             resolved, call_expects=default_expects, sudo=sudo, user=user, verb="run"
         )
+        identity = self._sudo_identity(sudo=sudo, user=user)
+        sudo, user = identity.sudo, identity.user
         self._refuse_terminal(
             terminal,
             verb="run",
@@ -2848,8 +2895,9 @@ class BaseHost(ABC):
         1. The dry-run decline (``_dry_run_result``), which contacts nothing.
         2. ``_prepare_live_session``: the container host resolves its
            container on the daemon here; every other family does nothing.
-        3. The command on the session manager, inside ``_run_user_binding``:
-           the container host declares the user the channel open must bind.
+        3. The command on the session manager :meth:`_run_session_mgr` names:
+           the host's own manager, or, on a container, the manager of the
+           identity the call runs as.
 
         A family contributes those hooks and nothing else; the line turn
         (:meth:`_line_turn`) is taken by :meth:`run`, above this. The *user*
@@ -2864,8 +2912,8 @@ class BaseHost(ABC):
             expects: ``(pattern, response)`` pairs for interactive prompts,
                 matched against the output as it arrives.
             log: Logging disposition for this call, folded with the host's own.
-            user: Run as this user. Bound by the container family
-                (``_run_user_binding``); a family that refuses *user* refused
+            user: Run as this user. Read by the container family
+                (``_run_session_mgr``); a family that refuses *user* refused
                 it in :meth:`run`, above this.
             terminal: The caller's choice of session mode, already checked by
                 :meth:`run` (``_refuse_terminal``); ``None`` is the host's
@@ -2883,8 +2931,9 @@ class BaseHost(ABC):
         if is_dry_run():
             return self._dry_run_result(cmd, log)
         await self._prepare_live_session()
-        with self._run_user_binding(user):
-            return await self._live_session_mgr().run_cmd(
+        mgr = self._run_session_mgr(user)
+        try:
+            return await mgr.run_cmd(
                 cmd=cmd,
                 expects=expects,
                 timeout=timeout,
@@ -2893,17 +2942,38 @@ class BaseHost(ABC):
                 **_terminal_choice(terminal),
                 **_owned_choice(owned),
             )
+        except BaseException:
+            self._release_failed_session_mgr(mgr)
+            raise
 
-    def _run_user_binding(self, user: "str | None") -> "AbstractContextManager[None]":  # noqa: ARG002 — the hook's signature; the default binds nothing
-        """Wrap the live command in the family's user binding; nothing, for most families.
+    def _run_session_mgr(self, user: "str | None") -> "SessionManager":  # noqa: ARG002 — the hook's signature; the default reads no user
+        """Return the session manager a ``run`` as *user* runs on: the host's own, mostly.
 
-        Entered after ``_prepare_live_session``, around the session manager's
-        ``run_cmd``. The default binds nothing. The container host's override
-        refuses a user the live channel is already bound to another of, and
-        declares the intent the channel open reads — scoped to that one
-        attempt, so a failed open leaves nothing behind.
+        Read after ``_prepare_live_session``. The default is
+        :meth:`_live_session_mgr`: a family that honours *user* on ``run``
+        switched to it above this (``as_user``), and one that refuses it
+        refused it in :meth:`run`. The container host's override returns the
+        manager of the identity the call runs as, whose channel opened with
+        that ``docker exec -u``.
         """
-        return nullcontext()
+        return self._live_session_mgr()
+
+    def _release_failed_session_mgr(self, mgr: "SessionManager") -> None:  # noqa: B027 — an empty default is the POINT: a family with one manager keeps it
+        """Let go of *mgr* after a ``run`` on it raised; nothing, for most families.
+
+        The container host drops a user's manager whose open failed and that
+        holds no session, so an unknown user leaves nothing registered.
+        """
+
+    def _sudo_identity(self, *, sudo: bool, user: "str | None") -> "_RunIdentity":
+        """Return the ``sudo`` and ``user`` a ``run`` goes on with: the call's own, mostly.
+
+        Asked once by ``run``, after its options are checked and before the
+        terminal check and the elevation, so a family that elevates by
+        choosing the user (a container: ``docker exec -u root``) never
+        reaches :meth:`_prepare_elevation` or :meth:`_apply_sudo`.
+        """
+        return _RunIdentity(sudo=sudo, user=user)
 
     @cli_exposed(help_="Run one command on the host and exit with the command's own status.")
     async def exec(
@@ -3546,6 +3616,7 @@ class BaseHost(ABC):
         self,
         name: str,
         *,
+        user: str | None = None,
         terminal: bool | None = None,
     ) -> "AwaitableContext[HostSession]":
         """Open a named persistent shell session.
@@ -3574,18 +3645,23 @@ class BaseHost(ABC):
         resolving its container on the daemon) must not do so for a run that
         sends nothing.
 
-        **User:** a named session opens as whatever the run channel machinery
-        would bind at the time this session opens — the LIVE run channel's
-        own user if there is one, and the declared ``user`` otherwise. It
-        READS that record but never writes it: opening a named session
-        neither refuses because the run channel is on another user nor makes
-        a later ``run(user=...)`` refuse. ``user`` is not a parameter here; a
-        named session on a different user is out of scope.
-
         Args:
             name: Identifier for this session. A name is one session at a
                 time: a name a live session holds is refused, and a name
                 whose session is dead is given to the new session.
+            user: Open the session as this user; ``None`` (the default) is
+                the host's own identity. On a container the session's channel
+                opens with ``docker exec -u <user>``, and its user is fixed
+                for its life (``None`` there is an enclosing ``as_user()``'s
+                user, else the host's default: a ``switch_user()``'s, the
+                declared ``user``, or the image's ``USER``). Elsewhere the
+                session opens as the login and is switched to *user* for its
+                life, as :meth:`~otto.host.session.HostSession.switch_user`
+                would; a family that cannot switch raises
+                :exc:`NotImplementedError` (or the switch's own error). Under
+                a dry run a user the session would be switched to is refused
+                (:class:`~otto.result.CommandNotRunError`), as a dry-run
+                ``switch_user`` is.
             terminal: Whether the session has a terminal, as on :meth:`run`:
                 ``None`` is the host's own kind of session, ``False`` one
                 without a terminal (an ssh host or the local host, whose
@@ -3616,15 +3692,44 @@ class BaseHost(ABC):
 
             :meth:`~otto.host.host.BaseHost.run`: default persistent session.
         """
-        return AwaitableContext(self._open_session(name, terminal=terminal))
+        # `user` is passed only when given: an override of `_open_session`
+        # written before the keyword existed keeps working for every other call.
+        return AwaitableContext(self._open_session(name, **_user_choice(user), terminal=terminal))
 
-    async def _open_session(self, name: str, *, terminal: bool | None) -> "HostSession":
+    async def _open_session(
+        self, name: str, *, user: str | None = None, terminal: bool | None
+    ) -> "HostSession":
         """Open the session :meth:`open_session` hands back; see that method."""
-        self._refuse_terminal(terminal, verb="open_session")
+        if user is not None:
+            _validate_user(user)
+        switches = self._opens_by_switch(user)
+        self._refuse_terminal(terminal, verb="open_session", switches=switches)
         if is_dry_run():
+            if switches and user is not None:
+                refuse_declined_elevation("open_session", user, self.name, self._log_command)
             return self._dry_run_session(name)
         await self._prepare_live_session()
-        return await self._live_session_mgr().open_session(name=name, **_terminal_choice(terminal))
+        # Passed only when given, as `terminal` is: a manager the host was
+        # handed (a project's own, a test's) sees the call it always did.
+        return await self._live_session_mgr().open_session(
+            name=name, **_as_user_choice(user), **_terminal_choice(terminal)
+        )
+
+    def _opens_by_switch(self, user: str | None) -> bool:
+        """Whether opening a named session as *user* switches users on it.
+
+        The session manager's own answer
+        (``SessionManager._opens_by_switch``): not for
+        no user or the login, and not for a user who logs in over ssh on
+        their own credential. Read without claiming the loop, as
+        :meth:`configured_login_user` is: a dry run asks it too.
+        """
+        if user is None:
+            return False
+        mgr = getattr(self, "_session_mgr", None)
+        if mgr is None:
+            return user != self.configured_login_user()
+        return mgr._opens_by_switch(as_user=user)  # noqa: SLF001 — intra-package: the manager's own switch decision
 
     async def _prepare_live_session(self) -> None:
         """Make the device ready for the live session arm; nothing, for most families.

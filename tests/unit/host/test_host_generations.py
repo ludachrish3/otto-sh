@@ -2,8 +2,8 @@
 
 For each concrete family: an old close that resumes after a reconnect
 (following abandonment, or a same-loop rebuild_connections) leaves the new
-managers and the owner untouched; on DockerContainerHost the run channel's
-user binding too. A stale abandonment is a no-op.
+managers and the owner untouched; on DockerContainerHost the default identity
+a later ``switch_user`` chose too. A stale abandonment is a no-op.
 """
 
 import asyncio
@@ -131,19 +131,19 @@ async def test_an_old_close_after_abandonment_and_a_reconnect_leaves_the_new_man
     _assert_untouched(host, new, loop)
 
 
-async def test_an_old_docker_close_leaves_the_new_channels_user_binding():
+async def test_an_old_docker_close_leaves_the_new_default_identity():
     # G4
     host = _docker()
     old, closing = await _old_close_held_open(host)
     try:
         host.rebuild_connections()
-        _install(host, block=False)
-        host._record_run_channel_open("alice")
+        await host.switch_user(user="alice")
+        alice = host._session_mgr
     finally:
         await _resume(old, closing)
-    assert host._bound_run_user == "alice"
-    with pytest.raises(RuntimeError, match="bound to user 'alice'"):
-        await host.run("id", user="bob")
+    assert host._default_identity == "alice"
+    assert host._session_mgr is alice
+    assert host._identity_mgrs["alice"] is alice
 
 
 @pytest.mark.parametrize("family", FAMILIES)

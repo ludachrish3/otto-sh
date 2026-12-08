@@ -115,7 +115,11 @@ set `user` on the class (the constructor's wins). otto switches to that user
 before the launch, through a login proxy when that user's cred is proxied
 ({doc}`Login proxies <extending-backends>`), and nothing is switched when the
 session already runs as that user. A session you passed in is switched back
-when the block ends; a session of its own is closed instead.
+when the block ends; a session of its own is closed instead. On a container
+nothing is switched: the application's own session opens as that user
+(`docker exec -u`), and a session you pass in must already run as that user,
+since a container session's user is fixed when it opens
+(`host.open_session(name, user=...)`; see {ref}`container-users`).
 
 An application object is one run of the application: it is entered once.
 Construct a new one to start the application again. A session remembers the

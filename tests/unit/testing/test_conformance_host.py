@@ -25,7 +25,7 @@ from pydantic import Field
 
 from otto.context import try_get_context
 from otto.host import Resolve
-from otto.host.capability_grid import UserSupport, shipped_host_families
+from otto.host.capability_grid import SessionIdentity, UserSupport, shipped_host_families
 from otto.host.docker_host import DockerContainerHost
 from otto.host.element import Element
 from otto.host.embedded_host import ZephyrHost
@@ -871,3 +871,57 @@ def test_the_probe_runs_under_a_dry_run_and_leaves_the_context_as_it_found_it():
     assert_host_conforms(_RecordsItsProbe, instance=_RecordsItsProbe())
     assert _PROBED_UNDER == [True]
     assert try_get_context() is before
+
+
+class TestTheOpenSessionUserRule:
+    """``open_session``'s ``user`` is asked only of a host that chooses the user at open.
+
+    A project's override written before the keyword existed keeps conforming
+    on any other host; a ``bound_at_open`` host must take it, because an
+    application shell opens its session with ``open_session(name, user=...)``.
+    """
+
+    def test_an_override_without_user_conforms_on_a_host_that_switches(self):
+        class Older(LocalHost):
+            async def open_session(self, name, *, terminal=None):
+                return None
+
+        assert Older.capabilities.session_identity is not SessionIdentity.bound_at_open
+        assert_host_conforms(Older)
+
+    def test_a_bound_at_open_host_whose_override_lacks_user_is_reported(self):
+        class Bound(LocalHost):
+            capabilities = replace(
+                LocalHost.capabilities, session_identity=SessionIdentity.bound_at_open
+            )
+
+            async def open_session(self, name, *, terminal=None):
+                return None
+
+        with pytest.raises(
+            AssertionError,
+            match=r"Host\.open_session: does not accept user by keyword; a host whose "
+            r"session_identity is bound_at_open must",
+        ):
+            assert_host_conforms(Bound)
+
+    def test_a_bound_at_open_host_whose_override_takes_user_conforms(self):
+        class Bound(LocalHost):
+            capabilities = replace(
+                LocalHost.capabilities, session_identity=SessionIdentity.bound_at_open
+            )
+
+            async def open_session(self, name, *, user=None, terminal=None):
+                return None
+
+        assert_host_conforms(Bound)
+
+    def test_an_override_missing_another_keyword_is_still_reported(self):
+        class NoTerminal(LocalHost):
+            async def open_session(self, name):
+                return None
+
+        with pytest.raises(
+            AssertionError, match=r"Host\.open_session: does not accept terminal by keyword"
+        ):
+            assert_host_conforms(NoTerminal)

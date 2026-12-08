@@ -554,15 +554,38 @@ That declared default is the middle of three precedence layers: a per-call
 default, which beats the image's own `USER`. `get` takes no part in this
 ladder — see below.
 
-`run` (with `send`/`expect`) shares the container's **persistent channel**,
-which binds its user the first time it opens — a later `run()` naming a
-*different* user refuses rather than silently switching identity
-mid-session; `close()` or `rebuild_connections()` tears the channel down so
-the next call rebinds. `login` is not part of that channel at all: each call
-opens its own fresh `docker exec -it` over the parent connection, so it is
-never subject to the bind refusal — a `login --user postgres` succeeds even
-while the run channel is bound to `root`. See {meth}`~otto.host.host.BaseHost.run`
-and {doc}`../host/login`.
+A container chooses who a command runs as with `docker exec -u`, when a
+channel opens; otto never types `su` or `sudo` inside a container.
+
+- **`run` keeps one persistent channel per user.** `run(user="postgres")`
+  opens `docker exec -it -u postgres <container> sh` the first time and
+  reuses it after; `run(user="root")` on the same host opens a second
+  channel beside it. Each channel keeps its own working directory and
+  environment. `send` and `expect` stay on the default user's channel. Every
+  channel is closed by `close()`.
+- **`sudo` is the root user.** `run(..., sudo=True)` and `exec(..., sudo=True)`
+  run as `root` with `docker exec -u root`; nothing is typed and no password
+  is asked for. `sudo` with `user` is refused: both choose the user.
+- **`as_user` and `switch_user` type nothing.** Inside
+  `async with container.as_user("postgres"):`, `run` uses the `postgres`
+  channel and `exec`, `login`, `put` and `open_session` pass `-u postgres`.
+  `switch_user("postgres")` makes `postgres` the default until `close()`.
+  Neither takes a password.
+- **Sessions open as their user.** `open_session(name, user="postgres")`
+  opens the session's channel as `postgres`, and an application shell
+  (`AppShell(container, user="postgres")`) does the same. A session's user
+  is fixed when it opens: its own `switch_user` and `as_user` are refused,
+  so open another session for another user.
+- **An unknown user fails at once**, with Docker's own message
+  (`unable to find user ...`), and leaves nothing open.
+
+Each channel is an ssh channel on the parent's connection, and the parent's
+ssh server limits how many one connection holds (OpenSSH's `MaxSessions`,
+10 by default). When it refuses one, the call fails naming the users that
+hold channels on the container: `close()` frees them, and `exec(user=...)`
+holds none. `login` is not part of these channels at all: each call opens
+its own fresh `docker exec -it` over the parent connection. See
+{meth}`~otto.host.host.BaseHost.run` and {doc}`../host/login`.
 
 `put` chowns the landed files to the effective user — the per-call value, or
 the declared default when the call names none — as root, in one batched

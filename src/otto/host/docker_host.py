@@ -17,6 +17,13 @@ connection — shell state (``cd``, env vars, shell vars) persists across
 calls, matching :class:`~otto.host.local_host.LocalHost` and
 :class:`~otto.host.unix_host.UnixHost`. ``exec`` stays stateless and concurrent-safe.
 
+A container chooses who a command runs as with ``docker exec -u`` when a
+channel opens, and otto never types ``su`` or ``sudo`` inside one. Each user
+``run`` is asked for has a persistent channel of its own, opened on first use
+and kept until :meth:`~otto.host.host.BaseHost.close`; ``sudo=True`` is the
+root user's channel. ``as_user`` and ``switch_user`` choose which channel
+(and which ``-u``) the host's calls use, typing nothing.
+
 Persistent-shell support requires an SSH-based :class:`~otto.host.unix_host.UnixHost` parent.
 Local-host parents and telnet parents are rejected at session-open time —
 the per-call ``exec`` path still works against any parent that is not itself a
@@ -27,16 +34,19 @@ import asyncio
 import re
 import shlex
 import uuid
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator, Callable, Mapping
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import (
     dataclass,
     field,
     replace,
 )
 from pathlib import Path
+from types import MappingProxyType
 from typing import Annotated, Any, Literal
 
+from pydantic import SecretStr
 from typing_extensions import final, override
 
 from ..logger.mode import ExecLogContext, LogMode, effective_mode
@@ -49,6 +59,7 @@ from .errors import (
     ContainerNotRunningError,
     HostUnreachableError,
     MountNotFoundError,
+    SessionNameInUseError,
     StagingRefusedError,
 )
 from .file_ops import PosixFileOps
@@ -60,6 +71,8 @@ from .host import (
     CredentialExpect,
     Host,
     ShellCommand,
+    _RunIdentity,
+    _terminal_choice,
     _validate_user,
     exec_own,
     is_dry_run,
@@ -71,6 +84,7 @@ from .mount import Mount, mount_for, mount_for_parent, translate
 from .privilege import PosixPrivilege
 from .session import (
     Expect,
+    HostSession,
     SessionManager,
     ShellSession,
     _DockerSshSession,
@@ -155,6 +169,56 @@ def _caller_pairs(
 def _host_label(host: object) -> str:
     """Name *host* in a message: its ``name``, else its type."""
     return str(getattr(host, "name", type(host).__name__))
+
+
+_SCOPED_USERS: "ContextVar[Mapping[object, str]]" = ContextVar(
+    "otto_container_scoped_users", default=MappingProxyType({})
+)
+"""The user each container's enclosing ``as_user()`` chose, keyed by the host's own scope key.
+
+The key is an object each host makes for itself, never ``id(host)``, so a
+host created where a dropped one lived cannot inherit its scope. Task-local,
+so a block's choice reaches the calls the block makes (and the tasks it
+starts) and no sibling task's. Immutable: each ``as_user()`` sets a new
+mapping and restores the previous one on exit, so blocks nest."""
+
+
+def _identity_label(identity: "str | None") -> str:
+    """Name a container identity in a message: the user, or the image's ``USER``."""
+    return repr(identity) if identity is not None else "the image's USER"
+
+
+def _container_identity(*, verb: str, host: str, sudo: bool, user: "str | None") -> _RunIdentity:
+    """Return the ``sudo`` and ``user`` a container's *verb* runs with: ``sudo`` is root.
+
+    The one decision for ``run`` and ``exec``: on a container ``sudo=True``
+    is the root user's ``docker exec -u root``, so nothing is elevated and
+    the user is :data:`~otto.host.identity.ROOT_LOGIN`.
+
+    Raises:
+        NotImplementedError: *sudo* and *user* are both given: both choose
+            the ``-u``.
+    """
+    if not sudo:
+        return _RunIdentity(sudo=False, user=user)
+    if user is not None:
+        raise NotImplementedError(
+            f"{host}: {verb}(user=..., sudo=True) — on a container both choose the user; pass one"
+        ) from None
+    return _RunIdentity(sudo=False, user=ROOT_LOGIN)
+
+
+def _refuse_a_password(host: str, verb: str, password: "str | SecretStr | None") -> None:
+    """Refuse a password for a container's ``as_user``/``switch_user``: none is ever typed.
+
+    Raises:
+        ValueError: *password* is given.
+    """
+    if password is not None:
+        raise ValueError(
+            f"{host}: {verb}(password=...) — a container chooses the user with "
+            f"`docker exec -u` and uses no password; leave it out"
+        )
 
 
 # The private docker staging root on a parent
@@ -534,7 +598,8 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         ),
         note=(
             "`user=` defaults to the service's declared user, and falls back to "
-            "the image's own `USER` when neither is set."
+            "the image's own `USER` when neither is set. Each user `run` is asked "
+            "for has a channel of its own (`docker exec -u`); `sudo` is `root`'s."
         ),
     )
     """What this family promises. See :class:`~otto.host.capability_grid.HostCapabilities`."""
@@ -596,29 +661,25 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
     refusal makes the distinction there instead, where it is wanted.
     """
 
-    _pending_run_user: "str | None" = field(default=None, init=False, repr=False)
-    """Per-call ``user`` of the ``run()`` attempt CURRENTLY in flight.
+    _identity_mgrs: "dict[str | None, SessionManager]" = field(
+        default_factory=dict, init=False, repr=False
+    )
+    """One session manager per identity a channel was asked for, keyed by the
+    ``docker exec -u`` value verbatim (``None``: the image's ``USER``).
 
-    A parameter for the imminent open and nothing more: ``_run_one`` sets it
-    once the container is known to be up, and clears it in a ``finally`` the
-    moment the attempt ends — success or failure alike. It is deliberately not
-    a memory of "the last user asked for": an attempt that never opened a
-    channel must leave nothing behind for the NEXT opener to pick up, and the
-    next opener may be ``send``/``expect``, which have no ``user`` parameter to
-    correct a stale one with. ``None`` resolving to the declared :attr:`user`
-    via ``_effective_user`` is what makes those openers land on the declared
-    default exactly as a plain ``run()`` would."""
+    Nothing is canonicalized: ``1000``, ``app`` and ``app:grp`` are three
+    keys. Every manager's sessions open as its key, so a channel never changes
+    who it runs as. The default identity's manager is :attr:`_session_mgr`."""
 
-    _bound_run_user: "str | None" = field(default=None, init=False, repr=False)
-    """User the default run channel ACTUALLY opened as. Meaningless unless
-    ``_run_user_bound`` — ``None`` is itself a valid binding (image USER)."""
+    _switched_user: "str | None" = field(default=None, init=False, repr=False)
+    """The user ``switch_user()`` made the default, or ``None`` to follow :attr:`user`.
 
-    _run_user_bound: bool = field(default=False, init=False, repr=False)
-    """Whether an open of the default run channel has been recorded.
+    ``close()`` and ``rebuild_connections()`` put it back to ``None``. While
+    it is ``None`` the default identity is :attr:`user` as it is NOW, so
+    assigning :attr:`user` moves the default."""
 
-    Written ONLY by :meth:`_record_run_channel_open`, which the channel itself
-    calls once its transport is up; cleared by ``close``/``rebuild_connections``.
-    Nothing that merely *intends* to reach the channel may set it."""
+    _scope_key: object = field(default_factory=object, init=False, repr=False)
+    """This host's key in :data:`_SCOPED_USERS`: an object of its own, unique for its life."""
 
     _ensure_lock: asyncio.Lock = field(init=False, repr=False)
     """Serializes :meth:`_ensure_running` so concurrent accesses to a
@@ -645,13 +706,24 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         # Not ``super()``: a slots dataclass is rebuilt, which strands the
         # zero-argument form's class cell on Python before 3.14.
         object.__setattr__(self, name, value)
+        if name == "user" and getattr(self, "_session_mgr", None) is not None:
+            # A new declared user is the new default, unless switch_user chose one.
+            self._follow_default()
 
     def __post_init__(self) -> None:
         parent_id = getattr(self.parent, "id", getattr(self.parent, "name", "localhost"))
         self.id = f"{parent_id}.{self.project}.{self.service}".lower()
         self.name = f"{parent_id}:{self.service}"
-        self._session_mgr = self._build_session_mgr()
+        self._follow_default()
         self._ensure_lock = asyncio.Lock()
+
+    @property
+    def _default_identity(self) -> "str | None":
+        """The identity a call that names none runs as, outside an ``as_user()``.
+
+        ``switch_user()``'s user, else the declared :attr:`user` as it is now.
+        """
+        return self._switched_user if self._switched_user is not None else self.user
 
     @override
     def _session_fold(self) -> "Callable[[LogMode], LogMode]":
@@ -664,17 +736,21 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         """
         return identity_fold
 
-    def _build_session_mgr(self) -> SessionManager:
-        """Build a fresh SessionManager wired to this host.
+    def _build_session_mgr(self, identity: "str | None") -> SessionManager:
+        """Build a fresh SessionManager whose every session runs as *identity*.
 
-        The underlying transport is a ``docker exec -it`` channel multiplexed
-        on the parent's SSH connection; opening is lazy and gated on the parent
-        being an SSH-based :class:`~otto.host.unix_host.UnixHost`.
+        The underlying transport is a ``docker exec -it [-u <identity>]``
+        channel multiplexed on the parent's SSH connection; opening is lazy
+        and gated on the parent being an SSH-based
+        :class:`~otto.host.unix_host.UnixHost`. Its sessions report
+        *identity* as their ``current_user`` (``""`` for the image's
+        ``USER``), and its named sessions open as *identity* too.
 
-        Called from :meth:`__post_init__` and :meth:`rebuild_connections`.
+        Called through :meth:`_registered_mgr`, the one place a manager is
+        registered for its identity.
         """
 
-        def _make_session(*, record: bool = True) -> ShellSession:
+        def _make_session() -> ShellSession:
             from .unix_host import UnixHost
 
             if not (isinstance(self.parent, UnixHost) and self.parent.term == "ssh"):
@@ -691,8 +767,8 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
                 # parent's SSH connection, so the parent must own this loop too.
                 conn_provider=self.parent._live_connections().ssh,  # noqa: SLF001 — intra-package access to parent host's connection manager
                 container_id_getter=lambda: self.container_id,
-                user_getter=self._user_for_an_imminent_open,
-                on_open=self._record_run_channel_open if record else None,
+                user=identity,
+                channel_refused=lambda reason: self._channel_refused(identity, reason),
             )
 
         return SessionManager(
@@ -701,12 +777,60 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
             log_output=self._log_output,
             fold_log=self._session_fold(),
             session_factory=_make_session,
-            # Named auxiliary sessions open as the same user the run channel
-            # would open as right now, but record nothing — see
-            # :meth:`open_session`.
-            named_session_factory=lambda: _make_session(record=False),
             creds=[],
             host_id=self.id,
+            # What every session of this manager reports as its user: the
+            # `-u` its channel opened with.
+            login_user=identity or "",
+        )
+
+    def _registered_mgr(self, identity: "str | None") -> SessionManager:
+        """Return *identity*'s manager, building and registering it if there is none."""
+        mgr = self._identity_mgrs.get(identity)
+        if mgr is None:
+            mgr = self._build_session_mgr(identity)
+            self._identity_mgrs[identity] = mgr
+        return mgr
+
+    def _follow_default(self) -> None:
+        """Point :attr:`_session_mgr` at the default identity's manager."""
+        self._session_mgr = self._registered_mgr(self._default_identity)
+
+    def _identity_session_mgr(self, identity: "str | None") -> SessionManager:
+        """Return the session manager whose channels run as *identity*, building it on first use.
+
+        Claims the running loop first (:meth:`_live_session_mgr`), so a
+        manager is never handed out for a loop that does not own the host;
+        a claim that rebuilds the host's connections drops every other
+        manager first. The default identity's manager is
+        :attr:`_session_mgr` itself.
+        """
+        default = self._live_session_mgr()
+        if identity == self._default_identity:
+            return default
+        mgr = self._registered_mgr(identity)
+        mgr._host = self  # noqa: SLF001 — intra-package: the host's own manager, as _live_session_mgr does
+        return mgr
+
+    def _channel_refused(self, identity: "str | None", reason: str) -> HostUnreachableError:
+        """Build the error for a channel the parent's sshd would not open for *identity*.
+
+        A connection carries a bounded number of channels (OpenSSH's
+        ``MaxSessions``), and each identity's persistent channel holds one
+        until :meth:`close`. Nothing is closed or retried for it: the error
+        names who holds channels here and how to free them.
+        """
+        held = [
+            _identity_label(key)
+            for key, mgr in self._identity_mgrs.items()
+            if mgr.has_live_sessions
+        ]
+        holders = ", ".join(held) if held else "none"
+        return HostUnreachableError(
+            f"{self.name}: the parent {_host_label(self.parent)} refused a new ssh channel "
+            f"for {_identity_label(identity)} ({reason}); its ssh server limits the channels "
+            f"one connection holds. This container holds channels for: {holders}. Free them "
+            f"with close(), or run one-off commands with exec(user=...), which holds none."
         )
 
     ####################
@@ -913,9 +1037,21 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
             return result.output.strip().splitlines()[0]
         return ""
 
+    def _scoped_user(self) -> "str | None":
+        """Return the user an enclosing ``as_user()`` on this container chose, or ``None``."""
+        return _SCOPED_USERS.get().get(self._scope_key)
+
     def _effective_user(self, user: "str | None") -> "str | None":
-        """Per-call beats declared; neither → ``None`` (the image's ``USER`` prevails)."""
-        return user if user is not None else self.user
+        """Return the identity a call runs as: *user*, else ``as_user()``'s, else the default.
+
+        The default is a ``switch_user()``'s user, else the declared
+        :attr:`user`; ``None`` leaves ``-u`` out, so the image's ``USER``
+        applies.
+        """
+        if user is not None:
+            return user
+        scoped = self._scoped_user()
+        return scoped if scoped is not None else self._default_identity
 
     def mount_for(self, *, container_path: "str | Path") -> "Mount | None":
         """Return the mount covering *container_path*, or ``None`` if it is not shared.
@@ -996,62 +1132,6 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
             f"container id resolved lazily, so no mount inspection ran in this process."
         )
 
-    def _user_for_an_imminent_open(self) -> "str | None":
-        """Return the user a channel opening RIGHT NOW must run as.
-
-        A LIVE default channel's own binding wins. That is what keeps a named
-        auxiliary session landing beside the run channel rather than somewhere
-        else: ``_pending_run_user`` is scoped to a single ``run()`` attempt and
-        is already cleared by the time ``open_session`` is called, so reading it
-        alone would open the named session as the declared default while the run
-        channel sits on another user. Falling back to the pending intent covers
-        the case this is really for — the run channel itself opening, which by
-        definition happens when no live one exists.
-        """
-        if self._run_channel_is_bound:
-            return self._bound_run_user
-        return self._effective_user(self._pending_run_user)
-
-    def _record_run_channel_open(self, user: "str | None") -> None:
-        """Record that the default run channel just opened as *user*.
-
-        THE ONLY WRITER of the bind record, and it is called from
-        :meth:`~otto.host.session._DockerSshSession.open_transport` — i.e. by the open
-        itself, once the transport is up. Recording at the point of INTENT
-        instead (in ``_run_one``, before ``run_cmd``) is what the first cut of
-        this feature did, and it was wrong twice over: a channel that
-        ``send()``/``expect()`` opened was never recorded at all, so a
-        subsequent ``run(user=...)`` cheerfully "bound" a user the live shell
-        was not running as; and an open that failed left a record that refused
-        the next legitimate call.
-        """
-        self._bound_run_user = user
-        self._run_user_bound = True
-
-    def _forget_run_channel_binding(self) -> None:
-        """Drop the bind record and the pending intent — the channel is gone.
-
-        Both ``close`` and ``rebuild_connections`` end with no default channel,
-        so the next open is free to pick any user; clearing the intent as well
-        returns the host to its DECLARED default rather than silently carrying
-        the last per-call user across a teardown.
-        """
-        self._pending_run_user = None
-        self._bound_run_user = None
-        self._run_user_bound = False
-
-    @property
-    def _run_channel_is_bound(self) -> bool:
-        """Whether a LIVE default run channel exists whose user was recorded.
-
-        Both halves matter. Without the record, a channel could be live with
-        no idea what it opened as. Without liveness, a channel whose handshake
-        failed after its transport came up — or one whose ``close`` raised
-        partway — would keep refusing calls against a shell that is gone.
-        """
-        mgr = self._live_session_mgr()  # claims first: a stale manager's liveness is a dead loop's
-        return self._run_user_bound and mgr.has_live_default_session
-
     async def _docker_exec(
         self, cmd: str, *, interactive: bool = False, user: "str | None" = None
     ) -> str:
@@ -1104,7 +1184,8 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         ``exec`` may run on a session without a terminal, with no pty to
         answer a ``sudo -S`` prompt on, and root
         in the container is what elevation means there. ``user`` and
-        ``sudo`` together refuse: both choose the ``-u``.
+        ``sudo`` together refuse: both choose the ``-u``. ``run`` makes the
+        same decision (its ``_sudo_identity``).
 
         *terminal* false is what a container's ``exec`` already is: the
         command runs under ``docker exec -i``, with no terminal in the
@@ -1126,27 +1207,13 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         function object; the marker does not inherit through it). See
         ``tests/unit/cli/test_dynamic_host_commands.py`` for the pin.
         """
-        if sudo:
-            if user is not None:
-                raise NotImplementedError(
-                    f"{self.name}: exec(user=..., sudo=True) — on a container both "
-                    f"choose the user; pass one"
-                ) from None
-            return await super(DockerContainerHost, self).exec(
-                cmd,
-                expects=expects,
-                timeout=timeout,
-                log=log,
-                user=ROOT_LOGIN,
-                terminal=terminal,
-                parse=parse,
-            )
+        identity = _container_identity(verb="exec", host=self.name, sudo=sudo, user=user)
         return await super(DockerContainerHost, self).exec(
             cmd,
             expects=expects,
             timeout=timeout,
             log=log,
-            user=user,
+            user=identity.user,
             terminal=terminal,
             parse=parse,
         )
@@ -1240,7 +1307,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         Public ``exec``/``run`` short-circuit above this in ``BaseHost``, so
         today nothing arrives here under a dry run; a seam that dispatches
         to a device still answers for itself. A call without a *user* takes
-        the declared default, which is the spec's effective-user rule.
+        the default identity (:meth:`_effective_user`).
 
         *expects* forwards to the parent's own ``exec``, which answers
         prompts on its pooled shell — ``docker exec -i`` (never ``-t``) keeps
@@ -1283,48 +1350,170 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         return replace(result, command=cmd)
 
     @override
-    @contextmanager
-    def _run_user_binding(self, user: "str | None") -> "Generator[None, None, None]":
-        """Declare the user this ``run`` intends; the channel open binds it.
+    def _sudo_identity(self, *, sudo: bool, user: "str | None") -> _RunIdentity:
+        """Return ``run``'s identity: ``sudo`` is the root user's channel, as on :meth:`exec`.
 
-        The channel's user is BOUND, not per-call: ``docker exec -u`` is
-        settled when the channel opens and cannot be renegotiated on a live
-        shell. So this binds nothing — it declares an INTENT
-        (:attr:`_pending_run_user`) and lets the open do the binding, via
-        :meth:`_record_run_channel_open`. ``send()`` and ``expect()`` open the
-        very same channel and set no intent, which resolves to the declared
-        :attr:`user`; whichever call gets there first, the record describes the
-        shell that is actually running.
+        Nothing is typed to elevate: ``run(sudo=True)``, its sequences and
+        otto's own commands run on the channel opened with
+        ``docker exec -u root``.
 
-        Against that record: if a LIVE channel opened as a different user than
-        this call asks for, refuse — the alternative is silently answering as
-        somebody else. If no channel is live, there is nothing to conflict
-        with, so the call proceeds and its open binds. ``None`` (the image's
-        ``USER``) is a binding like any other. :meth:`close` and
-        :meth:`rebuild_connections` drop the channel and the record together.
-
-        The intent is scoped to THIS attempt: set once the container is known
-        to be up (the base's ``_prepare_live_session`` ran first), and dropped
-        in a ``finally`` whether the command succeeded, failed, or never
-        reached a shell. An attempt that dies before its channel opens must
-        leave nothing behind, because the next thing to open the channel may
-        be ``send``/``expect``, which take no ``user`` and so cannot correct a
-        stale one — the residue would open the channel as a user this caller
-        never successfully obtained and then refuse every plain ``run()``
-        against it.
+        Raises:
+            NotImplementedError: *sudo* and *user* are both given.
         """
-        effective = self._effective_user(user)
-        if self._run_channel_is_bound and effective != self._bound_run_user:
-            raise RuntimeError(
-                f"{self.name}: the persistent run channel is bound to user "
-                f"{self._bound_run_user!r} and this call asked for {effective!r} — "
-                f"close() or rebuild_connections() to rebind"
-            )
-        self._pending_run_user = user
+        return _container_identity(verb="run", host=self.name, sudo=sudo, user=user)
+
+    @override
+    def _run_session_mgr(self, user: "str | None") -> SessionManager:
+        """Return the manager of the identity this ``run`` runs as (:meth:`_effective_user`).
+
+        Each identity's channel opens with its own ``docker exec -u`` on
+        first use and is kept, so ``run(user="a")`` then ``run(user="b")``
+        holds two channels, each with its own working directory and
+        environment. ``send`` and ``expect`` stay on the default identity's.
+        """
+        return self._identity_session_mgr(self._effective_user(user))
+
+    @override
+    def _ambient_user(self) -> "str | None":
+        """Return the user an enclosing ``as_user()`` on this container chose, or ``None``.
+
+        What lets ``exec`` inside ``async with container.as_user(X)`` run as
+        ``X``, as ``run`` does there.
+        """
+        return self._scoped_user()
+
+    @property
+    @override
+    def current_user(self) -> str:
+        """The user this container's calls run as right now; ``""`` for the image's ``USER``.
+
+        An enclosing ``as_user()``'s user, else the default identity's
+        (:meth:`switch_user`'s, else the declared :attr:`user`).
+        """
+        scoped = self._scoped_user()
+        return scoped if scoped is not None else self._live_session_mgr().current_user
+
+    @override
+    def _acting_user(self, user: "str | None") -> str:
+        """Return *user*, else :attr:`current_user`: who a command runs as."""
+        return user or self.current_user
+
+    @override
+    async def switch_user(
+        self, *, user: str = "", password: "str | SecretStr | None" = None
+    ) -> None:
+        """Make *user* (default root) this container's default identity, typing nothing.
+
+        ``run``, ``send``, ``expect``, ``exec``, ``login``, ``put`` and
+        ``open_session`` that name no user then run as *user*, on its own
+        channel (``docker exec -u``), until :meth:`~otto.host.host.BaseHost.close` or
+        :meth:`~otto.host.host.BaseHost.rebuild_connections` puts the declared
+        :attr:`user` back.
+        Channels already open keep the user they opened as.
+
+        Raises:
+            ValueError: *password* is given: a container uses none.
+        """
+        _refuse_a_password(self.name, "switch_user", password)
+        identity = user or ROOT_LOGIN
+        _validate_user(identity)
+        self._identity_session_mgr(identity)  # claims the loop: a rebuild there resets first
+        self._make_default(identity)
+
+    def _make_default(self, switched: "str | None") -> None:
+        """Make *switched* the default identity (``None``: follow :attr:`user`)."""
+        self._switched_user = switched
+        self._follow_default()
+
+    @override
+    def _release_failed_session_mgr(self, mgr: SessionManager) -> None:
+        """Drop *mgr* when it holds no session and is not the default's: its open failed.
+
+        An unknown user's ``docker exec -u`` ends at once, so its manager
+        never held a session; dropping it leaves nothing registered for that
+        user. A manager holding any session, live or dead, is kept for
+        :meth:`~otto.host.host.BaseHost.close`.
+        """
+        if mgr is self._session_mgr or not mgr._holds_no_session:  # noqa: SLF001 — intra-package: the host's own manager
+            return
+        for identity, held in list(self._identity_mgrs.items()):
+            if held is mgr:
+                del self._identity_mgrs[identity]
+
+    @override
+    @asynccontextmanager
+    async def as_user(
+        self, *, user: str = ROOT_LOGIN, password: "str | SecretStr | None" = None
+    ) -> AsyncGenerator["DockerContainerHost", None]:
+        """Run a block's calls on this container as *user*, typing nothing.
+
+        Inside the block ``run`` uses *user*'s own channel, and ``exec``,
+        ``login``, ``put`` and ``open_session`` pass ``-u <user>``, unless a
+        call names its own user. The choice is task-local and nests: the
+        previous one is back when the block exits.
+
+        Raises:
+            ValueError: *password* is given: a container uses none.
+        """
+        _refuse_a_password(self.name, "as_user", password)
+        identity = user or ROOT_LOGIN
+        _validate_user(identity)
+        previous = _SCOPED_USERS.get()
+        scoped = dict(previous)
+        scoped[self._scope_key] = identity
+        token = _SCOPED_USERS.set(MappingProxyType(scoped))
         try:
-            yield
+            yield self
         finally:
-            self._pending_run_user = None
+            try:
+                _SCOPED_USERS.reset(token)
+            except ValueError:
+                # Left in another context than the one it was entered in
+                # (a generator finalized elsewhere): put the previous one back.
+                _SCOPED_USERS.set(previous)
+
+    @override
+    async def _open_session(
+        self, name: str, *, user: "str | None" = None, terminal: "bool | None"
+    ) -> HostSession:
+        """Open *name* on the channel of the identity it runs as; see :meth:`open_session`.
+
+        The identity is *user*, else an enclosing ``as_user()``'s, else the
+        default one. A name is one session per host, whichever identity
+        holds it: a name live on any of this container's channels is refused.
+        """
+        if user is not None:
+            _validate_user(user)
+        self._refuse_terminal(terminal, verb="open_session")
+        identity = self._effective_user(user)
+        if is_dry_run():
+            return self._dry_run_session(name, user=identity)
+        await self._prepare_live_session()
+        mgr = self._identity_session_mgr(identity)
+        self._refuse_a_name_held_elsewhere(name, mgr)
+        try:
+            session = await mgr.open_session(name=name, **_terminal_choice(terminal))
+        except BaseException:
+            self._release_failed_session_mgr(mgr)
+            raise
+        try:
+            # Checked again: an open of the name for another identity may have
+            # run while this one connected.
+            self._refuse_a_name_held_elsewhere(name, mgr)
+        except SessionNameInUseError:
+            await session.close()
+            raise
+        return session
+
+    def _refuse_a_name_held_elsewhere(self, name: str, mgr: SessionManager) -> None:
+        """Refuse *name* when a live session of it is on another identity's manager.
+
+        Raises:
+            ~otto.host.errors.SessionNameInUseError: one is.
+        """
+        for other in self._identity_mgrs.values():
+            if other is not mgr:
+                other._claim_name(name)  # noqa: SLF001 — the manager's own name check
 
     @override
     async def _prepare_live_session(self) -> None:
@@ -1352,9 +1541,10 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
     async def run_login(self, *, user: "str | None" = None, force: bool = False) -> None:
         """Open an interactive shell inside the container via the parent's SSH conn.
 
-        ``user`` lands the shell as that identity (``docker exec -u``); the
-        declared per-service default applies when the call names none, and
-        the image's ``USER`` when neither is set. ``force`` is a console
+        ``user`` lands the shell as that identity (``docker exec -u``); when
+        the call names none, an enclosing ``as_user()``'s user applies, else
+        the default identity (a ``switch_user()``'s, else the declared
+        per-service user), and the image's ``USER`` when none is set. ``force`` is a console
         reset, and a container has no console: it raises :exc:`ValueError`
         before anything else runs.
         """
@@ -1758,17 +1948,16 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         loop other than the one its managers last served claims it). The container
         host doesn't own any raw transport (the parent does), but its
         ``_session_mgr`` may hold a ``ShellSession`` whose ``asyncssh``
-        process is bound to the old loop. Replacing the manager forces lazy
+        process is bound to the old loop. Replacing the managers forces lazy
         re-opens against the parent's SSH connection, which the parent
         claims (and rebuilds, if stale) on the same loop. ``_ensure_lock``
         is replaced too, for the same reason.
 
-        The run channel's user binding goes with the channel — a fresh
-        manager opens a fresh ``docker exec``, so the next ``run()`` is free
-        to name any user.
+        Every identity's manager is dropped, and the default identity goes
+        back to the declared :attr:`user`: a ``switch_user()`` ends here.
         """
-        self._session_mgr = self._build_session_mgr()
-        self._forget_run_channel_binding()
+        self._identity_mgrs = {}
+        self._make_default(None)
         # A lock binds to the loop that first contends it; a rebuild is how
         # a host moves to a fresh loop, so it starts a fresh lock.
         self._ensure_lock = asyncio.Lock()
@@ -1779,27 +1968,60 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
 
     @override
     async def _close(self) -> None:
-        """Tear down the persistent session.
+        """Tear down every identity's persistent sessions.
 
         The parent's underlying connection is owned by the parent and is not
         closed here — but this host *must* close before its parent so the
-        session's docker exec channel can drain cleanly.
+        sessions' docker exec channels can drain cleanly.
 
-        Clearing the run channel's user binding is part of the teardown: the
-        next ``run()`` reopens a channel and may bind a different user. It
-        happens in a ``finally`` because a teardown that fails half-way still
-        leaves no channel this host may claim to know the user of — the
-        alternative is a raising ``close()`` that also poisons every later
-        ``run(user=...)`` with a refusal. A close that finishes after the host
-        reconnected (a rebuild or an abandonment since it started) leaves the
-        binding alone: it belongs to the new channel.
+        Each identity's manager is closed on its own, so one that fails does
+        not keep the others open; the first failure is raised after all were
+        tried. Only a manager whose close finished is let go: one whose close
+        raised or was cancelled, and one a concurrent call added meanwhile,
+        stay registered, so a later ``close()`` closes them. The default
+        identity is the declared :attr:`user` again either way — in a
+        ``finally``, so a close that fails half-way still ends every
+        ``switch_user()``. A close that finishes after the host reconnected
+        (a rebuild or an abandonment since it started) leaves the new
+        managers alone. After a cancelled close the managers it kept are
+        closed only by an explicit second ``close()``: the host is unowned and
+        unregistered all the same, so no loop's cleanup closes them.
         """
-        generation, session_mgr = self._generation, self._session_mgr
+        generation = self._generation
+        # The default manager first, then every other identity's, each once.
+        managers = list(dict.fromkeys([self._session_mgr, *self._identity_mgrs.values()]))
+        closed: list[SessionManager] = []
+        failure: Exception | None = None
         try:
-            await session_mgr.close_all()
+            for mgr in managers:
+                try:
+                    await mgr.close_all()
+                except Exception as exc:  # noqa: BLE001, PERF203 — one manager never keeps the rest open; the first failure is raised below
+                    failure = failure or exc
+                else:
+                    closed.append(mgr)
         finally:
-            if self._generation == generation:  # a later channel's binding is not this close's
-                self._forget_run_channel_binding()
+            if self._generation == generation:  # a later connection's managers are not this close's
+                self._forget_closed(closed)
+        if failure is not None:
+            raise failure
+
+    def _forget_closed(self, closed: "list[SessionManager]") -> None:
+        """Let go of the *closed* managers, keep the rest, and make the declared user the default.
+
+        The declared user's manager is kept even when closed: a closed
+        manager opens afresh on its next use. So is a closed one a concurrent
+        call opened a session on again (or is opening one) while a later
+        manager drained.
+        """
+        for identity, mgr in list(self._identity_mgrs.items()):
+            if (
+                identity != self.user
+                and any(mgr is done for done in closed)
+                and mgr._holds_no_session  # noqa: SLF001 — intra-package: the host's own manager
+            ):
+                del self._identity_mgrs[identity]
+        self._make_default(None)
 
 
 __all__ = ["DockerContainerHost"]
