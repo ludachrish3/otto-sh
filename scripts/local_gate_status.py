@@ -57,6 +57,11 @@ _DESCRIPTION_RE = re.compile(
 _UNPARSABLE = "gh returned unparsable JSON"
 _RUN_FIELDS = "databaseId,status,conclusion,url,createdAt"
 _REMEDY = "run make gate-tip on this head, then make gate-status"
+_QUEUED = (
+    "the gate may still be waiting for the bed, which serves every branch"
+    " (make bed-status names the run that holds it); once it is green, make gate-status"
+    " re-runs this check and the certificates after it"
+)
 
 
 @dataclass(frozen=True)
@@ -235,7 +240,7 @@ def await_status(
     """``[]`` when *sha* carries a ``local-gate`` success matching *want*, else the remedy lines.
 
     A read that fails (``head_status`` raises ``GateError``) is retried at the next poll, so
-    one 502 does not end a draft's long wait; :data:`READ_FAILURES_IN_A_ROW` failures in a
+    one 502 does not end the wait; :data:`READ_FAILURES_IN_A_ROW` failures in a
     row, or a failure on the last poll, raise it: an unreadable status never reads as
     "nobody gated".
     """
@@ -263,6 +268,7 @@ def await_status(
     if not found:
         return [
             f"gate-admission: no local-gate success on {sha[:12]} after {timeout_s:g}s",
+            _QUEUED,
             _REMEDY,
         ]
     differing = _mismatches(found[-1], want)

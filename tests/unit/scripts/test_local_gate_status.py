@@ -204,10 +204,12 @@ def test_await_polls_an_absent_status_then_gives_the_remedy():
     assert clock.slept == [10, 10]
     assert len(gh.calls) == 3
     assert lines[0] == f"gate-admission: no local-gate success on {SHA[:12]} after 20s"
+    assert "make bed-status" in lines[1]
+    assert lines[-1] == "run make gate-tip on this head, then make gate-status"
 
 
 def test_await_retries_a_failed_read_and_still_finds_the_status():
-    """One transient failure (a 502, a timeout) must not end a draft's 100-minute wait."""
+    """One transient failure (a 502, a timeout) must not end the wait."""
     d = _desc()
     body = json.dumps(
         {
