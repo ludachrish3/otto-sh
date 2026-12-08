@@ -38,6 +38,18 @@ def test_boots_without_pageerrors_and_shows_report_title(page: Page, report_dir:
     expect(page.locator("h1")).to_have_text("otto example product")
 
 
+def test_index_html_opened_directly_lands_on_the_coverage_root(
+    page: Page, report_dir: Path
+) -> None:
+    """#1838: the report opened from a file browser has no fragment at all; it
+    lands on the root directory page (address ``#/coverage``), never on the
+    "Not found" placeholder."""
+    page.goto((report_dir / "index.html").as_uri())
+    expect(page.locator('[data-testid="tree-row-dir:product"]')).to_be_visible()
+    expect(page.locator('[data-testid="not-found"]')).to_have_count(0)
+    assert page.url.endswith("index.html#/coverage")
+
+
 def test_tier_columns_render_in_tier_order(page: Page, report_dir: Path) -> None:
     _goto(page, report_dir)
     expect(page.locator('[data-testid="tree-row-dir:product"]')).to_be_visible()

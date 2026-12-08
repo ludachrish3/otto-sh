@@ -149,6 +149,27 @@ describe("App (Task 3 chrome wiring)", () => {
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Tickets");
   });
 
+  // #1838: opening the report's index.html from a file browser gives an empty
+  // fragment, which useHashLocation reads as "/". It used to fall through to
+  // NotFoundPlaceholder; it lands on the coverage root, rewriting the entry in
+  // place so Back does not return to an empty page.
+  it("an empty hash lands on the coverage root, replacing the history entry", () => {
+    window.location.hash = "";
+    const entries = window.history.length;
+    render(<App />);
+    expect(screen.getByTestId("directory-tree")).toBeTruthy();
+    expect(screen.queryByTestId("not-found")).toBeNull();
+    expect(window.location.hash).toBe("#/coverage");
+    expect(window.history.length).toBe(entries);
+  });
+
+  it("a hash holding only a query lands on the coverage root and keeps the query", () => {
+    window.location.hash = "#?x=1";
+    render(<App />);
+    expect(screen.getByTestId("directory-tree")).toBeTruthy();
+    expect(window.location.hash).toBe("#/coverage?x=1");
+  });
+
   it("an unknown route renders NotFoundPlaceholder without chrome", () => {
     window.location.hash = "#/nope";
     render(<App />);
