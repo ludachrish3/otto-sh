@@ -186,13 +186,25 @@ def uv_install_snippet
   SNIPPET
 end
 
+# A whole-number setting read from the environment where `vagrant` runs, or its
+# default. A bad value stops here, at parse time, naming the variable, before
+# `vagrant reload` halts a running VM that VirtualBox would then refuse to start
+# (Integer() alone takes 0, and reads "010" as octal).
+def lab_env_int(name, default)
+  raw = ENV.fetch(name, "").strip
+  return default if raw.empty?
+  value = Integer(raw, 10) rescue nil
+  return value if value && value > 0
+  abort "#{name}=#{ENV[name].inspect}: expected a whole number above 0"
+end
+
 Vagrant.configure("2") do |config|
 
   config.vm.box = "bento/ubuntu-24.04"
   # Vagrant's own default is 300 s. Nested virtualisation with several lab VMs
   # booting at once can take longer than that to reach SSH, so the wait here is
   # longer, and OTTO_LAB_BOOT_TIMEOUT changes it.
-  config.vm.boot_timeout = Integer(ENV.fetch("OTTO_LAB_BOOT_TIMEOUT", "900"))
+  config.vm.boot_timeout = lab_env_int("OTTO_LAB_BOOT_TIMEOUT", 900)
   config.hostmanager.enabled = true
   config.hostmanager.manage_host = true
   # Keep halted machines in the generated /etc/hosts block. hostmanager drops
@@ -262,9 +274,13 @@ Vagrant.configure("2") do |config|
         dev.vm.provider "virtualbox" do |vb|
             # The full test/coverage + Zephyr-build workload was thrashing swap
             # at smaller sizes; this is the heaviest VM in the fleet, so it gets
-            # the largest share.
-            vb.memory = 8192
-            vb.cpus = 4
+            # the largest share. A bigger host can give dev more: the hostless
+            # lanes on pytest's `-n auto` size their xdist workers from dev's CPU
+            # count (the bed lanes run the Makefile's BED_WORKERS whatever it is).
+            # Both apply when dev boots: a cold `vagrant up`, or `vagrant reload
+            # dev` if it runs.
+            vb.memory = lab_env_int("OTTO_DEV_MEMORY", 8192)
+            vb.cpus = lab_env_int("OTTO_DEV_CPUS", 4)
         end
 
         # Set the hostname for the host machine
@@ -1527,9 +1543,9 @@ EOF
         playground.vm.provider "virtualbox" do |vb|
             # Zephyr SDK builds + docker workloads need more than a bare
             # 2 cpu / 1 GB box could support, so this is bumped modestly —
-            # still well under the dev VM's 4 cpu / 4096 MB, which is sized
-            # for the full multi-version Zephyr matrix plus the dashboard
-            # e2e browser suite (neither of which run on this VM).
+            # still well under the dev VM, which is sized for the full
+            # multi-version Zephyr matrix plus the dashboard e2e browser
+            # suite (neither of which run on this VM).
             vb.memory = 2048
             vb.cpus = 2
         end

@@ -99,6 +99,27 @@ vagrant ssh                             # connect to dev (the default)
 Develop and test from the `dev` VM — integration and end-to-end tests
 assume connectivity to the test hosts.
 
+`dev` gets 4 CPUs and 8 GB by default. On a bigger host, give it more with
+`OTTO_DEV_CPUS` and `OTTO_DEV_MEMORY` (MB), set where you run `vagrant`; they
+apply when dev boots, so run `vagrant reload dev` if it is already up. More
+CPUs speed up the hostless lanes, which run one xdist worker per dev CPU
+(pytest's `-n auto`): unit runs, `make coverage-hostless`, nox's hostless
+sessions. They do not change the lanes that hold the bed lease, which run a
+fixed number of workers sized to the lab's host pool ([the bed
+lease](#the-bed-lease)). `make quick` stays capped at 4 workers and the
+dashboard lane at 2. Every worker is a process of its own, so raise memory
+along with the CPUs, and keep both within what the host can spare beside the
+lab VMs you run with it:
+
+```bash
+OTTO_DEV_CPUS=12 OTTO_DEV_MEMORY=12288 vagrant reload dev                   # POSIX shells
+$env:OTTO_DEV_CPUS=12; $env:OTTO_DEV_MEMORY=12288; vagrant reload dev       # PowerShell
+```
+
+To keep the size for every later `vagrant up` and `vagrant reload`, set them in
+your shell profile, or on Windows with `setx`, which reaches only the shells
+opened after it.
+
 Each VM gets 900 s to come up before `vagrant up` gives up on it, more than
 Vagrant's own 300 s, because several VMs booting at once (especially on a host
 that is itself a VM) can take longer than that to reach SSH. Set `OTTO_LAB_BOOT_TIMEOUT` (seconds) to change
@@ -1471,6 +1492,20 @@ bed-lease: tech1 is held by vagrant@otto ('gate-tip', pid 4242, since 2026-11-01
 Set `BED_LEASE_WAIT=<seconds>` to queue behind it instead (the lane polls every
 5 s and starts the moment the bed frees). `make bed-status` shows the same
 record, `free` when nobody holds it.
+
+A lane that holds the lease runs its parallel leg on `BED_WORKERS` xdist
+workers (5), never on dev's CPU count: the three hosts of the Unix pool the
+tests lease from (`UNIX_POOL` in `tests/_fixtures/_host_pool.py`) plus two for
+the work that leases none. A test that leases a pool host in its body waits
+for it inside its own 180 s timeout, so workers beyond what the bed can serve
+only queue on the pool's locks. At 12 vCPUs, `coverage-bed`'s old CPU-sized
+`-n 13` timed its test2 tests out (#1727). The count covers the hostless tests
+that such a lane's own legs run (`make coverage`, `coverage-integration`,
+`repeat`, the `nox` lanes). Hostless lanes keep `-n auto`, one worker per CPU, and `quick`
+keeps its own cap of 4. The Makefile comment above `BED_WORKERS` has the
+measurements. Override it on the command line, as in
+`make conformance-bed BED_WORKERS=3`, or `COVERAGE_WORKERS=N` for `make
+coverage` and `coverage-bed` alone. An exported value of either is ignored.
 
 The lease budgets belong to `make gate-tip`, not its lanes: it spends
 `BED_LEASE_WAIT` (above) once when it takes the lease, its `BED_LEASE_TTL`
@@ -3087,7 +3122,8 @@ numbers and not from memory. A
 `started` and `finished` (UTC), `elapsed_s` (whole seconds of elapsed time,
 monotonic clock), `interpreter` (the Python `gate_tip.py` itself ran under, the project venv;
 a lane's own interpreters are the lane's business), `nproc` (the CPUs the
-lane may run on, what `nproc(1)` prints and what `COVERAGE_WORKERS` reads)
+lane may run on, what `nproc(1)` prints; a bed lane's worker count does not
+follow it, see [the bed lease](#the-bed-lease))
 and `junit` (the reports under `reports/junit/` the lane wrote: those new or
 rewritten between the lane's start and its end). A red marker carries the
 same object. A promoted stamp carries none: the lane did not run on that
