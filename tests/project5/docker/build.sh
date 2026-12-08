@@ -42,8 +42,8 @@ gcc --coverage -static -O0 -g -o "$HERE/build-bind/product" "$SRC/main.c" "$SRC/
 gcc --coverage -O0 -g -o "$HERE/build-unit/test_math_ops" \
     "$HERE/unit/test_math_ops.c" "$SRC/math_ops.c"
 
-docker build -q -t otto-cov-demo:e2e -f "$HERE/Dockerfile" "$BUILD" >/dev/null
-docker save -o "$HERE/otto-cov-demo.tar" otto-cov-demo:e2e
+"$HERE/../../_fixtures/docker_build_save.sh" otto-cov-demo:e2e "$HERE/otto-cov-demo.tar" \
+    -f "$HERE/Dockerfile" "$BUILD"
 gcno_count=$(find "$BUILD" -maxdepth 1 -name '*.gcno' | wc -l)
 if [ "$gcno_count" -eq 0 ]; then
     echo "no .gcno beside $BUILD/product: --coverage gcc build produced none (wrong compiler," \
