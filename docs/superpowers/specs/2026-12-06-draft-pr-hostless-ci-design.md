@@ -96,8 +96,8 @@ On a draft, the lanes run at once, and the certificates wait for
 `gate-admission`. It waits five minutes, like on any pull request, so on a
 draft it usually fails first and the certificates go red. Each certificate's
 first step then writes an annotation (the workflow's `GATE_UNMET`) saying that
-the red waits only for the gate and that each lane's own `-lane` check shows
-the lane's result. Once a green `make gate-tip` posts the status on the pushed
+the red waits only for the gate and that each lane's own check (a `-lane` job or a
+hostless leg) shows the lane's result. Once a green `make gate-tip` posts the status on the pushed
 head, `make gate-status` re-runs `gate-admission`, which re-runs the
 certificates and no lane.
 
@@ -146,7 +146,7 @@ lanes still owed. `make gate-status` never reads the variable: posting
 one line after the `--no-verify` line:
 
 ```text
-a draft pull request's branch may push before its gate: GATE_DRAFT_PUSH=1 git push (CI runs its hostless jobs; gate-admission waits for make gate-tip, then make gate-status)
+a draft pull request's branch may push before its gate: GATE_DRAFT_PUSH=1 git push (CI runs its hostless jobs; gate-admission stays unmet until make gate-tip, then make gate-status)
 ```
 
 ### `make land-draft`

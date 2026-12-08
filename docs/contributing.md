@@ -686,7 +686,8 @@ gh pr ready         # once gate-admission and the hostless checks are green
   usually takes longer, since it queues for the one bed behind other
   branches' gates, so `gate-admission` fails and the certificates go red,
   each with an annotation saying it waits only for the gate. Each lane's own
-  `-lane` check shows that lane's result meanwhile. Once `make gate-tip` is
+  check (`docs-lane`, `tests_hostless_unit-3.10`) shows that lane's result
+  meanwhile. Once `make gate-tip` is
   green, `make gate-status` re-runs `gate-admission` with the certificates,
   never a lane. GitHub re-runs jobs only in a finished run, so while the
   lanes still run that re-run is refused; run `make gate-status` again once
@@ -1254,7 +1255,7 @@ gate-tip: refusing refs/heads/ssh-retry (3f9a1c2d4e5b) — its gate is not stamp
   make coverage-bed: no stamp
 run: make gate-tip   (on commit 3f9a1c2d4e5b), then push again.
 git push --no-verify skips this check; the local-gate status then stays absent and gate-admission, which every required check needs, refuses the head.
-a draft pull request's branch may push before its gate: GATE_DRAFT_PUSH=1 git push (CI runs its hostless jobs; gate-admission waits for make gate-tip, then make gate-status)
+a draft pull request's branch may push before its gate: GATE_DRAFT_PUSH=1 git push (CI runs its hostless jobs; gate-admission stays unmet until make gate-tip, then make gate-status)
 ```
 
 Each lane's reason is one of `no stamp`, `the lane went red on this tree (…)`, `unreadable stamp`, `command mismatch (…)`, `stamped for tree …, which differs from the tip's (…)` or `stamped for a different path list (…)`; the last is the moved-`main` case below. `make gate-status` refuses with the same lines, `gate-status: refusing HEAD …`.

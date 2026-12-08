@@ -1562,7 +1562,8 @@ DRAFT_PUSH_ENV = "GATE_DRAFT_PUSH"
 
 DRAFT_PUSH_HINT = (
     f"a draft pull request's branch may push before its gate: {DRAFT_PUSH_ENV}=1 git push "
-    "(CI runs its hostless jobs; gate-admission waits for make gate-tip, then make gate-status)"
+    "(CI runs its hostless jobs; gate-admission stays unmet until make gate-tip, "
+    "then make gate-status)"
 )
 
 
