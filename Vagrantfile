@@ -451,11 +451,17 @@ Vagrant.configure("2") do |config|
             #   gcc-11 clang llvm   the kmodcov reader tests build otto_kmodcov
             #                       with a gcc before 12 and with clang, and
             #                       read the result with each one's gcov
+            #   gcc-9 ... gcc-14    the gcov differential tests build their
+            #   g++-13              sample with each gcc in their COMPILERS
+            #                       (tests/integration/cov/
+            #                       test_gcov_differential.py), clang++ with
+            #                       g++-13's headers; a unit guard pins it
             #   libgtest-dev        the GoogleTest product of the hierarchical
             #                       coverage e2e
             # Kept apart from the list above so each failure names what it
             # stopped on; either one stops the provisioner.
-            apt-get install -y curl sshpass strace gcc-11 clang llvm libgtest-dev \
+            apt-get install -y curl sshpass strace gcc-9 gcc-10 gcc-11 gcc-12 gcc-13 g++-13 gcc-14 \
+                clang llvm libgtest-dev \
                 || { echo "dev-root: could not install the test prerequisites" >&2; exit 1; }
 
             # Kernel headers for the running kernel, which the kmod coverage
