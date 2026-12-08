@@ -34,7 +34,7 @@ console. For each product it:
 3. writes a `capture.json`, anchored to the commit you are on
    (`base_commit`), into `cov/<host_id>/<product>/` under the command's output
    directory ({ref}`the run tree <run-tree>`). The raw `.gcda` files and the
-   `.info` tracefiles lcov made from them stay beside it for debugging.
+   `.info` tracefiles otto captured from them stay beside it for debugging.
 
 Before it contacts a host, `otto cov get` runs the
 [reservation gate](../reservation/index.md).

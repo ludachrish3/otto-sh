@@ -324,15 +324,13 @@ compiler major version but never a target. Name it in the host entry's
     "board": "arm-board",
     "toolchain": {
         "sysroot": "/opt/arm-toolchain",
-        "gcov": "bin/arm-linux-gnueabihf-gcov",
-        "lcov": "/usr/bin/lcov"
+        "gcov": "bin/arm-linux-gnueabihf-gcov"
     }
 }
 ```
 
-`gcov` is relative to `sysroot` unless it is absolute. `lcov` runs on the otto
-host, so point it at the otto host's own copy rather than a path in the
-sysroot.
+`gcov` is relative to `sysroot` unless it is absolute. It is the only
+coverage tool otto runs.
 
 (coverage-gcc-stamp-guard)=
 ## Stale deploys: the rebuilt-notes mismatch and the `.gcno` stamp guard

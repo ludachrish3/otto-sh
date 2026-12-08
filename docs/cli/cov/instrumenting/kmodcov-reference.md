@@ -227,24 +227,12 @@ A clang build records the inlined kernel-header records differently. clang's
 `.gcno` file records no compilation directory, or a placeholder otto ignores
 (GCC 9 and later record it), so those records are relative to the kernel tree,
 and the reporting machine usually has no such file. That does not fail the
-capture: otto runs every capture with `--ignore-errors source`, so a missing
+capture: gcov reads the counters from the notes and data files, so a missing
 source file is never an error. Each header path otto cannot place in the
 project is logged, at INFO when no project file shares its name (the usual
 case for a kernel header), and as a warning when a project file of that name
 exists but its path does not match. Those records are kernel headers, never
-the module's own files.
-
-If you have the kernel tree on the reporting machine, let lcov resolve them
-with `--base-directory` in the host's `toolchain.lcov_args`
-({doc}`../../../configuration/lab/coverage-toolchain`):
-
-```json
-{
-    "toolchain": {
-        "lcov_args": ["--base-directory", "/usr/src/linux-6.8"]
-    }
-}
-```
+the module's own files, and they need no setting.
 
 ## Kernel versions
 

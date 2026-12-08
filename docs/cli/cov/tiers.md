@@ -63,7 +63,7 @@ color = "orange"
 | `precedence` | all | An integer; the lower number wins the row coloring when several tiers cover the same line. Required. |
 | `color` | all | A CSS color name or `#RRGGBB` hex, checked when settings load. Defaults to the kind's color: `e2e` green, `unit` yellow, `manual` orange. |
 | `products` | `unit` only | A `[coverage.tiers.<name>.products]` sub-table of `<product> = [<dirs>]`: the build directories swept for `.gcda` at report time, relative to the project root ({doc}`../../configuration/settings`). An entry may be a glob pattern ({ref}`coverage-unit-globs`). Each view is swept separately, counts only the sources of the product it is named after, and becomes its own run tagged with that product ({ref}`coverage-unit-views`). A unit build directory is declared once, in one view ({ref}`coverage-unit-one-place`). Keys follow {ref}`the product-name rule <run-tree>`. |
-| `toolchain` | `unit` only | A `[coverage.tiers.<name>.toolchain]` sub-table naming the tools the tier's captures run (`coverage_tool`, `lcov`, `lcov_args`). Unset, the build's own stamps and `PATH` choose them ({ref}`coverage-unit-toolchain`). |
+| `toolchain` | `unit` only | A `[coverage.tiers.<name>.toolchain]` sub-table naming the counter reader the tier's captures run (`coverage_tool`). Unset, the build's own stamps and `PATH` choose it ({ref}`coverage-unit-toolchain`). |
 | `max_age` | `manual` only | `"<days>d"`, for example `"180d"`. Turns on the *aging* flag ({ref}`coverage-validity`). Off by default. |
 
 A field on the wrong kind is refused when settings load: a `products`
@@ -97,8 +97,8 @@ A settings file with no `[coverage.tiers]` table gets one implicit tier,
 ## The unit tier
 
 A `unit`-kind tier runs nothing on the lab. `otto cov report` sweeps its
-views' build directories on this machine at report time, so you need no lcov
-command and no `--tier unit=...` flag. A unit test binary writes each object's
+views' build directories on this machine at report time, so you need no
+`--tier unit=...` flag. A unit test binary writes each object's
 `.gcda` beside that object's `.gcno`, wherever the object was built, so a
 library's counters land in the library's own object directory, not the test
 binary's; one of the tier's views must reach that directory. The counters add
@@ -188,7 +188,7 @@ ones.
 
 **A unit build directory is declared once, under the product it tests.**
 Every view is swept on its own, and a sweep includes the directories under it
-(lcov's `-d` recurses). With `app = ["build"]` beside `tool = ["build/tool"]`,
+(the sweep reaches every subdirectory). With `app = ["build"]` beside `tool = ["build/tool"]`,
 every counter in `build/tool` would be captured twice and every hit on it
 counted double. So the report refuses a tier in which one unit directory,
 once patterns are expanded, equals or sits inside a directory of another
@@ -263,7 +263,7 @@ sources from notes that describe the second build, not the product.
 A unit build compiles your products' sources and your test code side by side:
 test bodies, mocks, GoogleTest. The unit report counts only **product
 sources**, the files some product of the project is built from. Test code
-never reaches the report, and lcov's `geninfo` never processes it.
+never reaches the report, and gcov never reads it.
 
 **Which products.** A view counts the sources of the product it is named
 after, a product of the project in the active lab (`--lab`). A view named for
@@ -293,12 +293,11 @@ alone. The scan skips the virtual and runtime top-level directories (`/proc`,
 directories (`/.name`), so a product binary installed only there is reported
 as not instrumented. Install it elsewhere in the image.
 
-**Two passes.** otto reads the notes under each build directory and hands
-lcov one `--include` pattern per product source it found there, so no other
-file is processed. GoogleTest's `TEST()` bodies, which lcov 2 can reject, are
-never read. A pattern matches the end of a path (`*/src/add.c`), so it could
-also let `tests/src/add.c` through; the second pass keeps exactly the
-captured files that are product sources.
+**Two passes.** otto reads the notes under each build directory and gives
+gcov only the data files whose notes name a product source, so a test-only
+object is never read. An object can still name a file that is no product
+source, such as a header of the test framework; the second pass keeps exactly
+the captured files that are product sources.
 
 **Limits.** The filter decides per file, not per function:
 
@@ -397,7 +396,7 @@ count shows it.
 #### The unit toolchain
 
 The unit capture runs on the machine otto runs on, over build trees no lab
-host owns, so its tools are a setting of the tier itself: the optional
+host owns, so its reader is a setting of the tier itself: the optional
 `toolchain` sub-table, one setting for every directory of the tier, in every
 `products` view:
 
@@ -410,40 +409,28 @@ coverage_tool = "gcov-12"     # reads the build's .gcda counters: gcov, gcov-12,
 | Field | Meaning |
 | --- | --- |
 | `coverage_tool` | The executable that reads the build's counters: a gcc `gcov` of any version or cross prefix, an `llvm-cov` (name the binary, `llvm-cov` or `llvm-cov-<N>`, and otto adds its `gcov` subcommand), or a wrapper script of your own. |
-| `lcov` | The `lcov` this tier's captures run. |
-| `lcov_args` | Extra arguments appended to this tier's capture command, one argument per entry. A clang build's settings for real branch counts and for C++ end-line errors are in {ref}`coverage-clang-branch-counts`. |
 
-Every field is optional, and an empty table is the same as none.
+The field is optional, and an empty table is the same as none.
 
 - **Names and paths.** A value without a `/` is a command looked up on
   `PATH`; one with a `/` is a path, with `~` expanded and a relative one
   anchored at the project root, as a view's directories are. So `./gcov` is
   the project's own file and `gcov` is the one on `PATH`. This is not a
-  host's `toolchain` ({ref}`per-host-toolchain`), whose `gcov` and `lcov` are
-  paths under its `sysroot`: a copied `lcov = "usr/bin/lcov"` would here name
-  a file under the project root.
-- **One plain word.** `coverage_tool` and `lcov` must each be one word, with
-  no white space and no shell metacharacter, because lcov runs the reader
-  through a shell of its own. Name the `llvm-cov` binary alone, never
-  `"llvm-cov gcov"`.
-- **One argument per entry.** Each `lcov_args` entry is one argument (not
-  empty, no white space or control character), and otto quotes it, so a glob
-  such as `["--exclude", "*/tests/*"]` reaches lcov as written.
+  host's `toolchain` ({ref}`per-host-toolchain`), whose `gcov` is a path
+  under its `sysroot`: a copied `coverage_tool = "usr/bin/gcov"` would here
+  name a file under the project root.
+- **The binary alone.** A path may hold white space. Name the `llvm-cov`
+  binary alone, never `"llvm-cov gcov"`.
 
 Settings refuse a bad value when they load, naming
 `coverage.tiers.<tier>.toolchain.<field>`. Whether a tool exists is checked
 only when a report runs, so a missing one never breaks `otto run`.
 
-Each directory's tools resolve before the report touches its output
-directory, field by field:
-
-1. **`coverage_tool`**: the configured one; else the build's own gcov stamp
-   chooses, by the same rule as a product's counters
-   ({ref}`coverage-gcov-resolution`), with the tier's `toolchain` in place of
-   the host record and each tool from `PATH`. Setting only `lcov_args` keeps
-   that choice.
-2. **`lcov`**: the configured one; else `lcov` from `PATH`.
-3. **`lcov_args`**: the configured ones; else none.
+Each directory's reader resolves before the report touches its output
+directory: the configured `coverage_tool`; else the build's own gcov stamp
+chooses, by the same rule as a product's counters
+({ref}`coverage-gcov-resolution`), with the tier's `toolchain` in place of
+the host record and the tool from `PATH`.
 
 The stamps are read from the notes of every kept source. A directory whose
 notes need two readers (llvm-cov's stamps and a gcc's, or two gcc majors) is
@@ -451,8 +438,8 @@ refused whatever the setting, since no single reader decodes both: build
 them into separate directories. A configured `coverage_tool` whose name
 proves it cannot read one of the stamps is refused too: an `llvm-cov` over a
 gcc stamp, or a `gcov`, `gcov-<N>`, `<triplet>-gcov` or `<triplet>-gcov-<N>`
-over `402*` or `408*` notes. lcov would report an `llvm-cov` run over gcc
-data as a success with nothing in it. A GNU gcov over `B11*` notes passes
+over `402*` or `408*` notes. An `llvm-cov` run over gcc data can report
+success with nothing in it. A GNU gcov over `B11*` notes passes
 ({ref}`coverage-gcov-resolution`). Any other name passes: a wrapper script,
 or any name containing `llvm` such as the usual clang wrapper `llvm-gcov`.
 A capture that still records nothing for a directory that keeps product
@@ -470,13 +457,11 @@ paths are printed absolute; `<project>` below is the project root:
 | The error says | What happened | What to do | Exit |
 | --- | --- | --- | --- |
 | *coverage.tiers.unit.toolchain.coverage_tool = 'gcov-12': no `gcov-12` command is on PATH* (or *… is not an executable file*) | A configured tool cannot be found. This is checked for every unit tier, even one whose directories are all skipped. | Install it, or correct the setting. | `2` |
-| *coverage.tiers.unit.toolchain.coverage_tool = 'gcov-12' resolves to /opt/my tools/gcov-12, which lcov cannot run: …* | The configured tool's resolved path holds white space or a shell metacharacter. | Install it at a plain path, or name one. | `2` |
 | *coverage.tiers.unit.toolchain.coverage_tool = 'llvm-cov' cannot read \<project\>/build/tests: an llvm-cov reads only gcov stamps 402\*/408\*/B11\*, …* | The configured reader's name contradicts the directory's stamps. | Name a reader for that stamp, or leave the setting unset. | `2` |
 | *unit tier unit/core: \<project\>/build/tests holds notes for more than one reader — …* | One directory's notes need two readers. | Build each compiler's objects into its own directory. | `2` |
-| *unit tier unit/core: capturing \<project\>/build/tests needs `lcov`, but no `lcov` is on PATH* | A default tool the data needs is missing. For another gcc major's stamp, or one of llvm-cov's, the message names `gcov-<major>` or `llvm-cov` and its package. | Install it, or set the key the message names. | `1` |
-| *unit tier unit/core: the tool found on PATH at /opt/my tools/lcov cannot be run by lcov: …* | The default tool found on `PATH` sits at a path with white space or a shell metacharacter. | Install it at a plain path, or set the key the message names. | `1` |
+| *unit tier unit/core: capturing \<project\>/build/tests needs `gcov`, but no `gcov` is on PATH* | A default tool the data needs is missing. For another gcc major's stamp, or one of llvm-cov's, the message names `gcov-<major>` or `llvm-cov` and its package. | Install it, or set the key the message names. | `1` |
 | *unit tier unit/core: the capture of \<project\>/build/tests with … recorded no source file* | The reader read nothing: another compiler's data that its name did not reveal. | Check `coverage_tool`. | `1` |
-| *unit tier unit/core: capturing \<project\>/build/tests failed; if the counter reader is the wrong one, set …* | lcov itself failed; its own first error and last lines follow. | Fix what lcov says, or name the right reader. | `1` |
+| *unit tier unit/core: capturing \<project\>/build/tests failed; if the counter reader is the wrong one, set …* | gcov failed; its first diagnostic and last lines follow, and the message ends with the file that holds its full output. | Fix what gcov says, or name the right reader. | `1` |
 
 (coverage-validity)=
 ## Staleness and aging

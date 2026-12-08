@@ -62,11 +62,11 @@ the clean gives wrong counts and no error.
 ## What the otto host needs
 
 otto reads clang's counters with `llvm-cov gcov`, so the otto host needs
-`llvm-cov` (the `llvm` package) in addition to the `lcov` prerequisite from the
+`llvm-cov` (the `llvm` package) in place of the `gcov` prerequisite from the
 main {doc}`../index` page:
 
 ```console
-$ sudo apt install llvm lcov
+$ sudo apt install llvm
 $ llvm-cov --version | head -1
 Ubuntu LLVM version 18.1.3
 ```
@@ -99,15 +99,13 @@ on the main page), in one of two ways:
   name a `gcov` of its own. Without `llvm-cov`, the report fails naming the
   `llvm` package.
 - **Explicitly.** Point the host toolchain's `gcov` at an `llvm-cov` binary.
-  otto passes the one-word `llvm-cov gcov` wrapper that
-  `lcov --gcov-tool` requires at capture time ({ref}`per-host-toolchain`):
+  otto runs it as `llvm-cov gcov` at capture time ({ref}`per-host-toolchain`):
 
   ```json
   {
       "toolchain": {
           "sysroot": "/usr/lib/llvm-18",
-          "gcov": "bin/llvm-cov",
-          "lcov": "/usr/bin/lcov"
+          "gcov": "bin/llvm-cov"
       }
   }
   ```
@@ -140,105 +138,8 @@ program never reached. Line and function counts are exact, and so is the
 branch coverage percentage; only the number of times each branch went its way
 is missing.
 
-This comes from how lcov reads `llvm-cov`. `llvm-cov gcov` can write either
-annotated `.gcov` text files or a shorter *intermediate* listing, and lcov
-asks for the listing, which says whether a branch was taken but not how often.
-Every lcov from 2.0 on does this.
-
-The two settings below go in `lcov_args`: for a lab host, in the record's
-`toolchain.lcov_args` in `lab.json`
-({doc}`../../../configuration/lab/coverage-toolchain`); for a unit tier, in its
-`toolchain` table in `.otto/settings.toml` ({ref}`coverage-unit-toolchain`).
-otto passes no setting of its own for either, so the entry is all it takes.
-
-### Real branch counts
-
-This setting makes lcov read the `.gcov` text files, which carry the counts:
-
-::::{md-tab-set}
-:::{md-tab-item} lab.json (a lab host)
-```json
-{
-  "toolchain": {
-    "lcov_args": ["--rc", "geninfo_intermediate=0"]
-  }
-}
-```
-:::
-:::{md-tab-item} settings.toml (a unit tier)
-```toml
-[coverage.tiers.unit.toolchain]
-lcov_args = ["--rc", "geninfo_intermediate=0"]
-```
-:::
-::::
-
-Use it only when both of these hold:
-
-- **The build recorded absolute source paths.** clang records a source by the
-  name it was compiled as, shortened to a relative name when the source lies
-  under the directory the compiler ran in: `clang -c foo.c` records `foo.c`,
-  and so does `clang -c "$PWD/foo.c"`. A source named by absolute path from
-  outside that directory, such as from a separate build directory, is recorded
-  whole. `strings -n 3` lists the names a notes file recorded:
-
-  ```console
-  $ strings -n 3 build/src/main.gcno
-  oncg*804
-  add
-  src/main.c
-  src/main.c
-  main
-  src/main.c
-  src/main.c
-  ```
-
-  This build ran from the project root, so `src/main.c` is relative and the
-  setting would drop it.
-- **The sources are readable at those paths** on the machine running
-  `otto cov`.
-
-When either fails, that file leaves the report without failing it: `llvm-cov`
-writes an empty report for it, and lcov skips it with one warning in the run's
-log. This is why otto leaves lcov's default alone: under it, the capture does
-not need the sources at all. Before relying on the setting, report once with
-it and once without, and compare the file count `otto cov report` logs on
-success. A lower count with the setting means a dropped file.
-
-### C++ end-line errors
-
-A clang C++ capture can fail with a `geninfo: ERROR` such as
-`function … end line N less than start line` or
-`Cannot derive function end line`, usually naming a destructor or a
-standard-library header. lcov works out where each function ends from the line
-data, and for clang's C++ output it sometimes gets that wrong. This entry in
-the same `lcov_args` turns that step off, so functions are recorded without an
-end line:
-
-```json
-{
-  "toolchain": {
-    "lcov_args": ["--rc", "derive_function_end_line=0"]
-  }
-}
-```
-
-It works with or without the text files above. To use both, put them in one
-list:
-
-```json
-{
-  "toolchain": {
-    "lcov_args": [
-      "--rc", "geninfo_intermediate=0",
-      "--rc", "derive_function_end_line=0"
-    ]
-  }
-}
-```
-
-Prefer it to `["--ignore-errors", "inconsistent"]`, which also gets the capture
-through but hides every other consistency error lcov reports.
+otto reads a clang build's counters through `llvm-cov gcov`, whose output says
+whether a branch was taken but not how often, and no setting changes that.
 
 (coverage-clang-stale-deploys)=
 ## Stale deploys
@@ -254,12 +155,12 @@ differently. otto checks the pairing itself at collection instead.
 - **The toolchain does not report a stale deploy, so otto checks the files
   directly.** When the shipped binary's code differs from the current `.gcno`
   file, `llvm-cov gcov` rejects the counters (*"file checksums do not match"*
-  or *"Invalid .gcda File!"*) but still exits 0. Through `lcov`, the affected
-  files come back with all-zero hit counts and no error text at all. So before
-  it runs `lcov`, otto checks that the 12-byte header stamps agree, and that
-  every function record in the `.gcda` file appears in the `.gcno` file: its
-  identifier and its line-number and control-flow checksums, the same three
-  values `llvm-cov` checks. The second check matters because clang's
+  or *"Invalid .gcda File!"*) but still exits 0. otto fails a capture whose
+  gcov output carries that *"Invalid .gcda File!"* line even when gcov exits 0.
+  Before it runs gcov at all, otto checks that the 12-byte header stamps
+  agree, and that every function record in the `.gcda` file appears in the
+  `.gcno` file: its identifier and its line-number and control-flow
+  checksums, the same three values `llvm-cov` checks. The second check matters because clang's
   structure stamp survives edits that only *shift* lines, such as a comment or
   an `#include` added above the code. Either disagreement fails collection with
   the same stamp-mismatch error GCC products get, naming the files, and the
@@ -278,6 +179,5 @@ differently. otto checks the pairing itself at collection instead.
 
 - {doc}`gcc`: the build requirement and counter locations every clang build
   shares.
-- {doc}`../../../configuration/lab/coverage-toolchain`: the `toolchain` block,
-  including `lcov_args`.
+- {doc}`../../../configuration/lab/coverage-toolchain`: the `toolchain` block.
 - {doc}`../report`: reporting the counters.

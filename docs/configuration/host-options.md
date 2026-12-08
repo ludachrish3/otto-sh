@@ -52,7 +52,7 @@ These are plain fields of the host entry, not tables:
 | `shell_history` | boolean | `false` | Unix | Whether otto's commands are kept in the shell's history file ({ref}`per-host-shell-history`). |
 | `session_setup` | string or object | unset | all | A registered hook that runs once on every shell otto opens ({ref}`per-host-session-setup`). |
 | `landing_frame` | string | unset | all | The dialect of the shell otto lands in, when it is not `command_frame`'s ({ref}`session-landing-frame`). |
-| `toolchain` | object | `{}` | all | The `gcov` and `lcov` binaries for this host's coverage reports ([Per-host toolchain](#per-host-toolchain)). |
+| `toolchain` | object | `{}` | all | The `gcov` binary for this host's coverage reports ([Per-host toolchain](#per-host-toolchain)). |
 
 ### A host entry with options
 
@@ -1563,7 +1563,7 @@ touches a shell.
 
 ## Per-host toolchain
 
-A host can name the `gcov` and `lcov` binaries otto uses for its coverage
+A host can name the `gcov` binary otto uses for its coverage
 reports in a `toolchain` object; the fields and examples are on
 {doc}`lab/coverage-toolchain`, and {ref}`coverage-gcov-resolution` gives the
 order otto uses to pick a host's `gcov` when that object does not name one.

@@ -192,7 +192,6 @@ firmware = ["build/fw-tests"]
 
 [coverage.tiers.unit.toolchain]
 coverage_tool = "gcov-13"
-lcov_args = ["--rc", "geninfo_unexecuted_blocks=1"]
 
 [coverage.tiers.manual]
 kind = "manual"
@@ -624,14 +623,14 @@ table sets `hosts`, `tiers` or `embedded`. An empty table, or one holding only
 | `color` | string | none | A CSS color name or `#RRGGBB`. |
 | `max_age` | string | none | `"<days>d"`, for example `"180d"`: evidence older than this is flagged as aging, never dropped. Meant for `manual` tiers. |
 | `[coverage.tiers.<name>.products]` | table of lists of paths | `{}` | `unit` only. Named product views, each a list of build directories: `firmware = ["build/fw-tests"]`. A directory belongs to one view; one that equals or sits inside another is refused. |
-| `[coverage.tiers.<name>.toolchain]` | table | none | `unit` only. The tools the tier's captures run ({ref}`coverage-unit-toolchain`). |
+| `[coverage.tiers.<name>.toolchain]` | table | none | `unit` only. The counter reader the tier's captures run ({ref}`coverage-unit-toolchain`). |
 
-A tier's `toolchain` table takes `coverage_tool` (the reader of the build's
-counters, such as `"gcov-13"` or `"llvm-cov"`; unset, the build's own stamps
-choose it), `lcov` (unset, `lcov` from `PATH`) and `lcov_args` (extra
-arguments, one per entry). A value without a `/` is looked up on `PATH`; one
-with a `/` is a path, anchored at the project root. The removed `harvest_dirs`
-key is refused with a pointer to `products`.
+A tier's `toolchain` table takes only `coverage_tool` (the reader of the
+build's counters, such as `"gcov-13"` or `"llvm-cov"`; unset, the build's own
+stamps choose it). A value without a `/` is looked up on `PATH`; one with a
+`/` is a path, anchored at the project root, and may hold white space. The
+removed `harvest_dirs` key is refused with a pointer to `products`, and the
+removed `lcov` and `lcov_args` keys are refused naming the field.
 
 **An exclusion rule**, `[[coverage.exclusions.rules]]`, is one of four kinds.
 Every rule also takes `stat`, `"line"` (the default) or `"branch"`:

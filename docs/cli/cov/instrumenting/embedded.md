@@ -27,7 +27,6 @@ You need:
 - a Zephyr base image with LLEXT support, running on the board, with a shell
   on its console ({doc}`../../host/embedded` sets the board up as a host);
 - the Zephyr SDK whose GCC builds your extension, and its cross `gcov`;
-- `lcov` on the otto host;
 - an otto project (`otto init`).
 
 ## Step 1: scaffold the coverage area
@@ -330,14 +329,13 @@ in a `toolchain` block on the board's host entry in `lab.json`
     "os_type": "zephyr",
     "toolchain": {
         "sysroot": "/opt/zephyr-sdk-0.16.8/arm-zephyr-eabi",
-        "gcov": "bin/arm-zephyr-eabi-gcov",
-        "lcov": "/usr/bin/lcov"
+        "gcov": "bin/arm-zephyr-eabi-gcov"
     }
 }
 ```
 
-`sysroot` is the Zephyr SDK's target directory, `gcov` is relative to it, and
-`lcov` is the otto host's own copy. A board left without a `toolchain` block
+`sysroot` is the Zephyr SDK's target directory and `gcov` is relative to it.
+A board left without a `toolchain` block
 falls back to a `gcov` found from the `.gcno` files under its build directory.
 
 ## Collect and report

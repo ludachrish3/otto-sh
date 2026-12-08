@@ -200,7 +200,7 @@ same line.
 | Exit | When |
 | --- | --- |
 | `0` | The report was written and no floor failed. |
-| `1` | No coverage data anywhere; a capture taken at another commit; a product rebuilt since its counters were collected; a gcov that cannot read the data, or is missing; not a git repository; a malformed committed manual capture; an lcov failure; a `--tickets-json` with no ticket data; overall coverage below `[coverage.report] fail_under`. |
+| `1` | No coverage data anywhere; a capture taken at another commit; a product rebuilt since its counters were collected; a gcov that cannot read the data, or is missing; not a git repository; a malformed committed manual capture; a gcov failure; a `--tickets-json` with no ticket data; overall coverage below `[coverage.report] fail_under`. |
 | `2` | A usage error, refused before `--dir` is cleared or created (listed below). |
 
 The usage errors are:
@@ -290,7 +290,7 @@ with its `.gcno` when it **captures** a product, during `otto cov get` or at
 the end of `otto test --cov` ({ref}`coverage-build-requirement`). If the
 product was rebuilt in between, the stamps disagree, and otto raises a
 `CoverageDataMismatchError` that explains the cause instead of dumping raw
-lcov output:
+gcov output:
 
 ```text
 Coverage data does not match the current product build: each .gcda data file
@@ -502,7 +502,7 @@ cov_report/
   just the lines no tier hit; both start off and are remembered. A query with
   no uppercase letter ignores case; any uppercase letter makes it exact. Type
   `@name` to jump to a function definition instead (from the compiler's own
-  `FN:` records; C++ names appear as lcov wrote them). <kbd>Enter</kbd> opens
+  `FN:` records; C++ names appear as gcov reported them). <kbd>Enter</kbd> opens
   the file with the line in view and every match highlighted;
   <kbd>Ctrl</kbd>+<kbd>Enter</kbd> keeps the palette open so you can step
   through results. The query rides along in the link (`?q=`), so a result is

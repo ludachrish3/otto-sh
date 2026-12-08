@@ -247,22 +247,11 @@ Install these on the **otto host**, the machine that runs `otto test` and
 
 | Package | Purpose | Required |
 | ------- | ------- | -------- |
-| `lcov` | Turns `.gcda` counters into `.info` tracefiles | Yes, 2.0 or newer |
-| `gcov` | Reads `.gcda` counters for lcov; ships with GCC | Yes |
+| `gcov` | Reads `.gcda` counters into `.info` tracefiles; ships with GCC | Yes, for gcc-built products |
 | `llvm` (`llvm-cov`) | Reads the counters of clang builds | Only for clang-built products ({doc}`instrumenting/clang`) |
 
-```console
-$ sudo apt-get install lcov
-$ lcov --version
-```
-
-On RHEL or CentOS, `sudo yum install lcov`.
-
-otto passes lcov's options as lcov 2.0 spells them (`--rc
-branch_coverage=1`, where lcov 1.x wrote `lcov_branch_coverage`). It does not
-check the version, so an older lcov is not refused, but its captures are not
-supported. Some older distributions package lcov 1.x; install a release from
-lcov's own project when yours does.
+otto runs `gcov` itself and writes the `.info` tracefile itself, so `gcov`
+is the only coverage tool it needs.
 
 On each **remote host** that runs an instrumented product:
 
@@ -292,14 +281,12 @@ warning.
 
 The tool that reads a product's `.gcda` files must understand their format.
 Another GCC major version's gcov, or GNU gcov on clang's `408*` files, fails
-`otto cov report` with geninfo's *"Incompatible GCC/GCOV version"*. For each
+`otto cov report` with gcov's own version message. For each
 `<host>/<product>` directory of a run, otto picks the reader in this order:
 
 1. **The host record's `toolchain.gcov`, when it names one.** A record whose
    gcov is not the default (`usr/bin/gcov` under sysroot `/`) is used as is.
-   A cross gcov can only come from here, and otto does not second-guess it. A
-   record that names only an `lcov` says nothing about gcov and falls through
-   to step 2.
+   A cross gcov can only come from here, and otto does not second-guess it.
 2. **The data's own stamp.** Every `.gcda` header carries a gcov format
    version, its *stamp*, and the stamp alone chooses the reader:
 
@@ -318,11 +305,11 @@ Another GCC major version's gcov, or GNU gcov on clang's `408*` files, fails
    ({ref}`coverage-unit-toolchain`). gcc 11.2 and later write their own stamps
    and need nothing.
 
-   When the reader the data needs is not installed, otto says so before lcov
+   When the reader the data needs is not installed, otto says so before gcov
    runs, naming the host, product, stamp and the package to install.
    `otto test --cov` logs it as a warning and writes no capture;
    `otto cov get` and `otto cov report` fail with it.
-3. **lcov's own diagnostics** for a directory with no readable `.gcda`.
+3. **gcov's own diagnostics** for a directory with no readable `.gcda`.
 
 The common cases need no configuration: several gcc versions on one build
 machine, or clang. Only a cross gcov, which no stamp can name, and a gcc

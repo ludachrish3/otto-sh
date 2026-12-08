@@ -20,8 +20,7 @@ rules covers all of them, whatever produced the data.
 
 ## The standard markers
 
-lcov's `geninfo` honors the standard source markers itself, before otto reads
-anything:
+otto honors the standard source markers itself when it builds a report:
 
 | Marker | Excludes |
 | --- | --- |
@@ -40,9 +39,9 @@ void log_fatal(const char *msg)   /* LCOV_EXCL_START */
 assert(buf != NULL);              /* LCOV_EXCL_BR_LINE */
 ```
 
-otto **also applies these markers itself**, as two always-on rules, so the
-marked lines are excluded even from data your own `geninfo` never saw, such
-as a `.info` file produced by someone else's CI.
+otto applies these markers as two always-on rules over every tracefile it
+reports, so the marked lines are excluded from harvested data too, such as a
+`.info` file produced by someone else's CI.
 
 ## Declare rules
 
@@ -110,8 +109,8 @@ line: it is simply gone.
 
 ## `marker`
 
-`name` is the family **base**, and otto derives the members the way lcov
-derives its own:
+`name` is the family **base**, and otto derives the members the way the
+`LCOV_EXCL` markers are derived:
 
 | | `stat = "line"` | `stat = "branch"` |
 | --- | --- | --- |
