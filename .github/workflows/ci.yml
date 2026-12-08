@@ -42,12 +42,12 @@ env:
   # What a certificate annotates when `gate-admission` did not succeed: on a
   # draft that is the expected red while the local gate is still queued.
   GATE_UNMET: >-
-    This required check certifies its lane only once gate-admission finds the
-    local gate's local-gate status on this head, and gate-admission did not.
-    The lane's own check shows the lane's result. On a draft the lanes run
-    before the gate, so this red waits only for the gate: run make gate-tip,
-    then make gate-status, which re-runs gate-admission and these certificates,
-    never a lane.
+    This required check passes only once gate-admission accepts a local-gate
+    status that matches this head, and gate-admission did not succeed. On a
+    draft the lanes run before the gate and their own checks show their
+    results, so this red waits only for the gate. Run make gate-tip on this
+    head, then make gate-status, which re-runs gate-admission and these
+    certificates, never a lane.
 
 jobs:
   # ADMISSION is two jobs (docs/superpowers/specs/2026-12-06-draft-pr-hostless-ci-design.md).

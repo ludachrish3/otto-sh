@@ -2741,7 +2741,8 @@ def test_an_unstamped_branch_tip_is_refused_with_the_remedy(monkeypatch, tmp_pat
 def test_the_refusal_names_the_draft_opt_in():
     assert gt.DRAFT_PUSH_HINT == (
         "a draft pull request's branch may push before its gate: GATE_DRAFT_PUSH=1 git push "
-        "(CI runs its hostless jobs; gate-admission waits for make gate-tip, then make gate-status)"
+        "(CI runs its hostless jobs; gate-admission stays unmet until make gate-tip, "
+        "then make gate-status)"
     )
 
 
