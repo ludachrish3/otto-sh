@@ -301,7 +301,9 @@ async def stage_image_context(
         )
 
     with tempfile.NamedTemporaryFile(
-        prefix=f"otto-docker-{image.name}-",
+        # One path segment (#1789): a `/` in a namespaced name made the prefix
+        # a subdirectory of the temp dir that nothing creates.
+        prefix=f"otto-docker-{stage_key(image.name)}-",
         suffix=".tar",
         delete=False,
     ) as tmp:
