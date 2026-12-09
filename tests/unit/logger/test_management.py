@@ -932,3 +932,33 @@ def test_the_time_budget_is_checked_between_command_dirs(tmp_path, monkeypatch):
     management.remove_old_logs(seconds=60, time_budget=2.5)
     # The xdir itself, then only the command dirs listed before the budget ran out.
     assert 1 < len(listed) < 11, listed
+
+
+@pytest.mark.parametrize(
+    ("levelno", "full_name"),
+    [
+        (logging.DEBUG, "debug"),
+        (logging.INFO, "info"),
+        (logging.WARNING, "warning"),
+        (logging.ERROR, "error"),
+        (logging.CRITICAL, "critical"),
+    ],
+)
+def test_every_level_name_prints_in_its_console_colour(tmp_path, levelno, full_name):
+    """A level otto renames (WARN, CRIT) keeps its full level's console style.
+
+    Rich styles the level column by ``logging.level.<levelname>``, and its theme
+    has ``warning``/``critical`` but no ``warn``/``crit`` (#1846).
+    """
+    from rich.style import Style
+
+    management.init_cli_logging(xdir=tmp_path, log_level="DEBUG", keep_days=7)
+    handler = management._state.console_handler
+    assert handler is not None
+    record = logging.LogRecord("otto", levelno, __file__, 1, "msg", None, None)
+    text = handler.get_level_text(record)
+    assert text.plain.strip() == logging.getLevelName(levelno)
+    (span,) = text.spans
+    style = handler.console.get_style(str(span.style), default="")
+    assert style != Style.null(), f"{record.levelname} prints with no style"
+    assert style == handler.console.get_style(f"logging.level.{full_name}")
