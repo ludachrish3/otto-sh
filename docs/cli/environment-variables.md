@@ -20,6 +20,7 @@ otto's, and are not listed here ({ref}`option-value-sources`).
 | `OTTO_LOG_DAYS` | `--log-days` | |
 | `OTTO_LOG_LEVEL` | `--log-level` | |
 | `OTTO_LOG_RICH` | `--rich-log-file` | |
+| `OTTO_SHOW_COMMANDS` | `--show-commands` | |
 | `OTTOPATH` | *(no flag)* | The project roots under test. Required when a development project is under test. See [Projects, project roots and OTTOPATH](../overview.md#projects-project-roots-and-ottopath) |
 | `OTTO_HOME` | *(no flag)* | otto's user-level home; defaults to `~/.otto`.  Holds one workspace home per `OTTOPATH` set, and `otto-xdir/`, the default run tree — see [The workspace home](workspace-home.md) |
 | `OTTO_TEARDOWN_DEADLINE` | *(no flag)* | Seconds an interrupted command's graceful cleanup may run before it is abandoned, and a timed `otto monitor` run's cleanup after it wrote its export ([When the clock starts](monitor/live.md#when-the-clock-starts)); a cleanup this deadline abandons logs a warning naming this variable; defaults to `10`; read when a run is prepared (the CLI, `open_context`, library `run_tests`). Outside them, the readers of this deadline (`run_command`, `sync_phase`, `compensate`) use 10 s, while a hand-built context's `ctx.sweep_loop(...)` without `deadline=` waits for every close — see {doc}`../architecture/lifecycle` |

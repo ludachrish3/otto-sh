@@ -115,11 +115,13 @@ A session you awaited can still be entered later:
 A named session logs its `run`, its `send` and what its `expect` reads under
 the mode the host's own `run` would: the command's own `log` (a
 `ShellCommand`'s) when it sets one, otherwise the call's `log`, composed with
-the host's standing `log` as {ref}`log-mode-knob` defines. On a host built
-with `log=LogMode.NEVER`, then, none of the three is logged, dry run or live;
-on a `QUIET` host they stay off the console. A container host's named session
-does not compose the standing mode yet; the container's own `send` and
-`expect` (its default session, called on the host) do, as every family's do.
+the host's standing `log` and the run's default as {ref}`log-mode-knob`
+defines. On a host built with `log=LogMode.NEVER`, then, none of the three is
+logged, dry run or live; on a `QUIET` host they stay off the console unless
+the call sets `log=LogMode.NORMAL`. A container host's named session does not
+compose the standing mode yet (it takes the call's mode, or the run's
+default); the container's own `send` and `expect` (its default session,
+called on the host) do, as every family's do.
 
 ### Which session a log line came from
 

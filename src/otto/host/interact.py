@@ -433,7 +433,7 @@ class _BridgeProxyIO:
         self._newline = newline
         self.reader = PatternReader(read_remote)
 
-    async def send(self, text: str | SecretStr, *, log: LogMode = LogMode.NORMAL) -> None:  # noqa: ARG002 — `log` is part of the ProxyIO protocol; this adapter has no sink to leak a password to either way
+    async def send(self, text: str | SecretStr, *, log: LogMode | None = None) -> None:  # noqa: ARG002 — `log` is part of the ProxyIO protocol; this adapter has no sink to leak a password to either way
         r"""Send *text*, translating a trailing ``"\n"`` to the transport newline.
 
         Never logs or echoes anything itself — ``log`` is accepted only to

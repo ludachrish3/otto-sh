@@ -1873,7 +1873,7 @@ class TestLoginProxyAtSessionEstablishment:
 
         assert mgr._session.current_user == "mysql"
         assert _without_resync_writes(mgr._session.writes) == ["su mysql\n", "mysqlpw\n"]
-        assert ("su mysql", LogMode.NORMAL) in logged_cmds
+        assert ("su mysql", LogMode.QUIET) in logged_cmds
         assert not any(cmd == "mysqlpw" for cmd, _ in logged_cmds)
 
     @pytest.mark.asyncio
@@ -1905,11 +1905,11 @@ class TestLoginProxyAtSessionEstablishment:
 
         assert mgr._session.current_user == "mysql"
         assert _without_resync_writes(mgr._session.writes) == ["su - mysql\n", "mysqlpw\n"]
-        assert ("su - mysql", LogMode.NORMAL) in logged_cmds
+        assert ("su - mysql", LogMode.QUIET) in logged_cmds
         assert not any(cmd == "mysqlpw" for cmd, _ in logged_cmds)
         # The model's prompt text, verbatim: what matters is that the string
         # expect() matched reached _log_output, not its exact spelling.
-        assert ("Password:", LogMode.NORMAL) in logged_out
+        assert ("Password:", LogMode.QUIET) in logged_out
 
     @pytest.mark.asyncio
     async def test_ensure_session_multi_hop_via_chain_ordering(self):

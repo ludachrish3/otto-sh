@@ -426,10 +426,9 @@ def test_console_suppress_filter_passes_non_command_records():
 
 from otto.host.login_proxy import Cred
 from otto.host.unix_host import UnixHost
-from otto.logger.mode import effective_mode
 
 
-def _make_unix_host(log=LogMode.NORMAL) -> UnixHost:
+def _make_unix_host(log: "LogMode | None" = LogMode.NORMAL) -> UnixHost:
     return UnixHost(
         ip="10.0.0.1", element=Element(name="box"), creds=[Cred(login="u", password="p")], log=log
     )
@@ -438,11 +437,47 @@ def _make_unix_host(log=LogMode.NORMAL) -> UnixHost:
 def test_effective_log_composes_host_and_command():
     host = _make_unix_host()
     host.log = LogMode.QUIET
-    # A NORMAL command on a QUIET host runs QUIET; a NEVER command stays NEVER.
-    assert host._effective_log(LogMode.NORMAL) is LogMode.QUIET
+    # An unset command takes the host's QUIET; a NEVER command stays NEVER;
+    # an explicit NORMAL on the call is nearer than the host's and opts back in.
+    assert host._effective_log(None) is LogMode.QUIET
     assert host._effective_log(LogMode.NEVER) is LogMode.NEVER
-    # The composition is the most-restrictive of the two modes.
-    assert effective_mode(LogMode.QUIET, LogMode.NORMAL) is LogMode.QUIET
+    assert host._effective_log(LogMode.NORMAL) is LogMode.NORMAL
+
+
+def test_a_host_and_a_call_that_set_nothing_are_quiet_by_default():
+    host = _make_unix_host(log=None)
+    assert host.log is None
+    assert host._effective_log(None) is LogMode.QUIET
+
+
+def test_an_explicit_normal_on_the_call_or_the_host_opts_back_in():
+    assert _make_unix_host(log=None)._effective_log(LogMode.NORMAL) is LogMode.NORMAL
+    assert _make_unix_host(log=LogMode.NORMAL)._effective_log(None) is LogMode.NORMAL
+
+
+def test_never_on_the_host_or_the_call_is_never_loosened():
+    assert _make_unix_host(log=LogMode.NEVER)._effective_log(LogMode.NORMAL) is LogMode.NEVER
+    assert _make_unix_host(log=LogMode.NORMAL)._effective_log(LogMode.NEVER) is LogMode.NEVER
+
+
+def test_the_run_policy_brings_back_command_output_for_what_sets_nothing():
+    from tests.conftest import active_context
+
+    with active_context(log_command_output=True):
+        assert _make_unix_host(log=None)._effective_log(None) is LogMode.NORMAL
+        # a layer that sets QUIET still keeps its command off the console
+        assert _make_unix_host(log=LogMode.QUIET)._effective_log(None) is LogMode.QUIET
+
+
+def test_suppress_command_output_quiets_even_an_explicit_normal():
+    from otto.host.host import SuppressCommandOutput
+
+    host = _make_unix_host(log=None)
+    with SuppressCommandOutput(host=host):
+        assert host._effective_log(LogMode.NORMAL) is LogMode.QUIET
+    with SuppressCommandOutput():
+        assert host._effective_log(LogMode.NORMAL) is LogMode.QUIET
+    assert host._effective_log(LogMode.NORMAL) is LogMode.NORMAL
 
 
 # ---------------------------------------------------------------------------
@@ -951,7 +986,7 @@ class _EchoingStubSession(_AliveStubSession):
 async def test_what_expect_read_folds_the_standing_mode_at_every_relay(
     caplog: pytest.LogCaptureFixture, site: str, standing: LogMode
 ):
-    from otto.logger.mode import effective_mode
+    from otto.logger.mode import resolve_mode
 
     relay = logging.getLogger("otto.test.relay")
     relayed: list[LogMode] = []
@@ -963,8 +998,8 @@ async def test_what_expect_read_folds_the_standing_mode_at_every_relay(
     def log_command(text: str, mode: LogMode) -> None:
         relay.info(text, extra={"log_mode": mode})
 
-    def fold(mode: LogMode) -> LogMode:
-        return effective_mode(standing, mode)
+    def fold(mode: LogMode | None) -> LogMode:
+        return resolve_mode(standing, mode, default=LogMode.QUIET)
 
     mgr = SessionManager(
         connections=cast("ConnectionManager", SimpleNamespace(term="telnet")),
@@ -978,8 +1013,8 @@ async def test_what_expect_read_folds_the_standing_mode_at_every_relay(
         if site == "manager":
             # The host folds the mode of its default session's send and
             # expect alike before the manager logs either.
-            await mgr.send("mysql -psecret\n", log=fold(LogMode.NORMAL))
-            read = await mgr.expect("secret", log=fold(LogMode.NORMAL))
+            await mgr.send("mysql -psecret\n", log=fold(None))
+            read = await mgr.expect("secret", log=fold(None))
         else:
             await mgr._ensure_session()
             session = mgr._session
@@ -1016,7 +1051,7 @@ def _host_output_records(text: str) -> list[logging.LogRecord]:
     saved = host_logger.level
     host_logger.setLevel(logging.DEBUG)
     try:
-        LocalHost()._log_output(text)
+        LocalHost()._log_output(text, LogMode.NORMAL)
     finally:
         host_logger.removeHandler(keep)
         host_logger.setLevel(saved)
