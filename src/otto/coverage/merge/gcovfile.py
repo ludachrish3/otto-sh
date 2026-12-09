@@ -3,8 +3,9 @@
 A ``.gcda`` decodes only against the notes of the compilation that produced
 its binary. GNU gcov refuses a bad pair loudly; llvm-cov prints a complaint,
 exits 0 and records the file at zero hits. So the pair is checked structurally
-before gcov runs: for every pair, the header's format version and build stamp
-(bytes 4:12, compared raw so endianness never enters); for a pair llvm-cov
+before gcov runs: for every pair, the header's format version and build stamp,
+each decoded in its own file's byte order (a gcc cross build writes the notes in
+the build host's order and the data in the target's); for a pair llvm-cov
 reads (:func:`~otto.host.gcovformat.is_llvm_stamp`), the per-function
 checksums too, because LLVM's build stamp is a structure hash that does not
 move when lines shift. Records are walked by the layout the notes' version
@@ -18,6 +19,7 @@ from pathlib import Path
 from ...host.gcovformat import (
     LLVM_402,
     PLACEHOLDER_CWDS,
+    GcovHeader,
     Layout,
     is_llvm_stamp,
     layout_for,
@@ -61,31 +63,45 @@ def function_records(path: Path) -> set[tuple[int, ...]] | None:
     return _records(path.read_bytes(), None)
 
 
+def _compared_headers(gcda: Path, gcno: Path) -> str | GcovHeader:
+    """Return why the headers of *gcda* and *gcno* disagree, or the notes' header when they agree.
+
+    Each header is decoded in its own file's byte order, so a gcc cross
+    build's pair (notes in the build host's order, data in the target's)
+    compares equal when version and stamp are.
+    """
+    data_raw = read_header(gcda)
+    notes_raw = read_header(gcno)
+    if data_raw is None or notes_raw is None:
+        return f"{gcda}: header too short to read (data or notes file {gcno})"
+    data, notes = parse_header(data_raw), parse_header(notes_raw)
+    if data is None or data.notes:
+        return f"{gcda}: not a gcov data file (notes file {gcno})"
+    if notes is None or not notes.notes:
+        return f"{gcda}: notes file {gcno} is not a gcov notes file"
+    if notes.version != data.version:
+        return (
+            f"{gcda}: format version {data.version} does not match notes file "
+            f"{gcno} ({notes.version}) — written by different compiler generations"
+        )
+    if notes.stamp != data.stamp:
+        return (
+            f"{gcda}: stamp mismatch with notes file {gcno} "
+            f"(data {data.stamp:#x} vs notes {notes.stamp:#x})"
+        )
+    return notes
+
+
 def incompatibility(gcda: Path, gcno: Path) -> str | None:
     """Return why *gcda* cannot be decoded against *gcno*, or ``None`` when it can.
 
     The headers are compared for every pair; the function records only for
     llvm-cov's stamps, where a walk that does not complete makes no claim.
     """
-    data_header = read_header(gcda)
-    notes_header = read_header(gcno)
-    if data_header is None or notes_header is None:
-        return f"{gcda}: header too short to read (data or notes file {gcno})"
-    if notes_header[4:8] != data_header[4:8]:
-        return (
-            f"{gcda}: format version {data_header[4:8]!r} does not match notes file "
-            f"{gcno} ({notes_header[4:8]!r}) — written by different compiler generations"
-        )
-    if notes_header[8:12] != data_header[8:12]:
-        data_stamp, notes_stamp = (
-            int.from_bytes(h[8:12], "little") for h in (data_header, notes_header)
-        )
-        return (
-            f"{gcda}: stamp mismatch with notes file {gcno} "
-            f"(data {data_stamp:#010x} vs notes {notes_stamp:#010x})"
-        )
-    parsed = parse_header(notes_header)
-    if parsed is None or not is_llvm_stamp(parsed.version):
+    parsed = _compared_headers(gcda, gcno)
+    if isinstance(parsed, str):
+        return parsed
+    if not is_llvm_stamp(parsed.version):
         return None  # GNU gcov checks a gcc pair's functions itself, and loudly
     layout = layout_for(parsed.version)
     if layout is None:
@@ -121,18 +137,23 @@ class GcnoSources:
 
 
 class _Reader:
-    """Walk bytes with bounds checks: reads stay below ``limit`` or raise ``ValueError``."""
+    """Walk bytes with bounds checks: reads stay below ``limit`` or raise ``ValueError``.
 
-    def __init__(self, data: bytes, *, byte_lengths: bool) -> None:
+    Words are read in *order*, the :mod:`struct` prefix of the file's header
+    (``"<"`` or ``">"``); string bytes are stored as written in either order.
+    """
+
+    def __init__(self, data: bytes, *, byte_lengths: bool, order: str) -> None:
         self.data = data
         self.pos = 0
         self.limit = len(data)
         self.byte_lengths = byte_lengths
+        self._word = f"{order}I"
 
     def u32(self) -> int:
         if self.pos + _WORD > self.limit:
             raise ValueError("truncated")
-        (value,) = struct.unpack_from("<I", self.data, self.pos)
+        (value,) = struct.unpack_from(self._word, self.data, self.pos)
         self.pos += _WORD
         return value
 
@@ -176,14 +197,15 @@ def _walk_notes(path: Path) -> _NotesWalk | None:
 
     Each function record yields its source with the function (name, source,
     start line, the first of the layout's location words); each lines record
-    yields every source name it holds.
+    yields every source name it holds. A big-endian target's notes walk in
+    their own byte order, as the header shows it.
     """
     try:
         data = path.read_bytes()
     except OSError:
         return None
     header = parse_header(data)
-    if header is None or not header.notes or header.big_endian:
+    if header is None or not header.notes:
         return None
     layout = layout_for(header.version)
     if layout is None or layout is LLVM_402:
@@ -192,7 +214,7 @@ def _walk_notes(path: Path) -> _NotesWalk | None:
     if preamble is None:
         return None
     cwd = None if preamble.cwd in PLACEHOLDER_CWDS else preamble.cwd
-    r = _Reader(data, byte_lengths=layout.byte_lengths)
+    r = _Reader(data, byte_lengths=layout.byte_lengths, order=header.order)
     r.pos = preamble.end
     names: list[_NotesName] = []
     try:

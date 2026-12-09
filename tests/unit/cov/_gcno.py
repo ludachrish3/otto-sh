@@ -3,17 +3,20 @@
 import struct
 
 
-def words_str(s: str) -> bytes:
-    """Encode a string the clang / gcc<12 way: a word count, then NUL-padded words."""
+def words_str(s: str, order: str = "<") -> bytes:
+    """Encode a string the clang / gcc<12 way: a word count, then NUL-padded words.
+
+    The count is a word in the file's byte *order*; the bytes are as written in either.
+    """
     raw = s.encode() + b"\0"
     raw += b"\0" * (-len(raw) % 4)
-    return struct.pack("<I", len(raw) // 4) + raw
+    return struct.pack(f"{order}I", len(raw) // 4) + raw
 
 
-def bytes_str(s: str) -> bytes:
+def bytes_str(s: str, order: str = "<") -> bytes:
     """Encode a string the gcc>=12 way: a byte count, then the NUL-terminated bytes."""
     raw = s.encode() + b"\0"
-    return struct.pack("<I", len(raw)) + raw
+    return struct.pack(f"{order}I", len(raw)) + raw
 
 
 def clang_function(name: str, source: str, line: int, ident: int = 1) -> bytes:
@@ -50,30 +53,35 @@ def clang_gcno(func_file: str, line_files: list[str]) -> bytes:
     )
 
 
-def gcc13_gcno(cwd: str, names: list[str]) -> bytes:
-    """Build a gcc 13 notes file: *names*[0] in a function record, the rest in a lines record."""
+def gcc13_gcno(cwd: str, names: list[str], *, big_endian: bool = False) -> bytes:
+    """Build a gcc 13 notes file: *names*[0] in a function record, the rest in a lines record.
+
+    *big_endian* writes it as a big-endian target's gcc does: magic and version
+    as written, every word most significant byte first.
+    """
+    o = ">" if big_endian else "<"
     fn = (
-        struct.pack("<III", 1, 2, 3)
-        + bytes_str("main")
-        + struct.pack("<I", 0)
-        + bytes_str(names[0])
-        + struct.pack("<IIII", 1, 1, 2, 1)
+        struct.pack(f"{o}III", 1, 2, 3)
+        + bytes_str("main", o)
+        + struct.pack(f"{o}I", 0)
+        + bytes_str(names[0], o)
+        + struct.pack(f"{o}IIII", 1, 1, 2, 1)
     )
     out = (
-        b"oncg"
-        b"*33B"
-        + struct.pack("<II", 0xABCD, 0)
-        + bytes_str(cwd)
-        + struct.pack("<I", 1)
-        + struct.pack("<II", 0x01000000, len(fn))
+        (b"gcnoB33*" if big_endian else b"oncg*33B")
+        + struct.pack(f"{o}II", 0xABCD, 0)
+        + bytes_str(cwd, o)
+        + struct.pack(f"{o}I", 1)
+        + struct.pack(f"{o}II", 0x01000000, len(fn))
         + fn
     )
     if names[1:]:
-        lines = struct.pack("<I", 0)
+        lines = struct.pack(f"{o}I", 0)
         for name in names[1:]:
-            lines += struct.pack("<I", 0) + bytes_str(name) + struct.pack("<I", 7)
-        lines += struct.pack("<I", 0) + struct.pack("<I", 0)  # lineno 0 + empty string ends
-        out += struct.pack("<II", 0x01450000, len(lines)) + lines
+            lines += struct.pack(f"{o}I", 0) + bytes_str(name, o) + struct.pack(f"{o}I", 7)
+        # lineno 0 + empty string ends
+        lines += struct.pack(f"{o}I", 0) + struct.pack(f"{o}I", 0)
+        out += struct.pack(f"{o}II", 0x01450000, len(lines)) + lines
     return out
 
 
@@ -89,21 +97,26 @@ def gcc9_notes(
     support: int = 1,
     funcs: list[tuple[int, int, int]] | None = None,
     filename: str = "a.c",
+    big_endian: bool = False,
 ) -> bytes:
     """Build gcc 9-11 layout notes: a cwd string and support word, then one record per function.
 
-    *version* is the on-disk (little-endian, reversed) tag: ``*11B`` is ``B11*``.
+    *version* is the on-disk little-endian, reversed tag: ``*11B`` is ``B11*``.
+    *big_endian* writes the magic and that tag as written, and every word
+    most significant byte first.
     """
-    out = b"oncg" + version + struct.pack("<I", stamp) + words_str(cwd) + struct.pack("<I", support)
+    o = ">" if big_endian else "<"
+    magic = b"gcno" + version[::-1] if big_endian else b"oncg" + version
+    out = magic + struct.pack(f"{o}I", stamp) + words_str(cwd, o) + struct.pack(f"{o}I", support)
     for ident, lineno, cfg in [(1, 2, 3)] if funcs is None else funcs:
         fn = (
-            struct.pack("<III", ident, lineno, cfg)
-            + words_str("f")
-            + struct.pack("<I", 0)
-            + words_str(filename)
-            + struct.pack("<IIII", 1, 1, 2, 1)
+            struct.pack(f"{o}III", ident, lineno, cfg)
+            + words_str("f", o)
+            + struct.pack(f"{o}I", 0)
+            + words_str(filename, o)
+            + struct.pack(f"{o}IIII", 1, 1, 2, 1)
         )
-        out += struct.pack("<II", TAG_FUNCTION, len(fn) // 4) + fn
+        out += struct.pack(f"{o}II", TAG_FUNCTION, len(fn) // 4) + fn
     return out
 
 
