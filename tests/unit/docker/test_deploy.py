@@ -2453,3 +2453,37 @@ async def test_a_deploy_trusts_every_participant_s_images_then_those_its_files_n
     assert trusted() == TrustedRefs(
         ("img:latest", "other:latest", "redis:7", "alpine"), skipped=True
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("writes", [False, True], ids=["wrote-nothing", "wrote-a-file"])
+async def test_a_render_leaves_its_scratch_dir_only_when_an_adapter_wrote_there(single, writes):
+    """An empty ``otto-adapter-*`` dir is removed; one an adapter wrote into is kept (#1803).
+
+    Every render made a scratch dir and never removed it, so test suites and
+    gates left thousands of empty dirs in the OS temp dir. An adapter runs
+    inside the render and nothing writes there after it, so an empty dir at
+    the end is never needed; a written one may be named by the returned text.
+    """
+    seen: "list[Path]" = []
+
+    def _adapter(facts):
+        scratch = Path(str(facts["scratch_dir"]))
+        seen.append(scratch)
+        if writes:
+            (scratch / "generated.env").write_text("A=1\n")
+        return AdapterResult(env={"FROM_ADAPTER": "yes"})
+
+    with (
+        _install(single.lab, [single.project]),
+        patch.object(deploy_mod, "adapter_for", return_value=_adapter),
+        patch.object(deploy_mod, "is_dry_run", return_value=True),
+        pytest.raises(CommandNotRunError),
+    ):
+        await deploy("integration", parent="test3")
+
+    assert len(seen) == 1
+    assert seen[0].is_dir() is writes
+    if writes:
+        (seen[0] / "generated.env").unlink()
+        seen[0].rmdir()
