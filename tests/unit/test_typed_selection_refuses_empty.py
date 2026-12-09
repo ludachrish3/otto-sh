@@ -119,9 +119,8 @@ async def test_monitor_hosts_matching_nothing_stops_a_pytest_run(real_lab, monke
 
     patch_bootstrap(monkeypatch, [])
     plugin = OttoPlugin(monitor=True, monitor_hosts=PATTERN)
-    gen = plugin._otto_session_monitor.__wrapped__(plugin)
     with pytest.raises(Exit) as excinfo:
-        await gen.__anext__()
+        await plugin.session_monitor().__aenter__()
     assert excinfo.value.returncode == pytest.ExitCode.USAGE_ERROR
     assert excinfo.value.msg.startswith("--monitor-hosts: ")
     assert "fullmatches none of the 2 host(s)" in excinfo.value.msg

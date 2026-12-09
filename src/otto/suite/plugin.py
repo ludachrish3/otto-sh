@@ -77,6 +77,7 @@ timeline, recorded on the test's own loop (``_otto_test_events``).
 """
 
 import asyncio
+import contextlib
 import contextvars
 import functools
 import logging
@@ -112,11 +113,13 @@ logger = logging.getLogger(__name__)
 otto_plugin_key: pytest.StashKey["OttoPlugin"] = pytest.StashKey()
 """Where ``pytest_configure`` parks the plugin instance for its static fixtures.
 
-A class-scoped fixture must not be an instance method — pytest 9.1 deprecates
-that form for ANY bound method whose ``__self__`` is not a type, a plugin
-object's included (``_pytest.fixtures.resolve_fixture_function``), and pytest
-10 makes it an error. So the class-scoped fixtures on this plugin are
-staticmethods that find their plugin here, through ``request.config``.
+A fixture wider than function scope must not be an instance method: pytest 9.1
+deprecates that form at class scope, 9.2 at every scope from class up (module,
+package, session), for ANY bound method whose ``__self__`` is not a type, a
+plugin object's included (``_pytest.fixtures.resolve_fixture_function``), and
+pytest 10 makes it an error (#1872). So the class- and session-scoped fixtures
+on this plugin are staticmethods that find their plugin here, through
+``request.config``.
 """
 
 
@@ -513,7 +516,7 @@ class OttoPlugin:
         self.session_monitor_collector: "MetricCollector | None" = None
         """The session-wide collector under ``otto test --monitor``; ``None`` otherwise.
 
-        Set and cleared by ``_otto_session_monitor``. The per-test events and
+        Set and cleared by :meth:`session_monitor`. The per-test events and
         the per-class collection task read it here, through
         ``request.config.stash[otto_plugin_key]`` where they have no ``self``."""
 
@@ -1390,10 +1393,25 @@ class OttoPlugin:
         loop_scope="session",
         autouse=True,
     )
-    async def _otto_session_monitor(self) -> AsyncGenerator[None, None]:
-        """Build the session-scoped :class:`MetricCollector` when ``--monitor`` is set.
+    @staticmethod
+    async def _otto_session_monitor(request: pytest.FixtureRequest) -> AsyncGenerator[None, None]:
+        """Run the session under :meth:`OttoPlugin.session_monitor`, on the session loop.
 
-        Owns the collector lifecycle: construct the collector over the
+        A ``staticmethod`` reading its plugin from ``otto_plugin_key``: see
+        that key for why a fixture wider than function scope cannot be an
+        instance method.
+        """
+        async with request.config.stash[otto_plugin_key].session_monitor():
+            yield
+
+    @contextlib.asynccontextmanager
+    async def session_monitor(self) -> AsyncGenerator[None, None]:
+        """Build the session-scoped collector when ``--monitor`` is set.
+
+        The collector is a :class:`~otto.monitor.collector.MetricCollector`.
+
+        Entered by the ``_otto_session_monitor`` fixture, for the whole
+        session. Owns the collector lifecycle: construct the collector over the
         configured hosts, expose it as :attr:`session_monitor_collector` so the
         per-test events (and the per-class collection task below) can reach it,
         export collected data on teardown, then close.

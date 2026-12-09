@@ -89,23 +89,21 @@ def test_multiple_project_test_dirs_either_allows():
 
 
 class _FixtureRunner:
-    """Drive the underlying async generator behind a pytest_asyncio.fixture.
+    """Drive :meth:`OttoPlugin.session_monitor`, the body of ``_otto_session_monitor``.
 
-    The decorator wraps the user's async function and stashes the original
-    on ``__wrapped__``; using that lets us call it directly without invoking
-    pytest's fixture machinery.
+    The fixture only enters it for the session, so entering and leaving it
+    here runs the whole collector lifecycle without pytest's fixture machinery.
     """
 
     @staticmethod
     async def setup(plugin: OttoPlugin):
-        gen = plugin._otto_session_monitor.__wrapped__(plugin)
-        await gen.__anext__()
-        return gen
+        monitor = plugin.session_monitor()
+        await monitor.__aenter__()
+        return monitor
 
     @staticmethod
-    async def teardown(gen):
-        with contextlib.suppress(StopAsyncIteration):
-            await gen.__anext__()
+    async def teardown(monitor):
+        await monitor.__aexit__(None, None, None)
 
 
 @pytest.mark.asyncio
@@ -583,10 +581,10 @@ async def test_session_monitor_clears_the_collector_slot_when_finish_raises(tmp_
             new=AsyncMock(side_effect=RuntimeError("export failed")),
         ),
     ):
-        gen = await _FixtureRunner.setup(plugin)
+        monitor = await _FixtureRunner.setup(plugin)
         assert plugin.session_monitor_collector is not None
         with pytest.raises(RuntimeError, match="export failed"):
-            await gen.__anext__()
+            await _FixtureRunner.teardown(monitor)
     assert plugin.session_monitor_collector is None
 
 
@@ -884,8 +882,72 @@ def test_teststatus_letter_is_always_blank() -> None:
             assert status[1] == ""
 
 
+class _WiderInstanceFixtures:
+    """Collects each fixture pytest 9.2 refuses: wider than function scope, bound to an instance."""
+
+    def __init__(self) -> None:
+        self.found: list[str] = []
+
+    def pytest_collection_finish(self, session: pytest.Session) -> None:
+        manager = session._fixturemanager
+        # The name registry is private and pytest 9.2 renamed it; the lookup is not.
+        registry = getattr(manager, "_arg2node2fixturedefs", None)
+        names = registry if registry is not None else manager._arg2fixturedefs
+        item = session.items[0]
+        for name in list(names):
+            for fixturedef in manager.getfixturedefs(name, item) or ():
+                bound_to = getattr(fixturedef.func, "__self__", None)
+                if fixturedef.scope == "function" or bound_to is None:
+                    continue
+                if not isinstance(bound_to, type):
+                    owner = type(bound_to).__name__
+                    self.found.append(f"{name} ({fixturedef.scope}, on {owner})")
+
+
+def test_no_wider_scoped_plugin_fixture_is_an_instance_method(tmp_path) -> None:
+    """No fixture otto's plugins register is a class-or-wider-scoped instance method (#1872).
+
+    pytest 9.2 widens 9.1's class-scope deprecation to every scope from class
+    up: module, package and session too (``resolve_fixture_function`` checks
+    ``scope >= Scope.Class``), and pytest 10 makes it an error. A fixture
+    defined on a plugin OBJECT is bound to that object, so it trips the check
+    as a test class's instance method does; every ``otto test`` run on pytest
+    9.2 warned about the session-scoped, autouse ``_otto_session_monitor``.
+
+    This applies pytest's own check to every fixture definition registered in
+    a real session, so it holds whichever pytest the lock pins: the
+    ``-W error`` test below catches only what the installed pytest warns about.
+    """
+    from otto.suite.layout import ArtifactLayout
+    from otto.suite.pytest_plugin import OttoFixturesPlugin
+
+    test_file = tmp_path / "test_scopes.py"
+    test_file.write_text("def test_a() -> None:\n    pass\n")
+    probe = _WiderInstanceFixtures()
+    try:
+        exit_code = pytest.main(
+            [
+                str(test_file),
+                "--collect-only",
+                "-o",
+                "asyncio_mode=auto",
+                *ASYNCIO_LOOP_ARGS,
+                "--no-cov",
+                "--override-ini",
+                "addopts=",
+                "-p",
+                "no:playwright",
+            ],
+            plugins=[OttoPlugin(), OttoFixturesPlugin(layout=ArtifactLayout(root=tmp_path)), probe],
+        )
+    finally:
+        sys.modules.pop(test_file.stem, None)
+    assert exit_code == pytest.ExitCode.OK
+    assert probe.found == []
+
+
 def test_class_scoped_plugin_fixtures_warn_nothing(tmp_path) -> None:
-    """pytest 9.1 deprecates a class-scoped fixture that is an instance method.
+    """pytest 9.1 deprecates a class-scoped fixture that is an instance method; 9.2, any wider one.
 
     Runs a real inner session with that deprecation escalated to an error.
     The test requests ``ctx``/``module_dir``/``test_dir`` so the session sets
