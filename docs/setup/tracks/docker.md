@@ -260,16 +260,17 @@ otto --lab example_lab run install
 :language: text
 ```
 
-The `docker container inspect` line is the installed check, and the daemon's
+`banner`'s installed check is a `docker container inspect`, and the daemon's
 "No such container" is its "not installed yet" answer. A second
 `otto run install` prints `banner: skipped — already installed` instead of
 running `docker run` again.
 
 Lines tagged `@docker-host:tools` are the container host's own: its name is
-the parent's id and the service. They include each command it runs in the
-container and what the command prints ({ref}`docker-exec-logging`). The
-steps that carry out a file transfer on the parent, `docker cp` among them,
-are tagged `@docker-host`. otto works on
+the parent's id and the service. With `otto --show-commands` they include
+each command it runs in the container and what the command prints
+({ref}`docker-exec-logging`), and the steps that carry out a file transfer
+on the parent, `docker cp` among them, are tagged `@docker-host`; without it
+those commands are in the run's `verbose.log` ({ref}`log-mode-knob`). otto works on
 the parent and the container at once, so their lines interleave differently
 on each run. {ref}`docker-image-kind` documents every
 field of a `docker_image` entry ({ref}`customize-docker-image-product` adds a

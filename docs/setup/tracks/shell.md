@@ -122,10 +122,12 @@ otto --lab example_lab run install
 :language: text
 ```
 
-The two `test -x` lines are the products' `check` commands. Install runs them
-first and passes over a product whose check passes, so a second
+Install first runs each product's `check` command (`test -x` on the tool)
+and passes over a product whose check passes, so a second
 `otto run install` prints `skipped — already installed` instead of copying
-the tools again.
+the tools again. The commands otto runs on `dut`, the checks among them,
+are in the run's `verbose.log`; `otto --show-commands` puts them on the
+console too ({ref}`log-mode-knob`).
 
 {doc}`../../configuration/declared-products-tools` documents every field of a
 product entry. A product whose install needs a step a command string cannot
