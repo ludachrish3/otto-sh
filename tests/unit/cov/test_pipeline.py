@@ -1034,9 +1034,12 @@ class TestUnitHarvest:
             )
 
         assert calls == []
-        assert (
-            f"unit unit/core: no source files of product core under {hdir}; nothing to capture"
-            in (_messages(caplog, "INFO"))
+        (line,) = [m for m in _messages(caplog, "INFO") if "nothing to capture" in m]
+        # the line counts the notes it read, so a nameless or unreadable build says so
+        assert line == (
+            f"unit unit/core: no source files of product core under {hdir}; nothing to capture "
+            "(1 notes files: 0 not readable as notes, 0 recording no source names; "
+            "--log-level DEBUG logs each dropped file and why)"
         )
         assert store.runs == []
 
@@ -1370,9 +1373,13 @@ class TestUnitHarvest:
         assert not [
             r for r in caplog.records if r.levelno == logging.WARNING and "config.h" in r.message
         ]
-        assert "unit unit/core: drop /opt/sdk/config.h (not a source of product core)" in _messages(
-            caplog, "DEBUG"
+        # The drop line says why: no project file ends with the recorded path,
+        # though one shares its name.
+        (drop,) = [m for m in _messages(caplog, "DEBUG") if m.startswith("unit unit/core: drop")]
+        assert drop.startswith(
+            "unit unit/core: drop /opt/sdk/config.h (/opt/sdk/config.h does not end with the path"
         )
+        assert drop.endswith(f"; files named like it: {project / 'src/config.h'})")
 
 
 def _tier(toolchain: dict | None = None, **extra) -> dict:
@@ -2736,7 +2743,7 @@ async def _plan(project: Path, cov_config: dict, name: str | None = "proj"):
         project,
         name,
         ObjectListCache(project),
-        SourceResolver(project, quiet=True),
+        SourceResolver(project),
         GcnoIndex(project),
     )
 

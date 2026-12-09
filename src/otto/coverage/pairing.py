@@ -100,21 +100,53 @@ def notes_for_stem(stem: PurePosixPath, index: GcnoIndex) -> Path | None:
     A relative stem is project-relative: it is anchored at ``index.root``
     first, never at the process's working directory.
     """
+    found = notes_or_why(stem, index)
+    return None if isinstance(found, str) else found
+
+
+def notes_or_why(stem: PurePosixPath, index: GcnoIndex) -> Path | str:
+    """Return the local notes file for an object stem, or why there is none.
+
+    The one place the rule of :func:`notes_for_stem` is decided; the reason
+    is for a caller to log with its own context.
+    """
     stem = _anchored(stem, index.root)
     direct = _direct_notes(stem)
     if direct is not None:
         return direct
     candidates = index.candidates(stem.name)
     if not candidates:
-        return None
+        return f"no {stem.name}.gcno beside it and none named so under {index.root}"
     scored = [(_common_tail(_notes_stem(c), stem.parts), c) for c in candidates]
     best = max(score for score, _ in scored)
     if best < _MIN_TAIL:
-        return None
+        return "the notes named like it share only the file name, no directory: " + shortlist(
+            list(map(str, candidates))
+        )
     winners = [c for score, c in scored if score == best]
     if all(filecmp.cmp(winners[0], c, shallow=False) for c in winners[1:]):
         return winners[0]
-    return None
+    return f"{len(winners)} equally close notes differ, so none is used: " + shortlist(
+        list(map(str, winners))
+    )
+
+
+_LISTED = 5
+"""How many paths a reason lists before it counts the rest."""
+
+
+def shortlist(items: list[str], limit: int = _LISTED) -> str:
+    """Join *items*, the first *limit* named and the rest counted.
+
+    >>> from otto.coverage.pairing import shortlist
+    >>> shortlist(["a", "b"])
+    'a, b'
+    >>> shortlist([str(i) for i in range(7)])
+    '0, 1, 2, 3, 4 and 2 more'
+    """
+    shown = ", ".join(items[:limit])
+    rest = len(items) - limit
+    return f"{shown} and {rest} more" if rest > 0 else shown
 
 
 def pair_product(

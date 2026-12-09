@@ -548,8 +548,7 @@ class CoverageReporter:
                 self.project_root,
                 self.project_name,
                 self.objects or ObjectListCache(self.project_root),
-                # The unit build's notes name system and gtest headers by the dozen.
-                SourceResolver(self.project_root, quiet=True, index_from=loader.resolver),
+                SourceResolver(self.project_root, index_from=loader.resolver),
                 GcnoIndex(self.project_root),
             )
         capture = GcovCapture()
@@ -1217,7 +1216,7 @@ async def run_coverage_report(
             inputs.project_root,
             inputs.project_name,
             objects,
-            SourceResolver(inputs.project_root, quiet=True),
+            SourceResolver(inputs.project_root),
             GcnoIndex(inputs.project_root),
         )
 

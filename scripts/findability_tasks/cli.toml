@@ -62,6 +62,12 @@ answers = ["cli/cov/long-running"]
 source = "a task from the reader checks of #1429's lead lines"
 
 [[task]]
+id = "unit-product-files-dropped"
+ask = "One of my products gets no unit test coverage at all, while my other products are fine. How can I find out why its source files are left out?"
+answers = ["cli/cov/tiers"]
+source = "a user report, 2026-12-08"
+
+[[task]]
 id = "staging-permission-denied"
 ask = "otto's cleanup fails with \"Permission denied\" while removing its docker staging directory on my host. Why, and what do I do?"
 answers = ["cli/docker/index"]

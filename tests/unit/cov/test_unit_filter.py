@@ -251,16 +251,7 @@ def test_filter_drops_unresolvable_and_outside_root_records(tmp_path):
     assert "elsewhere" not in text
 
 
-def test_quiet_resolver_logs_an_unresolved_name_at_debug(tmp_path, caplog):
-    root = _project(tmp_path)
-    (root / "src/config.h").write_text("x\n")
-    with caplog.at_level("DEBUG", logger="otto.coverage.sources"):
-        assert SourceResolver(root, quiet=True).resolve("/opt/sdk/config.h") is None
-    (record,) = [r for r in caplog.records if "config.h" in r.getMessage()]
-    assert record.levelno == logging.DEBUG
-
-
-def test_loud_resolver_still_warns_on_a_same_named_candidate(tmp_path, caplog):
+def test_resolve_still_warns_on_a_same_named_candidate(tmp_path, caplog):
     # preservation: the e2e captures' resolver is unchanged
     root = _project(tmp_path)
     (root / "src/config.h").write_text("x\n")
@@ -287,7 +278,7 @@ def test_objects_without_local_notes_are_summarised_at_info(tmp_path, caplog):
     assert record.getMessage() == (
         "unit: product core: 5 of 6 objects have no local notes, so their sources are "
         "not in its source set: /elsewhere/gone0.c, /elsewhere/gone1.c, "
-        "/elsewhere/gone2.c, ..."
+        "/elsewhere/gone2.c and 2 more"
     )
 
 
@@ -425,3 +416,263 @@ def test_an_absolute_cwd_still_anchors(tmp_path):
     gcno.parent.mkdir()
     gcno.write_bytes(gcc9_notes(str(root / "src/core"), version=b"*59A", filename="add.c"))
     assert gcno_project_sources(gcno, root, SourceResolver(root)) == [Path("src/core/add.c")]
+
+
+# What the unit tier drops from a product's sources is logged with its reason,
+# so a product that keeps no unit coverage can be dissected from
+# `otto --log-level DEBUG cov report` alone. What is kept is not logged here.
+
+
+def _objects(root: Path, *blobs: bytes) -> ObjectList:
+    """One object per blob, each with its notes beside it under build/src/core/."""
+    stems = []
+    for i, blob in enumerate(blobs):
+        gcno = root / f"build/src/core/o{i}.c.gcno"
+        gcno.parent.mkdir(parents=True, exist_ok=True)
+        gcno.write_bytes(blob)
+        stems.append(PurePosixPath(str(root / f"build/src/core/o{i}.c")))
+    return ObjectList(product="core", paths=stems, source="art")
+
+
+def _source_set(root: Path, objects: ObjectList, caplog) -> set[Path]:
+    with caplog.at_level(logging.DEBUG, logger="otto.coverage"):
+        return product_source_set(objects, root, SourceResolver(root), GcnoIndex(root))
+
+
+def _drops(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if " drop " in r.getMessage()]
+
+
+def _info(caplog) -> str:
+    (line,) = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
+    return line
+
+
+def _missing(looked: str, root: Path) -> str:
+    return f"{looked} does not end with the path of any file under the project root {root}"
+
+
+def test_each_dropped_name_is_logged_once_per_reason_with_why(tmp_path, caplog):
+    root = _project(tmp_path)
+    outside = tmp_path / "vendor/lib.h"
+    outside.parent.mkdir()
+    outside.write_text("x\n")
+    first = [str(root / "src/core/add.c"), str(outside), "/nowhere/gone.h"]
+    objects = _objects(
+        root,
+        gcc13_gcno(str(root), first),
+        gcc13_gcno(str(root), [str(root / "src/core/add.h"), "/nowhere/gone.h"]),
+    )
+    assert _source_set(root, objects, caplog) == {Path("src/core/add.c"), Path("src/core/add.h")}
+    notes = root / "build/src/core/o0.c.gcno"
+    real = root.resolve()
+    assert _drops(caplog) == [
+        (
+            f"unit: product core: drop {outside}, named by {notes}: "
+            f"it is {outside}, outside the project root {real}"
+        ),
+        (
+            f"unit: product core: drop /nowhere/gone.h, named by {notes}: "
+            + _missing("/nowhere/gone.h", real)
+        ),
+    ]
+    # Resolving the notes' names logs nothing of its own: the drop line is the one reason.
+    assert not [r for r in caplog.records if r.name == "otto.coverage.sources"]
+    assert not [r for r in caplog.records if r.levelno >= logging.INFO]
+
+
+def test_one_relative_name_from_two_directories_is_dropped_twice(tmp_path, caplog):
+    # recursive make: `cc -c main.c` in two directories, neither under the project root
+    root = _project(tmp_path)
+    objects = _objects(
+        root,
+        gcc9_notes("/ci/a", version=b"*59A", filename="main.c"),
+        gcc9_notes("/ci/b", version=b"*59A", filename="main.c"),
+    )
+    assert _source_set(root, objects, caplog) == set()
+    drops = _drops(caplog)
+    assert len(drops) == 2, drops
+    assert drops[0].endswith(_missing("/ci/a/main.c", root.resolve()))
+    assert drops[1].endswith(_missing("/ci/b/main.c", root.resolve()))
+
+
+def test_a_name_anchored_away_from_a_same_named_project_file_says_both(tmp_path, caplog):
+    # the compiler's cwd anchors add.c at /elsewhere/build/add.c; src/core/add.c only shares
+    # its name, and the reason must say which path was looked up and which file was near
+    root = _project(tmp_path)
+    objects = _objects(root, gcc9_notes("/elsewhere/build", version=b"*59A", filename="add.c"))
+    assert _source_set(root, objects, caplog) == set()
+    (drop,) = _drops(caplog)
+    assert drop.endswith(
+        _missing("/elsewhere/build/add.c", root.resolve())
+        + f"; files named like it: {root / 'src/core/add.c'}"
+    )
+
+
+def test_the_files_named_like_it_are_capped(tmp_path, caplog):
+    root = _project(tmp_path)
+    for i in range(7):
+        (root / f"v{i}").mkdir()
+        (root / f"v{i}/config.h").write_text("x\n")
+    objects = _objects(root, gcc13_gcno(str(root), ["/opt/sdk/config.h"]))
+    assert _source_set(root, objects, caplog) == set()
+    (drop,) = _drops(caplog)
+    assert drop.endswith(" and 2 more")
+
+
+def test_a_path_with_dot_dot_is_no_link(tmp_path, caplog):
+    root = _project(tmp_path)
+    header = tmp_path / "usr/include/v.h"
+    header.parent.mkdir(parents=True)
+    header.write_text("x\n")
+    (tmp_path / "usr/lib").mkdir()
+    spelled = f"{tmp_path}/usr/lib/../include/v.h"
+    objects = _objects(root, gcc13_gcno(str(root), [spelled]))
+    assert _source_set(root, objects, caplog) == set()
+    (drop,) = _drops(caplog)
+    assert drop.endswith(f"it is {spelled}, outside the project root {root.resolve()}")
+
+
+def test_a_link_out_of_the_root_names_its_target(tmp_path, caplog):
+    root = _project(tmp_path)
+    sdk = tmp_path / "sdk/sdk.h"
+    sdk.parent.mkdir()
+    sdk.write_text("x\n")
+    link = tmp_path / "links/sdk.h"
+    link.parent.mkdir()
+    link.symlink_to(sdk)
+    objects = _objects(root, gcc13_gcno(str(root), [str(link)]))
+    assert _source_set(root, objects, caplog) == set()
+    (drop,) = _drops(caplog)
+    assert drop.endswith(
+        f"it is {link}, a link to {sdk}, outside the project root {root.resolve()}"
+    )
+
+
+def test_a_missing_project_file_is_not_counted_as_outside(tmp_path, caplog):
+    root = _project(tmp_path)
+    objects = _objects(root, gcc13_gcno(str(root), [str(root / "src/generated.c")]))
+    assert _source_set(root, objects, caplog) == set()
+    (drop,) = _drops(caplog)
+    assert drop.endswith(_missing(str(root / "src/generated.c"), root.resolve()))
+    assert "(0 not readable as notes, 0 recording no source names, 1 naming no file under it)" in (
+        _info(caplog)
+    )
+
+
+def test_notes_naming_no_source_say_so_and_why_nothing_is_kept(tmp_path, caplog):
+    root = _project(tmp_path)
+    objects = _objects(root, gcc13_gcno(str(root), [""]))
+    assert _source_set(root, objects, caplog) == set()
+    notes = root / "build/src/core/o0.c.gcno"
+    assert f"unit: {notes} records no source names; no sources from it" in [
+        r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG
+    ]
+    info = _info(caplog)
+    assert "unit: product core: none of the 1 local notes files" in info
+    assert "(0 not readable as notes, 1 recording no source names, 0 naming no file" in info
+
+
+def test_unreadable_notes_are_counted_in_the_nothing_kept_line(tmp_path, caplog):
+    root = _project(tmp_path)
+    objects = _objects(root, b"junk")
+    assert _source_set(root, objects, caplog) == set()
+    assert "(1 not readable as notes, 0 recording no source names, 0 naming no file" in (
+        _info(caplog)
+    )
+
+
+def test_the_nothing_kept_line_counts_each_notes_file_once(tmp_path, caplog):
+    # two relocated objects pair with the one local notes file by their common tail
+    root = _project(tmp_path)
+    gcno = root / "build/src/core/add.c.gcno"
+    gcno.parent.mkdir(parents=True)
+    gcno.write_bytes(gcc13_gcno(str(root), [""]))
+    stems = [PurePosixPath(f"/ci{i}/build/src/core/add.c") for i in range(2)]
+    objects = ObjectList(product="core", paths=stems, source="art")
+    assert _source_set(root, objects, caplog) == set()
+    assert "none of the 1 local notes files" in _info(caplog)
+
+
+def test_an_object_without_notes_is_dropped_with_why(tmp_path, caplog):
+    root = _project(tmp_path)
+    for i, d in enumerate(["b1/src/core", "b2/src/core"]):
+        (root / d).mkdir(parents=True)
+        (root / d / "add.c.gcno").write_bytes(gcc13_gcno(str(root), [f"src/core/a{i}.c"]))
+    (root / "b3").mkdir()
+    (root / "b3/main.gcno").write_bytes(b"")
+    stems = ["/x/src/core/add.c", "/x/y/main", "/x/y/absent.c"]
+    objects = ObjectList(product="core", paths=[PurePosixPath(p) for p in stems], source="art")
+    assert _source_set(root, objects, caplog) == set()
+    debug = [r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG]
+    prefix = "unit: product core: no notes for object {}, so nothing from it is kept: "
+    assert debug[0].startswith(prefix.format(stems[0]))
+    assert "2 equally close notes differ, so none is used" in debug[0]
+    assert debug[1].startswith(prefix.format(stems[1]))
+    assert "share only the file name, no directory" in debug[1]
+    assert debug[2] == prefix.format(stems[2]) + (
+        f"no absent.c.gcno beside it and none named so under {root}"
+    )
+
+
+def test_harvest_notes_naming_no_source_say_so(tmp_path, caplog):
+    root = _project(tmp_path)
+    hdir = root / "build/tests"
+    hdir.mkdir(parents=True)
+    (hdir / "t.cpp.gcno").write_bytes(gcc13_gcno(str(root), [""]))
+    (hdir / "u.cpp.gcno").write_bytes(b"junk")
+    with caplog.at_level(logging.DEBUG, logger="otto.coverage"):
+        got = select_unit_sources(hdir, root, SourceResolver(root), {})
+    assert got.kept == {}
+    assert got.drops == []
+    assert (got.notes_read, got.unreadable, got.nameless) == (2, 1, 1)
+    assert any(
+        r.getMessage() == f"unit: {hdir / 't.cpp.gcno'} records no source names; no sources from it"
+        for r in caplog.records
+    )
+
+
+def test_harvest_external_names_carry_their_reason_per_lookup(tmp_path):
+    root = _project(tmp_path)
+    hdir = root / "build/tests"
+    hdir.mkdir(parents=True)
+    names = [str(root / "src/core/add.c"), "/nowhere/gone.h"]
+    (hdir / "t.cpp.gcno").write_bytes(gcc13_gcno(str(root), names))
+    (hdir / "a.gcno").write_bytes(gcc9_notes("/ci/a", version=b"*59A", filename="main.c"))
+    (hdir / "b.gcno").write_bytes(gcc9_notes("/ci/b", version=b"*59A", filename="main.c"))
+    got = select_unit_sources(hdir, root, SourceResolver(root), {Path("src/core/add.c"): "core"})
+    real = root.resolve()
+    assert got.drops == [
+        ("main.c", _missing("/ci/a/main.c", real)),
+        ("main.c", _missing("/ci/b/main.c", real)),
+        ("/nowhere/gone.h", _missing("/nowhere/gone.h", real)),
+    ]
+
+
+def test_a_project_drop_and_an_external_drop_spelled_alike_keep_their_own_reasons(tmp_path):
+    # src/test.c is an unowned project file in one notes file; in another, the same
+    # spelling resolves (through the compiler's cwd) to an existing file outside the root
+    root = _project(tmp_path)
+    (root / "src/test.c").write_text("x\n")
+    sdk = tmp_path / "sdk/src/test.c"
+    sdk.parent.mkdir(parents=True)
+    sdk.write_text("x\n")
+    hdir = root / "build/tests"
+    hdir.mkdir(parents=True)
+    (hdir / "a.gcno").write_bytes(gcc13_gcno(str(root), [str(root / "src/test.c")]))
+    blob = gcc9_notes(str(tmp_path / "sdk"), version=b"*59A", filename="src/test.c")
+    (hdir / "b.gcno").write_bytes(blob)
+    got = select_unit_sources(hdir, root, SourceResolver(root), {})
+    assert got.drops == [
+        ("src/test.c", None),
+        ("src/test.c", f"it is {sdk}, outside the project root {root.resolve()}"),
+    ]
+
+
+def test_the_second_pass_logs_no_resolver_line(tmp_path, caplog):
+    root = _project(tmp_path)
+    info = tmp_path / "in.info"
+    info.write_text("SF:/nowhere/gone.h\nDA:1,1\nend_of_record\n")
+    with caplog.at_level(logging.DEBUG, logger="otto.coverage"):
+        filter_info(info, tmp_path / "out.info", set(), root, SourceResolver(root))
+    assert not [r for r in caplog.records if r.name == "otto.coverage.sources"]

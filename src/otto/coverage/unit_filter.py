@@ -17,8 +17,8 @@ from .capture.gcov_run import source_base
 from .merge.gcovfile import gcno_sources
 from .merge.tracefile import open_info, write_info_text
 from .objects import ObjectList, ObjectListCache, Unavailable
-from .pairing import GcnoIndex, notes_for_stem
-from .sources import SourceResolver
+from .pairing import GcnoIndex, notes_or_why, shortlist
+from .sources import Lookup, SourceResolver
 from .unit_dirs import Candidate, expand_tier
 
 if TYPE_CHECKING:
@@ -31,11 +31,25 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
+class Drop:
+    """A name a notes file records that is not a project file, and why."""
+
+    name: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class NamedSources:
     """A notes file's source names split into project files and everything else."""
 
     project: list[Path]
     external: list[str]
+    readable: bool = True
+    """Whether this reader knows the file; one it does not know names nothing."""
+    nameless: bool = False
+    """Whether the notes, though readable, record no source names at all."""
+    drops: list[Drop] = field(default_factory=list)
+    """Why each name in ``external`` is not a project file, in the same order."""
 
 
 def _under(path: Path, root: Path) -> Path | None:
@@ -72,29 +86,58 @@ def _anchored(name: str, cwd: str | None, base: str) -> list[str]:
 def gcno_named_sources(gcno: Path, project_root: Path, resolver: SourceResolver) -> NamedSources:
     """Split the sources *gcno* names into project-relative paths and the rest (as recorded).
 
-    Each name resolves through its first candidate that matches; every
-    candidate but the last is tried quietly, so a fallback that matches
-    logs nothing about the try before it.
+    Each name resolves through its first candidate that matches. Resolving
+    logs nothing: a name that is no project file carries its reason in
+    ``drops``, for the caller to log once with its own context. Notes that
+    cannot be read, or that record no source names, are logged here at DEBUG.
     """
     got = gcno_sources(gcno)
     if got is None:
         logger.debug("unit: %s is not a notes file this reader knows; no sources from it", gcno)
-        return NamedSources(project=[], external=[])
+        return NamedSources(project=[], external=[], readable=False)
+    if not got.names:
+        logger.debug("unit: %s records no source names; no sources from it", gcno)
+        return NamedSources(project=[], external=[], nameless=True)
     root = project_root.resolve()
-    probe = SourceResolver(resolver.project_root, resolver.staging, quiet=True, index_from=resolver)
     kept: dict[Path, None] = {}
-    external: dict[str, None] = {}
+    why: dict[str, str] = {}
     base = source_base(gcno.parent.as_posix(), got.names)
     for name in got.names:
-        *tries, last = _anchored(name, got.cwd, base)
-        resolved = next(filter(None, map(probe.resolve, tries)), None) or resolver.resolve(last)
+        lookups: list[tuple[str, Lookup]] = []
+        resolved: Path | None = None
+        for path in _anchored(name, got.cwd, base):
+            found = resolver.lookup(path)
+            lookups.append((path, found))
+            if found.path is not None:
+                resolved = found.path
+                break
         rel = _under(resolved, root) if resolved is not None else None
-        if rel is None:
-            # a system header, gtest, or a name no project file matches
-            external.setdefault(name, None)
-        else:
+        if rel is not None:
             kept.setdefault(rel, None)
-    return NamedSources(project=list(kept), external=list(external))
+        elif name not in why:
+            # a system header, gtest, or a name no project file matches
+            why[name] = _not_a_project_file(lookups, resolved, root)
+    drops = [Drop(name, reason) for name, reason in why.items()]
+    return NamedSources(project=list(kept), external=list(why), drops=drops)
+
+
+def _not_a_project_file(
+    lookups: "list[tuple[str, Lookup]]", resolved: Path | None, root: Path
+) -> str:
+    """Say why a name is not a project file, from the lookups its resolution made.
+
+    It resolved to a file outside *root* (through a link, the link's target is
+    named), or no path it was looked up as ends with a project file's path
+    from *root*; the first few project files that share its name are listed.
+    """
+    if resolved is not None:
+        real = resolved.resolve()
+        link = f", a link to {real}" if real != Path(posixpath.normpath(resolved)) else ""
+        return f"it is {resolved}{link}, outside the project root {root}"
+    looked = " or ".join(path for path, _ in lookups)
+    same = sorted({str(p) for _, found in lookups for p in found.same_named})
+    named = f"; files named like it: {shortlist(same)}" if same else ""
+    return f"{looked} does not end with the path of any file under the project root {root}{named}"
 
 
 def gcno_project_sources(gcno: Path, project_root: Path, resolver: SourceResolver) -> list[Path]:
@@ -109,26 +152,68 @@ def product_source_set(
 
     An object with no local notes contributes nothing; one INFO line per
     product counts them and names the first few, since a product built
-    elsewhere than the unit tests silently loses those files otherwise.
+    elsewhere than the unit tests silently loses those files otherwise. A
+    product none of whose local notes names a project file gets one INFO
+    line too: nothing of its unit coverage can be kept.
+
+    Only what is dropped is logged, at DEBUG, each with its reason: each
+    object with no notes, and each name that is not a project file (a name
+    once per reason, per read of the product). Why notes name nothing is
+    :func:`gcno_named_sources`' DEBUG line.
     """
+    product = objects.product
     sources: set[Path] = set()
     unpaired: list[str] = []
+    read: dict[Path, NamedSources] = {}
+    logged: set[Drop] = set()
     for stem in objects.paths:
-        gcno = notes_for_stem(stem, index)
-        if gcno is None:
+        found = notes_or_why(stem, index)
+        if isinstance(found, str):
             unpaired.append(str(stem))
+            logger.debug(
+                "unit: product %s: no notes for object %s, so nothing from it is kept: %s",
+                product,
+                stem,
+                found,
+            )
             continue
-        sources.update(gcno_project_sources(gcno, project_root, resolver))
+        if found in read:
+            continue  # two objects can pair with one notes file
+        named = read[found] = gcno_named_sources(found, project_root, resolver)
+        for drop in named.drops:
+            if drop not in logged:
+                logged.add(drop)
+                logger.debug(
+                    "unit: product %s: drop %s, named by %s: %s",
+                    product,
+                    drop.name,
+                    found,
+                    drop.reason,
+                )
+        sources.update(named.project)
+    if read and not sources:
+        unreadable = sum(not n.readable for n in read.values())
+        nameless = sum(n.nameless for n in read.values())
+        logger.info(
+            "unit: product %s: none of the %d local notes files of its objects names a "
+            "project file under %s (%d not readable as notes, %d recording no source names, "
+            "%d naming no file under it), so none of its unit coverage is kept; "
+            "--log-level DEBUG logs each dropped file and why",
+            product,
+            len(read),
+            project_root,
+            unreadable,
+            nameless,
+            len(read) - unreadable - nameless,
+        )
     if unpaired:
-        shown = ", ".join(unpaired[:_SHOWN])
         logger.info(
             "unit: product %s: %d of %d objects have no local notes, so their sources are "
-            "not in its source set: %s%s",
+            "not in its source set: %s",
             objects.product,
             len(unpaired),
             len(objects.paths),
-            shown,
-            ", ..." if len(unpaired) > _SHOWN else "",
+            shortlist(unpaired, _SHOWN),
         )
     return sources
 
@@ -141,15 +226,27 @@ _SHOWN = 3
 class UnitSelection:
     """A unit directory's sources split by ownership.
 
-    ``kept`` maps project-relative paths to their owning product; ``dropped``
-    holds project-relative paths no product owns (POSIX strings), then every
-    external name (system or gtest headers) as recorded.
+    ``kept`` maps project-relative paths to their owning product; ``drops``
+    holds project-relative paths no product owns (POSIX strings, reason
+    ``None``), then every external name (system or gtest headers) as
+    recorded, once per reason, with why it is not a project file.
     """
 
     kept: dict[Path, str]
-    dropped: list[str]
+    drops: list[tuple[str, str | None]]
     notes: list[Path] = field(default_factory=list)
     """The notes files that name a kept source; their stamps say which compiler built them."""
+    notes_read: int = 0
+    """How many notes files the directory holds."""
+    unreadable: int = 0
+    """How many of them this reader does not know."""
+    nameless: int = 0
+    """How many of them record no source names."""
+
+    @property
+    def dropped(self) -> list[str]:
+        """The dropped names alone, in order."""
+        return [name for name, _ in self.drops]
 
 
 def select_unit_sources(
@@ -158,10 +255,14 @@ def select_unit_sources(
     """Read every notes file under *hdir* and split the project sources it names by *owners*."""
     kept: dict[Path, str] = {}
     dropped_project: dict[Path, None] = {}
-    dropped_external: dict[str, None] = {}
+    dropped_external: dict[Drop, None] = {}
     notes: list[Path] = []
-    for gcno in sorted(hdir.rglob("*.gcno")):
+    every = sorted(hdir.rglob("*.gcno"))
+    unreadable = nameless = 0
+    for gcno in every:
         named = gcno_named_sources(gcno, project_root, resolver)
+        unreadable += not named.readable
+        nameless += named.nameless
         for rel in named.project:
             if rel in owners:
                 kept.setdefault(rel, owners[rel])
@@ -169,10 +270,18 @@ def select_unit_sources(
                 dropped_project.setdefault(rel, None)
         if any(rel in owners for rel in named.project):
             notes.append(gcno)
-        for raw in named.external:
-            dropped_external.setdefault(raw, None)
-    dropped = [p.as_posix() for p in dropped_project] + list(dropped_external)
-    return UnitSelection(kept=kept, dropped=dropped, notes=notes)
+        for drop in named.drops:
+            dropped_external.setdefault(drop, None)
+    drops: list[tuple[str, str | None]] = [(p.as_posix(), None) for p in dropped_project]
+    drops += [(d.name, d.reason) for d in dropped_external]
+    return UnitSelection(
+        kept=kept,
+        drops=drops,
+        notes=notes,
+        notes_read=len(every),
+        unreadable=unreadable,
+        nameless=nameless,
+    )
 
 
 def filter_info(
@@ -191,7 +300,7 @@ def filter_info(
         info_lines = f.read().splitlines()
     for line in info_lines:
         if line.startswith("SF:"):
-            resolved = resolver.resolve(line[3:])
+            resolved = resolver.lookup(line[3:]).path
             try:
                 keep_record = resolved is not None and resolved.resolve().relative_to(root) in keep
             except ValueError:
@@ -253,7 +362,7 @@ class UnitPlan:
 
     views: list[UnitView]
     resolver: SourceResolver
-    """The quiet resolver the plan was built with; the harvest reuses its walk of the tree."""
+    """The resolver the plan was built with; the harvest reuses its walk of the tree."""
 
 
 _BUILD_IT = (
@@ -438,18 +547,24 @@ def _select_dir(
         len(selection.kept),
         product,
         hdir,
-        len(selection.dropped),
+        len(dict.fromkeys(selection.dropped)),
     )
     for rel, owner in selection.kept.items():
         logger.debug("unit %s: keep %s (product %s)", label, rel.as_posix(), owner)
-    for dropped in selection.dropped:
-        logger.debug("unit %s: drop %s (not a source of product %s)", label, dropped, product)
+    for dropped, reason in selection.drops:
+        why = reason if reason is not None else f"not a source of product {product}"
+        logger.debug("unit %s: drop %s (%s)", label, dropped, why)
     if not selection.kept:
         logger.info(
-            "unit %s: no source files of product %s under %s; nothing to capture",
+            "unit %s: no source files of product %s under %s; nothing to capture "
+            "(%d notes files: %d not readable as notes, %d recording no source names; "
+            "--log-level DEBUG logs each dropped file and why)",
             label,
             product,
             hdir,
+            selection.notes_read,
+            selection.unreadable,
+            selection.nameless,
         )
         return None
     return selection
