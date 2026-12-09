@@ -488,7 +488,7 @@ def _two_sided_sinks():
         log.setLevel(prior_level)
 
 
-def _local(log: LogMode = LogMode.NORMAL) -> LocalHost:
+def _local(log: "LogMode | None" = LogMode.NORMAL) -> LocalHost:
     return LocalHost(log=log)
 
 
@@ -646,8 +646,27 @@ class TestDryRunHonoursTheCallersLogMode:
         )
 
 
-_RESTRICTIVENESS = [LogMode.NORMAL, LogMode.QUIET, LogMode.NEVER]
-"""Least to most restrictive: the order a folded mode takes the most restrictive of."""
+def _expected_mode(
+    own: "LogMode | None", call: "LogMode | None", standing: "LogMode | None", default: LogMode
+) -> LogMode:
+    """This module's own statement of the rule a command's mode resolves by.
+
+    ``NEVER`` on any layer wins; otherwise the nearest layer that sets a mode
+    (the command's own, then the call's, then the host's) decides; with none
+    set, the run's *default* (``NORMAL`` in a dry run, ``QUIET`` live).
+    """
+    layers = [standing, call, own]
+    if LogMode.NEVER in layers:
+        return LogMode.NEVER
+    return next((m for m in reversed(layers) if m is not None), default)
+
+
+_MODES_OR_UNSET = [None, *LogMode]
+"""Every mode a layer can set, and ``None``: the layer sets none and inherits."""
+
+
+def _mode_id(prefix: str):
+    return lambda m: f"{prefix}{m.name if m else 'unset'}"
 
 
 async def _only(results):
@@ -664,27 +683,25 @@ async def _issue_on(host, entry: str, cmd, *, log: LogMode):
 class TestADryRunLogsWithTheCommandsOwnMode:
     """A :class:`ShellCommand`'s own ``log`` wins over the call's, dry exactly as live.
 
+    Except over a ``NEVER``: a redaction on any layer holds.
+
     The live arms read the resolved command's mode; a dry-run arm that read
     the call's instead announced, at ``NORMAL``, a command its caller marked
     ``NEVER`` -- the dry run showing more than the real thing.
     """
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("standing", list(LogMode), ids=lambda m: m.name)
-    @pytest.mark.parametrize("call", list(LogMode), ids=lambda m: f"call-{m.name}")
-    @pytest.mark.parametrize(
-        "own", [None, *LogMode], ids=lambda m: f"own-{m.name if m else 'unset'}"
-    )
+    @pytest.mark.parametrize("standing", _MODES_OR_UNSET, ids=_mode_id("host-"))
+    @pytest.mark.parametrize("call", _MODES_OR_UNSET, ids=_mode_id("call-"))
+    @pytest.mark.parametrize("own", _MODES_OR_UNSET, ids=_mode_id("own-"))
     async def test_every_entry_announces_one_command_under_one_mode(self, own, call, standing):
         """``host.run``, ``host.exec`` and a named session's ``run``: the same records, one shape.
 
-        The expected mode is this test's own statement of the rule: the
-        command's mode when it sets one, else the call's, then the most
-        restrictive of that and the host's standing mode; ``NEVER`` logs no
-        record at all.
+        The expected mode is this module's own statement of the rule
+        (:func:`_expected_mode`), with a dry run's default, ``NORMAL``;
+        ``NEVER`` logs no record at all.
         """
-        chosen = own if own is not None else call
-        expected = max(chosen, standing, key=_RESTRICTIVENESS.index)
+        expected = _expected_mode(own, call, standing, default=LogMode.NORMAL)
         host = _local(log=standing)
         _record_every_session(host._session_mgr)
         session = await host.open_session("worker")
@@ -773,14 +790,11 @@ class TestALiveCommandLogsUnderOneModeOnEveryEntry:
     """
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("standing", list(LogMode), ids=lambda m: m.name)
-    @pytest.mark.parametrize("call", list(LogMode), ids=lambda m: f"call-{m.name}")
-    @pytest.mark.parametrize(
-        "own", [None, *LogMode], ids=lambda m: f"own-{m.name if m else 'unset'}"
-    )
+    @pytest.mark.parametrize("standing", _MODES_OR_UNSET, ids=_mode_id("host-"))
+    @pytest.mark.parametrize("call", _MODES_OR_UNSET, ids=_mode_id("call-"))
+    @pytest.mark.parametrize("own", _MODES_OR_UNSET, ids=_mode_id("own-"))
     async def test_every_entry_logs_one_command_under_one_mode(self, own, call, standing):
-        chosen = own if own is not None else call
-        expected = max(chosen, standing, key=_RESTRICTIVENESS.index)
+        expected = _expected_mode(own, call, standing, default=LogMode.QUIET)
         host = _local(log=standing)
         session = await host.open_session("worker")
         cmd = ShellCommand(cmd="printf '%s\\n' otto-live-out", log=own)
@@ -933,7 +947,10 @@ class TestANamedSessionFoldsTheHostsStandingMode:
             if "otto-fold-" in r.getMessage()
         ]
         if not folds:
-            expected = [LogMode.NORMAL, LogMode.NORMAL]
+            # No standing mode folded in: the call sets none, so the run's
+            # default (QUIET live, NORMAL in a dry run) decides.
+            default = LogMode.QUIET if opened == "live" else LogMode.NORMAL
+            expected = [default, default]
         elif standing is LogMode.NEVER:
             expected = []
         else:

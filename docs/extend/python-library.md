@@ -143,7 +143,7 @@ async with otto.open_context(lab="mylab") as ctx:
 | `exclude_projects`       | `list[str] \| None`          | `None`  | Switch these projects off (one name per item) |
 | `variant`                | `"debug" \| "field" \| None` | `None`  | The product variant, as `otto --field/--debug` selects it ({ref}`variants <product-variants>`); `None` keeps the one already set (`"debug"` by default) |
 | `dry_run`                | `bool`                       | `False` | Log commands without executing them       |
-| `log_command_output`     | `bool`                       | `True`  | Stream command output to the otto logger  |
+| `log_command_output`     | `bool \| None`               | `None`  | Show each host command and its output on the console, as `otto --show-commands` does; `None` keeps the policy's default, quiet ({ref}`log-mode-knob`) |
 | `holder`                 | `str \| None`                | `None`  | Check reservations as this user, as `--holder` does |
 | `skip_reservation_check` | `bool`                       | `False` | Skip the reservation check, as `-R` does; logs a warning |
 

@@ -30,6 +30,8 @@ error: no otto project found: OTTOPATH is unset and /tmp/otto-gs is not a projec
 2. **Global options go before the verb**: `otto --lab bench -n run acme-disk`, never
    `otto run acme-disk --lab bench`. `--lab`/`-l` (or `OTTO_LAB`), `-n` (dry run) and
    `--log-level` belong to `otto` itself; the verb's own flags come after its name.
+   Host commands and their output are kept off the console (they are in the run's
+   `verbose.log`); `--show-commands` puts them back.
 
 3. **Only `init` modules register.** At startup otto adds each `libs` directory to
    `sys.path` and imports each module named in `init`. An `@instruction` or an

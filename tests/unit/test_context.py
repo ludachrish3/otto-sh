@@ -225,10 +225,10 @@ def test_for_project_is_a_facade_over_the_same_context_not_a_copy(tmp_path):
 def test_context_runtime_flags_default_and_override():
     lab = _lab_with("test1")
     assert OttoContext(lab=lab).dry_run is False
-    assert OttoContext(lab=lab).log_command_output is True
+    assert OttoContext(lab=lab).log_command_output is False
     assert OttoContext(lab=lab, policy=RunPolicy(dry_run=True)).dry_run is True
-    policy = RunPolicy(log_command_output=False)
-    assert OttoContext(lab=lab, policy=policy).log_command_output is False
+    policy = RunPolicy(log_command_output=True)
+    assert OttoContext(lab=lab, policy=policy).log_command_output is True
     assert OttoContext(lab=lab).cov_decision is None  # undecided: detected on first read
     assert OttoContext(lab=lab, cov_decision=True).cov is True
     assert OttoContext(lab=lab, cov_decision=False).cov is False

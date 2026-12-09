@@ -46,7 +46,7 @@ from otto.host.command_frame import RECOVER_SUFFIX, BashFrame
 from otto.host.errors import UntypableCommandError
 from otto.host.host import BaseHost, CredentialExpect
 from otto.host.session import AppReply, HostSession
-from otto.logger.mode import LogMode, effective_mode
+from otto.logger.mode import LogMode, resolve_mode
 from otto.result import CommandNotRunError, ShellResult
 from otto.utils import Status
 from tests._fixtures import class_only_issubclass
@@ -844,8 +844,8 @@ async def test_the_clean_exit_logs_its_quit_line():
     session, _inner, commands, _outputs = await app_session()
     async with DemoShell(session):
         pass
-    launched = commands.index(("mysql", LogMode.NORMAL))
-    assert ("quit", LogMode.NORMAL) in commands[launched + 1 :]
+    launched = commands.index(("mysql", LogMode.QUIET))
+    assert ("quit", LogMode.QUIET) in commands[launched + 1 :]
 
 
 @pytest.mark.asyncio
@@ -1460,7 +1460,7 @@ async def test_app_written_crlf_under_onlcr_is_logged_once_and_reduced_once():
         with pytest.raises(AppShellExitedError) as caught:
             await shell.cmd("crash")
     assert caught.value.output == "closing\r"
-    assert outputs.count(("closing\r", LogMode.NORMAL)) == 1
+    assert outputs.count(("closing\r", LogMode.QUIET)) == 1
 
 
 @pytest.mark.asyncio
@@ -1650,7 +1650,7 @@ async def test_cmd_logs_its_line_once_as_a_command_line(demo):
     async with DemoShell(session) as shell:
         before = len(commands)
         await shell.cmd("show")
-        assert commands[before:] == [("show", LogMode.NORMAL)]
+        assert commands[before:] == [("show", LogMode.QUIET)]
     assert "show" not in _texts(outputs)
 
 
@@ -2255,14 +2255,14 @@ async def test_log_never_logs_nothing_for_this_call_only(demo):
         assert (commands[before_commands:], outputs[before_outputs:]) == ([], [])
         assert result.output == "row"
         await shell.cmd("show")
-        assert commands[before_commands:] == [("show", LogMode.NORMAL)]
-        assert outputs[before_outputs:] == [("row", LogMode.NORMAL)]
+        assert commands[before_commands:] == [("show", LogMode.QUIET)]
+        assert outputs[before_outputs:] == [("row", LogMode.QUIET)]
 
 
 @pytest.mark.asyncio
 async def test_a_host_s_standing_never_is_not_lifted_by_a_call_s_normal():
     session, inner, commands, outputs = await _app(
-        fold_log=lambda mode: effective_mode(LogMode.NEVER, mode)
+        fold_log=lambda mode: resolve_mode(LogMode.NEVER, mode, default=LogMode.QUIET)
     )
     inner.shell.app_replies["show\n"] = "show\nrow\n"
     async with DemoShell(session) as shell:

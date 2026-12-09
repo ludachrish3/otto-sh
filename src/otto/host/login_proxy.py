@@ -58,7 +58,7 @@ class ProxyIO(Protocol):
     used at session establishment, and the interact bridge adapter.
     """
 
-    async def send(self, text: str | SecretStr, *, log: LogMode = LogMode.NORMAL) -> None:
+    async def send(self, text: str | SecretStr, *, log: LogMode | None = None) -> None:
         """Send text to the proxy IO.
 
         A ``SecretStr`` is a password answering a prompt: sent as its value
@@ -71,7 +71,7 @@ class ProxyIO(Protocol):
         pattern: str | re.Pattern[str],
         *,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode | None = None,
     ) -> str:
         """Expect a pattern and return the matched output, logging the read under *log*."""
         ...

@@ -1005,6 +1005,23 @@ def warn_empty_scope() -> None:
         typer.echo(f"warning: {refusal}", err=True)
 
 
+def root_policy(*, dry_run: bool, field: bool, show_commands: bool) -> "RunPolicy":
+    """Return the run policy the root switches ask for: dry run, variant, shown commands.
+
+    The one translation of the root switches into a
+    :class:`~otto.context.RunPolicy`, for the root callback and for a
+    caller that drives the group without it (``_build_lab_run``). The
+    teardown deadline is left to the caller, which fills it from discovery.
+    """
+    from ..invocation import RunPolicy
+
+    return RunPolicy(
+        dry_run=dry_run,
+        variant="field" if field else "debug",
+        log_command_output=show_commands,
+    )
+
+
 @dataclasses.dataclass(frozen=True)
 class RootOptions:
     """The root-callback options the preamble needs, stashed on ``ctx.meta``.
@@ -1033,6 +1050,9 @@ class RootOptions:
     """``--probe``: under a dry run, open a connection to each host the command
     names (spec §3). Defaults so a caller that predates the flag still builds;
     the root callback always passes it, and rejects it without ``--dry-run``."""
+    show_commands: bool = False
+    """``--show-commands``: the run's policy shows each host command and its
+    output on the console (:attr:`otto.context.RunPolicy.log_command_output`)."""
     include_projects: tuple[str, ...] = ()
     """``-I``: PEP-503-normalized names forced active (spec §2)."""
     exclude_projects: tuple[str, ...] = ()
@@ -1335,7 +1355,7 @@ def _build_lab_run(ctx: typer.Context) -> _LabRun:
     opts = root_options(ctx)
 
     from ..bootstrap import bootstrap
-    from ..invocation import RunPolicy, install_policy, installed_policy, reset_binding
+    from ..invocation import install_policy, installed_policy, reset_binding
     from ..session.lab import build_lab_and_view
 
     # The lab build reads the run policy (ingest picks each product's variant
@@ -1345,7 +1365,9 @@ def _build_lab_run(ctx: typer.Context) -> _LabRun:
     # is: its reset registered at once, then its deadline filled from discovery.
     policy = installed_policy()
     if policy is None:
-        policy = RunPolicy(dry_run=opts.dry_run, variant="field" if opts.field else "debug")
+        policy = root_policy(
+            dry_run=opts.dry_run, field=opts.field, show_commands=opts.show_commands
+        )
         binding = install_policy(policy)
         ctx.find_root().call_on_close(lambda: reset_binding(binding))
         fill_teardown_deadline(policy)

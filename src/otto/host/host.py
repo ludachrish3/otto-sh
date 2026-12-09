@@ -57,7 +57,14 @@ from typing_extensions import Never, Self, Unpack, final, override
 
 from .. import layout
 from ..cancel_safe import cancel_until_done
-from ..logger.mode import ExecLogContext, LogMode, effective_mode
+from ..logger.mode import (
+    ANNOUNCEMENT,
+    ExecLogContext,
+    LogMode,
+    effective_mode,
+    nearest_mode,
+    resolve_mode,
+)
 from ..result import CommandNotRunError, CommandResult, NotRunResult, Result, Results
 from ..utils import (
     Arg,
@@ -549,12 +556,15 @@ logger = getLogger(__name__)
 
 
 def get_logging_command_output_enabled() -> bool:
-    """Return True if the run policy logs command output and this task has not suppressed it.
+    """Return True if a command that sets no mode of its own shows on the console here.
 
-    A ``SuppressCommandOutput()`` (no host) entered in this task, or in the
-    task that spawned it, turns it off for the block; see ``_SUPPRESSED_HOSTS``.
+    True when the run's default is ``NORMAL`` (:func:`~otto.host.host.run_default_log_mode`:
+    ``otto --show-commands``, or a dry run) and this task has not suppressed
+    every host's output. A ``SuppressCommandOutput()`` (no host) entered in
+    this task, or in the task that spawned it, turns it off for the block;
+    see ``_SUPPRESSED_HOSTS``.
     """
-    return not _is_suppressed(None)
+    return run_default_log_mode() is LogMode.NORMAL and not _is_suppressed(None)
 
 
 def is_dry_run() -> bool:
@@ -638,7 +648,7 @@ def refuse_declined_match(
             and in the error exactly as passed.
         host: the host (or host id) the wait would have run against.
         log_command: the caller's own command-log sink, called at
-            :attr:`~otto.logger.mode.LogMode.NORMAL` -- an announcement, never
+            :data:`~otto.logger.mode.ANNOUNCEMENT` -- an announcement, never
             a payload.
 
     Raises:
@@ -647,7 +657,7 @@ def refuse_declined_match(
     log_command(
         f"[DRY RUN] expect({pattern!r}) — nothing was read; a dry run issues no "
         f"command for a pattern to match",
-        LogMode.NORMAL,
+        ANNOUNCEMENT,
     )
     raise CommandNotRunError(
         f"expect({pattern!r})",
@@ -698,7 +708,7 @@ def refuse_declined_elevation(
         user: the elevation target, already defaulted for display.
         host: the host (or host id) the elevation would have run on.
         log_command: the caller's own command-log sink, called at
-            :attr:`~otto.logger.mode.LogMode.NORMAL` -- an announcement, never
+            :data:`~otto.logger.mode.ANNOUNCEMENT` -- an announcement, never
             a payload.
 
     Raises:
@@ -707,7 +717,7 @@ def refuse_declined_elevation(
     asked = f"{verb}({user!r})"
     log_command(
         f"[DRY RUN] {asked} — no elevation attempted; the session's user is unchanged",
-        LogMode.NORMAL,
+        ANNOUNCEMENT,
     )
     raise CommandNotRunError(asked, host=host)
 
@@ -795,18 +805,19 @@ def _normalize_expects(
     return pairs
 
 
-def command_log_mode(own: "LogMode | None", call: LogMode = LogMode.NORMAL) -> LogMode:
-    """Return the mode a command logs under: its own when it sets one, else the call's.
+def command_log_mode(own: "LogMode | None", call: "LogMode | None" = None) -> "LogMode | None":
+    """Return the mode a command sets: its own when it sets one, else the call's.
 
-    A command issued with no call-level mode (a named session's decline, a
-    prepared command) takes *call*'s default, ``NORMAL``: the one statement
-    of that default.
+    ``None`` when neither sets one: the command inherits the host's standing
+    mode and, past that, the run's default, which the host's
+    ``_effective_log`` folds in at the emit seam, never here. A ``NEVER`` on
+    the call is never loosened by the command's own mode
+    (:func:`~otto.logger.mode.nearest_mode`).
 
     The one answer for every entry -- ``run``, ``exec`` and a named session's
-    ``run``, dry and live. The host's standing mode is folded in at the emit
-    seam (the host's ``_effective_log``), never here.
+    ``run``, dry and live.
     """
-    return own if own is not None else call
+    return nearest_mode(call, own)
 
 
 def _announce_dry_send(
@@ -828,11 +839,11 @@ def _announce_dry_send(
 
 def decline_command(
     cmd: str,
-    mode: LogMode,
+    mode: LogMode | None,
     *,
     host_name: str,
     log_command: "Callable[[str, LogMode], None]",
-    fold: "Callable[[LogMode], LogMode]",
+    fold: "Callable[[LogMode | None], LogMode]",
 ) -> CommandResult:
     """Announce *cmd* a dry run will not send, and return the one decline every entry returns.
 
@@ -852,7 +863,7 @@ def _resolve_command(
     item: "str | ShellCommand",
     default_expects: "Expect | list[Expect] | None",
     default_timeout: float | None,
-    default_log: LogMode = LogMode.NORMAL,
+    default_log: LogMode | None = None,
     default_parse: Any = None,
 ) -> ShellCommand:
     """Coerce ``item`` to a ``ShellCommand`` whose ``None`` fields inherit from defaults.
@@ -906,7 +917,7 @@ class _PreparedCommand:
     cmd: str
     expects: "list[Expect | CredentialExpect] | None"
     timeout: float | None
-    log: LogMode
+    log: LogMode | None
     """:func:`command_log_mode` of the command's own mode and the call's, decided once."""
     reads_credential_fd: bool = False
     """The elevation's :attr:`ElevatedCommand.reads_credential_fd`; ``False`` unelevated."""
@@ -1059,9 +1070,10 @@ class Host(Protocol):
     implement the family-specific hooks.
     """
 
-    log: LogMode
-    """Standing per-host logging disposition. Composed with the per-command
-    mode via ``effective_mode`` at the emit seam."""
+    log: LogMode | None
+    """Standing per-host logging disposition; ``None`` inherits the run's default.
+    Resolved with the per-command mode by ``BaseHost._effective_log`` at the
+    emit seam."""
 
     id: str
     """Unique identifier for this host."""
@@ -1177,7 +1189,7 @@ class Host(Protocol):
         *,
         expects: Expect | list[Expect] | None = None,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode | None = None,
         sudo: bool = False,
         user: str | None = None,
         terminal: bool | None = None,
@@ -1255,7 +1267,7 @@ class Host(Protocol):
         *,
         expects: Expect | list[Expect] | None = None,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode | None = None,
         sudo: bool = False,
         user: str | None = None,
         terminal: bool | None = None,
@@ -1356,7 +1368,7 @@ class Host(Protocol):
         self,
         text: str | SecretStr,
         *,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode | None = None,
     ) -> None:
         """Send raw text to the host's persistent session without waiting for a response.
 
@@ -1372,7 +1384,7 @@ class Host(Protocol):
         pattern: str | re.Pattern[str],
         *,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode | None = None,
     ) -> str:
         """Wait for *pattern* to appear in the host's session output.
 
@@ -1972,10 +1984,12 @@ class BaseHost(ABC):
     name: str = ""
     """Human-readable name; a family fills an empty name in ``__post_init__``."""
 
-    log: LogMode = field(default=LogMode.NORMAL, repr=False)
-    """Standing per-host logging disposition. ``QUIET`` keeps this host's command
-    I/O in ``verbose.log`` but off the console; ``NEVER`` redacts it everywhere
-    (warnings/errors are unaffected)."""
+    log: LogMode | None = field(default=None, repr=False)
+    """Standing per-host logging disposition. ``None`` (the default) inherits the
+    run's (:func:`~otto.host.host.run_default_log_mode`); ``NORMAL`` shows this host's command
+    I/O on the console, ``QUIET`` keeps it in ``verbose.log`` but off the
+    console, ``NEVER`` redacts it everywhere (warnings/errors are unaffected).
+    A command's own mode is nearer and wins, except over ``NEVER``."""
 
     reboot_options: RebootOptions = field(default_factory=RebootOptions, repr=False)
     """Bounds for ``reboot(wait=True)``; the bounds policy lives in
@@ -2170,7 +2184,7 @@ class BaseHost(ABC):
     ####################
 
     # Spec: docs/superpowers/specs/2026-08-15-dry-run-contract-design.md, section 4.
-    def _dry_run_result(self, cmd: str, log: LogMode = LogMode.NORMAL) -> CommandResult:
+    def _dry_run_result(self, cmd: str, log: LogMode | None = None) -> CommandResult:
         """Announce *cmd* and return a decline that cannot be read as its answer.
 
         The returned :class:`~otto.result.NotRunResult` is ``Status.NotRun``
@@ -2198,9 +2212,8 @@ class BaseHost(ABC):
         than by each call site. This method IS the dry-run path's emit seam —
         it calls ``_log_command`` directly — and ``_effective_log`` belongs at
         the emit seam (see ``_HostFilter``), so folding inside is the one
-        place it cannot be forgotten. The fold is a most-restrictive ``max``
-        (:func:`~otto.logger.mode.effective_mode`), hence idempotent, so a
-        caller that hands over an already-folded mode is still correct.
+        place it cannot be forgotten. The fold is idempotent, so a caller that
+        hands over an already-folded mode is still correct.
 
         Honouring the mode matters beyond noise: ``write_file`` sends the
         file's whole body base64-encoded at ``LogMode.QUIET``, so a dry run
@@ -2680,7 +2693,7 @@ class BaseHost(ABC):
         *,
         expects: Expect | list[Expect] | None = None,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode | None = None,
         sudo: bool = False,
         user: str | None = None,
         terminal: bool | None = None,
@@ -2820,7 +2833,7 @@ class BaseHost(ABC):
         *,
         expects: Expect | list[Expect] | None,
         timeout: float,
-        log: LogMode,
+        log: LogMode | None,
         sudo: bool,
         user: str | None,
         terminal: bool | None = None,
@@ -2920,7 +2933,7 @@ class BaseHost(ABC):
         prepared = [self._apply_sudo(sc) if sudo else _prepared(sc) for sc in resolved]
         return await _run_cmds_with_budget(_run_pc, prepared, timeout)
 
-    def _session_fold(self) -> "Callable[[LogMode], LogMode]":
+    def _session_fold(self) -> "Callable[[LogMode | None], LogMode]":
         """Return the fold this family's sessions use: how a session's mode takes the host's.
 
         The one decision for every session this host builds or declines: the
@@ -2934,23 +2947,27 @@ class BaseHost(ABC):
         """
         return self._effective_log
 
-    def _effective_log(self, log: LogMode) -> LogMode:
-        """Most-restrictive of this host's standing mode, the per-command mode, and a suppression.
+    def _effective_log(self, log: LogMode | None) -> LogMode:
+        """Return the mode a command logs under: the per-command *log* over this host's own.
 
-        A run policy with ``log_command_output`` off quiets every command
-        (see ``_is_suppressed``). A :class:`SuppressCommandOutput` on this host, or on every host,
-        quiets only the task that entered it (and the tasks it spawns); a
-        sibling task's command on the same host logs as the host's own mode
-        says.
+        The one place a host resolves a command's mode
+        (:func:`~otto.logger.mode.resolve_mode`): the nearest layer that sets
+        a mode decides, *log* before the host's ``log``, a ``NEVER`` on either
+        holds, and with neither set the run's default
+        (:func:`~otto.host.host.run_default_log_mode`) applies. A
+        :class:`SuppressCommandOutput` on this host, or on every host, then
+        quiets the task that entered it (and the tasks it spawns); a sibling
+        task's command on the same host logs as the layers say. Idempotent: a
+        mode it returned resolves to itself.
         """
-        return _quieted(self, effective_mode(self.log, log))
+        return _quieted(self, resolve_mode(self.log, log, default=run_default_log_mode()))
 
     async def _run_one(
         self,
         cmd: str,
         timeout: float,
         expects: list[Expect | CredentialExpect] | None = None,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode | None = None,
         user: "str | None" = None,
         terminal: bool | None = None,
         exec_escapes: bool = False,
@@ -3065,7 +3082,7 @@ class BaseHost(ABC):
             float,
             Opt(help="Seconds before the command is abandoned; use inf for unbounded.", min=0.0),
         ] = DEFAULT_COMMAND_TIMEOUT,
-        log: Annotated[LogMode, Exclude] = LogMode.NORMAL,
+        log: Annotated[LogMode | None, Exclude] = None,
         sudo: bool = False,
         user: Annotated[
             str | None,
@@ -3171,7 +3188,7 @@ class BaseHost(ABC):
         *,
         expects: Expect | list[Expect] | None = None,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode | None = None,
         sudo: bool = False,
         user: str | None = None,
         parse: Any = None,
@@ -3227,7 +3244,7 @@ class BaseHost(ABC):
         *,
         timeout: float,
         user: str | None = None,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode | None = None,
         on_typed: "Callable[[], None] | None" = None,
     ) -> "asyncio.Task[CommandResult]":
         """Start *cmd* as :meth:`exec` does; return its task once the command has been typed.
@@ -3278,7 +3295,7 @@ class BaseHost(ABC):
         *,
         expects: Expect | list[Expect] | None,
         timeout: float,
-        log: LogMode,
+        log: LogMode | None,
         sudo: bool,
         user: str | None,
         terminal: bool | None = None,
@@ -3502,7 +3519,7 @@ class BaseHost(ABC):
         self,
         cmd: str,
         timeout: float,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode | None = None,
         user: str | None = None,
         *,
         expects: "list[Expect | CredentialExpect] | None" = None,
@@ -3591,7 +3608,7 @@ class BaseHost(ABC):
         *,
         cmd: str,
         timeout: float,
-        log: LogMode,
+        log: LogMode | None,
         user: str | None,
         expects: "list[Expect | CredentialExpect] | None",
         exec_input: "ExecInput | None",
@@ -3628,7 +3645,7 @@ class BaseHost(ABC):
         *,
         cmd: str,
         timeout: float,
-        log: LogMode,
+        log: LogMode | None,
         user: str | None,
         expects: "list[Expect | CredentialExpect] | None",
         exec_input: "ExecInput | None",
@@ -3824,7 +3841,7 @@ class BaseHost(ABC):
         self,
         text: str | SecretStr,
         *,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode | None = None,
     ) -> None:
         """Send raw text to the host's persistent session.
 
@@ -3848,7 +3865,7 @@ class BaseHost(ABC):
         pattern: str | re.Pattern[str],
         *,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode | None = None,
     ) -> str:
         """Wait for *pattern* in the session output.
 
@@ -3877,7 +3894,7 @@ class BaseHost(ABC):
         timeout = _validate_timeout(timeout)
         if is_dry_run():
             refuse_declined_match(pattern, self.name, self._log_command)
-        if log is LogMode.NORMAL:
+        if log is None:
             # The hook's original two-argument call: an override written before
             # `log` existed keeps working wherever no other mode is asked for.
             return await self._expect_one(pattern, timeout)
@@ -3887,7 +3904,7 @@ class BaseHost(ABC):
         self,
         pattern: str | re.Pattern[str],
         timeout: float,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode | None = None,
     ) -> str:
         """Wait for a pattern in the host's session output stream, logging the read under *log*.
 
@@ -5551,12 +5568,17 @@ class BaseHost(ABC):
     def _log_command(
         self,
         command: str,
-        mode: LogMode = LogMode.NORMAL,
+        mode: LogMode = ANNOUNCEMENT,
         level: int = INFO,
         *,
         session: str = "",
     ) -> None:
         """Log *command* as this host's echo line, in bold.
+
+        *mode* is already resolved (``_effective_log``) for a command's echo;
+        left out, the line is an announcement
+        (:data:`~otto.logger.mode.ANNOUNCEMENT`), shown whatever the run's
+        default for command I/O.
 
         *command* is literal text -- a command line, a dry-run banner, a hook's
         outcome -- and reaches every sink with its brackets kept (see
@@ -5602,7 +5624,7 @@ class BaseHost(ABC):
     def _log_output(
         self,
         output: str,
-        mode: LogMode = LogMode.NORMAL,
+        mode: LogMode,
         *,
         session: str = "",
     ) -> None:
@@ -5653,7 +5675,7 @@ class ExecOwnOptions(TypedDict, total=False):
     """The keywords :func:`exec_own` forwards; each is :meth:`BaseHost.exec`'s."""
 
     timeout: float
-    log: LogMode
+    log: LogMode | None
     expects: "Expect | list[Expect] | None"
     sudo: bool
     user: str | None
@@ -5664,7 +5686,7 @@ class RunOwnOptions(TypedDict, total=False):
     """The keywords :func:`run_own` forwards; each is :meth:`BaseHost.run`'s."""
 
     timeout: float
-    log: LogMode
+    log: LogMode | None
     expects: "Expect | list[Expect] | None"
     sudo: bool
     user: str | None
@@ -5766,11 +5788,12 @@ class _HostFilter(Filter):
 
     Whether a record is quiet is decided where it is logged, in the emitting
     task: ``BaseHost._log_command`` and ``BaseHost._log_output`` stamp
-    ``log_mode`` with the host's mode, the command's mode, the run policy's
-    ``log_command_output`` and any :class:`SuppressCommandOutput` folded in
-    (see ``_quieted``). Once the file sinks are up this filter runs on the
-    logging listener's thread, where the run's context variables (the policy,
-    the suppressions) are not set, so it reads only the record.
+    ``log_mode`` with the command's mode as ``BaseHost._effective_log``
+    resolved it (the command's, the host's, the run's default) and any
+    :class:`SuppressCommandOutput` folded in (see ``_quieted``). Once the
+    file sinks are up this filter runs on the logging listener's thread,
+    where the run's context variables (the policy, the suppressions) are not
+    set, so it reads only the record.
     """
 
     @override
@@ -5801,18 +5824,31 @@ is created, so one spawned inside a suppression stays quiet for its whole
 life, even after the block that spawned it has ended."""
 
 
-def _is_suppressed(host: object | None) -> bool:
-    """Whether this task logs no command output for *host* (for every host when ``None``).
+def run_default_log_mode() -> LogMode:
+    """Return the mode of a command that no layer (call, session, host) sets a mode for.
 
-    The one decision: the run policy turned command output off, or this task
-    entered a :class:`SuppressCommandOutput` for *host* or for every host. It
-    reads context variables, so it is only right in the emitting task, never
-    on the logging listener's thread.
+    The one place the default is decided: ``QUIET`` -- kept in
+    ``verbose.log``, off the console and ``console.log`` -- unless the run
+    policy's :attr:`~otto.context.RunPolicy.log_command_output` (``otto
+    --show-commands``) asks for ``NORMAL``, or the run is a dry run, whose
+    product is the ``[DRY RUN]`` line announcing each command it declines. A
+    command that sets ``QUIET`` on itself (``write_file``'s encoded body)
+    stays off the console in a dry run as in a real one. It reads the policy
+    live, so it is right only in the emitting task, as ``_is_suppressed`` is.
     """
     from ..invocation import current_policy
 
-    if not current_policy().log_command_output:
-        return True
+    policy = current_policy()
+    return LogMode.NORMAL if policy.log_command_output or policy.dry_run else LogMode.QUIET
+
+
+def _is_suppressed(host: object | None) -> bool:
+    """Whether this task logs no command output for *host* (for every host when ``None``).
+
+    The one decision: this task entered a :class:`SuppressCommandOutput` for
+    *host* or for every host. It reads a context variable, so it is only
+    right in the emitting task, never on the logging listener's thread.
+    """
     suppressed = _SUPPRESSED_HOSTS.get()
     return _EVERY_HOST in suppressed or (host is not None and id(host) in suppressed)
 
@@ -5838,6 +5874,9 @@ class SuppressCommandOutput:
     The no-host (global) form quiets every host's commands the same way, in
     the same variable: the run policy's ``log_command_output`` is never
     written, so two global suppressions that overlap cannot strand it off.
+
+    A suppression quiets even a command that sets ``NORMAL`` on itself: it is
+    a floor the block forces, not one more layer choosing a mode.
     """
 
     host: "Host | None" = None
