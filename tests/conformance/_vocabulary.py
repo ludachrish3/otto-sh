@@ -270,6 +270,27 @@ class Vocabulary:
     *there is not one now*.
     """
 
+    regular_file_at_template: str
+    """Exits 0 exactly when a REGULAR FILE is at ``{path}``; non-zero for a directory or nothing.
+
+    The missing-directory transfer surface's host read. Its contract puts a
+    file into a directory that does not exist, and the defect it is there to
+    catch (scp's, #1842) leaves the file AS the directory: a regular file at
+    the path where a directory was asked for. So the contract asks this, on the
+    host, of the directory's path, and a 0 is the defect's signature whatever
+    the transfer reported. A directory there (a backend that created it) and
+    nothing there (a backend that refused) both answer non-zero, and both are
+    true answers.
+
+    POSIX spells it ``test -f``. Zephyr has no ``test``; ``fs read`` refuses
+    anything that is not a file -- it stats the path first and answers
+    ``-ENOEXEC`` for a directory or a missing path -- and dumps the file in hex
+    when it is one, so a binary payload cannot disturb the console. NOT
+    MEASURED on a Zephyr guest when it was written: the surface's positive
+    control plants a real file at the path and requires this to answer 0 for
+    it, so the bed's first run of that control is the measurement.
+    """
+
     leave_mark_template: str | None
     """Leaves a durable mark at ``{path}``: a command a later one can tell ran.
 
@@ -451,6 +472,7 @@ POSIX = Vocabulary(
     single_line_pattern=None,
     sentinel_plant_command=f"printf '%s\\n' {OTTO_SENTINEL_PREFIX}conformance_control__",
     remove_file_template="rm {path}",
+    regular_file_at_template="test -f {path}",
     leave_mark_template="touch {path}",
     mark_left_template="test -e {path}",
     long_running_command=f"sleep {_UNIX_LONG_RUNNING_S}",
@@ -563,6 +585,7 @@ _ZEPHYR_BASE = Vocabulary(
     # `echo` and no `printf`. Measured on all seven bed guests.
     sentinel_plant_command=f"{OTTO_SENTINEL_PREFIX}conformance_control__",
     remove_file_template="fs rm {path}",
+    regular_file_at_template="fs read {path}",
     leave_mark_template=None,
     mark_left_template=None,
     long_running_command=None,

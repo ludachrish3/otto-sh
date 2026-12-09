@@ -277,7 +277,7 @@ class Voice:
     branches: "tuple[Branch, ...]" = ()
     """The observables this surface can offer, when it offers more than one.
 
-    Empty for a surface with a single observable, which is sixteen of the twenty today.
+    Empty for a surface with a single observable, which is seventeen of the twenty-two today.
     Non-empty means :attr:`capability` is never used for a MEASURED cell: the cell's
     own stored ``observable`` decides which arm ran, and an observable matching no arm
     -- or more than one -- publishes NO promise and fails the docs build.
@@ -713,6 +713,23 @@ VOICE: "dict[str, Voice]" = {
             "otto reports nowhere to put a file on such a device -- its filesystem "
             "backend answers `supports_transfer` False -- so there is no batch to put "
             "and nothing to read back"
+        ),
+        narrowed_detail=(
+            "The same narrowing as the transfer surfaces above, read from the same "
+            "answer: `remote_scratch` is `None` for exactly those hosts."
+        ),
+    ),
+    "transfer-missing-dir": Voice(
+        short="missing dir",
+        capability=(
+            "put or get a file into a directory that does not exist and trust the answer -- "
+            "a refusal, or the file landed inside the directory, never the file standing in "
+            "for the directory under a success that names a path that is not there"
+        ),
+        narrowed=(
+            "otto reports nowhere to put a file on such a device -- its filesystem "
+            "backend answers `supports_transfer` False -- so there is no directory to "
+            "transfer into"
         ),
         narrowed_detail=(
             "The same narrowing as the transfer surfaces above, read from the same "

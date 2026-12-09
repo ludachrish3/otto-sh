@@ -15,7 +15,7 @@ reads them rather than restating them:
 ``surfaces``
     The conformance CONTRACTS -- the test functions under
     ``tests/conformance/`` that take the ``resolved_cell`` fixture AND are not
-    positive controls. Nine today.
+    positive controls. Twenty-two today.
     ``test_bed_opener_witness.py``'s two tests name their own cell instead and
     so are not contracts; that is the same distinction
     ``tests/conformance/conftest.py``'s ``_cell_under_test`` makes when it
@@ -23,7 +23,7 @@ reads them rather than restating them:
     POSITIVE CONTROLS are the other exclusion and the subtler one: they take
     ``resolved_cell`` too, because a control has to run on the cell it vouches
     for, so only the ``@pytest.mark.positive_control`` marker separates them
-    (``tests/conformance/_controls.py``). Nine of those today as well, one
+    (``tests/conformance/_controls.py``). Twenty-two of those today as well, one
     per surface.
 
 **THE SURFACE TABLE IS KEYED BY NODEID AND IS CHECKED BOTH WAYS.**
@@ -276,6 +276,14 @@ SURFACES: "tuple[Surface, ...]" = (
         contract=(
             "tests/conformance/test_transfer_contract.py"
             "::test_put_get_batch_lands_every_file_in_both_modes"
+        ),
+    ),
+    Surface(
+        id="transfer-missing-dir",
+        title="transfer: put/get into a missing directory refuse or land in it, never as it",
+        contract=(
+            "tests/conformance/test_transfer_contract.py"
+            "::test_put_and_get_into_a_missing_directory_tell_the_truth"
         ),
     ),
     Surface(

@@ -40,13 +40,14 @@ whole point of the note where the declaration used to be, below
 the contract outright.
 """
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import pytest
 
 from otto.host.host import BaseHost
 from otto.host.transfer import BaseFileTransfer
+from otto.result import Result, Status
 from tests._fixtures.profiles import Cell
 from tests.conformance._controls import assert_bed_left_clean, remove_landed
 from tests.conformance._resolved import ResolvedCell
@@ -54,6 +55,7 @@ from tests.conformance._roundtrip import MODE as _MODE
 from tests.conformance._roundtrip import PAYLOAD as _PAYLOAD
 from tests.conformance._roundtrip import assert_mode_landed, assert_roundtrip
 from tests.conformance._transfer import transfer_backend_of
+from tests.conformance._vocabulary import Vocabulary
 from tests.conftest import remote_name
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
@@ -105,6 +107,15 @@ _RECURSIVE_CONTROL_FILE = "ctree.bin"
 # remove a file the other -- or another worker -- is mid-roundtrip on.
 _BATCH_NAME = "batch-{tag}-{index:02d}.bin"
 _BATCH_CONTROL_NAME = "ctl-{index:02d}.bin"
+
+# The missing-directory surface's names, under the same 32-character limit:
+# `master_nodir` is 12 and `master_nodir.bin` is 16. The DIRECTORY name is the
+# one that matters -- it is the path the scp defect (#1842) lands a regular
+# file at -- and the control's differs from the contract's, so neither one's
+# cleanup can remove what the other, or another worker, is mid-check on.
+_MISSING_DIR_NAME = "nodir"
+_MISSING_DIR_FILE = "nodir.bin"
+_MISSING_DIR_CONTROL_NAME = "cnodir"
 
 # The corrupted payload: `_PAYLOAD` with ONE byte changed, and nothing else.
 # A wholly different payload would also fail the comparison, and would prove
@@ -527,6 +538,190 @@ async def test_put_lands_the_documented_mode_on_the_host(
             return
 
         await assert_mode_landed(host, put, landed, label=f"{cell}")
+
+
+async def assert_missing_dir_answer_is_true(
+    result: Result,
+    *,
+    missing_dir: Path,
+    holds_payload: "Callable[[Path], Awaitable[bool]]",
+    regular_file_at: "Callable[[Path], Awaitable[bool]]",
+    label: str,
+) -> None:
+    """*result*, a transfer of one file into *missing_dir*, told the truth, and left no file AS it.
+
+    THE INSTRUMENT of the ``transfer-missing-dir`` surface, shared by the
+    contract (once per direction) and its positive control, so the thing the
+    control proves can go red is the very thing the contract asserts.
+
+    WRITTEN TO HOLD WHATEVER otto DECIDES ABOUT CREATING THE DIRECTORY (#1805).
+    A transfer into a directory that does not exist may refuse, or may create
+    the directory and land the file in it; both are true answers and both pass.
+    What may never happen is the third answer, the one scp gave (#1842): the
+    file lands AS the directory -- a regular file at *missing_dir* -- and the
+    result reports success at ``missing_dir/<name>``, a path that does not
+    exist. So two claims, both read off the far side rather than off the result:
+
+    * **The result is true.** If it reports success, every per-file entry does
+      too, and the path each one reports (``value``, or
+      ``missing_dir/<source name>`` for a backend that reports none) holds the
+      payload. If it reports failure, no per-file entry claims success.
+    * **No regular file sits at the directory's path**, in either case.
+
+    *holds_payload* and *regular_file_at* are the side's own reads: the host's
+    vocabulary and a ``get`` for a put, ``Path`` for a get, whose far side is
+    this machine.
+    """
+    entries = result.value if isinstance(result.value, dict) else {}
+    assert entries, (
+        f"{label}: the transfer answered {result.status!r} with no per-file entries "
+        f"({result.value!r}), so a caller cannot tell what happened to the file"
+    )
+    if result.is_ok:
+        for source, entry in entries.items():
+            assert entry.is_ok, (
+                f"{label}: the aggregate reported success while {source} answered "
+                f"{entry.status!r} -- {entry.msg!r}"
+            )
+            reported = Path(entry.value) if entry.value else missing_dir / Path(source).name
+            assert await holds_payload(reported), (
+                f"{label}: the transfer reported success landing {source} at {reported}, "
+                f"and the payload is not there"
+            )
+    else:
+        claimed = [source for source, entry in entries.items() if entry.is_ok]
+        assert not claimed, (
+            f"{label}: the aggregate reported {result.status!r} while {claimed} answered "
+            f"success, so the failure cannot be pinned on a file"
+        )
+    assert not await regular_file_at(missing_dir), (
+        f"{label}: a regular file sits at {missing_dir}, where a directory was asked for -- "
+        f"the file landed AS the directory (result: {result.status!r}, {result.msg!r})"
+    )
+
+
+def _host_reads(
+    host: BaseHost, words: Vocabulary, readback_dir: Path
+) -> "tuple[Callable[[Path], Awaitable[bool]], Callable[[Path], Awaitable[bool]]]":
+    """The missing-directory instrument's two reads of *host*: holds_payload, regular_file_at.
+
+    ``holds_payload`` gets the path back into *readback_dir* and compares the
+    bytes, which is how the roundtrip contract already reads a landed file;
+    ``regular_file_at`` asks the host itself through the cell's vocabulary
+    (:attr:`~tests.conformance._vocabulary.Vocabulary.regular_file_at_template`),
+    never ``Path.stat()`` on the runner, which on a bed cell is a different machine.
+    """
+    readback_dir.mkdir(exist_ok=True)
+
+    async def holds_payload(path: Path) -> bool:
+        back = readback_dir / path.name
+        back.unlink(missing_ok=True)
+        got = await host.get(path, readback_dir)
+        return got.is_ok and back.is_file() and back.read_bytes() == _PAYLOAD
+
+    async def regular_file_at(path: Path) -> bool:
+        return (await host.run(words.regular_file_at_template.format(path=path))).only.is_ok
+
+    return holds_payload, regular_file_at
+
+
+async def _local_holds_payload(path: Path) -> bool:
+    return path.is_file() and path.read_bytes() == _PAYLOAD
+
+
+async def _local_regular_file_at(path: Path) -> bool:
+    return path.is_file()
+
+
+async def _clear_missing_dir(host: BaseHost, missing_dir: Path, name: str) -> None:
+    """Remove whatever a transfer into *missing_dir* left on *host*, best-effort and unasserted.
+
+    The file inside first and the path itself second, so a directory a backend
+    created is empty by the time it is removed -- Zephyr's ``fs rm`` removes only
+    an empty one -- and a regular file the scp defect left AS the directory is
+    removed by the second call. Never raises, for the reason the other
+    contracts' cleanups give: it runs from a ``finally``.
+    """
+    await host.rm(missing_dir / name, recursive=True, force=True)
+    await host.rm(missing_dir, recursive=True, force=True)
+
+
+@pytest.mark.observable(
+    "what put() and get() over `{cell.transfer}` into a directory that does not exist report, "
+    "and whether a regular file then sits at the directory's path"
+)
+async def test_put_and_get_into_a_missing_directory_tell_the_truth(
+    resolved_cell: ResolvedCell, remote_scratch: Path, tmp_path: Path, worker_id: str
+) -> None:
+    """A transfer into a missing directory refuses, or lands the file IN it -- never AS it.
+
+    THE CALL-POINT DEVIATION #1842 FOUND. The same call answered differently
+    on one protocol: scp handed a bare directory to ``scp`` as the target, and
+    scp's rule is that a missing target with one source BECOMES the file. So a
+    put landed a regular file named after the directory, reported success at
+    ``dir/<name>``, a path that did not exist, and a ``mode=`` on it then
+    failed with "Not a directory". sftp refused; a local copy created the
+    directory and landed the file in it. ``get`` did
+    the same on the runner's side. Both directions are asserted here, on every
+    cell, by :func:`assert_missing_dir_answer_is_true`.
+
+    STATES ONLY WHAT HOLDS WHETHER OR NOT otto CREATES THE DIRECTORY, which is
+    #1805's open decision: a refusal (nothing created) and a created directory
+    holding the file are both true answers, so this stays true after it. A
+    backend that cannot attempt the transfer at all refuses cleanly and passes
+    the same way.
+
+    LEAVES THE BED AS FOUND: whatever landed -- the file in a created
+    directory, the directory, or the regular file the defect leaves -- is
+    removed before and after, best-effort (:func:`_clear_missing_dir`); a
+    stale one from an earlier run would otherwise turn "missing" into
+    "present".
+    """
+    cell = resolved_cell.cell
+    words = resolved_cell.vocabulary
+    name = remote_name(worker_id, _MISSING_DIR_FILE)
+    missing_dir = remote_scratch / remote_name(worker_id, _MISSING_DIR_NAME)
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    source = source_dir / name
+    source.write_bytes(_PAYLOAD)
+    local_missing_dir = tmp_path / "absent"
+
+    async with resolved_cell.open_host() as host:
+        holds_payload, regular_file_at = _host_reads(host, words, tmp_path / "readback")
+        await _clear_missing_dir(host, missing_dir, name)
+        try:
+            put = await host.put(source, missing_dir)
+            await assert_missing_dir_answer_is_true(
+                put,
+                missing_dir=missing_dir,
+                holds_payload=holds_payload,
+                regular_file_at=regular_file_at,
+                label=f"{cell}: put",
+            )
+        finally:
+            await _clear_missing_dir(host, missing_dir, name)
+
+        # The GET direction needs a file that is really there to fetch, so the
+        # payload goes to the scratch directory itself first.
+        landed = remote_scratch / name
+        try:
+            staged = await host.put(source, remote_scratch)
+            assert staged.is_ok, (
+                f"{cell}: put into the scratch directory reported {staged.status!r} -- "
+                f"{staged.msg!r}, so the get direction has nothing to fetch"
+            )
+            got = await host.get(landed, local_missing_dir)
+        finally:
+            await remove_landed(host, words, landed)
+
+    await assert_missing_dir_answer_is_true(
+        got,
+        missing_dir=local_missing_dir,
+        holds_payload=_local_holds_payload,
+        regular_file_at=_local_regular_file_at,
+        label=f"{cell}: get",
+    )
 
 
 # ==========================================================================
@@ -955,3 +1150,107 @@ async def test_control_the_landed_mode_follows_the_mode_that_was_asked_for(
         f"0o{_CONTROL_MODE:o}, so the contract's mode assertion is true of this cell "
         f"whatever mode was requested"
     )
+
+
+@pytest.mark.positive_control("transfer-missing-dir")
+async def test_control_a_file_landed_as_the_directory_is_refused(
+    resolved_cell: ResolvedCell, remote_scratch: Path, tmp_path: Path, worker_id: str
+) -> None:
+    """Plant the scp defect's signature on the real cell; the instrument must refuse it.
+
+    The contract's instrument (:func:`assert_missing_dir_answer_is_true`) is
+    two reads of the far side, and each can be blind: a regular-file read that
+    never answers 0, and a read-back ``get`` that answers the payload for any
+    path it is asked about. Against such a host the contract would watch
+    nothing. So this does, on the cell, what the
+    defect did: an ordinary put of a REGULAR FILE whose name is the would-be
+    directory's into the scratch directory, which exists. Then it hands the
+    instrument the result scp returned -- success, at ``dir/<name>`` -- and
+    requires it to be REFUSED.
+
+    THEN THE OTHER HALF ALONE. A clean refusal (failure, per file too) beside
+    that planted file must also be refused, which only the regular-file read
+    can do: it proves that read moves on this cell's vocabulary, rather than
+    the ``get`` doing all the work. And once the planted file is removed, the
+    same refusal must be ACCEPTED -- an instrument that refused everything
+    would satisfy the first two and leave the contract red on every honest
+    cell.
+
+    AND THE READ-BACK ALONE. With nothing planted any more, scp's success claim
+    must still be refused: nothing sits at the reported path, and the
+    regular-file read has nothing to see, so only the ``get`` can refuse it. A
+    read-back that found the payload wherever it looked would accept it.
+
+    LEAVES THE BED AS FOUND: the planted file is removed with
+    :func:`~tests.conformance._controls.remove_landed` and the removal verified
+    by :func:`~tests.conformance._controls.assert_bed_left_clean`, whose success
+    also proves the file was there to remove.
+    """
+    cell = resolved_cell.cell
+    words = resolved_cell.vocabulary
+    dir_name = remote_name(worker_id, _MISSING_DIR_CONTROL_NAME)
+    missing_dir = remote_scratch / dir_name
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    planted = source_dir / dir_name
+    planted.write_bytes(_PAYLOAD)
+    file_name = remote_name(worker_id, _MISSING_DIR_FILE)
+    sent = source_dir / file_name
+
+    buggy = Result(
+        status=Status.Success,
+        value={sent: Result(status=Status.Success, value=missing_dir / file_name)},
+    )
+    refusal = Result(
+        status=Status.Error,
+        value={sent: Result(status=Status.Error, msg=f"{missing_dir}: No such file or directory")},
+        msg=f"{missing_dir}: No such file or directory",
+    )
+
+    async with resolved_cell.open_host() as host:
+        holds_payload, regular_file_at = _host_reads(host, words, tmp_path / "readback")
+
+        async def judge(result: Result) -> None:
+            await assert_missing_dir_answer_is_true(
+                result,
+                missing_dir=missing_dir,
+                holds_payload=holds_payload,
+                regular_file_at=regular_file_at,
+                label=f"{cell}",
+            )
+
+        async def is_refused(result: Result) -> bool:
+            try:
+                await judge(result)
+            except AssertionError:
+                return True
+            return False
+
+        try:
+            put = await host.put(planted, remote_scratch)
+            assert put.is_ok, (
+                f"{cell}: the plant -- an ordinary put into the scratch directory -- "
+                f"reported {put.status!r}, {put.msg!r}"
+            )
+            refused = {
+                arm: await is_refused(result)
+                for arm, result in (("scp's success", buggy), ("a refusal", refusal))
+            }
+        finally:
+            removed = await remove_landed(host, words, missing_dir)
+        assert_bed_left_clean(removed, missing_dir, cell)
+        await judge(refusal)
+        claim_with_nothing_there_refused = await is_refused(buggy)
+
+    assert claim_with_nothing_there_refused, (
+        f"{cell}: with nothing at {missing_dir}, the instrument ACCEPTED a success landing "
+        f"at {missing_dir / file_name}, so the read-back finds the payload wherever it looks "
+        f"and the contract cannot see a success that landed nothing"
+    )
+
+    for arm, was_refused in refused.items():
+        assert was_refused, (
+            f"{cell}: with a regular file planted at {missing_dir}, the instrument ACCEPTED "
+            f"{arm}, so the contract is green on this cell whether or not the file landed "
+            f"as the directory"
+        )

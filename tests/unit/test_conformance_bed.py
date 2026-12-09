@@ -3153,6 +3153,20 @@ def test_every_vocabulary_can_delete_a_file_and_report_whether_it_did() -> None:
         )
 
 
+def test_every_vocabulary_can_ask_whether_a_regular_file_sits_at_a_path() -> None:
+    """The ``transfer-missing-dir`` instrument runs on EVERY cell of its domain, Zephyr included.
+
+    So every vocabulary carries the read, and it takes a path. What it answers
+    for a planted file is the surface's positive control's to prove, on the
+    cell, not this guard's.
+    """
+    for vocab_name, words in VOCABULARIES.items():
+        assert "{path}" in words.regular_file_at_template, (
+            f"{vocab_name}.regular_file_at_template is {words.regular_file_at_template!r} "
+            f"and names no path to read"
+        )
+
+
 def test_every_long_running_command_outruns_the_budget_by_an_order_of_magnitude() -> None:
     """The MARGIN is a discriminator, not padding.
 
@@ -3399,6 +3413,7 @@ NEW_STIMULUS_FIELDS = [
     "whoami_command",
     "session_pid_command",
     "typed_checksum_template",
+    "regular_file_at_template",
 ]
 
 

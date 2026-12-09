@@ -2814,6 +2814,22 @@ class _FakeHost:
             argument = ""
         return f"{_input_contract.md5_of(argument)}  -"
 
+    def _file_read_answer(self, command: str) -> "tuple[int, str] | None":
+        """The two reads of whether a file is at a path, or ``None`` for any other command.
+
+        ``mark_left_template`` (the dry-run mark) and ``regular_file_at_template``
+        (the missing-directory instrument). The twisted host answers "no regular
+        file" for every path, the host on which the missing-directory control's
+        planted file is invisible.
+        """
+        if (mark := _after(command, POSIX.mark_left_template)) is not None:
+            return (0 if mark in self._files else 1), ""
+        if (path := _after(command, POSIX.regular_file_at_template)) is not None:
+            if "no-path-reads-as-a-regular-file" in self._twists:
+                return 1, ""
+            return (0 if path in self._files else 1), ""
+        return None
+
     def _honest(self, command: str) -> "tuple[int, str]":  # noqa: PLR0911 — one arm per command the vocabulary names
         if command == POSIX.succeeding_command:
             return 0, ""
@@ -2851,8 +2867,8 @@ class _FakeHost:
             if "the-mark-is-never-left" not in self._twists:
                 self._files[mark] = b""
             return 0, ""
-        if (mark := _after(command, POSIX.mark_left_template)) is not None:
-            return (0 if mark in self._files else 1), ""
+        if (read := self._file_read_answer(command)) is not None:
+            return read
         if command.startswith("rm "):
             path = command[len("rm ") :]
             if path not in self._files:
@@ -2901,6 +2917,8 @@ class _FakeHost:
                 value={one: Result(status=Status.Error, msg=msg) for one in srcs},
                 msg=msg,
             )
+        if not self._is_a_directory(dest_dir):
+            return self._into_a_missing_dir(srcs, dest_dir)
         first_payload: "bytes | None" = None
 
         async def _store(one: Path) -> Result:
@@ -2941,6 +2959,36 @@ class _FakeHost:
             )
         )
 
+    def _is_a_directory(self, dest_dir: Path) -> bool:
+        """Whether a put may land in *dest_dir*: a directory this host holds.
+
+        The harness's scratch directory is a real one on the runner (see
+        ``test_a_control_passes_when_its_observable_moves_and_fails_when_it_cannot``),
+        so it is read off the disk; a directory a recursive put created is in
+        ``_dirs``. A path this host holds as a FILE is not a directory.
+        """
+        key = str(dest_dir)
+        return key not in self._files and (key in self._dirs or Path(dest_dir).is_dir())
+
+    def _into_a_missing_dir(self, srcs: "list[Path]", dest_dir: Path) -> Result:
+        """A put into a directory that is not there: refused per file -- or, twisted, scp's answer.
+
+        The twist is the defect #1842 found in the scp backend, reproduced: with
+        one source and a missing target, scp makes the TARGET the file. So the
+        payload lands as a regular file at *dest_dir* itself, and the result
+        reports success at ``dest_dir/<name>``, a path that does not exist.
+        """
+        if "a-put-into-a-missing-dir-lands-as-the-dir" in self._twists:
+            per_file = {}
+            for one in srcs:
+                self._files[str(dest_dir)] = one.read_bytes()
+                per_file[one] = Result(status=Status.Success, value=dest_dir / one.name)
+            return aggregate_transfer(per_file=per_file)
+        msg = f"{dest_dir}: No such file or directory"
+        return aggregate_transfer(
+            per_file={one: Result(status=Status.Error, msg=msg) for one in srcs}
+        )
+
     def _report_progress(self, src: Path, landed: str, total: int) -> None:
         """Drive the progress handler the way ``BaseFileTransfer.put_files`` does.
 
@@ -2979,6 +3027,8 @@ class _FakeHost:
         if recursive:
             return self._get_tree(src, dest_dir)
         srcs = list(src) if isinstance(src, list) else [src]
+        if not dest_dir.is_dir():
+            return self._get_into_a_missing_dir(srcs, dest_dir)
 
         async def _fetch(one: Path) -> Result:
             await asyncio.sleep(0)  # see `_store`: the probe counts what is in flight
@@ -2995,6 +3045,23 @@ class _FakeHost:
             per_file=await self._file_transfer.dispatch_per_file(
                 srcs, transfer_one=_fetch, concurrent=concurrent
             )
+        )
+
+    def _get_into_a_missing_dir(self, srcs: "list[Path]", dest_dir: Path) -> Result:
+        """The runner's side of :meth:`_into_a_missing_dir`: refused, or the file AS the dir."""
+        if "a-put-into-a-missing-dir-lands-as-the-dir" in self._twists:
+            per_file = {}
+            for one in srcs:
+                data = self._files.get(str(one))
+                if data is None:
+                    per_file[one] = Result(status=Status.Error, msg=f"no such file: {one}")
+                    continue
+                dest_dir.write_bytes(data)
+                per_file[one] = Result(status=Status.Success, value=dest_dir / Path(one).name)
+            return aggregate_transfer(per_file=per_file)
+        msg = f"{dest_dir}: No such file or directory"
+        return aggregate_transfer(
+            per_file={one: Result(status=Status.Error, msg=msg) for one in srcs}
         )
 
     def _put_tree(self, src: Path, dest_dir: Path):
@@ -3039,7 +3106,7 @@ class _FakeHost:
         return Result(status=Status.Success, value={src: Result(status=Status.Success)})
 
     async def rm(self, path: Path, recursive=False, force=False):
-        """Remove a landed tree. Only the recursive cleanup the tree control runs.
+        """Remove a landed tree, or the one file at *path*: the recursive cleanups.
 
         Unasserted by its caller, so it answers Success without claiming
         anything was there -- the file spelling's own "the removal is its
@@ -3047,7 +3114,7 @@ class _FakeHost:
         the other controls read.
         """
         prefix = f"{path}/"
-        for landed in [key for key in self._files if key.startswith(prefix)]:
+        for landed in [key for key in self._files if key == str(path) or key.startswith(prefix)]:
             del self._files[landed]
         self._dirs -= {key for key in self._dirs if key == str(path) or key.startswith(prefix)}
         return Result(status=Status.Success)
@@ -3170,6 +3237,9 @@ CONTROLS = {
     ),
     "transfer-concurrent": (
         _transfer_contract.test_control_the_batch_that_comes_back_is_the_batch_that_was_sent
+    ),
+    "transfer-missing-dir": (
+        _transfer_contract.test_control_a_file_landed_as_the_directory_is_refused
     ),
     "timeout": (
         _timeout_contract.test_control_a_command_inside_its_budget_is_not_reported_as_timed_out
@@ -3325,6 +3395,28 @@ HOST_CASES = [
         True,
         False,
     ),
+    ("a file planted as the directory is refused", "transfer-missing-dir", (), True, True),
+    (
+        "no path ever reads as a regular file",
+        "transfer-missing-dir",
+        ("no-path-reads-as-a-regular-file",),
+        True,
+        False,
+    ),
+    (
+        "the read-back finds the payload at any path",
+        "transfer-missing-dir",
+        ("get-answers-the-contracts-payload",),
+        True,
+        False,
+    ),
+    (
+        "a put into a missing dir lands as the dir",
+        "transfer-missing-dir",
+        ("a-put-into-a-missing-dir-lands-as-the-dir",),
+        True,
+        True,
+    ),
     ("budget is respected", "timeout", (), True, True),
     ("everything times out", "timeout", ("always-times-out",), True, False),
     ("every process reads stopped", "timeout", ("every-process-reads-stopped",), True, False),
@@ -3421,6 +3513,41 @@ async def test_a_control_passes_when_its_observable_moves_and_fails_when_it_cann
             continue
         with pytest.raises(AssertionError):
             await control(**kwargs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("twists", "must_pass"),
+    [((), True), (("a-put-into-a-missing-dir-lands-as-the-dir",), False)],
+    ids=["a refusing host", "scp's defect"],
+)
+async def test_the_missing_dir_contract_fails_on_the_scp_defect_and_passes_a_refusal(
+    twists, must_pass, tmp_path
+):
+    """The ``transfer-missing-dir`` CONTRACT, driven on the fake both ways (#1842).
+
+    The control table above proves the instrument can go red; this proves the
+    contract goes red on the very defect it was written for, hermetically --
+    the twisted host lands the payload AS the missing directory and reports
+    success at ``dir/<name>``, the way the scp backend did on both sides --
+    and stays green on a host that refuses the transfer.
+    """
+    remote = tmp_path / "remote"
+    remote.mkdir()
+    local = tmp_path / "local"
+    local.mkdir()
+    kwargs = {
+        "resolved_cell": _fake_cell(_FakeHost(*twists)),
+        "remote_scratch": remote,
+        "tmp_path": local,
+        "worker_id": "master",
+    }
+    contract = _transfer_contract.test_put_and_get_into_a_missing_directory_tell_the_truth
+    if must_pass:
+        await contract(**kwargs)
+        return
+    with pytest.raises(AssertionError, match="landing"):
+        await contract(**kwargs)
 
 
 @pytest.mark.parametrize("surface", [surface.id for surface in SURFACES])
@@ -6578,6 +6705,7 @@ def test_the_narrowing_pin_examines_a_real_mechanism_on_every_narrowing_surface(
         "transfer-progress",
         "transfer-recursive",
         "transfer-concurrent",
+        "transfer-missing-dir",
         "timeout",
     }
     assert set(with_rules) == narrowing, (
@@ -7021,14 +7149,14 @@ def test_a_cell_nothing_has_watched_yet_still_describes_the_promise(committed):
 
 
 def test_a_surface_with_one_observable_still_promises_it(committed):
-    """The accept-control for all of the above: sixteen of the twenty surfaces are unbranched.
+    """The accept-control for all of the above: seventeen of the twenty-two surfaces are unbranched.
 
     Without it, a `promise_of` that answered "no promise" for everything would satisfy
     every refusal above and publish a page that promises nothing at all.
     """
     page = _page(committed)
     unbranched = [surface.id for surface in SURFACES if not VOICE[surface.id].branches]
-    assert len(unbranched) == 16, f"the tree's branching surfaces have changed: {unbranched}"
+    assert len(unbranched) == 17, f"the tree's branching surfaces have changed: {unbranched}"
     for surface_id in unbranched:
         cell = committed["cells"][surface_id]["gnu"]
         assert promise_of(surface_id, cell).capability == VOICE[surface_id].capability

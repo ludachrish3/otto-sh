@@ -258,3 +258,60 @@ def test_the_limit_property_reports_the_resolved_bound(backend_name: str) -> Non
         )
     assert default_backend.concurrency_limit == DEFAULT_SESSION_TRANSFER_LIMIT
     assert configured_backend.concurrency_limit == 7
+
+
+class _ScpTargetRecorder:
+    """Stands in for ``asyncssh.scp`` and keeps the ``(source, target)`` of every call."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[Any, Any]] = []
+
+    async def __call__(self, srcpaths: Any, dstpath: Any, **_kwargs: Any) -> None:
+        self.calls.append((srcpaths, dstpath))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["plain.bin", "up file.txt", "x;touch INJECTED"])
+async def test_scp_names_the_file_as_the_target_and_quotes_it_on_the_remote_side(
+    name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Both directions target ``dest_dir/<name>``, never the bare directory (#1842).
+
+    scp makes a missing target with one source THE FILE, so a bare directory
+    target lands the file as the directory when that directory is missing. The
+    put target also travels on asyncssh's unquoted ``scp -t <path>`` command
+    line, which the remote login shell parses, so it is one quoted word: a
+    space must not split it and a ``;`` must not run anything (the put half
+    of #1671). The get target is a local path, which no shell reads.
+    """
+    from otto.host.shell_quote import path_operand
+
+    recorder = _ScpTargetRecorder()
+    monkeypatch.setattr(asyncssh, "scp", recorder)
+    connections = _ScpConnections()
+    backend = ScpFileTransfer(
+        connections=connections,  # type: ignore[arg-type]
+        name="dut",
+        exec_cmd=AsyncMock(),
+        scp_options=ScpOptions(),
+        userland=None,
+    )
+    remote_dir = Path("/remote/out dir")
+    local_dir = tmp_path / "local"
+    source = tmp_path / name
+
+    put = await backend.put_files(src_files=[source], dest_dir=remote_dir, show_progress=False)
+    got = await backend.get_files(
+        src_files=[remote_dir / name], dest_dir=local_dir, show_progress=False
+    )
+
+    assert put.is_ok, put.msg
+    assert got.is_ok, got.msg
+    assert recorder.calls == [
+        (str(source), (connections._conn, path_operand(remote_dir / name))),
+        ((connections._conn, str(remote_dir / name)), local_dir / name),
+    ]
+    put_target = recorder.calls[0][1][1]
+    assert put_target == f"'/remote/out dir/{name}'", put_target
+    assert put.value[source].value == remote_dir / name
+    assert got.value[remote_dir / name].value == local_dir / name

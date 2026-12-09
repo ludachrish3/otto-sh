@@ -27,6 +27,7 @@ from typing_extensions import final, override
 
 from ...result import CommandResult, Result
 from ...utils import Status
+from ..shell_quote import path_operand
 from ..userland import APPLET_ABSENT, applet_capability, refuse_if_gapped
 from .base import (
     DEFAULT_SESSION_TRANSFER_LIMIT,
@@ -385,14 +386,15 @@ class ScpFileTransfer(UnixFileTransfer):
             _progress = (
                 _make_sftp_progress(progress_factory()) if progress_factory is not None else None
             )
-            _logger.debug(f"{self._name}: SCP get {src} -> {dest_dir}")
+            dest = dest_dir / src.name
+            _logger.debug(f"{self._name}: SCP get {src} -> {dest}")
             await asyncssh.scp(
                 (ssh_conn, str(src)),
-                dest_dir,
+                dest,
                 progress_handler=_progress,
                 **self._scp_options._kwargs(),  # noqa: SLF001 — intra-package access to ScpOptions._kwargs
             )
-            return Result(status=Status.Success, value=dest_dir / src.name)
+            return Result(status=Status.Success, value=dest)
 
         return await self.dispatch_per_file(src_files, transfer_one=_get_one, concurrent=concurrent)
 
@@ -412,13 +414,18 @@ class ScpFileTransfer(UnixFileTransfer):
             _progress = (
                 _make_sftp_progress(progress_factory()) if progress_factory is not None else None
             )
-            _logger.debug(f"{self._name}: SCP put {src} -> {dest_dir}")
+            dest = dest_dir / src.name
+            _logger.debug(f"{self._name}: SCP put {src} -> {dest}")
+            # The target names the file, not the directory: scp makes a missing
+            # target with one source the file itself (#1842). asyncssh puts it on
+            # the remote `scp -t` command line unquoted, which the login shell
+            # parses, so it goes as one quoted word.
             await asyncssh.scp(
                 str(src),
-                (ssh_conn, str(dest_dir)),
+                (ssh_conn, path_operand(dest)),
                 progress_handler=_progress,
                 **self._scp_options._kwargs(),  # noqa: SLF001 — intra-package access to ScpOptions._kwargs
             )
-            return Result(status=Status.Success, value=dest_dir / src.name)
+            return Result(status=Status.Success, value=dest)
 
         return await self.dispatch_per_file(src_files, transfer_one=_put_one, concurrent=concurrent)
