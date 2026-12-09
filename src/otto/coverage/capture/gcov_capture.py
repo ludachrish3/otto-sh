@@ -27,6 +27,7 @@ from ...host.toolchain_discovery import gcov_argv, gcov_help_argv, gcov_help_cap
 from ..errors import CaptureFailedError, CoverageDataMismatchError, CoverageToolVersionError
 from ..merge.gcovfile import gcno_functions_or_why, gcno_sources, incompatibility
 from ..merge.tracefile import SourceRecord, merge_records, write_info
+from ..passthrough import decode, write_text
 from .gcov_intermediate import intermediate_source_names, parse_intermediate_reports
 from .gcov_json import json_source_names, parse_json, split_documents
 from .gcov_run import (
@@ -121,13 +122,12 @@ class _Run:
 
     def fail(self, error: type[Exception], message: str) -> NoReturn:
         """Write the full output to the failure file and raise *error* with *message*."""
-        self.failure_file.write_text(
+        write_text(
+            self.failure_file,
             f"$ {' '.join(self.argv)}\n"
             f"exit status: {self.output.returncode}\n"
             f"--- stdout ---\n{self.output.stdout}\n"
             f"--- stderr ---\n{self.output.stderr}\n",
-            encoding="utf-8",
-            errors="surrogateescape",
         )
         raise error(message)
 
@@ -343,7 +343,7 @@ def _source_names(run: _Run, form: GcovForm, notes: Path) -> list[str]:
 
 def _texts(run: _Run) -> list[str]:
     """Return every file *run* created, decoded."""
-    return [content.decode("utf-8", "surrogateescape") for content in run.files.values()]
+    return [decode(content) for content in run.files.values()]
 
 
 def _json_documents(run: _Run) -> list[dict[str, Any]]:
@@ -351,7 +351,7 @@ def _json_documents(run: _Run) -> list[dict[str, Any]]:
     documents: list[dict[str, Any]] = []
     for name, content in run.files.items():
         try:
-            text = gzip.decompress(content).decode("utf-8", "surrogateescape")
+            text = decode(gzip.decompress(content))
         except (OSError, EOFError) as e:
             raise GcovOutputError(f"{name} is not gzip data: {e}") from e
         documents.extend(split_documents(text))

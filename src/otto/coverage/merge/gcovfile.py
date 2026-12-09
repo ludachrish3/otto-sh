@@ -28,6 +28,7 @@ from ...host.gcovformat import (
     parse_header,
 )
 from ...host.gcovformat import function_records as walk_function_records
+from ..passthrough import decode
 
 _HEADER_LEN = 12
 _RECORD_HEAD_LEN = 8  # tag + length
@@ -161,7 +162,7 @@ class _Reader:
             raise ValueError("truncated string")
         raw = self.data[self.pos : self.pos + size]
         self.pos += size
-        return raw.split(b"\0", 1)[0].decode("utf-8", "surrogateescape")
+        return decode(raw.split(b"\0", 1)[0])
 
 
 @dataclass(frozen=True)

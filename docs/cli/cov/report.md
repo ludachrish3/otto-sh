@@ -296,7 +296,9 @@ configure.
   {ref}`coverage-report-columns`), branch pills (taken/not-taken/unreachable), winner-take-all row
   coloring per {ref}`coverage-colors`, and the per-line **runs** drilldown
   from {ref}`coverage-runs`, listing every run that hit the line with
-  revoked/aging credits marked.
+  revoked/aging credits marked. otto reads source files as bytes and
+  guesses no encoding: valid UTF-8 shows as written, and any other byte
+  shows as an escape such as `\x93`.
 
   ![Annotated source: per-tier hit columns, winner-take-all row tinting,
   branch pills, and two lines' run drilldowns open — line 3's two runs with

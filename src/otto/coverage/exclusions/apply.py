@@ -8,6 +8,7 @@ not there.
 import logging
 from pathlib import Path
 
+from ..passthrough import read_source_text
 from ..store.model import CoverageStore
 from .paths import path_rule_matches
 from .rules import BUILTIN_MARKER_RULES, ExclusionRule, PathRule
@@ -69,7 +70,7 @@ def apply_exclusions(store: CoverageStore, rules: "list[ExclusionRule]", root: P
             continue
 
         try:
-            source = record.path.read_text(errors="replace")
+            source = read_source_text(record.path)
         except OSError as e:
             logger.warning("Could not read source %s (%s); its lines are all kept.", record.path, e)
             continue

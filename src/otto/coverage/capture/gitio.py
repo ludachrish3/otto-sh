@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...errors import OttoError
+from ..passthrough import decode, encode, for_display
 
 
 class GitUnavailableError(OttoError, RuntimeError):
@@ -199,7 +200,7 @@ def _translate_failure(
     ``_run_raw``, so a probe exiting outside its own ``ok_codes`` would arrive
     back here and run the probe again, forever.
     """
-    stderr = proc.stderr.decode(errors="replace")
+    stderr = for_display(decode(proc.stderr))  # an error message: bytes shown as \xNN
     message = f"git {' '.join(args)} failed (rc={proc.returncode}): {stderr.strip()}"
     if cwd is not None and args != _WORK_TREE_PROBE and not _inside_work_tree(cwd):
         return NotAGitRepoError(message)
@@ -239,7 +240,7 @@ def _run_raw(args: list[str], cwd: Path | None, ok_codes: tuple[int, ...] = (0,)
 
 
 def _run(args: list[str], cwd: Path | None, ok_codes: tuple[int, ...] = (0,)) -> str:
-    return _run_raw(args, cwd, ok_codes).decode()
+    return decode(_run_raw(args, cwd, ok_codes))
 
 
 def _run_raw_input(
@@ -340,9 +341,9 @@ def hash_objects(project_root: Path, paths: list[Path]) -> list[str]:
     attribute-driven filters as :func:`hash_object`, so results are
     identical file-for-file.
     """
-    stdin = "".join(f"{p}\n" for p in paths).encode()
+    stdin = encode("".join(f"{p}\n" for p in paths))
     out = _run_raw_input(["hash-object", "--stdin-paths"], project_root, stdin)
-    return out.decode().splitlines()
+    return decode(out).splitlines()
 
 
 def blob_exists(project_root: Path, sha: str) -> bool:
@@ -365,7 +366,7 @@ def blobs_exist(project_root: Path, shas: list[str]) -> set[str]:
     <type> <size>`` when present, ``<sha> missing`` when absent.
     """
     stdin = "".join(f"{sha}\n" for sha in shas).encode()
-    out = _run_raw_input(["cat-file", "--batch-check"], project_root, stdin).decode()
+    out = decode(_run_raw_input(["cat-file", "--batch-check"], project_root, stdin))
     present: set[str] = set()
     for line in out.splitlines():
         if not line.endswith("missing"):
@@ -396,7 +397,7 @@ def cat_blobs(project_root: Path, shas: list[str]) -> dict[str, bytes]:
     pos = 0
     while pos < len(out):
         nl = out.index(b"\n", pos)
-        header = out[pos:nl].decode()
+        header = decode(out[pos:nl])
         pos = nl + 1
         parts = header.split()
         sha = parts[0]

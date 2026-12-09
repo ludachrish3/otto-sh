@@ -68,9 +68,15 @@ class Capture(OttoModel):
     files: dict[str, CaptureFileCov] = Field(default_factory=dict)
 
     def save(self, path: Path) -> None:
-        """Serialize this capture to *path* as indented JSON (by alias)."""
+        r"""Serialize this capture to *path* as indented JSON (by alias).
+
+        Written through :func:`json.dumps`, which spells a source path's
+        byte that is not UTF-8 (a lone surrogate) as an ASCII ``\udcXX``
+        escape; pydantic's own JSON writer and reader refuse it.
+        """
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(self.model_dump_json(by_alias=True, indent=2))
+        data = self.model_dump(mode="python", by_alias=True)
+        path.write_text(json.dumps(data, indent=2), encoding="ascii")
 
     @classmethod
     def load(cls, path: Path) -> "Capture":
@@ -83,7 +89,7 @@ class Capture(OttoModel):
                 capture-format version). There is no migration shim; the
                 message tells the caller to re-capture.
         """
-        raw_text = path.read_text()
+        raw_text = path.read_text(encoding="utf-8")
         raw = json.loads(raw_text)
         found_format = raw.get("schema") if isinstance(raw, dict) else None
         if found_format not in CAPTURE_READ_VERSIONS:
@@ -91,7 +97,7 @@ class Capture(OttoModel):
                 f"capture format {' or '.join(f'v{v}' for v in CAPTURE_READ_VERSIONS)} required; "
                 f"found {found_version_label(found_format)} — re-capture with otto cov get"
             )
-        return cls.model_validate_json(raw_text)
+        return cls.model_validate(raw)
 
 
 def parse_info(
