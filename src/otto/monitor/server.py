@@ -78,6 +78,7 @@ from ..models.monitor import (
     LabSnapshot,
     MonitorExport,
     MonitorSourceState,
+    PathEventId,
     SourceSavedBody,
 )
 from ..utils import wait_for_async
@@ -754,7 +755,7 @@ def _build_app(  # noqa: C901 — FastAPI route-factory; complexity is route cou
     @app.post("/api/session/{session_id}/event/{event_id}/end")
     @_observed
     async def end_event(  # type: ignore[reportUnusedFunction]
-        session_id: str, event_id: int, request: Request
+        session_id: str, event_id: PathEventId, request: Request
     ) -> JSONResponse:
         """Stamp a span's end with the server clock (the live Stop button)."""
         # Ending IS a partial update (end_timestamp only) — same seam, not a
@@ -765,14 +766,14 @@ def _build_app(  # noqa: C901 — FastAPI route-factory; complexity is route cou
     @app.patch("/api/session/{session_id}/event/{event_id}")
     @_observed
     async def update_event(  # type: ignore[reportUnusedFunction]
-        session_id: str, event_id: int, body: EventUpdateBody, request: Request
+        session_id: str, event_id: PathEventId, body: EventUpdateBody, request: Request
     ) -> JSONResponse:
         return await _apply_update(request, session_id, event_id, body)
 
     @app.delete("/api/session/{session_id}/event/{event_id}")
     @_observed
     async def delete_event(  # type: ignore[reportUnusedFunction]
-        session_id: str, event_id: int, request: Request
+        session_id: str, event_id: PathEventId, request: Request
     ) -> JSONResponse:
         """Remove an event, answering with the record removed (the undo of it restores that)."""
         try:
@@ -795,7 +796,7 @@ def _build_app(  # noqa: C901 — FastAPI route-factory; complexity is route cou
     @app.post("/api/session/{session_id}/event/{event_id}/revert")
     @_observed
     async def revert_event(  # type: ignore[reportUnusedFunction]
-        session_id: str, event_id: int, body: EventRevertBody, request: Request
+        session_id: str, event_id: PathEventId, body: EventRevertBody, request: Request
     ) -> JSONResponse:
         """Move an event from ``expect`` to ``write`` only if it is still ``expect`` (#929)."""
         # Both modes refuse in one order: the token, the session, then the
