@@ -84,7 +84,10 @@ returns, otto runs the shell's readiness handshake once more: that repeat is
 the confirmation that the hook left a shell fit to use.
 
 The capture below runs `exec`, whose pooled session is never the default
-one, so it shows only the export — `APP_ENV` reaching `echo`. The one-time
+one, so it shows only the export — `APP_ENV` reaching `echo`. It, and the
+two captures after it, pass `otto --show-commands` so the hook's own
+commands are on the console ({ref}`log-mode-knob`); without it they are only
+in the run's `verbose.log`. The one-time
 REPL work (and the handshake repeat that follows it) runs once, on the
 default session that `otto host test1 login` or the library's persistent
 `host.run` opens:

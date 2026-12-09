@@ -1,4 +1,4 @@
-$ otto --lab unix host test1 exec 'echo $APP_ENV'
+$ otto --show-commands --lab unix host test1 exec 'echo $APP_ENV'
 INFO     fleet of interest: 2 of 4 lab hosts (1 project(s), 0 excluded); outside it: test3 (no
          declared project targets it)
 INFO     @test1   | export APP_ENV=lab
