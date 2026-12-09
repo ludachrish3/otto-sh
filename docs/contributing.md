@@ -2831,6 +2831,11 @@ the "is this a usable terminal" decision behind it is `otto._terminal`'s, shared
 with the `CONSOLE` size pin in `otto.console` and the login's remote terminal
 size. Keep both of those in that one module.
 
+The shim sets `LINES` beside it (`_default_lines`) whenever stdout is not a
+terminal: under a forced terminal with `TERM=dumb` (CI's `GITHUB_ACTIONS`),
+Rich ignores `COLUMNS` unless `LINES` is a number too. An in-process test, which
+skips the shim, still renders 80 columns under CI's variables.
+
 - **In-process tests never pass through the shim.** A test that calls the
   Typer app (a `CliRunner`, an in-process `pytest.main`) gets whatever
   `COLUMNS` the worker has, not the shim's default. A test about the default
@@ -2842,10 +2847,9 @@ size. Keep both of those in that one module.
   `tests/_fixtures/env_guard.py` (`preserved_env_var`, `preserved_timezone`)
   rather than a hand-rolled save-and-restore.
 - **Width tests run otto through `run_otto`.** It builds the child's
-  environment from scratch, so `TERM` is absent unless a test passes one
-  (CI sets `TERM=dumb`, which pins Rich to 80 columns under a forced
-  terminal), and it attaches stdin to `/dev/null`, so the child sees no
-  terminal on any descriptor. A test that needs the old narrow width passes
+  environment from scratch, so `TERM` is absent unless a test passes one,
+  and it attaches stdin to `/dev/null`, so the child sees no terminal on any
+  descriptor. A test that needs the old narrow width passes
   `extra_env={"COLUMNS": "80"}`.
 
 ## Coverage reports

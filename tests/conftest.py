@@ -2533,7 +2533,7 @@ def _isolate_sys_path():
 
 @pytest.fixture(autouse=True)
 def _restore_columns():
-    """Put ``COLUMNS`` back to exactly what it was after every test, absence included.
+    """Put ``COLUMNS`` and ``LINES`` back as they were after every test, absence included.
 
     The CLI's shim sets ``COLUMNS`` for its run (``otto._shim._apply_columns_default``),
     and a test that runs it in-process runs that code in THIS worker:
@@ -2548,7 +2548,7 @@ def _restore_columns():
     """
     from tests._fixtures.env_guard import preserved_env_var
 
-    with preserved_env_var("COLUMNS"):
+    with preserved_env_var("COLUMNS"), preserved_env_var("LINES"):
         yield
 
 

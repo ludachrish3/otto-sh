@@ -145,13 +145,10 @@ def test_an_unwritable_path_is_one_clean_line(proj):
 
 def _shim_env(tmp_path: Path, ottopath: str) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith("OTTO")}
+    # CI's forcing variables (GITHUB_ACTIONS, FORCE_COLOR, PY_COLORS) and
+    # TERM=dumb are kept: the shim's LINES lets Rich honour its COLUMNS (#1746).
     env.pop("COLUMNS", None)
-    # Typer forces a Rich terminal under any of these, and with the suite's
-    # TERM=dumb Rich then renders 80 columns and ignores COLUMNS, on both entry
-    # paths alike. CI sets GITHUB_ACTIONS; they are removed to model a user's
-    # piped run, not the runner.
-    for var in ("GITHUB_ACTIONS", "FORCE_COLOR", "PY_COLORS"):
-        env.pop(var, None)
+    env.pop("LINES", None)
     return {
         **env,
         "OTTOPATH": ottopath,
