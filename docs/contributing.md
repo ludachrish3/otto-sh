@@ -1994,6 +1994,9 @@ Not repeated:
 - `tests/busybox` and tests marked `busybox` (their job builds artifacts
   first), and tests marked `conformance`, `kmodcov`, `release_proof` or
   `stability`, which no hostless lane selects;
+- the host record's generation tests (`host_record_generation`), which run in
+  [their own lane](#host-record-lane): a generation is the same every
+  time by construction, and one of them proves it;
 - `tests/integration` and every other test that needs the lab (no CI job can
   run them);
 - an existing test that a change elsewhere made unreliable (nightly's
@@ -2006,6 +2009,48 @@ pull request's merge commit:
 CHANGED_TESTS_RANGE=origin/main...HEAD uv run nox -s tests_changed_repeat_unit-3.10
 CHANGED_TESTS_RANGE=origin/main...HEAD uv run nox -s tests_changed_repeat_browser-3.10 -- --browser chromium
 uv run python scripts/changed_tests.py --range origin/main...HEAD tests/unit   # only list the files
+```
+
+(host-record-lane)=
+
+### The host-record lane
+
+The "Acting as a user" pages are built from a record committed under
+`tests/unit/host_record/record/`. A harness writes it by running otto's verbs
+against in-memory stand-ins for each kind of host. The unit lanes read the
+committed record. They do not generate it: generating takes minutes, and it
+would cost that on every Python and in every repeat. So generation is marked
+`host_record_generation`, and every hostless lane and `make coverage` leave it
+out (`not host_record_generation`).
+
+One lane runs it instead: the nox session `tests_host_record`. It generates
+the record again, coverage off, and fails when the result differs from the
+committed files. That proves the committed record is what the code generates.
+
+| Where | Pythons | When |
+|---|---|---|
+| CI's `tests_host_record-3.10` job | 3.10 | a pull request or push to `main` changes a file the record is generated from |
+| nightly's `host-record` job | every supported Python | every night |
+| `make host-record` (run by `make release-campaign`) | every supported Python | each release, or by hand |
+
+`scripts/gate_scope.py` decides which files the record is generated from
+(`HOST_RECORD_INPUTS`): `src/otto/`, `tests/unit/host_record/`,
+`tests/unit/host/` and `tests/_fixtures/` (what the harness imports),
+`tests/_ambient_env.py`, the conftests `tests/conftest.py` and
+`tests/unit/conftest.py`, `pyproject.toml` and `uv.lock`, and the lane's own
+definition, `noxfile.py`, `.github/workflows/ci.yml` and the
+`hostless-setup` action the job uses. The CI job runs for
+such a diff on a pull request and on a push to `main`, and is skipped for any
+other diff. The required
+`tests_hostless-3.10` context needs the job and accepts it skipped, so a
+failed run blocks the pull request and a skipped one does not.
+
+When the lane fails because the code changed what otto does, regenerate the
+record and its pages, then commit both:
+
+```bash
+make host-users                       # rewrite the record and the pages built from it
+uv run nox -s tests_host_record-3.10  # the lane, on one Python
 ```
 
 ## Documentation

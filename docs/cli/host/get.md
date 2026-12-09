@@ -27,6 +27,8 @@ it but not list it), with `umask 077` and then mode 0600, so no copy is ever
 readable by anyone else. Root then takes each copy out of the inbox, gives it to the login with
 mode 0600, and the login fetches it from there. `-r` lists the tree as that
 user.
+Whether `--user` works on your kind of host, and how otto becomes that user, is in
+{doc}`users`: what otto did when run against simulated hosts, not yet measured on a real one.
 
 A relative source is read from that user's home, and a `--user` naming no
 account is refused even for an absolute source. The result is keyed by the

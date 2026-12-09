@@ -665,6 +665,7 @@ QUICK_EXCLUDED = frozenset(
         "conformance",
         "kmodcov",
         "release_proof",
+        "host_record_generation",
         "browser",
         "interpreter_agnostic",
     }
@@ -1732,6 +1733,36 @@ def budget_eligible(scope: Scope) -> bool:
     )
 
 
+HOST_RECORD_INPUTS = (
+    "src/otto/*",
+    "tests/unit/host_record/*",
+    # what the harness imports from outside its package, and what those import in turn
+    # (tests/unit/host/_session_feed.py imports tests/unit/host/test_session.py); the
+    # conftests below apply tests/_fixtures to every test
+    "tests/_ambient_env.py",
+    "tests/_fixtures/*",
+    "tests/unit/host/*",
+    # the conftests its tests run under
+    "tests/conftest.py",
+    "tests/unit/conftest.py",
+    # the locked dependencies otto's verbs run on (asyncssh, aioftp, telnetlib3 ...)
+    "pyproject.toml",
+    "uv.lock",
+    # the lane's own definition: a diff that changes how it selects its tests runs it
+    "noxfile.py",
+    ".github/workflows/ci.yml",
+    ".github/actions/hostless-setup/*",
+)
+"""The paths a host-record generation is built from: a diff reaching one runs CI's
+`host-record` job (the generation compared with the committed record). The record's
+readers (scripts/render_identity_page.py, the pages) are not inputs."""
+
+
+def host_record_reach(scope: Scope) -> bool:
+    """Whether *scope* changes a path the host record is generated from."""
+    return any(_match(path, HOST_RECORD_INPUTS) for path in scope.changed_paths)
+
+
 def plan(repo: Path, base_sha: str, tip_sha: str, env: "dict[str, str] | None" = None) -> Plan:
     """Return the tip for ``base_sha..tip_sha``, reading sources at *tip_sha*, never HEAD."""
     scope = scope_between(repo, base_sha, tip_sha, env)
@@ -1793,17 +1824,25 @@ def _rendered(cmd: str) -> str:
     return f"  {cmd}" if reason is None else f"  {cmd}  (suspended — {reason})"
 
 
-def _budget_eligible_verb(args: argparse.Namespace, env: "dict[str, str] | None") -> int:
-    """`--budget-eligible`: classify ``base..tip`` as `plan` does and print `run=<bool>`."""
+def _eligible_verb(
+    args: argparse.Namespace,
+    env: "dict[str, str] | None",
+    flag: str,
+    decide: "Callable[[Scope], bool]",
+) -> int:
+    """Classify ``base..tip`` as `plan` does and print `run=<bool>`, *decide*'s answer.
+
+    The verb behind `--budget-eligible` and `--host-record-eligible`.
+    """
     if args.tip is None:
-        print("gate-scope: --budget-eligible needs --tip", file=sys.stderr)
+        print(f"gate-scope: {flag} needs --tip", file=sys.stderr)
         return 2
     try:
         scope = scope_between(args.repo, args.base, args.tip, env)
     except (GateScopeError, GateError) as exc:
         print(f"gate-scope: {exc}", file=sys.stderr)
         return 1
-    print(f"run={'true' if budget_eligible(scope) else 'false'}")
+    print(f"run={'true' if decide(scope) else 'false'}")
     return 0
 
 
@@ -1817,10 +1856,21 @@ def main(argv: "list[str] | None" = None, *, env: "dict[str, str] | None" = None
         action="store_true",
         help="print run=true or run=false: whether the import-budget gate runs for base..--tip",
     )
-    parser.add_argument("--tip", default=None, help="the tip revision (with --budget-eligible)")
+    parser.add_argument(
+        "--host-record-eligible",
+        action="store_true",
+        help="print run=true or run=false: whether base..--tip reaches the host record's inputs",
+    )
+    parser.add_argument(
+        "--tip",
+        default=None,
+        help="the tip revision (with --budget-eligible or --host-record-eligible)",
+    )
     args = parser.parse_args(argv)
     if args.budget_eligible:
-        return _budget_eligible_verb(args, env)
+        return _eligible_verb(args, env, "--budget-eligible", budget_eligible)
+    if args.host_record_eligible:
+        return _eligible_verb(args, env, "--host-record-eligible", host_record_reach)
     try:
         state = tree_state(args.repo)
         if state.tracked_dirty:

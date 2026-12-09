@@ -118,6 +118,8 @@ to the target user on entry and sends `exit` on the way out. The imperative form
 is {meth}`~otto.host.host.BaseHost.switch_user`. Target-user passwords come
 from `creds` when present, or pass `password=` explicitly. Embedded hosts raise
 `NotImplementedError`.
+Whether `--user` works on your kind of host, and how otto becomes that user, is in
+{doc}`../users`: what otto did when run against simulated hosts, not yet measured on a real one.
 
 ## Inspecting the effective user: `current_user`
 

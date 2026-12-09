@@ -168,6 +168,11 @@ AMBIENT_OPT_INS: "dict[str, str]" = {
         "(tests/e2e/tunnel_stability/_harness.py); set by `make "
         "stability-tunnel CYCLES=N`"
     ),
+    "OTTO_HOST_RECORD_REAL_TIME": (
+        "=1 runs the host record's generation on the real clock instead of the "
+        "virtual one (tests/unit/host_record/_install.py, _real_time); set by hand "
+        "for the once-per-landing real-clock comparison of the host record"
+    ),
 }
 
 

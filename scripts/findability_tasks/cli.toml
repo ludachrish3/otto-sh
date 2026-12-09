@@ -234,3 +234,45 @@ id = "unit-dirs-one-glob"
 ask = "My unit coverage tier lists twenty build directories for one product. Can I write them as one pattern?"
 answers = ["cli/cov/tiers"]
 source = "#1755"
+
+[[task]]
+id = "command-as-another-user-ssh"
+ask = "My lab host is reached over ssh as one account, but I need a command to run as a different account that has its own password. Will otto log in as that account or switch to it?"
+answers = ["cli/host/users", "cli/host/users/unix-ssh"]
+source = "#1818"
+
+[[task]]
+id = "named-user-known-wrong"
+ask = "Is there a list of the things otto gets wrong today when I ask it to do something as another user?"
+answers = ["cli/host/users/breaks"]
+source = "#1818"
+
+[[task]]
+id = "named-user-in-container"
+ask = "Can I pick which user a command runs as inside a container?"
+answers = ["cli/host/users", "cli/host/users/container", "cli/host/families"]
+source = "#1818"
+
+[[task]]
+id = "named-user-on-device"
+ask = "My embedded device has no user accounts. What happens if I name a user when I run something on it?"
+answers = ["cli/host/users", "cli/host/users/embedded-telnet", "cli/host/families"]
+source = "#1818"
+
+[[task]]
+id = "named-user-on-console"
+ask = "My host is on a serial console, not ssh. What happens when I ask for a command to run as another user there?"
+answers = ["cli/host/users", "cli/host/users/unix-console"]
+source = "#1818"
+
+[[task]]
+id = "named-user-over-telnet"
+ask = "My host is reached over telnet. What happens when I ask for a command to run as another user there?"
+answers = ["cli/host/users", "cli/host/users/unix-telnet"]
+source = "#1818"
+
+[[task]]
+id = "named-user-on-own-machine"
+ask = "The host is the machine otto itself runs on. Can I run a command there as another user?"
+answers = ["cli/host/users", "cli/host/users/local"]
+source = "#1818"

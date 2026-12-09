@@ -21,8 +21,8 @@ otto host <host_id> <command> [ARGS...] [OPTIONS]
 
 ```text
 otto host <HOST_ID> exec [--sudo] [--timeout SECS] [--user NAME] [--terminal | --no-terminal] "COMMAND"
-otto host <HOST_ID> put <SRC...> <DEST>
-otto host <HOST_ID> get <SRC...> <DEST>
+otto host <HOST_ID> put [--mode TEXT] [--user NAME] [-r] [--concurrent | --no-concurrent] <SRC...> <DEST>
+otto host <HOST_ID> get [--user NAME] [-r] [--concurrent | --no-concurrent] <SRC...> <DEST>
 otto host <HOST_ID> login [--user NAME] [--force]
 otto host <HOST_ID> logout
 otto host <HOST_ID> reboot [--hard] [--wait] [--timeout SECS] [--down-timeout SECS] [--poll-interval SECS]

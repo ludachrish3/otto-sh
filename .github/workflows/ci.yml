@@ -339,16 +339,19 @@ jobs:
   # which is skipped on a push to `main` by its own `if:`; it is accepted as
   # `skipped` too, because the only other way it is skipped is a refused
   # admission, which the first clause already fails. A head the admission
-  # refuses therefore turns these red within seconds.
+  # refuses therefore turns these red within seconds. The primary's certificate
+  # also needs the host-record lane, and accepts it skipped ONLY when `budget-scope`
+  # succeeded and answered `host_record == false` (the diff does not reach the
+  # record); a skip for any other reason (a failed or cancelled scope job) fails it.
   hostless-primary:
-    needs: [gate-admission, tests-primary, coverage-hostless, repeat-primary]
+    needs: [gate-admission, tests-primary, coverage-hostless, budget-scope, repeat-primary, host-record]
     name: tests_hostless-3.10
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every primary leg, the fold and every repeat succeeded
-        run: test "${{ needs.gate-admission.result }}" = success && test "${{ needs.tests-primary.result }}" = success && test "${{ needs.coverage-hostless.result }}" = success && { test "${{ needs.repeat-primary.result }}" = success || test "${{ needs.repeat-primary.result }}" = skipped; }
+        run: test "${{ needs.gate-admission.result }}" = success && test "${{ needs.tests-primary.result }}" = success && test "${{ needs.coverage-hostless.result }}" = success && test "${{ needs.budget-scope.result }}" = success && { test "${{ needs.repeat-primary.result }}" = success || test "${{ needs.repeat-primary.result }}" = skipped; } && { test "${{ needs.host-record.result }}" = success || { test "${{ needs.host-record.result }}" = skipped && test "${{ needs.budget-scope.outputs.host_record }}" = false; }; }
 
   # The same certificate over the canary legs.
   hostless-canary:
@@ -378,6 +381,31 @@ jobs:
     steps:
       - name: Every interior leg and every repeat succeeded
         run: test "${{ needs.gate-admission.result }}" = success && test "${{ needs.tests.result }}" = success && { test "${{ needs.repeat-interior.result }}" = success || test "${{ needs.repeat-interior.result }}" = skipped; }
+
+  # THE HOST-RECORD LANE (docs/contributing.md, "The host-record lane"): the
+  # host record's generation, compared with the record committed under
+  # tests/unit/host_record/record/, on the primary Python and uninstrumented.
+  # The hostless lanes read the committed record and deselect generation (`not
+  # host_record_generation`); this job proves the committed files are what the
+  # code generates. It runs only when the diff reaches the record's inputs:
+  # `budget-scope` asks scripts/gate_scope.py (HOST_RECORD_INPUTS, the one list),
+  # on a pull request and on a push to `main` alike. `hostless-primary` accepts it
+  # skipped and fails on anything else, so it gates through `tests_hostless-3.10`.
+  host-record:
+    needs: [gate-admission, budget-scope]
+    if: needs.budget-scope.outputs.host_record == 'true'
+    name: tests_host_record-3.10
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: ./.github/actions/hostless-setup
+        with:
+          python: "3.10"
+
+      - name: Regenerate the host record under Python 3.10 and compare it with the committed one
+        run: uv run nox -s tests_host_record-3.10
 
   # The Playwright image the browser jobs run in, named by
   # scripts/playwright_version.py from the playwright version locked in
@@ -922,7 +950,8 @@ jobs:
   # The import-budget delta (docs/contributing.md, "Import budget"): the
   # merge-base's file operations against the head's, per Python minor, with the
   # base's records cached. `budget-scope` decides whether the diff can move the
-  # budget (scripts/gate_scope.py owns which paths do) and names the base tag
+  # budget (scripts/gate_scope.py owns which paths do), whether it reaches the
+  # host record's inputs (`host_record`, read by `host-record`), and names the base tag
   # through the delta script's own resolver; the legs run only then; the
   # `import-budget` certificate is the one required context and accepts a leg
   # that was skipped (a diff that cannot move the budget).
@@ -932,6 +961,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       run: ${{ steps.scope.outputs.run }}
+      host_record: ${{ steps.scope.outputs.host_record }}
       # Only the legs' cache key: the legs resolve the base themselves from
       # --base-rev, through the same resolver (import_budget_delta.base_ref).
       tag: ${{ steps.scope.outputs.tag }}
@@ -964,6 +994,8 @@ jobs:
             BASE="$(git rev-parse origin/main)"
           fi
           uv run --no-project --with tomli python scripts/gate_scope.py --budget-eligible --base "$BASE" --tip "$HEAD" >> "$GITHUB_OUTPUT"
+          REACH="$(uv run --no-project --with tomli python scripts/gate_scope.py --host-record-eligible --base "$BASE" --tip "$HEAD")"
+          echo "host_record=${REACH#run=}" >> "$GITHUB_OUTPUT"
           TAG="$(uv run --no-project python scripts/import_budget_delta.py base-tag --rev "$BASE")"
           {
             echo "tag=$TAG"
@@ -1044,7 +1076,7 @@ jobs:
   # the checks UI.
   report-failure:
     name: Open issue on failure
-    needs: [gate-admission, playwright-version, lint-python, tests-primary, tests-canary, tests, repeat-primary, repeat-canary, repeat-interior, coverage-hostless, hostless-primary, hostless-canary, hostless-interior, dashboard, busybox, check-ts, typecheck-python, docs, wheel-smoke, api-dump-invariance, uv-floor, budget-scope, import-budget-delta, import-budget]
+    needs: [gate-admission, playwright-version, lint-python, tests-primary, tests-canary, tests, repeat-primary, repeat-canary, repeat-interior, coverage-hostless, hostless-primary, hostless-canary, hostless-interior, host-record, dashboard, busybox, check-ts, typecheck-python, docs, wheel-smoke, api-dump-invariance, uv-floor, budget-scope, import-budget-delta, import-budget]
     if: failure() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

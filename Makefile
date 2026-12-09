@@ -192,13 +192,13 @@ STABILITY_TUNNEL_CYCLES := $(if $(filter command line,$(origin CYCLES)),$(CYCLES
 # tests/unit/test_tier_marker_invariants.py's G7.
 M_UNIX := integration and not embedded and not stability and not chaos and not kmodcov and not release_proof
 M_EMBEDDED := embedded and not stability and not chaos and not kmodcov and not release_proof
-M_HOSTLESS := not integration and not embedded and not stability and not browser and not busybox and not conformance and not kmodcov and not release_proof
+M_HOSTLESS := not integration and not embedded and not stability and not browser and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation
 # The coverage-python selection. One variable, because the coverage stamp
 # (scripts/coverage_stamp.py) records the selection `make coverage` gated and
 # the Makefile passes it there: two spellings would let the stamp describe a
 # selection the legs did not run. The serial twin is `serial_timing and
 # $(M_COVERAGE)`; the parallel leg appends `and not serial_timing`.
-M_COVERAGE := not stability and not browser and not busybox and not conformance and not kmodcov and not release_proof
+M_COVERAGE := not stability and not browser and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation
 # The bed half of that selection (#797): tests/integration, whose conftest
 # marks every item, plus the e2e tests that declare integration or embedded.
 # Built on M_COVERAGE so the two cannot drift apart; M_HOSTLESS is the other
@@ -212,7 +212,7 @@ M_COVERAGE_BED := (integration or embedded) and $(M_COVERAGE)
 # `interpreter_agnostic` family runs in `quick-guards` instead, once, and
 # `browser` (Playwright) tests are their own pytest process under
 # `make dashboard`, never co-selected with the rest.
-M_QUICK := not stability and not busybox and not conformance and not kmodcov and not release_proof and not browser and not interpreter_agnostic
+M_QUICK := not stability and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation and not browser and not interpreter_agnostic
 # `not busybox` rides every CATCH-ALL selector below (and this one), for a
 # reason unrelated to the bed: that tier downloads real artifacts from
 # busybox.net and RAISES rather than skipping when it can't (deliberate — see
@@ -505,14 +505,15 @@ changelog: ## (Build & Release) Regenerate the WHOLE of CHANGELOG.md from conven
 # tests/unit/test_tier_marker_invariants.py (G13) and exercised for real by
 # tests/unit/test_make_release_lanes.py; the release census in
 # tests/unit/test_lane_invariants.py proves no collected test is left out.
-release-campaign: ## (Build & Release) Run every lane the default gates exclude, once each: stability (all tiers, COUNT=1), the console-release bed proof, dashboard-soak, hermetic conformance over EVERY cell, then the BusyBox artifact tier — not the chaos lanes (on demand only; see docs/architecture/quality-gates.md). Invoked by `make release`; dev VM only (lab VMs + Zephyr guests). Measured at COUNT=1 on the dev VM: stability ~7 min, dashboard-soak ~1 min, conformance ~30 s, busybox ~15 s (measured 2026-10-14); console-release-bed ~17 min (estimated from the bed diagnostic's per-cycle times, not yet measured as a lane) — the whole campaign ≈ 26 min.
+release-campaign: ## (Build & Release) Run every lane the default gates exclude, once each: stability (all tiers, COUNT=1), the console-release bed proof, dashboard-soak, hermetic conformance over EVERY cell, the BusyBox artifact tier, then the host-record lane on every Python — not the chaos lanes (on demand only; see docs/architecture/quality-gates.md). Invoked by `make release`; dev VM only (lab VMs + Zephyr guests). Measured at COUNT=1 on the dev VM: stability ~7 min, dashboard-soak ~1 min, conformance ~30 s, busybox ~15 s (measured 2026-10-14); console-release-bed ~17 min (estimated from the bed diagnostic's per-cycle times, not yet measured as a lane) — the whole campaign ≈ 26 min.
 	$(call bed_acquire,release-campaign)
-	@$(SAY) "release campaign: every excluded lane, once (stability, console-release-bed, soak, conformance=all, busybox; chaos is on demand only)"
+	@$(SAY) "release campaign: every excluded lane, once (stability, console-release-bed, soak, conformance=all, busybox, host-record; chaos is on demand only)"
 	@$(MAKE) stability COUNT=1 $(call bed_fail)
 	@$(MAKE) console-release-bed $(call bed_fail)
 	@$(MAKE) dashboard-soak $(call bed_fail)
 	@OTTO_CONFORMANCE_CELLS=all $(MAKE) conformance $(call bed_fail)
 	@$(MAKE) busybox $(call bed_fail)
+	@$(MAKE) host-record $(call bed_fail)
 	$(call bed_release)
 
 # WARNING: `make -n release` is NOT side-effect-free — the recipe is one
@@ -738,6 +739,25 @@ clean-dist:
 .PHONY: netcat-compatibility
 netcat-compatibility: ## (Docs) Regenerate docs/cli/host/netcat-compatibility.md from the netcat bed table
 	@uv run python -m scripts.render_netcat_compatibility
+
+# The "Acting as a user" pages are generated from the record under
+# tests/unit/host_record/record/, which is itself generated by running otto against
+# in-memory stand-ins; both are committed. tests/unit/host_record/test_record_is_current.py
+# fails when the record is stale and tests/unit/docs/test_identity_page.py when a page is.
+.PHONY: host-users
+host-users: ## (Docs) Regenerate the host record and docs/cli/host/users.md with its pages from it
+	@uv run python -m tests.unit.host_record
+	@uv run python -m scripts.render_identity_page
+
+# The host-record lane: regenerate the record and compare it with the committed one
+# (`host_record_generation`-marked; deselected from every unit lane, which read the
+# committed record instead). One nox session per supported Python, coverage off: CI's
+# `host-record` job runs the primary's when a pull request's diff reaches the record,
+# nightly every Python, and `make release-campaign` invokes this target.
+.PHONY: host-record
+host-record: ## Regenerate the host record on every supported Python and compare it with the committed one (`host_record_generation`-marked; excluded from every unit lane). Hostless, no coverage; `make host-users` rewrites the record when it differs. JUnit XML lands in reports/junit/host-record/.
+	@$(SAY) "nox: the host-record lane on every Python (generation vs the committed record)"
+	@uv run nox -s tests_host_record
 
 .PHONY: clean-web-assets
 clean-web-assets: ## (Build & Release) Remove the built web bundles (src/otto/_webassets/monitor, src/otto/_webassets/covapp) so the next consumer rebuilds them once through the dist rule; clean-dist leaves them alone
@@ -1138,15 +1158,15 @@ coverage: coverage-stamp-start coverage-python coverage-ts ## Run BOTH language 
 
 coverage-unit: ## Run the unit level tier (tests/unit only; no testbed) with a coverage report (no gate — one tier can't meet the whole-repo floor). JUnit XML lands in reports/junit/coverage-unit/.
 	@$(SAY) "pytest: tests/unit (no gate)"
-	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit -m "not stability and not busybox and not conformance and not kmodcov and not release_proof and not serial_timing" $(call junitxml,coverage-unit)
-	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit -m "serial_timing and not stability and not busybox and not conformance and not kmodcov and not release_proof" -n0 --cov-append --cov-report=html $(call junitxml,coverage-unit-serial)
+	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit -m "not stability and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation and not serial_timing" $(call junitxml,coverage-unit)
+	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit -m "serial_timing and not stability and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation" -n0 --cov-append --cov-report=html $(call junitxml,coverage-unit-serial)
 
 coverage-integration: ## Run the unit + integration level tiers (tests/unit + tests/integration) with a coverage report (no gate). Requires the full lab. JUnit XML in reports/junit/coverage-integration/.
 	$(call bed_acquire,coverage-integration)
 	$(call bed_reap)
 	@$(SAY) "pytest: tests/unit + tests/integration (no gate)"
-	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit tests/integration -m "not stability and not busybox and not conformance and not kmodcov and not release_proof and not serial_timing" $(call junitxml,coverage-integration) $(call bed_fail)
-	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit tests/integration -m "serial_timing and not stability and not busybox and not conformance and not kmodcov and not release_proof" -n0 --cov-append --cov-report=html $(call junitxml,coverage-integration-serial) $(call bed_fail)
+	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit tests/integration -m "not stability and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation and not serial_timing" $(call junitxml,coverage-integration) $(call bed_fail)
+	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit tests/integration -m "serial_timing and not stability and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation" -n0 --cov-append --cov-report=html $(call junitxml,coverage-integration-serial) $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 
@@ -1866,7 +1886,7 @@ repeat: ## Run the full local suite (unit + integration + e2e) under pytest-repe
 	@$(SAY) "pytest soak: full local suite, no browser (x$(COUNT), leak detector on)"
 	@$(LEAK_DETECT) uv run pytest \
 	    tests/unit tests/integration tests/e2e \
-	    -m "not browser and not chaos and not busybox and not conformance and not kmodcov and not release_proof and not serial_timing" \
+	    -m "not browser and not chaos and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation and not serial_timing" \
 	    --count=$(COUNT) \
 	    -p no:cacheprovider \
 	    --no-cov \
@@ -1874,7 +1894,7 @@ repeat: ## Run the full local suite (unit + integration + e2e) under pytest-repe
 	@$(SAY) "pytest soak: serial_timing discriminators, -n0 (x$(COUNT))"
 	@$(LEAK_DETECT) uv run pytest \
 	    tests/unit tests/integration tests/e2e \
-	    -m "serial_timing and not browser and not chaos and not busybox and not conformance and not kmodcov and not release_proof" \
+	    -m "serial_timing and not browser and not chaos and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation" \
 	    -n0 \
 	    --count=$(COUNT) \
 	    -p no:cacheprovider \

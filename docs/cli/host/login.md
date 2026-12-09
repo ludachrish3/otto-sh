@@ -40,6 +40,8 @@ otto --lab my_lab host --hop jumpbox router1 login
 login (see {doc}`../../extend/extending-backends`); host families that can
 do neither raise. See {ref}`container-users` for how the container case
 combines with a compose fragment's declared default and the image's `USER`.
+Whether `--user` works on your kind of host, and how otto becomes that user, is in
+{doc}`users`: what otto did when run against simulated hosts, not yet measured on a real one.
 
 **Console hosts.**  On a host whose term is `console`
 ({ref}`console-term`), `login` dials the console server, logs in from the
