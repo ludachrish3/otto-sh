@@ -104,11 +104,10 @@ def test_the_ctx_fixture_returns_the_active_context() -> None:
     """The fixture body, driven directly through ``__wrapped__``, returns the active context."""
     from otto.suite.pytest_plugin import OttoFixturesPlugin
 
-    plugin = OttoFixturesPlugin(layout=_LAYOUT)
     ctx = OttoContext(lab=Lab(name="test"))
     token = set_context(ctx)
     try:
-        assert OttoFixturesPlugin._ctx.__wrapped__(plugin) is ctx
+        assert OttoFixturesPlugin._ctx.__wrapped__() is ctx
     finally:
         reset_context(token)
 

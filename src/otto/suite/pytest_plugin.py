@@ -62,11 +62,12 @@ plain ``staticmethod``/instance fixtures with no other coupling to it.
 otto_fixtures_plugin_key: pytest.StashKey["OttoFixturesPlugin"] = pytest.StashKey()
 """Where ``pytest_configure`` parks the plugin instance, for code holding only a ``Config``.
 
-pytest 9.1 deprecates a class-scoped fixture that is a bound instance method —
-of a plugin object as much as of a test class (the check is only "is
-``__self__`` a type") — and pytest 10 makes it an error. A wider-scoped fixture
-here is therefore a staticmethod, and one that needs plugin state finds the
-plugin through ``request.config`` under this key.
+pytest 9.1 deprecates a class-scoped fixture that is a bound instance method,
+and 9.2 every one from class scope up (module, package, session) — of a plugin
+object as much as of a test class (the check is only "is ``__self__`` a
+type") — and pytest 10 makes it an error (#1872). A wider-scoped fixture here
+is therefore a staticmethod, and one that needs plugin state finds the plugin
+through ``request.config`` under this key.
 """
 
 
@@ -145,11 +146,12 @@ class OttoFixturesPlugin:
         self._layout = layout
 
     @pytest.fixture(scope="session", name="ctx")
-    def _ctx(self) -> Any:
+    @staticmethod
+    def _ctx() -> Any:
         """Return the active OttoContext for this invocation.
 
         One object for the whole run — session-scoped so suite-wide fixtures
-        may request it.
+        may request it. A ``staticmethod``: see ``otto_fixtures_plugin_key``.
         """
         from ..run_context import get_context
 
