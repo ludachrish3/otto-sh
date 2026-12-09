@@ -357,7 +357,14 @@ def _beside_sources(tmp_path: Path, fixture: str) -> tuple[Path, Path]:
     return root, gcno
 
 
-@pytest.mark.parametrize("fixture", ["clang-21.1.8-same.gcno", "clang-18.1.3-same-forced-B11.gcno"])
+@pytest.mark.parametrize(
+    "fixture",
+    [
+        "clang-21.1.8-same.gcno",
+        "clang-18.1.3-same-forced-B11.gcno",
+        "clang-18.1.3-same-forced-B11-ppc.gcno",  # a big-endian target's notes
+    ],
+)
 def test_real_b11_clang_notes_resolve_beside_their_sources(tmp_path, caplog, fixture):
     root, gcno = _beside_sources(tmp_path, fixture)
     with caplog.at_level(logging.INFO):

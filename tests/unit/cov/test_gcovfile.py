@@ -65,6 +65,55 @@ def test_stamp_mismatch_is_named(tmp_path):
     assert "stamp mismatch" in incompatibility(a, n)
 
 
+def test_a_big_endian_stamp_mismatch_names_the_stamps_as_written(tmp_path):
+    # a big-endian target's files: magic and version as written, stamp most significant byte first
+    a = tmp_path / "a.gcda"
+    a.write_bytes(b"gcdaB33*" + struct.pack(">I", 0x12345678))
+    n = tmp_path / "a.gcno"
+    n.write_bytes(b"gcnoB33*" + struct.pack(">I", 0x12345679))
+    assert incompatibility(a, n) == (
+        f"{a}: stamp mismatch with notes file {n} (data 0x12345678 vs notes 0x12345679)"
+    )
+
+
+def test_a_cross_build_pair_in_two_byte_orders_is_compatible(tmp_path):
+    # gcc writes the notes in the build host's order (here little-endian) and
+    # the target's libgcov writes the data in its own (here big-endian)
+    a = tmp_path / "a.gcda"
+    a.write_bytes(b"gcdaB33*" + struct.pack(">I", 0xABCD))
+    n = tmp_path / "a.gcno"
+    n.write_bytes(b"oncg*33B" + struct.pack("<I", 0xABCD))
+    assert incompatibility(a, n) is None
+
+
+def test_a_cross_build_pair_with_another_stamp_names_both_as_written(tmp_path):
+    a = tmp_path / "a.gcda"
+    a.write_bytes(b"gcdaB33*" + struct.pack(">I", 0xABCD))
+    n = tmp_path / "a.gcno"
+    n.write_bytes(b"oncg*33B" + struct.pack("<I", 0xABCE))
+    assert incompatibility(a, n) == (
+        f"{a}: stamp mismatch with notes file {n} (data 0xabcd vs notes 0xabce)"
+    )
+
+
+def test_a_cross_build_pair_of_two_versions_names_both_as_written(tmp_path):
+    a = tmp_path / "a.gcda"
+    a.write_bytes(b"gcdaB33*" + struct.pack(">I", 7))
+    n = tmp_path / "a.gcno"
+    n.write_bytes(b"oncg*34B" + struct.pack("<I", 7))
+    assert incompatibility(a, n) == (
+        f"{a}: format version B33* does not match notes file {n} (B43*)"
+        " — written by different compiler generations"
+    )
+
+
+def test_a_header_with_no_gcov_magic_is_named(tmp_path):
+    a = tmp_path / "a.gcda"
+    a.write_bytes(b"junkB33*" + struct.pack("<I", 7))
+    n = _gcov(tmp_path / "a.gcno", MAGIC_GCNO, b"B33*", 7)
+    assert incompatibility(a, n) == f"{a}: not a gcov data file (notes file {n})"
+
+
 def test_version_mismatch_is_named(tmp_path):
     a = _gcov(tmp_path / "a.gcda", MAGIC_GCDA, b"B33*", 7)
     n = _gcov(tmp_path / "a.gcno", MAGIC_GCNO, b"A93*", 7)
@@ -278,6 +327,9 @@ def test_real_gxx_gcno_names_template_and_inline_header(tmp_path):
         ("clang-21.1.8-abs.gcno", ["/tmp/clang-abs/a.c", "/tmp/clang-abs/inc/h.h"]),
         ("clang-18.1.3-same-forced-B11.gcno", ["a.c", "./inc/h.h"]),
         ("clang-18.1.3-same.gcno", ["a.c", "./inc/h.h"]),
+        # the same source built for big-endian PowerPC (--target=powerpc-linux-gnu)
+        ("clang-18.1.3-same-ppc.gcno", ["a.c", "./inc/h.h"]),
+        ("clang-18.1.3-same-forced-B11-ppc.gcno", ["a.c", "./inc/h.h"]),
     ],
 )
 def test_real_clang_notes_record_no_compile_directory(name, names):
@@ -452,10 +504,9 @@ def test_gcno_functions_synthetic(tmp_path):
     [
         None,  # no file at all
         b"not a notes file",
-        b"gcno*804" + struct.pack(">I", 0xABCD),  # big-endian
         clang_functions_gcno([("f", "a.c", 3)])[:-2],
     ],
-    ids=["missing", "not-notes", "big-endian", "truncated"],
+    ids=["missing", "not-notes", "truncated"],
 )
 def test_gcno_functions_is_none_where_sources_is_none(tmp_path, payload):
     # every other refused input above goes through _assert_unreadable, which checks both
@@ -478,3 +529,44 @@ def test_gcc_485_notes_name_lcovs_functions():
                 if absolute_source(f.source, data_dir) == path
             }
             assert got == {(n, r.start_line) for n, r in want[path].functions.items()}, path
+
+
+# A big-endian target's notes (gcc or clang built for PowerPC, MIPS, s390x...)
+# hold the same records with every word most significant byte first; string
+# bytes are as written in either order.
+
+
+@pytest.mark.parametrize(
+    ("big", "little"),
+    [
+        ("clang-18.1.3-same-ppc.gcno", "clang-18.1.3-same.gcno"),
+        ("clang-18.1.3-same-forced-B11-ppc.gcno", "clang-18.1.3-same-forced-B11.gcno"),
+    ],
+)
+def test_real_big_endian_notes_read_as_their_little_endian_twin(big, little):
+    # built from the same a.c and inc/h.h layout as the twin; its source is
+    # "#include \"inc/h.h\"\nint f(int a) { return h(a) * 2; }" with h on line 1 of h.h
+    assert gcno_sources(DATA / big) == gcno_sources(DATA / little)
+    assert gcno_functions(DATA / big) == [
+        GcnoFunction("f", "a.c", 2),
+        GcnoFunction("h", "./inc/h.h", 1),
+    ]
+
+
+def test_big_endian_gcc13_notes_read_as_little_endian_ones(tmp_path):
+    names = ["src/a.c", "inc/h.h", "/usr/include/stdio.h"]
+    big, little = tmp_path / "big.gcno", tmp_path / "little.gcno"
+    big.write_bytes(gcc13_gcno("/work", names, big_endian=True))
+    little.write_bytes(gcc13_gcno("/work", names))
+    assert big.read_bytes()[:8] == b"gcnoB33*"
+    assert gcno_sources(big) == GcnoSources(cwd="/work", names=names)
+    assert gcno_functions(big) == gcno_functions(little)
+
+
+def test_big_endian_gcc9_notes_read_as_little_endian_ones(tmp_path):
+    big, little = tmp_path / "big.gcno", tmp_path / "little.gcno"
+    big.write_bytes(gcc9_notes("/work", filename="src/a.c", big_endian=True))
+    little.write_bytes(gcc9_notes("/work", filename="src/a.c"))
+    assert big.read_bytes()[:8] == b"gcnoB11*"
+    assert gcno_sources(big) == GcnoSources(cwd="/work", names=["src/a.c"])
+    assert gcno_functions(big) == gcno_functions(little)
