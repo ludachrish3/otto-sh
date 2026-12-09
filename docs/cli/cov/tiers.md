@@ -300,13 +300,44 @@ unit unit/core: drop tests/test_add.cpp (not a source of product core)
 ```
 
 When nothing is kept, the INFO line `unit <view>: no source files of product
-<product> under <dir>; nothing to capture` replaces the capture: that directory
-adds no run. A directory with no `.gcda` at all is a warning that ends `run the unit
+<product> under <dir>; nothing to capture (…)` replaces the capture: that
+directory adds no run. A directory with no `.gcda` at all is a warning that ends `run the unit
 tests first; skipping`; a directory only a glob matched warns only when it holds `.gcno` notes (it was built, its tests never ran), and is a DEBUG line when it holds neither. A directory you wrote that otto
 cannot sweep is a warning that says why: it does not exist, it cannot be read
 (with the error, such as a directory it may not list), or it is not a
 directory. A view none of whose directories holds a `.gcda` is
 skipped without reading its products, so nothing about them is refused.
+
+**Why a product's files are dropped.** When a product keeps less unit
+coverage than you expect, `otto --log-level DEBUG cov report` logs each file
+otto drops from the product's sources, with the reason. The files the product
+keeps are not listed here; only the per-directory `keep` lines above name them.
+
+- An object with no notes: no notes named like it under the project root,
+  notes that share only the file name, or several equally close notes that
+  differ. Nothing from that object is kept.
+- Notes that otto cannot read as notes, or that record no source names.
+  Nothing is kept from them.
+- A source name the notes record that is not a project file. Either it
+  resolves to a file outside the project root, or the path otto looked it up
+  as does not end with the path of any file under the root. The line names
+  that path and the first few project files named like it. A name is logged
+  once for each reason each time otto reads the product, and a harvest
+  directory's `drop` line gives the same reason.
+
+```text
+unit: product core: no notes for object /build/src/net/io.c, so nothing from it is kept: no io.c.gcno beside it and none named so under /work/proj
+unit: /work/proj/build/src/core/empty.c.gcno records no source names; no sources from it
+unit: product core: drop /usr/include/stdio.h, named by /work/proj/build/src/core/add.c.gcno: it is /usr/include/stdio.h, outside the project root /work/proj
+unit: product core: drop table.c, named by /work/proj/build/src/core/table.c.gcno: /build/gen/table.c does not end with the path of any file under the project root /work/proj; files named like it: /work/proj/src/table.c
+```
+
+Two INFO lines summarize the same drops at the default log level. A product
+none of whose local notes names a project file gets one that counts those
+notes files: how many otto could not read as notes, how many record no source
+names at all, and how many name no file under the project root. A harvest
+directory where nothing is kept gets the `nothing to capture` line, which
+counts its notes files the same way.
 
 **Refusals.** Every unit view is checked before anything is captured, and a
 refusal stops the whole report — there is no unfiltered fallback:

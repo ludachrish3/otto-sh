@@ -334,15 +334,19 @@ class TestHierarchicalCoverage:
         assert int(counts[2]) >= 2
         keeps = re.findall(r"unit unit/app: keep (\S+) \(product (\S+)\)", out)
         assert keeps == [(CORE, "app")]
-        drops = re.findall(r"unit unit/app: drop (\S+) \(not a source of product app\)", out)
-        assert "tests/unit/test_core.cpp" in drops
-        others = [d for d in drops if d != "tests/unit/test_core.cpp"]
-        assert others, drops
-        for dropped in others:
+        # report_output is whitespace-collapsed to one line; a reason holds no parentheses
+        reasons = dict(re.findall(r"unit unit/app: drop (\S+) \(([^()]*)\)", out))
+        assert reasons.get("tests/unit/test_core.cpp") == "not a source of product app", reasons
+        others = {d: why for d, why in reasons.items() if d != "tests/unit/test_core.cpp"}
+        assert others, reasons
+        for dropped, why in others.items():
             path = Path(dropped)
             assert path.is_absolute(), dropped
             assert not path.is_relative_to(PROJECT_HIER), dropped
-        assert len(drops) == int(counts[2])
+            # each external header says why: it is a file outside the project root
+            assert why.startswith(f"it is {dropped}"), (dropped, why)
+            assert why.endswith(f"outside the project root {PROJECT_HIER.resolve()}"), why
+        assert len(reasons) == int(counts[2])
 
     def test_stale_unit_view_keeps_nothing(self, passes):
         """With build-old/ present the unit tier keeps nothing: a known limitation (#694).

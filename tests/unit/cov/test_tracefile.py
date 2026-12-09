@@ -1,5 +1,7 @@
 """Tests for the tracefile module: reading, writing, merging and loading."""
 
+import logging
+
 import pytest
 
 import otto.coverage.merge
@@ -292,8 +294,11 @@ def test_no_lcov_named_export():
     assert otto.coverage.merge.TracefileLoader is tracefile.TracefileLoader
 
 
-def test_a_path_byte_that_is_not_utf8_survives_write_read_and_rewrite(tmp_path):
+def test_a_path_byte_that_is_not_utf8_survives_write_read_and_rewrite(tmp_path, caplog):
     """gcov may name a source with a byte that is not UTF-8; it is kept as written."""
+    # The resolver's INFO line for the unmatched path would carry the surrogate,
+    # which xdist cannot ship between processes; this test is about the bytes.
+    caplog.set_level(logging.WARNING, logger="otto.coverage.sources")
     path = "/src/caf\udcff.c"  # b"/src/caf\xff.c" decoded with surrogate escapes
     record = SourceRecord(path, lines={1: 2})
     info = tmp_path / "a.info"
@@ -302,8 +307,8 @@ def test_a_path_byte_that_is_not_utf8_survives_write_read_and_rewrite(tmp_path):
     assert read_info(info)[path].lines == {1: 2}
 
     resolved = tmp_path / "resolved.info"
-    write_resolved_info(info, resolved, SourceResolver(tmp_path, quiet=True))
+    write_resolved_info(info, resolved, SourceResolver(tmp_path))
     assert b"SF:/src/caf\xff.c\n" in resolved.read_bytes()
     kept = tmp_path / "kept.info"
-    filter_info(info, kept, set(), tmp_path, SourceResolver(tmp_path, quiet=True))
+    filter_info(info, kept, set(), tmp_path, SourceResolver(tmp_path))
     assert kept.read_bytes() == b""
