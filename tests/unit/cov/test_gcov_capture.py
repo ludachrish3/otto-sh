@@ -13,7 +13,7 @@ import pytest
 import otto.coverage.capture
 from otto.coverage.capture import gcov_capture
 from otto.coverage.capture.gcov_capture import GcovCapture, classify, short_failure
-from otto.coverage.capture.gcov_run import choose_form, form_argv
+from otto.coverage.capture.gcov_run import ProcessOutput, choose_form, form_argv
 from otto.coverage.errors import (
     CaptureFailedError,
     CoverageDataMismatchError,
@@ -351,9 +351,18 @@ async def test_one_deadline_covers_every_process(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_timeout_keeps_partial_output(tmp_path, monkeypatch):
-    monkeypatch.setattr(gcov_capture, "CAPTURE_TIMEOUT_S", 0.5)
-    body = "sys.stderr.write('partial line\\n')\nsys.stderr.flush()\nimport time\ntime.sleep(5)\n"
-    capture, _ = _capture(tmp_path, body)
+    # run_argv keeps what a process wrote before its deadline (test_gcov_run pins
+    # that); here, capture writes that output to its failure file. The gcov run is
+    # the timed-out result itself, so no process start-up races a short deadline.
+    real = gcov_capture.run_argv
+
+    async def timed_out(argv, *, cwd, deadline):
+        if "--help" in argv:
+            return await real(argv, cwd=cwd, deadline=deadline)
+        return ProcessOutput("", "partial line\n", -15, timed_out=True)
+
+    monkeypatch.setattr(gcov_capture, "run_argv", timed_out)
+    capture, _ = _capture(tmp_path, _INTERMEDIATE_BODY)
     with pytest.raises(CaptureFailedError, match="did not finish"):
         await _run_pairs(capture, tmp_path, ["a/util"])
     assert "partial line" in (tmp_path / "out.info.gcov.log").read_text()
