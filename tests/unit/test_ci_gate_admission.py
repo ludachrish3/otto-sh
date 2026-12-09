@@ -246,22 +246,23 @@ LEG_JOBS = [
     "repeat-canary",
     "repeat-interior",
 ]
-# certificate -> (its contexts, the needs that must succeed, the repeat that may be skipped)
+# certificate -> (its contexts, the needs that must succeed, the needs that may be skipped:
+# the repeat, and on the primary the host-record lane)
 CERTIFICATES = {
     "hostless-primary": (
         ["tests_hostless-3.10"],
-        ["gate-admission", "tests-primary", "coverage-hostless"],
-        "repeat-primary",
+        ["gate-admission", "tests-primary", "coverage-hostless", "budget-scope"],
+        ["repeat-primary", "host-record"],
     ),
     "hostless-canary": (
         ["tests_hostless-3.14"],
         ["gate-admission", "tests-canary"],
-        "repeat-canary",
+        ["repeat-canary"],
     ),
     "hostless-interior": (
         ["tests_hostless-3.11", "tests_hostless-3.12", "tests_hostless-3.13"],
         ["gate-admission", "tests"],
-        "repeat-interior",
+        ["repeat-interior"],
     ),
 }
 
@@ -271,23 +272,34 @@ def test_a_hostless_certificate_keeps_its_names_and_accepts_success_or_a_skipped
     """A skipped required check counts as passing, so the certificate must run
     (``always()``) and turn red on any need that is not ``success``.
 
-    The repeat alone may be ``skipped``: its own ``if:`` skips it on a push to
+    The repeat may be ``skipped``: its own ``if:`` skips it on a push to
     ``main``, and the only other way it is skipped is a refused admission, which
-    the first clause fails.
+    the first clause fails. So may the host-record lane, which its own ``if:``
+    skips when the diff does not reach the record (``budget-scope``'s answer).
     """
-    names, needs, repeat = CERTIFICATES[job_id]
+    names, needs, skippable = CERTIFICATES[job_id]
     job = CI["jobs"][job_id]
     assert _expand(job_id, job) == names
-    assert job["needs"] == [*needs, repeat]
+    assert job["needs"] == [*needs, *skippable]
     assert job["if"] == "always()"
-    assert CI["jobs"][repeat]["if"] == "github.event_name == 'pull_request'"
+    assert CI["jobs"][skippable[0]]["if"] == "github.event_name == 'pull_request'"
+    for name in skippable[1:]:
+        assert CI["jobs"][name]["if"] == "needs.budget-scope.outputs.host_record == 'true'"
     (step,) = job["steps"]
-    result = f'"${{{{ needs.{repeat}.result }}}}"'
+    clauses = []
+    for name in skippable:
+        result = f'"${{{{ needs.{name}.result }}}}"'
+        if name == "host-record":
+            # skipped is accepted only when the path decision ran and said "not reached"
+            answer = '"${{ needs.budget-scope.outputs.host_record }}"'
+            clauses.append(
+                f"{{ test {result} = success"
+                f" || {{ test {result} = skipped && test {answer} = false; }}; }}"
+            )
+        else:
+            clauses.append(f"{{ test {result} = success || test {result} = skipped; }}")
     assert step["run"] == " && ".join(
-        [
-            *(f'test "${{{{ needs.{n}.result }}}}" = success' for n in needs),
-            f"{{ test {result} = success || test {result} = skipped; }}",
-        ]
+        [*(f'test "${{{{ needs.{n}.result }}}}" = success' for n in needs), *clauses]
     )
     assert set(names) <= set(_required())
 
@@ -390,7 +402,7 @@ def test_the_budget_scope_job_asks_gate_scope_and_the_delta_s_base_tag_verb_and_
     job = CI["jobs"]["budget-scope"]
     assert job["needs"] == ["gate-admission"]
     assert "if" not in job, "the certificate needs its answer on every event"
-    assert set(job["outputs"]) == {"run", "tag", "base", "head"}
+    assert set(job["outputs"]) == {"run", "host_record", "tag", "base", "head"}
     checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout"))
     assert checkout["with"]["fetch-depth"] == 0
     assert checkout["with"]["fetch-tags"] is True
@@ -398,6 +410,7 @@ def test_the_budget_scope_job_asks_gate_scope_and_the_delta_s_base_tag_verb_and_
     # gate_scope imports gate_stamp_common, which imports tomli on 3.10; the
     # delta's base-tag verb is stdlib only (the same split as the admission).
     assert "uv run --no-project --with tomli python scripts/gate_scope.py --budget-eligible" in runs
+    assert "python scripts/gate_scope.py --host-record-eligible" in runs
     assert "uv run --no-project python scripts/import_budget_delta.py base-tag" in runs
     assert "git merge-base" in runs
     assert "0000000000000000000000000000000000000000" in runs

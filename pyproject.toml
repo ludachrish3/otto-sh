@@ -458,6 +458,7 @@ markers = [
     "timeout(seconds): fail the test if it exceeds the given number of seconds",
     "retry(n): re-run a failed test body until it passes, n TOTAL attempts (retry(2) = one retry); body must be idempotent — see tests/project1 sample",
     "stability: heavy stability/soak tests — excluded from `make coverage`; run via `make stability` / `make stability-embedded`",
+    "host_record_generation: makes a host-record generation (tests/unit/host_record) — its own lane, the host-record lane; deselected from the unit lanes",
     "release_proof: a bed proof that only its own lease-taking Makefile target runs; the selector rule and the lane are stated in the Makefile beside `not kmodcov` (`not release_proof`)",
     "chaos: tier-3 chaos-lane scenario (tests/e2e/chaos) — bed-hostile (reboots, SSH blackholes), excluded from every default gate like stability; opt-in via make chaos / make chaos-embedded",
     "concurrency: fast, no-VM SessionManager concurrency/soak tests — run via `make stability-unit`; stays in coverage",

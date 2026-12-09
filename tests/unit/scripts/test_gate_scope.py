@@ -3109,3 +3109,101 @@ def test_the_budget_eligible_flag_prints_run_true_or_false(tmp_path: Path, capsy
     assert capsys.readouterr().out == "run=true\n", "a src edit can"
     assert _main(monkeypatch, repo, *flag, "HEAD", "--base", "no-such-rev") == 1
     assert "gate-scope:" in capsys.readouterr().err
+
+
+# --- the host record's inputs ------------------------------------------------
+
+
+def _tests_imports(path: Path) -> "set[str]":
+    """The ``tests.`` modules *path* imports, anywhere in the module."""
+    import ast
+
+    names: "set[str]" = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            names.add(node.module)
+        elif isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+    return {n for n in names if n == "tests" or n.startswith("tests.")}
+
+
+def _module_file(name: str) -> "Path | None":
+    base = CHECKOUT_ROOT / Path(*name.split("."))
+    for candidate in (base.with_suffix(".py"), base / "__init__.py"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def test_every_module_the_harness_imports_from_tests_is_a_host_record_input():
+    """The harness's ``tests.`` imports outside its package, and theirs one level on, are
+    all inputs: a change to one runs the host-record lane, so the list cannot rot."""
+    package = CHECKOUT_ROOT / "tests/unit/host_record"
+    first = set().union(*(_tests_imports(p) for p in package.rglob("*.py")))
+    first = {n for n in first if not n.startswith("tests.unit.host_record")}
+    files = {f for f in map(_module_file, first) if f is not None}
+    assert files, "the harness imports nothing from tests/ (guard misparse?)"
+    second = set().union(*(_tests_imports(f) for f in files))
+    files |= {f for f in map(_module_file, second) if f is not None}
+    rels = sorted(f.relative_to(CHECKOUT_ROOT).as_posix() for f in files)
+    missing = [r for r in rels if not gs._match(r, gs.HOST_RECORD_INPUTS)]
+    assert not missing, (
+        f"the harness is built from these, but HOST_RECORD_INPUTS misses them: {missing}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("path", "reached"),
+    [
+        ("src/otto/host/x.py", True),
+        ("tests/unit/host_record/_generate.py", True),
+        ("tests/unit/host/test_session.py", True),
+        ("tests/_fixtures/fake_shell.py", True),
+        ("tests/conftest.py", True),
+        ("noxfile.py", True),
+        (".github/workflows/ci.yml", True),
+        ("uv.lock", True),
+        (".github/actions/hostless-setup/action.yml", True),
+        ("scripts/render_identity_page.py", False),
+        ("docs/cli/host/users.md", False),
+        (".github/workflows/nightly.yml", False),
+    ],
+)
+def test_host_record_reach_reads_the_input_list(path, reached):
+    import dataclasses
+
+    scope = dataclasses.replace(_EMPTY_SCOPE, changed_paths=[path])
+    assert gs.host_record_reach(scope) is reached
+
+
+@pytest.mark.parametrize(
+    ("diff", "eligible"),
+    [
+        (["src/otto/host/unix_host.py"], True),
+        (["tests/unit/host_record/scenarios.py"], True),
+        (["tests/_fixtures/fake_shell.py"], True),
+        (["noxfile.py"], True),
+        ([".github/workflows/ci.yml"], True),
+        ([".github/actions/hostless-setup/action.yml"], True),
+        (["docs/contributing.md"], False),
+        (["docs/cli/host/users.md", "scripts/render_identity_page.py"], False),
+        (["tests/unit/result/test_result.py"], False),
+    ],
+)
+def test_the_host_record_flag_runs_the_lane_only_for_a_diff_reaching_an_input(
+    diff, eligible, monkeypatch, capsys
+):
+    """The `--host-record-eligible` verb end to end over a classified diff."""
+    import argparse
+
+    changes = [gs.Change(p, "M") for p in diff]
+    monkeypatch.setattr(
+        gs,
+        "scope_between",
+        lambda repo, base, tip, env=None: gs.classify(
+            changes, lambda rev, path: None, base, tip, set(diff)
+        ),
+    )
+    args = argparse.Namespace(repo=Path(), base="b", tip="t")
+    assert gs._eligible_verb(args, None, "--host-record-eligible", gs.host_record_reach) == 0
+    assert capsys.readouterr().out == f"run={'true' if eligible else 'false'}\n"

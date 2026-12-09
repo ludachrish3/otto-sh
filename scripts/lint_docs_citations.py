@@ -259,6 +259,8 @@ MAINTAINER_TARGETS = frozenset(
         "gate-scope",
         "gate-status",
         "gate-tip",
+        "host-record",
+        "host-users",
         "import-snapshot",
         "kmodcov",
         "kmodcov-matrix",

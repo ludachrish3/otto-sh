@@ -34,6 +34,8 @@ otto --lab my_lab host router1 exec "whoami" --user root
 password, or one reached through proxy hops (`via`). What each host family
 does with it is declared in {doc}`families`; the Python side of the same
 rule is {ref}`host-exec-as`.
+Whether `--user` works on your kind of host, and how otto becomes that user, is in
+{doc}`users`: what otto did when run against simulated hosts, not yet measured on a real one.
 
 ## Elevating
 

@@ -1846,6 +1846,10 @@ def _legs_including_markerless(
 # The hostless sessions the pull request runs on the primary Python, one per
 # tier; together they are the hostless half of the coverage selection.
 _PRIMARY_CI_SESSIONS = ("tests_hostless_unit", "tests_hostless_e2e", "tests_hostless_guards")
+_PRIMARY_CI_PATH_SESSIONS = ("tests_host_record",)
+"""The primary's CI sessions that run only when the diff reaches their inputs (ci.yml's
+`host-record` job, decided by scripts/gate_scope.py's HOST_RECORD_INPUTS): a diff that changes
+one of their tests always does, so they are that test's pull-request venue."""
 
 
 def primary_ci_legs() -> "list[_Leg]":
@@ -1861,7 +1865,7 @@ def _primary_ci_legs() -> "tuple[_Leg, ...]":
     """:func:`primary_ci_legs`, read once per process: the noxfile does not change while tests
     run, and the censuses ask for these legs once per row and once per census test (#1253)."""
     legs: "list[_Leg]" = []
-    for session in _PRIMARY_CI_SESSIONS:
+    for session in (*_PRIMARY_CI_SESSIONS, *_PRIMARY_CI_PATH_SESSIONS):
         legs += _legs_including_markerless(
             f"noxfile.py:{session}@3.10",
             _python_pytest_invocations(
@@ -1916,11 +1920,11 @@ def _make_legs(start: str) -> "tuple[_Leg, ...]":
 # it on ("@3.10"); "@default" is a session whose Python the recipe did not pick.
 _COVERAGE = (
     "not stability and not browser and not busybox and not conformance and not kmodcov "
-    "and not release_proof and not serial_timing"
+    "and not release_proof and not host_record_generation and not serial_timing"
 )
 _COVERAGE_SERIAL = (
     "serial_timing and not stability and not browser and not busybox and not conformance "
-    "and not kmodcov and not release_proof"
+    "and not kmodcov and not release_proof and not host_record_generation"
 )
 
 
@@ -1976,14 +1980,14 @@ RELEASE_LANES: "tuple[_Leg, ...]" = (
         "noxfile.py:tests_bed@3.14",
         "(integration or embedded) and not stability and not browser and not busybox "
         "and not conformance and not kmodcov and not release_proof "
-        "and not serial_timing and not interpreter_agnostic",
+        "and not host_record_generation and not serial_timing and not interpreter_agnostic",
         (),
     ),
     _Leg(
         "noxfile.py:tests_bed@3.14",
         "serial_timing and (integration or embedded) and not stability and not browser "
         "and not busybox and not conformance and not kmodcov and not release_proof "
-        "and not interpreter_agnostic",
+        "and not host_record_generation and not interpreter_agnostic",
         (),
     ),
     # coverage-python's `dashboard` prerequisite: the two browser suites on
@@ -2026,6 +2030,12 @@ RELEASE_LANES: "tuple[_Leg, ...]" = (
     ),
     _Leg("Makefile:conformance", "conformance and not conformance_bed", ()),
     _Leg("Makefile:busybox", "busybox", ()),
+    # release-campaign → host-record: the host record's generation on every Python.
+    _Leg(
+        "noxfile.py:tests_host_record@default",
+        "host_record_generation",
+        ("tests/unit/host_record",),
+    ),
 )
 
 _LEGS_CI_PROVES = (
@@ -2631,6 +2641,10 @@ HOSTLESS_TARGETS = [
     "agent-skills",
     # renders the committed netcat compatibility page from the bed table; opens no host
     "netcat-compatibility",
+    # regenerates the host record against in-memory stand-ins and renders its pages; opens no host
+    "host-users",
+    # regenerates the host record on every Python and compares it with the committed one
+    "host-record",
     "doctest",
     "doctest-src",
     # the always-run prerequisite that refreshes the docs build's release-tag stamp

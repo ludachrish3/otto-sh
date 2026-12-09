@@ -40,6 +40,14 @@ host/capabilities/userland
 host/capabilities/protocols
 host/capabilities/privilege
 host/families
+host/users
+host/users/unix-ssh
+host/users/local
+host/users/unix-telnet
+host/users/unix-console
+host/users/embedded-telnet
+host/users/container
+host/users/breaks
 ```
 
 ```{toctree}

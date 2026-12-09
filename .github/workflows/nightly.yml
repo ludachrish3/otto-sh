@@ -181,6 +181,31 @@ jobs:
           uv run nox -s ${{ matrix.sessions }} --
           --count=${{ inputs.nox_count || '5' }} --repeat-scope=session --no-cov
 
+  # The host-record lane on every supported Python (docs/contributing.md, "The
+  # host-record lane"): the host record regenerated and compared with the one
+  # committed under tests/unit/host_record/record/. Every hostless lane deselects
+  # it (`not host_record_generation`); ci.yml runs it on the primary only, and
+  # only when a diff reaches the record's inputs. One pass, coverage off, not
+  # under `nox_count`: generation is deterministic by construction, and a test of
+  # the lane asserts two generations are identical.
+  host-record:
+    name: tests_host_record-${{ matrix.python }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: ./.github/actions/hostless-setup
+        with:
+          python: ${{ matrix.python }}
+
+      - name: Regenerate the host record under Python ${{ matrix.python }} and compare it
+        run: uv run nox -s tests_host_record-${{ matrix.python }}
+
   # The test-isolation guard: tests/unit twice in ONE process (the
   # tests_unit_repeat session, see noxfile.py), so a test that leaves
   # process-global state behind — a tmp-path import, a loop-bound lock, a
@@ -1094,6 +1119,7 @@ jobs:
         unit-matrix,
         unit-repeat,
         unit-floors,
+        host-record,
         dashboard,
         dashboard-soak,
         chaos-tier2,

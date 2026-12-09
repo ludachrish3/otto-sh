@@ -166,7 +166,8 @@ _LEAK_ENV = {"OTTO_DETECT_ASYNCIO_LEAKS": "1"}
 # M_HOSTLESS is the same text, held equal by that module's partition pin.
 HOSTLESS_CLAUSES = (
     "not integration and not embedded and not stability and not browser "
-    "and not busybox and not conformance and not kmodcov and not release_proof"
+    "and not busybox and not conformance and not kmodcov and not release_proof "
+    "and not host_record_generation"
 )
 
 # BED_CLAUSES is the bed half of `make coverage`'s selection: the Makefile's
@@ -175,7 +176,7 @@ HOSTLESS_CLAUSES = (
 # release's canary bed leg (tests_bed) composes from it.
 BED_CLAUSES = (
     "(integration or embedded) and not stability and not browser and not busybox "
-    "and not conformance and not kmodcov and not release_proof"
+    "and not conformance and not kmodcov and not release_proof and not host_record_generation"
 )
 TESTS_BED_TEST_ARGS = (
     "-m",
@@ -407,7 +408,7 @@ UNIT_TEST_ARGS = (
     "-m",
     (
         "not stability and not busybox and not conformance and not kmodcov "
-        "and not release_proof and not serial_timing"
+        "and not release_proof and not host_record_generation and not serial_timing"
     ),
 )
 UNIT_SERIAL_ARGS = (
@@ -415,7 +416,7 @@ UNIT_SERIAL_ARGS = (
     "-m",
     (
         "serial_timing and not stability and not busybox and not conformance and not kmodcov "
-        "and not release_proof"
+        "and not release_proof and not host_record_generation"
     ),
     "-n0",
     "--cov-append",
@@ -425,7 +426,7 @@ UNIT_NONPRIMARY_TEST_ARGS = (
     "-m",
     (
         "not stability and not busybox and not conformance and not kmodcov "
-        "and not release_proof and not serial_timing "
+        "and not release_proof and not host_record_generation and not serial_timing "
         "and not interpreter_agnostic"
     ),
     "--no-cov",
@@ -435,7 +436,7 @@ UNIT_NONPRIMARY_SERIAL_ARGS = (
     "-m",
     (
         "serial_timing and not stability and not busybox and not conformance and not kmodcov "
-        "and not release_proof "
+        "and not release_proof and not host_record_generation "
         "and not interpreter_agnostic"
     ),
     "-n0",
@@ -447,7 +448,7 @@ INTEGRATION_TEST_ARGS = (
     "-m",
     (
         "not stability and not busybox and not conformance and not kmodcov "
-        "and not release_proof and not serial_timing"
+        "and not release_proof and not host_record_generation and not serial_timing"
     ),
 )
 INTEGRATION_SERIAL_ARGS = (
@@ -456,7 +457,7 @@ INTEGRATION_SERIAL_ARGS = (
     "-m",
     (
         "serial_timing and not stability and not busybox and not conformance and not kmodcov "
-        "and not release_proof"
+        "and not release_proof and not host_record_generation"
     ),
     "-n0",
     "--cov-append",
@@ -467,7 +468,7 @@ INTEGRATION_NONPRIMARY_TEST_ARGS = (
     "-m",
     (
         "not stability and not busybox and not conformance and not kmodcov "
-        "and not release_proof and not serial_timing "
+        "and not release_proof and not host_record_generation and not serial_timing "
         "and not interpreter_agnostic"
     ),
     "--no-cov",
@@ -478,7 +479,7 @@ INTEGRATION_NONPRIMARY_SERIAL_ARGS = (
     "-m",
     (
         "serial_timing and not stability and not busybox and not conformance and not kmodcov "
-        "and not release_proof "
+        "and not release_proof and not host_record_generation "
         "and not interpreter_agnostic"
     ),
     "-n0",
@@ -488,7 +489,7 @@ TESTS_ALL_TEST_ARGS = (
     "-m",
     (
         "not browser and not stability and not busybox and not conformance and not kmodcov "
-        "and not release_proof "
+        "and not release_proof and not host_record_generation "
         "and not serial_timing"
     ),
     "--no-cov",
@@ -497,7 +498,7 @@ TESTS_ALL_SERIAL_ARGS = (
     "-m",
     (
         "serial_timing and not browser and not stability and not busybox and not conformance "
-        "and not kmodcov and not release_proof"
+        "and not kmodcov and not release_proof and not host_record_generation"
     ),
     "-n0",
     "--no-cov",
@@ -506,7 +507,7 @@ TESTS_ALL_NONPRIMARY_TEST_ARGS = (
     "-m",
     (
         "not browser and not stability and not busybox and not conformance and not kmodcov "
-        "and not release_proof "
+        "and not release_proof and not host_record_generation "
         "and not serial_timing and not interpreter_agnostic"
     ),
     "--no-cov",
@@ -515,7 +516,8 @@ TESTS_ALL_NONPRIMARY_SERIAL_ARGS = (
     "-m",
     (
         "serial_timing and not browser and not stability and not busybox and not conformance "
-        "and not kmodcov and not release_proof and not interpreter_agnostic"
+        "and not kmodcov and not release_proof and not host_record_generation "
+        "and not interpreter_agnostic"
     ),
     "-n0",
     "--no-cov",
@@ -663,6 +665,38 @@ def tests_hostless_guards(session: nox.Session) -> None:
     )
 
 
+# The host record's generation tests (`host_record_generation`, applied by
+# tests/unit/host_record/conftest.py): they run otto's verbs against in-memory
+# stand-ins and compare what happened with the record committed under
+# tests/unit/host_record/record/. Every unit lane reads that committed record and
+# deselects them (`not host_record_generation` in HOSTLESS_CLAUSES and the bundles
+# above): generating costs minutes, so it runs here, once, uninstrumented.
+HOST_RECORD_ARGS = (
+    "tests/unit/host_record",
+    "-m",
+    "host_record_generation",
+    "--no-cov",
+)
+
+
+@nox_uv.session(python=PYTHON_VERSIONS, uv_groups=["dev"])
+def tests_host_record(session: nox.Session) -> None:
+    """Regenerate the host record and compare it with the committed one, coverage off.
+
+    CI runs it on the PRIMARY_PYTHON when a pull request's diff reaches the
+    record (``.github/workflows/ci.yml``'s ``host-record`` job); nightly runs it
+    on every Python, and ``make host-record`` (which ``make release-campaign``
+    invokes) on every Python too.
+    """
+    session.run(
+        "pytest",
+        *HOST_RECORD_ARGS,
+        _junitxml(session, "host-record"),
+        *session.posargs,
+        env=_LEAK_ENV,
+    )
+
+
 @nox_uv.session(python=[PRIMARY_PYTHON], uv_groups=["dev"])
 def tests_unit_repeat(session: nox.Session) -> None:
     """Repeat the whole ``tests/unit`` tree in one process to catch state leaks.
@@ -745,7 +779,7 @@ def tests_unit_repeat(session: nox.Session) -> None:
         # workflow by a factor of two. Pinned by tests/unit/test_python_matrix_tiering.py.
         "-m",
         "not stability and not busybox and not conformance and not kmodcov and not release_proof "
-        "and not interpreter_agnostic",
+        "and not host_record_generation and not interpreter_agnostic",
         # The shim differential is interpreter-DEPENDENT (it runs the
         # completion shim the user's Python executes against Typer in-process),
         # so it is not in the family and runs on every Python in the matrix.

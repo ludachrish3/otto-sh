@@ -2280,6 +2280,7 @@ _CAMPAIGN_LANES = (
     "dashboard-soak",
     "conformance",
     "busybox",
+    "host-record",
 )
 
 
@@ -2513,3 +2514,44 @@ def test_the_release_campaign_runs_every_release_proof_lane():
     """
     missing = _marker_lanes_a_stage_misses("release-campaign", "release_proof")
     assert not missing, f"`make release-campaign` does not invoke the bed-proof lane(s) {missing}"
+
+
+# --- The host-record lane (`host_record_generation`: tests/unit/host_record) ------
+#
+# tests/unit/host_record/conftest.py marks the generation group at collection, so
+# no module spells the marker and the static walks above cannot see it; these
+# guards read the lanes instead. Every unit lane reads the committed record and
+# deselects generation; the noxfile's `tests_host_record` is the one session that
+# selects it, `make host-record` runs that session, and the release campaign
+# invokes `make host-record`.
+
+
+def test_catchall_lanes_exclude_host_record_generation():
+    """G14: no default lane may regenerate the host record (minutes per pass)."""
+    makefile = _makefile_marker_expressions((CHECKOUT_ROOT / "Makefile").read_text())
+    nox = _nox_marker_expressions()
+    for label, exprs in (("Makefile", makefile), ("noxfile.py", nox)):
+        catchall = _catchall(exprs)
+        assert catchall, f"no catch-all -m expressions found in {label} (guard misparse?)"
+        offenders = [e for e in catchall if "not host_record_generation" not in e]
+        assert not offenders, (
+            f"{label} catch-all lanes missing 'not host_record_generation' — each would "
+            f"regenerate the host record that its lane already compares: {offenders}"
+        )
+
+
+def test_the_host_record_generation_tier_still_has_a_lane_and_the_release_runs_it():
+    """G14b: excluded everywhere must not mean run nowhere."""
+    import noxfile
+
+    assert noxfile.HOST_RECORD_ARGS[noxfile.HOST_RECORD_ARGS.index("-m") + 1] == (
+        "host_record_generation"
+    )
+    assert "--no-cov" in noxfile.HOST_RECORD_ARGS
+    recipes = _makefile_recipes()
+    assert "nox -s tests_host_record" in recipes.get("host-record", ""), (
+        "`make host-record` no longer runs the tests_host_record session"
+    )
+    assert "host-record" in _make_invocations(recipes["release-campaign"]), (
+        "`make release-campaign` does not invoke `make host-record`"
+    )
