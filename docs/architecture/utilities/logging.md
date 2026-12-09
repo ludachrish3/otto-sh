@@ -113,7 +113,8 @@ must be escaped with `rich.markup.escape`.
 A host's echoed command and its output lines combine the two: otto's styled
 prefix (`@host   | ` in bold, `@host > | ` in yellow) and text otto did not
 write. A session the user named shows its name after the host's, `@host/name`
-({func}`~otto.logger.relay.host_log_label`). Passing text through means two
+({func}`~otto.logger.relay.host_log_label`; {ref}`session-log-label` shows
+it from a test's side). Passing text through means two
 things: escape its markup and turn the `:emoji:` pass off. Each of those lines
 is logged by {func}`~otto.logger.relay.log_relayed`, which takes otto's markup
 prefix and the relayed text separately, escapes only the text, and sends the
