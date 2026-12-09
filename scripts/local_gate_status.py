@@ -37,6 +37,9 @@ DESCRIPTION_LEN = 113
 """Length of a formatted description (GitHub caps a status description at 140)."""
 
 ADMISSION_JOB = "gate-admission"
+"""The required job that verifies the status; the certificates need it, no lane does."""
+CI_ADMISSION_JOB = "ci-admission"
+"""The job every lane needs: it admits a draft at once and awaits the status otherwise."""
 WORKFLOW = "ci.yml"
 OWNER_APPROVAL = "owner-approval"
 """The pull-request status ``owner-approval.yml`` posts (``scripts/owner_approval.py``)."""
@@ -54,6 +57,11 @@ _DESCRIPTION_RE = re.compile(
 _UNPARSABLE = "gh returned unparsable JSON"
 _RUN_FIELDS = "databaseId,status,conclusion,url,createdAt"
 _REMEDY = "run make gate-tip on this head, then make gate-status"
+_QUEUED = (
+    "the gate may still be waiting for the bed, which serves every branch"
+    " (make bed-status names the run that holds it); once it is green, make gate-status"
+    " re-runs this check and the certificates after it"
+)
 
 
 @dataclass(frozen=True)
@@ -214,6 +222,10 @@ def _mismatches(posted: Description, want: Description) -> "list[str]":
     return [name for name, attr in fields if getattr(posted, attr) != getattr(want, attr)]
 
 
+READ_FAILURES_IN_A_ROW = 3
+"""Failed reads of the status in a row that end :func:`await_status`'s wait."""
+
+
 def await_status(
     slug: str,
     sha: str,
@@ -225,19 +237,38 @@ def await_status(
     sleep: "Callable[[float], None]" = time.sleep,
     clock: "Callable[[], float]" = time.monotonic,
 ) -> "list[str]":
-    """``[]`` when *sha* carries a ``local-gate`` success matching *want*, else the remedy lines."""
+    """``[]`` when *sha* carries a ``local-gate`` success matching *want*, else the remedy lines.
+
+    A read that fails (``head_status`` raises ``GateError``) is retried at the next poll, so
+    one 502 does not end the wait; :data:`READ_FAILURES_IN_A_ROW` failures in a
+    row, or a failure on the last poll, raise it: an unreadable status never reads as
+    "nobody gated".
+    """
+    from scripts.gate_stamp_common import GateError  # lazy: stdlib-only at import time
+
     found: list[Description] = []
+    failures: list[Exception] = []
 
     def probe() -> bool:
-        posted = head_status(slug, sha, gh=gh)
+        try:
+            posted = head_status(slug, sha, gh=gh)
+        except GateError as err:
+            failures.append(err)
+            if len(failures) >= READ_FAILURES_IN_A_ROW:
+                raise
+            return False
+        failures.clear()
         if posted is not None:
             found.append(posted)
         return posted is not None
 
     poll(probe, timeout_s=timeout_s, interval=interval, sleep=sleep, clock=clock)
+    if not found and failures:
+        raise failures[-1]
     if not found:
         return [
             f"gate-admission: no local-gate success on {sha[:12]} after {timeout_s:g}s",
+            _QUEUED,
             _REMEDY,
         ]
     differing = _mismatches(found[-1], want)
@@ -418,6 +449,21 @@ def ci_verdict(
     return Verdict(not detail and not pending, pending, view.get("url", run.get("url", "")), detail)
 
 
+def _rerun_args(slug: str, run_id: object, jobs: "dict[str, dict]") -> "list[str]":
+    """Return the ``gh run rerun`` arguments that re-admit a run whose admission failed.
+
+    When ``ci-admission`` passed (a draft: its lanes ran), only the ``gate-admission`` job
+    is re-run, which re-runs the certificates that need it and no lane. Otherwise (a
+    refused ready pull request, or a run made before ``ci-admission`` existed) every failed
+    job is, with the lanes they skipped.
+    """
+    lanes_admitted = (jobs.get(CI_ADMISSION_JOB) or {}).get("conclusion") == "success"
+    job_id = (jobs.get(ADMISSION_JOB) or {}).get("databaseId")
+    if lanes_admitted and job_id is not None:
+        return ["run", "rerun", "--repo", slug, "--job", str(job_id)]
+    return ["run", "rerun", "--repo", slug, str(run_id), "--failed"]
+
+
 def admit_pr_run(
     slug: str,
     sha: str,
@@ -428,7 +474,13 @@ def admit_pr_run(
     sleep: "Callable[[float], None]" = time.sleep,
     clock: "Callable[[], float]" = time.monotonic,
 ) -> int:
-    """Re-run a failed ``gate-admission`` job of *sha*'s pull-request run; the exit code."""
+    """Re-run the failed admission of *sha*'s pull-request run; the exit code.
+
+    Waits for both admission jobs the run has (a run made before ``ci-admission`` existed
+    has one) to finish. Both green: nothing to do. Otherwise it re-runs what
+    :func:`_rerun_args` names. GitHub re-runs jobs only in a finished run, so while a
+    draft's lanes still run the re-run is refused, and ``gh``'s words are the message.
+    """
     picked = _newest_run(
         slug,
         sha,
@@ -447,29 +499,34 @@ def admit_pr_run(
     if run is None:
         print("no pull request run yet")
         return 0
-    conclusion: list[str] = []
+    admissions: "dict[str, dict]" = {}
     failed: list[str] = []
 
-    def admission_done() -> bool:
+    def admissions_done() -> bool:
         fetched = _view_run(slug, run["databaseId"], gh=gh)
         if fetched.data is None:  # a failed read stops the wait: it is not "not done yet"
             failed.append(fetched.error)
             return True
-        for job in fetched.data.get("jobs", []):
-            if job["name"] == ADMISSION_JOB and job.get("status") == "completed":
-                conclusion.append(job.get("conclusion") or "")
-                return True
-        return False
+        jobs = {
+            job["name"]: job
+            for job in fetched.data.get("jobs", [])
+            if job.get("name") in (ADMISSION_JOB, CI_ADMISSION_JOB)
+        }
+        admissions.clear()
+        admissions.update(jobs)
+        # Both admissions need nothing, so GitHub creates them together with the run: a
+        # run that lists gate-admission without ci-admission was made before the split.
+        return ADMISSION_JOB in jobs and all(j.get("status") == "completed" for j in jobs.values())
 
-    if not poll(admission_done, timeout_s=wait_s, interval=interval, sleep=sleep, clock=clock):
+    if not poll(admissions_done, timeout_s=wait_s, interval=interval, sleep=sleep, clock=clock):
         print(f"gate-admission did not finish: {run.get('url', '')}", file=sys.stderr)
         return 1
     if failed:
         print(f"gate-status: cannot read the pull request's run: {failed[-1]}", file=sys.stderr)
         return 1
-    if conclusion[-1] == "success":
+    if all(job.get("conclusion") == "success" for job in admissions.values()):
         return 0
-    rerun = gh(["run", "rerun", "--repo", slug, str(run["databaseId"]), "--failed"])
+    rerun = gh(_rerun_args(slug, run["databaseId"], admissions))
     if rerun.status != 0:
         print(rerun.stderr.strip(), file=sys.stderr)
         return 1

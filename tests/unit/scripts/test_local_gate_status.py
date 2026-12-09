@@ -204,6 +204,50 @@ def test_await_polls_an_absent_status_then_gives_the_remedy():
     assert clock.slept == [10, 10]
     assert len(gh.calls) == 3
     assert lines[0] == f"gate-admission: no local-gate success on {SHA[:12]} after 20s"
+    assert "make bed-status" in lines[1]
+    assert lines[-1] == "run make gate-tip on this head, then make gate-status"
+
+
+def test_await_retries_a_failed_read_and_still_finds_the_status():
+    """One transient failure (a 502, a timeout) must not end the wait."""
+    d = _desc()
+    body = json.dumps(
+        {
+            "statuses": [
+                {
+                    "context": "local-gate",
+                    "state": "success",
+                    "description": lgs.format_description(d),
+                }
+            ]
+        }
+    )
+    gh = fg.scripted_gh(
+        [
+            fg.GhReply(["commits/"], status=1, stderr="HTTP 502: Bad Gateway"),
+            fg.GhReply(["commits/"], stdout=body),
+        ]
+    )
+    clock = FakeClock()
+    got = lgs.await_status(
+        "o/r", SHA, d, gh=gh, timeout_s=60, interval=10, sleep=clock.sleep, clock=clock
+    )
+    assert got == []
+    assert clock.slept == [10]
+
+
+def test_await_raises_after_failed_reads_in_a_row():
+    from scripts.gate_stamp_common import GateError
+
+    gh = fg.scripted_gh(
+        [fg.GhReply(["commits/"], status=1, stderr="HTTP 403: Forbidden", repeat=True)]
+    )
+    clock = FakeClock()
+    with pytest.raises(GateError, match="HTTP 403"):
+        lgs.await_status(
+            "o/r", SHA, _desc(), gh=gh, timeout_s=600, interval=10, sleep=clock.sleep, clock=clock
+        )
+    assert len(gh.calls) == lgs.READ_FAILURES_IN_A_ROW
 
 
 def _runs(*items):
@@ -424,6 +468,106 @@ def test_admit_with_no_run_is_success():
     gh = fg.scripted_gh([fg.GhReply(["run", "list"], stdout="[]")])
     assert lgs.admit_pr_run("o/r", SHA, gh=gh, sleep=lambda s: None) == 0
     assert len(gh.calls) == 1
+
+
+def _admissions(gate: "str | None", ci: "str | None", *, gate_id: int = 41) -> str:
+    """A run view holding both admission jobs (None: still running) and one lane."""
+
+    def job(name: str, conclusion: "str | None", job_id: int) -> dict:
+        status = "completed" if conclusion else "in_progress"
+        return {"name": name, "status": status, "conclusion": conclusion, "databaseId": job_id}
+
+    return json.dumps(
+        {
+            "url": "run-url",
+            "status": "in_progress",
+            "jobs": [
+                job(lgs.ADMISSION_JOB, gate, gate_id),
+                job(lgs.CI_ADMISSION_JOB, ci, 42),
+                job("docs-lane", None, 43),
+            ],
+        }
+    )
+
+
+def test_admit_reruns_only_gate_admission_when_the_lanes_were_admitted():
+    """A draft: ci-admission let the lanes run, so re-running every failed job would run a
+    failed lane again. Only gate-admission is re-run, and with it the certificates."""
+    gh = fg.scripted_gh(
+        [
+            fg.GhReply(["run", "list"], stdout=_runs((7, "completed", "failure"))),
+            fg.GhReply(["run", "view"], stdout=_admissions("failure", "success")),
+            fg.GhReply(["run", "rerun"], stdout=""),
+        ]
+    )
+    assert lgs.admit_pr_run("o/r", SHA, gh=gh, sleep=lambda s: None) == 0
+    assert gh.calls[-1] == ["run", "rerun", "--repo", "o/r", "--job", "41"]
+
+
+def test_admit_reruns_every_failed_job_when_ci_admission_failed_though_gate_admission_passed():
+    """A ready pull request whose status landed between the two admissions' last polls:
+    gate-admission is green, but ci-admission refused and the lanes were skipped."""
+    gh = fg.scripted_gh(
+        [
+            fg.GhReply(["run", "list"], stdout=_runs((7, "completed", "failure"))),
+            fg.GhReply(["run", "view"], stdout=_admissions("success", "failure")),
+            fg.GhReply(["run", "rerun"], stdout=""),
+        ]
+    )
+    assert lgs.admit_pr_run("o/r", SHA, gh=gh, sleep=lambda s: None) == 0
+    assert gh.calls[-1] == ["run", "rerun", "--repo", "o/r", "7", "--failed"]
+
+
+def test_admit_reruns_only_gate_admission_when_it_timed_out_on_a_draft():
+    """A job past its timeout-minutes concludes `cancelled`, not `failure`."""
+    gh = fg.scripted_gh(
+        [
+            fg.GhReply(["run", "list"], stdout=_runs((7, "completed", "failure"))),
+            fg.GhReply(["run", "view"], stdout=_admissions("cancelled", "success")),
+            fg.GhReply(["run", "rerun"], stdout=""),
+        ]
+    )
+    assert lgs.admit_pr_run("o/r", SHA, gh=gh, sleep=lambda s: None) == 0
+    assert gh.calls[-1] == ["run", "rerun", "--repo", "o/r", "--job", "41"]
+
+
+def test_admit_reruns_every_failed_job_when_both_admissions_failed():
+    gh = fg.scripted_gh(
+        [
+            fg.GhReply(["run", "list"], stdout=_runs((7, "completed", "failure"))),
+            fg.GhReply(["run", "view"], stdout=_admissions("failure", "failure")),
+            fg.GhReply(["run", "rerun"], stdout=""),
+        ]
+    )
+    assert lgs.admit_pr_run("o/r", SHA, gh=gh, sleep=lambda s: None) == 0
+    assert gh.calls[-1] == ["run", "rerun", "--repo", "o/r", "7", "--failed"]
+
+
+def test_admit_waits_for_both_admissions_and_reruns_nothing_when_both_pass():
+    gh = fg.scripted_gh(
+        [
+            fg.GhReply(["run", "list"], stdout=_runs((7, "in_progress", None))),
+            fg.GhReply(["run", "view"], stdout=_admissions("success", None)),
+            fg.GhReply(["run", "view"], stdout=_admissions("success", "success")),
+        ]
+    )
+    clock = FakeClock()
+    assert lgs.admit_pr_run("o/r", SHA, gh=gh, wait_s=50, sleep=clock.sleep, clock=clock) == 0
+    assert clock.slept == [10]
+    assert not any(call[:2] == ["run", "rerun"] for call in gh.calls)
+
+
+def test_admit_names_gh_s_refusal_of_a_rerun_while_the_lanes_still_run(capsys):
+    refused = "run 7 cannot be rerun; This workflow is already running"
+    gh = fg.scripted_gh(
+        [
+            fg.GhReply(["run", "list"], stdout=_runs((7, "in_progress", None))),
+            fg.GhReply(["run", "view"], stdout=_admissions("failure", "success")),
+            fg.GhReply(["run", "rerun"], status=1, stderr=refused),
+        ]
+    )
+    assert lgs.admit_pr_run("o/r", SHA, gh=gh, sleep=lambda s: None) == 1
+    assert capsys.readouterr().err.strip() == refused
 
 
 def test_the_fake_gh_on_path_answers_and_logs(tmp_path):

@@ -84,7 +84,10 @@ GIT_SENSE: dict[str, list[str]] = {
     "tests/unit/test_docs_build_stamp.py": ["repo=_make_git_repo(", "repo=tmp_path"],
     # scripts/local_gate_status.py's --repo-slug flag: the GitHub repository the
     # admission job reads the local-gate status from.
-    "tests/unit/test_ci_gate_admission.py": ['--repo-slug "$GITHUB_REPOSITORY"'],
+    "tests/unit/test_ci_gate_admission.py": [
+        '--repo-slug "$GITHUB_REPOSITORY"',
+        '"--repo-slug", "o/r"',
+    ],
 }
 
 KEPT_WORDS: dict[str, list[str]] = {
@@ -98,6 +101,11 @@ KEPT_WORDS: dict[str, list[str]] = {
     # the Makefile's gate-tip recipe, asserted byte for byte: it passes
     # scripts/gate_tip.py's own --repo flag (scripts/ is out of scope).
     "tests/unit/test_make_release_lanes.py": ["scripts/gate_tip.py --repo ."],
+    # GitHub's pull-request payload field naming the head's repository, which the
+    # draft test of ci.yml's admissions reads to tell a fork's draft apart.
+    "tests/unit/test_ci_gate_admission.py": [
+        "github.event.pull_request.head.repo.full_name == github.repository"
+    ],
 }
 
 REJECTION_INVENTORY: dict[str, list[str]] = {

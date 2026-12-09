@@ -39,23 +39,52 @@ env:
   CLICOLOR_FORCE: ""
   PY_COLORS: ""
   CLICOLOR: ""
+  # What a certificate annotates when `gate-admission` did not succeed: on a
+  # draft that is the expected red while the local gate is still queued.
+  GATE_UNMET: >-
+    This required check passes only once gate-admission accepts a local-gate
+    status that matches this head, and gate-admission did not succeed. On a
+    draft the lanes run before the gate and their own checks show their
+    results, so this red waits only for the gate. Run make gate-tip on this
+    head, then make gate-status, which re-runs gate-admission and these
+    certificates, never a lane.
 
 jobs:
-  # CI's first job, and every other job needs it. It runs on every event so
-  # that `needs:` is satisfiable everywhere, but only a pull request polls: the
-  # local gate posts the `local-gate` status for the head it gated, and a head
-  # nobody gated is refused here before any validation job spends a runner. A
-  # push to main has no pull request to admit (the ruleset judged its PR).
+  # ADMISSION is two jobs (docs/superpowers/specs/2026-12-06-draft-pr-hostless-ci-design.md).
   #
-  # A Dependabot pull request is admitted without the wait. Nobody runs a
-  # local gate on a bump: when this workflow passes on one, the
+  # `gate-admission` is the REQUIRED context: it verifies the `local-gate` status
+  # the local gate posts for the head it gated, on every pull request, draft or
+  # not, and nothing it accepts depends on draft-ness. It holds no validation
+  # job; the CERTIFICATES need it instead (every required context but the
+  # statuses is a certificate that tests `needs.gate-admission.result`), so no
+  # required check turns green on a head nobody gated. Re-running it (`make
+  # gate-status` does when it failed) re-runs only those certificates, never a
+  # lane.
+  #
+  # `ci-admission` holds every validation job, and decides only whether CI may
+  # spend runners on the head now. It admits at once a push to main (the
+  # ruleset judged its pull request), a Dependabot pull request, and a DRAFT
+  # pull request from a branch of this repository: the draft's hostless lanes
+  # run while its author's `make gate-tip` does (owner's decision, 2026-12-06).
+  # Any other pull request, a fork's draft included, waits for the `local-gate`
+  # status here as before, so its lanes never start ungated.
+  #
+  # Both admissions wait the same five minutes. A draft's gate queues for the
+  # one bed behind other branches' gates, so a longer wait would rarely see it
+  # land and would hold a runner idle meanwhile. When it lands later, `make
+  # gate-status` re-runs `gate-admission`, which re-runs the certificates and
+  # no lane. Until then each certificate names `gate-admission` in an
+  # annotation (GATE_UNMET), so a red read on a draft says what it waits for.
+  #
+  # A Dependabot pull request is admitted by both without the wait. Nobody runs
+  # a local gate on a bump: when this workflow passes on one, the
   # dependabot-local-gate workflow posts the `local-gate` status the ruleset
   # requires, so the bump lands with no local gate ("Dependency updates" in
   # docs/contributing.md). A Dependabot branch a maintainer pushed fixes onto
   # is not stamped, and is gated with `make gate-tip` like any landing. The test reads
   # the pull request's AUTHOR, never github.actor, which names whoever
-  # triggered the event. AWAIT_LOCAL_GATE is the one place the decision is
-  # made; every step below reads it.
+  # triggered the event. AWAIT_LOCAL_GATE is the one place each job decides;
+  # every step below reads it.
   gate-admission:
     name: gate-admission
     runs-on: ubuntu-latest
@@ -89,6 +118,40 @@ jobs:
           base="$(git merge-base "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}")"
           uv run --no-project --with tomli python scripts/local_gate_status.py await --repo-slug "$GITHUB_REPOSITORY" --sha "${{ github.event.pull_request.head.sha }}" --base "$base"
 
+  # CI's first job for the lanes: every validation job needs it (see above).
+  ci-admission:
+    name: ci-admission
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      statuses: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      AWAIT_LOCAL_GATE: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]' && !(github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository) }}
+    steps:
+      - name: A push to main, a Dependabot pull request or a draft awaits no local-gate status
+        if: env.AWAIT_LOCAL_GATE != 'true'
+        run: echo "$GITHUB_EVENT_NAME — the lanes start without awaiting a local-gate status"
+      - uses: actions/checkout@v7.0.1
+        if: env.AWAIT_LOCAL_GATE == 'true'
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - name: Set up uv
+        if: env.AWAIT_LOCAL_GATE == 'true'
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - name: Set up Python 3.10
+        if: env.AWAIT_LOCAL_GATE == 'true'
+        run: uv python install 3.10
+      - name: Wait for the local-gate status that matches this head
+        if: env.AWAIT_LOCAL_GATE == 'true'
+        run: |
+          base="$(git merge-base "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}")"
+          uv run --no-project --with tomli python scripts/local_gate_status.py await --repo-slug "$GITHUB_REPOSITORY" --sha "${{ github.event.pull_request.head.sha }}" --base "$base"
+
   # The hostless suite on the primary Python, one leg per nox session, each
   # instrumented: a leg checks that its session wrote the combined data file,
   # then uploads it for `coverage-hostless` to fold and judge against the floor.
@@ -99,7 +162,7 @@ jobs:
   # branch's concurrency group until it expires. 60, not 30: a slow apt mirror
   # alone once took 8.5 minutes of the budget (run 40372930261).
   tests-primary:
-    needs: [gate-admission]
+    needs: [ci-admission]
     name: ${{ matrix.session }}-3.10
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -175,7 +238,7 @@ jobs:
   # about 250 unit test files (#1615) was cancelled at 60 minutes at 83%, with
   # no test failed, on every Python. The limit still ends a stalled runner.
   repeat-primary:
-    needs: [gate-admission]
+    needs: [ci-admission]
     if: github.event_name == 'pull_request'
     name: ${{ matrix.repeat }}-3.10
     runs-on: ubuntu-latest
@@ -209,7 +272,7 @@ jobs:
   # The newest Python, uninstrumented: the sessions whose behaviour can differ
   # by interpreter. Same timeout reasoning as `tests-primary`.
   tests-canary:
-    needs: [gate-admission]
+    needs: [ci-admission]
     name: ${{ matrix.session }}-3.14
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -230,7 +293,7 @@ jobs:
   # The canary legs' changed-test repeat, shaped as `repeat-primary` is, with
   # its limit.
   repeat-canary:
-    needs: [gate-admission]
+    needs: [ci-admission]
     if: github.event_name == 'pull_request'
     name: ${{ matrix.repeat }}-3.14
     runs-on: ubuntu-latest
@@ -259,7 +322,7 @@ jobs:
   # `tests_hostless-<python>` contexts are `hostless-interior`'s, which needs
   # this job and its repeat. Same timeout reasoning as `tests-primary`.
   tests:
-    needs: [gate-admission]
+    needs: [ci-admission]
     name: tests_hostless_unit-${{ matrix.python }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -281,7 +344,7 @@ jobs:
   # one leg per Python is the unit session, so the row is the Python alone.
   # Its limit is `repeat-primary`'s.
   repeat-interior:
-    needs: [gate-admission]
+    needs: [ci-admission]
     if: github.event_name == 'pull_request'
     name: tests_changed_repeat_unit-${{ matrix.python }}
     runs-on: ubuntu-latest
@@ -306,7 +369,7 @@ jobs:
   # Not the hostless-setup action: combining data files needs no BusyBox cache,
   # strace or compilers, only uv and the primary Python.
   coverage-hostless:
-    needs: [gate-admission, tests-primary]
+    needs: [ci-admission, tests-primary]
     name: coverage-hostless
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -331,42 +394,49 @@ jobs:
         run: make coverage-hostless-fold
 
   # THE HOSTLESS CERTIFICATES keep the required contexts `tests_hostless-3.10`
-  # … `tests_hostless-3.14`: each needs its family's lane job and its repeat
-  # job. GitHub treats a SKIPPED required check as passing, so a certificate
+  # … `tests_hostless-3.14`: each needs `gate-admission`, its family's lane job
+  # and its repeat job. GitHub treats a SKIPPED required check as passing, so a certificate
   # must never be skipped: `if: always()` makes it run whatever its needs did,
   # and its one step fails unless every need's result is `success` (`failure`,
   # `cancelled` and `skipped` all fail it). The one exception is the repeat,
   # which is skipped on a push to `main` by its own `if:`; it is accepted as
   # `skipped` too, because the only other way it is skipped is a refused
-  # admission, which the first clause already fails. A head the admission
-  # refuses therefore turns these red within seconds.
+  # admission, which the `ci-admission` clause already fails. A head the
+  # admissions refuse therefore turns these red, and on a draft they stay
+  # unmet until `gate-admission` sees the local gate.
   hostless-primary:
-    needs: [gate-admission, tests-primary, coverage-hostless, repeat-primary]
+    needs: [gate-admission, ci-admission, tests-primary, coverage-hostless, repeat-primary]
     name: tests_hostless-3.10
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Name the unmet gate-admission
+        if: needs.gate-admission.result != 'success'
+        run: echo "::error title=gate-admission ${{ needs.gate-admission.result }}::$GATE_UNMET"
       - name: Every primary leg, the fold and every repeat succeeded
-        run: test "${{ needs.gate-admission.result }}" = success && test "${{ needs.tests-primary.result }}" = success && test "${{ needs.coverage-hostless.result }}" = success && { test "${{ needs.repeat-primary.result }}" = success || test "${{ needs.repeat-primary.result }}" = skipped; }
+        run: test "${{ needs.gate-admission.result }}" = success && test "${{ needs.ci-admission.result }}" = success && test "${{ needs.tests-primary.result }}" = success && test "${{ needs.coverage-hostless.result }}" = success && { test "${{ needs.repeat-primary.result }}" = success || test "${{ needs.repeat-primary.result }}" = skipped; }
 
   # The same certificate over the canary legs.
   hostless-canary:
-    needs: [gate-admission, tests-canary, repeat-canary]
+    needs: [gate-admission, ci-admission, tests-canary, repeat-canary]
     name: tests_hostless-3.14
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Name the unmet gate-admission
+        if: needs.gate-admission.result != 'success'
+        run: echo "::error title=gate-admission ${{ needs.gate-admission.result }}::$GATE_UNMET"
       - name: Every canary leg and every repeat succeeded
-        run: test "${{ needs.gate-admission.result }}" = success && test "${{ needs.tests-canary.result }}" = success && { test "${{ needs.repeat-canary.result }}" = success || test "${{ needs.repeat-canary.result }}" = skipped; }
+        run: test "${{ needs.gate-admission.result }}" = success && test "${{ needs.ci-admission.result }}" = success && test "${{ needs.tests-canary.result }}" = success && { test "${{ needs.repeat-canary.result }}" = success || test "${{ needs.repeat-canary.result }}" = skipped; }
 
   # The same certificate over the interior legs, one context per Python. A
   # `needs:` names a whole matrix job, so each of the three needs all three
   # Pythons' legs: a red on one Python reds all three contexts, and the failed
   # leg's own check names the Python.
   hostless-interior:
-    needs: [gate-admission, tests, repeat-interior]
+    needs: [gate-admission, ci-admission, tests, repeat-interior]
     name: tests_hostless-${{ matrix.python }}
     if: always()
     runs-on: ubuntu-latest
@@ -376,8 +446,11 @@ jobs:
       matrix:
         python: ["3.11", "3.12", "3.13"]
     steps:
+      - name: Name the unmet gate-admission
+        if: needs.gate-admission.result != 'success'
+        run: echo "::error title=gate-admission ${{ needs.gate-admission.result }}::$GATE_UNMET"
       - name: Every interior leg and every repeat succeeded
-        run: test "${{ needs.gate-admission.result }}" = success && test "${{ needs.tests.result }}" = success && { test "${{ needs.repeat-interior.result }}" = success || test "${{ needs.repeat-interior.result }}" = skipped; }
+        run: test "${{ needs.gate-admission.result }}" = success && test "${{ needs.ci-admission.result }}" = success && test "${{ needs.tests.result }}" = success && { test "${{ needs.repeat-interior.result }}" = success || test "${{ needs.repeat-interior.result }}" = skipped; }
 
   # The Playwright image the browser jobs run in, named by
   # scripts/playwright_version.py from the playwright version locked in
@@ -386,7 +459,7 @@ jobs:
   # tomli, so `--no-project` keeps the project out of this job.
   playwright-version:
     name: playwright-version
-    needs: [gate-admission]
+    needs: [ci-admission]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -408,8 +481,8 @@ jobs:
   # is @only_browser("webkit"), so it runs only in the webkit leg and skips on
   # the others.
   dashboard:
-    needs: [gate-admission, playwright-version]
-    name: dashboard-e2e (${{ matrix.browser }})
+    needs: [ci-admission, playwright-version]
+    name: dashboard-e2e-lane (${{ matrix.browser }})
     runs-on: ubuntu-latest
     container:
       image: ${{ needs.playwright-version.outputs.image }}
@@ -605,7 +678,7 @@ jobs:
   # behaviour tier; the two-leg matrix stays, because "does this depend on
   # being emulated" is a question about every future artifact assertion.)
   busybox:
-    needs: [gate-admission]
+    needs: [ci-admission]
     name: busybox-artifacts (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     # ABOVE the Makefile's LANE_TIMEOUT wrap (2400s), plus the minutes of
@@ -707,8 +780,8 @@ jobs:
   # `tests/unit/test_ci_web_gate.py` pins this. (The job is named `check-ts`
   # after its headline gate; it also runs the vitest unit floor.)
   check-ts:
-    needs: [gate-admission]
-    name: check-ts
+    needs: [ci-admission]
+    name: check-ts-lane
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -722,7 +795,8 @@ jobs:
   # Python static gates. Named -python because they run Python-only nox
   # sessions (ruff / ty); the TS analogues live in the `check-ts` job above.
   lint-python:
-    needs: [gate-admission]
+    needs: [ci-admission]
+    name: lint-python-lane
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -791,7 +865,8 @@ jobs:
           uv run python scripts/check_breaking_marks.py "$RANGE"
 
   typecheck-python:
-    needs: [gate-admission]
+    needs: [ci-admission]
+    name: typecheck-python-lane
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -802,7 +877,8 @@ jobs:
       - run: uv run nox -s typecheck
 
   docs:
-    needs: [gate-admission]
+    needs: [ci-admission]
+    name: docs-lane
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -861,7 +937,8 @@ jobs:
   # `make wheel-smoke` builds them, checks the wheel, then runs the sessions:
   # the locked runtime dependencies, then their declared floors (#1181).
   wheel-smoke:
-    needs: [gate-admission]
+    needs: [ci-admission]
+    name: wheel-smoke-lane
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -881,8 +958,8 @@ jobs:
   # the committed golden. A declared enum whose records differ across minors
   # fails here, on the minor that disagrees.
   api-dump-invariance:
-    needs: [gate-admission]
-    name: api-dump-invariance-${{ matrix.python }}
+    needs: [ci-admission]
+    name: api-dump-invariance-lane-${{ matrix.python }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -904,8 +981,8 @@ jobs:
   # against the declared minimum uv (package and binary), so a minor otto
   # claims to support is one it tests.
   uv-floor:
-    name: uv-floor
-    needs: [gate-admission]
+    name: uv-floor-lane
+    needs: [ci-admission]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -927,7 +1004,7 @@ jobs:
   # `import-budget` certificate is the one required context and accepts a leg
   # that was skipped (a diff that cannot move the budget).
   budget-scope:
-    needs: [gate-admission]
+    needs: [ci-admission]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -976,7 +1053,7 @@ jobs:
   # from the first measured leg's elapsed time (reports/budget/run.log in the
   # `budget-<minor>` artifact).
   import-budget-delta:
-    needs: [gate-admission, budget-scope]
+    needs: [ci-admission, budget-scope]
     if: needs.budget-scope.outputs.run == 'true'
     name: import-budget-delta (${{ matrix.python }})
     runs-on: ubuntu-latest
@@ -1030,12 +1107,59 @@ jobs:
   # runs always and turns red on anything but success, a skipped leg excepted
   # (a diff that cannot move the budget skips them).
   import-budget:
-    needs: [gate-admission, budget-scope, import-budget-delta]
+    needs: [gate-admission, ci-admission, budget-scope, import-budget-delta]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: test "${{ needs.gate-admission.result }}" = success && test "${{ needs.budget-scope.result }}" = success && { test "${{ needs.import-budget-delta.result }}" = success || test "${{ needs.import-budget-delta.result }}" = skipped; }
+      - name: Name the unmet gate-admission
+        if: needs.gate-admission.result != 'success'
+        run: echo "::error title=gate-admission ${{ needs.gate-admission.result }}::$GATE_UNMET"
+      - run: test "${{ needs.gate-admission.result }}" = success && test "${{ needs.ci-admission.result }}" = success && test "${{ needs.budget-scope.result }}" = success && { test "${{ needs.import-budget-delta.result }}" = success || test "${{ needs.import-budget-delta.result }}" = skipped; }
+
+  # THE LANE CERTIFICATES keep the other required contexts. Each lane job
+  # above runs under a `-lane` name, as soon as `ci-admission` lets it (on a
+  # draft, before the local gate), and its required name is a row here that
+  # needs `gate-admission` too: a lane that passed on a head nobody gated
+  # satisfies no required check. `if: always()` because a skipped required
+  # check counts as passing; the row fails unless both admissions and its own
+  # lane job succeeded. A `needs:` names whole jobs, so every row waits for
+  # every lane, and a matrix lane's rows share its one result: a red browser
+  # reds the three dashboard contexts, and the failed lane's own check names it.
+  lane-certificate:
+    needs: [gate-admission, ci-admission, dashboard, check-ts, lint-python, typecheck-python, docs, wheel-smoke, api-dump-invariance, uv-floor]
+    name: ${{ matrix.context }}
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {context: "dashboard-e2e (chromium)", lane: dashboard}
+          - {context: "dashboard-e2e (firefox)", lane: dashboard}
+          - {context: "dashboard-e2e (webkit)", lane: dashboard}
+          - {context: check-ts, lane: check-ts}
+          - {context: lint-python, lane: lint-python}
+          - {context: typecheck-python, lane: typecheck-python}
+          - {context: docs, lane: docs}
+          - {context: wheel-smoke, lane: wheel-smoke}
+          - {context: api-dump-invariance-3.10, lane: api-dump-invariance}
+          - {context: api-dump-invariance-3.11, lane: api-dump-invariance}
+          - {context: api-dump-invariance-3.12, lane: api-dump-invariance}
+          - {context: api-dump-invariance-3.13, lane: api-dump-invariance}
+          - {context: api-dump-invariance-3.14, lane: api-dump-invariance}
+          - {context: uv-floor, lane: uv-floor}
+    steps:
+      - name: Name the unmet gate-admission
+        if: needs.gate-admission.result != 'success'
+        run: echo "::error title=gate-admission ${{ needs.gate-admission.result }}::$GATE_UNMET"
+      - name: Both admissions and the lane succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          LANE: ${{ matrix.lane }}
+        run: jq -e --arg lane "$LANE" '.["gate-admission"].result == "success" and .["ci-admission"].result == "success" and .[$lane].result == "success"' <<<"$NEEDS"
 
   # If any job above fails on main, open (or update) a tracking issue so a
   # broken main surfaces without anyone having to watch the Actions tab. Keyed
@@ -1044,7 +1168,7 @@ jobs:
   # the checks UI.
   report-failure:
     name: Open issue on failure
-    needs: [gate-admission, playwright-version, lint-python, tests-primary, tests-canary, tests, repeat-primary, repeat-canary, repeat-interior, coverage-hostless, hostless-primary, hostless-canary, hostless-interior, dashboard, busybox, check-ts, typecheck-python, docs, wheel-smoke, api-dump-invariance, uv-floor, budget-scope, import-budget-delta, import-budget]
+    needs: [ci-admission, gate-admission, lane-certificate, playwright-version, lint-python, tests-primary, tests-canary, tests, repeat-primary, repeat-canary, repeat-interior, coverage-hostless, hostless-primary, hostless-canary, hostless-interior, dashboard, busybox, check-ts, typecheck-python, docs, wheel-smoke, api-dump-invariance, uv-floor, budget-scope, import-budget-delta, import-budget]
     if: failure() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

@@ -605,19 +605,28 @@ The flow, from a branch whose commits are ready:
    tree on disk, not the commit: commit or stash the edit, then push again.
    On a stamped tree it takes about 20 s: the fetch of `main` and `make
    check-breaking` over the landing range (18 s for a 13-commit landing).
+   `GATE_DRAFT_PUSH=1 git push` lets an unstamped tip through for a draft
+   pull request ([CI beside the gate](#ci-beside-the-gate) below); the
+   refusal names it.
 4. `make gate-status` posts the `local-gate` status on `HEAD` after
    re-checking that every stamped lane is green for its tree. When the pull
-   request's CI run already exists it waits for that run's `gate-admission`
-   job and re-runs it if it failed, because a late status starts no run by
-   itself. Posting twice is harmless: GitHub keeps the latest state.
+   request's CI run already exists it waits for that run's two admission
+   jobs and re-runs what failed, because a late status starts no run by
+   itself: `gate-admission` alone when `ci-admission` had let the lanes run
+   (a draft), or every failed job otherwise. Posting twice is harmless:
+   GitHub keeps the latest state.
 5. `gh pr create` (see [Pull requests](#pull-requests)), then wait for CI.
-   Its first job, `gate-admission`, verifies [the `local-gate`
-   status](#the-landings-gate-is-stamped) against the head, and every
-   validation job waits for it. A missing or mismatched status fails it
-   with the remedy: `make gate-tip` on this head, then `make gate-status`.
-   A pull request Dependabot opened is admitted without the wait, and CI
-   posts its `local-gate` status when it passes; see
-   [Dependency updates](#dependency-updates).
+   Admission is two jobs. `gate-admission`, a required check, verifies [the
+   `local-gate` status](#the-landings-gate-is-stamped) against the head on
+   every pull request, and every other required check is a certificate that
+   needs it, so none turns green on a head nobody gated. `ci-admission` is
+   what the lanes wait for: on a pull request that is ready for review it
+   verifies the same status first, so no lane spends a runner on a head
+   nobody gated; on a draft it lets them start at once. A missing or mismatched
+   status fails the admissions with the remedy: `make gate-tip` on this
+   head, then `make gate-status`. A pull request Dependabot opened is
+   admitted without the wait, and CI posts its `local-gate` status when it
+   passes; see [Dependency updates](#dependency-updates).
    A branch forked before this flow landed does not carry the admission
    script at its head, so `gate-admission` fails with a Python error until
    the branch is rebased onto `main`.
@@ -644,6 +653,62 @@ The flow, from a branch whose commits are ready:
 `make land` runs steps 2 to 5 in one command from a feature branch: it gates,
 pushes, opens the pull request as a draft (an existing one is left alone) and
 runs `make gate-status`.
+
+(ci-beside-the-gate)=
+
+#### CI beside the gate
+
+A draft pull request's hostless CI can run while its local gate does, instead
+of after it. The owner made this change on 2026-12-06 (#1733); what a pull
+request needs to merge did not change.
+
+`make land-draft` does it in one command from a feature branch. It pushes
+first with `GATE_DRAFT_PUSH=1`, opens the pull request as a draft, then runs
+`make gate-tip` and `make gate-status`. By hand:
+
+```bash
+GATE_DRAFT_PUSH=1 git push -u origin <branch>
+gh pr create --draft --base main --fill
+make gate-tip       # its green run posts local-gate: the branch is pushed
+make gate-status
+gh pr ready         # once gate-admission and the hostless checks are green
+```
+
+- **The hook.** `GATE_DRAFT_PUSH=1` (that value only) lets the pre-push hook
+  pass a tip whose lanes are not stamped. The hook names the lanes the tip
+  still owes. Everything else the hook does still runs: a push to `main` is
+  refused, a dirty tree is refused and `make check-breaking` runs over the
+  landing range. Set it for one push, never in your shell's profile. Without
+  it the hook refuses an unstamped tip as before.
+- **CI.** On a draft from a branch of this repository, `ci-admission` admits
+  at once, so every lane starts. `gate-admission` waits for the `local-gate`
+  status for the same five minutes as on any pull request. A draft's gate
+  usually takes longer, since it queues for the one bed behind other
+  branches' gates, so `gate-admission` fails and the certificates go red,
+  each with an annotation saying it waits only for the gate. Each lane's own
+  check (`docs-lane`, `tests_hostless_unit-3.10`) shows that lane's result
+  meanwhile. Once `make gate-tip` is
+  green, `make gate-status` re-runs `gate-admission` with the certificates,
+  never a lane. GitHub re-runs jobs only in a finished run, so while the
+  lanes still run that re-run is refused; run `make gate-status` again once
+  they finish.
+- **What does not change.** Every required check still needs the gate: a
+  lane passing on a draft satisfies none of them. A required lane runs under
+  a `-lane` name (`docs-lane`, `dashboard-e2e-lane (chromium)`), and its
+  required name (`docs`, `dashboard-e2e (chromium)`) is a certificate that
+  also needs `gate-admission`. Each certificate waits for every required
+  lane but judges its own: a red `docs-lane` turns `docs` red, and a red
+  browser turns all three `dashboard-e2e` contexts red, since they share
+  the one matrix job's result. `local-gate`,
+  `owner-approval` and the
+  maintainer's merge are as before. A pull request that is ready for review
+  holds its lanes until the gate as before, so push to one with `make land`,
+  not `GATE_DRAFT_PUSH=1`. A fork's draft gets no run before its gate either: CI
+  cannot tell a fork's gate from none until the maintainer gates it.
+- **Ready for review.** Marking the pull request ready starts no run. The
+  draft's run stands, and its certificates pass only once `gate-admission`
+  has seen the gate. CI reads draft-ness from the push that started the run,
+  so a later push to the ready pull request gets the ready path.
 
 (landing-a-batch)=
 
@@ -1189,7 +1254,8 @@ refuses and says which, as in:
 gate-tip: refusing refs/heads/ssh-retry (3f9a1c2d4e5b) — its gate is not stamped on tree 7b0c91ae2d44 (range 9e1d4b7a0c33..3f9a1c2d4e5b):
   make coverage-bed: no stamp
 run: make gate-tip   (on commit 3f9a1c2d4e5b), then push again.
-git push --no-verify skips this check; the local-gate status then stays absent and gate-admission holds the pull request's CI.
+git push --no-verify skips this check; the local-gate status then stays absent and gate-admission, which every required check needs, refuses the head.
+a draft pull request's branch may push before its gate: GATE_DRAFT_PUSH=1 git push (CI runs its hostless jobs; gate-admission stays unmet until make gate-tip, then make gate-status)
 ```
 
 Each lane's reason is one of `no stamp`, `the lane went red on this tree (…)`, `unreadable stamp`, `command mismatch (…)`, `stamped for tree …, which differs from the tip's (…)` or `stamped for a different path list (…)`; the last is the moved-`main` case below. `make gate-status` refuses with the same lines, `gate-status: refusing HEAD …`.
@@ -1199,10 +1265,14 @@ range the push really carries, so a `main` that moved after your gate
 (someone else landed) can make the list longer than the one you stamped.
 `make gate-tip` fetches the same `main`, so the remedy is to run it again.
 
-There are two ways out of a refusal: stamp the tip, or `git push --no-verify`.
-The second is honest about what it skips: `make gate-status` posts no
-`local-gate` status for an unstamped tip, so the pull request's
-`gate-admission` fails and holds its CI, and the pull
+There are three ways out of a refusal: stamp the tip, push a draft pull
+request's branch with `GATE_DRAFT_PUSH=1` and gate it afterwards ([CI beside
+the gate](#ci-beside-the-gate)), or `git push --no-verify`. The last two are
+honest about what they skip: `make gate-status` posts no `local-gate` status
+for an unstamped tip, so the pull request's `gate-admission`, which every
+required check needs, fails. A pull request ready for review also gets no
+lane run, since `ci-admission` holds its lanes; a draft's lanes run either
+way, because the hook is not what admits them. Without the gate the pull
 request cannot land without [the hotfix](#hotfix)'s bypass. (The
 test-isolation guard is not on that list: nightly's `unit-repeat` job runs it.)
 

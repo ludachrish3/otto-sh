@@ -270,7 +270,7 @@ job that enforces it on the pull request and again on the push to `main`.
 | pytest (hostless matrix) | `coverage-hostless` (by hand, the whole selection in one run) | `tests_hostless_unit` (3.10–3.14), `tests_hostless_e2e` (3.10, 3.14), `tests_hostless_guards` (3.10) | `tests-primary` (the three sessions on 3.10, instrumented), `tests-canary` (the unit and e2e sessions on 3.14, coverage off), `tests` (`tests_hostless_unit` on 3.11–3.13); the session shapes are in [the cross-Python matrix](testing.md#other-axes-typescript-doctests-cross-python) |
 | the hostless coverage floor, judged on the fold of the primary's three data files | `coverage-hostless` — by hand; CI runs `make coverage-hostless-fold`, which enforces the same `CI_COVERAGE_THRESHOLD` and runs no test | none — the noxfile enforces no floor | `coverage-hostless` (needs `tests-primary`) |
 | the changed-test repeat: a pull request reruns each test file it adds or modifies, under the selection of each lane that runs it ([the changed-test repeat](../contributing.md#the-changed-test-repeat)) | — | `tests_changed_repeat_unit` (3.10–3.14), `tests_changed_repeat_e2e` (3.10, 3.14), `tests_changed_repeat_guards` (3.10), `tests_changed_repeat_browser` (each engine) | `repeat-primary`, `repeat-canary` and `repeat-interior`, a job beside each hostless lane job with its own 60-minute budget, on a pull request only ([#1252](https://github.com/ludachrish3/otto-sh/issues/1252)); the browser lane's is a step of `dashboard` — enforced by `tests/unit/test_changed_repeat_lanes.py` |
-| the hostless certificates: the required contexts `tests_hostless-3.10` … `tests_hostless-3.14` | — | — | `hostless-primary` (needs `gate-admission`, `tests-primary`, `coverage-hostless` and `repeat-primary`), `hostless-canary` (needs `gate-admission`, `tests-canary` and `repeat-canary`) and `hostless-interior` (one context per interior Python; needs `gate-admission`, `tests` and `repeat-interior`, so a red on one interior Python reds all three): each runs under `if: always()` and fails unless every need succeeded, the repeat alone also passing as skipped (a push to `main` skips it), so a failed, cancelled or skipped producer, or a head `gate-admission` refused, turns the certificate red within seconds rather than leaving the required context pending |
+| the hostless certificates: the required contexts `tests_hostless-3.10` … `tests_hostless-3.14` | — | — | `hostless-primary` (needs `gate-admission`, `ci-admission`, `tests-primary`, `coverage-hostless` and `repeat-primary`), `hostless-canary` (needs `gate-admission`, `ci-admission`, `tests-canary` and `repeat-canary`) and `hostless-interior` (one context per interior Python; needs `gate-admission`, `ci-admission`, `tests` and `repeat-interior`, so a red on one interior Python reds all three): each runs under `if: always()` and fails unless every need succeeded, the repeat alone also passing as skipped (a push to `main` skips it), so a failed, cancelled or skipped producer, or a head `gate-admission` refused, turns the certificate red rather than leaving the required context pending. The other required lanes (`dashboard-e2e (…)`, `check-ts`, `lint-python`, `typecheck-python`, `docs`, `wheel-smoke`, `api-dump-invariance-3.1x`, `uv-floor`) run under a `-lane` name, and their required names are the rows of the `lane-certificate` job, which needs both admissions and every such lane |
 | scoped per-commit run: `make quick PATHS="<paths>"` — the named paths, uninstrumented, parallel plus the `-n0` `serial_timing` twin; one empty leg is tolerated, two are red | `quick` | — | **not in CI** — the commit column only (`make gate-scope`), never a tip lane |
 | the repository guards (the `interpreter_agnostic` family over `tests/unit`, uninstrumented) | `quick-guards` | — | **not in CI** — the commit column only (`make gate-scope`), never a tip lane; `make coverage` runs the same modules instrumented |
 | scoped-gate oracle: the exact lanes a diff needs, this commit and the tip | `gate-scope` | — | **not in CI** — enforced by `tests/unit/scripts/test_gate_scope.py` (every tracked path has a row; the oracle census: every collected item of every test module is selected by a lane the oracle emits) |
@@ -365,11 +365,18 @@ The one exception is a Dependabot pull request: no local gate runs on it,
 and CI posts its `local-gate` status once the hostless lanes pass (see
 {ref}`Dependency updates <dependency-updates>`).
 
-**CI admits the pull request on that status**: its first job,
-`gate-admission`, refuses a head whose `local-gate` status does not match,
-and `main`'s ruleset requires both (see
+**CI admits the pull request on that status**: `gate-admission` refuses a
+head whose `local-gate` status does not match, and `main`'s ruleset requires
+both. Every other required context is a certificate that needs
+`gate-admission`, so none turns green without the gate. The lanes wait on
+`ci-admission`, which verifies the same status on a pull request that is
+ready for review, or on a fork's, and lets the lanes of a draft from a
+branch of this repository start at once, beside the local gate
+({ref}`CI beside the gate <ci-beside-the-gate>`). A
+required lane runs under a `-lane` name and its required name is a row of
+the `lane-certificate` job. See
 [Gating a branch before it lands](../contributing.md#gating-a-branch-before-it-lands)
-for the attestation's trust model and the behind-`main` gap).
+for the attestation's trust model and the behind-`main` gap.
 
 The coverage stamp records that every leg passed
 under the primary interpreter (3.10 — a venv

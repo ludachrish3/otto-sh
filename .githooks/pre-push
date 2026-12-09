@@ -15,8 +15,15 @@
 # Tags and deletes pass without a fetch. The push's remote name (the hook's $1)
 # is the remote whose main the landing is planned against.
 #
+# Draft path: `GATE_DRAFT_PUSH=1 git push` lets an unstamped tip through (main is
+# still refused and the history check still runs), so a DRAFT pull request's
+# hostless CI runs while `make gate-tip` does; its gate-admission stays unmet
+# until `make gate-tip`, then `make gate-status`, on the head. gate_tip.py reads
+# the variable; the refusal names it.
+#
 # Escape hatch: `git push --no-verify` (a mirror, an emergency); the local-gate
-# status then stays absent and the pull request's gate-admission holds its CI.
+# status then stays absent, and gate-admission, which every required check
+# needs, refuses the head.
 #
 # Installed by `make dev` via: git config core.hooksPath .githooks
 set -euo pipefail

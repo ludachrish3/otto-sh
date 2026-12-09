@@ -64,7 +64,7 @@ def test_the_job_runs_in_the_helper_derived_image(wf, doc, job_id, retained) -> 
     needs = _needs(job)
     assert "playwright-version" in needs
     if wf == "ci.yml":
-        assert "gate-admission" in needs
+        assert "ci-admission" in needs
 
 
 @pytest.mark.parametrize(("wf", "doc", "job_id", "retained"), JOBS, ids=IDS)
@@ -134,7 +134,7 @@ def test_the_prep_job_publishes_the_helper_outputs(wf, doc) -> None:
     assert job["runs-on"] == "ubuntu-latest"
     assert job["permissions"] == {"contents": "read"}
     if wf == "ci.yml":
-        assert _needs(job) == ["gate-admission"]
+        assert _needs(job) == ["ci-admission"]
     steps = job["steps"]
     lock = [i for i, s in enumerate(steps) if s.get("id") == "lock"]
     assert len(lock) == 1

@@ -264,6 +264,7 @@ MAINTAINER_TARGETS = frozenset(
         "kmodcov-matrix",
         "lab-reachability",
         "land",
+        "land-draft",
         "lint-arch",
         "lint-python",
         "lint-ts",

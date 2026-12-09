@@ -9,7 +9,7 @@
 # on -j.
 .NOTPARALLEL:
 
-.PHONY: help quick quick-guards gate-scope gate-tip gate-status land lock-check check-vocabulary all ci nox nox-release budget-delta nox-full nox-unit nox-integration nox-unix nox-embedded nox-hostless validate validate-python validate-ts clean-dist dev build coverage coverage-stamp-start coverage-python coverage-unit coverage-integration coverage-unix coverage-embedded coverage-bed coverage-hostless coverage-hostless-fold coverage-ts coverage-ts-unit docs docs-lint docs-prose docs-html docs-inventories docs-media docs-captures docs-captures-check agent-skills doctest doctest-src typecheck typecheck-python typecheck-ts lint lint-python lint-ts lint-arch check check-python check-ts format format-python format-ts schema monitor-fixtures clean changelog release release-preflight release-tag release-campaign stability stability-unit stability-cut-sweep stability-unix stability-tunnel stability-embedded console-release-bed chaos chaos-embedded repeat vm-health lab-reachability qemu-restart console-logout bed-status bed-lease bed-release bed-reap import-snapshot api-snapshot check-api-snapshot check-api-teaching api-surface-report check-breaking profile unit-outliers browsers dashboard dashboard-all dashboard-soak busybox busybox-preflight busybox-cache busybox-drift conformance conformance-bed shell-transcripts kmodcov kmodcov-matrix release-kmodcov-matrix support-matrix web-install web web-dev test-ts wheel-check wheel-smoke check-api-keywords check-jsonnet-markers
+.PHONY: help quick quick-guards gate-scope gate-tip gate-status land land-draft lock-check check-vocabulary all ci nox nox-release budget-delta nox-full nox-unit nox-integration nox-unix nox-embedded nox-hostless validate validate-python validate-ts clean-dist dev build coverage coverage-stamp-start coverage-python coverage-unit coverage-integration coverage-unix coverage-embedded coverage-bed coverage-hostless coverage-hostless-fold coverage-ts coverage-ts-unit docs docs-lint docs-prose docs-html docs-inventories docs-media docs-captures docs-captures-check agent-skills doctest doctest-src typecheck typecheck-python typecheck-ts lint lint-python lint-ts lint-arch check check-python check-ts format format-python format-ts schema monitor-fixtures clean changelog release release-preflight release-tag release-campaign stability stability-unit stability-cut-sweep stability-unix stability-tunnel stability-embedded console-release-bed chaos chaos-embedded repeat vm-health lab-reachability qemu-restart console-logout bed-status bed-lease bed-release bed-reap import-snapshot api-snapshot check-api-snapshot check-api-teaching api-surface-report check-breaking profile unit-outliers browsers dashboard dashboard-all dashboard-soak busybox busybox-preflight busybox-cache busybox-drift conformance conformance-bed shell-transcripts kmodcov kmodcov-matrix release-kmodcov-matrix support-matrix web-install web web-dev test-ts wheel-check wheel-smoke check-api-keywords check-jsonnet-markers
 
 # git-cliff's conventional-commit census decides the bump by default (see
 # scripts/release_bump.py); BUMP= only RAISES it, never lowers it. Override
@@ -2159,6 +2159,14 @@ land: ## (Quality) The landing in one command, from a feature branch: gate-tip, 
 	@$(MAKE) gate-tip
 	@git push -u origin "$$(git branch --show-current)"
 	@gh pr view --json url -q .url >/dev/null 2>&1 || gh pr create --draft --fill
+	@$(MAKE) gate-status
+
+land-draft: ## (Quality) The landing with CI beside the gate, from a feature branch: push before the gate (GATE_DRAFT_PUSH=1 lets the pre-push hook pass the unstamped tip), a DRAFT pull request (an open draft is left alone; an open pull request already ready for review is refused: use `make land`; a merged or closed one gets a new draft), so CI runs the hostless lanes now, then gate-tip and gate-status. Mark the pull request ready once gate-admission and its checks are green
+	@b="$$(git branch --show-current)"; [ -n "$$b" ] && [ "$$b" != main ] || { echo "land-draft: run on a feature branch (main takes no direct push)" >&2; exit 1; }
+	@[ "$$(gh pr view --json isDraft,state -q 'select(.state == "OPEN") | .isDraft' 2>/dev/null)" != false ] || { echo "land-draft: this branch's pull request is ready for review, and CI holds a ready pull request's lanes until its gate: run make land" >&2; exit 1; }
+	@GATE_DRAFT_PUSH=1 git push -u origin "$$(git branch --show-current)"
+	@[ "$$(gh pr view --json state -q .state 2>/dev/null)" = OPEN ] || gh pr create --draft --fill
+	@$(MAKE) gate-tip
 	@$(MAKE) gate-status
 
 # ═══ Docs ═══════════════════════════════════════════════════════════════════
