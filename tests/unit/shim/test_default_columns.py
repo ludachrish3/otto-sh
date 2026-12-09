@@ -7,10 +7,19 @@ every test, so a wrapper test leaks nothing.
 """
 
 import os
+import re
+import subprocess
+import sys
 
 import pytest
 
-from otto._shim import NON_TTY_COLUMNS, _apply_columns_default, _default_columns
+from otto._shim import (
+    NON_TTY_COLUMNS,
+    NON_TTY_LINES,
+    _apply_columns_default,
+    _default_columns,
+    _default_lines,
+)
 from tests._fixtures.terminals import fake_terminals
 
 _STDOUT_TTY = (120, None)
@@ -74,3 +83,73 @@ def test_the_wrapper_sets_or_pops_columns(monkeypatch, columns, sizes, expected)
     fake_terminals(monkeypatch, sizes)
     _apply_columns_default()
     assert os.environ.get("COLUMNS") == expected
+
+
+# ── LINES: the height that lets a forced dumb terminal honour COLUMNS (#1746) ──
+#
+# Under a forced terminal (FORCE_COLOR, or Typer's GITHUB_ACTIONS / PY_COLORS)
+# with TERM=dumb, Rich's Console.size returns 80x25 unless BOTH COLUMNS and
+# LINES were numbers at construction. So wherever the shim's COLUMNS is the
+# width (stdout is not a terminal), it gives LINES too.
+
+_FORCING_VARS = {"FORCE_COLOR", "GITHUB_ACTIONS", "PY_COLORS", "TTY_COMPATIBLE"}
+
+_LINES_CASES = [
+    # Each row: LINES, then the stdout and the stdin-or-stderr heights, then the answer.
+    (None, (40, None), None),
+    (None, (None, 30), "30"),
+    (None, (None, None), str(NON_TTY_LINES)),
+    ("50", (40, None), None),
+    ("50", (None, 30), "50"),
+    ("50", (None, None), "50"),
+    ("0", (None, None), str(NON_TTY_LINES)),
+    ("0", (40, None), None),
+]
+
+
+@pytest.mark.parametrize(("lines", "descriptors", "expected"), _LINES_CASES)
+def test_the_lines_policy(lines, descriptors, expected) -> None:
+    environ = {} if lines is None else {"LINES": lines}
+    stdout_lines, other_lines = descriptors
+    assert _default_lines(environ, stdout_lines, other_lines) == expected
+
+
+def test_the_no_terminal_height_is_richs_own_fallback() -> None:
+    assert NON_TTY_LINES == 25
+
+
+@pytest.mark.parametrize(
+    ("sizes", "expected"),
+    [({1: None, 2: (100, 30)}, "30"), ({}, "25"), ({1: (120, 30)}, None)],
+    ids=["zero-stdout-30-stderr", "no-terminal", "stdout-tty"],
+)
+def test_the_wrapper_sets_lines_beside_columns(monkeypatch, sizes, expected) -> None:
+    monkeypatch.delenv("COLUMNS", raising=False)
+    monkeypatch.delenv("LINES", raising=False)
+    fake_terminals(monkeypatch, sizes)
+    _apply_columns_default()
+    assert os.environ.get("LINES") == expected
+
+
+@pytest.mark.parametrize(
+    "forcing", [{"FORCE_COLOR": "1"}, {"GITHUB_ACTIONS": "true"}, {"PY_COLORS": "1"}]
+)
+def test_help_keeps_the_width_default_under_a_forced_dumb_terminal(forcing) -> None:
+    """``otto --help`` piped in CI renders at the shim's width, not Rich's dumb 80 (#1746)."""
+    env = {k: v for k, v in os.environ.items() if k not in {"COLUMNS", "LINES", *_FORCING_VARS}}
+    done = subprocess.run(
+        [sys.executable, "-m", "otto", "--help"],
+        env={**env, "TERM": "dumb", **forcing},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    # The panels' top borders span Typer's help console; the banner above them
+    # is otto's own console, which is not forced by GITHUB_ACTIONS or PY_COLORS.
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", done.stdout)
+    borders = [line for line in plain.splitlines() if line.startswith("╭")]
+    assert borders, done.stdout
+    assert {len(line) for line in borders} == {NON_TTY_COLUMNS}

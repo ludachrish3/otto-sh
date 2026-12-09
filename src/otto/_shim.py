@@ -37,6 +37,9 @@ import sys
 NON_TTY_COLUMNS = 200
 """The width the CLI renders at when no terminal is attached and ``COLUMNS`` is unset."""
 
+NON_TTY_LINES = 25
+"""The height given beside :data:`NON_TTY_COLUMNS`: Rich's own fallback, so nothing else changes."""
+
 
 def _default_columns(
     environ: "dict[str, str]", stdout_columns: "int | None", other_columns: "int | None"
@@ -64,15 +67,47 @@ def _default_columns(
     return str(NON_TTY_COLUMNS)
 
 
+def _default_lines(
+    environ: "dict[str, str]", stdout_lines: "int | None", other_lines: "int | None"
+) -> "str | None":
+    """Return the value ``LINES`` should hold for the CLI's run; ``None`` means leave it as it is.
+
+    Under a forced terminal (``FORCE_COLOR``, ``TTY_COMPATIBLE=1``, or Typer's
+    ``GITHUB_ACTIONS`` and ``PY_COLORS``) with ``TERM=dumb``, Rich renders
+    80x25 and ignores ``COLUMNS`` unless ``LINES`` is a number too. So
+    wherever ``COLUMNS`` is the width (stdout is not a terminal), ``LINES`` is
+    given beside it. The arguments mirror :func:`_default_columns`'s. In order:
+
+    1. a terminal on stdout leaves ``LINES`` alone: Rich sees the terminal;
+    2. a usable ``LINES`` (as :func:`~otto._terminal.usable_columns` reads it)
+       is kept;
+    3. else a terminal on stdin or stderr gives its height;
+    4. else no terminal gives :data:`NON_TTY_LINES`.
+    """
+    from ._terminal import usable_columns
+
+    if stdout_lines is not None:
+        return None
+    if usable_columns(environ.get("LINES")) is not None:
+        return environ["LINES"]
+    if other_lines is not None:
+        return str(other_lines)
+    return str(NON_TTY_LINES)
+
+
 def _apply_columns_default() -> None:
-    """Read the descriptors and set, keep or pop ``COLUMNS`` per :func:`_default_columns`."""
+    """Read the descriptors and set ``COLUMNS`` and ``LINES`` per their two policies.
+
+    ``COLUMNS`` is :func:`_default_columns`'s, ``LINES`` :func:`_default_lines`'s.
+    """
     from ._terminal import first_usable_terminal_size, usable_terminal_size
 
     stdout = usable_terminal_size(1)
     # Stdin before stderr: Rich's own probe order. Stdout is step 3's alone.
     other = first_usable_terminal_size((0, 2))
+    environ = dict(os.environ)
     value = _default_columns(
-        dict(os.environ),
+        environ,
         None if stdout is None else stdout.columns,
         None if other is None else other.columns,
     )
@@ -80,6 +115,13 @@ def _apply_columns_default() -> None:
         os.environ.pop("COLUMNS", None)
     else:
         os.environ["COLUMNS"] = value
+    lines = _default_lines(
+        environ,
+        None if stdout is None else stdout.lines,
+        None if other is None else other.lines,
+    )
+    if lines is not None:
+        os.environ["LINES"] = lines
 
 
 def _drop_script_dir() -> None:
