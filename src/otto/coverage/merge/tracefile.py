@@ -40,6 +40,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
+from ..passthrough import open_text, write_text
 from ..store.model import (
     BranchHits,
     CoverageStore,
@@ -180,12 +181,12 @@ def open_info(path: Path) -> TextIO:
     through :func:`write_info_text`, so a source path holding a byte that
     is not UTF-8 survives a read and a write unchanged.
     """
-    return path.open(encoding="utf-8", errors="surrogateescape")
+    return open_text(path)
 
 
 def write_info_text(path: Path, text: str) -> None:
     """Write tracefile *text* to *path* by the encoding :func:`open_info` reads."""
-    path.write_text(text, encoding="utf-8", errors="surrogateescape")
+    write_text(path, text)
 
 
 def read_info(info_path: Path) -> dict[str, SourceRecord]:

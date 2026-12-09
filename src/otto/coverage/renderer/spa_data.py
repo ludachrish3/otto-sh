@@ -31,6 +31,7 @@ from uuid import uuid4
 
 from ...version import get_version
 from ..colors import STATE_COLORS, default_tier_color
+from ..passthrough import for_display, read_source_text
 from ..store.model import STAT_TYPES, CoverageStore, FileRecord, LineRecord, RunRecord
 from ..ticket_export import group_ranges as _group_ranges
 
@@ -638,7 +639,7 @@ def _build_file_chunk(
     This function only reads it; the renderer no longer scans source.
     """
     try:
-        source_text = fr.path.read_text(errors="replace")
+        source_text = for_display(read_source_text(fr.path))
     except OSError as e:
         logger.warning(
             "Could not read source %s (%s); its chunk will have an empty source.",

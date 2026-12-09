@@ -6,9 +6,11 @@ hunks arrive in a single pass instead of one ``git diff`` per file.
 Keys are OLD paths — the coordinates a capture is anchored in.
 """
 
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
+from ..passthrough import decode, encode
 from .remap import Hunk, parse_u0_hunks
 
 _DEV_NULL = "/dev/null"
@@ -23,11 +25,48 @@ class FileDiff:
     hunks: list[Hunk] = field(default_factory=list)
 
 
+_C_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+"""The one-letter escapes of git's path quoting (``quote_c_style``), by the byte each stands for."""
+_OCTAL_BYTE = re.compile(rb"[0-3][0-7][0-7]")
+"""git's octal escape of one byte: exactly three digits, at most 377."""
+
+
 def unquote(path: str) -> str:
-    """Undo git's C-style quoting for paths with specials (best effort)."""
-    if path.startswith('"') and path.endswith('"'):
-        return path[1:-1].encode().decode("unicode_escape")
-    return path
+    r"""Undo C-style path quoting from a diff header, reading its bytes as passthrough does.
+
+    git quotes a path holding a special or non-ASCII byte, spelling each
+    such byte as a three-digit octal escape (``"caf\303\251.c"``). The
+    escapes are turned back into those bytes, so a UTF-8 name reads as
+    written and any other byte passes through (``otto.coverage.passthrough``).
+
+    >>> from otto.coverage.capture.treediff import unquote
+    >>> unquote('"caf\\303\\251.c"')
+    'café.c'
+    >>> unquote('"a\\39"')  # no three-digit escape: the backslash stays a byte
+    'a\\39'
+    """
+    if not (len(path) >= 2 and path.startswith('"') and path.endswith('"')):  # noqa: PLR2004
+        return path
+    body = encode(path[1:-1])
+    out = bytearray()
+    i = 0
+    while i < len(body):
+        byte = body[i]
+        if byte != ord("\\") or i + 1 == len(body):
+            out.append(byte)
+            i += 1
+            continue
+        escape = chr(body[i + 1])
+        if _OCTAL_BYTE.fullmatch(body[i + 1 : i + 4]):
+            out.append(int(body[i + 1 : i + 4], 8))
+            i += 4
+        elif escape in "01234567":  # not git's three-digit form: keep the backslash
+            out.append(byte)
+            i += 1
+        else:
+            out.append(_C_ESCAPES.get(escape, body[i + 1]))
+            i += 2
+    return decode(bytes(out))
 
 
 def strip_side(path: str, prefix: str) -> str | None:

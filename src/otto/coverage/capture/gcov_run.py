@@ -22,6 +22,7 @@ from pathlib import Path
 from ...errors import OttoError
 from ...host import process_stop
 from ..merge.tracefile import SourceRecord
+from ..passthrough import decode
 
 
 class GcovForm(enum.Enum):
@@ -276,8 +277,8 @@ async def run_argv(argv: list[str], *, cwd: Path, deadline: float) -> ProcessOut
         group.transport.close()
     returncode = proc.returncode
     return ProcessOutput(
-        stdout.decode("utf-8", "surrogateescape"),
-        stderr.decode("utf-8", "surrogateescape"),
+        decode(stdout),
+        decode(stderr),
         -1 if returncode is None else returncode,
         timed_out=timed_out,
     )
