@@ -110,7 +110,9 @@ are quieted by default; the floor is per-logger configurable in
 {ref}`[logging.levels] <logging-levels>`.
 
 Every line shows once, live on otto's console, as it does for an
-instruction: at the run's log level, with a `quiet` host's output held back.
+instruction: at the run's log level. The commands your tests run on hosts,
+and their output, are held back unless the run passes `--show-commands` or a
+host or call sets log mode `normal` ({ref}`log-mode-knob`).
 A failed test's report adds no captured-log section, and `verbose.log` keeps
 every record. pytest's `caplog` holds your loggers' records, not otto's.
 

@@ -313,10 +313,11 @@ def test_unix_spec_builds_unix_host_with_defaults():
     assert host.ssh_options.port == 22
 
 
-def test_hostspec_log_default_is_normal_on_spec_and_runtime():
+def test_hostspec_log_default_is_unset_on_spec_and_runtime():
+    # Unset: the host inherits the run's default (quiet unless --show-commands).
     hc = host_context(_minimal_unix_kwargs(), element=Element(name="lab"))
-    assert hc.spec.log is LogMode.NORMAL
-    assert hc.spec.to_host(ready=hc.spec.validate_in(hc.context)).log is LogMode.NORMAL
+    assert hc.spec.log is None
+    assert hc.spec.to_host(ready=hc.spec.validate_in(hc.context)).log is None
 
 
 def test_hostspec_log_rejects_bool_and_names_the_modes():

@@ -19,8 +19,10 @@ joins them — `&&` on a POSIX shell:
 otto --lab my_lab host router1 exec "cd /tmp && ls -la"
 ```
 
-The host's built-in logging shows the command and its output as it runs.
-For a container host they are logged under the container, not under the
+otto shows the command and its output as it runs. Other host commands are
+kept off the console by default ({ref}`log-mode-knob`), but `exec` runs the
+command you typed, so it shows it whatever the run's default; a host whose
+`log` is `"never"` still redacts it. For a container host they are logged under the container, not under the
 host that runs docker ({ref}`docker-exec-logging`).
 `exec` exits with the command's own status (see {ref}`host-exit-codes`).
 
@@ -103,11 +105,16 @@ each kind of host, and how long one command line can be are on
 `log` mode: `normal`, `quiet`, or `never`. It controls how that command's I/O
 reaches the console and the log files.
 
-- `normal` — the default: the command and its output appear on the console and
-  in every log file.
+- `normal` — the command and its output appear on the console and in every
+  log file.
 - `quiet` — keeps the command's I/O off the console; it is still recorded in
   `verbose.log`.
 - `never` — redacts the I/O from every sink.
+
+Left out, a command takes the host's `log` and, when the host sets none, the
+run's default: `quiet`, or `normal` under `otto --show-commands`. A mode the
+command sets wins over the host's, except that `never` on either always holds
+({ref}`log-mode-knob`).
 
 Warnings and errors are never suppressed by the log mode, whichever one you
 pass.

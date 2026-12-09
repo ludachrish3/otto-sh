@@ -1292,7 +1292,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         *,
         cmd: str,
         timeout: float,
-        log: LogMode,
+        log: LogMode | None,
         user: str | None,
         expects: "list[Expect | CredentialExpect] | None",
         exec_input: "ExecInput | None",

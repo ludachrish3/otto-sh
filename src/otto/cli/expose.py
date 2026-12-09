@@ -80,6 +80,10 @@ def _is_unreachable_host_error(exc: Exception) -> bool:
     return asyncssh is not None and isinstance(exc, asyncssh.Error)
 
 
+_NO_LOG = object()
+"""Marks a host verb whose method takes no ``log`` (see :func:`make_method_command`)."""
+
+
 def make_method_command(
     attr_name: str, sample_func: Callable[..., Any], cli_name: str | None = None
 ) -> Callable[..., Any]:
@@ -126,6 +130,14 @@ def make_method_command(
         elif method_sig is not None:
             accepted = set(method_sig.parameters)
             call_kw = {k: v for k, v in call_kw.items() if k in kw or k in accepted}
+        if call_kw.get("log", _NO_LOG) is None:
+            # The verb runs the command the user typed (`exec`), and its
+            # output reaches the console only as it streams: the call shows
+            # it, whatever the run's default for command I/O (QUIET unless
+            # --show-commands). A NEVER host still redacts it.
+            from ..logger.mode import LogMode
+
+            call_kw["log"] = LogMode.NORMAL
         success = getattr(method, "__cli_success__", None)
         # Import and label bound before the try: nothing evaluated inside the
         # finally may raise ahead of the teardown guard and mask the verb's

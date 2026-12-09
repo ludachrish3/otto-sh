@@ -314,16 +314,52 @@ per-command disposition, {class}`~otto.logger.mode.LogMode`:
 - `NEVER` — redacted from every sink. For secrets (an `su` password) and
   bulk noise (a hex firmware payload streamed over a console).
 
-The effective mode composes **most-restrictive-wins**
-({func}`~otto.logger.mode.effective_mode`): a `QUIET` host running a `NEVER`
-command yields `NEVER`. If either party considers the I/O sensitive, the
-stricter disposition holds.
+### Quiet by default
 
-The host's standing mode composes into everything its default session logs —
+Command I/O is `QUIET` unless something asks for it: a command and its
+output are written to `verbose.log` and stay off the console and
+`console.log`. To see them, pass `--show-commands` to `otto` (or set
+`OTTO_SHOW_COMMANDS=1`); a library caller sets
+{attr}`RunPolicy.log_command_output <otto.context.RunPolicy.log_command_output>`.
+A dry run shows them too, since the `[DRY RUN]` line announcing each command
+it declines is what a dry run is for.
+
+```console
+$ otto --lab bench host router1 run "uname -r"        # the result, no echo
+$ otto --show-commands --lab bench host router1 run "uname -r"
+```
+
+That default is decided in one place,
+{func}`~otto.host.host.run_default_log_mode`, and applies only where nothing
+sets a mode. A host's `log` field, a call's `log=` and a
+{class}`~otto.host.host.ShellCommand`'s `log` are all unset (`None`) until
+you set them.
+
+### How the layers combine
+
+Each layer that sets a mode is a choice; an unset layer passes the choice
+outward. {func}`~otto.logger.mode.resolve_mode` reads them nearest first:
+
+1. `NEVER` on **any** layer wins. If either party considers the I/O
+   sensitive, nothing loosens the redaction.
+2. Otherwise the nearest layer that sets a mode decides: the command's own
+   mode, then the call's `log=`, then the host's `log`.
+3. With none set, the run's default applies (`QUIET`, or `NORMAL` under
+   `--show-commands` or a dry run).
+
+So a `log=LogMode.NORMAL` call shows its command on a `QUIET` host, a
+`log: "normal"` host shows its commands in an otherwise quiet run, and a
+`QUIET` call keeps its chatter off the console under `--show-commands`.
+
+{class}`~otto.host.host.SuppressCommandOutput` is not a layer: it is a floor
+the block forces. Inside it every command of the host (or of every host) is
+at least `QUIET`, even one that sets `NORMAL` on itself.
+
+The host's mode resolves into everything its default session logs —
 `run`, `send` and what `expect` reads — in every host family, a container
 included: on a `NEVER` host, a password typed with `send` is not logged, and
 neither is the terminal's echo of it that the next `expect` reads. A named
-session composes it the same way, except a container's named session, which
+session resolves it the same way, except a container's named session, which
 does not yet ({doc}`../../extend/sessions`).
 
 A container's `exec` is logged on the container, under the most restrictive
@@ -407,5 +443,6 @@ same shape below `<kind>/<host_id>/`.
   renderer) and the traceback bounds
 - {mod}`otto.logger.relay` — `log_relayed`, otto's markup prefix plus relayed
   text whose brackets every sink keeps
-- {mod}`otto.logger.mode` — `LogMode` and `effective_mode`, the
-  most-restrictive-wins composition
+- {mod}`otto.logger.mode` — `LogMode`, `resolve_mode` (how the layers
+  that set a mode combine) and `effective_mode` (a floor, most restrictive
+  wins)
