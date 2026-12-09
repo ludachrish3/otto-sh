@@ -126,16 +126,20 @@ def _field_default(f: "dataclasses.Field[Any]") -> Any:
     An ``@options`` (pydantic dataclass) field written as
     ``= Field(default=X, <constraint>)`` stores a ``FieldInfo`` as the
     dataclass-field default; it is unwrapped to the real value.
+
+    A default factory, spelled either ``dataclasses.field(default_factory=F)``
+    or ``Field(default_factory=F)``, is called here, when the signature is
+    built. Typer passes an unset flag's default to the command, so this value
+    is what an unset flag builds the instance with: one per signature, which
+    is one per CLI invocation (#1378).
     """
     from pydantic.fields import FieldInfo
 
+    if f.default_factory is not dataclasses.MISSING:
+        return f.default_factory()
     default = f.default if f.default is not dataclasses.MISSING else inspect.Parameter.empty
     if isinstance(default, FieldInfo):
         if default.default_factory is not None:
-            # Called here, when the signature is built. Typer passes an unset
-            # flag's default to the command, so this value is what an unset
-            # flag builds the instance with: one per signature, which is one
-            # per CLI invocation.
             return default.default_factory()
         if not default.is_required():
             return default.default
