@@ -35,6 +35,8 @@ APPENDIX_F = [
     "ScopedLab",
     "Lab",
     "all_hosts",
+    # The same walk typed RemoteHost (#1869).
+    "all_remote_hosts",
     "do_for_all_hosts",
     "fleet_of_interest",
     "get_host",

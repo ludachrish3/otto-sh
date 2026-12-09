@@ -17,7 +17,8 @@ implementation without changing this path:
 - :func:`~otto.fleet.all_hosts`,
   :func:`~otto.fleet.do_for_all_hosts` and
   :func:`~otto.fleet.run_on_all_hosts`: walks over the run's fleet of
-  interest;
+  interest, and :func:`~otto.fleet.all_remote_hosts`, the same walk typed
+  ``RemoteHost``;
 - :func:`~otto.fleet.fleet_of_interest`: the ids such a walk takes,
   computed from a lab and its projects without connecting or bootstrapping;
 - :class:`~otto.config.scope.EmptySelectionError`: what a walk raises when
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
     from ..config.scope import EmptySelectionError as EmptySelectionError
     from ..config.scope import HostOutOfScopeError as HostOutOfScopeError
     from ..fleet import all_hosts as all_hosts
+    from ..fleet import all_remote_hosts as all_remote_hosts
     from ..fleet import do_for_all_hosts as do_for_all_hosts
     from ..fleet import fleet_of_interest as fleet_of_interest
     from ..fleet import get_host as get_host
@@ -64,6 +66,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "get_lab": "otto.fleet",
     "get_host": "otto.fleet",
     "all_hosts": "otto.fleet",
+    "all_remote_hosts": "otto.fleet",
     "do_for_all_hosts": "otto.fleet",
     "run_on_all_hosts": "otto.fleet",
     "fleet_of_interest": "otto.fleet",
@@ -93,6 +96,7 @@ __all__ = [
     "LabView",
     "ScopedLab",
     "all_hosts",
+    "all_remote_hosts",
     "do_for_all_hosts",
     "fleet_of_interest",
     "get_host",

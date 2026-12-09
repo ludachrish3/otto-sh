@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from .config.project import Project
-    from .config.scope import ProjectScope, ProjectScopeError, ScopeSelection
+    from .config.scope import EmptySelectionError, ProjectScope, ProjectScopeError, ScopeSelection
     from .declared import BootstrapResult
     from .host.host import Host
     from .host.options import (
@@ -298,6 +298,73 @@ def _apply_option_overrides(host: "RemoteHost", **overrides: Unpack[HostOverride
         usable = console_transfer_menu(host.name, getattr(host, "valid_transfers", []), None)
         applied["transfer"] = TRANSFER_RESOLVER.resolve_active(usable)
     return copy_host(host, **applied)
+
+
+class _RemoteOnly:
+    """The filter :meth:`OttoContext.all_remote_hosts` hands :meth:`OttoContext.all_hosts`.
+
+    Narrows to ``RemoteHost`` first, then applies the caller's *filter* to what
+    is left, so the narrowing rides the walk's one filter rule (lazy by
+    default, every candidate judged before the first yield with
+    ``allow_empty=False``) instead of restating it. It counts what it sees, so
+    :meth:`reframe` can say which of the two emptied a refused selection.
+    """
+
+    def __init__(self, filter: "Callable[[RemoteHost], bool] | None") -> None:  # noqa: A002 — the walk's own name for it
+        self.filter = filter
+        """The caller's predicate, or ``None``."""
+        self.reached = 0
+        """How many hosts the walk handed this filter."""
+        self.remote = 0
+        """How many of those were ``RemoteHost`` instances, which is what reached *filter*."""
+
+    def __call__(self, host: "Host") -> bool:
+        from .host.remote_host import RemoteHost
+
+        self.reached += 1
+        if not isinstance(host, RemoteHost):
+            return False
+        self.remote += 1
+        return self.filter is None or bool(self.filter(host))
+
+    def reframe(self, exc: "EmptySelectionError") -> "EmptySelectionError":
+        """Return the error :meth:`OttoContext.all_remote_hosts` raises for *exc*.
+
+        :meth:`OttoContext.all_hosts` raised *exc* with this object as its
+        filter and its two membership flags off. A pattern that matched nothing
+        is that walk's error unchanged. A pattern whose matches the flags held
+        out, or a filter rejection with no ``RemoteHost`` among the hosts,
+        were emptied by the narrowing: those hosts are containers or ``local``,
+        never ``RemoteHost`` instances. Otherwise the caller's filter rejected every
+        ``RemoteHost`` it saw, and is named as itself.
+        """
+        from .config.scope import EmptySelectionError
+
+        pattern = exc.pattern
+        if exc.excluded_by:
+            return EmptySelectionError(
+                pattern,
+                base_size=exc.base_size,
+                matched_size=exc.matched_size,
+                narrowed_to="RemoteHost",
+            )
+        if exc.rejected_by is not self:
+            return exc
+        if self.remote == 0:
+            return EmptySelectionError(
+                pattern,
+                base_size=exc.base_size,
+                matched_size=self.reached,
+                narrowed_to="RemoteHost",
+            )
+        return EmptySelectionError(
+            pattern,
+            base_size=exc.base_size,
+            matched_size=self.remote,
+            rejected_by=self.filter,
+            held_out=exc.held_out + self.reached - self.remote,
+            narrowed_to="RemoteHost",
+        )
 
 
 def _flags_hiding_every_match(
@@ -1488,6 +1555,82 @@ class OttoContext:
             )
         yield from kept
 
+    def all_remote_hosts(
+        self,
+        *,
+        pattern: "re.Pattern[str] | None" = None,
+        filter: "Callable[[RemoteHost], bool] | None" = None,  # noqa: A002 — the public name the walks share (WALK_SELECTION)
+        allow_empty: bool = True,
+        _scope_owner: "str | None" = None,
+        **overrides: Unpack[HostOverrides],
+    ) -> "Iterator[RemoteHost]":
+        """Yield the hosts :meth:`all_hosts` yields that are remote hosts, typed ``RemoteHost``.
+
+        Typed ``Iterator[RemoteHost]``, so a caller reads a ``RemoteHost``-only
+        attribute (``ip``, ``creds``, ``lab_entry``) without an ``isinstance``
+        at every call site. It selects nothing itself: *pattern*,
+        *allow_empty*, ``_scope_owner`` and ``**overrides`` go to
+        :meth:`all_hosts` unchanged, which decides the selection, and what
+        comes back is narrowed to ``RemoteHost`` before *filter* sees it, so
+        *filter* takes a ``RemoteHost``. Over the default fleet, which is
+        already all ``RemoteHost``, it yields exactly what :meth:`all_hosts`
+        yields for the same input; what it drops is a container a project's
+        own walk admits (#676).
+
+        It offers neither ``include_containers`` nor ``include_local``: a
+        :class:`~otto.host.docker_host.DockerContainerHost` and the built-in
+        ``local`` host are not ``RemoteHost`` instances, so a flag that admits them
+        could only admit hosts this walk then drops.
+
+        With ``allow_empty=False`` an empty selection raises
+        :class:`~otto.config.scope.EmptySelectionError`, as :meth:`all_hosts`
+        does: a pattern that fullmatches nothing gets :meth:`all_hosts`'s own
+        error, unchanged; a *filter* that rejects every ``RemoteHost`` that
+        reached it is named as the filter, as in :meth:`all_hosts`; and a
+        selection the narrowing alone emptied (every host the rules left was a
+        container or the ``local`` host) raises with ``narrowed_to ==
+        "RemoteHost"`` and a message that names :meth:`all_hosts`' flags as the
+        way to walk those hosts.
+
+        Args:
+            pattern: Compiled regex fullmatched against each host's ``id``, as
+                in :meth:`all_hosts`.
+            filter: ``RemoteHost`` predicate applied last, as in
+                :meth:`all_hosts`.
+            allow_empty: As in :meth:`all_hosts`.
+            _scope_owner: Internal; the seam :meth:`all_hosts` documents.
+            **overrides: Per-call protocol/option overrides, as in
+                :meth:`all_hosts`.
+
+        Yields:
+            RemoteHost: Each selected host.
+
+        Raises:
+            otto.config.scope.EmptySelectionError: only with ``allow_empty=False``,
+                as described above.
+            otto.bootstrap.ProjectScopeError: As :meth:`all_hosts` raises it.
+        """
+        from .config.scope import EmptySelectionError
+
+        narrow = _RemoteOnly(filter)
+        walk = self.all_hosts(
+            pattern=pattern,
+            filter=narrow,
+            allow_empty=allow_empty,
+            _scope_owner=_scope_owner,
+            **overrides,
+        )
+        if allow_empty:
+            yield from cast("Iterator[RemoteHost]", walk)
+            return
+        # all_hosts already judges every candidate before its first yield when
+        # allow_empty is False, so collecting here moves no filter call.
+        try:
+            kept = list(walk)
+        except EmptySelectionError as exc:
+            raise narrow.reframe(exc) from None
+        yield from cast("Iterator[RemoteHost]", iter(kept))
+
     async def do_for_all_hosts(
         self,
         method: "Callable[..., Awaitable[T]]",
@@ -1781,6 +1924,29 @@ class ProjectContextView:
             allow_empty=allow_empty,
             _scope_owner=self._project_name,
             **kwargs,
+        )
+
+    def all_remote_hosts(
+        self,
+        *,
+        pattern: "re.Pattern[str] | None" = None,
+        filter: "Callable[[RemoteHost], bool] | None" = None,  # noqa: A002 — the public name the walks share (WALK_SELECTION)
+        allow_empty: bool = True,
+        **overrides: Unpack[HostOverrides],
+    ) -> "Iterator[RemoteHost]":
+        """Yield this project's remote hosts — :meth:`OttoContext.all_remote_hosts`, bound.
+
+        Every argument is forwarded unchanged; only the base set differs, as
+        in :meth:`all_hosts`. The containers this project owns something on,
+        which its :meth:`all_hosts` admits (#676), are not ``RemoteHost`` instances
+        and are not yielded here.
+        """
+        return self._ctx.all_remote_hosts(
+            pattern=pattern,
+            filter=filter,
+            allow_empty=allow_empty,
+            _scope_owner=self._project_name,
+            **overrides,
         )
 
     async def do_for_all_hosts(

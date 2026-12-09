@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
     from .config.project import Project
     from .host.host import Host
+    from .host.remote_host import RemoteHost
     from .host.unix_host import UnixHost
     from .lab_view import LabView
     from .result import Results
@@ -113,7 +114,7 @@ def all_hosts(
         :class:`~otto.host.embedded_host.EmbeddedHost` from the lab
         configuration, and with the flags a container or the built-in
         ``local`` host. Code that needs a ``RemoteHost``-only attribute
-        narrows with ``isinstance``.
+        walks :func:`all_remote_hosts` instead.
 
     Examples:
         Narrow the fleet with a filter function (see :doc:`/extend/python-library`
@@ -135,6 +136,63 @@ def all_hosts(
         filter=filter,
         include_containers=include_containers,
         include_local=include_local,
+        allow_empty=allow_empty,
+        **overrides,
+    )
+
+
+def all_remote_hosts(
+    *,
+    pattern: re.Pattern[str] | None = None,
+    filter: "Callable[[RemoteHost], bool] | None" = None,  # noqa: A002 — the public name the walks share (WALK_SELECTION)
+    allow_empty: bool = True,
+    **overrides: "Unpack[HostOverrides]",
+) -> "Iterator[RemoteHost]":
+    """Yield the hosts :func:`all_hosts` yields that are remote hosts, typed ``RemoteHost``.
+
+    The same walk as :func:`all_hosts`, typed ``Iterator[RemoteHost]``: a
+    caller that reads a ``RemoteHost``-only attribute (``ip``, ``creds``,
+    ``lab_entry``) needs no ``isinstance`` at the call site. Over the default
+    fleet, which is already all ``RemoteHost``, it yields exactly what
+    :func:`all_hosts` yields for the same input. Everything here delegates to
+    :meth:`otto.context.OttoContext.all_remote_hosts`, which forwards the
+    selection to :meth:`otto.context.OttoContext.all_hosts` and narrows what
+    comes back, so the two walks cannot disagree about which hosts a
+    selection names.
+
+    There is no ``include_containers`` or ``include_local``: a container and
+    the built-in ``local`` host are not ``RemoteHost`` instances. Walk them with
+    :func:`all_hosts`.
+
+    Args:
+        pattern: Compiled id regex, fullmatched as in :func:`all_hosts`.
+        filter: A ``RemoteHost`` predicate, ``filter(host) -> bool``, applied
+            last and lazily as in :func:`all_hosts`; it is only ever called
+            with a ``RemoteHost``.
+        allow_empty: When ``True`` (the default), an empty selection yields
+            nothing. When ``False``, it raises
+            :class:`~otto.config.scope.EmptySelectionError`: :func:`all_hosts`'s
+            own error for a pattern that matched nothing or a filter that
+            rejected every host it was given, and, when the hosts the
+            selection named were all containers or ``local``, an error whose
+            ``narrowed_to`` is ``"RemoteHost"`` and whose message points at
+            :func:`all_hosts`' flags.
+        **overrides: The per-call host overrides, as in :func:`all_hosts`.
+
+    Yields:
+        RemoteHost: Each matching :class:`~otto.host.unix_host.UnixHost` or
+        :class:`~otto.host.embedded_host.EmbeddedHost`.
+
+    Examples:
+        Read a ``RemoteHost``-only attribute with no ``isinstance``::
+
+            addresses = {h.id: h.ip for h in all_remote_hosts()}
+    """
+    from .run_context import get_context
+
+    yield from get_context().all_remote_hosts(
+        pattern=pattern,
+        filter=filter,
         allow_empty=allow_empty,
         **overrides,
     )

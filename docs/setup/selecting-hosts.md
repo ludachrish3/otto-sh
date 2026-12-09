@@ -162,8 +162,35 @@ unix_servers = list(
 
 `all_hosts()` is annotated as yielding {class}`~otto.host.host.Host`: with the
 flags it can yield a container or the built-in `local` host as well as a
-remote host. Type-checked code that uses an attribute only a remote host has
-narrows with `isinstance(h, RemoteHost)` (or `UnixHost`) first.
+remote host.
+
+## Remote hosts only, typed
+
+Code that reads an attribute only a remote host has (`ip`, `creds`,
+`lab_entry`) walks {func}`~otto.fleet.all_remote_hosts` instead. It is the
+same walk, typed as yielding {class}`~otto.host.RemoteHost`, so a type checker
+accepts `h.ip` with no `isinstance` in between:
+
+```python
+from otto.lab import all_remote_hosts
+
+addresses = {h.id: h.ip for h in all_remote_hosts()}
+routers = list(all_remote_hosts(filter=lambda h: h.ip.startswith("10.1.")))
+```
+
+It takes `pattern=`, `filter=`, `allow_empty=` and the per-call overrides,
+and forwards them to `all_hosts()`, so for the same arguments it yields the
+same hosts: the default fleet holds only remote hosts. The filter is only
+ever called with a remote host. It has no `include_local=` or
+`include_containers=`, because the `local` host and a container are not remote
+hosts. Through a project's own view (`self.ctx.all_remote_hosts()`), it leaves
+out the containers that project owns, which `self.ctx.all_hosts()` yields.
+
+With `allow_empty=False` it raises
+{class}`~otto.lab.EmptySelectionError` as `all_hosts()` does. If every host
+the selection named was a container or the `local` host, the error's
+`narrowed_to` is `"RemoteHost"` and its message says to use `all_hosts()` with
+the flags to walk them.
 
 `h.element` is set on every host of the default walk. A walk that opts in to
 `local` or containers, or one through a project's own view (below), can yield

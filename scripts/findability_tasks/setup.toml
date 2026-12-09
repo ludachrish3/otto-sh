@@ -26,6 +26,12 @@ answers = ["setup/selecting-hosts"]
 source = "#1617"
 
 [[task]]
+id = "loop-hosts-typed-remote"
+ask = "I loop over my lab's hosts and read each one's IP address, but my type checker says a host may not have an ip. How do I loop over hosts so the checker knows they have one?"
+answers = ["setup/selecting-hosts"]
+source = "#1869"
+
+[[task]]
 id = "log-in-once"
 ask = "My tests log in to the device again for every test. Can they log in once for the whole run?"
 answers = ["setup/host-scopes"]

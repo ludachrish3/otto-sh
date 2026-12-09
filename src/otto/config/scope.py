@@ -173,16 +173,21 @@ class EmptySelectionError(OttoError, ValueError):
     A walk raises this only with ``allow_empty=False``; by default an empty
     selection yields nothing.
 
-    Three ways a selection ends up empty, one class, three messages. The
+    Four ways a selection ends up empty, one class, four messages. The
     pattern fullmatched nothing in the base set; or it fullmatched hosts that a
     membership flag (``include_containers`` / ``include_local``) then removed;
-    or the walk's ``filter=`` function rejected every host that reached it.
-    They stay one class because the caller's handling is identical — the
-    selection is empty, refuse — and split into three messages because the
-    READER's next edit is not: one goes to the regex, one to the flag, one to
-    the filter function. A caller that wants to tell them apart reads the
-    instance: ``rejected_by`` is the filter function in the third case (else
-    ``None``), and ``excluded_by`` names the flags in the second (else empty).
+    or the walk's ``filter=`` function rejected every host that reached it;
+    or, for :func:`~otto.fleet.all_remote_hosts`, every host the walk reached
+    was not a :class:`~otto.host.remote_host.RemoteHost` (a container or the
+    built-in ``local`` host). They stay one class because the caller's
+    handling is identical — the selection is empty, refuse — and split into
+    four messages because the READER's next edit is not: one goes to the
+    regex, one to the flag, one to the filter function, one to the choice of
+    walk. A caller that wants to tell them apart reads the instance:
+    ``rejected_by`` is the filter function in the third case (else ``None``),
+    ``excluded_by`` names the flags in the second (else empty), and
+    ``narrowed_to`` names the class the walk narrows to in the fourth (else
+    ``None``).
 
     A sibling of :class:`ProjectScopeError` rather than a subclass, and the
     difference is what each one is ABOUT. ``ProjectScopeError`` is a
@@ -210,6 +215,7 @@ class EmptySelectionError(OttoError, ValueError):
         matched_size: int = 0,
         rejected_by: "Callable[..., object] | None" = None,
         held_out: int = 0,
+        narrowed_to: "str | None" = None,
     ) -> None:
         """Frame the arguments into whichever of the three messages applies.
 
@@ -237,18 +243,32 @@ class EmptySelectionError(OttoError, ValueError):
                 repr, whose memory address means nothing to a reader); a
                 lambda or a callable without a useful name reads "the filter".
             held_out: With *rejected_by*: how many hosts the pattern left that
-                the membership flags then removed before the filter, so the
-                message says what narrowed the hosts the filter saw.
+                the membership flags (or, with *narrowed_to*, the narrowing)
+                then removed before the filter, so the message says what
+                narrowed the hosts the filter saw.
+            narrowed_to: The class name a typed walk narrows to
+                (``"RemoteHost"`` for :func:`~otto.fleet.all_remote_hosts`).
+                Without *rejected_by* it is the fourth case: none of the
+                *matched_size* hosts the walk reached is one. With
+                *rejected_by* it only names what *held_out* counts.
         """
         self.excluded_by = sorted(excluded_by or [])
         self.matched_size = matched_size
         self.rejected_by = rejected_by
         self.held_out = held_out
+        self.narrowed_to = narrowed_to
         if rejected_by is not None:
             message = _REJECTED_BY_FILTER.format(
                 name=_filter_name(rejected_by),
                 matched=matched_size,
-                reached=_filter_reached(pattern, base_size=base_size, held_out=held_out),
+                reached=_filter_reached(
+                    pattern, base_size=base_size, held_out=held_out, narrowed_to=narrowed_to
+                ),
+            )
+        elif narrowed_to is not None:
+            reached = "the walk reached" if pattern is None else f"pattern {pattern!r} fullmatches"
+            message = _NONE_NARROWED.format(
+                reached=reached, matched=matched_size, size=base_size, cls=narrowed_to
             )
         elif self.excluded_by:
             message = _HIDDEN_BY_FLAGS.format(
@@ -358,18 +378,37 @@ down. It sends the reader to the function, not to the regex or the flags, which
 did their part."""
 
 
-def _filter_reached(pattern: "str | None", *, base_size: int, held_out: int) -> str:
+_NONE_NARROWED = """\
+{reached} {matched} of the {size} host(s) this run may walk, but none of them
+is a {cls}, so the selection is empty and nothing would be contacted.
+
+all_remote_hosts() yields only network-reached hosts (unix and embedded); a
+container or the built-in 'local' host is never one. To walk those too, use
+all_hosts() with include_containers=True / include_local=True; to reach one
+directly, use 'otto host <id> <verb>'.\
+"""
+"""The fourth empty selection: a typed walk's narrowing removed every host the
+rules of :meth:`otto.context.OttoContext.all_hosts` left. Neither the regex nor
+a flag of this walk is the edit, so it names the other walk that takes the
+flags."""
+
+
+def _filter_reached(
+    pattern: "str | None", *, base_size: int, held_out: int, narrowed_to: "str | None" = None
+) -> str:
     """Say which hosts reached the filter: the whole fleet, or what narrowed it."""
+    rule = (
+        "the include_containers / include_local flags"
+        if narrowed_to is None
+        else f"the walk's narrowing to {narrowed_to}"
+    )
     if pattern is not None:
         narrowed = f"pattern {pattern!r}"
         if held_out:
-            narrowed += " and the include_containers / include_local flags"
+            narrowed += f" and {rule}"
         return f"They are what {narrowed} left of the {base_size} host(s) this run may walk."
     if held_out:
-        return (
-            f"They are what the include_containers / include_local flags left of the"
-            f" {base_size} host(s) this run may walk."
-        )
+        return f"They are what {rule} left of the {base_size} host(s) this run may walk."
     return f"They are every one of the {base_size} host(s) this run may walk."
 
 
