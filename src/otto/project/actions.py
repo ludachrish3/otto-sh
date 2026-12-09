@@ -202,21 +202,17 @@ is not an ``OttoContext``, passes untouched.
 def _failure_reason(outcome: Result) -> str:
     """Return why the non-ok *outcome* failed, in one line, never an empty string.
 
-    ``msg`` when the outcome carries one. A hook that hands back ``host.run``'s
-    own failure (:class:`~otto.result.Results`, or one
-    :class:`~otto.result.CommandResult`) carries its reason in ``output``
-    instead -- the failing command, its exit and its output -- so that is
-    named. A dry run's decline keeps its own (empty) ``msg``: its ``output``
-    raises on read, and the preview already says what was declined.
+    ``msg`` when the outcome carries one; a hook's :class:`~otto.result.Results`
+    from ``host.run`` always does (:meth:`~otto.result.Results.collect` names
+    the failing command). A lone :class:`~otto.result.CommandResult` with no
+    ``msg`` is named by the same rule. A dry run's decline keeps its own
+    (empty) ``msg``: its ``output`` raises on read, and the preview already
+    says what was declined.
     """
     if outcome.msg or outcome.status is Status.NotRun:
         return outcome.msg
-    failed = outcome.first_failure if isinstance(outcome, Results) else outcome
-    if isinstance(failed, CommandResult) and failed.status is not Status.NotRun:
-        how = "timed out" if failed.timed_out else f"exit {failed.retcode}"
-        lines = [line.strip() for line in failed.output.splitlines() if line.strip()]
-        said = f": {lines[-1]}" if lines else ""
-        return f"`{failed.command}` failed ({how}){said}"
+    if isinstance(outcome, CommandResult):
+        return Results.collect(items=[outcome]).msg
     return f"failed ({outcome.status.name}) with no reason given"
 
 

@@ -26,7 +26,18 @@ are *derived* from results.
   that is also a `Sequence[CommandResult]`. Its status is the first non-ok
   entry's status; `only` asserts exactly one command ran and returns it;
   `first_failure` finds the culprit in a batch. Transfer verbs aggregate
-  per-file results the same way.
+  per-file results the same way. Build one with
+  {meth}`~otto.result.Results.collect`, the one place the aggregate is decided.
+  When it is not given a `msg` and a command failed, `collect` writes one that
+  names each failure, from the failing result's own `msg` or, when that is
+  empty, from its command, how it ended and its output's first line
+  (`` `cp a b` exit 1: cp: cannot stat 'a' ``). One command's failure is named
+  alone; several read `2 of 5 commands failed: <first>; <second>`. A product
+  hook's outcome line and a project action's failure reason quote this message.
+  An explicit `msg=` is kept as
+  given, and an aggregate with nothing failed (all ok, or only a dry run's
+  declines) keeps an empty `msg`. The command line prints each failing
+  command's own message once, never the derived summary on top of them.
 - {class}`~otto.result.NotRunResult` — a `CommandResult` for a command a dry
   run declined to issue. The one member of the family that is deliberately
   *not* data: reading `output` or `parsed` raises
