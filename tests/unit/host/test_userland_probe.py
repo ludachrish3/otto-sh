@@ -1023,6 +1023,29 @@ async def test_the_pin_advice_names_a_lab_entry_any_lab_source_has(applets):
     assert text.count(_PIN_DESTINATION) >= 2, text  # the legend and the closing advice
 
 
+@pytest.mark.asyncio
+async def test_a_probe_that_opened_no_session_fails_naming_the_host_and_why(monkeypatch):
+    """#1742: a probe that never reached the host exits non-zero, in one line.
+
+    Mutation: return the report as ``Status.Success`` whatever the survey
+    found and this host, which timed out, reads as probed.
+    """
+    from otto.host.survey.engine import Survey
+
+    async def refused_survey(host, *, user=None, scan_ports=None):
+        return Survey(own_session_failure="ssh on port 9: connection timed out")
+
+    monkeypatch.setattr("otto.host.survey.engine.run_survey", refused_survey)
+    host = _ScriptedHost(_userland(retcode=0))
+    host.id = "devbox"
+    result = await host.probe()
+
+    assert result.status is Status.Error
+    assert result.exit_code == 2
+    assert result.msg == "devbox: probe opened no session: ssh on port 9: connection timed out"
+    assert "\n" not in result.msg
+
+
 # ---------------------------------------------------------------------------
 # A pinned sudo_form, verified against sudo itself (#2276)
 # ---------------------------------------------------------------------------

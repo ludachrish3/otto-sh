@@ -2654,7 +2654,8 @@ class UserlandHost:
         ``value`` is the report (``list[str | Table | Text]``), which the CLI
         renderer prints item by item, whatever the status. ``Status.Unstable``
         (exit 3) when anything was contradicted: that is a fact about the lab
-        data a sweep across a lab SHOULD surface. Otherwise ``Status.Success``,
+        data a sweep across a lab SHOULD surface. Without contradictions, a
+        failed session open returns ``Status.Error`` (exit 2). Otherwise ``Status.Success``,
         deliberately, in every other arm: a full table, a partial one, and a
         host with no resolver at all are all ANSWERS, and none of them is this
         command failing. A non-zero exit on the last two would make a sweep
@@ -2748,6 +2749,9 @@ class UserlandHost:
             survey = await run_survey(as_host, user=user, scan_ports=scan_ports)
         contradictions = contradictions_of(verdicts) + survey_contradictions(as_host, survey)
         host_name = getattr(self, "id", None) or type(self).__name__
+        if not contradictions and survey.own_session_failure is not None:
+            msg = f"{host_name}: probe opened no session: {survey.own_session_failure}"
+            return Result(status=Status.Error, msg=msg)
         for c in contradictions:
             _probe_logger.warning("%s", c.warning(host_name))
         by_name = {v.name: v for v in verdicts}
