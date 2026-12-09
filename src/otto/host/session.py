@@ -147,7 +147,7 @@ import logging
 
 from typing_extensions import final
 
-from ..logger.mode import ExecLogContext, LogMode
+from ..logger.mode import ExecLogContext, LogMode, resolve_mode
 from ..logger.relay import log_lines
 from ..result import CommandNotRunError, CommandResult, Results
 from ..utils import ESCAPE_SEQUENCE, Status, strip_escape_sequences
@@ -167,6 +167,7 @@ from .host import (
     is_dry_run,
     refuse_declined_elevation,
     refuse_declined_match,
+    run_default_log_mode,
 )
 
 logger = logging.getLogger(__name__)
@@ -815,14 +816,17 @@ async def _log_and_ask(  # noqa: PLR0913 — each keyword is one thing the handl
     )
 
 
-def identity_fold(mode: LogMode) -> LogMode:
-    """Return *mode* unchanged: the fold of a sink that adds no standing mode of its own.
+def identity_fold(mode: LogMode | None) -> LogMode:
+    """Return *mode*, or the run's default when it is unset: a fold that adds no standing mode.
 
     A container's named sessions (``DockerContainerHost``'s session fold) and
     the ``otto login`` bridge, whose session log records every line it is
-    handed, use it.
+    handed, use it, and so does the host's default session for a mode its
+    host left unresolved: a mode set is kept, and one unset is the run's
+    (:func:`~otto.host.host.run_default_log_mode`), never ``NORMAL`` by
+    accident.
     """
-    return mode
+    return resolve_mode(mode, default=run_default_log_mode())
 
 
 def _relay_expect_read(
@@ -2361,7 +2365,7 @@ class ShellSession(ABC, _ReadHookGuard):
         await self.write_transport(data=led(lines, lines.start))
         # A raw session has no sinks of its own; the proof is a probe, unlogged
         # wherever it runs (shell_liveness.PROBE_LOG).
-        io = _SessionProxyIO(self, lambda _t, _m: None, lambda _t, _m: None, fold_log=lambda m: m)
+        io = _SessionProxyIO(self, lambda _t, _m: None, lambda _t, _m: None, fold_log=identity_fold)
         answer: _ResyncAnswer | None = None
         failure = ""
         try:
@@ -5640,7 +5644,7 @@ class HostSession:
         establishing: bool = False,
         *,
         term: "str | None" = None,
-        fold_log: "Callable[[LogMode], LogMode]",
+        fold_log: "Callable[[LogMode | None], LogMode]",
         host_name: str = "",
         host: "Host | None" = None,
     ) -> None:
@@ -5943,7 +5947,7 @@ class HostSession:
         *,
         expects: Expect | list[Expect] | None = None,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode | None = None,
         parse: Any = None,
     ) -> Results:
         """Execute one or more commands on this named session.
@@ -6023,7 +6027,7 @@ class HostSession:
         *,
         expects: list[Expect | CredentialExpect] | None,
         timeout: float,
-        log: LogMode,
+        log: LogMode | None,
         exec_input: ExecInput | None = None,
     ) -> CommandResult:
         """Log and run one command on this session: :meth:`run`'s step.
@@ -6051,7 +6055,7 @@ class HostSession:
         )
 
     def _declined_under_dry_run(
-        self, cmd: str, *, timeout: float, log: LogMode
+        self, cmd: str, *, timeout: float, log: LogMode | None
     ) -> CommandResult | None:
         """Return the decline of *cmd* under a dry run, or ``None`` when otto is not in one.
 
@@ -6092,7 +6096,7 @@ class HostSession:
         cmds: "str | ShellCommand | Sequence[str | ShellCommand]",
         expects: "Expect | list[Expect] | None",
         timeout: float,
-        log: LogMode,
+        log: LogMode | None,
     ) -> Results:
         """Announce every command in *cmds* and return one decline per command.
 
@@ -6119,7 +6123,7 @@ class HostSession:
             ]
         )
 
-    async def send(self, text: str | SecretStr, *, log: LogMode = LogMode.NORMAL) -> None:
+    async def send(self, text: str | SecretStr, *, log: LogMode | None = None) -> None:
         """Send raw text to this session's stdin.
 
         See :meth:`~otto.host.host.BaseHost.send`. Under a dry run the
@@ -6142,7 +6146,7 @@ class HostSession:
         return _host_label(self._host_name, self._host_id, self._name)
 
     def _sent_line(
-        self, text: str | SecretStr, log: LogMode = LogMode.NORMAL
+        self, text: str | SecretStr, log: LogMode | None = None
     ) -> tuple[Callable[[], None], bool]:
         """Return how a raw write of *text* is logged, and whether it is written at all.
 
@@ -6161,7 +6165,7 @@ class HostSession:
         pattern: str | re.Pattern[str],
         *,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode | None = None,
     ) -> str:
         """Wait for a pattern in this session's output. See :meth:`~otto.host.host.BaseHost.expect`.
 
@@ -6188,7 +6192,7 @@ class HostSession:
         bracketed: bool,
         expects: list[Expect] | None,
         timeout: float,
-        log: LogMode,
+        log: LogMode | None,
         ended: Callable[[int], None],
     ) -> "AppReply":
         """Type *text* to this session's application and read to its prompt or its end.
@@ -6266,7 +6270,7 @@ class HostSession:
             self._log_command,
             self._log_output,
             launch,
-            mode=self._fold_log(LogMode.NORMAL),
+            mode=self._fold_log(None),
             expects=None,
             timeout=timeout,
             exec_input=None,
@@ -6324,13 +6328,13 @@ class HostSession:
             announce=announce,
             written=written,
             wait=wait,
-            on_output=_sink_for(self._log_output, self._fold_log(LogMode.NORMAL)),
+            on_output=_sink_for(self._log_output, self._fold_log(None)),
             ended=ended,
         )
 
     def _decline_line(self, line: str, prompt: re.Pattern[str]) -> Never:
         """Announce a launch or application line a dry run will not type; refuse its prompt."""
-        _announce_dry_send(self._log_command, line + "\n", self._fold_log(LogMode.NORMAL))
+        _announce_dry_send(self._log_command, line + "\n", self._fold_log(None))
         refuse_declined_match(prompt, self._host_id, self._log_command)
 
     async def enter_frame(self, *, timeout: float | None = None) -> None:
@@ -6527,7 +6531,7 @@ class DeclinedSession(HostSession):
         host_id: str = "",
         current_user: str = "",
         *,
-        fold_log: "Callable[[LogMode], LogMode]",
+        fold_log: "Callable[[LogMode | None], LogMode]",
         host: "Host | None" = None,
         command_frame: CommandFrame | None = None,
     ) -> None:
@@ -6564,14 +6568,14 @@ class DeclinedSession(HostSession):
         *,
         expects: "Expect | list[Expect] | None" = None,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode | None = None,
         parse: Any = None,
     ) -> Results:
         """Announce each command and return one decline per command; *parse* is not applied."""
         return self._declined_results(cmds, expects, timeout, log)
 
     @override
-    async def send(self, text: str | SecretStr, *, log: LogMode = LogMode.NORMAL) -> None:
+    async def send(self, text: str | SecretStr, *, log: LogMode | None = None) -> None:
         """Announce the text and write nothing."""
         _announce_dry_send(self._log_command, text, self._fold_log(log))
 
@@ -6581,7 +6585,7 @@ class DeclinedSession(HostSession):
         pattern: str | re.Pattern[str],
         *,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode | None = None,
     ) -> str:
         """Announce the wait and refuse to invent its match.
 
@@ -6620,7 +6624,7 @@ class DeclinedSession(HostSession):
         bracketed: bool,
         expects: list[Expect] | None,
         timeout: float,
-        log: LogMode,
+        log: LogMode | None,
         ended: Callable[[int], None],
     ) -> "AppReply":
         """Announce the line and refuse to invent its prompt."""
@@ -6689,7 +6693,7 @@ class _SessionProxyIO:
         log_command: Callable[[str, LogMode], None],
         log_output: Callable[[str, LogMode], None],
         *,
-        fold_log: "Callable[[LogMode], LogMode]",
+        fold_log: "Callable[[LogMode | None], LogMode]",
     ) -> None:
         self._session = session
         self._log_command = log_command
@@ -6699,7 +6703,7 @@ class _SessionProxyIO:
         # as the session's own run would.
         self._fold_log = fold_log
 
-    async def send(self, text: str | SecretStr, *, log: LogMode = LogMode.NORMAL) -> None:
+    async def send(self, text: str | SecretStr, *, log: LogMode | None = None) -> None:
         _log_sent(self._log_command, text, self._fold_log(log))
         await self._session.send(text)
 
@@ -6708,7 +6712,7 @@ class _SessionProxyIO:
         pattern: str | re.Pattern[str],
         *,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode | None = None,
     ) -> str:
         out = await self._session.expect(pattern, timeout=timeout)
         _relay_expect_read(self._session, out, self._log_output, self._fold_log(log))
@@ -7429,7 +7433,7 @@ class SessionManager:
         name: str = "",
         log_command: Callable[[str, LogMode], None] = lambda *_: None,
         log_output: Callable[[str, LogMode], None] = lambda *_: None,
-        fold_log: "Callable[[LogMode], LogMode]",
+        fold_log: "Callable[[LogMode | None], LogMode]",
         session_factory: "Callable[[], ShellSession] | None" = None,
         named_session_factory: "Callable[[], ShellSession] | None" = None,
         named_terminal_factory: "Callable[[], ShellSession] | None" = None,
@@ -8140,7 +8144,7 @@ class SessionManager:
         failure, cancellation included, closes the session it built before
         propagating.
         """
-        sink = _sink_for((sinks or self._own_sinks())[1], LogMode.NORMAL)
+        sink = _sink_for((sinks or self._own_sinks())[1], self._fold_log(None))
         # A retry of the one-shot build on a handshake race, not a poll of
         # a state (the rule's note names it).
         # ast-grep-ignore: no-handrolled-deadline-poll
@@ -8353,7 +8357,7 @@ class SessionManager:
         cmd: str,
         expects: list[Expect | CredentialExpect] | None = None,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode | None = None,
         write_progress: Callable[[int, int], None] | None = None,
         exec_input: ExecInput | None = None,
         terminal: bool | None = None,
@@ -8428,7 +8432,7 @@ class SessionManager:
             cmd,
             log_command=self._log_command,
             log_output=self._log_output,
-            mode=log,
+            mode=identity_fold(log),
             expects=expects,
             timeout=timeout,
             exec_input=exec_input,
@@ -9199,10 +9203,10 @@ class SessionManager:
             f"at the call (exec(user=...))"
         )
 
-    async def send(self, text: str | SecretStr, *, log: LogMode = LogMode.NORMAL) -> None:
+    async def send(self, text: str | SecretStr, *, log: LogMode | None = None) -> None:
         """Send raw text to the default session, creating it if needed."""
         await self._ensure_session()
-        _log_sent(self._log_command, text, log)
+        _log_sent(self._log_command, text, identity_fold(log))
         assert self._session is not None  # noqa: S101 — internal invariant: _ensure_session() always sets _session or raises
         await self._session.send(text)
 
@@ -9211,7 +9215,7 @@ class SessionManager:
         pattern: str | re.Pattern[str],
         *,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode | None = None,
     ) -> str:
         """Wait for *pattern* in the default session's output, creating the session if needed.
 
@@ -9223,7 +9227,7 @@ class SessionManager:
         await self._ensure_session()
         assert self._session is not None  # noqa: S101 — internal invariant: _ensure_session() always sets _session or raises
         result = await self._session.expect(pattern, timeout=timeout)
-        _relay_expect_read(self._session, result, self._log_output, log)
+        _relay_expect_read(self._session, result, self._log_output, identity_fold(log))
         return result
 
     def _abandon(self) -> None:

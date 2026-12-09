@@ -648,11 +648,9 @@ def test_exec_cli_binding_markers():
     assert any(isinstance(m, typer.models.OptionInfo) for m in sudo_meta), "sudo must be an Option"
 
     # expects and log are excluded
-    from otto.logger.mode import LogMode
-
     assert "expects" in binding.excluded, "expects must be excluded"
     assert "log" in binding.excluded, "log must be excluded"
-    assert binding.excluded["log"] is LogMode.NORMAL  # default value preserved
+    assert binding.excluded["log"] is None  # default value preserved: unset, inherit
     assert binding.excluded["expects"] is None  # default value preserved
 
 

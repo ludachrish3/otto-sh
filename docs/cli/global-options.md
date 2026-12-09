@@ -15,6 +15,7 @@ The options every `otto` command takes, and where on the command line they go.
 | `--log-level` | `OTTO_LOG_LEVEL` | `INFO` | Logging level: `DEBUG`, `INFO`, `WARNING` (or `WARN`), `ERROR`, `CRITICAL` (or `CRIT`), in any case; any other value is a usage error (exit 2) |
 | `--rich-log-file / --no-rich-log-file` | `OTTO_LOG_RICH` | `--no-rich-log-file` | Rich formatting in log files |
 | `--show-time, -t` | | `False` | Show per-line timestamps on the live console (log files are always timestamped) |
+| `--show-commands` | `OTTO_SHOW_COMMANDS` | `False` | Show each host command and its output on the console and in `console.log`. Without it they are written to `verbose.log` only, unless a host or a call sets log mode `normal` — see {ref}`log-mode-knob` |
 | `--dry-run, -n` | | `False` | Validate, print what would run, and exit 0 **before the command body runs**. Never runs a command on any device — see {doc}`dry-run` |
 | `--probe` | | `False` | With `--dry-run`: open a connection to each host the command names and report reachability. A connection only — never a command |
 | `--holder USERNAME` | | current user | Check reservations as USERNAME instead of the current user |

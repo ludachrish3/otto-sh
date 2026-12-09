@@ -118,9 +118,9 @@ def test_markup_in_a_session_name_is_shown_as_written() -> None:
 def test_the_host_methods_label_only_a_named_session(logged: pytest.LogCaptureFixture) -> None:
     host = LocalHost()
     host._log_command("ls")
-    host._log_output("out")
+    host._log_output("out", LogMode.NORMAL)
     host._log_command("ls", session="aux")
-    host._log_output("a\nb", session="aux")
+    host._log_output("a\nb", LogMode.NORMAL, session="aux")
     host._log_command("ls", session="[bold]x")
     h = host.name
     assert _records(logged, host) == [
