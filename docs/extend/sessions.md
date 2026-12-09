@@ -174,6 +174,8 @@ compose the standing mode yet (it takes the call's mode, or the run's
 default); the container's own `send` and `expect` (its default session,
 called on the host) do, as every family's do.
 
+(session-log-label)=
+
 ### Which session a log line came from
 
 Each line a named session logs carries its name after the host's, so the log
