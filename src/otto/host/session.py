@@ -40,10 +40,10 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast, overload
 from pydantic import SecretStr
 from typing_extensions import Never, Self, override
 
+from ..cancel_safe import result_within
 from ..errors import OttoError
 from ..models.base import Cred
 from . import login_proxy
-from .cancel_safe import result_within
 from .command_frame import (
     _ANSI_RE,
     AshFrame,

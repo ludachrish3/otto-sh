@@ -38,6 +38,12 @@ are *derived* from results.
   given, and an aggregate with nothing failed (all ok, or only a dry run's
   declines) keeps an empty `msg`. The command line prints each failing
   command's own message once, never the derived summary on top of them.
+  {meth}`~otto.result.Results.gather` awaits commands concurrently and builds
+  its aggregate through `collect`, taking each `run()`'s entries in place, in
+  the order of its arguments:
+  `await Results.gather(host.run("a"), other.exec("b"))`. If an await raises,
+  the rest are cancelled and finish before the exception propagates
+  ({doc}`../../extend/async-patterns`).
 - {class}`~otto.result.NotRunResult` — a `CommandResult` for a command a dry
   run declined to issue. The one member of the family that is deliberately
   *not* data: reading `output` or `parsed` raises

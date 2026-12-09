@@ -611,6 +611,8 @@ depends_on = ["otto.instruction_catalog", "otto.run_context", "otto.params", "ot
 path = "otto.host"
 layer = "host"
 depends_on = [
+    # otto.cancel_safe: the bounded awaits sessions, telnet and the output codec use.
+    "otto.cancel_safe",
     "otto.logger",
     # otto._terminal: a login sizes its remote pty from the real terminal
     # (interactive_terminal_size), never from COLUMNS.
@@ -933,7 +935,7 @@ layer = "workflows"
 # (gate G6, the one sanctioned poll spelling).
 # otto.monitor.*: the lower files this module imports, each a module of its own
 # (below).
-depends_on = ["otto.host", "otto.models", "otto._webassets", "otto.result", "otto.link", "otto.filesystem", "otto.logger", "otto.console", "otto.errors", "otto.utils", "otto.fleet", "otto.run_context", "otto.lifecycle", "otto.tunnel", "otto.monitor.broadcast", "otto.monitor.errors", "otto.monitor.event_ops", "otto.monitor.events", "otto.monitor.formats", "otto.monitor.parsers", "otto.monitor.snmp", "otto.monitor.store", "otto.monitor.tls", "otto.config.scope", "otto.declared"]
+depends_on = ["otto.host", "otto.cancel_safe", "otto.models", "otto._webassets", "otto.result", "otto.link", "otto.filesystem", "otto.logger", "otto.console", "otto.errors", "otto.utils", "otto.fleet", "otto.run_context", "otto.lifecycle", "otto.tunnel", "otto.monitor.broadcast", "otto.monitor.errors", "otto.monitor.event_ops", "otto.monitor.events", "otto.monitor.formats", "otto.monitor.parsers", "otto.monitor.snmp", "otto.monitor.store", "otto.monitor.tls", "otto.config.scope", "otto.declared"]
 
 # The monitor's eleven lower files, one tach module each, at topology (spec
 # 2026-10-11 placement-and-phases §3.11). They are not one subpackage module:
@@ -1133,6 +1135,15 @@ layer = "foundation"
 depends_on = []
 
 [[modules]]
+path = "otto.cancel_safe"
+layer = "foundation"
+# A leaf: bounded awaits and gather_cancelling, imports only the stdlib. It
+# sits below otto.host (sessions, telnet, the output codec) so that
+# otto.result's Results.gather and otto.monitor's collector loops share the
+# one cancel-safe gather.
+depends_on = []
+
+[[modules]]
 path = "otto.result"
 layer = "foundation"
 # otto.errors is for CommandNotRunError's OttoError base. Like config's edge
@@ -1141,7 +1152,8 @@ layer = "foundation"
 # two peers, precisely to avoid a result->host edge -- otto.host depends on
 # otto.result, so that direction is both a runtime circular import and an
 # import cycle tach refuses.
-depends_on = ["otto.utils", "otto.errors"]
+# otto.cancel_safe: Results.gather awaits through gather_cancelling. Function-local.
+depends_on = ["otto.utils", "otto.errors", "otto.cancel_safe"]
 
 [[modules]]
 path = "otto.suite"

@@ -56,6 +56,7 @@ from pydantic import SecretStr
 from typing_extensions import Never, Self, Unpack, final, override
 
 from .. import layout
+from ..cancel_safe import cancel_until_done
 from ..logger.mode import ExecLogContext, LogMode, effective_mode
 from ..result import CommandNotRunError, CommandResult, NotRunResult, Result, Results
 from ..utils import (
@@ -74,7 +75,6 @@ from ..utils import (
 # :class:`BaseHost`'s dataclass fields and ``RuntimeOnly`` is field metadata, so
 # all must exist when the class body executes. Each is a leaf (stdlib, or
 # ``otto.errors`` for ``construction``), so none adds an edge beyond itself.
-from .cancel_safe import cancel_until_done
 from .capability_grid import UserSupport
 from .construction import RuntimeOnly
 from .identity import ROOT_LOGIN

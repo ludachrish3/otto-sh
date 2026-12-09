@@ -225,11 +225,11 @@ def _is_read_wait(wait: Wait) -> bool:
     if not wait.stack:
         return False
     inner = wait.stack[0]
-    suffix = "otto/host/cancel_safe.py".replace("/", os.sep)
+    suffix = "otto/cancel_safe.py".replace("/", os.sep)
     return (
         inner.f_code.co_filename.endswith(suffix)
         and inner.f_code.co_name == "await_within"
-        and _called_from(wait, "otto/host/cancel_safe.py", "await_within", "_read_within")
+        and _called_from(wait, "otto/cancel_safe.py", "await_within", "_read_within")
     )
 
 

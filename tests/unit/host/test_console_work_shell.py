@@ -22,8 +22,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from otto.cancel_safe import result_within
 from otto.host import login_proxy
-from otto.host.cancel_safe import result_within
 from otto.host.command_frame import (
     FRAME_CLASSES,
     BashFrame,

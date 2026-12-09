@@ -1,4 +1,4 @@
-"""Bounded awaits never drop the caller's cancellation (``otto.host.cancel_safe``).
+"""Bounded awaits never drop the caller's cancellation (``otto.cancel_safe``).
 
 On Python 3.10 and 3.11 ``asyncio.wait_for`` returns the inner result when the
 inner await finishes in the loop turn its caller is cancelled. Every case here
@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from otto.host.cancel_safe import await_within, result_within
+from otto.cancel_safe import await_within, gather_cancelling, result_within
 
 
 def _finishing_as_its_waiter_is_cancelled(
@@ -207,3 +207,126 @@ async def test_a_caller_cancelled_with_no_time_left_is_still_cancelled() -> None
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+
+
+# ── gather_cancelling: concurrent awaits that never orphan a sibling ─────────
+
+
+def _others() -> "list[asyncio.Task[Any]]":
+    return [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+
+
+@pytest.mark.asyncio
+async def test_gather_cancelling_returns_every_result_in_argument_order():
+    async def after(delay: float, value: int) -> int:
+        await asyncio.sleep(delay)
+        return value
+
+    assert await gather_cancelling([after(0.02, 1), after(0, 2), after(0.01, 3)]) == [1, 2, 3]
+
+
+@pytest.mark.asyncio
+async def test_gather_cancelling_a_failure_cancels_and_joins_every_sibling():
+    cancelled = asyncio.Event()
+
+    async def failing() -> None:
+        await asyncio.sleep(0)
+        raise RuntimeError("died")
+
+    async def forever() -> None:
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    with pytest.raises(RuntimeError, match="died"):
+        await gather_cancelling([failing(), forever()])
+    assert cancelled.is_set(), "a sibling was orphaned, not cancelled"
+    assert _others() == []
+
+
+@pytest.mark.asyncio
+async def test_gather_cancelling_the_callers_cancel_reaches_every_await():
+    reached: list[str] = []
+
+    async def loop(name: str) -> None:
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            reached.append(name)
+            raise
+
+    task = asyncio.create_task(gather_cancelling([loop("a"), loop("b")]))
+    await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert sorted(reached) == ["a", "b"]
+    assert _others() == []
+
+
+@pytest.mark.asyncio
+async def test_gather_cancelling_a_sibling_that_drops_one_cancel_is_still_stopped():
+    """One cancel is not always enough (``cancel_until_done``): it ends before the raise."""
+    ended = asyncio.Event()
+
+    async def failing() -> None:
+        await asyncio.sleep(0)
+        raise RuntimeError("died")
+
+    async def drops_one_cancel() -> None:
+        with contextlib.suppress(asyncio.CancelledError):  # dropped, as 3.10's wait_for can
+            await asyncio.sleep(3600)
+        try:
+            await asyncio.sleep(3600)
+        finally:
+            ended.set()
+
+    with pytest.raises(RuntimeError, match="died"):
+        await gather_cancelling([failing(), drops_one_cancel()])
+    assert ended.is_set()
+    assert _others() == []
+
+
+@pytest.mark.asyncio
+async def test_gather_cancelling_refuses_a_non_awaitable_before_starting_anything():
+    started: list[str] = []
+
+    async def work() -> None:
+        started.append("work")
+
+    coro = work()
+    with pytest.raises(TypeError, match="int"):
+        await gather_cancelling([coro, 42])  # ty: ignore[invalid-argument-type] — the refusal under test
+    assert started == []
+    assert coro.cr_frame is None, "the coroutine it will never run was not closed"
+    assert _others() == []
+
+
+@pytest.mark.asyncio
+async def test_gather_cancelling_a_second_cancel_during_cleanup_still_joins_every_await():
+    """The caller cancelled again while the first sibling stops: the others are joined too."""
+    stopping = asyncio.Event()
+    finished: list[str] = []
+
+    async def slow_to_stop(name: str) -> None:
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            stopping.set()
+            try:
+                await asyncio.sleep(0.03)  # its stop, which the second cancel may cut short
+            finally:
+                finished.append(name)
+            raise
+
+    task = asyncio.create_task(gather_cancelling([slow_to_stop("a"), slow_to_stop("b")]))
+    await asyncio.sleep(0.01)
+    task.cancel()
+    await stopping.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert sorted(finished) == ["a", "b"]
+    assert _others() == []

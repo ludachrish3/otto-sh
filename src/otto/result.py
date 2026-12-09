@@ -19,7 +19,7 @@ its exit code from :attr:`Result.exit_code`.
 
 import dataclasses
 import warnings
-from collections.abc import Iterator, Sequence
+from collections.abc import Awaitable, Iterator, Sequence
 from dataclasses import FrozenInstanceError, dataclass, field
 from typing import Any, ClassVar, Protocol, overload, runtime_checkable
 
@@ -662,6 +662,41 @@ class Results(Result, Sequence[CommandResult]):
         entries = list(items)
         status = next((e.status for e in entries if not e.is_ok), Status.Success)
         return cls(status=status, msg=msg or _failures_msg(entries), _entries=entries)
+
+    @classmethod
+    async def gather(cls, *awaitables: "Awaitable[CommandResult | Results]") -> "Results":
+        """Await *awaitables* concurrently and aggregate their results with :meth:`collect`.
+
+        Each await gives a :class:`CommandResult` or a :class:`Results` (what
+        ``run()`` returns), whose entries are taken in place. Entries keep the
+        order of the arguments, not the order the awaits finished in::
+
+            res = await Results.gather(host.run("a"), other.run(["b", "c"]))
+            # res: a's result, then b's and c's
+
+        An exception from any await propagates once every other await has
+        been cancelled and has finished, so none is left running
+        (``otto.cancel_safe.gather_cancelling``).
+
+        Raises:
+            TypeError: an argument is not awaitable (nothing is started), or an
+                await gave something other than a ``CommandResult`` or a
+                ``Results``.
+        """
+        from otto.cancel_safe import gather_cancelling  # asyncio stays off this module's import
+
+        entries: list[CommandResult] = []
+        for given in await gather_cancelling(awaitables):
+            if isinstance(given, Results):
+                entries.extend(given)
+            elif isinstance(given, CommandResult):
+                entries.append(given)
+            else:
+                raise TypeError(
+                    "Results.gather takes awaits that give a CommandResult or a Results; "
+                    f"one gave {type(given).__name__}: {ellipsize(repr(given), _SUMMARY_VALUE_CAP)}"
+                )
+        return cls.collect(items=entries)
 
     @override
     @property

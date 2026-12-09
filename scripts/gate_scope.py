@@ -229,6 +229,19 @@ UNIT_TREES = {
         "tests/unit/test_kmodcov_export.py",
         "tests/unit/cov/test_embedded_gcov_export.py",
     ],
+    # The bounded awaits under every session, and the cancelling gather the monitor
+    # and Results.gather share: it was otto.host's until it moved below otto.result,
+    # so it keeps the host trees and adds its own module and the two new users.
+    "cancel_safe": [
+        "tests/unit/test_cancel_safe.py",
+        "tests/unit/host",
+        "tests/unit/host_record",
+        "tests/unit/monitor",
+        "tests/unit/result",
+        "tests/integration/host",
+        "tests/e2e/host",
+        "tests/e2e/console",
+    ],
     "monitor": [
         "tests/unit/monitor",
         "tests/e2e/monitor",
