@@ -206,6 +206,48 @@ def test_verb_field_default_used_when_flag_omitted(monkeypatch):
     assert seen["options"][0].count == 7
 
 
+_FACTORY_SPELLINGS = pytest.mark.parametrize(
+    "factory_field",
+    [
+        pytest.param(lambda: dataclasses.field(default_factory=list), id="dataclasses.field"),
+        pytest.param(lambda: pydantic.Field(default_factory=list), id="pydantic.Field"),
+    ],
+)
+
+
+@_FACTORY_SPELLINGS
+def test_a_default_factory_field_is_an_optional_flag(factory_field):
+    """Both ``default_factory`` spellings default the flag to a fresh value (#1378).
+
+    One rule, ``_field_default``, decides it for both: neither is a required
+    option, and each signature built gets a new list.
+    """
+    from otto.params import options_params
+
+    @options
+    class _FactoryOpts:
+        tags: Annotated[list[str], typer.Option()] = factory_field()
+
+    (first,), (second,) = options_params(_FactoryOpts), options_params(_FactoryOpts)
+    assert first.default == []
+    assert first.default is not second.default
+
+
+@_FACTORY_SPELLINGS
+def test_verb_default_factory_used_when_flag_omitted(monkeypatch, factory_field):
+    """``otto test`` without ``--tags`` runs, with the factory's value (#1378)."""
+
+    @options
+    class _FactoryOpts:
+        tags: Annotated[list[str], typer.Option()] = factory_field()
+
+    register_options(_FactoryOpts, verbs=["test"])
+    seen = _capture_options(monkeypatch)
+    result = _invoke_test(["test_x"])  # no --tags
+    assert result.exit_code == 0, result.output
+    assert seen["options"][0].tags == []
+
+
 def test_verb_plain_dataclass_options_still_work(monkeypatch):
     """A plain @dataclass options class (no validation) still runs."""
     from dataclasses import dataclass
