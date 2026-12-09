@@ -21,8 +21,8 @@ import logging
 import os
 import shlex
 import tempfile
-from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Callable, Generator, Mapping, Sequence
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -390,6 +390,23 @@ def _files_fact(units: "list[_ProjectUnit]") -> "dict[str, str]":
     }
 
 
+@contextmanager
+def _adapter_scratch_dir() -> "Generator[str]":
+    """Yield a fresh per-render ``scratch_dir``; remove it on exit if still empty.
+
+    An adapter may generate a file here and reference it from the text it
+    returns, so a directory an adapter wrote into has to outlive the render.
+    One left empty is removed: adapters run only inside the render, so
+    nothing writes there after it (#1803).
+    """
+    scratch_dir = tempfile.mkdtemp(prefix="otto-adapter-")
+    try:
+        yield scratch_dir
+    finally:
+        with suppress(OSError):  # not empty: an adapter wrote there
+            Path(scratch_dir).rmdir()
+
+
 def _plan_host(
     *,
     selection: Selection,
@@ -416,68 +433,67 @@ def _plan_host(
     """
     units = _units(frags)
     files_fact = _files_fact(units)
-    # Not cleaned up on purpose: an adapter may generate a file here and
-    # reference it from the text it returns, so the directory has to outlive
-    # this call. It lives under the OS temp dir and is per-invocation.
-    scratch_dir = tempfile.mkdtemp(prefix="otto-adapter-")
-    facts = build_facts(
-        selection,
-        lab,
-        compose_project=compose_project,
-        parent_id=host_id,
-        files=files_fact,
-        scratch_dir=scratch_dir,
-    )
-
-    assembly = assemble_env(frags, facts, pass_env_source=os.environ)
-    if assembly.missing_pass_env:
-        logger.warning(
-            f"[docker] use-case {use_case!r} on {host_id}: pass_env names "
-            f"{assembly.missing_pass_env} are not set in this shell; they are "
-            f"absent from the deployment's environment"
+    with _adapter_scratch_dir() as scratch_dir:
+        facts = build_facts(
+            selection,
+            lab,
+            compose_project=compose_project,
+            parent_id=host_id,
+            files=files_fact,
+            scratch_dir=scratch_dir,
         )
-    env: "dict[str, str]" = dict(assembly.env)
 
-    results: "dict[str, AdapterResult]" = {}
-    for unit in units:
-        adapter = adapter_for(unit.project.name, use_case)
-        if adapter is None:
-            continue
-        # A per-project view: an adapter may only see the files it is
-        # responsible for rendering, never a peer project's (spec §7). Handing
-        # over the union would invite a project to render another's compose file
-        # and make the merge order decide who won. Each adapter gets its own deep
-        # copy, so one adapter cannot change what the next one sees.
-        project_facts: dict[str, object] = copy.deepcopy(dict(facts))
-        project_facts["files"] = {h: files_fact[h] for h in unit.handles}
-        result = adapter(project_facts)
-        results[unit.project.name] = result
-        env.update(result.env)
-
-    for path in env_files or ():
-        env.update(_env_file_pairs(Path(path)))
-    env.update(caller_env or {})
-
-    rendered: "list[ComposeFileToStage]" = []
-    extra: "dict[str, str]" = {}
-    for unit in units:
-        result = results.get(unit.project.name)
-        for name, text in (result.extra_files if result else {}).items():
-            if name in extra and extra[name] != text:
-                logger.warning(
-                    f"[docker] two adapters generated different content for "
-                    f"extra file {name!r}; {unit.project.name}'s wins. They share one "
-                    f"staging dir, so give the sidecars distinct relative names."
-                )
-            extra[name] = text
-        for handle in unit.handles:
-            entry = _compose_entry(unit.project, handle)
-            override = result.files.get(handle) if result else None
-            text = override if override is not None else entry.path.read_text()
-            rendered.append(
-                ComposeFileToStage(handle=handle, text=text, source_dir=entry.path.parent)
+        assembly = assemble_env(frags, facts, pass_env_source=os.environ)
+        if assembly.missing_pass_env:
+            logger.warning(
+                f"[docker] use-case {use_case!r} on {host_id}: pass_env names "
+                f"{assembly.missing_pass_env} are not set in this shell; they are "
+                f"absent from the deployment's environment"
             )
-    return _HostPlan(env=env, files=rendered, extra_files=extra, launcher_text=_launcher_text(env))
+        env: "dict[str, str]" = dict(assembly.env)
+
+        results: "dict[str, AdapterResult]" = {}
+        for unit in units:
+            adapter = adapter_for(unit.project.name, use_case)
+            if adapter is None:
+                continue
+            # A per-project view: an adapter may only see the files it is
+            # responsible for rendering, never a peer project's (spec §7). Handing
+            # over the union would invite a project to render another's compose file
+            # and make the merge order decide who won. Each adapter gets its own deep
+            # copy, so one adapter cannot change what the next one sees.
+            project_facts: dict[str, object] = copy.deepcopy(dict(facts))
+            project_facts["files"] = {h: files_fact[h] for h in unit.handles}
+            result = adapter(project_facts)
+            results[unit.project.name] = result
+            env.update(result.env)
+
+        for path in env_files or ():
+            env.update(_env_file_pairs(Path(path)))
+        env.update(caller_env or {})
+
+        rendered: "list[ComposeFileToStage]" = []
+        extra: "dict[str, str]" = {}
+        for unit in units:
+            result = results.get(unit.project.name)
+            for name, text in (result.extra_files if result else {}).items():
+                if name in extra and extra[name] != text:
+                    logger.warning(
+                        f"[docker] two adapters generated different content for "
+                        f"extra file {name!r}; {unit.project.name}'s wins. They share one "
+                        f"staging dir, so give the sidecars distinct relative names."
+                    )
+                extra[name] = text
+            for handle in unit.handles:
+                entry = _compose_entry(unit.project, handle)
+                override = result.files.get(handle) if result else None
+                text = override if override is not None else entry.path.read_text()
+                rendered.append(
+                    ComposeFileToStage(handle=handle, text=text, source_dir=entry.path.parent)
+                )
+        return _HostPlan(
+            env=env, files=rendered, extra_files=extra, launcher_text=_launcher_text(env)
+        )
 
 
 def _launcher_text(env: "Mapping[str, str]") -> str:
