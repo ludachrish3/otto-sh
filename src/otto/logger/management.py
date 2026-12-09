@@ -61,9 +61,11 @@ from .formatters import (
     display_text,
     format_log_time,
 )
+from .levels import full_level_name
 
 if TYPE_CHECKING:
     from rich.console import ConsoleRenderable
+    from rich.text import Text
 
 # Max wall-clock seconds ``remove_old_logs`` may spend scanning per call — a
 # safety valve against stat storms on large/slow (e.g. NFS) trees; a backlog
@@ -1096,6 +1098,19 @@ class _ConsoleHandler(RichHandler):
     before the file sinks exist (when this handler hangs on root directly and
     still sees a live ``exc_info``), takes the stock path.
     """
+
+    @override
+    def get_level_text(self, record: LogRecord) -> "Text":
+        """Print the level as logged (``WARN``) in its full level's console style.
+
+        Rich looks the style up by ``record.levelname``, and its theme has
+        ``logging.level.warning`` but no entry for otto's aliases, so ``WARN``
+        and ``CRIT`` would print unstyled.
+        """
+        from rich.text import Text
+
+        style = full_level_name(record.levelno, record.levelname).lower()
+        return Text.styled(record.levelname.ljust(8), f"logging.level.{style}")
 
     @override
     def render_message(self, record: LogRecord, message: str) -> "ConsoleRenderable":

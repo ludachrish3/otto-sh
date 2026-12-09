@@ -44,6 +44,20 @@ _STDLIB_LEVELS: dict[str, int] = {
 
 _ALL_LEVELS: dict[str, int] = {**_STDLIB_LEVELS, **LEVEL_ALIASES}
 
+_STDLIB_NAME_BY_LEVEL: dict[int, str] = {level: name for name, level in _STDLIB_LEVELS.items()}
+
+
+def full_level_name(levelno: int, levelname: str) -> str:
+    """Return the stdlib's own name for *levelno* (``WARNING`` for ``WARN``), else *levelname*.
+
+    For a lookup keyed by the stdlib's names, such as Rich's
+    ``logging.level.warning`` console style, which has no entry for an alias
+    in :data:`LEVEL_ALIASES`. A level the stdlib does not define keeps the
+    name it was logged under.
+    """
+    return _STDLIB_NAME_BY_LEVEL.get(levelno, levelname)
+
+
 LEVEL_NAMES: list[str] = sorted(
     _ALL_LEVELS, key=lambda name: (_ALL_LEVELS[name], name not in _STDLIB_LEVELS)
 )
