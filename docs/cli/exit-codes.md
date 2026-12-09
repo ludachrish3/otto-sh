@@ -21,7 +21,8 @@ pytest or a plugin, is reported as 2). The rule is under
 [Repeating a test](test/index.md#repeating-a-test).
 
 `otto host <id> probe` exits 3 when the lab data declares something the
-device shows cannot work, and prints its whole report first. The rule is
+device shows cannot work, and prints its whole report first. If the session
+fails to open without contradicting a declaration, it exits 2. The rule is
 under {ref}`probe-exit-code`.
 
 Commands that run something on a host are ssh-like instead: they exit with the
