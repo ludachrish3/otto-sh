@@ -221,7 +221,7 @@ id = "session-setup-test1"
 labless = false
 project = "getting-started"
 timeout = 300
-argv = ["{otto}", "--lab", "unix", "host", "test1", "exec", "echo $APP_ENV"]
+argv = ["{otto}", "--show-commands", "--lab", "unix", "host", "test1", "exec", "echo $APP_ENV"]
 redact = [
     ["__OTTO_[0-9a-f]+_", "__OTTO_<session>_"],
     ["\\d{8}_\\d{6}_\\d{3}_exec", "<run>_exec"],
@@ -232,7 +232,7 @@ id = "session-setup-pyrepl"
 labless = false
 project = "getting-started"
 timeout = 300
-argv = ["{otto}", "--lab", "pyrepl", "host", "test1-py", "exec", "1 + 1"]
+argv = ["{otto}", "--show-commands", "--lab", "pyrepl", "host", "test1-py", "exec", "1 + 1"]
 redact = [
     ["__OTTO_[0-9a-f]+_", "__OTTO_<session>_"],
     ["\\d{8}_\\d{6}_\\d{3}_exec", "<run>_exec"],
@@ -243,7 +243,7 @@ id = "session-setup-zephyr37-lfs"
 labless = false
 project = "getting-started"
 timeout = 300
-argv = ["{otto}", "--lab", "embedded", "host", "zephyr37-lfs", "exec", "kernel version"]
+argv = ["{otto}", "--show-commands", "--lab", "embedded", "host", "zephyr37-lfs", "exec", "kernel version"]
 # The native_posix QEMU instance's peer socket binds an ephemeral port that
 # varies every run. This is the only capture with a raw ANSI escape byte in
 # its output (the device shell's own colorized prompt) rather than a textual
