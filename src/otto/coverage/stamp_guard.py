@@ -16,7 +16,7 @@ binary's pointer width and byte order from its ELF header.
 from pathlib import Path
 
 from ..errors import OttoError
-from ..host.gcovformat import info_stamps, parse_header
+from ..host.gcovformat import header_or_why, info_stamps
 from .objects import elf_ident
 
 
@@ -65,9 +65,9 @@ def verify_stamps(binary: Path, gcno_dir: Path, *, shown_as: Path | None = None)
         raise StampError(f"{gcno_dir}: no .gcno file under it")
     verified = []
     for path in notes:
-        header = parse_header(_read(path, "notes file"))
-        if header is None or not header.notes or header.stamp is None:
-            raise StampError(f"{path}: not a readable gcov notes file")
+        header = header_or_why(_read(path, "notes file"), notes=True)
+        if isinstance(header, str):
+            raise StampError(f"{path}: not a readable gcov notes file: {header}")
         stamps = info_stamps(
             image, header.version, pointer_bits=ident.pointer_bits, big_endian=ident.big_endian
         )

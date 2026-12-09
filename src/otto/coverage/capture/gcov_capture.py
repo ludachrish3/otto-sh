@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 from ...host.toolchain_discovery import gcov_argv, gcov_help_argv, gcov_help_capabilities
 from ..errors import CaptureFailedError, CoverageDataMismatchError, CoverageToolVersionError
-from ..merge.gcovfile import gcno_functions, gcno_sources, incompatibility
+from ..merge.gcovfile import gcno_functions_or_why, gcno_sources, incompatibility
 from ..merge.tracefile import SourceRecord, merge_records, write_info
 from .gcov_intermediate import intermediate_source_names, parse_intermediate_reports
 from .gcov_json import json_source_names, parse_json, split_documents
@@ -373,9 +373,11 @@ def _parse_files(run: _Run, form: GcovForm, notes: Path, base: str) -> dict[str,
     texts = _texts(run)
     if form is GcovForm.INTERMEDIATE:
         return parse_intermediate_reports(texts, base)
-    functions = gcno_functions(notes)
-    if functions is None:
-        run.fail(CaptureFailedError, f"gcov failed: the notes file {notes} cannot be read")
+    functions = gcno_functions_or_why(notes)
+    if isinstance(functions, str):
+        run.fail(
+            CaptureFailedError, f"gcov failed: the notes file {notes} cannot be read: {functions}"
+        )
     return parse_text(texts, functions, base)
 
 

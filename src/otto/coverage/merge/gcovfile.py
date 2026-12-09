@@ -21,9 +21,10 @@ from ...host.gcovformat import (
     PLACEHOLDER_CWDS,
     GcovHeader,
     Layout,
+    header_or_why,
     is_llvm_stamp,
     layout_for,
-    notes_preamble,
+    notes_preamble_or_why,
     parse_header,
 )
 from ...host.gcovformat import function_records as walk_function_records
@@ -35,11 +36,10 @@ _TAG_FUNCTION = 0x01000000
 _TAG_LINES = 0x01450000
 
 
-def read_header(path: Path) -> bytes | None:
-    """Return the 12-byte gcov header (magic, version, stamp), or ``None`` for a shorter file."""
+def read_header(path: Path) -> bytes:
+    """Return the first 12 bytes of *path*, the gcov header (magic, version, stamp), or fewer."""
     with path.open("rb") as f:
-        header = f.read(_HEADER_LEN)
-    return header if len(header) == _HEADER_LEN else None
+        return f.read(_HEADER_LEN)
 
 
 def _records(data: bytes, layout: Layout | None) -> set[tuple[int, ...]] | None:
@@ -70,15 +70,12 @@ def _compared_headers(gcda: Path, gcno: Path) -> str | GcovHeader:
     build's pair (notes in the build host's order, data in the target's)
     compares equal when version and stamp are.
     """
-    data_raw = read_header(gcda)
-    notes_raw = read_header(gcno)
-    if data_raw is None or notes_raw is None:
-        return f"{gcda}: header too short to read (data or notes file {gcno})"
-    data, notes = parse_header(data_raw), parse_header(notes_raw)
-    if data is None or data.notes:
-        return f"{gcda}: not a gcov data file (notes file {gcno})"
-    if notes is None or not notes.notes:
-        return f"{gcda}: notes file {gcno} is not a gcov notes file"
+    data = header_or_why(read_header(gcda), notes=False)
+    if isinstance(data, str):
+        return f"{gcda}: {data} (notes file {gcno})"
+    notes = header_or_why(read_header(gcno), notes=True)
+    if isinstance(notes, str):
+        return f"{gcda}: notes file {gcno}: {notes}"
     if notes.version != data.version:
         return (
             f"{gcda}: format version {data.version} does not match notes file "
@@ -192,42 +189,67 @@ class _NotesWalk:
     names: list[_NotesName]
 
 
-def _walk_notes(path: Path) -> _NotesWalk | None:
-    """Walk the records of notes file *path*; ``None`` for a file this reader does not know.
+def _notes_header(data: bytes) -> "tuple[GcovHeader, Layout] | str":
+    """Return the header of notes *data* and the layout its version names, or why there is none."""
+    header = header_or_why(data, notes=True)
+    if isinstance(header, str):
+        return header
+    layout = layout_for(header.version)
+    if layout is None:
+        why = f"version {header.version} has no record layout this reader knows"
+        return f"{header.describe()}: {why}"
+    if layout is LLVM_402:
+        return f"{header.describe()}: LLVM's 402* notes are not read by this reader"
+    return header, layout
+
+
+def _walk_notes(path: Path) -> _NotesWalk | str:
+    """Walk the records of notes file *path*, or say why this reader cannot.
 
     Each function record yields its source with the function (name, source,
     start line, the first of the layout's location words); each lines record
-    yields every source name it holds. A big-endian target's notes walk in
-    their own byte order, as the header shows it.
+    yields every source name it holds. Words are read in the byte order the
+    header shows. A refusal past the header names the file's kind, version
+    and byte order, and the offsets and lengths it met: a record that
+    overruns the file by a few bytes was cut short, one that overruns it by
+    far was read in the wrong layout or byte order.
     """
     try:
         data = path.read_bytes()
-    except OSError:
-        return None
-    header = parse_header(data)
-    if header is None or not header.notes:
-        return None
-    layout = layout_for(header.version)
-    if layout is None or layout is LLVM_402:
-        return None
-    preamble = notes_preamble(data, header, layout)
-    if preamble is None:
-        return None
+    except OSError as e:
+        return f"it cannot be opened: {e.strerror or e}"
+    known = _notes_header(data)
+    if isinstance(known, str):
+        return known
+    header, layout = known
+    label = header.describe()
+    preamble = notes_preamble_or_why(data, header, layout)
+    if isinstance(preamble, str):
+        return f"{label}: {preamble}"
     cwd = None if preamble.cwd in PLACEHOLDER_CWDS else preamble.cwd
     r = _Reader(data, byte_lengths=layout.byte_lengths, order=header.order)
     r.pos = preamble.end
     names: list[_NotesName] = []
+    start = tag = end = 0
     try:
         while r.pos < len(data):
             r.limit = len(data)
+            start = r.pos
             if r.pos + _RECORD_HEAD_LEN > len(data):
-                return None  # a trailing partial tag/length
+                rest = len(data) - r.pos
+                return (
+                    f"{label}: the {rest} bytes after the last whole record, at byte "
+                    f"{start}, are too few for a record's tag and length"
+                )
             tag, length = r.u32(), r.u32()
             if tag == 0:
                 break
             end = r.pos + (length if layout.byte_lengths else length * _WORD)
             if end > len(data):
-                return None
+                return (
+                    f"{label}: the record at byte {start} (tag {tag:#010x}) ends at byte "
+                    f"{end}, past the file's {len(data)} bytes"
+                )
             r.limit = end  # field reads cannot run into the next record
             if tag == _TAG_FUNCTION:
                 for _ in range(layout.announce_words):
@@ -250,15 +272,18 @@ def _walk_notes(path: Path) -> _NotesWalk | None:
                             break
                         names.append(_NotesName(name, None))
                 if not terminated:
-                    return None  # a lines record must end with an empty name
+                    return f"{label}: the lines record at byte {start} ends without its empty name"
             r.pos = end
     except ValueError:
-        return None
+        return (
+            f"{label}: a field of the record at byte {start} (tag {tag:#010x}) runs past "
+            f"the record's end at byte {end}"
+        )
     return _NotesWalk(cwd=cwd, names=names)
 
 
-def gcno_sources(path: Path) -> GcnoSources | None:
-    """Return every source name *path* records, or ``None`` for a file this reader does not know.
+def gcno_sources_or_why(path: Path) -> "GcnoSources | str":
+    """Return every source name *path* records, or why this reader cannot read it.
 
     Function records name the file each function lives in; line records name
     every file a block's lines come from, headers included. A recorded cwd of
@@ -266,10 +291,30 @@ def gcno_sources(path: Path) -> GcnoSources | None:
     forced to a gcc tag ``""``) and reads as ``None``, as no cwd at all does.
     """
     walk = _walk_notes(path)
-    if walk is None:
-        return None
+    if isinstance(walk, str):
+        return walk
     names = dict.fromkeys(entry.source for entry in walk.names)
     return GcnoSources(cwd=walk.cwd, names=[n for n in names if n])
+
+
+def gcno_sources(path: Path) -> GcnoSources | None:
+    """Return every source name *path* records, or ``None`` for a file this reader does not know.
+
+    :func:`gcno_sources_or_why` without the reason.
+    """
+    got = gcno_sources_or_why(path)
+    return None if isinstance(got, str) else got
+
+
+def gcno_functions_or_why(path: Path) -> "list[GcnoFunction] | str":
+    """Return every function *path* records, in file order, or why this reader cannot read it.
+
+    The reason is exactly :func:`gcno_sources_or_why`'s: they share one walk.
+    """
+    walk = _walk_notes(path)
+    if isinstance(walk, str):
+        return walk
+    return [entry.function for entry in walk.names if entry.function is not None]
 
 
 def gcno_functions(path: Path) -> list[GcnoFunction] | None:
@@ -278,7 +323,5 @@ def gcno_functions(path: Path) -> list[GcnoFunction] | None:
     ``None`` exactly where :func:`gcno_sources` is ``None``: a file this
     reader does not know or that does not walk cleanly.
     """
-    walk = _walk_notes(path)
-    if walk is None:
-        return None
-    return [entry.function for entry in walk.names if entry.function is not None]
+    got = gcno_functions_or_why(path)
+    return None if isinstance(got, str) else got
