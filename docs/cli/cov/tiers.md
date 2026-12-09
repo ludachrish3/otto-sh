@@ -317,7 +317,14 @@ keeps are not listed here; only the per-directory `keep` lines above name them.
   notes that share only the file name, or several equally close notes that
   differ. Nothing from that object is kept.
 - Notes that otto cannot read as notes, or that record no source names.
-  Nothing is kept from them.
+  Nothing is kept from them. The line for a notes file otto cannot read
+  says why: it cannot be opened, it is shorter than a gcov header, its first
+  four bytes are not a gcov magic, it is a data file, it ends before its
+  build stamp, or its version has no record layout otto knows. Past the
+  header, the reason names the file's version and byte order
+  (`notes B33*, big-endian`) and the offsets and lengths otto met. A file cut
+  short overruns its size by a few bytes; a length far larger than the file
+  means otto read the file in the wrong layout or byte order.
 - A source name the notes record that is not a project file. Either it
   resolves to a file outside the project root, or the path otto looked it up
   as does not end with the path of any file under the root. The line names
@@ -328,6 +335,7 @@ keeps are not listed here; only the per-directory `keep` lines above name them.
 ```text
 unit: product core: no notes for object /build/src/net/io.c, so nothing from it is kept: no io.c.gcno beside it and none named so under /work/proj
 unit: /work/proj/build/src/core/empty.c.gcno records no source names; no sources from it
+unit: /work/proj/build/src/core/cut.c.gcno cannot be read as notes: notes B33*, big-endian: the record at byte 96 (tag 0x01450000) ends at byte 131, past the file's 120 bytes; no sources from it
 unit: product core: drop /usr/include/stdio.h, named by /work/proj/build/src/core/add.c.gcno: it is /usr/include/stdio.h, outside the project root /work/proj
 unit: product core: drop table.c, named by /work/proj/build/src/core/table.c.gcno: /build/gen/table.c does not end with the path of any file under the project root /work/proj; files named like it: /work/proj/src/table.c
 ```

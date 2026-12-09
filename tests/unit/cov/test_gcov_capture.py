@@ -324,6 +324,24 @@ sys.stderr.write("Cannot open source file ../src/a.c\\n")
 
 
 @pytest.mark.asyncio
+async def test_classic_report_against_unreadable_notes_says_why(tmp_path):
+    # classic text is matched against the notes' functions; notes whose version
+    # no layout covers cannot be walked, and the failure says why and in which order
+    body = """
+for d in data:
+    open("a.c.gcov", "w").write("        -:    0:Source:../src/a.c\\n        1:    1:x\\n")
+"""
+    capture, _ = _capture(tmp_path, body, fixture="gcc-4.8.5")
+    pairs = [_pair(tmp_path, "obj/a")]  # both files store the version "*33B"
+    with pytest.raises(CaptureFailedError) as e:
+        await capture.capture_pairs(pairs, tmp_path / "stage", tmp_path / "out.info")
+    assert (
+        f"the notes file {tmp_path / 'stage/obj/a.gcno'} cannot be read: "
+        "notes *33B, little-endian: version *33B has no record layout this reader knows"
+    ) in str(e.value)
+
+
+@pytest.mark.asyncio
 async def test_one_deadline_covers_every_process(tmp_path, monkeypatch):
     monkeypatch.setattr(gcov_capture, "CAPTURE_TIMEOUT_S", 0.5)
     capture, _ = _capture(tmp_path, "import time\ntime.sleep(0.3)\n" + _INTERMEDIATE_BODY)

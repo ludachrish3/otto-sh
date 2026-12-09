@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 from ..layout import product_label
 from .capture.gcov_run import source_base
-from .merge.gcovfile import gcno_sources
+from .merge.gcovfile import gcno_sources_or_why
 from .merge.tracefile import open_info, write_info_text
 from .objects import ObjectList, ObjectListCache, Unavailable
 from .pairing import GcnoIndex, notes_or_why, shortlist
@@ -91,9 +91,9 @@ def gcno_named_sources(gcno: Path, project_root: Path, resolver: SourceResolver)
     ``drops``, for the caller to log once with its own context. Notes that
     cannot be read, or that record no source names, are logged here at DEBUG.
     """
-    got = gcno_sources(gcno)
-    if got is None:
-        logger.debug("unit: %s is not a notes file this reader knows; no sources from it", gcno)
+    got = gcno_sources_or_why(gcno)
+    if isinstance(got, str):
+        logger.debug("unit: %s cannot be read as notes: %s; no sources from it", gcno, got)
         return NamedSources(project=[], external=[], readable=False)
     if not got.names:
         logger.debug("unit: %s records no source names; no sources from it", gcno)

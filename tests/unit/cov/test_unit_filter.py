@@ -584,6 +584,11 @@ def test_unreadable_notes_are_counted_in_the_nothing_kept_line(tmp_path, caplog)
     root = _project(tmp_path)
     objects = _objects(root, b"junk")
     assert _source_set(root, objects, caplog) == set()
+    notes = root / "build/src/core/o0.c.gcno"
+    assert (
+        f"unit: {notes} cannot be read as notes: it is 4 bytes, shorter than a gcov header; "
+        "no sources from it"
+    ) in [r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG]
     assert "(1 not readable as notes, 0 recording no source names, 0 naming no file" in (
         _info(caplog)
     )

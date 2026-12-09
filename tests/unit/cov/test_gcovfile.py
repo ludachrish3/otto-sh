@@ -11,7 +11,9 @@ from otto.coverage.merge.gcovfile import (
     GcnoFunction,
     GcnoSources,
     gcno_functions,
+    gcno_functions_or_why,
     gcno_sources,
+    gcno_sources_or_why,
     incompatibility,
     read_header,
 )
@@ -31,12 +33,19 @@ DATA = Path(__file__).parent / "data"
 
 MAGIC_GCDA = b"adcg"
 MAGIC_GCNO = b"oncg"
+NOTES_HINT = "(notes start oncg when written little-endian, gcno when written big-endian)"
+DATA_HINT = "(data start adcg when written little-endian, gcda when written big-endian)"
 
 
-def _assert_unreadable(p: Path) -> None:
-    """Both notes readers refuse *p*: they share one walk."""
+def _assert_unreadable(p: Path) -> str:
+    """Both notes readers refuse *p*, they share one walk, and it says why; return the why."""
     assert gcno_sources(p) is None
     assert gcno_functions(p) is None
+    why = gcno_sources_or_why(p)
+    assert isinstance(why, str), why
+    assert why
+    assert gcno_functions_or_why(p) == why
+    return why
 
 
 def _gcov(path: Path, magic: bytes, version: bytes, stamp: int, funcs=()) -> Path:
@@ -47,10 +56,10 @@ def _gcov(path: Path, magic: bytes, version: bytes, stamp: int, funcs=()) -> Pat
     return path
 
 
-def test_read_header_short_file_is_none(tmp_path):
+def test_read_header_of_a_short_file_is_what_it_holds(tmp_path):
     p = tmp_path / "x.gcda"
     p.write_bytes(b"abc")
-    assert read_header(p) is None
+    assert read_header(p) == b"abc"
 
 
 def test_matching_stamp_is_compatible(tmp_path):
@@ -111,7 +120,9 @@ def test_a_header_with_no_gcov_magic_is_named(tmp_path):
     a = tmp_path / "a.gcda"
     a.write_bytes(b"junkB33*" + struct.pack("<I", 7))
     n = _gcov(tmp_path / "a.gcno", MAGIC_GCNO, b"B33*", 7)
-    assert incompatibility(a, n) == f"{a}: not a gcov data file (notes file {n})"
+    assert incompatibility(a, n) == (
+        f"{a}: its first 4 bytes b'junk' are not a gcov magic {DATA_HINT} (notes file {n})"
+    )
 
 
 def test_version_mismatch_is_named(tmp_path):
@@ -130,7 +141,17 @@ def test_short_data_header_is_named(tmp_path):
     a = tmp_path / "a.gcda"
     a.write_bytes(b"adcgB33*")
     n = _gcov(tmp_path / "a.gcno", MAGIC_GCNO, b"B33*", 7)
-    assert "header too short" in incompatibility(a, n)
+    assert incompatibility(a, n) == (
+        f"{a}: data *33B, little-endian: it ends before its build stamp (notes file {n})"
+    )
+
+
+def test_a_notes_file_that_is_no_notes_is_named_with_why(tmp_path):
+    a = _gcov(tmp_path / "a.gcda", MAGIC_GCDA, b"B33*", 7)
+    n = _gcov(tmp_path / "a.gcno", MAGIC_GCDA, b"B33*", 7)
+    assert incompatibility(a, n) == (
+        f"{a}: notes file {n}: it is a data (.gcda) file, not notes (data *33B, little-endian)"
+    )
 
 
 def test_synthetic_clang_names(tmp_path):
@@ -148,7 +169,11 @@ def test_synthetic_gcc13_names_and_cwd(tmp_path):
 def test_truncated_file_is_none(tmp_path):
     p = tmp_path / "a.gcno"
     p.write_bytes(gcc13_gcno("/work", ["/work/src/a.c"])[:-9])
-    _assert_unreadable(p)
+    # a cut file overruns its size by a few bytes
+    assert _assert_unreadable(p) == (
+        "notes B33*, little-endian: the record at byte 30 (tag 0x01000000) ends at byte 97, "
+        "past the file's 88 bytes"
+    )
 
 
 def test_function_fields_overrunning_their_record_is_none(tmp_path):
@@ -159,13 +184,20 @@ def test_function_fields_overrunning_their_record_is_none(tmp_path):
     struct.pack_into("<I", bad, tag_at + 4, 8)  # length 8 bytes: ident..cfg only partly
     p = tmp_path / "a.gcno"
     p.write_bytes(bytes(bad))
-    _assert_unreadable(p)
+    assert _assert_unreadable(p) == (
+        "notes B33*, little-endian: a field of the record at byte 30 (tag 0x01000000) runs "
+        "past the record's end at byte 46"
+    )
 
 
 def test_trailing_partial_record_header_is_none(tmp_path):
     p = tmp_path / "a.gcno"
     p.write_bytes(gcc13_gcno("/work", ["/work/src/a.c"]) + b"\x00\x00\x00\x01\x05")
-    _assert_unreadable(p)
+    # bytes after the last record are not a cut file: the reason says what is there
+    assert _assert_unreadable(p) == (
+        "notes B33*, little-endian: the 5 bytes after the last whole record, at byte 97, "
+        "are too few for a record's tag and length"
+    )
 
 
 def test_clang_function_missing_its_line_word_is_none(tmp_path):
@@ -189,7 +221,9 @@ def test_lines_record_without_terminator_is_none(tmp_path):
     )
     p = tmp_path / "a.gcno"
     p.write_bytes(data)
-    _assert_unreadable(p)
+    assert _assert_unreadable(p) == (
+        "notes 408*, little-endian: the lines record at byte 12 ends without its empty name"
+    )
 
 
 def test_gcc8_layout_has_no_cwd(tmp_path):
@@ -216,7 +250,7 @@ def test_gcc8_layout_has_no_cwd(tmp_path):
 def test_not_a_gcno_is_none(tmp_path):
     p = tmp_path / "a.gcno"
     p.write_bytes(b"not a notes file")
-    _assert_unreadable(p)
+    assert _assert_unreadable(p) == (f"its first 4 bytes b'not ' are not a gcov magic {NOTES_HINT}")
 
 
 def _compile(tmp_path, cc: str) -> GcnoSources | None:
@@ -570,3 +604,96 @@ def test_big_endian_gcc9_notes_read_as_little_endian_ones(tmp_path):
     assert big.read_bytes()[:8] == b"gcnoB11*"
     assert gcno_sources(big) == GcnoSources(cwd="/work", names=["src/a.c"])
     assert gcno_functions(big) == gcno_functions(little)
+
+
+# Why a notes file cannot be read: each refusal names its cause, and once
+# the header is known, the file's kind, version and byte order, so a reader
+# that misjudges a target's notes is visible from the DEBUG line alone.
+
+
+def test_a_missing_notes_file_says_it_cannot_be_opened(tmp_path):
+    assert (
+        _assert_unreadable(tmp_path / "a.gcno") == "it cannot be opened: No such file or directory"
+    )
+
+
+def test_a_file_shorter_than_a_header_says_so(tmp_path):
+    p = tmp_path / "a.gcno"
+    p.write_bytes(b"onc")
+    assert _assert_unreadable(p) == "it is 3 bytes, shorter than a gcov header"
+
+
+def test_a_file_without_a_gcov_magic_names_its_first_bytes(tmp_path):
+    p = tmp_path / "a.gcno"
+    p.write_bytes(b"\x7fELF\x01\x02\x01\x00" + bytes(8))
+    assert _assert_unreadable(p) == (
+        f"its first 4 bytes b'\\x7fELF' are not a gcov magic {NOTES_HINT}"
+    )
+
+
+def test_a_data_file_in_place_of_notes_says_so(tmp_path):
+    p = _gcov(tmp_path / "a.gcno", MAGIC_GCDA, b"*33B", 7)
+    assert (
+        _assert_unreadable(p) == "it is a data (.gcda) file, not notes (data B33*, little-endian)"
+    )
+
+
+def test_a_version_with_no_layout_names_it_and_its_byte_order(tmp_path):
+    p = tmp_path / "a.gcno"
+    p.write_bytes(b"gcno304*" + struct.pack(">I", 7))
+    assert _assert_unreadable(p) == (
+        "notes 304*, big-endian: version 304* has no record layout this reader knows"
+    )
+
+
+def test_a_cut_big_endian_file_names_its_byte_order(tmp_path):
+    p = tmp_path / "a.gcno"
+    p.write_bytes(gcc13_gcno("/work", ["/work/src/a.c"], big_endian=True)[:-9])
+    assert _assert_unreadable(p) == (
+        "notes B33*, big-endian: the record at byte 30 (tag 0x01000000) ends at byte 97, "
+        "past the file's 88 bytes"
+    )
+
+
+def test_notes_walked_in_the_wrong_byte_order_show_an_absurd_length(tmp_path):
+    # big-endian records behind a little-endian magic: the compile directory's
+    # length 6 reads as 0x06000000, far past the file, not a few bytes past it
+    big = gcc13_gcno("/work", ["/work/src/a.c"], big_endian=True)
+    p = tmp_path / "a.gcno"
+    p.write_bytes(b"oncg*33B" + big[8:])
+    assert _assert_unreadable(p) == (
+        "notes B33*, little-endian: its compile directory is 100663296 bytes long and ends "
+        "at byte 100663316, past the file's 97 bytes"
+    )
+
+
+def test_notes_ending_before_their_compile_directory_say_so(tmp_path):
+    p = tmp_path / "a.gcno"
+    p.write_bytes(b"oncg*11B" + struct.pack("<I", 1))  # gcc 9-11: the cwd follows the stamp
+    assert _assert_unreadable(p) == (
+        "notes B11*, little-endian: it ends at byte 12, before its compile directory's length"
+    )
+
+
+def test_notes_ending_inside_a_longer_header_say_so(tmp_path):
+    # gcc 12+ notes carry a 16-byte header: magic, version, stamp, checksum
+    p = tmp_path / "a.gcno"
+    p.write_bytes(b"oncg*33B" + struct.pack("<I", 1) + b"\x00")
+    assert _assert_unreadable(p) == (
+        "notes B33*, little-endian: it ends at byte 13, inside its 16-byte header"
+    )
+
+
+def test_notes_ending_before_their_stamp_say_so(tmp_path):
+    # an 8-byte 408* file walked to "no source names" before; it has no stamp
+    p = tmp_path / "a.gcno"
+    p.write_bytes(b"oncg*804")
+    assert _assert_unreadable(p) == "notes 408*, little-endian: it ends before its build stamp"
+
+
+def test_llvm_402_notes_say_they_are_not_read(tmp_path):
+    p = tmp_path / "a.gcno"
+    p.write_bytes(b"oncg*204" + struct.pack("<I", 1))
+    assert _assert_unreadable(p) == (
+        "notes 402*, little-endian: LLVM's 402* notes are not read by this reader"
+    )

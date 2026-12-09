@@ -30,6 +30,7 @@ to a gcc stamp writes ``""``)."""
 
 _VERSION_LEN = 4
 _MAGIC_LEN = 4
+_MIN_HEADER_LEN = _MAGIC_LEN + _VERSION_LEN  # magic and version: enough to name the file
 _HEADER_LEN = 12  # magic, version, stamp
 _WORD = 4
 _RECORD_HEAD = 8  # tag + length
@@ -119,6 +120,17 @@ class GcovHeader:
     stamp: int | None
     """``None`` when the file ends before it."""
 
+    def describe(self) -> str:
+        """Name the file's kind, version and byte order, as a reason prints them.
+
+        >>> from otto.host.gcovformat import GcovHeader
+        >>> GcovHeader(notes=True, big_endian=True, version="B33*", stamp=7).describe()
+        'notes B33*, big-endian'
+        """
+        kind = "notes" if self.notes else "data"
+        order = "big" if self.big_endian else "little"
+        return f"{kind} {self.version}, {order}-endian"
+
     @property
     def order(self) -> str:
         """The :mod:`struct` byte-order prefix the file's words use."""
@@ -127,7 +139,7 @@ class GcovHeader:
 
 def parse_header(data: bytes) -> GcovHeader | None:
     """Return the header leading *data*, or ``None`` when it is no gcov file."""
-    if len(data) < _MAGIC_LEN + _VERSION_LEN:
+    if len(data) < _MIN_HEADER_LEN:
         return None
     magic = data[:_MAGIC_LEN]
     if magic in _NOTES_MAGICS:
@@ -207,25 +219,79 @@ class NotesPreamble:
     """The offset of the first record."""
 
 
-def notes_preamble(data: bytes, header: GcovHeader, layout: Layout) -> NotesPreamble | None:
-    """Return the cwd and support word of notes *data*, or ``None`` when it is cut short."""
+def _magics_hint(magics: dict[bytes, bool]) -> str:
+    """Spell *magics* (magic -> big-endian) as a hint: the magic each byte order writes."""
+    spelled = sorted(magics.items(), key=lambda item: item[1])
+    return ", ".join(
+        f"{magic.decode()} when written {'big' if big else 'little'}-endian"
+        for magic, big in spelled
+    )
+
+
+def header_or_why(data: bytes, *, notes: bool) -> GcovHeader | str:
+    """Return the header of gcov notes (*notes*) or data *data*, or why it holds none.
+
+    The one judgement of a gcov file's first 12 bytes: long enough, a gcov
+    magic, the expected kind, a stamp. A refusal names what was found, and
+    once the magic is known, the file's kind, version and byte order.
+
+    >>> from otto.host.gcovformat import header_or_why
+    >>> header_or_why(b"gcnoB33*", notes=True)
+    'notes B33*, big-endian: it ends before its build stamp'
+    """
+    kind = "notes" if notes else "data"
+    if len(data) < _MIN_HEADER_LEN:
+        return f"it is {len(data)} bytes, shorter than a gcov header"
+    header = parse_header(data)
+    if header is None:
+        hint = _magics_hint(_NOTES_MAGICS if notes else _DATA_MAGICS)
+        return f"its first 4 bytes {data[:_MAGIC_LEN]!r} are not a gcov magic ({kind} start {hint})"
+    if header.notes != notes:
+        found, ext = ("notes", "gcno") if header.notes else ("data", "gcda")
+        return f"it is a {found} (.{ext}) file, not {kind} ({header.describe()})"
+    if header.stamp is None:
+        return f"{header.describe()}: it ends before its build stamp"
+    return header
+
+
+def notes_preamble_or_why(data: bytes, header: GcovHeader, layout: Layout) -> NotesPreamble | str:
+    """Return the cwd and support word of notes *data*, or why they do not fit in it.
+
+    The reason gives the lengths met: a compile directory read as far longer
+    than the file is the mark of a file walked in the wrong byte order or layout.
+    """
     pos = layout.header_len
+    if pos > len(data):
+        return f"it ends at byte {len(data)}, inside its {pos}-byte header"
     cwd = support = None
-    try:
-        if layout.notes_cwd:
-            (n,) = struct.unpack_from(f"{header.order}I", data, pos)
-            pos += _WORD
-            size = n if layout.byte_lengths else n * _WORD
-            if pos + size > len(data):
-                return None
-            cwd = data[pos : pos + size].split(b"\0", 1)[0].decode("utf-8", "surrogateescape")
-            pos += size
-        if layout.notes_support_word:
-            (support,) = struct.unpack_from(f"{header.order}I", data, pos)
-            pos += _WORD
-    except struct.error:
-        return None
+    if layout.notes_cwd:
+        if pos + _WORD > len(data):
+            return f"it ends at byte {len(data)}, before its compile directory's length"
+        (n,) = struct.unpack_from(f"{header.order}I", data, pos)
+        pos += _WORD
+        size = n if layout.byte_lengths else n * _WORD
+        if pos + size > len(data):
+            return (
+                f"its compile directory is {size} bytes long and ends at byte {pos + size}, "
+                f"past the file's {len(data)} bytes"
+            )
+        cwd = data[pos : pos + size].split(b"\0", 1)[0].decode("utf-8", "surrogateescape")
+        pos += size
+    if layout.notes_support_word:
+        if pos + _WORD > len(data):
+            return f"it ends at byte {len(data)}, before its support word"
+        (support,) = struct.unpack_from(f"{header.order}I", data, pos)
+        pos += _WORD
     return NotesPreamble(cwd=cwd, support=support, end=pos)
+
+
+def notes_preamble(data: bytes, header: GcovHeader, layout: Layout) -> NotesPreamble | None:
+    """Return the cwd and support word of notes *data*, or ``None`` when it is cut short.
+
+    :func:`notes_preamble_or_why` without the reason.
+    """
+    got = notes_preamble_or_why(data, header, layout)
+    return None if isinstance(got, str) else got
 
 
 def function_records(

@@ -115,6 +115,17 @@ def test_a_file_that_is_no_elf_is_named(tmp_path):
         stamp_guard.verify_stamps(binary, _notes_dir(tmp_path, stamp_notes(STAMP)))
 
 
+def test_notes_with_no_stamp_say_why_they_cannot_be_read(tmp_path):
+    binary = _binary(tmp_path, stamp_image(STAMP))
+    notes = _notes_dir(tmp_path, stamp_notes(STAMP)[:8])
+    with pytest.raises(stamp_guard.StampError) as e:
+        stamp_guard.verify_stamps(binary, notes)
+    assert str(e.value).endswith(
+        f"not a readable gcov notes file: notes {STAMP_VERSION}, little-endian: "
+        "it ends before its build stamp"
+    )
+
+
 def test_a_gcno_directory_that_does_not_exist_is_not_a_missing_gcno(tmp_path):
     binary = _binary(tmp_path, stamp_image(STAMP))
     with pytest.raises(stamp_guard.StampError, match=r"typo.*not a directory"):
