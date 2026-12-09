@@ -8618,20 +8618,12 @@
 "command": "scp -f -r /tmp/file.bin",
 "step": "scp"
 },
-"scp.028c6b76": {
+"scp.023d5f9f": {
 "answer": "ok",
-"as": "root",
-"carries": {"direction":"put","path":"/tmp"},
-"channel": "c1.ch1",
-"command": "scp -t -r /tmp",
-"step": "scp"
-},
-"scp.02eff7ad": {
-"answer": "ok",
-"as": "root",
-"carries": {"direction":"put","path":"/tmp"},
-"channel": "c1.ch3",
-"command": "scp -t -r /tmp",
+"as": "alice",
+"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R1>/in/file.bin"},
+"channel": "c2.ch3",
+"command": "scp -t -r /tmp/otto-xfer-root-<R1>/in/file.bin",
 "step": "scp"
 },
 "scp.03721744": {
@@ -8642,20 +8634,12 @@
 "command": "scp -f -r file.bin",
 "step": "scp"
 },
-"scp.0443c126": {
-"answer": "ok",
-"as": "root",
-"carries": {"direction":"put","path":"/tmp"},
-"channel": "c1.ch2",
-"command": "scp -t -r /tmp",
-"step": "scp"
-},
-"scp.0a07ce31": {
+"scp.07f19f02": {
 "answer": "ok",
 "as": "alice",
-"carries": {"direction":"put","path":"/tmp"},
-"channel": "c1.ch2",
-"command": "scp -t -r /tmp",
+"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R0>/in/top.bin"},
+"channel": "c1.ch4",
+"command": "scp -t -r /tmp/otto-xfer-root-<R0>/in/top.bin",
 "step": "scp"
 },
 "scp.10a42fa4": {
@@ -8666,12 +8650,20 @@
 "command": "scp -f -r /tmp/file.bin",
 "step": "scp"
 },
-"scp.1b98086d": {
+"scp.15bd7ed9": {
+"answer": "ok",
+"as": "root",
+"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R1>/in/nested.bin"},
+"channel": "c1.ch5",
+"command": "scp -t -r /tmp/otto-xfer-root-<R1>/in/nested.bin",
+"step": "scp"
+},
+"scp.1c04b87e": {
 "answer": "ok",
 "as": "alice",
-"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R0>/in"},
-"channel": "c1.ch4",
-"command": "scp -t -r /tmp/otto-xfer-root-<R0>/in",
+"carries": {"direction":"put","path":"/tmp/tree/top.bin"},
+"channel": "c1.ch2",
+"command": "scp -t -r /tmp/tree/top.bin",
 "step": "scp"
 },
 "scp.1e4ffe44": {
@@ -8680,6 +8672,22 @@
 "carries": {"direction":"get","path":"/tmp/tree/top.bin"},
 "channel": "c1.ch3",
 "command": "scp -f -r /tmp/tree/top.bin",
+"step": "scp"
+},
+"scp.1f9d4eab": {
+"answer": "ok",
+"as": "alice",
+"carries": {"direction":"put","path":"/tmp/file.bin"},
+"channel": "c2.ch1",
+"command": "scp -t -r /tmp/file.bin",
+"step": "scp"
+},
+"scp.1fb250ac": {
+"answer": "ok",
+"as": "root",
+"carries": {"direction":"put","path":"/tmp/file.bin"},
+"channel": "c1.ch2",
+"command": "scp -t -r /tmp/file.bin",
 "step": "scp"
 },
 "scp.23875223": {
@@ -8698,20 +8706,20 @@
 "command": "scp -f -r /tmp/otto-xfer-root-<R3>/hold/file.bin",
 "step": "scp"
 },
-"scp.278090eb": {
+"scp.26d83c96": {
 "answer": "ok",
-"as": "alice",
-"carries": {"direction":"put","path":"."},
-"channel": "c1.ch2",
-"command": "scp -t -r .",
+"as": "root",
+"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R0>/in/top.bin"},
+"channel": "c1.ch4",
+"command": "scp -t -r /tmp/otto-xfer-root-<R0>/in/top.bin",
 "step": "scp"
 },
-"scp.2c401525": {
+"scp.2b3aae2f": {
 "answer": "ok",
-"as": "alice",
-"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R2>/in"},
-"channel": "c1.ch5",
-"command": "scp -t -r /tmp/otto-xfer-root-<R2>/in",
+"as": "bob",
+"carries": {"direction":"put","path":"/tmp/file.bin"},
+"channel": "c2.ch1",
+"command": "scp -t -r /tmp/file.bin",
 "step": "scp"
 },
 "scp.2d4ba42a": {
@@ -8738,20 +8746,28 @@
 "command": "scp -f -r /tmp/file.bin",
 "step": "scp"
 },
-"scp.3683a36e": {
+"scp.36d0b94c": {
 "answer": "ok",
 "as": "alice",
-"carries": {"direction":"put","path":"/tmp"},
-"channel": "c1.ch3",
-"command": "scp -t -r /tmp",
+"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R0>/in/file.bin"},
+"channel": "c2.ch3",
+"command": "scp -t -r /tmp/otto-xfer-root-<R0>/in/file.bin",
 "step": "scp"
 },
-"scp.400859f0": {
+"scp.3c8c15c8": {
 "answer": "ok",
 "as": "alice",
-"carries": {"direction":"put","path":"/tmp"},
-"channel": "c1.ch12",
-"command": "scp -t -r /tmp",
+"carries": {"direction":"put","path":"/tmp/file.bin"},
+"channel": "c1.ch3",
+"command": "scp -t -r /tmp/file.bin",
+"step": "scp"
+},
+"scp.3d88ddf8": {
+"answer": "scp: /tmp/file.bin: Permission denied",
+"as": "bob",
+"carries": {"direction":"put","path":"/tmp/file.bin"},
+"channel": "c2.ch1",
+"command": "scp -t -r /tmp/file.bin",
 "step": "scp"
 },
 "scp.407da085": {
@@ -8770,12 +8786,28 @@
 "command": "scp -f -r /tmp/otto-xfer-root-<R1>/hold/file.bin",
 "step": "scp"
 },
-"scp.61b33209": {
+"scp.4b32c8a3": {
 "answer": "ok",
 "as": "root",
-"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R1>/in"},
+"carries": {"direction":"put","path":"/tmp/file.bin"},
+"channel": "c1.ch1",
+"command": "scp -t -r /tmp/file.bin",
+"step": "scp"
+},
+"scp.4d7efa9f": {
+"answer": "ok",
+"as": "alice",
+"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R2>/in/nested.bin"},
 "channel": "c1.ch5",
-"command": "scp -t -r /tmp/otto-xfer-root-<R1>/in",
+"command": "scp -t -r /tmp/otto-xfer-root-<R2>/in/nested.bin",
+"step": "scp"
+},
+"scp.4e72ed9e": {
+"answer": "ok",
+"as": "alice",
+"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R0>/in/file.bin"},
+"channel": "c1.ch4",
+"command": "scp -t -r /tmp/otto-xfer-root-<R0>/in/file.bin",
 "step": "scp"
 },
 "scp.69ad322e": {
@@ -8794,22 +8826,6 @@
 "command": "scp -f -r /tmp/otto-xfer-root-<R4>/hold/nested.bin",
 "step": "scp"
 },
-"scp.6d963534": {
-"answer": "ok",
-"as": "alice",
-"carries": {"direction":"put","path":"/tmp/tree/sub"},
-"channel": "c1.ch3",
-"command": "scp -t -r /tmp/tree/sub",
-"step": "scp"
-},
-"scp.73b7ed11": {
-"answer": "scp: /tmp/file.bin: Permission denied",
-"as": "alice",
-"carries": {"direction":"put","path":"/tmp"},
-"channel": "c2.ch1",
-"command": "scp -t -r /tmp",
-"step": "scp"
-},
 "scp.767be5cb": {
 "answer": "ok",
 "as": "alice",
@@ -8824,6 +8840,14 @@
 "carries": {"direction":"get","path":"/tmp/file.bin"},
 "channel": "c2.ch1",
 "command": "scp -f -r /tmp/file.bin",
+"step": "scp"
+},
+"scp.7ecaad37": {
+"answer": "scp: /tmp/file.bin: Permission denied",
+"as": "alice",
+"carries": {"direction":"put","path":"/tmp/file.bin"},
+"channel": "c2.ch1",
+"command": "scp -t -r /tmp/file.bin",
 "step": "scp"
 },
 "scp.8629d346": {
@@ -8842,20 +8866,20 @@
 "command": "scp -f -r /tmp/tree/sub/nested.bin",
 "step": "scp"
 },
-"scp.8af2f109": {
-"answer": "scp: /tmp/tree/top.bin: Permission denied",
-"as": "alice",
-"carries": {"direction":"put","path":"/tmp/tree"},
-"channel": "c1.ch2",
-"command": "scp -t -r /tmp/tree",
-"step": "scp"
-},
-"scp.93b60e66": {
+"scp.884d5a8f": {
 "answer": "scp: /tmp/file.bin: Permission denied",
 "as": "alice",
-"carries": {"direction":"put","path":"/tmp"},
+"carries": {"direction":"put","path":"/tmp/file.bin"},
 "channel": "c1.ch2",
-"command": "scp -t -r /tmp",
+"command": "scp -t -r /tmp/file.bin",
+"step": "scp"
+},
+"scp.918efcb8": {
+"answer": "scp: /tmp/tree/sub/nested.bin: Permission denied",
+"as": "alice",
+"carries": {"direction":"put","path":"/tmp/tree/sub/nested.bin"},
+"channel": "c1.ch3",
+"command": "scp -t -r /tmp/tree/sub/nested.bin",
 "step": "scp"
 },
 "scp.947e21f1": {
@@ -8874,12 +8898,12 @@
 "command": "scp -f -r /tmp/tree/sub/nested.bin",
 "step": "scp"
 },
-"scp.9a4cf940": {
+"scp.9a418bd4": {
 "answer": "ok",
 "as": "root",
-"carries": {"direction":"put","path":"/tmp/tree"},
-"channel": "c1.ch2",
-"command": "scp -t -r /tmp/tree",
+"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R1>/in/file.bin"},
+"channel": "c1.ch3",
+"command": "scp -t -r /tmp/otto-xfer-root-<R1>/in/file.bin",
 "step": "scp"
 },
 "scp.9b3bb2e9": {
@@ -8890,20 +8914,28 @@
 "command": "scp -f -r /tmp/file.bin",
 "step": "scp"
 },
+"scp.9bf2589f": {
+"answer": "scp: /tmp/file.bin: Permission denied",
+"as": "root",
+"carries": {"direction":"put","path":"/tmp/file.bin"},
+"channel": "c1.ch1",
+"command": "scp -t -r /tmp/file.bin",
+"step": "scp"
+},
+"scp.9c0ab889": {
+"answer": "scp: /tmp/tree/top.bin: Permission denied",
+"as": "alice",
+"carries": {"direction":"put","path":"/tmp/tree/top.bin"},
+"channel": "c1.ch2",
+"command": "scp -t -r /tmp/tree/top.bin",
+"step": "scp"
+},
 "scp.9c879f13": {
 "answer": "ok",
 "as": "alice",
 "carries": {"direction":"get","path":"/tmp/file.bin"},
 "channel": "c1.ch2",
 "command": "scp -f -r /tmp/file.bin",
-"step": "scp"
-},
-"scp.a1232b7b": {
-"answer": "ok",
-"as": "root",
-"carries": {"direction":"put","path":"."},
-"channel": "c1.ch2",
-"command": "scp -t -r .",
 "step": "scp"
 },
 "scp.a451f982": {
@@ -8914,12 +8946,12 @@
 "command": "scp -f -r /tmp/otto-xfer-root-<R7>/hold/top.bin",
 "step": "scp"
 },
-"scp.a8074d0d": {
-"answer": "scp: /tmp/tree/sub/nested.bin: Permission denied",
-"as": "alice",
-"carries": {"direction":"put","path":"/tmp/tree/sub"},
-"channel": "c1.ch3",
-"command": "scp -t -r /tmp/tree/sub",
+"scp.a68b1dc3": {
+"answer": "scp: /tmp/file.bin: Permission denied",
+"as": "root",
+"carries": {"direction":"put","path":"/tmp/file.bin"},
+"channel": "c1.ch2",
+"command": "scp -t -r /tmp/file.bin",
 "step": "scp"
 },
 "scp.a811e068": {
@@ -8930,12 +8962,12 @@
 "command": "scp -f -r /tmp/otto-xfer-root-<R3>/hold/nested.bin",
 "step": "scp"
 },
-"scp.a8ebea39": {
+"scp.aa8deb4e": {
 "answer": "ok",
-"as": "alice",
-"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R0>/in"},
-"channel": "c2.ch3",
-"command": "scp -t -r /tmp/otto-xfer-root-<R0>/in",
+"as": "root",
+"carries": {"direction":"put","path":"/tmp/file.bin"},
+"channel": "c1.ch3",
+"command": "scp -t -r /tmp/file.bin",
 "step": "scp"
 },
 "scp.abb477cf": {
@@ -8954,20 +8986,20 @@
 "command": "scp -f -r file.bin",
 "step": "scp"
 },
-"scp.b3b9f213": {
+"scp.b0b36722": {
 "answer": "ok",
-"as": "alice",
-"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R0>/in"},
-"channel": "c1.ch3",
-"command": "scp -t -r /tmp/otto-xfer-root-<R0>/in",
+"as": "root",
+"carries": {"direction":"put","path":"/tmp/tree/top.bin"},
+"channel": "c1.ch2",
+"command": "scp -t -r /tmp/tree/top.bin",
 "step": "scp"
 },
-"scp.b9ce42e0": {
+"scp.bad9452d": {
 "answer": "ok",
 "as": "alice",
-"carries": {"direction":"put","path":"/tmp"},
-"channel": "c2.ch1",
-"command": "scp -t -r /tmp",
+"carries": {"direction":"put","path":"file.bin"},
+"channel": "c1.ch2",
+"command": "scp -t -r file.bin",
 "step": "scp"
 },
 "scp.c4d13dfd": {
@@ -8978,36 +9010,52 @@
 "command": "scp -f -r /tmp/otto-xfer-root-<R1>/hold/file.bin",
 "step": "scp"
 },
-"scp.d3017bbd": {
-"answer": "scp: /tmp/file.bin: Permission denied",
-"as": "bob",
-"carries": {"direction":"put","path":"/tmp"},
-"channel": "c2.ch1",
-"command": "scp -t -r /tmp",
-"step": "scp"
-},
-"scp.d651ad21": {
+"scp.c8a13ae6": {
 "answer": "ok",
-"as": "alice",
-"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R1>/in"},
-"channel": "c1.ch4",
-"command": "scp -t -r /tmp/otto-xfer-root-<R1>/in",
-"step": "scp"
-},
-"scp.dac0d8c6": {
-"answer": "scp: /tmp/file.bin: Permission denied",
 "as": "root",
-"carries": {"direction":"put","path":"/tmp"},
-"channel": "c1.ch2",
-"command": "scp -t -r /tmp",
+"carries": {"direction":"put","path":"/tmp/tree/sub/nested.bin"},
+"channel": "c1.ch3",
+"command": "scp -t -r /tmp/tree/sub/nested.bin",
 "step": "scp"
 },
-"scp.dafe3e98": {
+"scp.c9ca4b68": {
 "answer": "ok",
 "as": "alice",
-"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R1>/in"},
+"carries": {"direction":"put","path":"/tmp/file.bin"},
+"channel": "c1.ch2",
+"command": "scp -t -r /tmp/file.bin",
+"step": "scp"
+},
+"scp.caa15268": {
+"answer": "ok",
+"as": "alice",
+"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R1>/in/file.bin"},
 "channel": "c1.ch3",
-"command": "scp -t -r /tmp/otto-xfer-root-<R1>/in",
+"command": "scp -t -r /tmp/otto-xfer-root-<R1>/in/file.bin",
+"step": "scp"
+},
+"scp.cfffe463": {
+"answer": "ok",
+"as": "alice",
+"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R0>/in/file.bin"},
+"channel": "c1.ch3",
+"command": "scp -t -r /tmp/otto-xfer-root-<R0>/in/file.bin",
+"step": "scp"
+},
+"scp.d3a60aa9": {
+"answer": "ok",
+"as": "alice",
+"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R1>/in/top.bin"},
+"channel": "c1.ch4",
+"command": "scp -t -r /tmp/otto-xfer-root-<R1>/in/top.bin",
+"step": "scp"
+},
+"scp.d5c6ad85": {
+"answer": "ok",
+"as": "alice",
+"carries": {"direction":"put","path":"/tmp/tree/sub/nested.bin"},
+"channel": "c1.ch3",
+"command": "scp -t -r /tmp/tree/sub/nested.bin",
 "step": "scp"
 },
 "scp.dcd2cf72": {
@@ -9018,60 +9066,12 @@
 "command": "scp -f -r /tmp/otto-xfer-root-<R3>/hold/file.bin",
 "step": "scp"
 },
-"scp.dd350768": {
+"scp.ebeb8341": {
 "answer": "ok",
 "as": "alice",
-"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R1>/in"},
+"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R1>/in/nested.bin"},
 "channel": "c1.ch5",
-"command": "scp -t -r /tmp/otto-xfer-root-<R1>/in",
-"step": "scp"
-},
-"scp.df96ab47": {
-"answer": "ok",
-"as": "root",
-"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R1>/in"},
-"channel": "c1.ch3",
-"command": "scp -t -r /tmp/otto-xfer-root-<R1>/in",
-"step": "scp"
-},
-"scp.e0137ae4": {
-"answer": "ok",
-"as": "root",
-"carries": {"direction":"put","path":"/tmp/tree/sub"},
-"channel": "c1.ch3",
-"command": "scp -t -r /tmp/tree/sub",
-"step": "scp"
-},
-"scp.e174cce2": {
-"answer": "scp: /tmp/file.bin: Permission denied",
-"as": "root",
-"carries": {"direction":"put","path":"/tmp"},
-"channel": "c1.ch1",
-"command": "scp -t -r /tmp",
-"step": "scp"
-},
-"scp.e7c2c476": {
-"answer": "ok",
-"as": "alice",
-"carries": {"direction":"put","path":"/tmp/tree"},
-"channel": "c1.ch2",
-"command": "scp -t -r /tmp/tree",
-"step": "scp"
-},
-"scp.ed359545": {
-"answer": "ok",
-"as": "root",
-"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R0>/in"},
-"channel": "c1.ch4",
-"command": "scp -t -r /tmp/otto-xfer-root-<R0>/in",
-"step": "scp"
-},
-"scp.ed555b0f": {
-"answer": "ok",
-"as": "alice",
-"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R1>/in"},
-"channel": "c2.ch3",
-"command": "scp -t -r /tmp/otto-xfer-root-<R1>/in",
+"command": "scp -t -r /tmp/otto-xfer-root-<R1>/in/nested.bin",
 "step": "scp"
 },
 "scp.ed7147f3": {
@@ -9082,12 +9082,20 @@
 "command": "scp -f -r /tmp/otto-xfer-root-<R2>/hold/top.bin",
 "step": "scp"
 },
-"scp.fc0af968": {
+"scp.f111f209": {
 "answer": "ok",
-"as": "bob",
-"carries": {"direction":"put","path":"/tmp"},
-"channel": "c2.ch1",
-"command": "scp -t -r /tmp",
+"as": "alice",
+"carries": {"direction":"put","path":"/tmp/file.bin"},
+"channel": "c1.ch12",
+"command": "scp -t -r /tmp/file.bin",
+"step": "scp"
+},
+"scp.fa6aa529": {
+"answer": "ok",
+"as": "root",
+"carries": {"direction":"put","path":"file.bin"},
+"channel": "c1.ch2",
+"command": "scp -t -r file.bin",
 "step": "scp"
 },
 "scp.feccfb5b": {
