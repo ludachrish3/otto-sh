@@ -3306,8 +3306,9 @@ def _render_failed_result(value: "Result") -> None:
 
     The failed entries' messages are printed one per line. The result's own
     message is printed above them unless it only restates them: a transfer's
-    aggregate message is its entries' messages joined, and printing both said
-    every file's error twice.
+    aggregate message is its entries' messages joined, and a ``Results``
+    message that ``Results.collect`` derived names its failing entries;
+    printing both said every error twice.
     """
     from ..result import Result, Results
 
@@ -3325,7 +3326,10 @@ def _render_failed_result(value: "Result") -> None:
     for detail in sorted(details, key=len, reverse=True):
         rest = rest.replace(detail, "")
     restated = bool(details) and not rest.strip(" ;,\n")
-    if value.msg and not restated:
+    # A message ``Results.collect`` derived only restates its entries, which
+    # print below (or, with none, whose output already streamed).
+    derived = isinstance(value, Results) and value.msg == Results.collect(items=list(value)).msg
+    if value.msg and not restated and not derived:
         print_error(value.msg)
     for detail in details:
         print_error(detail)

@@ -510,3 +510,32 @@ def test_a_declined_command_among_a_results_entries_is_announced(capsys, warning
     render_leaf_value(Result(status=Status.Success, value={"box": declined}))
     shown = capsys.readouterr()
     assert "uptime" in shown.out + shown.err
+
+
+def test_a_derived_results_message_is_not_printed_on_top_of_its_entries(capsys):
+    """#1874: collect derives ``msg`` from the failing entries; the CLI prints each once."""
+    res = Results.collect(
+        items=[
+            CommandResult(status=Status.Failed, command="a", retcode=1, msg="a broke"),
+            CommandResult(status=Status.Failed, command="b", retcode=1, msg="b broke"),
+        ]
+    )
+    assert res.msg  # derived
+    with pytest.raises(typer.Exit) as excinfo:
+        render_leaf_value(res)
+    assert excinfo.value.exit_code == 1
+    out = capsys.readouterr().out
+    assert out.count("a broke") == 1
+    assert out.count("b broke") == 1
+    assert "commands failed" not in out
+
+
+def test_a_failed_run_with_no_entry_messages_prints_no_derived_summary(capsys):
+    """The command's own output already streamed: the CLI adds nothing for it, as before #1874."""
+    res = Results.collect(
+        items=[CommandResult(status=Status.Failed, command="false", retcode=1, output="")]
+    )
+    with pytest.raises(typer.Exit) as excinfo:
+        render_leaf_value(res)
+    assert excinfo.value.exit_code == 1
+    assert capsys.readouterr().out == ""

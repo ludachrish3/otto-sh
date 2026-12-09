@@ -421,7 +421,10 @@ async def test_a_timed_out_install_command_says_it_timed_out(caplog_host):
 
     await host.install()
 
-    assert (logging.WARNING, "apigw: error — Command timed out after 30.0s") in _lines(caplog_host)
+    assert (
+        logging.WARNING,
+        "apigw: error — `/opt/stack/apigw 8080 &` timed out: Command timed out after 30.0s",
+    ) in _lines(caplog_host)
 
 
 @pytest.mark.asyncio
@@ -440,5 +443,8 @@ async def test_a_failed_install_command_names_its_exit_and_first_line(caplog_hos
 
     assert (
         logging.WARNING,
-        "apigw: failed — exit 1: cp: cannot stat '/opt/stack/apigw': No such file or directory",
+        (
+            "apigw: failed — `cp /opt/stack/apigw /usr/bin` exit 1: "
+            "cp: cannot stat '/opt/stack/apigw': No such file or directory"
+        ),
     ) in _lines(caplog_host)

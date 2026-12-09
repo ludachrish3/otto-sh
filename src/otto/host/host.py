@@ -1723,25 +1723,6 @@ class Host(Protocol):
     async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None: ...
 
 
-def _first_failure_reason(result: Result) -> str:
-    """Return why a ``run``-based verb failed, read from its first failed command.
-
-    A declared product's install, uninstall or check is a ``run``, and its
-    :class:`~otto.result.Results` carry no message of their own: the reason
-    is in the failed command's output. Without this the outcome line read
-    ``apigw: error`` and nothing else (#678).
-    """
-    failure = result.first_failure if isinstance(result, Results) else None
-    if failure is None:
-        return ""
-    first_line = next(iter(failure.output.strip().splitlines()), "")
-    if failure.timed_out:
-        # The builder owns the reason (`timed_out_result` sets `msg`); a result
-        # built without it still carries the reason on its output's first line.
-        return failure.msg or first_line
-    return f"exit {failure.retcode}: {first_line}" if first_line else f"exit {failure.retcode}"
-
-
 class _Claim:
     """One owner's claim in a :class:`ContextClaims`; reads released once the owner leaves."""
 
@@ -5487,7 +5468,8 @@ class BaseHost(ABC):
             return
         # Hook and library text is free-form; `_log_command` takes it literally,
         # so a "[sudo]" prompt survives and a stray "[/x]" cannot raise.
-        reason = result.msg or _first_failure_reason(result)
+        # A ``run``'s Results name their first failure in ``msg`` (``Results.collect``).
+        reason = result.msg
         detail = f" — {reason}" if reason else ""
         if result.status is Status.Success:
             self._log_command(f"{name}: {done}")

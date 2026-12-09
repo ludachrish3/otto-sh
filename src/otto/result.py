@@ -578,6 +578,39 @@ class ShellResult(Result):
         return copied
 
 
+def _failure(entry: CommandResult) -> str:
+    """Name one failing entry as a derived aggregate message does.
+
+    Its own ``msg`` when it has one; otherwise its command, how it ended and
+    the first line it printed, the command in backticks::
+
+        `cp a b` exit 1: cp: cannot stat 'a'
+    """
+    if entry.msg:
+        return entry.msg
+    if entry.timed_out:
+        how = "timed out"
+    elif entry.retcode == -1:
+        how = "did not run"
+    elif entry.retcode != 0:
+        how = f"exit {entry.retcode}"
+    else:
+        how = entry.status.name.lower()
+    first_line = next(iter(entry.output.strip().splitlines()), "")
+    return f"`{entry.command}` {how}" + (f": {first_line}" if first_line else "")
+
+
+def _failures_msg(entries: Sequence[CommandResult]) -> str:
+    """Derive the message :meth:`Results.collect` gives *entries*; ``""`` when none failed."""
+    # A dry run's decline is not a failure: it keeps no message, as its printer expects.
+    failures = [_failure(e) for e in entries if not e.is_ok and e.status is not Status.NotRun]
+    if not failures:
+        return ""
+    if len(entries) == 1:
+        return failures[0]
+    return f"{len(failures)} of {len(entries)} commands failed: " + "; ".join(failures)
+
+
 @final
 @dataclass(frozen=True, kw_only=True, init=False, repr=False)
 class Results(Result, Sequence[CommandResult]):
@@ -613,10 +646,22 @@ class Results(Result, Sequence[CommandResult]):
 
     @classmethod
     def collect(cls, *, items: Sequence[CommandResult], msg: str = "") -> "Results":
-        """Build a Results from per-command entries, computing the aggregate."""
+        """Build a Results from per-command entries, computing the aggregate.
+
+        The status is ``Success`` when every entry is ok, otherwise the first
+        non-ok entry's status. *msg* is kept when given; when it is empty and
+        an entry failed, the message names every failure from its entry::
+
+            2 of 5 commands failed: <first failure>; <second failure>
+
+        each failure being the entry's own ``msg`` or, when that is empty too,
+        its command, how it ended and its output's first line. A single
+        entry's failure is named alone, without the count. An aggregate with
+        no failure (all ok, or only a dry run's declines) keeps ``""``.
+        """
         entries = list(items)
         status = next((e.status for e in entries if not e.is_ok), Status.Success)
-        return cls(status=status, msg=msg, _entries=entries)
+        return cls(status=status, msg=msg or _failures_msg(entries), _entries=entries)
 
     @override
     @property
