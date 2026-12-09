@@ -1854,12 +1854,16 @@ class UserlandHost:
         to keep the one output a user is meant to copy.
 
         ``value`` is the report (``list[str | Table | Text]``), which the CLI
-        renderer prints item by item. Ok in every arm, deliberately: the three
-        interesting outcomes -- a full table, a partial one, and a host with no
-        resolver at all -- are all ANSWERS, and none of them is this command
-        failing. A non-zero exit on the last two would make a sweep across a
-        lab look broken on exactly the hosts whose state otto has already
-        recorded and explained.
+        renderer prints item by item. Ok in every arm that reached the host,
+        deliberately: the three interesting outcomes -- a full table, a partial
+        one, and a host with no resolver at all -- are all ANSWERS, and none of
+        them is this command failing. A non-zero exit on the last two would
+        make a sweep across a lab look broken on exactly the hosts whose state
+        otto has already recorded and explained. A host whose own session never
+        opened is the one failure (#1742): every value would read ``assumed``,
+        so the report would be a table of guesses, and a script checking the
+        exit status could not tell it from a probe. The survey decides that
+        (``Survey.own_session_failure``); this verb only reports it.
 
         Named ``probe`` rather than ``userland`` for two reasons that point the
         same way: it names what running it COSTS on the device this exists for
@@ -1922,6 +1926,9 @@ class UserlandHost:
         # two sibling mixins can compose it.
         as_host = cast("BaseHost", self)
         survey = await run_survey(as_host, user=user, scan_ports=scan_ports)
+        if survey.own_session_failure is not None:
+            msg = f"{as_host.name}: probe opened no session: {survey.own_session_failure}"
+            return Result(status=Status.Error, msg=msg)
         hint = _busybox_profile_hint(self, userland, data=_published_profiles())
         value: "list[str | Table | Text]" = [
             *lines,

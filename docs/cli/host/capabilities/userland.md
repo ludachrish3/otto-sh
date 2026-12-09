@@ -22,6 +22,19 @@ so the round never happens again.
 otto host <id> probe
 ```
 
+(probe-no-session)=
+
+When otto cannot open a session on the host, `probe` prints no report. It
+prints one error line naming the host, the term and port it tried, and why,
+and exits non-zero:
+
+```{literalinclude} ../../../examples/captures/skills-probe-unreachable.txt
+:language: text
+:lines: 3
+```
+
+A probe that opened a session exits 0, even when some values stay `assumed`.
+
 It resolves the capabilities and prints two things, then the same call's
 {doc}`protocol survey <protocols>` right after them. First a reading of
 every capability with its value **and its source**:

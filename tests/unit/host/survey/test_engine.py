@@ -2440,3 +2440,46 @@ async def test_under_user_the_backend_asked_for_is_that_users_and_no_pin_is_offe
     assert nc_backend.users == ["root"]
     pin = menu_pin(host.valid_terms, host.valid_transfers, s)
     assert not any("port_strategy" in line or "listener_check" in line for line in pin), pin
+
+
+@pytest.mark.asyncio
+async def test_a_unix_own_session_that_opened_reports_no_failure(seams):
+    """#1742: the probe's exit status reads this field, so an opened session must leave it empty."""
+    s = await engine.run_survey(_unix(valid_terms=["ssh"], valid_transfers=["scp", "shell"]))
+    assert s.own_session_failure is None
+
+
+@pytest.mark.asyncio
+async def test_a_unix_own_session_that_did_not_open_names_its_term_port_and_why(seams, monkeypatch):
+    """#1742: the own term's row is the failure the probe reports, port and reason included.
+
+    Mutation: leave the field unset on the no-session arm and `otto host <id>
+    probe` exits 0 on a host it never reached.
+    """
+
+    async def own(host, timeout, *, who=None):
+        return LoginOutcome("closed", "connection refused")
+
+    monkeypatch.setattr(engine, "_open_own_session", own)
+    host = _unix(ssh_options=SshOptions(port=9), valid_terms=["ssh"], valid_transfers=["shell"])
+    s = await engine.run_survey(host)
+    assert s.own_session_failure == "ssh on port 9: connection refused"
+
+
+@pytest.mark.asyncio
+async def test_an_embedded_console_that_did_not_open_names_its_port_and_why(monkeypatch):
+    """#1742: the embedded family's own session is its console; a refused one is the failure."""
+
+    async def telnet_refused():
+        raise ConnectionRefusedError(111, "Connection refused")
+
+    async def sweep(ports, dial, *, concurrency):
+        return [SweepRow(p, DialOutcome(state="timeout")) for p in ports]
+
+    host = _embedded(telnet_options=TelnetOptions(port=2325))
+    monkeypatch.setattr(type(host.connections), "telnet", lambda self: telnet_refused())
+    monkeypatch.setattr(engine, "sweep_ports", sweep)
+    s = await engine.run_survey(host)
+    row = _row(s, "telnet", 2325)
+    assert row.state != "supported"
+    assert s.own_session_failure == f"telnet on port 2325: {row.detail}"
