@@ -2120,7 +2120,7 @@ class TestADryRunNeitherRebootsNorPowersOffAHost:
 
         async def recording_run(cmd, **kwargs):
             issued.append(cmd)
-            return Results.collect(items=[])
+            return Results.collect(items=[CommandResult(status=Status.Success, retcode=0)])
 
         host.run = recording_run
 

@@ -5883,6 +5883,7 @@ class HostSession:
         ``_declined_results``.
         """
         from .host import (
+            _command_list,
             _normalize_expects,
             _parsed,
             _prepared,
@@ -5905,6 +5906,7 @@ class HostSession:
 
         timeout = _validate_timeout(timeout)
         default_expects = _normalize_expects(expects)
+        listed = _command_list(cmds)
 
         # `_prepared` is the one place a caller's expects become the internal
         # list a session runs: `_resolve_command` leaves a ShellCommand's own
@@ -5924,7 +5926,9 @@ class HostSession:
             result = await _run_pc(pc, pc.timeout if pc.timeout is not None else timeout)
             return Results.collect(items=[result])
 
-        prepared = [_prepared(_resolve_command(c, default_expects, None, log, parse)) for c in cmds]
+        prepared = [
+            _prepared(_resolve_command(c, default_expects, None, log, parse)) for c in listed
+        ]
         return await _run_cmds_with_budget(_run_pc, prepared, timeout)
 
     async def _run_one(
@@ -6017,11 +6021,11 @@ class HostSession:
         exactly where a real run does. Nothing else it computes is used — the
         decline reads only ``cmd`` and ``log``.
         """
-        from .host import _normalize_expects, _resolve_command, _validate_timeout
+        from .host import _command_list, _normalize_expects, _resolve_command, _validate_timeout
 
         _validate_timeout(timeout)
         default_expects = _normalize_expects(expects)
-        items = [cmds] if isinstance(cmds, (str, ShellCommand)) else list(cmds)
+        items = _command_list(cmds)
         return Results.collect(
             items=[
                 self._decline_command(_resolve_command(c, default_expects, None, log))

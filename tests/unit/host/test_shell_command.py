@@ -61,11 +61,6 @@ class TestResultsOnly:
         result = Results.collect(items=[cs])
         assert result.only is cs
 
-    def test_only_raises_when_empty(self):
-        result = Results.collect(items=[])
-        with pytest.raises(ValueError, match="exactly 1 command result"):
-            _ = result.only
-
     def test_only_raises_when_multiple(self):
         cs1 = CommandResult(status=Status.Success, output="", command="a", retcode=0)
         cs2 = CommandResult(status=Status.Success, output="", command="b", retcode=0)

@@ -1727,7 +1727,9 @@ class OttoContext:
         surface too. It narrows the FLEET and stamps nothing — ``host.run``
         takes no ``owner``, and a shell command belongs to whoever ran it.
         """
-        cmd_list = [cmds] if isinstance(cmds, str) else cmds
+        from .host.host import _command_list
+
+        cmd_list = _command_list(cmds, verb="run_on_all_hosts")
 
         async def _run_list(host: "Host") -> "Results":
             return await host.run(cmd_list, timeout=timeout)
