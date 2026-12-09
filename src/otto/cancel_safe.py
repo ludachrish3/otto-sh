@@ -9,11 +9,17 @@ first.
 
 :func:`result_within` is the replacement where ``wait_for``'s result or
 :exc:`asyncio.TimeoutError` is wanted, :func:`await_within` where the caller
-reads the finished future itself.
+reads the finished future itself. :func:`gather_cancelling` is the
+replacement for ``asyncio.gather``, which re-raises the first failure while
+leaving the other awaits running with nothing holding them.
+
+A leaf below ``otto.host``: it imports none of otto's modules, so
+``otto.result`` (whose ``Results.gather`` runs on it) may use it too.
 """
 
 import asyncio
-from collections.abc import Awaitable
+import inspect
+from collections.abc import Awaitable, Iterable
 from typing import Any, TypeVar
 
 _R = TypeVar("_R")
@@ -94,3 +100,42 @@ async def cancel_until_done(inner: "asyncio.Future[Any]") -> None:
         inner.exception()  # retrieved, so the loop never reports it as unhandled
     if held is not None:
         raise held
+
+
+async def gather_cancelling(awaitables: Iterable[Awaitable[_R]]) -> list[_R]:
+    """Await *awaitables* concurrently; return their results in argument order.
+
+    What ``asyncio.gather`` does, except that no await outlives the call. The
+    first exception propagates once every other await has been cancelled and
+    has finished (:func:`cancel_until_done`, so one that drops a cancel is
+    cancelled again); so does the caller's cancellation. Python 3.10 has no
+    ``TaskGroup``; this is otto's.
+
+    Raises:
+        TypeError: an argument is not awaitable. Nothing is started, and each
+            coroutine among the arguments is closed, so none is left never
+            awaited.
+    """
+    given = list(awaitables)
+    refused = next((a for a in given if not inspect.isawaitable(a)), None)
+    if refused is not None:
+        for a in given:
+            if inspect.iscoroutine(a):
+                a.close()
+        raise TypeError(f"gather_cancelling takes awaitables; got {type(refused).__name__}")
+    tasks = [asyncio.ensure_future(a) for a in given]
+    try:
+        return list(await asyncio.gather(*tasks))
+    finally:
+        for task in tasks:
+            task.cancel()
+        # A cancel of the caller meanwhile is held until EVERY task has
+        # finished: raised after the first, it would leave the rest unjoined.
+        held: asyncio.CancelledError | None = None
+        for task in tasks:
+            try:
+                await cancel_until_done(task)
+            except asyncio.CancelledError as exc:  # noqa: PERF203 — every task must be joined
+                held = exc
+        if held is not None:
+            raise held

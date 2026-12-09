@@ -17,13 +17,14 @@ import asyncio
 import copy
 import json
 import logging
-from collections.abc import Awaitable, Callable, Coroutine, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Protocol
 
 from typing_extensions import final
 
+from ..cancel_safe import gather_cancelling
 from ..logger.mode import LogMode
 from ..models.formats import MONITOR_STREAM_WRITE_VERSIONS
 from ..models.monitor import (
@@ -155,25 +156,6 @@ class MonitorTarget:
     host: "RemoteHost"
     parsers: dict[str, MetricParser] = field(default_factory=lambda: copy.deepcopy(DEFAULT_PARSERS))
     snmp: SnmpSource | None = field(default=None)
-
-
-async def _gather_cancelling_siblings(coros: "Sequence[Coroutine[Any, Any, None]]") -> None:
-    """Run *coros* concurrently; the first escape cancels every sibling.
-
-    ``asyncio.gather`` alone re-raises the first exception while leaving the
-    other tasks running (orphaned — nothing holds a handle to cancel them).
-    This wrapper owns the task handles: on any exit path (a child exception,
-    cancellation from outside, or normal completion) every still-running
-    sibling is cancelled and awaited before control leaves, so no loop can
-    outlive its supervisor. The original failure still propagates.
-    """
-    tasks = [asyncio.create_task(c) for c in coros]
-    try:
-        await asyncio.gather(*tasks)
-    finally:
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 @final
@@ -536,7 +518,7 @@ class MetricCollector:
                 # Supervised: a cancel lands on the sleep at once, and a bare
                 # gather would return then, leaving the collect still stopping
                 # its in-flight command after collection was cancelled.
-                await _gather_cancelling_siblings(
+                await gather_cancelling(
                     [asyncio.sleep(bucket_secs), self._collect_bucket(entries, bucket_secs)]
                 )
 
@@ -552,7 +534,7 @@ class MetricCollector:
         loops = [_bucket_loop(s, e) for s, e in buckets.items()]
         if self._tunnel_source is not None:
             loops.append(self._tunnel_loop(secs, start, duration))
-        await _gather_cancelling_siblings(loops)
+        await gather_cancelling(loops)
 
     async def _tunnel_pass(self) -> None:
         """One discovery pass: scan, diff, persist-then-publish on change."""
@@ -584,7 +566,7 @@ class MetricCollector:
     ) -> None:
         await self._tunnel_pass()
         while duration is None or datetime.now(tz=timezone.utc) - start < duration:
-            await _gather_cancelling_siblings([asyncio.sleep(secs), self._tunnel_pass()])
+            await gather_cancelling([asyncio.sleep(secs), self._tunnel_pass()])
 
     async def _record_point(
         self,

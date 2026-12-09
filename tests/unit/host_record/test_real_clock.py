@@ -159,7 +159,7 @@ async def cancel_until_done(timeout):
 
 def _site_functions(path: str, source: str = _SITES) -> dict:
     cancel_safe: dict = {}
-    exec(compile(_CANCEL_SAFE, "/x/src/otto/host/cancel_safe.py", "exec"), cancel_safe)  # noqa: S102
+    exec(compile(_CANCEL_SAFE, "/x/src/otto/cancel_safe.py", "exec"), cancel_safe)  # noqa: S102
     namespace: dict = {"CANCEL_SAFE": cancel_safe}
     exec(compile(source, path, "exec"), namespace)  # noqa: S102 -- a site under otto's file name
     return namespace

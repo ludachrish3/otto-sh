@@ -6,7 +6,7 @@ the same bytes differently: UTF-8, with a byte that is not valid UTF-8 replaced
 :ref:`command-output-contract`.
 
 A leaf on purpose: it imports none of otto's modules but the leaf
-``otto.host.cancel_safe``, so a light module such as
+``otto.cancel_safe``, so a light module such as
 :mod:`otto.host.console` can use it without loading the session layer.
 """
 
@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 from typing_extensions import final
 
-from .cancel_safe import cancel_until_done
+from ..cancel_safe import cancel_until_done
 
 OUTPUT_ENCODING = "utf-8"
 """The encoding otto decodes a command's output bytes with.

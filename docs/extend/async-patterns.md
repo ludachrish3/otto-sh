@@ -74,6 +74,27 @@ Unlike `run`, each `exec` call runs on a pooled session no other call holds
 ['one', 'two', 'three']
 ```
 
+### One aggregate from concurrent commands: `Results.gather`
+
+{meth}`Results.gather <otto.result.Results.gather>` runs the same way and hands
+back one {class}`~otto.result.Results`, so a batch of concurrent commands reads
+like a `run` of several: one status, `first_failure`, and a `msg` naming what
+failed. Each await may give a `CommandResult` (`exec`) or a `Results` (`run`,
+whose commands are taken in place), and the entries keep the order of the
+arguments. If one await raises, the others are cancelled and finish before the
+exception reaches you, so nothing is left running:
+
+```{doctest}
+>>> from otto import Results
+>>> from otto.host import LocalHost
+>>> host = LocalHost()
+>>> res = run(Results.gather(host.exec("echo one"), host.exec("false"), host.exec("echo three")))
+>>> [cr.output for cr in res], res.status.name
+(['one', '', 'three'], 'Failed')
+>>> res.msg
+'1 of 3 commands failed: `false` exit 1'
+```
+
 ### When to use run vs exec
 
 | | `run` | `exec` |

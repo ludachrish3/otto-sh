@@ -3319,6 +3319,7 @@ member	otto.host:Results.__len__	method	sync	-
 member	otto.host:Results.collect	classmethod	sync	KO:items:- KO:msg:S:""
 member	otto.host:Results.exit_code	property:g--
 member	otto.host:Results.first_failure	property:g--
+member	otto.host:Results.gather	classmethod	coroutine	VP:awaitables:-
 member	otto.host:Results.is_ok	property:g--
 member	otto.host:Results.msg	field
 member	otto.host:Results.only	property:g--
@@ -6501,6 +6502,7 @@ member	otto.result:Results.__len__	method	sync	-
 member	otto.result:Results.collect	classmethod	sync	KO:items:- KO:msg:S:""
 member	otto.result:Results.exit_code	property:g--
 member	otto.result:Results.first_failure	property:g--
+member	otto.result:Results.gather	classmethod	coroutine	VP:awaitables:-
 member	otto.result:Results.is_ok	property:g--
 member	otto.result:Results.msg	field
 member	otto.result:Results.only	property:g--
@@ -7083,6 +7085,7 @@ member	otto:Results.__len__	method	sync	-
 member	otto:Results.collect	classmethod	sync	KO:items:- KO:msg:S:""
 member	otto:Results.exit_code	property:g--
 member	otto:Results.first_failure	property:g--
+member	otto:Results.gather	classmethod	coroutine	VP:awaitables:-
 member	otto:Results.is_ok	property:g--
 member	otto:Results.msg	field
 member	otto:Results.only	property:g--

@@ -30,10 +30,10 @@ from pydantic import SecretStr
 from typing_extensions import Self, override
 
 from .._terminal import interactive_terminal_size
+from ..cancel_safe import await_within
 from ..errors import OttoError
 from ..models.base import as_secret
 from ..utils import WaitTimeoutError, wait_for_async
-from .cancel_safe import await_within
 from .options import ConsoleOptions, TelnetOptions
 from .secret_wire import reveal
 
@@ -217,7 +217,7 @@ async def open_telnet_connection(
     :class:`TelnetClient` knows the server answered (:attr:`TelnetClient.answered`).
 
     The library's opener runs as its own task, observed through
-    ``otto.host.cancel_safe.await_within``, so this is a real cancellation boundary: a
+    ``otto.cancel_safe.await_within``, so this is a real cancellation boundary: a
     cancellation of the caller always ends here in that release and
     re-raises, even when telnetlib3 has dropped it (its own
     ``asyncio.wait_for`` around the TCP setup returns the result instead on
@@ -625,7 +625,7 @@ async def _read_within(reader: Any, timeout: float) -> bytes | None:
     """One 4 KiB ``reader.read``, or None if nothing arrives within *timeout*.
 
     Never swallows the caller's cancellation
-    (see ``otto.host.cancel_safe.await_within``).
+    (see ``otto.cancel_safe.await_within``).
     """
     read = await await_within(reader.read(4096), timeout)
     return None if read is None else read.result()

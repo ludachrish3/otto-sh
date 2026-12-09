@@ -1,455 +1,149 @@
 {
-  "base": "v0.21.0",
+  "base": "v0.22.0",
   "entries": [
     {
-      "surface": "host_ssh_exec",
-      "minor": "3.10",
+      "surface": "completion_hosts_past_sep_handover",
       "buckets": {
-        "fd": 14,
-        "other": 22,
-        "otto:cli": 4,
-        "otto:host": 38,
-        "site:*": 7,
-        "site:aioftp": 4,
-        "site:asyncssh": 6,
-        "site:click": 4,
-        "site:pygments": 84,
-        "site:pynetbox": 4,
-        "site:rich": 36,
-        "site:telnetlib3": 4,
-        "stdlib": 50,
-        "workspace": 3
+        "otto:*": 1,
+        "otto:cancel_safe": 2
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20."
+      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
     },
     {
-      "surface": "host_ssh_exec",
-      "minor": "3.11",
+      "surface": "completion_project_handover",
       "buckets": {
-        "fd": 14,
-        "other": 27,
-        "otto:cli": 4,
-        "otto:host": 38,
-        "site:*": 6,
-        "site:aioftp": 4,
-        "site:asyncssh": 6,
-        "site:click": 4,
-        "site:pygments": 84,
-        "site:pynetbox": 4,
-        "site:rich": 36,
-        "site:telnetlib3": 4,
-        "stdlib": 47,
-        "workspace": 2
+        "otto:*": 1,
+        "otto:cancel_safe": 2
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20."
+      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
     },
     {
-      "surface": "host_ssh_exec",
-      "minor": "3.12",
+      "surface": "completion_remote_path_hit",
       "buckets": {
-        "fd": 14,
-        "other": 27,
-        "otto:cli": 4,
-        "otto:host": 38,
-        "site:*": 6,
-        "site:aioftp": 4,
-        "site:asyncssh": 6,
-        "site:click": 4,
-        "site:pygments": 84,
-        "site:pynetbox": 4,
-        "site:rich": 36,
-        "site:telnetlib3": 4,
-        "stdlib": 47,
-        "workspace": 2
+        "otto:*": 1,
+        "otto:cancel_safe": 2
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20."
+      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
     },
     {
-      "surface": "host_ssh_exec",
-      "minor": "3.13",
+      "surface": "completion_remote_path_hit_reserved",
       "buckets": {
-        "fd": 14,
-        "other": 31,
-        "otto:cli": 4,
-        "otto:host": 38,
-        "site:*": 6,
-        "site:aioftp": 4,
-        "site:asyncssh": 6,
-        "site:click": 4,
-        "site:pygments": 84,
-        "site:pynetbox": 4,
-        "site:rich": 36,
-        "site:telnetlib3": 4,
-        "stdlib": 43,
-        "workspace": 2
+        "otto:*": 1,
+        "otto:cancel_safe": 2
       },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20."
-    },
-    {
-      "surface": "host_ssh_exec",
-      "minor": "3.14",
-      "buckets": {
-        "fd": 14,
-        "other": 25,
-        "otto:cli": 4,
-        "otto:host": 38,
-        "site:*": 6,
-        "site:aioftp": 4,
-        "site:asyncssh": 6,
-        "site:click": 4,
-        "site:pygments": 84,
-        "site:pynetbox": 4,
-        "site:rich": 36,
-        "site:telnetlib3": 4,
-        "stdlib": 53,
-        "workspace": 2
-      },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20."
-    },
-    {
-      "surface": "host_ssh_login",
-      "minor": "3.10",
-      "buckets": {
-        "fd": 14,
-        "other": 22,
-        "otto:cli": 4,
-        "otto:host": 16,
-        "site:*": 7,
-        "site:aioftp": 4,
-        "site:asyncssh": 6,
-        "site:click": 4,
-        "site:pygments": 84,
-        "site:pynetbox": 4,
-        "site:rich": 36,
-        "site:telnetlib3": 4,
-        "stdlib": 50,
-        "workspace": 3
-      },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20."
-    },
-    {
-      "surface": "host_ssh_login",
-      "minor": "3.11",
-      "buckets": {
-        "fd": 14,
-        "other": 27,
-        "otto:cli": 4,
-        "otto:host": 16,
-        "site:*": 6,
-        "site:aioftp": 4,
-        "site:asyncssh": 6,
-        "site:click": 4,
-        "site:pygments": 84,
-        "site:pynetbox": 4,
-        "site:rich": 36,
-        "site:telnetlib3": 4,
-        "stdlib": 47,
-        "workspace": 2
-      },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20."
-    },
-    {
-      "surface": "host_ssh_login",
-      "minor": "3.12",
-      "buckets": {
-        "fd": 14,
-        "other": 27,
-        "otto:cli": 4,
-        "otto:host": 16,
-        "site:*": 6,
-        "site:aioftp": 4,
-        "site:asyncssh": 6,
-        "site:click": 4,
-        "site:pygments": 84,
-        "site:pynetbox": 4,
-        "site:rich": 36,
-        "site:telnetlib3": 4,
-        "stdlib": 47,
-        "workspace": 2
-      },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20."
-    },
-    {
-      "surface": "host_ssh_login",
-      "minor": "3.13",
-      "buckets": {
-        "fd": 14,
-        "other": 30,
-        "otto:cli": 4,
-        "otto:host": 16,
-        "site:*": 6,
-        "site:aioftp": 4,
-        "site:asyncssh": 6,
-        "site:click": 4,
-        "site:pygments": 84,
-        "site:pynetbox": 4,
-        "site:rich": 36,
-        "site:telnetlib3": 4,
-        "stdlib": 43,
-        "workspace": 2
-      },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20."
-    },
-    {
-      "surface": "host_ssh_login",
-      "minor": "3.14",
-      "buckets": {
-        "fd": 14,
-        "other": 24,
-        "otto:cli": 4,
-        "otto:host": 16,
-        "site:*": 6,
-        "site:aioftp": 4,
-        "site:asyncssh": 6,
-        "site:click": 4,
-        "site:pygments": 84,
-        "site:pynetbox": 4,
-        "site:rich": 36,
-        "site:telnetlib3": 4,
-        "stdlib": 53,
-        "workspace": 2
-      },
-      "why": "A host verb whose host refuses the connection (these surfaces' closed-port host) now writes the failure's traceback, with each frame's local variables, to console.log and verbose.log, as a crash already did (#1537). Rendering it loads rich's traceback renderer and pygments to highlight the source lines, reads each frame's source file (otto:host, otto:cli, click, the stdlib, and in the workspace the measuring script, beside the command file's one write, #1538), and locates with find_spec, without importing them, the libraries whose frames' locals it leaves out because they hold credentials (asyncssh, telnetlib3, aioftp, pynetbox). The cost is paid only when the host cannot be reached; a verb that connects is unchanged, and a crash's traceback already cost the same. The asyncssh 2.24.2 floor (#1567) adds to the same surfaces on every Linux machine: before asking find_library it tries libnettle.so.9 and .so.8 by absolute path in the lib directory of sys.prefix and sys.base_prefix (other), it asks for nettle-9 and nettle-8 before nettle, two more `ldconfig -p` runs where the linker cache lists nettle, each read through pipes (fd, other), and its config module now imports glob (stdlib). The other amount is the aarch64 dev VM's, the larger: CI's x86_64 runner measured +8 there on 3.10, against +20."
+      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
     },
     {
       "surface": "dispatch_local_warm",
-      "minor": "3.10",
       "buckets": {
-        "workspace": 1
+        "otto:*": 1,
+        "otto:cancel_safe": 2
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
-    },
-    {
-      "surface": "dispatch_local_warm",
-      "minor": "3.11",
-      "buckets": {
-        "workspace": 1
-      },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
-    },
-    {
-      "surface": "dispatch_local_warm",
-      "minor": "3.12",
-      "buckets": {
-        "workspace": 1
-      },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
-    },
-    {
-      "surface": "dispatch_local_warm",
-      "minor": "3.13",
-      "buckets": {
-        "workspace": 1
-      },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
-    },
-    {
-      "surface": "dispatch_local_warm",
-      "minor": "3.14",
-      "buckets": {
-        "workspace": 1
-      },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
     },
     {
       "surface": "dispatch_project_warm",
-      "minor": "3.10",
       "buckets": {
-        "workspace": 1
+        "otto:*": 1,
+        "otto:cancel_safe": 2
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
     },
     {
-      "surface": "dispatch_project_warm",
-      "minor": "3.11",
+      "surface": "help_project",
       "buckets": {
-        "workspace": 1
+        "otto:*": 1,
+        "otto:cancel_safe": 2
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
     },
     {
-      "surface": "dispatch_project_warm",
-      "minor": "3.12",
+      "surface": "help_project_warm",
       "buckets": {
-        "workspace": 1
+        "otto:*": 1,
+        "otto:cancel_safe": 2
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
-    },
-    {
-      "surface": "dispatch_project_warm",
-      "minor": "3.13",
-      "buckets": {
-        "workspace": 1
-      },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
-    },
-    {
-      "surface": "dispatch_project_warm",
-      "minor": "3.14",
-      "buckets": {
-        "workspace": 1
-      },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
     },
     {
       "surface": "host_local_exec",
-      "minor": "3.10",
       "buckets": {
-        "workspace": 1
+        "otto:*": 1,
+        "otto:cancel_safe": 2
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
-    },
-    {
-      "surface": "host_local_exec",
-      "minor": "3.11",
-      "buckets": {
-        "workspace": 1
-      },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
-    },
-    {
-      "surface": "host_local_exec",
-      "minor": "3.12",
-      "buckets": {
-        "workspace": 1
-      },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
-    },
-    {
-      "surface": "host_local_exec",
-      "minor": "3.13",
-      "buckets": {
-        "workspace": 1
-      },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
-    },
-    {
-      "surface": "host_local_exec",
-      "minor": "3.14",
-      "buckets": {
-        "workspace": 1
-      },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
     },
     {
       "surface": "host_local_get",
-      "minor": "3.10",
       "buckets": {
-        "workspace": 1
+        "otto:*": 1,
+        "otto:cancel_safe": 2
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
-    },
-    {
-      "surface": "host_local_get",
-      "minor": "3.11",
-      "buckets": {
-        "workspace": 1
-      },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
-    },
-    {
-      "surface": "host_local_get",
-      "minor": "3.12",
-      "buckets": {
-        "workspace": 1
-      },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
-    },
-    {
-      "surface": "host_local_get",
-      "minor": "3.13",
-      "buckets": {
-        "workspace": 1
-      },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
-    },
-    {
-      "surface": "host_local_get",
-      "minor": "3.14",
-      "buckets": {
-        "workspace": 1
-      },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
     },
     {
       "surface": "host_local_put",
-      "minor": "3.10",
       "buckets": {
-        "workspace": 1
+        "otto:*": 1,
+        "otto:cancel_safe": 2
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
     },
     {
-      "surface": "host_local_put",
-      "minor": "3.11",
+      "surface": "host_ssh_exec",
       "buckets": {
-        "workspace": 1
+        "otto:*": 1,
+        "otto:cancel_safe": 2
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
     },
     {
-      "surface": "host_local_put",
-      "minor": "3.12",
+      "surface": "host_ssh_login",
       "buckets": {
-        "workspace": 1
+        "otto:*": 1,
+        "otto:cancel_safe": 2
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
-    },
-    {
-      "surface": "host_local_put",
-      "minor": "3.13",
-      "buckets": {
-        "workspace": 1
-      },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
-    },
-    {
-      "surface": "host_local_put",
-      "minor": "3.14",
-      "buckets": {
-        "workspace": 1
-      },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
     },
     {
       "surface": "test_project",
-      "minor": "3.10",
       "buckets": {
-        "workspace": 1
+        "otto:*": 1,
+        "otto:cancel_safe": 2
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
     },
     {
-      "surface": "test_project",
-      "minor": "3.11",
+      "surface": "tracked_host_power",
       "buckets": {
-        "workspace": 1
+        "otto:*": 1,
+        "otto:cancel_safe": 2
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
     },
     {
-      "surface": "test_project",
-      "minor": "3.12",
+      "surface": "tracked_host_probe",
       "buckets": {
-        "workspace": 1
+        "otto:*": 1,
+        "otto:cancel_safe": 2
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
     },
     {
-      "surface": "test_project",
-      "minor": "3.13",
+      "surface": "tracked_init",
       "buckets": {
-        "workspace": 1
+        "otto:*": 1,
+        "otto:cancel_safe": 2
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
     },
     {
-      "surface": "test_project",
-      "minor": "3.14",
+      "surface": "tracked_tunnel",
       "buckets": {
-        "workspace": 1
+        "otto:*": 1,
+        "otto:cancel_safe": 2
       },
-      "why": "Every run directory the otto command creates now holds a command file, the command line as entered (#1538): one write per run."
+      "why": "A shuffle, not growth: the cancel-safe helpers moved from otto/host/cancel_safe.py to otto/cancel_safe.py (#1875) so that otto.result can reach them for Results.gather without importing otto.host, which the layering forbids. The module was already loaded on every surface that loads otto.host; its lookups now count under otto:cancel_safe and otto:* (plus one bytecode file, within the noise) instead of otto:host, which fell by the same 4. The total is unchanged on every surface and minor CI measured."
     }
   ]
 }
