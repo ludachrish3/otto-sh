@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     from otto.utils import Status
 
     from .context import OttoContext, get_context, open_context, try_get_context
-    from .fleet import all_hosts, get_host, get_lab, run_on_all_hosts
+    from .fleet import all_hosts, all_remote_hosts, get_host, get_lab, run_on_all_hosts
     from .labs.loader import load_lab
 
 __all__ = [
@@ -58,6 +58,7 @@ __all__ = [
     "ShellResult",
     "Status",
     "all_hosts",
+    "all_remote_hosts",
     "app",
     "cli_command",
     "get_context",
@@ -87,6 +88,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "use_options": ("otto.params", "use_options"),
     "app": ("otto.cli", "app"),
     "all_hosts": ("otto.fleet", "all_hosts"),
+    "all_remote_hosts": ("otto.fleet", "all_remote_hosts"),
     "get_host": ("otto.fleet", "get_host"),
     "get_lab": ("otto.fleet", "get_lab"),
     "load_lab": ("otto.labs.loader", "load_lab"),

@@ -209,6 +209,7 @@ call	otto.context:OttoContext	sync	KO:lab:- KO:cov_decision:N KO:include_project
 member	otto.context:OttoContext.__eq__	method	sync	PK:other:-
 member	otto.context:OttoContext.admissible_ids	method	sync	KO:owner:N KO:require_nonempty:B:true
 member	otto.context:OttoContext.all_hosts	method	sync	KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true KO:_scope_owner:N VK:overrides:-
+member	otto.context:OttoContext.all_remote_hosts	method	sync	KO:pattern:N KO:filter:N KO:allow_empty:B:true KO:_scope_owner:N VK:overrides:-
 member	otto.context:OttoContext.bind_verb_options	method	sync	KO:verb:- KO:kwargs:- KO:command:N
 member	otto.context:OttoContext.claim_cleanup_warning	method	sync	-
 member	otto.context:OttoContext.collecting_coverage	property:gs-
@@ -243,6 +244,7 @@ name	otto.context:ProjectContextView	class
 mro	otto.context:ProjectContextView	-
 call	otto.context:ProjectContextView	sync	@manifest:construct=false
 member	otto.context:ProjectContextView.all_hosts	method	sync	VP:args:- KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:kwargs:-
+member	otto.context:ProjectContextView.all_remote_hosts	method	sync	KO:pattern:N KO:filter:N KO:allow_empty:B:true VK:overrides:-
 member	otto.context:ProjectContextView.do_for_all_hosts	method	coroutine	PK:method:- VP:args:- KO:with_owner:B:true KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:kwargs:-
 member	otto.context:ProjectContextView.options	method	sync	PK:cls:-
 member	otto.context:ProjectContextView.run_on_all_hosts	method	coroutine	VP:args:- KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:kwargs:-
@@ -4517,7 +4519,7 @@ name	otto.inventory:snapshot_cache_of	function
 call	otto.inventory:snapshot_cache_of	sync	KO:inventory:-
 name	otto.lab:EmptySelectionError	class
 mro	otto.lab:EmptySelectionError	{otto.errors:OttoError} @builtin:builtins.ValueError @builtin:builtins.Exception @builtin:builtins.BaseException
-call	otto.lab:EmptySelectionError	sync	PK:pattern:- KO:base_size:- KO:excluded_by:N KO:matched_size:I:0 KO:rejected_by:N KO:held_out:I:0
+call	otto.lab:EmptySelectionError	sync	PK:pattern:- KO:base_size:- KO:excluded_by:N KO:matched_size:I:0 KO:rejected_by:N KO:held_out:I:0 KO:narrowed_to:N
 member	otto.lab:EmptySelectionError.cli_message	method	sync	KO:walker:S:"this\u0020command"
 abstract	otto.lab:EmptySelectionError	-
 name	otto.lab:HostOutOfScopeError	class
@@ -4562,6 +4564,8 @@ member	otto.lab:ScopedLab.static_links	method	sync	-
 abstract	otto.lab:ScopedLab	@final @manifest:subclass=false
 name	otto.lab:all_hosts	function
 call	otto.lab:all_hosts	sync	KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:overrides:-
+name	otto.lab:all_remote_hosts	function
+call	otto.lab:all_remote_hosts	sync	KO:pattern:N KO:filter:N KO:allow_empty:B:true VK:overrides:-
 name	otto.lab:do_for_all_hosts	function
 call	otto.lab:do_for_all_hosts	coroutine	PK:method:- VP:args:- KO:pattern:N KO:filter:N KO:concurrent:B:true KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:kwargs:-
 name	otto.lab:fleet_of_interest	function
@@ -7012,6 +7016,7 @@ call	otto:OttoContext	sync	KO:lab:- KO:cov_decision:N KO:include_projects:T:[] K
 member	otto:OttoContext.__eq__	method	sync	PK:other:-
 member	otto:OttoContext.admissible_ids	method	sync	KO:owner:N KO:require_nonempty:B:true
 member	otto:OttoContext.all_hosts	method	sync	KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true KO:_scope_owner:N VK:overrides:-
+member	otto:OttoContext.all_remote_hosts	method	sync	KO:pattern:N KO:filter:N KO:allow_empty:B:true KO:_scope_owner:N VK:overrides:-
 member	otto:OttoContext.bind_verb_options	method	sync	KO:verb:- KO:kwargs:- KO:command:N
 member	otto:OttoContext.claim_cleanup_warning	method	sync	-
 member	otto:OttoContext.collecting_coverage	property:gs-
@@ -7155,6 +7160,8 @@ enum	otto:Status	Skipped	I:4
 enum	otto:Status	NotRun	I:5
 name	otto:all_hosts	function
 call	otto:all_hosts	sync	KO:pattern:N KO:filter:N KO:include_containers:B:false KO:include_local:B:false KO:allow_empty:B:true VK:overrides:-
+name	otto:all_remote_hosts	function
+call	otto:all_remote_hosts	sync	KO:pattern:N KO:filter:N KO:allow_empty:B:true VK:overrides:-
 name	otto:app	callable
 call	otto:app	sync	VP:args:- VK:kwargs:-
 name	otto:cli_command	function

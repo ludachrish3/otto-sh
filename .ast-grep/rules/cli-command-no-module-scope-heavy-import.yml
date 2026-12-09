@@ -98,7 +98,7 @@ rule:
           any:
           - kind: dotted_name
           - kind: aliased_import
-          regex: '^(context|docker|fleet|OttoContext|get_context|open_context|try_get_context|all_hosts|get_host|get_lab|load_lab|run_on_all_hosts|options)(\s+as\s+\w+)?$'
+          regex: '^(context|docker|fleet|OttoContext|get_context|open_context|try_get_context|all_hosts|all_remote_hosts|get_host|get_lab|load_lab|run_on_all_hosts|options)(\s+as\s+\w+)?$'
     - kind: import_from_statement
       all:
       - has:
@@ -128,7 +128,7 @@ rule:
           any:
           - kind: dotted_name
           - kind: aliased_import
-          regex: '^(Lab|load_lab|get_lab|get_host|all_hosts|do_for_all_hosts|run_on_all_hosts|fleet_of_interest)(\s+as\s+\w+)?$'
+          regex: '^(Lab|load_lab|get_lab|get_host|all_hosts|all_remote_hosts|do_for_all_hosts|run_on_all_hosts|fleet_of_interest)(\s+as\s+\w+)?$'
     - kind: import_from_statement
       all:
       - has:
