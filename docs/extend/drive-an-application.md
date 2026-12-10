@@ -495,8 +495,9 @@ session, and its launch line is typed into the outer application:
 
 ### When one launch starts several applications
 
-A launch can start more than one application by itself: an rc file or a
-wrapper script that starts a second shell, which may start a third. Declare
+A launch can start more than one application by itself: a startup file
+(such as `.bashrc`) or a wrapper script that starts a second shell, which may
+start a third. Declare
 each one as its own class, and name on each class the application it starts
 with `starts`. Each class declares only its own prompt:
 
@@ -509,7 +510,7 @@ class Deep(AppShell):
 class Top(AppShell):
     launch = "bash --norc --noprofile -i"
     prompt = re.compile(r"top> \Z")
-    starts = Deep  # its rc file starts Deep's shell
+    starts = Deep  # its startup file starts Deep's shell
 
 
 class Mid(AppShell):
