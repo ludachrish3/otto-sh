@@ -5,7 +5,7 @@ keying already happened one directory up (``otto.config.home``). Nothing here
 re-derives that key.
 
 Its metadata lives INSIDE the venv, at ``env/.otto-env.json``. That placement
-is the contract: ``create --force`` removes ``env/`` wholesale, so the metadata
+is the contract: ``create --force`` replaces ``env/`` wholesale, so the metadata
 goes with it and a rebuild can never inherit the previous build's record. Stored
 beside the venv instead, it would survive the rebuild and describe an env that
 no longer exists.
@@ -595,18 +595,50 @@ def _create(
     passthrough: "list[str]",
     otto: _OttoInstall,
 ) -> "EnvBuild":
-    """Build the venv at *env* from scratch with the already-acquired *uv*."""
+    """Build the venv at *env* from scratch with the already-acquired *uv*, or not at all.
+
+    The venv is built AT *env*, never elsewhere and renamed: ``pyvenv.cfg`` and
+    every console script's shebang record the venv's absolute path, so a venv
+    moved after it is built runs the interpreter of a path that no longer
+    exists. What moves instead is the OLD env: ``--force`` renames it to
+    :func:`_aside` (a sibling, so the rename never crosses a filesystem), and
+    it is renamed back -- the path its own scripts name -- if the build fails
+    for any reason, Ctrl-C included. Only a build that succeeds deletes it. A
+    failed build without an old env leaves no env at all (#1030).
+
+    An aside left by a run that was killed outright is stale by definition (the
+    env it was set aside for has been rebuilt or is being rebuilt now), so it
+    is dropped before this run sets its own aside.
+    """
     from .backends import create_venv
 
+    previous = _aside(env)
     if env.exists():
         if not force:
             raise EnvExistsError(
                 f"an environment already exists at {env} — pass --force to remove and "
                 "rebuild it, or run `otto env sync` to update it in place"
             )
-        shutil.rmtree(env)
-    _relay(create_venv(uv, env), plan.projects, "creating the venv")
-    return _fill(env, uv, version, plan, passthrough, otto)
+        if previous.exists():
+            shutil.rmtree(previous)
+        os.replace(env, previous)  # noqa: PTH105
+    try:
+        _relay(create_venv(uv, env), plan.projects, "creating the venv")
+        build = _fill(env, uv, version, plan, passthrough, otto)
+    except BaseException:
+        if env.exists():
+            shutil.rmtree(env)
+        if previous.exists():
+            os.replace(previous, env)  # noqa: PTH105
+        raise
+    if previous.exists():
+        shutil.rmtree(previous)
+    return build
+
+
+def _aside(env: Path) -> Path:
+    """Where ``create --force`` keeps the old env until the new one is built."""
+    return env.with_name(f".{env.name}.previous")
 
 
 def create_env(
@@ -622,12 +654,12 @@ def create_env(
 
     Refuses an existing env naming ``--force``; ``--force`` removes it first,
     which is the recovery story for a wedged env. otto's uv is acquired BEFORE
-    that removal, so a missing uv or a self-rebuild is refused with the old env
-    still standing -- and so is the install plan, so a virtual project with
-    dynamic requirements is refused with it standing too. Everything after
-    the removal runs in the NEW venv: a ``requires-python`` refusal (it needs
-    that venv's interpreter) and any installer failure leave the new, partly
-    filled venv behind, and with ``--force`` the old one is already gone.
+    anything changes, so a missing uv or a self-rebuild is refused with the old
+    env untouched -- and so is the install plan, so a virtual project with
+    dynamic requirements is refused before anything changes too. A failure
+    after the new venv exists (a ``requires-python`` refusal, which needs that
+    venv's interpreter, or any installer failure) removes the new venv and
+    puts the old one back: see :func:`_create`.
     """
     plan = _plan(_discovered_projects())
     install = _otto_install(otto)
