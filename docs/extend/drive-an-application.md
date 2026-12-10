@@ -462,6 +462,12 @@ session, and its launch line is typed into the outer application:
   with nothing typed. When the inner block ends, the outer has its line
   back. An application can run inside an inner one too: depth is not
   limited, and only the innermost one takes lines.
+- **Any application, in turn.** Once an inner block ends, another one, of
+  any class, can run inside the same outer, so plain Python decides which:
+  a loop, an `if` on what an earlier `cmd()` printed, or a method of the
+  outer class that picks the application it needs. Only one runs inside an
+  outer at a time; a second one entered while the first is attached is
+  refused with `AppShellActiveError`.
 - **Starting.** The launch line is read until the inner application's
   prompt or the outer's comes back. The outer's prompt first means the inner
   application never started: {class}`~otto.host.app_shell.AppShellLaunchError`,
