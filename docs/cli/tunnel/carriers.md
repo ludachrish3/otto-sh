@@ -195,7 +195,7 @@ otto --lab unix tunnel remove tun-f68934aae535-8080
   cannot bind exits at once (`ExitOnForwardFailure=yes`), so `add` reports it
   as missing and removes what it started.
 - **`list`** finds the processes by their tag. A process whose peer stops
-  answering its keepalives (every 15 s, three unanswered) exits, and the
+  answering its keepalive messages (every 15 s, three unanswered) exits, and the
   tunnel then shows as `degraded`; `add --ensure` builds it again
   ([When the tunnel is already up](add.md#when-the-tunnel-is-already-up)).
 - **`remove`** kills each process by pid. ssh closes its listener and deletes
