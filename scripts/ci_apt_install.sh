@@ -66,18 +66,25 @@ update() {
     die "apt-get update failed after retries: an apt mirror refused or dropped the connection (see the Err: lines above)"
 }
 
+# apt-cache's output is read whole into a variable, never piped into a reader
+# that stops early (grep -q, awk's exit): under pipefail the writer's SIGPIPE
+# would fail the pipeline whenever its output outgrew the pipe buffer.
+policy() {
+  apt-cache policy "$@" 2>/dev/null || true
+}
+
 # The requested packages apt has no install candidate for.
 without_candidate() {
   local pkg candidate
   for pkg in "${packages[@]}"; do
-    candidate=$(apt-cache policy "$pkg" 2>/dev/null | awk '/Candidate:/ {print $2; exit}')
+    candidate=$(awk '/Candidate:/ && !c {c = $2} END {print c}' <<<"$(policy "$pkg")")
     [[ -n "$candidate" && "$candidate" != "(none)" ]] || echo "$pkg"
   done
 }
 
 # True when apt has loaded at least one index the Ubuntu archive published.
 ubuntu_archive_loaded() {
-  apt-cache policy 2>/dev/null | grep -q 'o=Ubuntu,'
+  [[ "$(policy)" == *"o=Ubuntu,"* ]]
 }
 
 # Write the distribution's default deb822 sources for this runner's codename.
@@ -85,7 +92,7 @@ restore_ubuntu_sources() {
   local codename arch archive security
   # This writes system paths: never on a developer's machine.
   [[ "${CI:-}" == "true" ]] || die "the Ubuntu archive sources are missing; refusing to rewrite apt sources outside CI (CI != 'true')"
-  codename=$(sed -n -E 's/^(VERSION|UBUNTU)_CODENAME="?([a-z]+)"?$/\2/p' "$os_release" | head -n1)
+  codename=$(sed -n -E '/^(VERSION|UBUNTU)_CODENAME="?[a-z]+"?$/{s/^[A-Z_]+="?([a-z]+)"?$/\1/p;q}' "$os_release")
   [[ -n "$codename" ]] || die "the Ubuntu archive sources are missing and ${os_release} names no codename to restore them for"
   arch=$(dpkg --print-architecture)
   if [[ "$arch" == amd64 || "$arch" == i386 ]]; then

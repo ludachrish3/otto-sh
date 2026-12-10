@@ -43,10 +43,15 @@ for a in "$@"; do
 done
 """,
     "apt-cache": """#!/usr/bin/env bash
+# A real `apt-cache policy` prints far more than a pipe buffer (64 KiB) after
+# the lines the script reads, so a reader that stops early (grep -q, awk exit)
+# SIGPIPEs it every time, not only when the scheduler happens to allow it.
+pad() { yes '   500 http://azure.archive.ubuntu.com/ubuntu resolute/main amd64' | head -n 4000; }
 loaded=; [ -e "$CI_APT_SOURCES_DIR/ubuntu.sources" ] && loaded=1
 if [ "$#" -eq 1 ]; then
   [ -n "$loaded" ] && echo '     release v=26.04,o=Ubuntu,a=resolute,l=Ubuntu,c=main'
   echo '     release o=microsoft-ubuntu-resolute-prod,a=resolute,l=microsoft,c=main'
+  pad
   exit 0
 fi
 pkg=$2
@@ -55,6 +60,7 @@ if [ -n "$loaded" ] && [[ " $FAKE_UNKNOWN " != *" $pkg "* ]]; then
 else
   printf '%s:\\n  Installed: (none)\\n  Candidate: (none)\\n' "$pkg"
 fi
+pad
 """,
 }
 
