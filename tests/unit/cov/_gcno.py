@@ -7,15 +7,16 @@ def words_str(s: str, order: str = "<") -> bytes:
     """Encode a string the clang / gcc<12 way: a word count, then NUL-padded words.
 
     The count is a word in the file's byte *order*; the bytes are as written in either.
+    A lone surrogate in *s* writes the byte it stands for (``surrogateescape``).
     """
-    raw = s.encode() + b"\0"
+    raw = s.encode("utf-8", "surrogateescape") + b"\0"
     raw += b"\0" * (-len(raw) % 4)
     return struct.pack(f"{order}I", len(raw) // 4) + raw
 
 
 def bytes_str(s: str, order: str = "<") -> bytes:
     """Encode a string the gcc>=12 way: a byte count, then the NUL-terminated bytes."""
-    raw = s.encode() + b"\0"
+    raw = s.encode("utf-8", "surrogateescape") + b"\0"
     return struct.pack(f"{order}I", len(raw)) + raw
 
 
