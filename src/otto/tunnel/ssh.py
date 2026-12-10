@@ -36,7 +36,7 @@ KNOWN_HOSTS_PATH = "~/.ssh/otto-tunnel.known_hosts"
 """Host keys the tunnel processes have accepted, kept apart from the user's own file."""
 
 KEY_OPTIONS = 'command="true",no-agent-forwarding,no-pty,no-user-rc,no-X11-forwarding'
-"""An admitted key may forward ports and run ``true`` (the login check), nothing else.
+"""An admitted key may forward ports, and any command it asks for runs ``true`` instead.
 
 Spelled option by option, not as ``restrict,port-forwarding``, so an sshd
 older than OpenSSH 7.2 reads the line too."""
@@ -179,16 +179,36 @@ def admit_command(lines: Sequence[str]) -> str:
     )
 
 
-def login_check_command(peer: str) -> str:
-    """Build the probe that prints ``ok`` iff this hop can log in to *peer* as a process will.
+FORWARD_PROBE_TARGET = f"{LOOPBACK}:22"
+"""Where the login check asks the peer's sshd to connect: the peer's own sshd.
 
-    Otherwise it prints ``no`` and what ssh said, and still exits 0, so the
-    answer is read from the output and a refused login is never taken for a
-    host that failed to run the probe. ssh's stdin is closed: on a typed
-    session it would otherwise read the commands that follow.
+The check needs a forward the peer will be asked for, not one that must
+succeed. An sshd that refuses forwarding answers before it tries the address;
+one that tries and finds nothing listening there has allowed it."""
+
+_CONNECT_FAILED = "open failed: connect failed"
+"""What ssh prints when the peer's sshd allowed a forward and its target did not answer."""
+
+
+def login_check_command(peer: str) -> str:
+    """Build the probe that prints ``ok`` iff this hop can log in to *peer* and forward through it.
+
+    It makes the login a tunnel process makes, and opens one forwarded
+    connection over it (``-W``), which is the request every client of the
+    tunnel will cause. So a peer whose sshd refuses the key, and one that
+    accepts it and refuses to forward (``AllowTcpForwarding no``), both fail
+    here, before anything is launched. Otherwise it prints ``no`` and what
+    ssh said, and still exits 0, so the answer is read from the output and a
+    refusal is never taken for a host that failed to run the probe. ssh's
+    stdin is closed: on a typed session it would otherwise read the commands
+    that follow, and the forwarded connection ends at once.
     """
-    probe = shlex.join(["ssh", *login_options(), _host(peer), "true"])
-    return f"out=$({probe} </dev/null 2>&1) && echo ok || printf 'no %s\\n' \"$out\""
+    probe = shlex.join(["ssh", *login_options(), "-W", FORWARD_PROBE_TARGET, _host(peer)])
+    return (
+        f"out=$({probe} </dev/null 2>&1) && echo ok || "
+        f'case "$out" in *"{_CONNECT_FAILED}"*) echo ok ;; '
+        "*) printf 'no %s\\n' \"$out\" ;; esac"
+    )
 
 
 def _dialled(index: int, hops: Sequence[CarrierHop]) -> list[int]:
@@ -221,7 +241,7 @@ class SshCarrier(TunnelCarrier):
         f"create an ssh key on each hop that has none ({KEY_PATH}), add it to "
         "~/.ssh/authorized_keys on the hops that hop logs in to (its neighbours, and "
         "itself for an endpoint), allowed port forwarding only, and confirm each of "
-        "those logins works without a password"
+        "those logins works without a password and may forward a port"
     )
 
     @override
@@ -230,13 +250,13 @@ class SshCarrier(TunnelCarrier):
 
         Three rounds, each on every hop at once: read (or create) the key,
         admit the keys of the hops that dial this one, then make every login
-        a tunnel process will make. Nothing is launched unless all of them
-        work.
+        a tunnel process will make and forward one connection over it.
+        Nothing is launched unless all of them work.
 
         Raises:
             otto.host.errors.HostCommandError: a hop printed no usable key,
-                or cannot log in to a hop it dials; the message names both
-                hops and carries what ssh said.
+                or cannot log in to a hop it dials and forward through it; the
+                message names both hops and carries what ssh said.
         """
         # Function-scope, like manage's: the check package is not needed to build argv.
         from ..check.hosts import on_every_host
@@ -261,7 +281,8 @@ class SshCarrier(TunnelCarrier):
                     said = output.strip().removeprefix("no ").strip() or "nothing"
                     raise HostCommandError(
                         f"host {hop.name!r} cannot log in to {hops[peer].name!r} ({address}) "
-                        f"over ssh with {KEY_PATH}, which the ssh carrier needs: {said}"
+                        f"over ssh with {KEY_PATH} and forward a port through it, which the "
+                        f"ssh carrier needs: {said}"
                     )
 
         await on_every_host(check(index) for index in range(len(hops)))
