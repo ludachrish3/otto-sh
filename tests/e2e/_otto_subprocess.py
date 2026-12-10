@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -51,7 +52,34 @@ Cleanup's impairment reset and tunnel reap act on the whole lab, whoever owns
 what they take down, and other xdist groups use the bed at the same time: an
 unscoped cleanup reaped the tunnels ``test_tunnel_e2e.py`` was asserting on
 (#1735). ``tests/unit/test_bed_oracle_honesty.py`` refuses a bed test's
-``run cleanup`` argv without both opt-outs; a dry run (``-n``) reaps nothing."""
+``run cleanup`` argv without both opt-outs; a dry run (``-n``) reaps nothing.
+
+Its docker step is the project's own, but it is scoped by the compose suffix,
+not by the test: run under the default suffix, it removes the staging tree
+every other group's suffix-less build of the same project is building from
+(#1265). A test whose project declares docker staging runs it under
+:func:`own_docker_staging_env`, or holds the docker host's lease
+(``tests._fixtures._host_pool.docker_host_lease``) around it."""
+
+
+def own_docker_staging_env() -> dict[str, str]:
+    """The environment that gives an otto child docker staging no other test uses.
+
+    Every docker staging key a project owns on a parent is
+    ``otto-<project>-<suffix>`` (and the use-cases' ``<lab>-<usecase>-<suffix>``),
+    with the suffix from ``OTTO_COMPOSE_SUFFIX``, else the login
+    (:func:`otto.docker.compose.get_user_compose_project`). The docker e2e tests
+    and ``tests/integration/test_docker_run_get_put.py`` build project1 under
+    the login's key, so a project-wide ``otto run cleanup`` of project1 under
+    that key in another xdist group removed their build context mid-build:
+    ``unable to prepare context: path ".../build/project1-api" not found``
+    (#1265). Under a fresh suffix the cleanup's survey finds no tree to
+    remove, and ``is-clean`` asks about the same empty set, while every other
+    step (products, coverage data, dev tools, staged files) is unaffected:
+    they are not keyed by the suffix.
+    """
+    return {"OTTO_COMPOSE_SUFFIX": f"bed-cleanup-{uuid.uuid4().hex[:8]}"}
+
 
 PREPARATION_TIMEOUT = 600
 """Seconds a fixture gives one otto child that PREPARES a test: a product build,
