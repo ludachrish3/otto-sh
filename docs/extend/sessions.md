@@ -52,6 +52,13 @@ async with host.open_session("pipe", terminal=False) as pipe:
     await pipe.run("test -t 0 || echo pipe")  # pipe
 ```
 
+The terminal an ssh, local or container session gives its programs is a
+`dumb` one (`TERM=dumb`): no colour codes, cursor movement or redrawn prompts,
+so a program such as Python 3.13's REPL prints plain lines that `expect` and an
+application shell's prompt can match. Set `TERM` yourself (an application
+shell's `env`) only for a program that needs a richer terminal, and match what
+it then prints.
+
 On a terminal a program may act as it does for a person: page its output,
 colour it, or print a banner. Ask such a program not to (`git --no-pager`,
 `--color=never`) or open the session with `terminal=False`. In a local

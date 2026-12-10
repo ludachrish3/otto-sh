@@ -264,6 +264,12 @@
 "command": "fs write /file.bin -o 0 68 6f 73 74 2d 72 65 63 6f 72 64 20 74 72 61 6e 73 66 65 72 20 62 79 74 65 73 0a",
 "step": "device-fs-write"
 },
+"docker-exec.02b152ce": {
+"as": "alice",
+"channel": "c1.ch1",
+"command": "docker exec -it -e TERM=dumb -u worker <R0> sh",
+"step": "docker-exec"
+},
 "docker-exec.065c2e49": {
 "as": "carol",
 "channel": "p1",
@@ -282,18 +288,6 @@
 "command": "docker exec -i -u worker <R1> sh -c 'exec 2>&1; id -un; pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"'",
 "step": "docker-exec"
 },
-"docker-exec.453c1355": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "docker exec -it -u svc <R0> sh",
-"step": "docker-exec"
-},
-"docker-exec.535ec40f": {
-"as": "alice",
-"channel": "c1.ch1",
-"command": "docker exec -it -u root <R0> sh",
-"step": "docker-exec"
-},
 "docker-exec.555f1f59": {
 "as": "carol",
 "channel": "p1",
@@ -304,6 +298,18 @@
 "as": "alice",
 "channel": "c1.ch1",
 "command": "docker exec -i <R1> sh -c 'exec 2>&1; id -un; pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"'",
+"step": "docker-exec"
+},
+"docker-exec.715981d5": {
+"as": "alice",
+"channel": "c1.ch1",
+"command": "docker exec -it -e TERM=dumb <R0> sh",
+"step": "docker-exec"
+},
+"docker-exec.890d8f53": {
+"as": "alice",
+"channel": "c1.ch1",
+"command": "docker exec -it -e TERM=dumb -u svc <R0> sh",
 "step": "docker-exec"
 },
 "docker-exec.8e964db2": {
@@ -336,10 +342,10 @@
 "command": "docker exec -i -u svc <R1> sh -c 'exec 2>&1; id -un; pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"'",
 "step": "docker-exec"
 },
-"docker-exec.c9f26f83": {
+"docker-exec.c9bb45ac": {
 "as": "alice",
-"channel": "c1.ch1",
-"command": "docker exec -it <R0> sh",
+"channel": "c1.ch2",
+"command": "docker exec -it -e TERM=dumb -u svc <R0> sh",
 "step": "docker-exec"
 },
 "docker-exec.d02c1226": {
@@ -348,22 +354,16 @@
 "command": "docker exec -it -u svc <R0> /bin/sh",
 "step": "docker-exec"
 },
+"docker-exec.d34e45da": {
+"as": "alice",
+"channel": "c1.ch1",
+"command": "docker exec -it -e TERM=dumb -u root <R0> sh",
+"step": "docker-exec"
+},
 "docker-exec.e5991d92": {
 "as": "alice",
 "channel": "c1.ch1",
 "command": "docker exec -i <R0> sh -c 'exec 2>&1; id -un; pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"'",
-"step": "docker-exec"
-},
-"docker-exec.f43a90e2": {
-"as": "alice",
-"channel": "c1.ch1",
-"command": "docker exec -it -u worker <R0> sh",
-"step": "docker-exec"
-},
-"docker-exec.f602863d": {
-"as": "alice",
-"channel": "c1.ch1",
-"command": "docker exec -it -u svc <R0> sh",
 "step": "docker-exec"
 },
 "docker-shell.10ee815c": {
@@ -2219,35 +2219,35 @@
 "note": "opened",
 "terminal": null
 },
-"note-parent-entry.30159bc4": {
+"note-parent-entry.323fb266": {
 "entry": "a channel of the parent's ssh connection",
 "note": "parent-entry",
-"opening": "docker exec -it <R0> sh"
+"opening": "docker exec -it -e TERM=dumb -u root <R0> sh"
 },
-"note-parent-entry.87be3593": {
+"note-parent-entry.83a54b12": {
 "entry": "a channel of the parent's ssh connection",
 "note": "parent-entry",
-"opening": "docker exec -it -u root <R0> sh"
+"opening": "docker exec -it -e TERM=dumb -u worker <R0> sh"
 },
-"note-parent-entry.92c3174e": {
+"note-parent-entry.8c11fe5f": {
 "entry": "a channel of the parent's ssh connection",
 "note": "parent-entry",
-"opening": "docker exec -it -u svc <R0> sh"
+"opening": "docker exec -it -e TERM=dumb <R0> sh"
 },
 "note-parent-entry.9ea7e9e9": {
 "entry": "the parent's exec",
 "note": "parent-entry",
 "parent": "LocalHost"
 },
-"note-parent-entry.b1b025b1": {
-"entry": "a channel of the parent's ssh connection",
-"note": "parent-entry",
-"opening": "docker exec -it -u worker <R0> sh"
-},
 "note-parent-entry.d73f456b": {
 "entry": "the parent's exec",
 "note": "parent-entry",
 "parent": "UnixHost"
+},
+"note-parent-entry.e0bf7651": {
+"entry": "a channel of the parent's ssh connection",
+"note": "parent-entry",
+"opening": "docker exec -it -e TERM=dumb -u svc <R0> sh"
 },
 "note-proxy-handed.45114812": {
 "credential": null,

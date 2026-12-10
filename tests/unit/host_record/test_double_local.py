@@ -251,7 +251,7 @@ def _argv(terminal: bool) -> tuple[str, ...]:
     if not terminal:
         return shell
     relay = Path(session_module.__file__).with_name("_pty_relay.py")
-    return (sys.executable, "-I", str(relay), "1.0", *shell)
+    return (sys.executable, "-I", str(relay), "1.0", "dumb", *shell)
 
 
 @pytest.mark.asyncio

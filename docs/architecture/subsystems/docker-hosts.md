@@ -402,7 +402,7 @@ parent host does ({doc}`../../cli/reservation/index`).
 ## Persistent shell sessions
 
 `run()`, `open_session()`, `send()`, and `expect()` use a persistent
-`docker exec -it <ctr> sh` session multiplexed on the parent's
+`docker exec -it -e TERM=dumb <ctr> sh` session multiplexed on the parent's
 existing asyncssh connection (`SSHClientConnection.create_process()`).
 This is the one place the docker host reaches past parent-delegation
 purity into the parent's transport — the same shape that `_interact`
@@ -415,7 +415,11 @@ become available inside containers.
 
 The session is implemented as `_DockerSshSession`, a thin subclass of
 `SshSession` that overrides only `open_transport` to splice
-`docker exec -it <cid> sh` in front of the channel's default shell.
+`docker exec -it -e TERM=dumb <cid> sh` in front of the channel's default shell.
+`-t` alone sets `TERM=xterm` inside the container whatever the parent's pty
+is, so the channel sets the terminal type every otto session gives its
+programs (`SESSION_TERM` in `otto/host/terminal_mapping.py`); a program in the
+container then writes plain lines, as it does on an ssh session (#1889).
 The sentinel-wrapped command execution, expect handling, line-by-line
 output streaming, and `\x03`-based timeout recovery all come from the
 base class. `-it` is required for SIGINT semantics: without a TTY,

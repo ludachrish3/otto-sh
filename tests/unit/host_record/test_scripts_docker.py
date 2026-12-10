@@ -98,7 +98,7 @@ async def test_a_containers_own_shell_is_the_opening_command_of_a_channel_on_the
     assert part["outcome"]["outcome"] == "completed", part["outcome"]
     opened = [s for s in part["outside"] if s["step"] == "docker-exec" and "line" not in s]
     assert [re.sub(r"<R\d+>", ID, s["command"]) for s in opened] == [
-        f"docker exec -it -u {NAMED} {ID} sh"
+        f"docker exec -it -e TERM=dumb -u {NAMED} {ID} sh"
     ]
     channel = opened[0]["channel"]
     assert any(s["step"] == "channel-open" and s["channel"] == channel for s in part["outside"])
@@ -368,10 +368,10 @@ _NOT_HEX = "z" * 64
         f"docker exec -i -u Bob {CONTAINER_ID} sh -c 'exec 2>&1; id -un'",
         f"docker exec -i {_SHORT} sh -c 'exec 2>&1; id -un'",
         f"docker exec -i {_NOT_HEX} sh -c 'exec 2>&1; id -un'",
-        f"docker exec -it -u 'a b' {CONTAINER_ID} sh",
-        f"docker exec -it -u Bob {CONTAINER_ID} sh",
-        f"docker exec -it {_SHORT} sh",
-        f"docker exec -it {_NOT_HEX} sh",
+        f"docker exec -it -e TERM=dumb -u 'a b' {CONTAINER_ID} sh",
+        f"docker exec -it -e TERM=dumb -u Bob {CONTAINER_ID} sh",
+        f"docker exec -it -e TERM=dumb {_SHORT} sh",
+        f"docker exec -it -e TERM=dumb {_NOT_HEX} sh",
     ],
     ids=[
         "exec-as-two-words",

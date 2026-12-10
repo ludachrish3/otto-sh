@@ -1,11 +1,13 @@
 """Run a command on a new pseudo-terminal, relaying it to this process's pipes.
 
-Usage: ``python -I _pty_relay.py GRACE COMMAND [ARG...]``
+Usage: ``python -I _pty_relay.py GRACE TERM COMMAND [ARG...]``
 
 A local shell session that should read a terminal runs its shell through this
 relay: otto keeps talking to the relay over pipes, and the command gets a
-pseudo-terminal as its controlling terminal (``TERM=dumb``, as an ssh
-session's is), so an application that prompts only on a terminal prompts.
+pseudo-terminal as its controlling terminal, with ``TERM`` set to *TERM*, so
+an application that prompts only on a terminal prompts. otto passes the
+terminal type every session gives its programs (``SESSION_TERM`` in
+``otto/host/terminal_mapping.py``; this module imports nothing of otto's).
 
 - The relay's first output is :data:`PID_MARK`, the command's process id and
   a newline; what the terminal prints follows. The mark tells that line from
@@ -424,16 +426,13 @@ def _loop(pid: int, master: int) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 2:  # noqa: PLR2004 — GRACE and a command
-        sys.stderr.write("usage: _pty_relay.py GRACE COMMAND [ARG...]\n")
+    if len(argv) < 3:  # noqa: PLR2004 — GRACE, TERM and a command
+        sys.stderr.write("usage: _pty_relay.py GRACE TERM COMMAND [ARG...]\n")
         return 2
-    grace, argv = float(argv[0]), argv[1:]
+    grace, term, argv = float(argv[0]), argv[1], argv[2:]
     pid, master = pty.fork()
     if pid == 0:  # the child: the terminal is its stdin, stdout, stderr and controlling terminal
-        # A "dumb" terminal, as an ssh session's (`SshSession.open_transport`
-        # asks for term_type "dumb"); this module imports nothing of otto's,
-        # so the two say it apart.
-        os.environ["TERM"] = "dumb"
+        os.environ["TERM"] = term
         try:
             os.execvp(argv[0], argv)  # noqa: S606 — the relay's job: run the command it was given
         except OSError as exc:

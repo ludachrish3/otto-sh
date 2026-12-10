@@ -120,6 +120,7 @@ __all__ = [
     "IDENTITY",
     "ONLCR",
     "SAVED_SETTINGS_PROBE",
+    "SESSION_TERM",
     "START_VAR",
     "TABS_EXPANDED",
     "TABS_OFF_IEXTEN_ON_COMMAND",
@@ -133,6 +134,20 @@ __all__ = [
     "saved_into",
     "saved_settings",
 ]
+
+SESSION_TERM = "dumb"
+"""The terminal type (``TERM``) every session otto opens on a terminal gives its programs.
+
+A ``dumb`` terminal has no cursor movement, colour or bracketed paste, so a
+program on it writes plain lines (Python 3.13's REPL, for one, falls back to
+its basic prompt) and otto's reads, which match a prompt at the end of the
+line being read, see the text the program meant. The one decision for every
+transport: an ssh session asks for a pty of this type, the local terminal
+relay runs its shell with it, and a container's session sets it with
+``docker exec -e``, since ``docker exec -t`` would otherwise set
+``TERM=xterm`` in the container whatever the parent's terminal is. A person's
+own login (``otto login``) keeps the person's terminal instead.
+"""
 
 ECHO_VAR = "__otto_echo"
 """The shell variable the bash handshake records a failed ``stty -echo`` in."""

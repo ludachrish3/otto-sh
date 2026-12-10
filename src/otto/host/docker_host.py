@@ -91,6 +91,7 @@ from .session import (
     identity_fold,
 )
 from .shell_quote import path_operand, shell_operand
+from .terminal_mapping import SESSION_TERM
 from .transfer.registry import connection_protocol
 
 _ONE_OFF_FILTER = "--filter label=com.docker.compose.oneoff=False"
@@ -1141,10 +1142,13 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         stdout before *cmd* runs. Otherwise the command writes two pipes, the
         docker daemon copies each from its own reader, and the value arrives
         in the daemon's order rather than the written order. With a terminal
-        (``-it``) the tty already carries both as one stream.
+        (``-it``) the tty already carries both as one stream, and its type is
+        :data:`~otto.host.terminal_mapping.SESSION_TERM`.
         """
         await self._ensure_running()
-        flags = "-i" if not interactive else "-it"
+        # A terminal is the one every session gives its programs (SESSION_TERM),
+        # not the TERM=xterm `-t` alone sets in the container.
+        flags = "-i" if not interactive else f"-it -e TERM={SESSION_TERM}"
         u = f" -u {shlex.quote(user)}" if user is not None else ""
         body = cmd if interactive else f"exec 2>&1; {cmd}"
         return f"docker exec {flags}{u} {self.container_id} sh -c {shlex.quote(body)}"
