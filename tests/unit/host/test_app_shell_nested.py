@@ -264,3 +264,83 @@ async def test_depth_is_not_limited(session: HostSession) -> None:
     assert (await session.run("echo shell")).only.output == "shell"
     # Every level answered at its prompt: no leave waited out a timeout.
     assert time.monotonic() - started < 10
+
+
+class DashShell(AppShell):
+    """``sh`` (dash or bash as sh): a third kind of inner application."""
+
+    launch = "sh"
+    args = ("-i",)
+    env = MappingProxyType({"PS1": "dash> "})
+    prompt = re.compile(r"dash> \Z")
+    quit_cmd = "exit"
+
+
+class Workbench(OuterShell):
+    """An outer shell whose own methods choose, at run time, which application to run inside it."""
+
+    async def evaluate(self, expression: str) -> str:
+        """Evaluate *expression* in python3 when the machine has it, else in ``sh``'s ``$(( ))``."""
+        found = await self.cmd("command -v python3 >/dev/null && echo yes || echo no")
+        if found.output == "yes":
+            async with PyRepl(self) as py:
+                return (await py.cmd(f"print({expression})")).output
+        async with DashShell(self) as sh:
+            return (await sh.cmd(f"echo $(({expression}))")).output
+
+
+@pytest.mark.asyncio
+async def test_a_loop_runs_a_different_inner_application_per_step(session: HostSession) -> None:
+    """One outer, many inners in turn: which class runs is decided by Python on each step."""
+    steps: list[tuple[type[AppShell], str]] = [
+        (PyRepl, "print('python')"),
+        (InnerShell, "echo bash"),
+        (DashShell, "echo dash"),
+        (PyRepl, "print('python again')"),
+    ]
+    said = []
+    async with OuterShell(session) as outer:
+        for shell_class, line in steps:
+            async with shell_class(outer) as inner:
+                said.append((await inner.cmd(line)).output)
+            # Between two inners the outer has its line back.
+            assert (await outer.cmd("echo $PS1")).output == "outer>"
+    assert said == ["python", "bash", "dash", "python again"]
+    assert session.last_app is not None
+    assert type(session.last_app) is PyRepl
+
+
+@pytest.mark.asyncio
+async def test_what_an_inner_printed_picks_the_next_inner(session: HostSession) -> None:
+    """Branch on a reply: the inner that runs next, and how deep, depends on what one said."""
+    async with OuterShell(session) as outer:
+        async with PyRepl(outer) as py:
+            choice = (await py.cmd("print('deep' if 2 > 1 else 'flat')")).output
+        if choice == "deep":
+            async with InnerShell(outer) as inner, DashShell(inner) as sh:
+                where = (await sh.cmd("echo $PS1")).output
+        else:
+            async with DashShell(outer) as sh:
+                where = (await sh.cmd("echo $PS1")).output
+        assert (choice, where) == ("deep", "dash>")
+        assert (await outer.cmd("echo outer")).output == "outer"
+
+
+@pytest.mark.asyncio
+async def test_an_outer_method_chooses_its_inner_application(session: HostSession) -> None:
+    """A subclass method nests whichever application fits, as the issue's ``sub()`` does."""
+    async with Workbench(session) as bench:
+        assert await bench.evaluate("6 * 7") == "42"
+        assert await bench.evaluate("2 + 3") == "5"
+        assert (await bench.cmd("echo $PS1")).output == "outer>"
+
+
+@pytest.mark.asyncio
+async def test_each_inner_gets_its_own_env_chosen_at_run_time(session: HostSession) -> None:
+    """The same inner class, constructed per item with different ``env=`` and ``args=``."""
+    async with OuterShell(session) as outer:
+        seen = []
+        for name in ("alpha", "beta  gamma", "it's"):
+            async with InnerShell(outer, env={"ITEM": name}) as inner:
+                seen.append((await inner.cmd('echo "$ITEM"')).output)
+    assert seen == ["alpha", "beta  gamma", "it's"]
