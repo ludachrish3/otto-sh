@@ -13,13 +13,16 @@ reversed on a little-endian target), a 4-character format version (the gcov
   (``407*``) falls to the system gcov with a warning. Nothing past the
   12-byte header takes part in that choice.
 
-Standard library only, so every package that reads gcov files can import it.
+The standard library and :mod:`otto.errors` only, so every package that reads gcov
+files can import it.
 """
 
 import struct
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
+
+from ..errors import OttoError
 
 LLVM_COV_STAMPS = frozenset({"402*", "408*", "B11*"})
 """The gcov stamps ``llvm-cov`` reads: LLVM's ``402*``/``408*`` up to clang 20, and ``B11*``
@@ -33,7 +36,7 @@ _VERSION_LEN = 4
 _MAGIC_LEN = 4
 _MIN_HEADER_LEN = _MAGIC_LEN + _VERSION_LEN  # magic and version: enough to name the file
 HEADER_LEN = 12
-"""Bytes in a gcov file's header: magic, version and build stamp."""
+"""The length in bytes of a gcov file's header (magic, version and build stamp)."""
 _WORD = 4
 _RECORD_HEAD = 8  # tag + length
 _TAG_FUNCTION = 0x01000000
@@ -209,7 +212,7 @@ def read_gcov_version(path: Path) -> str | None:
     return None if header is None else header.version
 
 
-class StringOverrunError(ValueError):
+class StringOverrunError(OttoError, ValueError):
     """A gcov string that does not fit before its limit: its length word, or its bytes.
 
     ``size`` is the byte count the length word gave, ``None`` when the word
@@ -240,7 +243,7 @@ def read_string(
     bytes of text padded with NULs. The text stops at its first NUL; every
     byte that is not UTF-8 passes through as a lone surrogate
     (``surrogateescape``), as source text does
-    (:mod:`otto.coverage.passthrough`). Raises :class:`StringOverrunError` when the
+    (``otto.coverage.passthrough``). Raises :class:`StringOverrunError` when the
     string does not fit before *limit*, the end of *data* by default.
 
     >>> from otto.host.gcovformat import read_string

@@ -112,6 +112,7 @@ from otto.host.errors import (
     UnsupportedOptionError,
     UntypableCommandError,
 )
+from otto.host.gcovformat import StringOverrunError
 from otto.host.login_proxy import LoginProxyError
 from otto.host.loop_owner import HostLoopError, HostLoopForcedError
 from otto.host.power import PowerConstructionError, PowerControlError
@@ -215,6 +216,7 @@ CASES: list[tuple[type[BaseException], type[BaseException]]] = [
     (OptionsCollisionError, Exception),
     (OptionsRegistrationError, ValueError),
     (OptionsValidationError, ValueError),
+    (StringOverrunError, ValueError),
     (DestinationError, ValueError),
     (OptionsNotAvailableError, LookupError),
     (EmptySelectionError, ValueError),
