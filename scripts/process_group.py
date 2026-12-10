@@ -18,11 +18,12 @@ from pathlib import Path
 from typing import Any
 
 # Fields of /proc/<pid>/stat after the `pid (comm) ` prefix: state is 0, ppid is
-# 1, pgrp is 2, starttime (clock ticks since boot, the kernel's own stamp of the
+# 1, pgrp is 2, session is 3, starttime (clock ticks since boot, the kernel's own stamp of the
 # process, so a reused pid is told apart) is 19.
 _STATE = 0
 _PPID = 1
 _PGRP = 2
+_SESSION = 3
 _STARTTIME = 19
 
 
@@ -87,8 +88,8 @@ def ancestors(pid: int) -> list[int]:
         current = parent
 
 
-def group_members(pgid: int) -> list[int]:
-    """Return the pids now in group *pgid*; empty where ``/proc`` is absent."""
+def _members(field: int, value: int) -> list[int]:
+    """Return the pids whose stat *field* is *value* now; empty where ``/proc`` is absent."""
     proc = Path("/proc")
     if not proc.is_dir():
         return []
@@ -99,9 +100,24 @@ def group_members(pgid: int) -> list[int]:
                 fields = proc_stat(int(entry.name))
             except OSError:
                 continue
-            if fields is not None and fields[_PGRP] == str(pgid):
+            if fields is not None and fields[field] == str(value):
                 members.append(int(entry.name))
     return members
+
+
+def group_members(pgid: int) -> list[int]:
+    """Return the pids now in group *pgid*; empty where ``/proc`` is absent."""
+    return _members(_PGRP, pgid)
+
+
+def session_members(sid: int) -> list[int]:
+    """Return the pids now in session *sid*, every group in it; empty where ``/proc`` is absent.
+
+    A job-control shell started with ``start_new_session=True`` leads a
+    session (sid == pid) and runs each job in a group of its own inside it,
+    so the session is what holds everything the shell started.
+    """
+    return _members(_SESSION, sid)
 
 
 def group_alive(pgid: int) -> bool:

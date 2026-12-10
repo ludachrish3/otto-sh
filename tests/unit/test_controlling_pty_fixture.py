@@ -16,7 +16,7 @@ from collections.abc import Callable
 
 import pytest
 
-from otto.utils import wait_for
+from otto.utils import WaitTimeoutError, wait_for
 from tests._fixtures import controlling_pty
 from tests._fixtures.controlling_pty import spawn_on_controlling_pty
 from tests._fixtures.interactive_shell import READY_TIMEOUT, SHELLS, interactive_shell
@@ -144,3 +144,20 @@ def test_a_zsh_started_inside_the_shell_reads_no_startup_file(name: str, tmp_pat
         out = shell.wait_for_output(re.compile(r"X42Y\r*\n"), READY_TIMEOUT)
     assert "zsh-newuser-install" not in out, f"{name}: {out[-300:]!r}"
     assert "compinit" not in out, f"{name}: {out[-300:]!r}"
+
+
+def test_closing_stops_every_process_the_terminal_ran_before_its_caller_goes_on(tmp_path):
+    """A job outside the foreground group is stopped too, so nothing writes after close.
+
+    A console session's close types the work shell's ``exit`` and waits for
+    no reply; the work shell, no longer in the foreground, writes its history
+    into the shell's ``HOME`` while the caller removes that directory
+    (``Directory not empty``). Here a background job, in a group of its own
+    that is neither the program's nor the foreground's, is about to write a
+    file when the terminal is closed: once ``close`` returns, it never does.
+    """
+    late = tmp_path / "late"
+    with interactive_shell("bash") as shell:
+        shell.run(f"{{ (sleep 0.5; : > {late}) & }}")
+    with pytest.raises(WaitTimeoutError):
+        wait_for(late.exists, 1.5, interval=0.05, on_timeout="the job never wrote")
