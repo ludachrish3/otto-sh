@@ -332,13 +332,18 @@ outward. {func}`~otto.logger.mode.resolve_mode` reads them nearest first:
 1. `NEVER` on **any** layer wins. If either party considers the I/O
    sensitive, nothing loosens the redaction.
 2. Otherwise the nearest layer that sets a mode decides: the command's own
-   mode, then the call's `log=`, then the host's `log`.
+   mode, then the call's `log=`, then the named session's `log` (when the
+   command runs on a session opened with `open_session(name, log=...)`),
+   then the host's `log`.
 3. With none set, the run's default applies (`QUIET`, or `NORMAL` under
    `--show-commands` or a dry run).
 
 So a `log=LogMode.NORMAL` call shows its command on a `QUIET` host, a
 `log: "normal"` host shows its commands in an otherwise quiet run, and a
-`QUIET` call keeps its chatter off the console under `--show-commands`.
+`QUIET` call keeps its chatter off the console under `--show-commands`. A
+polling session opened with `log=LogMode.QUIET` stays off the console while
+the host's other sessions show theirs, and a session opened with
+`log=LogMode.NORMAL` shows its commands on a `QUIET` host.
 
 {class}`~otto.host.host.SuppressCommandOutput` is not a layer: it is a floor
 the block forces. Inside it every command of the host (or of every host) is
