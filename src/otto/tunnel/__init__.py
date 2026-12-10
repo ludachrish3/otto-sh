@@ -4,7 +4,7 @@ Library-first: the CLI is a thin consumer of this package's callable API.
 Grown task-by-task; final re-export surface lands with the manage layer.
 
 Every name is exported lazily (PEP 562), the shape every otto package shares.
-The socat carrier is registered by reference in ``.carrier``, so no import
+The carriers are registered by reference in ``.carrier``, so no import
 here exists for its side effect. The resolver does not write a resolved name
 back into the module dict; see ``otto.config``'s ``__dir__`` for why.
 """
@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .carrier import CARRIERS as CARRIERS
     from .carrier import DEFAULT_CARRIER as DEFAULT_CARRIER
+    from .carrier import CarrierHop as CarrierHop
     from .carrier import TunnelCarrier as TunnelCarrier
     from .carrier import build_carrier as build_carrier
     from .carrier import register_carrier as register_carrier
@@ -42,10 +43,12 @@ if TYPE_CHECKING:
     from .sentinel import encode_sentinel as encode_sentinel
     from .sentinel import parse_sentinel as parse_sentinel
     from .socat import SocatCarrier as SocatCarrier
+    from .ssh import SshCarrier as SshCarrier
 
 # name -> the module that defines it, imported on first access by __getattr__.
 _LAZY_ATTRS: dict[str, str] = {
     "CARRIERS": "otto.tunnel.carrier",
+    "CarrierHop": "otto.tunnel.carrier",
     "DEFAULT_CARRIER": "otto.tunnel.carrier",
     "TunnelCarrier": "otto.tunnel.carrier",
     "build_carrier": "otto.tunnel.carrier",
@@ -75,6 +78,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "encode_sentinel": "otto.tunnel.sentinel",
     "parse_sentinel": "otto.tunnel.sentinel",
     "SocatCarrier": "otto.tunnel.socat",
+    "SshCarrier": "otto.tunnel.ssh",
 }
 
 
@@ -97,6 +101,7 @@ __all__ = [
     "DEFAULT_CARRIER",
     "SENTINEL_PREFIX",
     "AddedTunnel",
+    "CarrierHop",
     "Direction",
     "DiscoveredTunnel",
     "DryRunPlan",
@@ -105,6 +110,7 @@ __all__ = [
     "RemovedReport",
     "Role",
     "SocatCarrier",
+    "SshCarrier",
     "Tunnel",
     "TunnelCarrier",
     "TunnelCheckReport",

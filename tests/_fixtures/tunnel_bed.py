@@ -81,6 +81,7 @@ PORT_BLOCKS: tuple[tuple[int, int, str], ...] = (
     (15100, 15199, "tests/e2e/tunnel_stability/ (make stability-tunnel)"),
     (15200, 15299, "tests/e2e/chaos/ (make chaos)"),
     (15300, 15399, "tests/e2e/test_tunnel_check_e2e.py"),
+    (15400, 15499, "tests/e2e/test_tunnel_ssh_e2e.py"),
 )
 
 
@@ -410,6 +411,25 @@ def send_udp(ip: str, port: int, payload: bytes) -> None:
     """
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.sendto(payload, (ip, port))
+
+
+def tcp_round_trip(ip: str, port: int, payload: bytes, timeout: float = 10.0) -> bytes:
+    """Connect from this process to *ip*:*port*, send *payload*, return what comes back.
+
+    Reads until as many bytes as were sent have arrived or the peer closes,
+    so an echo that answers in pieces is still read whole and a connection
+    the tunnel dropped returns short (the caller's comparison then fails
+    with what did arrive). Blocking, bounded by *timeout* per socket call.
+    """
+    received = b""
+    with socket.create_connection((ip, port), timeout=timeout) as conn:
+        conn.sendall(payload)
+        while len(received) < len(payload):
+            chunk = conn.recv(65536)
+            if not chunk:
+                break
+            received += chunk
+    return received
 
 
 def random_outfile() -> str:

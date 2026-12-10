@@ -2,10 +2,11 @@
 
 Mirrors the impairer registry (``otto.link.impairer``): custom carriers
 register from init modules under a name; ``otto tunnel add --carrier`` selects
-one per tunnel (chain-wide). Socat is the only first-party registrant
-(``otto.tunnel.socat``).
+one per tunnel (chain-wide). The first-party registrants are socat
+(``otto.tunnel.socat``, the default) and ssh (``otto.tunnel.ssh``).
 
-A carrier decides what each tagged process EXECUTES — nothing more. The 2n
+A carrier decides what each tagged process EXECUTES, and what its hops need
+before those processes can run (:meth:`TunnelCarrier.prepare`). The 2n
 process topology (ingress/relay/egress x fwd/rev), the sentinel v1 wire
 format, free-port allocation, discovery, verify, and remove are all
 carrier-agnostic (spec 2026-07-11). The carrier name is deliberately not on
@@ -14,13 +15,36 @@ pid, so it tears down any carrier's processes.
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from typing import ClassVar
+
+from typing_extensions import final
 
 from ..registry import ClassEntry, Ref, Registry, registration_boundary, resolved
 
 DEFAULT_CARRIER = "socat"
 """Name of the first-party carrier — the ``--carrier`` default at the CLI and
 the ``add_tunnel`` default in the library; one source of truth for both."""
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class CarrierHop:
+    """One chain position, as :meth:`TunnelCarrier.prepare` sees it."""
+
+    name: str
+    """The host id, for an error that names the hop."""
+
+    ip: str
+    """The hop's tunnel address: what its neighbours' processes connect to."""
+
+    run: Callable[[str], Awaitable[str]]
+    """Run one shell command on the hop and return its output.
+
+    Raises ``otto.host.errors.HostUnreachableError`` when the hop does not
+    answer in time and ``otto.host.errors.HostCommandError`` when the command
+    exits non-zero, both naming the hop."""
 
 
 class TunnelCarrier(ABC):
@@ -32,6 +56,10 @@ class TunnelCarrier(ABC):
     nothing the carrier launches may time out; an int is the seconds of
     silence after which a connection or flow may be dropped, but never a
     listener.
+
+    A carrier whose processes need something set up on the hops first (a
+    login between neighbours, say) overrides :meth:`prepare`; the processes
+    themselves stay one argv per role.
     """
 
     supported_protocols: ClassVar[frozenset[str]] = frozenset[str]()
@@ -44,6 +72,35 @@ class TunnelCarrier(ABC):
 
     tools_description: ClassVar[str] = ""
     """Human summary of the required tools, for the missing-tools error."""
+
+    supports_idle_timeout: ClassVar[bool] = True
+    """Whether the carrier can drop an idle connection or flow (``--idle-timeout``).
+
+    ``False`` refuses an add that asks for one, before anything is contacted."""
+
+    startup_seconds: ClassVar[float] = 0
+    """How long a launched process may take to bind its listener.
+
+    ``0`` (the default) is a process that binds as it starts, like socat. A
+    carrier that first connects somewhere (ssh logs in) gives the longest that
+    may take, and an add waits that long for every listener before it calls
+    the tunnel up."""
+
+    preparation: ClassVar[str] = ""
+    """What :meth:`prepare` changes on the hops, as the rest of the sentence
+    "a real run would first …"; a dry run prints it. Empty when it changes nothing."""
+
+    async def prepare(  # noqa: B027 — an empty default is the POINT: most carriers need nothing set up
+        self, *, hops: Sequence[CarrierHop]
+    ) -> None:
+        """Make the chain ready for this carrier's processes, or raise naming the hop.
+
+        Runs once per add, after every hop passed :attr:`requirements_command`
+        and before anything is launched; never under a dry run. *hops* is the
+        ordered path, and each hop's :attr:`CarrierHop.run` is the only way to
+        reach it. It must be safe to repeat: every add along a path runs it
+        again. The default does nothing.
+        """
 
     @abstractmethod
     def ingress_args(
@@ -112,6 +169,7 @@ CARRIERS: "Registry[ClassEntry[TunnelCarrier]]" = Registry(
 )
 """The tunnel carrier classes ``--carrier`` can name, keyed by carrier name."""
 CARRIERS.register(name="socat", entry=ClassEntry(cls=Ref(target="otto.tunnel.socat:SocatCarrier")))
+CARRIERS.register(name="ssh", entry=ClassEntry(cls=Ref(target="otto.tunnel.ssh:SshCarrier")))
 
 
 @registration_boundary

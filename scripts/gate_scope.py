@@ -201,6 +201,7 @@ UNIT_TREES = {
         "tests/unit/tunnel",
         "tests/e2e/test_tunnel_e2e.py",
         "tests/e2e/test_tunnel_check_e2e.py",
+        "tests/e2e/test_tunnel_ssh_e2e.py",
         "tests/unit/test_tunnel_bed_guard.py",
     ],
     "coverage": [

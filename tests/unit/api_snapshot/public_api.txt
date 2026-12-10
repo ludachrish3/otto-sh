@@ -6755,6 +6755,15 @@ member	otto.tunnel:AddedTunnel.plan	field
 member	otto.tunnel:AddedTunnel.tunnel	field
 abstract	otto.tunnel:AddedTunnel	@final @manifest:subclass=false
 name	otto.tunnel:CARRIERS	value
+name	otto.tunnel:CarrierHop	class
+mro	otto.tunnel:CarrierHop	-
+call	otto.tunnel:CarrierHop	sync	@manifest:construct=false
+member	otto.tunnel:CarrierHop.__eq__	method	sync	PK:other:-
+member	otto.tunnel:CarrierHop.__hash__	method	sync	-
+member	otto.tunnel:CarrierHop.ip	field
+member	otto.tunnel:CarrierHop.name	field
+member	otto.tunnel:CarrierHop.run	field
+abstract	otto.tunnel:CarrierHop	@final @manifest:subclass=false
 name	otto.tunnel:DEFAULT_CARRIER	value
 name	otto.tunnel:Direction	enum
 mro	otto.tunnel:Direction	-
@@ -6816,11 +6825,29 @@ mro	otto.tunnel:SocatCarrier	{otto.tunnel:TunnelCarrier}
 call	otto.tunnel:SocatCarrier	sync	@manifest:construct=false
 member	otto.tunnel:SocatCarrier.egress_args	method	sync	PK:protocol:- KO:service_port:- KO:deliver_ip:- KO:carrier_port:- KO:idle_timeout:N
 member	otto.tunnel:SocatCarrier.ingress_args	method	sync	PK:protocol:- KO:service_port:- KO:bind_ip:- KO:next_ip:- KO:carrier_port:- KO:idle_timeout:N
+member	otto.tunnel:SocatCarrier.preparation	attribute
+member	otto.tunnel:SocatCarrier.prepare	method	coroutine	KO:hops:-
 member	otto.tunnel:SocatCarrier.relay_args	method	sync	PK:protocol:- KO:carrier_port:- KO:next_ip:- KO:idle_timeout:N
 member	otto.tunnel:SocatCarrier.requirements_command	attribute
+member	otto.tunnel:SocatCarrier.startup_seconds	attribute
 member	otto.tunnel:SocatCarrier.supported_protocols	attribute
+member	otto.tunnel:SocatCarrier.supports_idle_timeout	attribute
 member	otto.tunnel:SocatCarrier.tools_description	attribute
 abstract	otto.tunnel:SocatCarrier	@final @manifest:subclass=false
+name	otto.tunnel:SshCarrier	class
+mro	otto.tunnel:SshCarrier	{otto.tunnel:TunnelCarrier}
+call	otto.tunnel:SshCarrier	sync	@manifest:construct=false
+member	otto.tunnel:SshCarrier.egress_args	method	sync	PK:protocol:- KO:service_port:- KO:deliver_ip:- KO:carrier_port:- KO:idle_timeout:N
+member	otto.tunnel:SshCarrier.ingress_args	method	sync	PK:protocol:- KO:service_port:- KO:bind_ip:- KO:next_ip:- KO:carrier_port:- KO:idle_timeout:N
+member	otto.tunnel:SshCarrier.preparation	attribute
+member	otto.tunnel:SshCarrier.prepare	method	coroutine	KO:hops:-
+member	otto.tunnel:SshCarrier.relay_args	method	sync	PK:protocol:- KO:carrier_port:- KO:next_ip:- KO:idle_timeout:N
+member	otto.tunnel:SshCarrier.requirements_command	attribute
+member	otto.tunnel:SshCarrier.startup_seconds	attribute
+member	otto.tunnel:SshCarrier.supported_protocols	attribute
+member	otto.tunnel:SshCarrier.supports_idle_timeout	attribute
+member	otto.tunnel:SshCarrier.tools_description	attribute
+abstract	otto.tunnel:SshCarrier	@final @manifest:subclass=false
 name	otto.tunnel:Tunnel	class
 mro	otto.tunnel:Tunnel	-
 call	otto.tunnel:Tunnel	sync	@manifest:construct=false
@@ -6839,9 +6866,13 @@ mro	otto.tunnel:TunnelCarrier	-
 call	otto.tunnel:TunnelCarrier	sync	-
 member	otto.tunnel:TunnelCarrier.egress_args	method	sync	PK:protocol:- KO:service_port:- KO:deliver_ip:- KO:carrier_port:- KO:idle_timeout:N
 member	otto.tunnel:TunnelCarrier.ingress_args	method	sync	PK:protocol:- KO:service_port:- KO:bind_ip:- KO:next_ip:- KO:carrier_port:- KO:idle_timeout:N
+member	otto.tunnel:TunnelCarrier.preparation	attribute
+member	otto.tunnel:TunnelCarrier.prepare	method	coroutine	KO:hops:-
 member	otto.tunnel:TunnelCarrier.relay_args	method	sync	PK:protocol:- KO:carrier_port:- KO:next_ip:- KO:idle_timeout:N
 member	otto.tunnel:TunnelCarrier.requirements_command	attribute
+member	otto.tunnel:TunnelCarrier.startup_seconds	attribute
 member	otto.tunnel:TunnelCarrier.supported_protocols	attribute
+member	otto.tunnel:TunnelCarrier.supports_idle_timeout	attribute
 member	otto.tunnel:TunnelCarrier.tools_description	attribute
 abstract	otto.tunnel:TunnelCarrier	egress_args ingress_args relay_args
 name	otto.tunnel:TunnelCheckReport	class

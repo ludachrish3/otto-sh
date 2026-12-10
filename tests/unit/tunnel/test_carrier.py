@@ -21,6 +21,9 @@ class TestRegistry:
     def test_socat_is_registered_first_party(self):
         assert build_carrier(name="socat") is SocatCarrier
 
+    def test_the_first_party_carriers_are_socat_and_ssh(self):
+        assert {"socat", "ssh"} <= set(CARRIERS.names())
+
     def test_unknown_name_is_a_rich_error(self):
         with pytest.raises(ValueError, match="Unknown carrier 'wireguard'"):
             build_carrier(name="wireguard")
