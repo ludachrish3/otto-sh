@@ -26,6 +26,7 @@ import pytest
 from otto.host.option_specs import ConsoleOptionsSpec
 from otto.host.options import UNESCAPED_IAC, ConsoleOptions
 from otto.host.telnet import open_telnet_connection
+from tests._fixtures.loopback_servers import StreamServer
 from tests.conformance.test_output_contract import carried_unescaped
 
 #: QEMU's greeting, as captured: WILL ECHO, WILL SGA, WILL BINARY, DO BINARY.
@@ -70,19 +71,29 @@ SUBNEGOTIATION_REPLAYS = {
 
 
 async def _read_through_otto(wire: bytes) -> bytes:
-    """Serve QEMU's greeting then *wire* on loopback; return every data byte the reader yields."""
+    """Serve QEMU's greeting then *wire* on loopback; return every data byte the reader yields.
+
+    The server half-closes after *wire* and reads until the client closes.
+    The client may still be answering when *wire* is sent (the rest of its
+    replies to the greeting, or its reply to an in-band ``IAC DO ECHO`` in
+    *wire*), and a socket closed with bytes unread answers them with an RST:
+    Linux then fails the client's next read with ``ECONNRESET`` and discards
+    what it had received but not yet read (#1918).
+    """
 
     async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         writer.write(QEMU_GREETING)
         await writer.drain()
-        await reader.read(64)  # the client's replies to the greeting
+        await reader.read(64)  # the client has begun answering the greeting
         writer.write(wire)
-        await writer.drain()
+        writer.write_eof()
+        while await reader.read(4096):
+            pass
         writer.close()
 
-    server = await asyncio.start_server(serve, "127.0.0.1", 0)
-    port = server.sockets[0].getsockname()[1]
+    server = StreamServer()
     try:
+        port = await server.start(serve)
         reader, writer = await open_telnet_connection(
             "127.0.0.1", port=port, **ConsoleOptions()._open_kwargs()
         )
@@ -92,8 +103,7 @@ async def _read_through_otto(wire: bytes) -> bytes:
         writer.close()
         return data
     finally:
-        server.close()
-        await server.wait_closed()
+        await server.close()
 
 
 def _on_the_wire(written: bytes) -> bytes:
