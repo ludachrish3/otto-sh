@@ -82,6 +82,7 @@ _HEXDUMP_COLS = 16
 
 # A hexdump line: an 8-hex-digit offset, then the hex/ascii columns.
 _HEX_LINE_RE = re.compile(r"^\s*([0-9A-Fa-f]{8})\s\s(.*)$")
+_FILE_SIZE_RE = re.compile(r"File size:\s*([0-9]+)")
 
 _NO_FILESYSTEM_MSG = (
     "console file transfer requires an on-device filesystem; this host's "
@@ -512,9 +513,16 @@ class ConsoleFileTransfer(EmbeddedFileTransfer):
         duplicated line is caught (raising :class:`ValueError`) rather than
         silently corrupting the result. The ASCII gutter — separated by a tab,
         or by a fixed-width column when no tab is present — is never read.
+        When the shell announces a file size, check it against the decoded
+        length to catch a missing final row.
         """
         chunks: dict[int, bytes] = {}
+        expected_size: int | None = None
         for raw in output.splitlines():
+            size = _FILE_SIZE_RE.fullmatch(raw.strip())
+            if size is not None:
+                expected_size = int(size.group(1))
+                continue
             m = _HEX_LINE_RE.match(raw.rstrip())
             if not m:
                 continue
@@ -537,4 +545,8 @@ class ConsoleFileTransfer(EmbeddedFileTransfer):
                     f"at offset {len(out)}, got {offset}"
                 )
             out.extend(chunks[offset])
+        if expected_size is not None and len(out) != expected_size:
+            raise ValueError(
+                f"hexdump size mismatch: expected {expected_size} bytes, decoded {len(out)}"
+            )
         return bytes(out)
