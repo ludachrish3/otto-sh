@@ -452,7 +452,11 @@ class _BridgeProxyIO:
         await self._write_remote(data)
 
     async def expect(
-        self, pattern: "str | re.Pattern[str]", *, timeout: float = DEFAULT_COMMAND_TIMEOUT
+        self,
+        pattern: "str | re.Pattern[str]",
+        *,
+        timeout: float = DEFAULT_COMMAND_TIMEOUT,
+        log: LogMode = LogMode.NORMAL,  # noqa: ARG002 — part of the ProxyIO protocol; this adapter logs nothing
     ) -> str:
         """Accumulate ``read_remote()`` chunks until *pattern* matches.
 

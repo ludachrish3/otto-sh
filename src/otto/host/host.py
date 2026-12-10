@@ -1359,12 +1359,15 @@ class Host(Protocol):
         pattern: str | re.Pattern[str],
         *,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
+        log: LogMode = LogMode.NORMAL,
     ) -> str:
         """Wait for *pattern* to appear in the host's session output.
 
         Args:
             pattern: A literal string or compiled regex to match against output.
             timeout: Maximum seconds to wait before raising a timeout error.
+            log: The mode the text read is logged under, as :meth:`send`'s
+                *log* is: ``LogMode.NEVER`` logs none of it.
 
         Returns:
             The matched text.
@@ -3754,6 +3757,7 @@ class BaseHost(ABC):
         pattern: str | re.Pattern[str],
         *,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
+        log: LogMode = LogMode.NORMAL,
     ) -> str:
         """Wait for *pattern* in the session output.
 
@@ -3766,6 +3770,8 @@ class BaseHost(ABC):
             timeout: Maximum seconds to wait. Defaults to
                 :data:`DEFAULT_COMMAND_TIMEOUT`; pass ``float("inf")`` to wait
                 indefinitely.
+            log: The mode the text read is logged under, as :meth:`send`'s
+                *log* is: ``LogMode.NEVER`` logs none of it.
 
         Returns:
             The matched text.
@@ -3780,17 +3786,27 @@ class BaseHost(ABC):
         timeout = _validate_timeout(timeout)
         if is_dry_run():
             refuse_declined_match(pattern, self.name, self._log_command)
-        return await self._expect_one(pattern, timeout)
+        if log is LogMode.NORMAL:
+            # The hook's original two-argument call: an override written before
+            # `log` existed keeps working wherever no other mode is asked for.
+            return await self._expect_one(pattern, timeout)
+        return await self._expect_one(pattern, timeout, log=log)
 
     async def _expect_one(
         self,
         pattern: str | re.Pattern[str],
         timeout: float,
+        log: LogMode = LogMode.NORMAL,
     ) -> str:
-        """Wait for a pattern in the host's session output stream."""
+        """Wait for a pattern in the host's session output stream, logging the read under *log*.
+
+        An override takes *log* as a keyword with this default: :meth:`expect`
+        passes it only when another mode is asked for (a login proxy's probe
+        reads, :data:`~otto.host.shell_liveness.PROBE_LOG`).
+        """
         await self._prepare_live_session()
         return await self._live_session_mgr().expect(
-            pattern, timeout=timeout, log=self._effective_log(LogMode.NORMAL)
+            pattern, timeout=timeout, log=self._effective_log(log)
         )
 
     ####################

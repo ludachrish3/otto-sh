@@ -2307,13 +2307,9 @@ class ShellSession(ABC, _ReadHookGuard):
         # session found.
         self._work_shell_lines = lines
         await self.write_transport(data=led(lines, lines.start))
-        # The handshake's own lines are not command-logged; nor is the proof.
-        io = _SessionProxyIO(
-            self,
-            lambda _t, _m: None,
-            lambda _t, _m: None,
-            fold_log=lambda _mode: LogMode.NEVER,
-        )
+        # A raw session has no sinks of its own; the proof is a probe, unlogged
+        # wherever it runs (shell_liveness.PROBE_LOG).
+        io = _SessionProxyIO(self, lambda _t, _m: None, lambda _t, _m: None, fold_log=lambda m: m)
         answer: _ResyncAnswer | None = None
         failure = ""
         try:
@@ -6027,6 +6023,7 @@ class HostSession:
         pattern: str | re.Pattern[str],
         *,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
+        log: LogMode = LogMode.NORMAL,
     ) -> str:
         """Wait for a pattern in this session's output. See :meth:`~otto.host.host.BaseHost.expect`.
 
@@ -6041,7 +6038,7 @@ class HostSession:
         if is_dry_run():
             refuse_declined_match(pattern, self._host_id, self._log_command)
         text = await self._session.expect(pattern, timeout=timeout)
-        _relay_expect_read(self._session, text, self._log_output, self._fold_log(LogMode.NORMAL))
+        _relay_expect_read(self._session, text, self._log_output, self._fold_log(log))
         return text
 
     async def _app_cmd(
@@ -6445,6 +6442,7 @@ class DeclinedSession(HostSession):
         pattern: str | re.Pattern[str],
         *,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
+        log: LogMode = LogMode.NORMAL,
     ) -> str:
         """Announce the wait and refuse to invent its match.
 
@@ -6567,10 +6565,14 @@ class _SessionProxyIO:
         await self._session.send(text)
 
     async def expect(
-        self, pattern: str | re.Pattern[str], *, timeout: float = DEFAULT_COMMAND_TIMEOUT
+        self,
+        pattern: str | re.Pattern[str],
+        *,
+        timeout: float = DEFAULT_COMMAND_TIMEOUT,
+        log: LogMode = LogMode.NORMAL,
     ) -> str:
         out = await self._session.expect(pattern, timeout=timeout)
-        _relay_expect_read(self._session, out, self._log_output, self._fold_log(LogMode.NORMAL))
+        _relay_expect_read(self._session, out, self._log_output, self._fold_log(log))
         return out
 
 

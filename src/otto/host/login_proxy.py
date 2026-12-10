@@ -36,7 +36,8 @@ from .command_frame import (
 )
 from .host import DEFAULT_COMMAND_TIMEOUT
 from .identity import ROOT_LOGIN, is_root
-from .shell_liveness import confirm_live
+from .secret_wire import scrubbed
+from .shell_liveness import PROBE_LOG, confirm_live
 from .terminal_mapping import establish_exec_state
 
 __all__ = [
@@ -66,9 +67,13 @@ class ProxyIO(Protocol):
         ...
 
     async def expect(
-        self, pattern: str | re.Pattern[str], *, timeout: float = DEFAULT_COMMAND_TIMEOUT
+        self,
+        pattern: str | re.Pattern[str],
+        *,
+        timeout: float = DEFAULT_COMMAND_TIMEOUT,
+        log: LogMode = LogMode.NORMAL,
     ) -> str:
-        """Expect a pattern and return the matched output."""
+        """Expect a pattern and return the matched output, logging the read under *log*."""
         ...
 
 
@@ -582,6 +587,44 @@ def _identity_pattern(m: SessionMarkers, *, reads_work_mark: bool = False) -> re
     return re.compile(re.escape(m.recover) + tail)
 
 
+_PROBE_RUN = 8
+"""Characters in a row a line may share with a probe before it is taken for a piece of one."""
+
+
+def _from_a_probe(line: str, probes: list[str]) -> bool:
+    """Whether *line* may hold a piece of one of *probes*, or of a probe's reply.
+
+    Fail-safe by design: a line that shares :data:`_PROBE_RUN` characters in a
+    row with any probe sent so far (a wrapped, delayed or prompt-prefixed echo
+    of an earlier one included), other than a run of only letters and spaces,
+    is dropped, and so is a line of any length found whole in one. Dropping a line
+    of the shell's own only costs a quote.
+    """
+    if "__otto" in line.lower() or any(line in probe for probe in probes):
+        return True
+    if len(line) < _PROBE_RUN:
+        return False
+    runs = {line[i : i + _PROBE_RUN] for i in range(len(line) - _PROBE_RUN + 1)}
+    # A run of plain words ("command ") is English, not a piece of code: a
+    # probe's own words would otherwise drop `su: command not found`.
+    coded = {run for run in runs if not all(c.isalpha() or c == " " for c in run)}
+    return any(run in probe for probe in probes for run in coded)
+
+
+def _heard(read: str, probes: list[str], password: SecretStr | None) -> list[str]:
+    """Return the lines of *read* that are the shell's own: no probe, no reply, no password.
+
+    A probe and its reply are read unlogged (:data:`PROBE_LOG`), so anything
+    else the shell printed in that read (``su: account is locked``, a late
+    prompt) would be lost with them. A failure quotes the lines kept here, so
+    each is scrubbed of the password the transition may have echoed
+    (:func:`~otto.host.secret_wire.scrubbed`) and filtered by
+    :func:`_from_a_probe`.
+    """
+    kept = (scrubbed(line, password).strip() for line in read.replace("\r", "\n").split("\n"))
+    return [line for line in kept if line and not _from_a_probe(line, probes)]
+
+
 async def _resync_shell(  # noqa: PLR0913 — one resync loop: each keyword is one way a caller proves a shell
     io: ProxyIO,
     host_id: str,
@@ -642,6 +685,12 @@ async def _resync_shell(  # noqa: PLR0913 — one resync loop: each keyword is o
     """
     answered = False
     answers: list[_ResyncAnswer] = []
+    # What the shell said around the probes (_heard), for a failure to quote.
+    heard: list[str] = []
+    probes: list[str] = []
+
+    def said() -> str:
+        return f" The shell said: {' | '.join(heard)!r}." if heard else ""
 
     async def answer() -> None:
         nonlocal answered
@@ -672,7 +721,8 @@ async def _resync_shell(  # noqa: PLR0913 — one resync loop: each keyword is o
             if prompt_re
             else pattern
         )
-        matched = await io.expect(wanted, timeout=timeout)
+        matched = await io.expect(wanted, timeout=timeout, log=PROBE_LOG)
+        heard.extend(_heard(matched, probes, password))
         hit = pattern.search(matched)
         if hit is None:
             # Identify the prompt POSITIVELY. "Did not match the probe" is not
@@ -703,7 +753,9 @@ async def _resync_shell(  # noqa: PLR0913 — one resync loop: each keyword is o
         if expect_user and seen_user and seen_user != expect_user:
             raise LoginProxyError(
                 f"{host_id}: after becoming {hop_login!r} the shell answered as "
-                f"{seen_user!r}, not {expect_user!r} — the transition did not take. "
+                f"{seen_user!r}, not {expect_user!r} — the transition did not take."
+                + said()
+                + " "
                 + (mismatch_cause or _SWITCH_MISMATCH_CAUSE)
             )
         return matched
@@ -725,8 +777,12 @@ async def _resync_shell(  # noqa: PLR0913 — one resync loop: each keyword is o
                 await answer()
                 await asyncio.sleep(_RESYNC_SETTLE)
 
+    async def send(text: str) -> None:
+        probes.append(text)
+        await io.send(text, log=PROBE_LOG)
+
     confirmed = await confirm_live(
-        io.send,
+        send,
         expect,
         lambda m: _identity_probe(m, shell_prefix, marking, work),
         lambda m: _identity_pattern(m, reads_work_mark=work is not None),
@@ -738,7 +794,7 @@ async def _resync_shell(  # noqa: PLR0913 — one resync loop: each keyword is o
     if not confirmed:
         raise LoginProxyError(
             f"{host_id}: shell did not resync after a login-proxy transition "
-            f"({hop_login!r}) — su/sudo/exit flushed the next command"
+            f"({hop_login!r}) — su/sudo/exit flushed the next command.{said()}"
         )
     return answers[-1] if answers else _ResyncAnswer(user="")
 

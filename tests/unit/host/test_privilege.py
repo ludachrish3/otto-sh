@@ -172,7 +172,7 @@ async def test_perform_switch_builds_command_and_returns_target():
             sent.append((text, log))
             wrote(text)
 
-        async def expect(self, pat, timeout=10.0):
+        async def expect(self, pat, timeout=10.0, **_kw):
             return reply()
 
     applied = await perform_switch(
@@ -199,7 +199,7 @@ async def test_perform_switch_no_user_means_root_no_quote():
             sent.append(text)
             wrote(text)
 
-        async def expect(self, pat, timeout=10.0):
+        async def expect(self, pat, timeout=10.0, **_kw):
             return reply()
 
     applied = await perform_switch(_Io(), [], "", None, "", "h")

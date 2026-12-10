@@ -80,6 +80,7 @@ class RecorderIO:
         self, replies: list[str] | None = None, user: str = "admin", prompts: bool = False
     ) -> None:
         self.sent: list[tuple[str, LogMode]] = []
+        self.expected_logs: list[LogMode] = []
         self._replies = list(replies or [])
         # *user* is for proxies whose mechanism this model cannot infer (a
         # custom proxy that sends nothing, or something that is not a `su`
@@ -94,7 +95,8 @@ class RecorderIO:
         self.sent.append((text, log))
         self.shell.wrote(text)
 
-    async def expect(self, pattern, timeout: float = 10.0) -> str:
+    async def expect(self, pattern, timeout: float = 10.0, *, log: LogMode = LogMode.NORMAL) -> str:
+        self.expected_logs.append(log)
         if self.sent and is_resync(self.sent[-1][0]):
             reply = self.shell.reply()
             return reply if reply is not None else ""
@@ -191,7 +193,8 @@ async def test_su_proxy_login_shell_true_is_the_default_spelling():
 
 
 def _passwords(io: ModelIO) -> list[str]:
-    return [t for t, mode in io.sent if mode is LogMode.NEVER]
+    # A probe is unlogged too (PROBE_LOG); a password is the unlogged send that is not one.
+    return [t for t, mode in io.sent if mode is LogMode.NEVER and not is_resync(t)]
 
 
 @pytest.mark.asyncio
@@ -476,7 +479,9 @@ class _FlakyResyncIO:
         text = reveal(text)  # what the transport writes
         self.sent.append(text)
 
-    async def expect(self, pattern: str, timeout: float = 10.0) -> str:
+    async def expect(
+        self, pattern: str, timeout: float = 10.0, *, log: LogMode = LogMode.NORMAL
+    ) -> str:
         self._calls += 1
         if self._calls <= self._fail_times:
             if self._sleep_on_fail:
@@ -597,6 +602,9 @@ async def test_resync_probe_untouched_by_default():
     probes = io.resync_probes()
     assert probes
     assert all(p.startswith(_RESYNC_ANCHOR) and "HISTFILE" not in p for p in probes)
+    # A probe and the read that waits for its reply are unlogged (#1888).
+    assert all(mode is LogMode.NEVER for text, mode in io.sent if is_resync(text))
+    assert LogMode.NEVER in io.expected_logs
 
 
 @pytest.mark.asyncio
@@ -646,7 +654,9 @@ async def test_a_prompt_slower_than_the_settle_is_still_waited_for(monkeypatch):
             super().__init__(ShellModel(user="admin", password="sqlpw", challenges=True))
             self.opened = asyncio.get_running_loop().time()
 
-        async def expect(self, pattern, timeout: float = 10.0) -> str:
+        async def expect(
+            self, pattern, timeout: float = 10.0, *, log: LogMode = LogMode.NORMAL
+        ) -> str:
             # SILENT until `late`, then whatever the shell has to say -- and it
             # must not time out on the caller's behalf before then. Raising
             # early is what a shell does when it will never speak, and the
@@ -689,7 +699,9 @@ async def test_a_shell_that_cannot_name_itself_still_resyncs():
     class AnonymousIO(RecorderIO):
         """A shell that answers probes but will not say who it is."""
 
-        async def expect(self, pattern, timeout: float = 10.0) -> str:
+        async def expect(
+            self, pattern, timeout: float = 10.0, *, log: LogMode = LogMode.NORMAL
+        ) -> str:
             reply = await super().expect(pattern, timeout)
             return re.sub(r"__[^_]*__$", "____", reply) if reply else reply
 
@@ -786,7 +798,7 @@ class _SlowPromptIO:
                 return reply if pattern.search(reply) else None
         return None
 
-    async def expect(self, pattern, timeout: float = 10.0) -> str:
+    async def expect(self, pattern, timeout: float = 10.0, *, log: LogMode = LogMode.NORMAL) -> str:
         seen: list[str] = []
 
         def answered() -> bool:
