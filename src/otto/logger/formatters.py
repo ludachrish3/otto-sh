@@ -493,8 +493,10 @@ def display_text(msg: str, relayed: "str | None" = None) -> str:
 class MultilineFormatter(Formatter):
     """``logging.Formatter`` that formats each line of a multiline message separately.
 
-    Prevents leading continuation lines from being emitted without the log
-    prefix (timestamp/level), keeping log files and console output parseable.
+    Every line of the message, after its ``%``-args are applied, carries the
+    full log prefix (timestamp, level), keeping log files parseable and a
+    grep for one line of a record able to say when it was logged. The
+    console's counterpart is ``otto.logger.management._ConsoleHandler.render``.
 
     A record's exception and stack go BELOW the message, rendered once and
     prefixed line by line like the message. The stdlib ``format`` appends
@@ -536,13 +538,16 @@ class MultilineFormatter(Formatter):
             # Create smaller log records, each with just a single line
             # Format each one on its own so that they have the proper formatting,
             # then join them together with newlines. The lines are the
-            # message as a sink shows it (display_text: each carriage-return
-            # segment on a line of its own). One trailing newline ends the
-            # last line; an empty message is one blank line.
-            text = original_msg
-            if isinstance(text, str):
-                text = display_text(text, getattr(record, "relayed", None))
-            lines = str(text).split("\n")
+            # message its args made, not the template's (a multi-line
+            # argument is lines of the message too, and a template split
+            # before its args are applied leaves a line holding the args'
+            # placeholders without them), as a sink shows it (display_text:
+            # each carriage-return segment on a line of its own). One
+            # trailing newline ends the last line; an empty message is one
+            # blank line.
+            text = display_text(record.getMessage(), getattr(record, "relayed", None))
+            record.args = None
+            lines = text.split("\n")
             if len(lines) > 1 and lines[-1] == "":
                 lines.pop()
             for line in lines:
@@ -551,8 +556,6 @@ class MultilineFormatter(Formatter):
 
                 formatted_lines.append(formatted_line)
 
-            # The tail is text already: no %-args to apply to it.
-            record.args = None
             for block in self._tail(record, exc_info, exc_text, stack_info):
                 for line in block.rstrip("\n").splitlines():
                     record.msg = line

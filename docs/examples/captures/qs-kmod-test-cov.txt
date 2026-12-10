@@ -7,7 +7,7 @@ INFO     @dut   | SUDO_PROMPT='otto-sudo-<nonce>:' sudo -S sh -c '{
          /tmp/qs_wordcount && { ! test -d "$__otto_d" || test -x "$__otto_d"; }; } || {
          __otto_gcda_rc=$( { { find /tmp/qs_wordcount -name '"'"'*.gcda'"'"' -type f -exec rm -f {}
          \; ! -path '"'"'*
-         *'"'"' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
+INFO     *'"'"' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
          /tmp/qs_wordcount/*) true;; *) false;; esac; do printf '"'"'%s\n'"'"' "$d"; d=${d%/*};
          done; done | { LC_ALL=C sort -ru 2>/dev/null || while IFS= read -r _; do :; done; } | while
          IFS= read -r d; do rmdir "$d" 2>/dev/null; done; } 3>&1 ); rmdir /tmp/qs_wordcount
@@ -22,7 +22,7 @@ INFO     @dut > |
 INFO     @dut > | otto-gcda-check
 INFO     @dut > | otto-gcda-absent
 INFO     @dut   | printf '\n%s\n' otto-cov-presence
-         if test -d /tmp/qs_wordcount; then echo 'otto-cov 0 present'; else echo 'otto-cov 0
+INFO     if test -d /tmp/qs_wordcount; then echo 'otto-cov 0 present'; else echo 'otto-cov 0
          absent'; fi
 INFO     @dut > |
 INFO     @dut > | otto-cov-presence
@@ -76,7 +76,7 @@ INFO     @dut   | SUDO_PROMPT='otto-sudo-<nonce>:' sudo -S sh -c '{
          /tmp/qs_wordcount && { ! test -d "$__otto_d" || test -x "$__otto_d"; }; } || {
          __otto_gcda_rc=$( { { find /tmp/qs_wordcount -name '"'"'*.gcda'"'"' -type f -exec rm -f {}
          \; ! -path '"'"'*
-         *'"'"' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
+INFO     *'"'"' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
          /tmp/qs_wordcount/*) true;; *) false;; esac; do printf '"'"'%s\n'"'"' "$d"; d=${d%/*};
          done; done | { LC_ALL=C sort -ru 2>/dev/null || while IFS= read -r _; do :; done; } | while
          IFS= read -r d; do rmdir "$d" 2>/dev/null; done; } 3>&1 ); rmdir /tmp/qs_wordcount

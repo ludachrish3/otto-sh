@@ -141,6 +141,18 @@ files, for a pager that renders them (`less -R`). The colour comes from the
 terminal otto started in, so a run whose output is redirected writes plain
 message lines even with the flag set.
 
+(multi-line-log-records)=
+
+## Multi-line messages
+
+Every line of a message that spans several lines carries the record's full
+prefix, on the console and in both files: its time and level, as its first
+line does. A line found by `grep` says when it was logged. The lines are
+those of the message as logged, so a multi-line argument counts too:
+`logger.info("output:\n%s", text)` writes `output:` and then each line of
+`text`, each prefixed. A blank line inside a message keeps its prefix; one
+trailing newline only ends the last line.
+
 ## Tracebacks
 
 An exception reaches the sinks by one of three paths. The console shows a Rich

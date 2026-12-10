@@ -10,13 +10,13 @@ INFO     @docker-host   | docker exec -e OTTO_SCAN_ID=<uuid>
          quickstart-banner sh -c 'unset OTTO_SCAN_END; if timeout 5 sh -c : 2>/dev/null &&
          now=$(date +%s 2>/dev/null) && [ -n "$now" ]; then OTTO_SCAN_END=$(( now + 540 )); export
          OTTO_SCAN_END; fi
-         bounded() { if [ -n "${OTTO_SCAN_END:-}" ]; then left=$(( $OTTO_SCAN_END - $(date +%s) ));
+INFO     bounded() { if [ -n "${OTTO_SCAN_END:-}" ]; then left=$(( $OTTO_SCAN_END - $(date +%s) ));
          [ "$left" -gt 0 ] || return 124; timeout -s KILL "$left" "$@"; else "$@"; fi; }
-         hits='"'"'bounded() { if [ -n "${OTTO_SCAN_END:-}" ]; then left=$(( $OTTO_SCAN_END - $(date
+INFO     hits='"'"'bounded() { if [ -n "${OTTO_SCAN_END:-}" ]; then left=$(( $OTTO_SCAN_END - $(date
          +%s) )); [ "$left" -gt 0 ] || return 124; timeout -s KILL "$left" "$@"; else "$@"; fi; }
-         bounded grep -l "\.gcda" "$@"; [ $? -lt 2 ]
-         '"'"'
-         for d in /*; do case "$d" in /proc|/sys|/dev|/tmp|/run) ;; *) bounded find "$d" -path
+INFO     bounded grep -l "\.gcda" "$@"; [ $? -lt 2 ]
+INFO     '"'"'
+INFO     for d in /*; do case "$d" in /proc|/sys|/dev|/tmp|/run) ;; *) bounded find "$d" -path
          /var/run -prune -o -type f -exec sh -c "$hits" sh {} + 2>/dev/null; rc=$?; printf
          '"'"'otto-scan-rc:%s:%s\n'"'"' "$rc" "$d";; esac; done'
 INFO     @docker-host > | otto-scan-rc:0:/bin
