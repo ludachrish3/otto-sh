@@ -2969,11 +2969,13 @@ def _mode_rows():
         pytest.param(M.NORMAL, M.NEVER, M.NORMAL, None, M.NEVER, id="parent-never"),
         pytest.param(M.NEVER, M.NORMAL, M.NORMAL, None, M.NEVER, id="container-never"),
         pytest.param(M.NORMAL, M.QUIET, M.NORMAL, None, M.QUIET, id="parent-quiet"),
-        pytest.param(M.QUIET, M.NORMAL, None, None, M.QUIET, id="container-quiet"),
+        pytest.param(M.QUIET, M.NORMAL, M.DEFAULT, None, M.QUIET, id="container-quiet"),
         pytest.param(M.QUIET, M.NORMAL, M.NORMAL, None, M.NORMAL, id="call-shows-on-quiet-ctr"),
-        pytest.param(None, None, None, None, M.QUIET, id="quiet-by-default"),
-        pytest.param(None, None, None, "show", M.NORMAL, id="show-commands"),
-        pytest.param(None, M.QUIET, None, "show", M.QUIET, id="parent-quiet-in-a-shown-run"),
+        pytest.param(M.DEFAULT, M.DEFAULT, M.DEFAULT, None, M.QUIET, id="quiet-by-default"),
+        pytest.param(M.DEFAULT, M.DEFAULT, M.DEFAULT, "show", M.NORMAL, id="show-commands"),
+        pytest.param(
+            M.DEFAULT, M.QUIET, M.DEFAULT, "show", M.QUIET, id="parent-quiet-in-a-shown-run"
+        ),
         pytest.param(M.NORMAL, M.NORMAL, M.NEVER, None, M.NEVER, id="call-never"),
         pytest.param(M.NORMAL, M.NORMAL, M.NORMAL, None, M.NORMAL, id="all-normal"),
         pytest.param(M.NORMAL, M.NORMAL, M.NORMAL, "container", M.QUIET, id="suppress-container"),
@@ -3123,7 +3125,7 @@ async def test_a_structural_parent_keeps_today_s_public_exec():
         "the container logs nothing: the lines are the parent's"
     )
     parent.exec.assert_awaited_once_with(
-        "wire-s", timeout=7.0, log=container._effective_log(None), expects=[("p", "r")]
+        "wire-s", timeout=7.0, log=container._effective_log(LogMode.DEFAULT), expects=[("p", "r")]
     )
 
 

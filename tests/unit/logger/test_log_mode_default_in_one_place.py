@@ -1,7 +1,7 @@
 """The default log mode of a host's command I/O is decided in one place.
 
 Every parameter or field that takes a :class:`~otto.logger.mode.LogMode` and
-has a default leaves it unset (``None``): an unset mode inherits the next
+has a default leaves it at ``LogMode.DEFAULT``, which inherits the next
 layer out, and with none set the run's default
 (:func:`otto.host.host.run_default_log_mode`). A ``NORMAL`` written as a
 default would restate that decision, and, since a mode a caller *sets* is
@@ -14,6 +14,7 @@ console even in a run that shows commands.
 """
 
 import ast
+import re
 from pathlib import Path
 
 import otto
@@ -60,6 +61,42 @@ def test_no_log_mode_parameter_or_field_defaults_to_normal():
         for line in _defaults_written_as_a_member(ast.parse(path.read_text(), str(path)))
     ]
     assert offenders == [], (
-        "a LogMode.NORMAL default restates the run's default; default to None "
+        "a LogMode.NORMAL default restates the run's default; default to LogMode.DEFAULT "
         "(inherit) and let the fold resolve it:\n" + "\n".join(offenders)
+    )
+
+
+_OPTIONAL_LOG_MODE = re.compile(
+    r"^(Annotated\[)?(LogMode \| None|None \| LogMode|Optional\[LogMode\])\b"
+)
+
+
+def _log_modes_spelled_optional(tree: ast.AST) -> list[int]:
+    """Lines whose parameter or field is annotated ``LogMode | None``: ``None`` is not "inherit"."""
+    annotated: list[tuple[int, ast.expr]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            args = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
+            annotated += [(a.lineno, a.annotation) for a in args if a.annotation is not None]
+        elif isinstance(node, ast.AnnAssign):
+            annotated.append((node.lineno, node.annotation))
+    lines = []
+    for line, annotation in annotated:
+        text = ast.unparse(annotation)
+        if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+            text = annotation.value
+        if _OPTIONAL_LOG_MODE.match(text):
+            lines.append(line)
+    return lines
+
+
+def test_an_unset_log_mode_is_log_mode_default_never_none():
+    offenders = [
+        f"{path.relative_to(_SRC.parent)}:{line}"
+        for path in sorted(_SRC.rglob("*.py"))
+        for line in _log_modes_spelled_optional(ast.parse(path.read_text(), str(path)))
+    ]
+    assert offenders == [], (
+        "a LogMode that may be None has two spellings of 'inherit'; annotate it LogMode "
+        "and default it to LogMode.DEFAULT:\n" + "\n".join(offenders)
     )

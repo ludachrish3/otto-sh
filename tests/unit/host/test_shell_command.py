@@ -83,7 +83,7 @@ class TestRunInputForms:
             "ls",
             expects=None,
             timeout=DEFAULT_COMMAND_TIMEOUT,
-            log=None,
+            log=LogMode.DEFAULT,
             user=None,
             exec_escapes=True,
         )
@@ -99,7 +99,7 @@ class TestRunInputForms:
             "ls",
             expects=None,
             timeout=DEFAULT_COMMAND_TIMEOUT,
-            log=None,
+            log=LogMode.DEFAULT,
             user=None,
             exec_escapes=True,
         )
@@ -135,7 +135,7 @@ class TestTimeoutInheritance:
         with patch.object(host, "_run_one", new_callable=AsyncMock, return_value=ok) as mock:
             await host.run(ShellCommand(cmd="x"), timeout=5.0)
         mock.assert_called_once_with(
-            "x", expects=None, timeout=5.0, log=None, user=None, exec_escapes=True
+            "x", expects=None, timeout=5.0, log=LogMode.DEFAULT, user=None, exec_escapes=True
         )
 
     @pytest.mark.asyncio
@@ -144,7 +144,7 @@ class TestTimeoutInheritance:
         with patch.object(host, "_run_one", new_callable=AsyncMock, return_value=ok) as mock:
             await host.run(ShellCommand(cmd="x", timeout=2.0), timeout=5.0)
         mock.assert_called_once_with(
-            "x", expects=None, timeout=2.0, log=None, user=None, exec_escapes=True
+            "x", expects=None, timeout=2.0, log=LogMode.DEFAULT, user=None, exec_escapes=True
         )
 
     @pytest.mark.asyncio
@@ -191,7 +191,7 @@ class TestExpectsInheritance:
             "sudo ls",
             expects=[("Password:", "pw\n")],
             timeout=DEFAULT_COMMAND_TIMEOUT,
-            log=None,
+            log=LogMode.DEFAULT,
             user=None,
             # A prompt to answer needs a terminal: no exec without one would carry it.
             exec_escapes=False,
@@ -206,7 +206,7 @@ class TestExpectsInheritance:
             "x",
             expects=[("P:", "y\n")],
             timeout=DEFAULT_COMMAND_TIMEOUT,
-            log=None,
+            log=LogMode.DEFAULT,
             user=None,
             # A prompt to answer needs a terminal: no exec without one would carry it.
             exec_escapes=False,
@@ -238,12 +238,12 @@ class TestRunForwardsLog:
         with patch.object(host, "_run_one", new=AsyncMock(return_value=ok)) as m:
             await host.run("ls")
         _, kwargs = m.await_args
-        assert kwargs["log"] is None
+        assert kwargs["log"] is LogMode.DEFAULT
 
 
 class TestShellCommandLog:
-    def test_log_defaults_to_none(self):
-        assert ShellCommand(cmd="ls").log is None
+    def test_log_defaults_to_default(self):
+        assert ShellCommand(cmd="ls").log is LogMode.DEFAULT
 
     def test_log_explicit_quiet(self):
         assert ShellCommand(cmd="dump", log=LogMode.QUIET).log is LogMode.QUIET
@@ -265,7 +265,7 @@ class TestShellCommandLog:
 
 def test_shellcommand_log_defaults_to_none_and_stays_unset():
     sc = _resolve_command("echo hi", None, None)
-    assert sc.log is None
+    assert sc.log is LogMode.DEFAULT
 
 
 def test_a_call_s_never_is_not_loosened_by_the_command_s_own_mode():
@@ -357,7 +357,7 @@ class TestShellCommandTimeoutValidationViaRun:
         with patch.object(host, "_run_one", new_callable=AsyncMock, return_value=ok) as mock:
             await host.run(ShellCommand(cmd="x", timeout=None), timeout=5.0)
         mock.assert_called_once_with(
-            "x", expects=None, timeout=5.0, log=None, user=None, exec_escapes=True
+            "x", expects=None, timeout=5.0, log=LogMode.DEFAULT, user=None, exec_escapes=True
         )
 
     @pytest.mark.asyncio
