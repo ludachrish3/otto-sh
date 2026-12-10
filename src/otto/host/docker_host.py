@@ -728,7 +728,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         return self._switched_user if self._switched_user is not None else self.user
 
     @override
-    def _session_fold(self) -> "Callable[[LogMode | None], LogMode]":
+    def _session_fold(self) -> "Callable[[LogMode], LogMode]":
         """Return the identity: a container's named sessions do not fold the standing mode yet.
 
         A container's ``run``, ``exec``, ``send`` and ``expect`` (its default
@@ -946,7 +946,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
             return True
         return False
 
-    async def _probe_container(self, log: LogMode | None = None) -> CommandResult:
+    async def _probe_container(self, log: LogMode = LogMode.DEFAULT) -> CommandResult:
         """Ask the parent for this service's running container; return its raw answer.
 
         A dry run's decline cannot be read as any of the probe's answers:
@@ -965,7 +965,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         refuse_declined_fact(result, asked=f"is_running({self.id})")
         return result
 
-    async def _resolve_container_id(self, log: LogMode | None = None) -> str:
+    async def _resolve_container_id(self, log: LogMode = LogMode.DEFAULT) -> str:
         """Return the running container id for this service, or ``""``.
 
         ``""`` is this method's whole vocabulary for "not running", and every
@@ -1171,7 +1171,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
             float,
             Opt(help="Seconds before the command is abandoned; use inf for unbounded.", min=0.0),
         ] = DEFAULT_COMMAND_TIMEOUT,
-        log: Annotated[LogMode | None, Exclude] = None,
+        log: Annotated[LogMode, Exclude] = LogMode.DEFAULT,
         sudo: bool = False,
         user: Annotated[
             "str | None",
@@ -1277,7 +1277,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         """
         return await self._exec_via_parent(cmd, timeout, log=log, user=user, expects=expects)
 
-    def _exec_log_mode(self, log: LogMode | None) -> LogMode:
+    def _exec_log_mode(self, log: LogMode) -> LogMode:
         """Return the most restrictive mode over this container and its parent.
 
         This container contributes its fold of *log* (its ``log``, *log* and
@@ -1291,14 +1291,14 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         parent = self.parent
         if not isinstance(parent, BaseHost):
             return mode
-        standing = mode if parent.log is None else effective_mode(mode, parent.log)
+        standing = mode if parent.log is LogMode.DEFAULT else effective_mode(mode, parent.log)
         return _quieted(parent, standing)
 
     async def _exec_via_parent(
         self,
         cmd: str,
         timeout: float,
-        log: LogMode | None = None,
+        log: LogMode = LogMode.DEFAULT,
         user: "str | None" = None,
         expects: "list[Expect | CredentialExpect] | None" = None,
     ) -> CommandResult:

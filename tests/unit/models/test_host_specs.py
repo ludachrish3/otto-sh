@@ -316,8 +316,8 @@ def test_unix_spec_builds_unix_host_with_defaults():
 def test_hostspec_log_default_is_unset_on_spec_and_runtime():
     # Unset: the host inherits the run's default (quiet unless --show-commands).
     hc = host_context(_minimal_unix_kwargs(), element=Element(name="lab"))
-    assert hc.spec.log is None
-    assert hc.spec.to_host(ready=hc.spec.validate_in(hc.context)).log is None
+    assert hc.spec.log is LogMode.DEFAULT
+    assert hc.spec.to_host(ready=hc.spec.validate_in(hc.context)).log is LogMode.DEFAULT
 
 
 def test_hostspec_log_rejects_bool_and_names_the_modes():
@@ -325,7 +325,7 @@ def test_hostspec_log_rejects_bool_and_names_the_modes():
     # bool now errors, and the error teaches the vocabulary that replaced it.
     for value in (False, True):
         with pytest.raises(
-            ValidationError, match=r"Input should be 'normal', 'quiet' or 'never'"
+            ValidationError, match=r"Input should be 'default', 'normal', 'quiet' or 'never'"
         ) as exc:
             UnixHostSpec.model_validate(_minimal_unix_kwargs() | {"log": value})
         assert "log" in str(exc.value)

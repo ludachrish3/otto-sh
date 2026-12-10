@@ -102,16 +102,18 @@ each kind of host, and how long one command line can be are on
 ### Log modes
 
 `host.run(...)` — and each per-command `ShellCommand` inside it — accepts a
-`log` mode: `normal`, `quiet`, or `never`. It controls how that command's I/O
+`log` mode: `default`, `normal`, `quiet`, or `never`. It controls how that command's I/O
 reaches the console and the log files.
 
+- `default` — inherit (the default): the command takes the mode of the next
+  layer out, as described below.
 - `normal` — the command and its output appear on the console and in every
   log file.
 - `quiet` — keeps the command's I/O off the console; it is still recorded in
   `verbose.log`.
 - `never` — redacts the I/O from every sink.
 
-Left out, a command takes the host's `log` and, when the host sets none, the
+Left out or `default`, a command takes the host's `log` and, when the host sets none, the
 run's default: `quiet`, or `normal` under `otto --show-commands`. A mode the
 command sets wins over the host's, except that `never` on either always holds
 ({ref}`log-mode-knob`).

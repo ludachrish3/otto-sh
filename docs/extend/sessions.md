@@ -187,7 +187,7 @@ logged, dry run or live, whatever the session or the call sets, and a session
 opened with `log=LogMode.NEVER` logs nothing a call can bring back. The
 session's mode is set on the handle `open_session` returns, so the login hops
 and the session-setup hook that run while it opens log as the host's sessions
-do. `session.log` reads it back (`None` when it sets none).
+do. `session.log` reads it back (`LogMode.DEFAULT` when it sets none).
 
 A container host's named session does not compose the host's standing mode
 yet (it takes the call's mode, then the session's, then the run's default);
