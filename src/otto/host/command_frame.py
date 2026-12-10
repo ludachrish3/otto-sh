@@ -195,6 +195,45 @@ def _refuse_launch_parts(*, args: Sequence[str], env: Mapping[str, str]) -> None
             raise ValueError(f"launch argument {arg!r} holds a line ending; it rides one line")
 
 
+def _unquoted_launch_line(
+    *, launch: str, args: Sequence[str], env: Mapping[str, str], refuser: str, where: str
+) -> str:
+    """Return *launch* and its *args* joined with spaces, for a reader that knows no quoting.
+
+    The one launch line for a frame that does not quote
+    (:meth:`CommandFrame.launch_line`) and for an application launched
+    inside one that is not a POSIX shell. Runs :func:`_refuse_launch_parts`,
+    then refuses a non-empty *env* and any argument that would need quoting
+    (:exc:`~otto.host.errors.UnsupportedOptionError`, naming *refuser* as
+    *where*).
+    """
+    _refuse_launch_parts(args=args, env=env)
+    if env:
+        raise UnsupportedOptionError(
+            option="env",
+            host=refuser,
+            where=where,
+            reason=f"it cannot set an application's environment {sorted(env)}",
+        )
+    for arg in args:
+        if arg == "":
+            raise UnsupportedOptionError(
+                option="args",
+                host=refuser,
+                where=where,
+                reason="it cannot pass an empty argument",
+            )
+        # Exactly the words BashFrame would have to change, so the frames agree on plain ones.
+        if shlex.quote(arg) != arg:
+            raise UnsupportedOptionError(
+                option="args",
+                host=refuser,
+                where=where,
+                reason=f"it cannot quote the argument {arg!r}",
+            )
+    return " ".join((launch, *args))
+
+
 class ExecRestore(enum.Enum):
     """What an isolated ``exec`` puts the terminal back to when it ends, or is interrupted.
 
@@ -662,33 +701,13 @@ class CommandFrame(ABC):
         overrides it. The checks every frame shares run first here, and the
         caller runs them before an override too.
         """
-        _refuse_launch_parts(args=args, env=env)
-        frame = type(self).__name__
-        where = "this command frame"
-        if env:
-            raise UnsupportedOptionError(
-                option="env",
-                host=frame,
-                where=where,
-                reason=f"it cannot set an application's environment {sorted(env)}",
-            )
-        for arg in args:
-            if arg == "":
-                raise UnsupportedOptionError(
-                    option="args",
-                    host=frame,
-                    where=where,
-                    reason="it cannot pass an empty argument",
-                )
-            # Exactly the words BashFrame would have to change, so the frames agree on plain ones.
-            if shlex.quote(arg) != arg:
-                raise UnsupportedOptionError(
-                    option="args",
-                    host=frame,
-                    where=where,
-                    reason=f"it cannot quote the argument {arg!r}",
-                )
-        return " ".join((launch, *args))
+        return _unquoted_launch_line(
+            launch=launch,
+            args=args,
+            env=env,
+            refuser=type(self).__name__,
+            where="this command frame",
+        )
 
     def quoted_body(self, *, cmd: str) -> str:
         """Return *cmd* as a command the shell parses whole before it runs any of it.
