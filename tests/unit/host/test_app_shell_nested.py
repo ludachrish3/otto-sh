@@ -344,3 +344,152 @@ async def test_each_inner_gets_its_own_env_chosen_at_run_time(session: HostSessi
             async with InnerShell(outer, env={"ITEM": name}) as inner:
                 seen.append((await inner.cmd('echo "$ITEM"')).output)
     assert seen == ["alpha", "beta  gamma", "it's"]
+
+
+# --- One launch that starts several shells (``starts``) -------------------------
+#
+# ``Deep``, ``Top`` and ``Mid`` each declare their own prompt only. ``Mid``'s
+# launch is bash whose rc file starts bash (top>), whose rc file starts bash
+# (deep>): one launch, three shells.
+
+
+class Deep(AppShell):
+    """The third shell: started by :class:`Top`'s rc file, not by otto."""
+
+    launch = "bash --norc --noprofile -i"
+    prompt = re.compile(r"deep> \Z")
+
+
+class Top(AppShell):
+    """The second shell: started by :class:`Mid`'s rc file; it starts :class:`Deep`."""
+
+    launch = "bash --norc --noprofile -i"
+    prompt = re.compile(r"top> \Z")
+    starts = Deep
+    posix_shell = True
+
+
+class Mid(AppShell):
+    """One launch, three shells: bash (mid>) starts :class:`Top`, which starts :class:`Deep`."""
+
+    launch = "bash --rcfile {rc} -i"  # the rc path is filled in per test
+    prompt = re.compile(r"mid> \Z")
+    starts = Top
+    posix_shell = True
+
+
+@pytest.fixture
+def mid(tmp_path) -> type[Mid]:
+    """:class:`Mid` with rc files that start the second and the third bash."""
+    rc_top = tmp_path / "rc_top"
+    rc_top.write_text("PS1='top> '\nPS1='deep> ' bash --norc --noprofile -i\n")
+    rc_mid = tmp_path / "rc_mid"
+    rc_mid.write_text(f"PS1='mid> '\nbash --rcfile {rc_top} -i\n")
+
+    class ThisMid(Mid):
+        launch = f"bash --rcfile {rc_mid} -i"
+
+    return ThisMid
+
+
+@pytest.mark.asyncio
+async def test_each_shell_a_launch_starts_is_its_own_appshell(
+    session: HostSession, mid: type[Mid]
+) -> None:
+    """No prompt names a deeper one, and each level quits its own shell with its own exit."""
+    started = time.monotonic()
+    async with mid(session) as m:
+        async with Top(m) as top:
+            async with Deep(top) as deep:
+                deepest = (await deep.cmd("echo $PS1 $SHLVL")).output
+            middle = (await top.cmd("echo $PS1 $SHLVL")).output
+        outer = (await m.cmd("echo $PS1 $SHLVL")).output
+    assert [deepest.split()[0], middle.split()[0], outer.split()[0]] == ["deep>", "top>", "mid>"]
+    levels = [int(text.split()[1]) for text in (deepest, middle, outer)]
+    assert levels == [levels[2] + 2, levels[2] + 1, levels[2]]
+    assert (m.exit_status, top.exit_status, deep.exit_status) == (0, None, None)
+    assert (await session.run("echo $SHLVL")).only.output == str(levels[2] - 1)
+    # Every leave read its prompt at once: none waited out a timeout.
+    assert time.monotonic() - started < 10
+
+
+@pytest.mark.asyncio
+async def test_the_started_shell_has_the_line_until_it_is_entered(
+    session: HostSession, mid: type[Mid]
+) -> None:
+    """Until Top is entered, Mid's cmd() and any other application inside it are refused."""
+    async with mid(session) as m:
+        with pytest.raises(AppShellActiveError, match="also started Top"):
+            await m.cmd("echo typed into deep")
+        with pytest.raises(AppShellActiveError, match="also started Top"):
+            async with InnerShell(m):
+                pass
+        with pytest.raises(TypeError, match="already running"):
+            async with Top(m, env={"X": "1"}):
+                pass
+        async with Top(m) as top:
+            with pytest.raises(AppShellActiveError, match="also started Deep"):
+                await top.cmd("echo typed into deep")
+            async with Deep(top) as deep:
+                assert (await deep.cmd("echo $PS1")).output == "deep>"
+
+
+@pytest.mark.asyncio
+async def test_leaving_the_launch_quits_every_shell_it_started(
+    session: HostSession, mid: type[Mid]
+) -> None:
+    """Nothing entered: Mid's leave quits deep, then top, then itself, each with its own exit."""
+    started = time.monotonic()
+    async with mid(session) as m:
+        pass
+    assert m.exit_status == 0
+    assert (await session.run("echo shell")).only.output == "shell"
+    assert time.monotonic() - started < 10
+
+
+@pytest.mark.asyncio
+async def test_leaving_a_started_shell_quits_what_it_started(
+    session: HostSession, mid: type[Mid]
+) -> None:
+    """Top entered, Deep never: Top's leave quits deep first, and Mid has its prompt back."""
+    async with mid(session) as m:
+        async with Top(m):
+            pass
+        assert (await m.cmd("echo $PS1")).output == "mid>"
+    assert (await session.run("echo shell")).only.output == "shell"
+
+
+@pytest.mark.asyncio
+async def test_a_launch_that_starts_shells_runs_inside_another(
+    session: HostSession, mid: type[Mid]
+) -> None:
+    """The same chain launched inside an outer application: the outer has its prompt back."""
+    async with OuterShell(session) as outer:
+        async with mid(outer) as m, Top(m) as top, Deep(top) as deep:
+            assert (await deep.cmd("echo $PS1")).output == "deep>"
+        assert (await outer.cmd("echo $PS1")).output == "outer>"
+
+
+def test_starts_must_name_an_appshell_class() -> None:
+    """``starts`` is refused at class definition unless it is an AppShell class."""
+    with pytest.raises(TypeError, match="starts must be an AppShell class"):
+
+        class Wrong(AppShell):
+            launch = "bash"
+            prompt = re.compile(r"x> \Z")
+            starts = "Top"  # type: ignore[assignment]
+
+
+@pytest.mark.asyncio
+async def test_a_starts_chain_that_loops_is_refused_before_typing(session: HostSession) -> None:
+    """A chain that comes back to a class in it is refused, with nothing typed."""
+
+    class Loop(AppShell):
+        launch = "bash"
+        prompt = re.compile(r"loop> \Z")
+
+    Loop.starts = Loop
+    with pytest.raises(TypeError, match="comes back to Loop"):
+        async with Loop(session):
+            pass
+    assert (await session.run("echo untouched")).only.output == "untouched"

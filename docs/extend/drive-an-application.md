@@ -493,6 +493,52 @@ session, and its launch line is typed into the outer application:
   otto cannot type a user switch into an arbitrary application. Open a
   session as that user and run the outer application on it.
 
+### When one launch starts several applications
+
+A launch can start more than one application by itself: an rc file or a
+wrapper script that starts a second shell, which may start a third. Declare
+each one as its own class, and name on each class the application it starts
+with `starts`. Each class declares only its own prompt:
+
+```python
+class Deep(AppShell):
+    launch = "bash --norc --noprofile -i"
+    prompt = re.compile(r"deep> \Z")
+
+
+class Top(AppShell):
+    launch = "bash --norc --noprofile -i"
+    prompt = re.compile(r"top> \Z")
+    starts = Deep  # its rc file starts Deep's shell
+
+
+class Mid(AppShell):
+    launch = "bash --rcfile ./rc_mid -i"  # starts Top's shell, which starts Deep's
+    prompt = re.compile(r"mid> \Z")
+    starts = Top
+
+
+async with Mid(session) as mid:
+    async with Top(mid) as top:
+        async with Deep(top) as deep:
+            await deep.cmd("echo in the third shell")
+        await top.cmd("echo in the second shell")
+    await mid.cmd("echo in the first shell")
+```
+
+- The launch is answered by the innermost application's prompt (`deep>`),
+  followed through each class's `starts`.
+- Entering `Top(mid)` and `Deep(top)` types nothing: those applications
+  are already running. An `args=` or `env=` given to them is refused with
+  `TypeError`.
+- Until `Top` is entered, `mid.cmd()` and any other application inside `mid`
+  are refused with {class}`~otto.host.app_shell.AppShellActiveError`, since
+  `Deep`'s shell has the line.
+- Each block's end types its own class's `quit_cmd` and waits for the prompt
+  of the one outside it. Leaving `mid` without entering `Top` or `Deep`
+  quits each one still running, innermost first, each with its own
+  `quit_cmd`, then `mid` itself.
+
 ## Related
 
 - {doc}`sessions`: named sessions, and raw `send`/`expect` for a program

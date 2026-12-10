@@ -313,6 +313,20 @@ class AppShell:
     :exc:`~otto.host.errors.UnsupportedOptionError`, as on a command frame
     that knows no quoting."""
 
+    starts: ClassVar["type[AppShell] | None"] = None
+    """The application this one starts inside itself on its own, as an :class:`AppShell` class.
+
+    For a launch that opens more than one application (an rc file or a
+    wrapper script that starts a second shell): the launch is answered by
+    the innermost one's prompt (this class's :attr:`starts`, followed while
+    each class names another), so no class's :attr:`prompt` has to match a
+    deeper one's. That class is then entered with this application as its
+    target (``Top(mid)``), which types nothing: it is already running. Until
+    it is, this application's :meth:`cmd` and any other application inside
+    it are refused, since the deeper one has the line; leaving this block
+    first quits each one still running, innermost first, with its own
+    :attr:`quit_cmd`. ``None``: the launch starts this application alone."""
+
     user: ClassVar[str | None] = None
     """Cred login to become before launching; ``None`` keeps the session's current user."""
 
@@ -409,6 +423,9 @@ class AppShell:
                     f"names to values, such as {{'NAME': 'value'}}"
                 )
         self._env: dict[str, str] = {**self.env, **(env or {})}
+        # Whether the constructor gave a launch argument or variable of its
+        # own: an application another one's launch started has no launch.
+        self._launch_parts_given = bool(args) or bool(env)
         for key, value in self._env.items():
             if isinstance(value, SecretStr):
                 raise TypeError(
@@ -445,6 +462,16 @@ class AppShell:
         # What the application printed before it ended, as the read that saw
         # its end (a cmd() or the leave) made its output.
         self._exit_output = ""
+        # The applications this one's launch started inside it that no block
+        # has taken yet, outermost first (its ``starts`` chain): they have
+        # the line, and this one's leave quits them.
+        self._pending: list[type[AppShell]] = []
+        # This one's ``starts`` chain, outermost first; followed when the
+        # launch line is built.
+        self._chain: list[type[AppShell]] = []
+        # Whether this one is the application its outer's launch already
+        # started, so entering it types nothing; decided when the lock is taken.
+        self._adopted = False
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Reject a subclass missing ``launch``/``prompt``; compile a ``str`` prompt.
@@ -466,6 +493,12 @@ class AppShell:
             raise TypeError(
                 f"{cls.__name__}.prompt must be a str or compiled re.Pattern, "
                 f"got {type(cls.prompt).__name__}"
+            )
+        starts = cls.__dict__.get("starts")
+        if starts is not None and not (isinstance(starts, type) and issubclass(starts, AppShell)):
+            raise TypeError(
+                f"{cls.__name__}.starts must be an AppShell class or None, "
+                f"got {type(starts).__name__}"
             )
         source = cls.prompt.pattern
         if _holds_line_break(source):
@@ -627,6 +660,14 @@ class AppShell:
                 f"{type(active).__name__} is already attached to this session; to run "
                 f"{name} inside it, pass that {type(active).__name__} as {name}'s target"
             )
+        if outer is not None and outer._pending:  # noqa: SLF001 — the same class's own state
+            started = outer._pending[0]  # noqa: SLF001 — the same class's own state
+            if not isinstance(self, started):
+                raise AppShellActiveError(
+                    f"{type(outer).__name__}'s launch also started {started.__name__}, which "
+                    f"has the line; enter {started.__name__} inside it first"
+                )
+            self._adopted = True
         inner._app_shell = self  # noqa: SLF001 — intra-package write taking the ShellSession app-shell lock
 
     def _is_under(self, app: "AppShell") -> bool:
@@ -679,7 +720,29 @@ class AppShell:
         where that one is a POSIX shell (:attr:`posix_shell`); otherwise it
         is one that needs no quoting (``_unquoted_launch_line``). Either way
         it is typed bare: only otto's own shell brackets a launch.
+
+        An application its outer's launch already started has no line: it is
+        ``""`` and nothing is typed, and an ``args=`` or ``env=`` given to
+        its constructor is refused with :exc:`TypeError`. Otherwise the
+        :attr:`starts` chain is followed here, so a chain that comes back to
+        a class already in it is refused before anything is typed.
         """
+        name = type(self).__name__
+        if self._adopted:
+            if self._launch_parts_given:
+                raise TypeError(
+                    f"{name} is already running ({type(self._outer).__name__}'s launch started "
+                    f"it), so there is no launch for args= or env= to go on"
+                )
+            return ""
+        chain: list[type[AppShell]] = []
+        current = type(self).starts
+        while current is not None:
+            if current in chain or current is type(self):
+                raise TypeError(f"{name}.starts comes back to {current.__name__}: a launch ends")
+            chain.append(current)
+            current = current.starts
+        self._chain = chain
         frame = session._session._frame  # noqa: SLF001 — intra-package read of the session's command frame
         # Run here too, so a custom frame's own launch_line never sees what no frame can place.
         _refuse_launch_parts(args=self._args, env=self._env)
@@ -758,8 +821,16 @@ class AppShell:
         session unlocked (and its ``run`` usable again) before a user switch
         is undone.
         """
-        if self._outer is not None:
-            await self._start_inside(session, self._outer, launch)
+        outer = self._outer
+        if self._adopted and outer is not None:
+            # Already running, its prompt already read by the launch that
+            # started it: it takes the line, and what it started in turn.
+            self._line_ending = outer._line_ending  # noqa: SLF001 — the same class: one terminal
+            self._pending, outer._pending = outer._pending[1:], []  # noqa: SLF001 — the same class's own state
+            session._session._last_app = self  # noqa: SLF001 — intra-package write of the session's last application
+            return
+        if outer is not None:
+            await self._start_inside(session, outer, launch)
             return
         # Imported here, not at module scope: session.py imports this module lazily.
         from .session import LaunchStarted
@@ -767,7 +838,10 @@ class AppShell:
         inner = session._session  # noqa: SLF001 — intra-package access to the HostSession's ShellSession for the lock release
         try:
             result = await session._launch(  # noqa: SLF001 — intra-package launch step
-                launch, started=self.prompt, framed=self._bracketed, timeout=self._timeout
+                launch,
+                started=self._answering().prompt,
+                framed=self._bracketed,
+                timeout=self._timeout,
             )
         except BaseException:
             # The launch failed before the shell attached (dead transport,
@@ -778,6 +852,7 @@ class AppShell:
             raise
         if isinstance(result, LaunchStarted):
             self._line_ending = result.line_ending
+            self._pending = list(self._chain)
             inner._last_app = self  # noqa: SLF001 — intra-package write of the session's last application
             return
         self._release_lock(session)
@@ -785,7 +860,7 @@ class AppShell:
         if result.timed_out:
             read = result.output.removeprefix(result.msg).removeprefix("\n")
             message = (
-                f"{name}: prompt {self.prompt.pattern!r} not seen "
+                f"{name}: prompt {self._answering().prompt.pattern!r} not seen "
                 f"within {self._timeout}s of launch {launch!r}"
             )
             if not self._bracketed:
@@ -810,7 +885,8 @@ class AppShell:
         """Type the launch into *outer*, the application this one runs inside, and read a prompt.
 
         The line is typed as a :meth:`cmd` is, and read to this one's prompt
-        or to *outer*'s, whichever comes back first. This one's prompt: it
+        (the innermost :attr:`starts` one's, when it starts others) or to
+        *outer*'s, whichever comes back first. This one's prompt: it
         started. *outer*'s: it never did, and :class:`AppShellLaunchError`
         (``retcode`` ``None``) leaves *outer* usable. Neither within the
         timeout: :class:`AppShellTimeoutError`, and *outer* is marked broken,
@@ -822,12 +898,13 @@ class AppShell:
 
         name = type(self).__name__
         outer_name = type(outer).__name__
+        answering = self._answering()
         try:
-            either = re.compile(f"{scoped_source(self.prompt)}|{scoped_source(outer.prompt)}")
+            either = re.compile(f"{scoped_source(answering.prompt)}|{scoped_source(outer.prompt)}")
         except (re.error, ValueError) as exc:
             raise TypeError(
-                f"{name}.prompt and {outer_name}.prompt cannot be read as one pattern "
-                f"(rename a group they share): {exc}"
+                f"{answering.__name__}.prompt and {outer_name}.prompt cannot be read as one "
+                f"pattern (rename a group they share): {exc}"
             ) from exc
         wait = self._timeout
         try:
@@ -843,7 +920,8 @@ class AppShell:
         except (TimeoutError, asyncio.TimeoutError) as exc:
             outer._broken = True  # noqa: SLF001 — the same class: the outer's state is unknown
             raise AppShellTimeoutError(
-                f"{name}: neither its prompt {self.prompt.pattern!r} nor {outer_name}'s "
+                f"{name}: neither {answering.__name__}'s prompt {answering.prompt.pattern!r} "
+                f"nor {outer_name}'s "
                 f"{outer.prompt.pattern!r} seen within {wait}s of launch {launch!r}; "
                 f"{outer_name} is marked broken"
             ) from exc
@@ -851,8 +929,9 @@ class AppShell:
             if session._session._line_started or not session._session.alive:  # noqa: SLF001 — intra-package read of whether the line was typed
                 outer._broken = True  # noqa: SLF001 — the same class: the outer's state is unknown
             raise
-        if match_ending_at_end(self.prompt, reply.line) is not None:
+        if match_ending_at_end(answering.prompt, reply.line) is not None:
             self._line_ending = outer._line_ending  # noqa: SLF001 — the same class: one terminal
+            self._pending = list(self._chain)
             session._session._last_app = self  # noqa: SLF001 — intra-package write of the session's last application
             return
         output = session._app_output(reply.text, line_ending=outer._line_ending)  # noqa: SLF001 — intra-package: the command output contract
@@ -937,6 +1016,12 @@ class AppShell:
             raise AppShellActiveError(
                 f"{name}: {type(above).__name__} is attached inside it; cmd() is unavailable "
                 f"until {type(above).__name__}'s block ends"
+            )
+        if self._pending:
+            started = self._pending[0].__name__
+            raise AppShellActiveError(
+                f"{name}: its launch also started {started}, which has the line; enter "
+                f"{started} with {name} as its target, or leave {name}"
             )
         session = self._session_or_none()
         if session is None or not self._holds_lock(session):
@@ -1051,13 +1136,16 @@ class AppShell:
         from .session import AppLeave
 
         session = self.session
-        if self._outer is not None:
-            try:
-                await self._leave_inside(session, self._outer)
-            finally:
-                self._release_lock(session)
-            return
+        failure: Exception | None = None
         try:
+            if self._pending:
+                try:
+                    await self._quit_pending(session)
+                except Exception as exc:  # noqa: BLE001 — raised once this one has left too
+                    failure = exc
+            if self._outer is not None:
+                await self._leave_inside(session, self._outer)
+                return
             reply = await session._leave_app(  # noqa: SLF001 — intra-package: the handle leaves the app it launched
                 AppLeave.NOTHING
                 if self._exited is not None
@@ -1074,37 +1162,87 @@ class AppShell:
                 self._exit_output = session._app_output(reply.text, line_ending=self._line_ending)  # noqa: SLF001 — intra-package: the command output contract
         finally:
             self._release_lock(session)
+            if failure is not None:
+                raise failure
 
     async def _leave_inside(self, session: "HostSession", outer: "AppShell") -> None:
         """Leave an application run inside *outer*: its quit line, read to *outer*'s prompt.
 
-        A broken one is interrupted first (``ShellSession._interrupt_inner_app``),
-        then quit the same way. *outer*'s prompt not back within
-        ``_EXIT_RECOVERY_TIMEOUT`` raises :class:`AppShellTimeoutError`, and
-        any failure marks *outer* broken: its state is not known, so its own
-        leave interrupts it.
+        A broken one is interrupted first. Any failure marks *outer* broken
+        (:func:`_quit_to_prompt`): its state is not known, so its own leave
+        interrupts it.
         """
-        name = type(self).__name__
-        outer_name = type(outer).__name__
-        wait = _EXIT_RECOVERY_TIMEOUT
-        try:
-            if self._broken:
-                await session._session._interrupt_inner_app()  # noqa: SLF001 — intra-package: the interrupt, and no shell probe
-            await session._app_cmd(  # noqa: SLF001 — intra-package: the quit line, read to the outer's prompt
-                self.quit_cmd,
-                prompt=outer.prompt,
-                bracketed=False,
-                expects=None,
-                timeout=wait,
-                log=LogMode.NORMAL,
-                ended=self._record_exit,
+        await _quit_to_prompt(
+            session,
+            leaving=type(self),
+            back_to=type(outer),
+            interrupt=self._broken,
+            broken=outer,
+        )
+
+    async def _quit_pending(self, session: "HostSession") -> None:
+        """Quit the applications this one's launch started that no block took, innermost first.
+
+        Each one's :attr:`quit_cmd`, read to the prompt of the one it runs
+        inside (this one's, for the outermost). A failure marks this one
+        broken (:func:`_quit_to_prompt`), and nothing more is quit.
+        """
+        pending, self._pending = self._pending, []
+        for at in range(len(pending) - 1, -1, -1):
+            await _quit_to_prompt(
+                session,
+                leaving=pending[at],
+                back_to=pending[at - 1] if at else type(self),
+                interrupt=False,
+                broken=self,
             )
-        except (TimeoutError, asyncio.TimeoutError) as exc:
-            outer._broken = True  # noqa: SLF001 — the same class: the outer's state is unknown
-            raise AppShellTimeoutError(
-                f"{name}: {outer_name}'s prompt {outer.prompt.pattern!r} not seen within "
-                f"{wait}s of the quit line {self.quit_cmd!r}; {outer_name} is marked broken"
-            ) from exc
-        except BaseException:
-            outer._broken = True  # noqa: SLF001 — the same class: the outer's state is unknown
-            raise
+
+    def _answering(self) -> "type[AppShell]":
+        """Return the class whose prompt answers this one's launch: its innermost ``starts``."""
+        return self._chain[-1] if self._chain else type(self)
+
+
+async def _quit_to_prompt(
+    session: "HostSession",
+    *,
+    leaving: "type[AppShell]",
+    back_to: "type[AppShell]",
+    interrupt: bool,
+    broken: AppShell,
+) -> None:
+    """Quit an application run inside another: its quit line, read to the other's prompt.
+
+    The one leave of an application that is not on otto's own shell: an
+    inner block's, and each application a launch started that no block took.
+    With *interrupt* it is interrupted first
+    (``ShellSession._interrupt_inner_app``). *back_to*'s prompt not seen
+    within ``_EXIT_RECOVERY_TIMEOUT`` raises :class:`AppShellTimeoutError`;
+    any failure marks *broken* broken, so its own leave interrupts it.
+    """
+    wait = _EXIT_RECOVERY_TIMEOUT
+    try:
+        if interrupt:
+            await session._session._interrupt_inner_app()  # noqa: SLF001 — intra-package: the interrupt, and no shell probe
+        await session._app_cmd(  # noqa: SLF001 — intra-package: the quit line, read to the outer's prompt
+            leaving.quit_cmd,
+            prompt=back_to.prompt,
+            bracketed=False,
+            expects=None,
+            timeout=wait,
+            log=LogMode.NORMAL,
+            ended=_no_status,
+        )
+    except (TimeoutError, asyncio.TimeoutError) as exc:
+        broken._broken = True  # noqa: SLF001 — this module's own class: its state is unknown
+        raise AppShellTimeoutError(
+            f"{leaving.__name__}: {back_to.__name__}'s prompt {back_to.prompt.pattern!r} not "
+            f"seen within {wait}s of the quit line {leaving.quit_cmd!r}; "
+            f"{type(broken).__name__} is marked broken"
+        ) from exc
+    except BaseException:
+        broken._broken = True  # noqa: SLF001 — this module's own class: its state is unknown
+        raise
+
+
+def _no_status(_status: int) -> None:
+    """Ignore a status: a read with no END record (an application inside another) never has one."""
