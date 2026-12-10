@@ -449,6 +449,16 @@ class TestEveryDeviceTouchInThePackageIsDeclared:
             "MUTATION (the kill, inside _reap). remove_tunnel/remove_all_tunnels "
             "short-circuit into _plan_remove above it."
         ),
+        ("run_prepare", "exec"): (
+            "MUTATION (a carrier's set-up, inside _carrier_hop). It is the `run` a "
+            "TunnelCarrier.prepare is handed; add_tunnels calls prepare only below its "
+            "dry-run short-circuit into _plan_add, and raises on a timeout or a failure "
+            "rather than parsing either as device state."
+        ),
+        ("_send", "run"): (
+            "MUTATION, and not a host's `run`: the ssh carrier's one call of CarrierHop.run, "
+            "which is run_prepare above. Reached only from SshCarrier.prepare."
+        ),
     }
 
     def _touch_sites(self) -> set[tuple[str, str]]:

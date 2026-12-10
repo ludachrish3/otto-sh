@@ -4005,6 +4005,11 @@ positional = ["cls"]
 construct = false
 subclass = false
 
+# handed to TunnelCarrier.prepare; otto builds it
+[symbols."otto.tunnel:CarrierHop"]
+construct = false
+subclass = false
+
 [symbols."otto.tunnel:DiscoveredTunnel"]
 construct = false
 subclass = false
@@ -4035,6 +4040,23 @@ positional = ["protocol"]
 why = "implementer-facing"
 
 [symbols."otto.tunnel:SocatCarrier.relay_args"]
+positional = ["protocol"]
+why = "implementer-facing"
+
+# the built-in ssh carrier
+[symbols."otto.tunnel:SshCarrier"]
+construct = false
+subclass = false
+
+[symbols."otto.tunnel:SshCarrier.egress_args"]
+positional = ["protocol"]
+why = "implementer-facing"
+
+[symbols."otto.tunnel:SshCarrier.ingress_args"]
+positional = ["protocol"]
+why = "implementer-facing"
+
+[symbols."otto.tunnel:SshCarrier.relay_args"]
 positional = ["protocol"]
 why = "implementer-facing"
 

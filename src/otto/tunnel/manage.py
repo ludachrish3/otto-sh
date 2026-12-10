@@ -21,7 +21,7 @@ from ..host.errors import HostCommandError, HostUnreachableError
 from ..host.host import exec_own, is_dry_run
 from ..logger.mode import LogMode
 from ..utils import PerLoop
-from .carrier import DEFAULT_CARRIER, TunnelCarrier, build_carrier
+from .carrier import DEFAULT_CARRIER, CarrierHop, TunnelCarrier, build_carrier
 from .discovery import (
     _TUNNEL_HOST_TIMEOUT,
     DiscoveredTunnel,
@@ -529,6 +529,25 @@ async def _require_tools(host: Any, carrier: TunnelCarrier) -> None:
         )
 
 
+def _carrier_hop(resolved: ResolvedHop, carrier: TunnelCarrier) -> CarrierHop:
+    """Hand *carrier*'s ``prepare`` one hop: its name, its address and a way to run on it."""
+    name, host = resolved.hop.host, resolved.host
+
+    async def run_prepare(command: str) -> str:
+        result = await exec_own(host, command, timeout=_TUNNEL_HOST_TIMEOUT, log=LogMode.QUIET)
+        if result.timed_out:
+            raise HostUnreachableError(
+                f"host {name!r} timed out preparing for {carrier.tools_description}"
+            )
+        if not result.is_ok:
+            raise HostCommandError(
+                f"host {name!r} failed preparing for {carrier.tools_description}: {result.output!r}"
+            )
+        return result.output
+
+    return CarrierHop(name=name, ip=resolved.ip, run=run_prepare)
+
+
 @dataclass(frozen=True, slots=True)
 class _HostPorts:
     """One host's answer to the free-port probe."""
@@ -556,6 +575,23 @@ class PortBudget:
     (:func:`~otto.tunnel.socat.carrier_port_floor`, #284)."""
 
 
+async def _probe_ports(r: ResolvedHop) -> _HostPorts:
+    """Ask one hop for its listening ports and its ephemeral ceiling.
+
+    A probe that times out raises (a wedged host: the launch would hang
+    anyway); one whose command fails contributes nothing.
+    """
+    result = await _device_read(r.host, FREE_PORT_PROBE_COMMAND)
+    if result.timed_out:
+        raise HostUnreachableError(f"host {r.hop.host!r} timed out probing for free ports")
+    if not result.is_ok:
+        return _HostPorts(used=set(), ceiling=None)
+    return _HostPorts(
+        used=parse_listening_ports(result.output),
+        ceiling=parse_ephemeral_ceiling(result.output),
+    )
+
+
 async def probe_port_budget(resolved: list[ResolvedHop]) -> PortBudget:
     """Report listening ports and the ephemeral ceiling, across the chain (spec §6.2).
 
@@ -568,22 +604,71 @@ async def probe_port_budget(resolved: list[ResolvedHop]) -> PortBudget:
 
     Public: ``otto tunnel check`` probes the same budget before reporting on a path.
     """
-
-    async def probe(r: ResolvedHop) -> _HostPorts:
-        result = await _device_read(r.host, FREE_PORT_PROBE_COMMAND)
-        if result.timed_out:
-            raise HostUnreachableError(f"host {r.hop.host!r} timed out probing for free ports")
-        if not result.is_ok:
-            return _HostPorts(used=set(), ceiling=None)
-        return _HostPorts(
-            used=parse_listening_ports(result.output),
-            ceiling=parse_ephemeral_ceiling(result.output),
-        )
-
-    replies = await asyncio.gather(*(probe(r) for r in resolved))
+    replies = await asyncio.gather(*(_probe_ports(r) for r in resolved))
     return PortBudget(
         used=set().union(*(reply.used for reply in replies)),
         floor=carrier_port_floor([r.ceiling for r in replies if r.ceiling is not None]),
+    )
+
+
+_STARTUP_POLL_S = 0.5
+"""How often the hops are asked again while a slow-starting carrier's listeners come up."""
+
+
+async def _await_listeners(
+    resolved: list[ResolvedHop],
+    tunnels: list[Tunnel],
+    carriers: dict[str, tuple[int, int]],
+    startup_seconds: float,
+) -> dict[str, list[int]]:
+    """Wait until every launched process listens, and return what still does not.
+
+    For a carrier whose processes bind some time after they start
+    (:attr:`~otto.tunnel.carrier.TunnelCarrier.startup_seconds`): until then
+    a process is in ``ps`` and the tunnel carries nothing. Which port each
+    process binds is :func:`_bound_port`'s answer, so this holds for any
+    carrier. The result maps a host to its ports still unbound at the
+    deadline, and is empty when all are bound. A hop that lists no listener
+    at all cannot say (it has neither ``ss`` nor ``netstat``), so nothing is
+    waited for on it.
+    """
+    from ..check.hosts import on_every_host
+    from ..utils import WaitTimeoutError, wait_for_async
+
+    wanted: dict[str, set[int]] = {r.hop.host: set() for r in resolved}
+    for tunnel in tunnels:
+        for key in tunnel.expected_processes():
+            wanted[key[0]].add(_bound_port(tunnel, key, *carriers[tunnel.id]))
+    unbound: dict[str, list[int]] = {}
+
+    async def all_bound() -> bool:
+        replies = await on_every_host(_probe_ports(r) for r in resolved)
+        unbound.clear()
+        for r, reply in zip(resolved, replies, strict=True):
+            left = sorted(wanted[r.hop.host] - reply.used) if reply.used else []
+            if left:
+                unbound[r.hop.host] = left
+        return not unbound
+
+    try:
+        await wait_for_async(
+            all_bound, startup_seconds, interval=_STARTUP_POLL_S, on_timeout="listeners not bound"
+        )
+    except WaitTimeoutError:
+        return dict(unbound)
+    return {}
+
+
+def _raise_not_listening(
+    tunnels: list[Tunnel], unbound: dict[str, list[int]], waited: float
+) -> None:
+    """Raise for processes that are running but hold no listener (TRY301: out of the try body)."""
+    where = "; ".join(
+        f"{host}: port {', '.join(map(str, ports))}" for host, ports in unbound.items()
+    )
+    raise HostCommandError(
+        f"tunnel {', '.join(t.id for t in tunnels)} failed post-add verify: its processes are "
+        f"running but not listening after {waited:g} s ({where})"
     )
 
 
@@ -1003,6 +1088,8 @@ def _plan_add(
             carrier_obj,
             idle_timeout=setup.idle_timeout,
         )
+        if carrier_obj.preparation:
+            would.append(f"first {carrier_obj.preparation}")
         would.append(_WOULD_LAUNCH_SHAPE)
         would.extend(
             f"{planned[proc.hop_index].hop.host} {proc.direction.value}/{proc.role.value}: "
@@ -1213,7 +1300,8 @@ async def add_tunnels(
     Each tunnel is what :func:`add_tunnel` builds for its port, and every
     argument means what it means there. The steps the tunnels share run once
     for the whole burst: resolving the path, the conflict scan, the tool
-    check, the free-port probe and the post-add verify. The launches run in
+    check, the carrier's own set-up (``TunnelCarrier.prepare``), the free-port
+    probe and the post-add verify. The launches run in
     order, each tunnel downstream-first, since every tunnel's processes sit on
     the same hosts. Every tunnel gets carrier ports of its own.
 
@@ -1253,6 +1341,10 @@ async def add_tunnels(
         raise ValueError(
             f"idle timeout must be a whole number of seconds, at least 1 (got {idle_timeout!r});"
             " leave it unset for a tunnel that never times out"
+        )
+    if idle_timeout is not None and not carrier_obj.supports_idle_timeout:
+        raise ValueError(
+            f"carrier {carrier!r} cannot drop an idle connection; leave the idle timeout unset"
         )
     if len(ports) > MAX_BURST:
         raise ValueError(
@@ -1335,6 +1427,7 @@ async def add_tunnels(
         built: dict[str, AddedTunnel] = {}
         if build:
             await on_every_host(_require_tools(r.host, carrier_obj) for r in resolved)
+            await carrier_obj.prepare(hops=[_carrier_hop(r, carrier_obj) for r in resolved])
             if degraded:
                 await _clear(lab, degraded)
             built = await _build(resolved, dest_hop, build, carrier_obj, ports)
@@ -1390,6 +1483,11 @@ async def _build(
                 if not result.is_ok:
                     _raise_launch_failure(resolved, proc, result)
 
+        unbound: dict[str, list[int]] = {}
+        if carrier_obj.startup_seconds:
+            unbound = await _await_listeners(
+                resolved, tunnels, carriers, carrier_obj.startup_seconds
+            )
         present, unreachable = await _verify_chain(resolved, tunnels)
         if any(t.expected_processes() - present[t.id] for t in tunnels):
             await asyncio.sleep(_VERIFY_RETRY_DELAY)
@@ -1401,6 +1499,10 @@ async def _build(
                 # socket is still there to be named, and will not be after.
                 diagnosis = await _diagnose_missing(resolved, missing, tunnel, *carriers[tunnel.id])
                 _raise_verify_failure(tunnel, missing, unreachable, diagnosis)
+        if unbound:
+            # Every process is there and one holds no listener: say so rather
+            # than hand back a tunnel that refuses its first connection.
+            _raise_not_listening(tunnels, unbound, carrier_obj.startup_seconds)
     except BaseException as exc:
         if launched:
             # Shielded: a Ctrl+C landing during the rollback itself must
