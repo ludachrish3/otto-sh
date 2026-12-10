@@ -2049,7 +2049,8 @@ class ShellFileTransfer(UnixFileTransfer):
                     f"{result.output or result.msg}"
                 )
             fields = result.output.split()
-            remote_digest = fields[0] if fields else ""
+            # GNU md5sum prefixes an escaped filename record with a backslash.
+            remote_digest = fields[0].removeprefix("\\") if fields else ""
             local_hex = local_digest.hexdigest()
             if remote_digest.lower() != local_hex.lower():
                 return (
