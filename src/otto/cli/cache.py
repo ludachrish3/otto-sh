@@ -16,14 +16,16 @@ presentation over it.
   is :func:`~otto.config.cache_maintenance.clear_workspace` on
   :func:`~otto.config.home.workspace_home`); ``--all`` clears every
   workspace's cache files regardless of age, and every record in the home's
-  ``lab-names/`` (:data:`~otto.config.cache_maintenance.LAB_NAMES_DIRNAME`),
+  ``lab-names/`` and ``inventory-cache/``
+  (:data:`~otto.config.cache_maintenance.HOME_RECORD_DIRNAMES`),
   via :func:`~otto.config.cache_maintenance.prune` with ``age_blind=True``.
   Either way, a workspace directory is removed only once emptying it of cache
   files leaves nothing behind -- an ``env/`` virtualenv always survives.
 - ``otto cache prune`` -- removes cache files older than ``--age`` days
   (default :data:`~otto.config.cache_maintenance.DEFAULT_MAX_AGE_DAYS`,
   matching :func:`~otto.config.cache_maintenance.prune`'s own default) across
-  every workspace, and each ``lab-names/`` record older than that;
+  every workspace, and each ``lab-names/`` or ``inventory-cache/`` record
+  older than that;
   ``--dry-run`` reports what would happen without touching the filesystem.
 
 IMPORT DISCIPLINE: everything from ``otto.config.cache_maintenance`` and
