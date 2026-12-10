@@ -2295,7 +2295,11 @@ docs-inventories:
 docs/_build/html/index.html: $(SPHINX_SRCS) $(DASHBOARD_DIST) $(COVAPP_DIST)
 	@$(SAY) "sphinx-build html (clean rebuild, warnings are errors)"
 	@rm -rf docs/_build/html
-	@uv run sphinx-build -E -a -W -b html docs/ docs/_build/html
+	@# -W fails the build only after writing the pages, index.html included, so a
+	@# red build would leave this target looking up to date and the next `make docs`
+	@# would skip Sphinx and pass (#1318's broken cross-reference passed that way).
+	@# A failed build removes its output.
+	@uv run sphinx-build -E -a -W -b html docs/ docs/_build/html || { rm -rf docs/_build/html; exit 1; }
 
 # The tag state the release-notes pages depend on, as the renderer itself spells it
 # (--print-tag-state; never re-spell the git query here). The rule runs on every make

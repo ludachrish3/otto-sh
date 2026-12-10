@@ -358,7 +358,7 @@ name, and how far presence actually gets each one:
     (``ncat``, ``netcat``) this closed list does not carry at all, so
     ``present`` here says nothing about WHICH netcat answered. Its one
     consumer, ``otto host <id> probe``'s ``nc`` row, therefore reads it only
-    while :func:`otto.host.transfer.nc.netcat_binary` is ``nc``, and asks the
+    while ``otto.host.transfer.nc.netcat_binary`` is ``nc``, and asks the
     host about any other name directly (#1318). There is no second,
     option-shaped question beside this one any more -- the backend emits one
     spelling every measured netcat accepts, which is what closed the
