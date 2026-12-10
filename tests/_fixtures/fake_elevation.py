@@ -22,7 +22,9 @@ reads is counted, one line per read, in ``reads``. A command runs with
 ``Password:`` on stderr, reads root's password from fd 0 once, and runs
 ``sh -c CMD``; with ``flush-gap`` in its state directory it first waits that
 many seconds after the prompt and then discards the terminal's pending input,
-as BusyBox 1.21 and 1.22 do (prompt, then ``tcflush``). ``su - USER`` asks
+as BusyBox 1.21 and 1.22 do (prompt, then ``tcflush``). The prompt, the wait
+and the flush are one process, started before the prompt, so the flush follows
+the prompt by the gap and not by a program's start-up as well. ``su - USER`` asks
 nothing and starts the ``sh`` ``PATH`` resolves with
 ``FAKE_USER=USER``, whom the stand-in ``id -un`` then names. State lives
 in ``$FAKE_SUDO_DIR``: ``password``, ``listing``, ``ts``, ``per-tty`` (the
@@ -95,12 +97,20 @@ FAKE_SU = r"""#!/bin/sh
 # the `sh` PATH resolves (a BusyBox cell's own, where its applets come first).
 [ "${1-}" = - ] && [ -n "${2-}" ] && FAKE_USER=$2 exec sh
 [ "${1-}" = -c ] || { echo "su: only -c CMD and - USER are modelled" >&2; exit 1; }
-printf 'Password: ' >&2
 # BusyBox 1.21 and 1.22: the prompt first, then pending input is discarded.
-[ -e "$FAKE_SUDO_DIR/flush-gap" ] && {
-  sleep "$(cat "$FAKE_SUDO_DIR/flush-gap")"
-  "$(cat "$FAKE_SUDO_DIR/python")" -c 'import termios; termios.tcflush(0, termios.TCIFLUSH)'
-}
+# One process, already running, prints the prompt, waits the gap and flushes:
+# a program started after the prompt (sleep, the interpreter) would put its own
+# start-up between the two, and the flush would come later than the gap says.
+if [ -e "$FAKE_SUDO_DIR/flush-gap" ]; then
+  "$(cat "$FAKE_SUDO_DIR/python")" -c '
+import sys, termios, time
+sys.stderr.write("Password: ")
+sys.stderr.flush()
+time.sleep(float(sys.argv[1]))
+termios.tcflush(0, termios.TCIFLUSH)' "$(cat "$FAKE_SUDO_DIR/flush-gap")"
+else
+  printf 'Password: ' >&2
+fi
 IFS= read -r got || exit 1
 [ "$got" = "$(cat "$FAKE_SUDO_DIR/password")" ] || {
   echo "su: Authentication failure" >&2; exit 1; }
