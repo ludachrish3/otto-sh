@@ -759,6 +759,23 @@ class TestGet:
         assert status == Status.Error
         assert "gap or overlap" in err
 
+    @pytest.mark.asyncio
+    async def test_a_short_hexdump_preserves_the_existing_destination(self, tmp_path):
+        async def short_exec(cmd: str, timeout: float | None = None) -> CommandResult:
+            return _cs(cmd, "File size: 17\n" + _hexdump(b"a" * 16), Status.Success, 0)
+
+        xfer = ConsoleFileTransfer(
+            name="zephyr37_fat", exec_cmd=short_exec, filesystem=FatRamFileSystem()
+        )
+        dest = tmp_path / "x.bin"
+        dest.write_bytes(b"previous contents")
+
+        status, err = _sm(await xfer.get_files(src_files=[RAM / "x.bin"], dest_dir=tmp_path))
+
+        assert status == Status.Error
+        assert "expected 17 bytes, decoded 16" in err
+        assert dest.read_bytes() == b"previous contents"
+
 
 # ---------------------------------------------------------------------------
 # NoFileSystem host — transfer short-circuits before any shell command
