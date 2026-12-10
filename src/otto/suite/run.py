@@ -148,11 +148,15 @@ class RunOptions:
             otto.params.OptionsValidationError: ``cov=False`` with a
                 coverage destination, a ``cov_report_dir`` that is or
                 contains the staged ``<cov_dir>/cov``, a ``seed`` with ``random_order=False``,
-                a ``monitor_interval`` below the monitor's floor, or a
-                ``monitor_hosts`` that is not a valid regex. The error class
-                is imported inline on each raise branch, so the happy path
-                (no contradiction) never imports it.
+                a ``threshold`` outside 0-100, a ``monitor_interval`` below
+                the monitor's floor, or a ``monitor_hosts`` that is not a
+                valid regex. The error class is imported inline on each
+                raise branch, so valid options never import it.
         """
+        if not 0 <= self.threshold <= 100:  # noqa: PLR2004 — upper bound of a percentage
+            from ..params import OptionsValidationError
+
+            raise OptionsValidationError("threshold must be between 0 and 100 percent")
         if self.cov_report_dir is not None or self.cov_tickets_json is not None:
             object.__setattr__(self, "cov_report", True)
         destination = self.cov_dir is not None or self.cov_report
