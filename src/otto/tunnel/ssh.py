@@ -180,7 +180,7 @@ def admit_command(lines: Sequence[str]) -> str:
 
 
 FORWARD_PROBE_TARGET = f"{LOOPBACK}:22"
-"""Where the login check asks the peer's sshd to connect: the peer's own sshd.
+"""The address the login check asks the peer's sshd to connect to, which is the peer's own sshd.
 
 The check needs a forward the peer will be asked for, not one that must
 succeed. An sshd that refuses forwarding answers before it tries the address;
