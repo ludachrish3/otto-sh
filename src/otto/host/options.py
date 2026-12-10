@@ -1239,8 +1239,8 @@ class UserlandOptions:
     ``nc`` transfer question — a real netcat installed alongside is reached via
     :attr:`NcOptions.exec_name`, which may name a binary this list does not
     carry, so what is measured here is the name ``nc`` and not the binary the
-    backend execs. This field stays a presence answer with no consumer. See
-    :data:`~otto.host.userland.PROBED_APPLETS`."""
+    backend execs. ``otto host <id> probe`` reads it for its ``nc`` row only
+    while that binary is ``nc``. See :data:`~otto.host.userland.PROBED_APPLETS`."""
 
     applet_poweroff: str | None = None
     """``"present"``, ``"absent"``, or ``None`` to probe.

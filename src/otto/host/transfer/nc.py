@@ -16,6 +16,7 @@ by these spellings (the nc universal-spelling spec).
 
 import asyncio
 import random
+import shlex
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
@@ -420,6 +421,31 @@ async def available_rungs(run: Runner) -> frozenset[str]:
             f"netcat rung availability probe named no rung: {cut_for_message(result.output)}"
         )
     return names
+
+
+def netcat_command(nc_options: "NcOptions") -> str:
+    """Return the command a transfer under *nc_options* starts its netcat with.
+
+    ``nc_options.exec_name`` as written, one word (``ncat``) or several
+    (``busybox nc``): the backend puts it in front of ``-l -p PORT`` and of
+    the sender's address.
+    """
+    return nc_options.exec_name
+
+
+def netcat_binary(nc_options: "NcOptions") -> str:
+    """Name the program the host's shell runs for :func:`netcat_command`: its first word.
+
+    What ``otto host <id> probe`` asks the host about for the ``nc`` row, so
+    the row answers for what a transfer would run (#1318), not for an applet
+    called ``nc``.
+    """
+    command = netcat_command(nc_options)
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        words = command.split()
+    return words[0] if words else command
 
 
 def scan_start(base_port: int) -> int:
@@ -1099,7 +1125,7 @@ class NcFileTransfer(UnixFileTransfer):
 
     @property
     def _nc_exec(self) -> str:
-        return self._nc_options.exec_name
+        return netcat_command(self._nc_options)
 
     @property
     def _nc_port(self) -> int:

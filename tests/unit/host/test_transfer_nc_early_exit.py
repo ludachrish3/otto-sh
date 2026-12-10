@@ -242,6 +242,20 @@ async def test_put_with_a_listener_that_exits_127_fails_once_and_names_the_binar
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("exec_name", ["ncat", "busybox nc", "/usr/bin/nc"])
+async def test_the_probe_asks_about_the_program_the_transfers_listener_runs(
+    tmp_path: Path, exec_name: str
+) -> None:
+    """#1318: one ``exec_name``, read by the transfer and by the probe's ``nc`` row alike."""
+    host = _Host(_status(127), exec_name=exec_name)
+    await _transfer(host, "put", False, tmp_path, exec_name=exec_name)
+    opts = NcOptions(exec_name=exec_name)
+    (listener,) = host.listen_cmds
+    assert f"{transfer_mod.netcat_command(opts)} -l -p " in listener
+    assert transfer_mod.netcat_binary(opts) == exec_name.split(maxsplit=1)[0]
+
+
+@pytest.mark.asyncio
 async def test_tunnelled_get_with_a_listener_that_exits_127_fails_once_and_names_the_binary(
     tmp_path: Path,
 ) -> None:
