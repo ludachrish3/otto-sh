@@ -27,6 +27,18 @@ He then approved the document as it stood, the four points of ruling 2 that
 were still proposals included. "What Chris ruled" lists the rulings and what
 is still his to rule on later, with evidence.
 
+Revision 15, 2026-12-09, adds two things Chris asked for that day, and
+nothing else. First, a contract that otto's command frame never reaches a
+person: a user with a proxied login saw the frame's start and end lines on
+the console and in `console.log` and `verbose.log`. Second, an application
+shell on every kind of session and every kind of host, containers included,
+which makes container cells part of the suite now. Third, proxy users
+declared in the lab, so a proxied identity is checked rather than hoped
+for. They are written in "Two contracts on every session", in the landings
+that carry them, and in "What Chris ruled". The leak is #1888, and Chris
+ruled it is fixed before the rest of this conformance work. Astra reviews
+this revision; no other review for now.
+
 File and line citations are as the code stood on 2026-12-08, just before
 0.22.0, and they drift from there.
 
@@ -236,6 +248,23 @@ produced them.
   the place they are raised, as four error types.
 - No conformance cell is a container, none drives an application shell or a
   named session, and `terminal` is not an axis of a cell.
+- A user whose login is proxied saw otto's command frame, its start and end
+  lines, on the console and in `console.log` and `verbose.log` (reported to
+  Chris, 2026-12-09; the cause is not yet found). The suite checks for the
+  frame in two places only: a call's value (`framing_leak`,
+  `tests/conformance/_framing.py:48`), and, in the log contract, the records
+  that carry a command's output lines, compared with that value
+  (`tests/conformance/test_log_contract.py`). No check reads every record
+  otto writes, or the console, for the frame. On the bed, no host's own
+  login is proxied: the proxied credential in the suite is the stand-in user
+  a switch reaches (`tests/conformance/_cells.py:164-184`).
+- Application shells are tested by e2e tests, not conformance cells: on
+  the local host, on a host and on borrowed handles
+  (`tests/e2e/host/test_app_shell_e2e.py`); on one guest's `mysql` through a
+  proxy; and in containers on the one parent the docker tests lease, with a
+  root-default and an app-default image and a borrowed handle
+  (`tests/e2e/docker/test_docker_identity_e2e.py:259-289`). Not on telnet, a
+  console, a proxied login or a second container parent.
 
 ## Goals
 
@@ -261,6 +290,14 @@ produced them.
    built on, and knows nothing of how the user was reached. This is Chris's
    test of the whole design. A verb that is not built on them is named, with
    its reason. Its conformance is a later wave of 0.23 (landing 9).
+10. otto's command frame never reaches a person: not in a value, not on the
+    console, not in any log file otto writes at INFO or above. On every
+    route, terminal mode, way of getting in and kind of host. See "Two
+    contracts on every session".
+11. An application shell works on every kind of session and host: ssh with
+    and without a terminal, telnet, a console, the local host, a container,
+    a proxied login, a borrowed handle and an `as_user()` block. Where it
+    cannot work, the refusal is declared and on the page.
 
 ## Non-goals
 
@@ -357,6 +394,15 @@ New here, not an earlier ruling: no container cell is published until
 identity and stopping hold inside a container. A container cell may exist in
 the suite before that, unpublished, with strict expected failures, so that a
 container's fixes have a contract seen red first.
+
+Chris, 2026-12-09: Docker is a key part of this work. So container cells
+are no longer something that may exist: they enter the suite with the frame
+contract (see "Two contracts on every session"), unpublished, on a unix ssh
+parent and on the local parent. The paused container-cells design
+(`2026-11-19-container-cells-design.md`) waited for `exec` to be a
+short-lived `run` on every host family, which is done. Its cell definitions
+are reused where they still hold. Its ordering of a stop fix and an identity
+fix before the cells stays superseded.
 
 ## Approaches
 
@@ -1346,6 +1392,187 @@ password and the login may `sudo`:
 The last row is the kind of gap Chris described: otto has a way to move a
 file as a user it has no way to run a command as.
 
+## Two contracts on every session
+
+Chris, 2026-12-09. Both contracts cross every axis the rest of this design
+names. A cell that fails one today gets a strict expected failure naming
+its issue, as every other break does.
+
+### The frame stays hidden
+
+**What a leak is.** A byte of otto's own scaffolding where a person reads:
+
+- the call's own frame: its start and end lines, by the marker id the
+  session used for that call (`__OTTO_<id>_BEGIN__` and its end); the
+  statements the frame types around the command; the framed command line
+  echoed back; and on a Zephyr frame the `retval` read-back, found by its
+  place after the command's output, since the read-back is an ordinary
+  integer and the word `retval` alone is not a leak;
+- found in the call's value; in any record otto writes at INFO or above, in
+  any sink (the console, `console.log`, `verbose.log`); in the command
+  output records at any level; or on the person's terminal during `login`.
+
+A DEBUG record of the session's own traffic is not a leak (my call,
+below). So "never reaches a person" means at INFO and above, and in the
+command output at every level. `LogMode.NEVER` keeps its stronger rule:
+nothing of the command, at any level. Capture runs from the session's
+opening through its cleanup, with every sink flushed before it is read.
+
+A command's own output that contains `__OTTO_` is output, not a leak, and
+must come back exact. Today's check refuses every `__OTTO_`
+(`tests/conformance/_framing.py:75-76`), and its control prints a lookalike
+and requires the refusal (`tests/conformance/test_exec_contract.py:290-335`).
+That changes, as a reviewed difference: the check matches the call's own
+markers and statements, and compares the rest with the exact expected
+output. Two controls: a session that injects its real scaffolding, which
+must be refused; and a command that prints a lookalike, which must pass.
+
+**Where it is checked.** Every call the contracts already make, plus:
+
+| Axis | Values |
+|---|---|
+| Route | ssh, telnet, console, local; a container's `docker exec` on each parent the suite has |
+| Terminal mode | with and without a terminal, where the cell offers both |
+| Getting in | the host's own login; a proxied login (the login itself reached through another account); a switch to a user (`user=`, `switch_user`, `as_user()`); `sudo=True`; a user with a credential of their own |
+| What runs | `run`, `exec`, a named session, otto's own commands (`run_own`, `exec_own`), an `AppShell`'s `cmd`, `login` |
+| Output | none, one line, many lines, a lookalike `__OTTO_..._BEGIN__` line printed by the command itself (it must come back exact) |
+
+The check is one function, shared by the contract and its control. It reads
+the value, every record of otto's loggers (as `records_containing` does,
+`tests/conformance/_log.py:119`), the console stream and the files the run
+wrote. Its control is a session that lets the frame through on purpose, and
+must be refused.
+
+### Proxy users in the lab
+
+Chris, 2026-12-09: where a check verifies a proxy user, the lab has one,
+declared, "so that we can actually check all this stuff as opposed to just
+hope that it works".
+
+Today the unix guests provision a `mysql` service account
+(`Vagrantfile:1776-1815`): its shell is `/bin/false`, sshd denies it, it is
+reached only by `sudo su -s /bin/bash mysql` from the login, and the
+database knows it by socket authentication, so once otto is that user
+`mysql -u mysql --pager=cat otto_test` opens the client: `-u` because a
+bare `mysql` takes the terminal's login name and is denied, the pager off so
+a long result is not held behind `less`
+(`tests/e2e/host/test_app_shell_e2e.py:34-40`, `407`). The cell reuses that
+launch definition rather than restating it.
+otto's built-in proxy types only `su [-] <user>` (`login_proxy.py:260-263`),
+which a restricted shell refuses, so that test registers its own proxy,
+`sudo-su-shell`, which types `sudo su -s /bin/bash mysql`
+(`test_app_shell_e2e.py:368-384`). No lab file declares it
+(`tests/_fixtures/lab_data/tech1/lab.jsonnet`). One e2e test builds the
+host entry inline (`tests/e2e/host/test_app_shell_e2e.py`), and no
+conformance cell uses it.
+
+This is the pattern database administration uses: a service account nobody
+logs in as, reached from a person's login by `sudo`, owning the server's
+files and talking to it over its socket. So:
+
+- `sudo-su-shell` becomes one shared registration that the lab's project
+  loads, not a test's own. The lab file declares, on each guest that
+  provisions it, the `mysql` user as a credential after the login's, with
+  `proxy` `sudo-su-shell` and `via` the login. The host's own login does not
+  change, so no other contract on that host changes. The conformance cells
+  and the e2e test read that declaration; the inline entry goes.
+- A proxied-login leg: a host whose own login is reached through another
+  account, so every call, not only one with `user=`, goes through the proxy.
+  It is a leg built from a lab entry, as landing 2 says: `test` reached
+  through `vagrant` by `su`, which the guests already allow
+  (`Vagrantfile:1717-1719`).
+- The `mysql` user is the application-shell cell's user on the bed: the
+  `mysql` client, launched as that user through the proxy, with the checks
+  under "An application shell works everywhere" and the frame check on
+  every one. The identity checks of landing 2 use it as the user reached by
+  a declared chain, with a denied case as it.
+- Declaring `mysql` takes away landing 2's witness for a user with no
+  credential. That witness is a second restricted account, provisioned
+  beside `mysql` the same way and declared nowhere.
+- Each proxy user's checks assert outcome and confinement: `id -un` is the
+  user, a file another account owns is not readable, and the work is not
+  done as the login or as root.
+
+A guest's provisioning that changes for this is part of the same pull
+request as the checks that need it.
+
+### An application shell works everywhere
+
+On every cell, on the host and on a borrowed handle, with no user and with
+each kind of user, inside and outside an `as_user()` block. On a borrowed
+handle, in each terminal mode the cell offers. On the host, in the mode an
+`AppShell` opens today: it has no `terminal` argument
+(`app_shell.py:290-297`), and adding one is landing 7, which then adds the
+other mode here.
+
+- it launches and a `cmd` returns the application's answer, exact, one line
+  and many;
+- a prompt it answers through `expects` is answered;
+- on a borrowed handle, it exits and the same session runs an exact `run`
+  after; a launch that fails raises at once (#1571) and one that times out
+  leaves that session usable;
+- on the host, the session it opened is closed when it exits and when its
+  launch fails or times out, as designed (`app_shell.py:300-308`), and the
+  host's next `run` is exact;
+- `run` on the same session is locked out while it is attached;
+- its user is the one that applies (part 1 of the guarantee);
+- the frame stays hidden, as above.
+
+The application depends on the userland:
+
+- unix guests and containers: `sh -i` with a set prompt, as the docker
+  tests use; on one cell also `python3`, which prompts only on a terminal
+  (#1580); on the `mysql` cell the `mysql` client;
+- Zephyr's shell is not POSIX and has no `sh`. The plan names an embedded
+  application to drive, or files an issue and the Zephyr cells carry it as
+  a tracked gap.
+
+Telnet with a client per session and a console that is one line are
+different cells. Telnet runs the whole contract. On a one-line host the
+refusal is declared and asserted until landing 8. A container offers no
+session without a terminal (`docker_host.py:1222-1239`): that cell asserts
+the refusal of opening one, before any `AppShell` is attempted.
+
+### An application shell in a container: another contributor's work
+
+Chris, 2026-12-09: another contributor is taking application-shell
+conformance inside a container, so it is not built here, to avoid two
+changes to the same tests. What this section says is still the standard
+for it: there is one testing standard, not one per pull request. When their
+pull request is up, it is read against this list, and the review comments
+name the item it misses:
+
+1. The checks are the ones under "An application shell works everywhere",
+   all of them, not a container-only subset. A container-only difference is
+   a declared fact of the cell with an asserted refusal, not a skipped
+   check.
+2. They run as conformance cells, from the cell's facts, on each parent the
+   suite has (a unix ssh parent and the local parent), in each terminal
+   mode the container offers. Not as e2e tests against one leased host
+   only.
+3. Expectations are read from the cell's facts, never from the product
+   function under test (`tests/conformance/_entry.py:9-15`).
+4. Every check has its control: a session that breaks it on purpose and
+   must be refused.
+5. The user: with no user, with the service's declared user, with the
+   class default, and with a user named on the call, in part 1's order (the
+   call, then the class, then the service, then the image's default). Each
+   asserts `id -un` inside the application. For a user who is not root it
+   also asserts a denied case, so a check that passes when the work runs as
+   root does not count. Where the user is root (an image whose default is
+   root, or root asked for), it asserts root exactly and that something only
+   root can reach is reached; root has no denied case, as in landing 2.
+6. The frame check ("The frame stays hidden") runs on every call.
+7. What fails today carries a strict expected failure naming its issue,
+   item by item, and the cell stays unpublished until landing 8.
+8. The container cells are one definition. If their pull request lands
+   first, the frame contract and later landings use its cells. If this
+   work's frame contract lands first, it adds the cells and theirs uses
+   them. Either way there is no second way of building a container cell.
+
+Where their pull request chooses differently and the choice is better, this
+section changes to match, in the same review; the two never disagree.
+
 ## Landing 1 — identity: the record and the page
 
 ### Scenarios
@@ -1396,9 +1623,15 @@ stand-in); `sudo` asking again after a wrong password: the stand-in ends
 |---|---|
 | `run`, `exec` | `user`: none and each kind. `sudo`: off, on. `terminal`: unset, false. Inside `as_user()`: no; a user with a credential of their own; the chain user; the chain user with a `password`; a user with no credential with a `password` |
 | a named handle | `switch_user` and `as_user` to each kind, with and without `password`; `switch_user` with no user, which is root |
-| `AppShell` | on the host and on a handle. `user`: none, the class default, each kind |
+| `AppShell` | on the host and on a handle. `user`: none, the class default, each kind. On every scenario, the container ones included |
 | `put`, `get` | on each transfer backend the host is built with. `user`: none and each kind. `mode`: unset, set. One file, a file onto an existing file another user owns, a file by a relative path with and without `default_dest_dir`, and a directory with a nested file. Inside `as_user()`. Two files with `concurrent` on, on nc only |
 | `login` | `user`: none and each kind. Inside `as_user()`, with no `--user` |
+
+Each step the record writes notes whether a byte of the frame reached the
+value or a record at INFO or above ("Two contracts on every session"). The
+person's terminal during `login` is not in the record, which replaces it
+with a pipe; that check is the bed's. The record runs every scenario, the proxied ones
+included, so it shows where the frame leaks before the bed does.
 
 The transfer backend is part of how a host is built, not an option of the
 call, so each backend is a scenario variant. A keyword a verb does not have
@@ -1546,24 +1779,30 @@ kind of user: a command as a user with no credential is expected to fail on
 a cell where `su` to them is challenged and the login may elevate, and to
 pass on a cell whose login is root.
 
-**Outside this contract:** `AppShell` (it joins with the application-shell
-contract in landing 6); containers (no container cell exists, so a
-container's breaks have the record and their issues, and no bed contract,
-until landing 8).
+**Outside this contract:** `AppShell` (its frame check comes with the
+frame contract, ahead of this landing; the rest of its contract is landing
+6); containers (their cells come with the frame contract, unpublished, and
+this landing's identity contract does not run on them; a container's
+identity rows have the record and their issues until landing 8). The one
+exception is the container application-shell work of another contributor:
+its own identity checks (item 5 of "An application shell in a container")
+may land on container cells before this landing or after it.
 
 **What the bed needs.** No new guest.
 
 - Legs built from a lab entry, as the hooked leg is
   (`tests/conformance/_entry.py:194-202`, `_bed.py:549-565`): one whose
   login is proxied, and one whose second user is reached only through a
-  chain. The shared lab file is not changed, since a proxied first
-  credential would change every contract on that host.
+  chain. The host's first credential in the shared lab file is not
+  changed, since a proxied first credential would change every contract on
+  that host. Proxy users are added after it ("Proxy users in the lab").
 - The guests already have two accounts to use beside the login, `vagrant`.
   `test` has a password and may log in, so the proxied leg's login is `test`
   reached through `vagrant` by `su`. `mysql` may not log in over ssh and has a restricted shell
   (`Vagrantfile:1778-1784`), so a plain `su` does not reach it and going
-  through root does: it is the witness for a user with no credential
-  (part 2).
+  through root does. Declared as a proxy user it is the chain witness; the
+  witness for a user with no credential (part 2) is the second restricted
+  account of "Proxy users in the lab".
 - A cell's facts about its second user become a list of targets, each with
   how it is reached. Today they are one user and two booleans
   (`tests/conformance/_resolved.py:138-161`), and the reader skips any
@@ -1584,6 +1823,14 @@ until landing 8).
 Each addition is measured on the bed first. The lane had about 150 s under
 its watchdog on its last run, so the pull request brings the measurement and
 Chris rules on the new ceiling then.
+
+**The leak is fixed first** (Chris, 2026-12-09). #1888, with its test
+seen red first on a proxied login and on a switch to a proxy user, lands
+before any further conformance change here. Then the frame contract, the
+lab's proxy users, the proxied-login cell and the container cells (or
+the other contributor's container cells, if theirs land first; see "An
+application shell in a container"), in their own pull request ahead of the
+rest of landing 2. They need neither record.
 
 Landing 2 adds the legs, the per-item marks, the fixture and the checks. It
 deletes the two `sudo` constants.
@@ -1761,7 +2008,9 @@ Opens with its own addition. What this document fixes:
   session; on a host with independent sessions it is not shared with `run`;
   on a console the refusal is asserted; its user is the one that applied
   where it was opened, checked inside an `as_user()` block and after it);
-  the application-shell contract, with `user=`.
+  the application-shell contract of "Two contracts on every session", on
+  every cell. On a container cell it is the other contributor's work, held
+  to the same contract ("An application shell in a container").
 - **The session half of the plan.** Taking a session moves behind the seam
   landing 4 put in: the terminal mode, which session, the pool, and who
   holds a one-line host. It fills the session parts of the planner's answer,
@@ -1793,7 +2042,9 @@ By now what the operations and layer 3 offer does not change. This landing
 moves what sits under them and deletes the adapters. It decides no boundary:
 the seams were decided before landing 4. Each row of its table still has a
 choice that waits on its measurement. A container's identity rows are fixed
-here, after the container cells give them a contract seen red.
+here, after the container cells give them a contract seen red. The container
+cells are published when this landing ends, with an application shell on
+each parent the suite has.
 
 | Part | Direction | Must be measured first |
 |---|---|---|
@@ -2011,6 +2262,27 @@ Ruling 8 he made the same day, on seeing the first record.
    concurrent work on 3.12 and later; and a test of the generation lane may
    take 600 seconds.
 
+10. **The frame and application shells, 2026-12-09.** In his words: "We
+   need to make sure that the command frame in every kind of session is not
+   leaking. And by leaking, I mean the command start or end frame is showing
+   up in regular info logs. This should be applied to all possible
+   terminals and login methods, including login proxy users." And: "we need
+   to make sure that app shells work in all kinds of terminal sessions and
+   host types, including Docker containers." Docker "is another key aspect
+   of the conformance work". Written in as goals 10 and 11 and "Two
+   contracts on every session". Then: "please add to the spec when we
+   are verifying proxy users that we should add a proxy user to the lab.
+   For example, the MySQL app shell should probably have a MySQL user that
+   mimics a common pattern seen in database administration", written in as
+   "Proxy users in the lab"; and the leak is filed (#1888) and "fixed
+   first before the further actions are taken for the conformance
+   changes", written in under landing 2. Then: another contributor is
+   working on application-shell conformance inside a container, so it is
+   not part of this work, "but it will be important when they put out
+   their PR with that fix to know what we were thinking ... We don't want
+   to have conflicting testing standards", written in as "An application
+   shell in a container: another contributor's work".
+
 Coming later, with evidence: each refused row's class; the one result of a
 put onto a file that exists, for root and for anyone else (part 4); the
 conformance lane's new ceiling; whether a guest's provisioning changes, if the plan's
@@ -2099,6 +2371,20 @@ whose login is not root; the order of the terminal gaps and `mkdir`.
   code does; the tested list of where they disagree comes with landing 5.
 - Per-guest facts about `sudo` live in a table in the conformance suite,
   where the two constants are today, not in the lab file.
+
+Revision 15, not yet approved:
+
+- A DEBUG record of the session's own traffic may hold the frame. The
+  contract reads INFO and above, and the command output records at every
+  level. Strike this and the contract reads DEBUG too, and the session's
+  traffic log must drop the frame.
+- Container cells enter the suite with the frame contract, unpublished, and
+  are published at the end of landing 8.
+- The application an application shell drives on the bed is `sh -i` with a
+  set prompt, plus `python3` on one cell.
+- The eight items a container application-shell pull request is read
+  against, and that the container cells have one definition whichever
+  lands first.
 
 ## Left to the builder
 
