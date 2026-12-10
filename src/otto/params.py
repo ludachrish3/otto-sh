@@ -59,6 +59,30 @@ place the class is taken to be a dataclass.
 """
 
 
+def is_options_class(cls: object) -> bool:
+    """Whether *cls* is an options class: a dataclass TYPE (``@options``, pydantic or stdlib)."""
+    return isinstance(cls, type) and dataclasses.is_dataclass(cls)
+
+
+def require_options_class(cls: object, *, where: str) -> None:
+    """Refuse *cls* as the options class *where* names unless it is one (:func:`is_options_class`).
+
+    ``OptionsClass`` is ``type[Any]``, so no type checker refuses a plain class
+    (#1942); this is the run-time refusal, made where a class enters as
+    ``options=``.
+
+    Raises:
+        OptionsRegistrationError: *cls* is not a dataclass type.
+    """
+    if is_options_class(cls):
+        return
+    shown = cls.__qualname__ if isinstance(cls, type) else repr(cls)
+    raise OptionsRegistrationError(
+        f"{where} names options={shown}, which is not an options class: "
+        "decorate it with @otto.options (or @dataclasses.dataclass)"
+    )
+
+
 def _options_fields(cls: OptionsClass) -> "tuple[dataclasses.Field[Any], ...]":
     """Return the dataclass fields of options class *cls*, an ``OptionsClass``."""
     return dataclasses.fields(cast("type[DataclassInstance]", cls))
@@ -1566,7 +1590,7 @@ def _refuse_pending(recorded: "RecordedOptions | None", what: str) -> None:
 
 def _lookup(cls: Any, recorded: "RecordedOptions | None", layers: "Sequence[_Layer]") -> Any:
     """``lookup_options`` over an explicit sequence of *layers*, outermost first."""
-    if not isinstance(cls, type) or not dataclasses.is_dataclass(cls):
+    if not is_options_class(cls):
         raise OptionsNotAvailableError(f"{cls!r} is not an options class (a dataclass type)")
     _refuse_pending(recorded, cls.__qualname__)
     at = next((i for i in reversed(range(len(layers))) if layers[i].touches(cls)), None)

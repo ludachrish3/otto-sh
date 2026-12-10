@@ -310,8 +310,9 @@ IMPORT_MUST_LOAD: dict[str, list[str]] = {
 # Those modules, and only those, are allowed too (ancestor_eager_imports).
 IMPORT_ONLY_DECLARED: dict[str, list[str]] = {
     # The instruction tables; instruction_admission reads the admission kinds
-    # from the pre-lab scope leaf when called.
-    "otto.instruction_catalog": ["otto.pre_lab_scope"],
+    # from the pre-lab scope leaf when called, and options_parameter refuses a
+    # non-options class through otto.params when called (#1942).
+    "otto.instruction_catalog": ["otto.pre_lab_scope", "otto.params"],
     # The impairment vocabulary, the impairer registry and the built-in netem
     # impairer sit in the foundation layer, below the host specs that read the
     # registry. Each loads its declared dependencies at import, and nothing else.

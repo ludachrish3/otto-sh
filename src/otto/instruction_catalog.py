@@ -256,17 +256,26 @@ def instruction_path(name: str) -> list[str]:
 def options_parameter(func: "Callable[..., Any]", opts_cls: "OptionsClass | None") -> str | None:
     """Name the parameter of *func* annotated exactly *opts_cls*, or ``None`` for no class.
 
+    The one place an ``options=`` class enters: ``@instruction`` and
+    ``@cli_command`` (through ``prepare_command_target``) both call this, so
+    both refuse a class that is not an options class here.
+
     Raises:
+        OptionsRegistrationError: *opts_cls* is not an options class
+            (:func:`otto.params.require_options_class`).
         TypeError: *opts_cls* is given and no parameter carries it.
     """
     if opts_cls is None:
         return None
     from typing import get_type_hints
 
+    from .params import require_options_class
+
+    func_name = getattr(func, "__name__", repr(func))
+    require_options_class(opts_cls, where=f"command {func_name!r}")
     for name, hint in get_type_hints(func, include_extras=True).items():
         if name != "return" and hint is opts_cls:
             return name
-    func_name = getattr(func, "__name__", repr(func))
     raise TypeError(
         f"instruction {func_name!r} declares options={opts_cls.__name__} "
         f"but has no parameter annotated as {opts_cls.__name__}"

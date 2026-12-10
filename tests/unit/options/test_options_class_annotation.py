@@ -30,6 +30,7 @@ from otto.params import (
     OptionsClass,
     OptionsOrigin,
     _pick,
+    _problem,
     build_options,
     options_params,
     sensitive_field_names,
@@ -47,6 +48,7 @@ _PARAMETERS: "list[tuple[Any, str]]" = [
     (build_options, "opts_cls"),
     (sensitive_field_names, "cls"),
     (_pick, "cls"),
+    (_problem, "opts_cls"),
 ]
 
 _FIELDS: "list[tuple[type, str]]" = [
