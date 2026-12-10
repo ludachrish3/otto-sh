@@ -35,7 +35,7 @@ from ..errors import OttoError
 from ..models.base import as_secret
 from ..utils import WaitTimeoutError, wait_for_async
 from .options import ConsoleOptions, TelnetOptions
-from .secret_wire import reveal
+from .secret_wire import reveal, settle_before_password
 
 logger = logging.getLogger(__name__)
 
@@ -1081,8 +1081,10 @@ class TelnetClient(_StreamHolder):
         gate.check_open()
         writer.write(self.user.encode() + b"\r\n")
 
-        # Wait for the password prompt ("Password:", "password:", etc.)
+        # Wait for the password prompt ("Password:", "password:", etc.), then
+        # for the flush that may follow it (settle_before_password).
         await read_until(prompt_delim)
+        await settle_before_password()
         # Checked inline, not through a helper: the revealed password is
         # passed straight to the library's write, never held in an otto frame.
         gate.check_open()

@@ -739,7 +739,7 @@ class PosixPrivilege(UserlandHost):
         if pw is None:
             return ElevatedCommand(su, [])
         answers: list[Expect | CredentialExpect] = [
-            CredentialExpect(_SU_PROMPT, pw, user=ROOT_LOGIN, host=host)
+            CredentialExpect(_SU_PROMPT, pw, user=ROOT_LOGIN, host=host, settles=True)
         ]
         if exec_input is None:
             return ElevatedCommand(su, answers)

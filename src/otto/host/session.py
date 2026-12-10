@@ -100,7 +100,7 @@ from .output_codec import (
     output_decoder,
     reconstructed_match,
 )
-from .secret_wire import reveal, shown
+from .secret_wire import reveal, settle_before_password, shown
 from .shell_liveness import confirm_live
 from .telnet import (
     TELNET_EOL,
@@ -4249,9 +4249,14 @@ class ShellSession(ABC, _ReadHookGuard):
 
         The DEBUG line names the pattern and the answer's length, never the
         answer; under ``LogMode.NEVER`` (*redact*) there is no line at all.
+        A password whose prompt's program may flush its input after prompting
+        (``CredentialExpect.settles``) is typed after
+        :func:`~otto.host.secret_wire.settle_before_password`.
         """
         if isinstance(expect, CredentialExpect):
             pattern, response = expect.pattern, expect.response
+            if expect.settles:
+                await settle_before_password()
         else:
             pattern, response = expect
         await self.write_transport(data=response)
@@ -8031,7 +8036,11 @@ class SessionManager:
         - a login whose password the device discarded: BusyBox 1.21.1 and
           1.22.1 ``login`` print the password prompt before they flush
           pending input, so a password sent the instant the prompt appears
-          can be thrown away and ``login`` exits on what follows.
+          can be thrown away and ``login`` exits on what follows. The
+          password is now typed after
+          :func:`~otto.host.secret_wire.settle_before_password`, which lost
+          none where it was measured; the retry stays for a host slower
+          than that.
 
         A genuine never-reached-a-prompt failure (see
         :meth:`ShellSession._fail_init`) fails the same way on the second

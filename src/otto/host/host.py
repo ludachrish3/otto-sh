@@ -144,6 +144,15 @@ class CredentialExpect:
     output and is neither answered nor an error.
     """
 
+    settles: bool = False
+    """The program may discard what is typed the instant its prompt appears.
+
+    Set for a prompt otto matched and did not choose (``su``): the session
+    waits :func:`~otto.host.secret_wire.settle_before_password` before it
+    types the answer. ``sudo`` sets the terminal before it prompts, so its
+    answer is typed at once.
+    """
+
 
 _TERMINAL_HELP = (
     "Run under a terminal, or insist on none. Unset: a terminal where the host offers one."

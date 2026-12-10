@@ -28,6 +28,7 @@ never repeat itself (which spins).
 import asyncio
 import re
 import shlex
+import time
 from typing import NamedTuple, Protocol
 
 from pydantic import SecretBytes, SecretStr
@@ -193,6 +194,11 @@ class ShellModel:
             prompt until it is answered.
         challenges: whether a switch raises a password prompt at all. Models
             "who is asking": root is not challenged, an unprivileged user is.
+        flushes_after_prompt: seconds after its prompt is read during which
+            this shell's ``su`` discards what is typed, as BusyBox 1.21 and
+            1.22 do (prompt, then ``tcflush``). A discarded password leaves
+            the prompt pending, so the next line typed is read as the
+            password. Counted in ``discarded``.
     """
 
     def __init__(
@@ -201,6 +207,7 @@ class ShellModel:
         *,
         password: str | None = None,
         challenges: bool = False,
+        flushes_after_prompt: float = 0.0,
         switch_re: re.Pattern[str] = _SWITCH_RE,
         exit_re: re.Pattern[str] = _EXIT_RE,
     ) -> None:
@@ -216,6 +223,9 @@ class ShellModel:
         self._challenges = challenges
         self._pending_prompt = False
         self._pending_target: str | None = None
+        self._flushes_after_prompt = flushes_after_prompt
+        self._prompt_read_at: float | None = None
+        self.discarded = 0
         self._answered: set[str] = set()
         self.writes: list[str] = []
         self.auth_failures = 0
@@ -232,6 +242,15 @@ class ShellModel:
         text = reveal(text)
         self.writes.append(text)
         if self._pending_prompt:
+            if (
+                self._prompt_read_at is not None
+                and time.monotonic() - self._prompt_read_at < self._flushes_after_prompt
+            ):
+                # Typed ahead of the flush that follows the prompt: thrown
+                # away, and `su` goes on waiting for a password.
+                self.discarded += 1
+                return
+            self._prompt_read_at = None
             supplied = text.rstrip("\n")
             # No declared password means "this shell challenges but accepts
             # whatever it is given" -- the right model for a test about the
@@ -265,6 +284,8 @@ class ShellModel:
     def reply(self) -> str | None:
         """What this shell says next, or None when it has nothing to say."""
         if self._pending_prompt:
+            if self._prompt_read_at is None:
+                self._prompt_read_at = time.monotonic()
             return "Password:"
         for text in reversed(self.writes):
             marker = probe_marker(text)

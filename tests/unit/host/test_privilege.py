@@ -89,7 +89,9 @@ def _exec_prompt(cmd: str) -> str:
 
 
 def _su_answer(password: str, host: str = "box") -> CredentialExpect:
-    return CredentialExpect("[Pp]assword:", SecretStr(password), user="root", host=host)
+    return CredentialExpect(
+        "[Pp]assword:", SecretStr(password), user="root", host=host, settles=True
+    )
 
 
 def _without_resync(sent: list[str]) -> list[str]:
