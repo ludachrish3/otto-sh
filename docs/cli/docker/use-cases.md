@@ -558,7 +558,7 @@ A container chooses who a command runs as with `docker exec -u`, when a
 channel opens; otto never types `su` or `sudo` inside a container.
 
 - **`run` keeps one persistent channel per user.** `run(user="postgres")`
-  opens `docker exec -it -u postgres <container> sh` the first time and
+  opens `docker exec -it -e TERM=dumb -u postgres <container> sh` the first time and
   reuses it after; `run(user="root")` on the same host opens a second
   channel beside it. Each channel keeps its own working directory and
   environment. `send` and `expect` stay on the default user's channel. Every

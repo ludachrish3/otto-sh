@@ -113,6 +113,7 @@ from .telnet import (
 from .terminal_mapping import (
     IDENTITY,
     ONLCR,
+    SESSION_TERM,
     UNMEASURED,
     Measurement,
     is_unknown,
@@ -4472,13 +4473,12 @@ class SshSession(_PatternReaderTransport, ShellSession):
         # session's own and nothing else reads it, so what the reader holds
         # past a match is never another reader's.
         args = [] if self._open_cmd is None else [self._open_cmd]
-        # A terminal is a "dumb" pty, as a local terminal session's is
-        # (`_pty_relay.py` sets TERM=dumb; it imports nothing of otto's, so
-        # the two say it apart). Without one no pty is requested, said
-        # outright so a connection option (``RequestTTY force``) cannot ask
-        # for one: the login shell then reads a pipe.
+        # A terminal is a pty of SESSION_TERM, as every session's terminal
+        # is. Without one no pty is requested, said outright so a connection
+        # option (``RequestTTY force``) cannot ask for one: the login shell
+        # then reads a pipe.
         pty: dict[str, Any] = (
-            {"term_type": "dumb"} if self.reads_a_terminal else {"request_pty": False}
+            {"term_type": SESSION_TERM} if self.reads_a_terminal else {"request_pty": False}
         )
         if not self.reads_a_terminal and self._open_cmd is None:
             # The same login shell, started marked (see _recover_session).
@@ -5125,7 +5125,8 @@ class LocalSession(_PatternReaderTransport, ShellSession):
             # module beside it can shadow the standard library it imports.
             # The relay's stop grace is the local stop's own.
             grace = str(process_stop.relay_grace())
-            shell = (sys.executable, "-I", str(relay), grace, *shell)
+            # The terminal's type is every session's (SESSION_TERM).
+            shell = (sys.executable, "-I", str(relay), grace, SESSION_TERM, *shell)
         group = await process_stop.spawn_local_group(
             shell,
             stdin=asyncio.subprocess.PIPE,
@@ -5367,7 +5368,7 @@ class LocalSession(_PatternReaderTransport, ShellSession):
 class _DockerSshSession(SshSession):
     r"""Persistent shell inside a docker container, reached via the parent's SSH conn.
 
-    Wraps ``docker exec -it [-u <user>] <container_id> sh`` on top of a
+    Wraps ``docker exec -it -e TERM=dumb [-u <user>] <container_id> sh`` on top of a
     multiplexed channel of the parent's existing :class:`SSHClientConnection`.
     ``-it`` allocates a TTY for the container so that ``\\x03`` sent on
     timeout is delivered as SIGINT to the in-container foreground process —
@@ -5412,7 +5413,10 @@ class _DockerSshSession(SshSession):
                 "DockerContainerHost._ensure_running must populate the id first."
             )
         u = f" -u {shlex.quote(self._user)}" if self._user is not None else ""
-        self._open_cmd = f"docker exec -it{u} {shlex.quote(cid)} sh"
+        # `-t` alone would set TERM=xterm in the container, whatever the
+        # parent's pty is: the session's programs get SESSION_TERM, as on
+        # every other transport.
+        self._open_cmd = f"docker exec -it -e TERM={SESSION_TERM}{u} {shlex.quote(cid)} sh"
         # Named in a failed open's message: which `docker exec` never answered.
         self._failure_context = f"`{self._open_cmd}`"
         from ._asyncssh import asyncssh

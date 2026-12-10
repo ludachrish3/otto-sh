@@ -405,7 +405,7 @@ async def test_a_background_job_outlives_an_exec_that_ends_on_its_input(host: Lo
 
 
 def _relay_argv(*argv: str) -> "list[str]":
-    return [sys.executable, "-I", _pty_relay.__file__, str(_EXEC_REAP_TIMEOUT), *argv]
+    return [sys.executable, "-I", _pty_relay.__file__, str(_EXEC_REAP_TIMEOUT), "dumb", *argv]
 
 
 def _relay(*argv: str, stdin: bytes) -> "subprocess.CompletedProcess[bytes]":

@@ -34,12 +34,11 @@ from typing import ClassVar
 import pytest
 
 from otto import AppShell
-from otto.host.docker_host import DockerContainerHost
-from otto.logger.mode import LogMode
 from tests._fixtures._host_pool import DOCKER_HOST, docker_host_lease
 from tests._fixtures.labdata import make_host
 
 from ._cli import _PROJECT1_USE_CASE, _run_otto
+from ._containers import container_host, on_parent
 
 pytestmark = [pytest.mark.integration, pytest.mark.xdist_group("docker_e2e")]
 
@@ -80,15 +79,6 @@ class _Containers:
     app: str
 
 
-async def _on_parent(cmd: str) -> str:
-    parent = make_host(DOCKER_HOST)
-    try:
-        result = await parent.exec(cmd, timeout=120)
-    finally:
-        await parent.close()
-    return result.output
-
-
 @pytest.fixture
 def containers() -> Iterator[_Containers]:
     """Lease test3 and start the ``root`` and ``app`` containers; remove them afterwards."""
@@ -97,23 +87,11 @@ def containers() -> Iterator[_Containers]:
     with docker_host_lease():
         try:
             for name, user in ((found.root, None), (found.app, "1000:1000")):
-                out = asyncio.run(_on_parent(_setup_script(name, user=user)))
+                out = asyncio.run(on_parent(_setup_script(name, user=user)))
                 assert "armed" in out, f"could not start {name} on {DOCKER_HOST}:\n{out}"
             yield found
         finally:
-            asyncio.run(_on_parent(f"docker rm -f {found.root} {found.app} >/dev/null 2>&1; true"))
-
-
-def _host(parent, container: str, **kwargs) -> DockerContainerHost:
-    return DockerContainerHost(
-        parent=parent,
-        container_id=container,
-        project="project1",
-        service="api",
-        compose_project="otto-ident-e2e",
-        log=LogMode.QUIET,
-        **kwargs,
-    )
+            asyncio.run(on_parent(f"docker rm -f {found.root} {found.app} >/dev/null 2>&1; true"))
 
 
 async def _trapped(parent, container: str) -> str:
@@ -135,7 +113,7 @@ class _Sh(AppShell):
 async def _with_hosts(container: str, body, **kwargs) -> tuple[object, str, float]:
     """Run *body(host)* on a fresh host of *container*; return its value, the trap log, seconds."""
     parent = make_host(DOCKER_HOST)
-    host = _host(parent, container, **kwargs)
+    host = container_host(parent, container, **kwargs)
     start = time.monotonic()
     try:
         value = await body(host)

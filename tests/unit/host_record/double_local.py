@@ -357,9 +357,10 @@ class LocalDouble:
 
 def _relayed(argv: tuple[str, ...]) -> tuple[str, ...] | None:
     """The shell's argv when *argv* starts the terminal relay, else ``None``."""
-    starts_relay = len(argv) > 4 and argv[0] == sys.executable and argv[1] == "-I"
+    # The interpreter, -I, the relay, GRACE and TERM come before the shell.
+    starts_relay = len(argv) > 5 and argv[0] == sys.executable and argv[1] == "-I"
     if starts_relay and Path(argv[2]).name == "_pty_relay.py":
-        return tuple(argv[4:])
+        return tuple(argv[5:])
     return None
 
 

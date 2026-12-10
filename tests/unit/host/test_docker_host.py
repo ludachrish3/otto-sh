@@ -432,7 +432,7 @@ async def test_a_command_with_a_terminal_keeps_its_command_line():
     h = _make_container(_mock_parent())
     h._ensure_running = AsyncMock()
     wrapped = await h._docker_exec("echo out", interactive=True)
-    assert wrapped == f"docker exec -it {h.container_id} sh -c 'echo out'"
+    assert wrapped == f"docker exec -it -e TERM=dumb {h.container_id} sh -c 'echo out'"
 
 
 @pytest.mark.asyncio
@@ -1290,7 +1290,7 @@ async def test_an_unknown_user_fails_at_once_with_dockers_message_and_registers_
         elapsed = asyncio.get_running_loop().time() - started
     assert len(opens) == 1, "a docker exec that said why was opened again"
     assert elapsed < 1.0
-    assert "docker exec -it -u nosuchuser" in str(raised.value)
+    assert "docker exec -it -e TERM=dumb -u nosuchuser" in str(raised.value)
     assert "nosuchuser" not in host._identity_mgrs, "an unknown user left a manager behind"
 
 
