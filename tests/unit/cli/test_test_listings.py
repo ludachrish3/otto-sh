@@ -523,8 +523,9 @@ def test_dry_run_omits_inactive_tree(otto_test_cli, scoped_projects):
     assert "project_b" not in result.output
 
 
-def test_dry_run_empty_marker_selection_prints_not_searched(otto_test_cli, scoped_projects):
-    result = otto_test_cli(["-n", "test", "-m", "no_such_marker_anywhere"], lab="unix")
+@pytest.mark.parametrize("command", [["-n", "test"], ["test", "--list-tests"]])
+def test_empty_marker_selection_prints_not_searched(otto_test_cli, scoped_projects, command):
+    result = otto_test_cli([*command, "-m", "no_such_marker_anywhere"], lab="unix")
 
     assert result.exit_code == 1, result.output
     assert "No tests matched the selection." in result.output
