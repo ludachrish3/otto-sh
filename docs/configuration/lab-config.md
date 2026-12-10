@@ -1,8 +1,8 @@
 # Lab configuration
 
 What a lab file holds, shown as a minimal lab, and the pages that cover each
-level: the `labs` table, elements, host entries and links. For project-level settings such as paths, libs
-and init modules, see {doc}`settings`.
+level: the `labs` table, elements, host entries and links. For project-level
+settings such as paths, libs and init modules, see {doc}`settings`.
 
 A *lab* is a named set of hosts (and the routes between them), described in
 one or more `lab.json` files.  A lab is **declared**: it exists only once
@@ -157,7 +157,8 @@ Reference:
   embedded-only fields.
 - {doc}`lab/coverage-toolchain`: the per-host coverage toolchain.
 - {doc}`lab/toolchain-tools`: declaring toolchain tools in lab data.
-- {doc}`lab/links`: declared links between hosts.
+- {doc}`lab/links`: declared links between hosts, and which hosts otto
+  impairs a link through.
 - {doc}`lab/docker`: docker-capable hosts.
 - {doc}`lab/host-preferences`: a project's per-host preferences for terms,
   transfers and options.

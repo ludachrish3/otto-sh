@@ -29,7 +29,7 @@ import otto
 @otto.options(verbs=otto.EVERY_VERB)
 class ProjectOptions:
     device_type: Annotated[
-        str, typer.Option(help="Type of device under test (e.g. 'router', 'switch').")
+        str, typer.Option(help="Type of device under test, for example 'router' or 'switch'.")
     ] = "router"
     lab_env: Annotated[str, typer.Option(help="Lab environment to target.")] = "staging"
     retries: Annotated[
@@ -46,12 +46,17 @@ class DeviceTestOptions:
     ] = True
 ```
 
-Each field is annotated with `Annotated[T, typer.Option(...)]` and becomes a
-CLI flag named after it, underscores turned into dashes; the
-`typer.Option(...)` carries the help text and, when you want one, a
-different flag spelling. A `bool` field becomes an on/off pair of flags.
-`verbs=[...]` names every command whose flags the class joins
-([Naming commands](#naming-commands)):
+How a class turns into flags:
+
+- **Each field is one flag.** Annotate it as `Annotated[T, typer.Option(...)]`.
+  The flag is named after the field, underscores turned into dashes. The
+  `typer.Option(...)` carries the help text and, when you want one, a
+  different spelling, such as `typer.Option("--fw")`.
+- **A `bool` field becomes an on/off pair** of flags, `--name/--no-name`.
+- **`verbs=[...]` names every command whose flags the class joins**
+  ([Naming commands](#naming-commands)).
+
+So in this project:
 
 - `ProjectOptions` gives `--device-type`, `--lab-env` and `--retries` to
   every command that accepts registered options, `otto test` and every
@@ -59,14 +64,29 @@ different flag spelling. A `bool` field becomes an on/off pair of flags.
 - `DeviceTestOptions` gives `--firmware` and the pair
   `--check-interfaces/--no-check-interfaces` to `otto test` only.
 
+```console
+$ otto --lab bench1 test --device-type switch --firmware 2.1.0 --no-check-interfaces
+$ otto --lab bench1 run install --retries 5
+```
+
+### What `@otto.options` is
+
 `otto.options` (also `from otto import options`) is otto's name for
 **pydantic's** dataclass decorator, `pydantic.dataclasses.dataclass`, and
 passes pydantic's own keyword arguments through. It is not the standard
 library's `@dataclass`: the fields of an {term}`options class` are validated when
-the class is constructed. Use it for every options class. Without `verbs=`,
-`@otto.options` declares a class and registers nothing: that is how you
-declare an {term}`instruction`'s own `options=` class ({doc}`writing-instructions`)
-or a base class that others inherit.
+the class is constructed. Use it for every options class. Two differences from
+plain pydantic:
+
+- **Fields are keyword-only.** Build an instance as
+  `ProjectOptions(retries=5)`, never positionally; `kw_only=False` is refused.
+- **Decorating a class twice is refused.** To change what a class is
+  registered for, re-register it ([below](#registering-a-class-for-a-verb)).
+  A subclass of an options class is a new class and is decorated as usual.
+
+Without `verbs=`, `@otto.options` declares a class and registers nothing: that
+is how you declare an {term}`instruction`'s own `options=` class
+({doc}`writing-instructions`) or a base class that others inherit.
 
 `ProjectOptions` above puts a
 [field constraint](options-classes.md#validating-fields) in the default,
@@ -92,7 +112,7 @@ rejected
 ## Registering a class for a verb
 
 A registration exists from the moment its module is imported, so it must run
-at startup, before otto builds any command's flags:
+at startup, before otto builds any command's flags. Three rules follow:
 
 - **Register from an init module, or a module an init module imports.** A
   test module or `conftest.py` that registers a class, by either form below,
@@ -103,29 +123,38 @@ at startup, before otto builds any command's flags:
   (an `@instruction()`, a backend, a CLI command). A test module may still
   *import* a class that an init module registers, which is how a test reads
   it.
-- **Entries** name commands, such as `"run"`, `"test"` or `"run install"`,
+- **Entries name commands**, such as `"run"`, `"test"` or `"run install"`,
   or all of them, as `verbs=otto.EVERY_VERB`
   ([Naming commands](#naming-commands)). An empty list, an entry that is not
   one or two command names, an entry named twice, one covered by another, or
-  `otto.EVERY_VERB` beside another entry
-  raises {class}`~otto.params.OptionsRegistrationError` when the class
-  registers. Whether an entry names a command that exists is checked once
-  every project has loaded ([Errors](#errors)).
+  `otto.EVERY_VERB` beside another entry raises
+  {class}`~otto.params.OptionsRegistrationError` when the class registers.
+  Whether an entry names a command that exists is checked once every project
+  has loaded ([Errors](#errors)).
 - **One registration per class.** A class that serves several commands names
-  them all in one registration. Registering it a second time, by either form, raises
-  {class}`~otto.registry.DuplicateRegistration`; a deliberate change of its
-  verbs re-registers it with `overwrite=True`
-  (`register_options(Cls, verbs=["run", "test"], overwrite=True)`, or
-  `@otto.options(verbs=[...], overwrite=True)`), which replaces the list.
+  them all in one registration. Registering it a second time, by either form,
+  raises {class}`~otto.registry.DuplicateRegistration`. A deliberate change of
+  its verbs re-registers it with `overwrite=True`, which replaces the list:
+
+  ```python
+  from otto import register_options
+
+  register_options(DeviceTestOptions, verbs=["run", "test"], overwrite=True)
+  ```
+
+  `@otto.options(verbs=[...], overwrite=True)` does the same at the class.
+
+`otto.params.verbs_for(Cls)` returns the entries a class is registered for, as
+stored, or `None` when it is not registered: `["test"]` for
+`DeviceTestOptions` above, and `[otto.EVERY_VERB]` for `ProjectOptions`.
 
 ### The lazy form: `register_options`
 
 With `@otto.options(verbs=[...])`, the class's module is loaded at startup
 with the init module, for every command, `otto host` included. When that
 module is slow to import, declare the class with plain `@otto.options` in a
-module of its own,
-`pylib/acme_device_options.py` say, and register it from the init module by
-name:
+module of its own, `pylib/acme_device_options.py` say, and register it from
+the init module by name:
 
 ```python
 # pylib/acme_instructions/__init__.py, the init module
@@ -148,8 +177,8 @@ test then imports the class from that module,
 
 Registering a class for `run` puts its flags on **every** `otto run` command:
 each of your instructions, and each {term}`project instruction` (`install`,
-`status`, `uninstall`, ...). Registering it for `test` puts them on every
-`otto test` run. So register for a whole verb only the flags that every
+`status`, `uninstall`, and the rest). Registering it for `test` puts them on
+every `otto test` run. So register for a whole verb only the flags that every
 command of it should take.
 
 A flag that belongs to one command goes on a class registered for that
@@ -161,13 +190,22 @@ command alone, such as `verbs=["run install"]`
 A test marked `@pytest.mark.ensure("installed")` runs each project's `install`
 body before it ([the `ensure` marker](test-reference.md#declaring-lab-state-the-ensure-marker)).
 Under `otto test` that body's options class is built from `otto test`'s own
-flags by name, as `otto run install` builds it from its flags. A flag the user
-typed arrives by name; a flag left unset leaves the class its own default. A
-class that does not cover `test`, such as one registered for
-`"run install"` alone, reads its own default for every name nobody gave a
-value. So a flag that an install body reads must be registered for `test`
-as well (`verbs=["run install", "test"]`) if you want to set it from
-`otto test`.
+flags by name, as `otto run install` builds it from its flags:
+
+- a flag the user typed arrives by name;
+- a flag left unset leaves the class its own default;
+- a class that does not cover `test`, such as one registered for
+  `"run install"` alone, reads its own default for every name nobody gave a
+  value.
+
+So a flag that an install body reads must be registered for `test` as well
+(`verbs=["run install", "test"]`) if you want to set it from `otto test`:
+
+```console
+$ otto --lab bench1 run install --channel beta
+$ otto --lab bench1 test TestAgent --channel beta
+```
+
 {doc}`customizing-project-instructions` works through the example.
 
 ## Naming commands
@@ -194,6 +232,16 @@ the narrower one. `otto.EVERY_VERB` stands alone, as `verbs=otto.EVERY_VERB`
 or `verbs=[otto.EVERY_VERB]`, which are the same; beside another entry it is
 refused too.
 
+Some typical registrations:
+
+| Registration | Flags appear on |
+| --- | --- |
+| `verbs=otto.EVERY_VERB` | every command that accepts registered options |
+| `verbs=["run", "test"]` | every `otto run` command and `otto test` |
+| `verbs=["run install", "test", "host install"]` | `otto run install`, `otto test` and `otto host <id> install` |
+| `verbs=["host"]` | every `otto host <id> <command>` |
+| `verbs=["cov get"]` | `otto cov get` |
+
 **Which commands accept registered options.** The rule is where a command
 is registered ([A project's options on your
 command](../extend/extending-cli-reference.md#a-projects-options-on-your-command)).
@@ -218,6 +266,10 @@ host command. The flags are validated before the command runs, shown under
 the projects that take part. `otto host`'s own options (`--hop`, `--term`,
 `--transfer`) are parsed before the command and are not reserved. See
 {doc}`../cli/host/index`.
+
+```console
+$ otto host r1 install --debug-level 3
+```
 
 **A command of a plugin that may not be installed.** An entry that names a
 command otto does not have is an error, and otto cannot tell a plugin that is
@@ -283,6 +335,15 @@ elsewhere.** For the `install` above, that is
 
 ## Reading the values
 
+Where your code runs decides how it reads:
+
+| Your code is | Read with |
+| --- | --- |
+| a test | `ctx.options(Cls)`, on the `ctx` fixture |
+| an instruction | `ctx.options(Cls)` on a `ctx: OttoContext` parameter, or a parameter annotated `Cls` |
+| a `ProjectActions` body | `self.ctx.options(Cls)` |
+| anything else: a product hook, a host method, a fixture, a helper | `otto.get_options(Cls)` |
+
 - **In a test**, import the class from the module that defines it (the init
   module, for a class declared there) and call `ctx.options(Cls)` on the
   `ctx` fixture. It returns this run's instance of the registered class:
@@ -338,7 +399,8 @@ The read answers for any options class: one registered for a command, an
 instruction's own `options=` class, or a plain `@otto.options` class
 registered for nothing. Under a command that does not offer a class's flags,
 each field reads its own default unless someone gave that name a value
-([The name is the key](#the-name-is-the-key)).
+([The name is the key](#the-name-is-the-key)). Treat the returned instance as
+read-only.
 
 The read fails in these cases only:
 
@@ -359,9 +421,14 @@ An invocation has one set of option values: for each field name, the value
 someone gave it. The name is the Python field name (`debug_level`), however
 its flag is spelled on the command line. Every class that has a field of that
 name reads that value; a name nobody gave leaves each class its own default.
-Only a value someone gave is shared: a flag the user typed (or set through an
-environment variable, {ref}`option-value-sources`), and the fields of an instance handed to a library call
-or to `otto.use_options` ([below](#setting-values-in-a-script-or-a-unit-test)).
+
+Only a value someone gave is shared:
+
+- a flag the user typed, or set through an environment variable
+  ({ref}`option-value-sources`);
+- the fields of an instance handed to a library call or to `otto.use_options`
+  ([below](#setting-values-in-a-script-or-a-unit-test)).
+
 A flag left unset is given to nobody.
 
 This holds on every path. `otto run install --ensure` runs a `status` probe
@@ -424,22 +491,26 @@ with otto.use_options(Acme(debug_level=3)):
 assert otto.get_options(Acme).debug_level == 0
 ```
 
-Inside the block, `otto.get_options(Acme)` returns that instance, and every
-other class reads its fields by name. Wrap `await host.install()` the same
-way to give a product's `install` the value. It needs no context, so a unit
-test of a product hook with a fake host can use it. Blocks nest: an inner
-block overrides only the names it sets, and the outer values are back when it
-ends. The library calls (`run_instruction(opts=[...])`,
-`run_tests(options=[...])`, `otto.project.install(opts=...)`) do the same for
-the instances they are handed. For every class they are not handed, they keep
-the values of the command they are called from.
+How a block behaves:
 
-A block lays whole instances: `Acme(debug_level=3)` sets every field of
-`Acme`, the ones you did not name at their defaults. To change one field of
-the current values and keep the rest, use `dataclasses.replace`, as above.
+- **Inside the block**, `otto.get_options(Acme)` returns that instance, and
+  every other class reads its fields by name. Wrap `await host.install()` the
+  same way to give a product's `install` the value. It needs no context, so a
+  unit test of a product hook with a fake host can use it.
+- **Blocks nest.** An inner block overrides only the names it sets, and the
+  outer values are back when it ends.
+- **A block lays whole instances.** `Acme(debug_level=3)` sets every field of
+  `Acme`, the ones you did not name at their defaults. To change one field of
+  the current values and keep the rest, use `dataclasses.replace`, as above.
+- **Two instances in one block must agree.** `otto.use_options(a, b)` raises
+  `ValueError` when `a` and `b` give one field name two values.
+- **Values are read-only.** otto does not copy what it is given, and changing
+  a returned instance changes nothing for other readers.
 
-Values are read-only: otto does not copy what it is given, and changing a
-returned instance changes nothing for other readers.
+The library calls do the same for the instances they are handed:
+`run_instruction(opts=[...])`, `run_tests(options=[...])` and
+`otto.project.install(opts=...)`. For every class they are not handed, they
+keep the values of the command they are called from.
 
 Under `otto test`, a block in a test body or around a fixture's `yield` is
 seen by the test. The `ensure` marker's converge is an autouse fixture and
@@ -457,8 +528,8 @@ Two limits:
 ## When a project is out of scope
 
 A class's registered option flags are offered only when the project that
-registered it takes part in the command. Which projects take part is decided by the lab you
-select and each project's `lab_patterns`, and by `-I` and `-E`
+registered it takes part in the command. Which projects take part is decided by
+the lab you select and each project's `lab_patterns`, and by `-I` and `-E`
 ({ref}`project-scope-active`). A project's instruction bodies follow the
 same rule: the registered option flags of its `install` body's class are not on
 `otto run install` while the project is out of scope. otto's own classes,
@@ -472,9 +543,9 @@ not: `lib` is out of scope, and everything below applies to it.
 
 When a project is out of scope:
 
-- Its registered option flags are not offered: they are not in `--help`, and typing one is the
-  parser's `No such option`, which names no project. TAB does not offer
-  them either.
+- Its registered option flags are not offered: they are not in `--help`, and
+  typing one is the parser's `No such option`, which names no project. TAB
+  does not offer them either.
 - A field declared with `typer.Option(envvar=...)` does not read its
   environment variable, since the flag that reads it is not there. Nothing
   reports it: a read returns the class's default.
@@ -527,24 +598,38 @@ meet on one command:
   {class}`~otto.params.OptionsCollisionError` naming both fields; change one
   field's spelling.
 
-The command's own flags take part too, by name and by spelling, and so do
-`-h` and `--help`. For `otto test` those are its own flags (`--iterations`,
-`--cov`, `-m`, ...), so a registered field named `iterations`, or one spelled
-`--random`, is the same error. For an `otto run` command they are the
-instruction's own `options=` class and its parameters. For a plugin's command
-they are the command's parameters. For an `otto host` command they are the
-host method's parameters. For every command, the command function's context
-parameter takes part by its name too: a field named `ctx`, where the function's
-context parameter is `ctx`, is the same error. The error names both owners.
+Two classes of `acme` that both declare `debug_level`, one registered for
+`otto.EVERY_VERB` and one for `"run"`, stop every `otto run` command:
 
-The error is found when that command's flags are built: when it runs, or
-when its `--help` is asked for. It stops that command before any test or
-instruction body runs, and no other: the group's `--help` still lists the
-command, and its other commands run. Only the classes of projects that take
-part are compared, so two projects that never take part in the same command
-do not collide; with no lab selected every project takes part, and they do.
-Names your project shares with others are safest with a prefix
-(`acme_debug_level`).
+```console
+$ otto --lab bench1 run show-level
+Error: otto run show-level: field 'debug_level' is declared by both project 'acme'
+(acme_instructions.Acme) and project 'acme' (acme_instructions.Other); share one base class,
+in a required dependency or a library package, or rename the field
+```
+
+The command's own flags take part too, by name and by spelling, and so do
+`-h` and `--help`:
+
+- For `otto test`, those are its own flags (`--iterations`, `--cov`, `-m`,
+  ...), so a registered field named `iterations`, or one spelled `--random`,
+  is the same error.
+- For an `otto run` command, they are the instruction's own `options=` class
+  and its parameters.
+- For a plugin's command, they are the command's parameters.
+- For an `otto host` command, they are the host method's parameters.
+- For every command, the command function's context parameter takes part by
+  its name too: a field named `ctx`, where the function's context parameter
+  is `ctx`, is the same error.
+
+The error names both owners. It is found when that command's flags are
+built: when it runs, or when its `--help` is asked for. It stops that command
+before any test or instruction body runs, and no other: the group's `--help`
+still lists the command, and its other commands run. Only the classes of
+projects that take part are compared, so two projects that never take part in
+the same command do not collide; with no lab selected every project takes
+part, and they do. Names your project shares with others are safest with a
+prefix (`acme_debug_level`).
 
 ### What a later command can do to an every-command class
 
@@ -579,8 +664,8 @@ when they spell one name.
 Inheritance is optional. Use it when one command's own options class should
 carry the same fields as a registered class. The class below is an
 instruction's own `options=` class: it inherits `ProjectOptions`, which is
-registered for every command, `run` included, so each shared field stays one flag and the instruction
-adds `--debug/--no-debug` of its own.
+registered for every command, `run` included, so each shared field stays one
+flag and the instruction adds `--debug/--no-debug` of its own.
 
 ```python
 from typing import Annotated
@@ -608,14 +693,16 @@ async def deploy(opts: _DeployOpts): ...
 a field of the same name as `ProjectOptions`: the two would be unrelated classes
 declaring one flag.
 
-`otto.examples.options` bundles all three shapes: a `ProjectOptions` for every
-command, a `DeviceTestOptions` for `test`, and a `DeployInstructionOptions`
-that inherits `ProjectOptions`.
+`otto.examples.options` bundles these shapes: a `ProjectOptions` for every
+command, a `DeviceTestOptions` for `test`, and an instruction's own class that
+inherits `ProjectOptions`.
 
 ## Errors
 
-**When a class registers**, the form of its entries is checked, and a bad
-list raises {class}`~otto.params.OptionsRegistrationError` at the
+### When a class registers
+
+The form of its entries is checked, and a bad list raises
+{class}`~otto.params.OptionsRegistrationError` at the
 `@otto.options(verbs=...)` or `register_options(...)` call:
 
 ```text
@@ -624,9 +711,11 @@ verbs names 'run' twice
 verbs entry 'run install' is covered by 'run'; drop 'run install'
 ```
 
-**Once every project has loaded**, otto checks that each entry names a
-command that exists and accepts registered options. A bad entry is reported
-as a load error of the project that registered the class:
+### Once every project has loaded
+
+otto checks that each entry names a command that exists and accepts
+registered options. A bad entry is reported as a load error of the project
+that registered the class:
 
 ```text
 warning: project root /path/to/acme: failed to load options: options class 'acme_instructions:Acme', registered for 'tset' by project 'acme': otto has no command 'tset'; did you mean 'test'?
@@ -660,13 +749,16 @@ the completion cache is rebuilt. On a cold cache, `otto --help` prints the
 warning for a bad two-word entry; under TAB it goes only to the debug log,
 since a TAB never prints.
 
-**A registration made after startup**, from a module that a command imports
-when it runs, is checked when it is made: a bad entry raises
+### A registration made after startup
+
+A registration from a module that a command imports when it runs is checked
+when it is made: a bad entry raises
 {class}`~otto.params.OptionsRegistrationError` there, with the same message,
 and the class is not registered.
 
-**When a command's flags are built** (it runs, or its `--help` is asked
-for):
+### When a command's flags are built
+
+When a command runs, or its `--help` is asked for:
 
 - two fields that meet on the command with one name or one spelling raise
   {class}`~otto.params.OptionsCollisionError`

@@ -13,7 +13,8 @@ claim to stop.
 ## Access key
 
 Every run gets its own credential: `MonitorServer.__init__` generates
-`secrets.token_urlsafe(16)` (~128 bits) once per process and never accepts
+`secrets.token_urlsafe(16)` (16 random bytes, 128 bits) once per process
+and never accepts
 one from a flag — there is no `--key`/`--no-key` to pin or disable it. The
 console URLs `otto monitor` prints fold the token in as `?key=…`, so the
 line a user copy-pastes is already self-authenticating; nothing extra to
@@ -33,16 +34,19 @@ onto every fetch call would touch every frontend call site for no benefit.
 Instead, a request that arrives with a valid `?key=` gets a cookie minted
 on its response; every later request — including `EventSource` and every
 `/api/*` fetch — carries the cookie automatically, same-origin, no code
-change. The frontend stays entirely auth-unaware: zero diff under `web/`.
+change. The frontend stays entirely unaware of authentication.
 
 The cookie is named `otto_monitor_<port>` rather than a fixed name, because
 cookies are scoped by host but not by port — two `otto monitor` processes
 running on the same machine at different ports would otherwise clobber each
 other's cookie. It is `HttpOnly` (the SPA never needs to read it) and
-`SameSite=Lax`, which gives the mutating endpoints (`POST`/`PATCH`/`DELETE
-/api/session/{id}/event[/{id}]`, `POST /api/session/{id}/event/{id}/end`,
-and whatever the roadmap adds) CSRF coverage for free — a cross-site
-request simply doesn't carry the cookie.
+`SameSite=Lax`, which gives every mutating endpoint CSRF coverage for
+free — a cross-site request simply does not carry the cookie. Those
+endpoints are the event writes (`POST /api/session/{id}/event`,
+`PATCH`/`DELETE /api/session/{id}/event/{id}`, and the `end` and `revert`
+`POST`s under it) and the source switch (`POST /api/source`,
+`POST /api/source/saved`); any route added later is covered the same way,
+because the gate sits ahead of routing.
 
 An unkeyed, uncookied request gets a 403 shaped for its consumer rather
 than one generic error page: `/api/*` gets a small JSON body, because the
@@ -123,7 +127,8 @@ and [Enabling TLS](../../cli/monitor/serving.md#enabling-tls) for the
   `MonitorSettingsSpec.to_runtime()` builds and the project loader holds (its
   public path is `otto.config.MonitorSettings`)
 - {mod}`otto.monitor.tls` — `resolve_monitor_tls`, which resolves the
-  declaration across every configured project and raises `MonitorTlsError` for a
+  declaration across every configured project and raises `MonitorTlsError`
+  (defined in {mod}`otto.monitor.errors`) for a
   missing or unloadable cert/key file or a multi-project disagreement;
   {mod}`otto.monitor.live` and {mod}`otto.monitor.review` call it, and
   `otto monitor` turns the error into a hard exit

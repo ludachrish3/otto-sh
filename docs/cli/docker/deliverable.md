@@ -230,6 +230,23 @@ lab entry needs `creds`. They are optional on a lab host in general
 directory on the parent after the login they give, and an empty login is
 refused ({ref}`docker-staging`).
 
+Before you deploy for real, you can also preview the image build on its own.
+It prints the exact `docker build` command, with the staged context the
+tarball is added to:
+
+```console
+$ otto --lab example_lab -n docker build
+INFO     [DRY RUN] Commands and file transfers will be skipped. No device will be contacted.
+INFO     fleet of interest: 3 of 4 lab hosts (1 project(s), 0 excluded)
+'build_on(docker-host)' was not run on host 'docker-host': this is a dry run, which contacts no
+device. Build previews from configuration; if you need the device's answer, drop --dry-run. Build
+plan: docker-host <- docker-deliverable[deliverable-api]. Would run: on docker-host:
+BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker build -t deliverable-api:latest -f
+/tmp/otto-docker-admin/otto-docker-deliverable-me/build/deliverable-api/Dockerfile
+/tmp/otto-docker-admin/otto-docker-deliverable-me/build/deliverable-api. No context was staged and
+no image was built.
+```
+
 Then deploy for real. `--build` builds the image on the parent first, with
 the tarball in its context. `--env-file` gives the compose file its
 `LOG_LEVEL` (step 4 says where that file comes in):
@@ -247,12 +264,14 @@ container is a host of its own, `docker-host.deliverable.api`
 ```console
 $ otto --lab example_lab host docker-host.deliverable.api exec "env"
 ```
- Use your own lab's name and host ids in
-place of `example_lab`, `docker-host` and `edge`, here and in the settings
-of steps 4 and 5, and change `[project] lab_patterns` in
-`.otto/settings.toml` to match your lab: it names `example_lab`, and a
-project whose `lab_patterns` match no loaded lab is inactive
-({doc}`../projects`).
+
+:::{tip}
+Use your own lab's name and host ids in place of `example_lab`,
+`docker-host` and `edge`, here and in the settings of steps 4 and 5. Change
+`[project] lab_patterns` in `.otto/settings.toml` to match your lab too: it
+names `example_lab`, and a project whose `lab_patterns` match no loaded lab
+is inactive ({doc}`../projects`).
+:::
 
 Take the stack down again before step 4:
 

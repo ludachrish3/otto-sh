@@ -17,7 +17,7 @@ CLI logging writes to three places, wired per invocation by
 | `console.log` | `--log-level` | the console's log records, always timestamped, plus the failure that ended the command ([Tracebacks](#tracebacks)); not a copy of everything the terminal shows (a command's own output, such as a table or a dry-run plan, is not a log record) |
 | `verbose.log` | INFO floor, DEBUG when `--log-level DEBUG` | the everything-record, including what the console suppressed |
 
-Handlers hang off a `QueueListener`, so slow file I/O (e.g. logs on NFS)
+Handlers hang off a `QueueListener`, so slow file I/O (for example, logs on NFS)
 never blocks the event loop, and old run directories are pruned under a
 time-boxed budget so rotation cannot stall startup on slow mounts.
 

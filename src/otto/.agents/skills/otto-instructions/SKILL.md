@@ -148,9 +148,9 @@ Fix: `async def`, even with nothing to await.
 until it ends. Lab commands go through `await host.run(...)`; local blocking work
 goes in `await asyncio.to_thread(fn, *args)`.
 
-Return `None`, or a `Result` (what `host.run` returns): a returned `Result`
-sets the exit code, so a failed one makes `otto run` exit non-zero. `None` prints
-nothing.
+Return `None`, a `Result` (or the `Results` `host.run` returns), or a plain
+value: a returned `Result` sets the exit code, so a failed one makes `otto run`
+exit non-zero. `None` prints nothing; any other value is printed.
 
 ### 3. Reach hosts
 
@@ -171,9 +171,11 @@ raises `EmptySelectionError` (from `otto.lab`) naming what emptied it.
 
 `await host.run(cmd)` uses the host's one persistent shell: `cd` and exported
 variables carry over to the next `run`, and a list of commands runs in order. It is
-not safe to run concurrently on one host. `await host.exec(cmd)` takes a session of
-its own with no shell state carried over, so independent commands can go through
-`asyncio.gather(host.exec("a"), host.exec("b"))`.
+not safe to run concurrently on one host. `await host.exec(cmd)` runs exactly one
+command on a pooled session of its own with no shell state carried over, so
+independent commands can go through `asyncio.gather(host.exec("a"), host.exec("b"))`.
+A single-console host (an embedded board) has no pool: there `exec` shares the one
+session and is not safe to run concurrently either.
 
 `host.run(...)` returns `Results`, one entry per command: `.only` is the single
 entry (an error if more than one command ran), so `(await host.run("uname -r")).only.output`
@@ -191,7 +193,8 @@ Flags reach an instruction three ways:
   filled instance to the parameter annotated `MyOpts`.
 - **A registered options class**: `@otto.options(verbs=[...])` in an init module; the
   instruction takes `ctx: OttoContext` and reads `ctx.options(Cls)` (without a `ctx`,
-  `otto.get_options(Cls)`). `verbs=otto.EVERY_VERB` puts the flags on every command.
+  `otto.get_options(Cls)`), or takes a parameter annotated `Cls` and is handed the
+  instance. `verbs=otto.EVERY_VERB` puts the flags on every command.
 
 The example's registered class, on `otto test` and on `otto run acme-disk` only:
 

@@ -27,7 +27,7 @@ test run's output directory, and unit data is harvested fresh from the build
 tree's unit views at report time, so neither needs a permanent home.
 
 `otto cov report` assembles a store from all three sources per tier `kind`:
-e2e captures from the given output directories (behind the base_commit
+e2e captures from the given output directories (behind the `base_commit`
 guard — {doc}`merging`), the unit harvest, and every committed manual capture — loaded
 automatically, no path needed. Because manual evidence outlives the commit
 it was captured against, a report-time **validity pass**
@@ -46,9 +46,9 @@ state table and how each renders in a report.
 `otto.coverage.tiers.load_tiers` validates each entry of the raw
 `[coverage.tiers]` dict through `CoverageTierSpec` against the project root
 (the refusals of settings load) and turns them into `TierConfig` values
-sorted by `precedence`, first entry highest. An empty or missing table yields exactly one tier — `system`, `kind="e2e"`,
-`precedence=1` — which is byte-for-byte pre-tier behavior: a project that never
-declares tiers never meets the machinery.
+sorted by `precedence`, first entry highest. An empty or missing table yields exactly one tier: `system`, `kind="e2e"`,
+`precedence=1`. A project that never declares tiers therefore never meets the
+tier machinery.
 
 `kind` is the closed set (`e2e` / `unit` / `manual`, validated at
 settings-parse time by `CoverageTierSpec`), and it only selects *collection*:

@@ -24,7 +24,8 @@ otto host <id> probe
 
 It resolves the capabilities and prints two things, then the same call's
 {doc}`protocol survey <protocols>` right after them. First a reading of
-every capability with its value **and its source**:
+every capability with its value **and its source**. This sample is abridged:
+a real reading lists every capability in the table below.
 
 ```text
 capability       value      source
@@ -39,6 +40,19 @@ stat_size        stat       probed
 sudo_form        shell      probed
 timeout_style    coreutils  probed
 ```
+
+| Capability | Values | What reads it |
+|------------|--------|---------------|
+| `elevation` | `sudo`, `su`, `none` | how `sudo=True` elevates ({doc}`privilege`) |
+| `sudo_form` | `shell`, `validate` | how `exec(sudo=True)` types sudo ({ref}`below <sudo-form>`) |
+| `timeout_style` | `coreutils` (`timeout SECS PROG`), `dash-t` (`timeout -t SECS PROG`), `absent` | how otto spells a `timeout` it puts on the host, such as a netcat listener's lifetime cap |
+| `base64_flag` | `-d`, `--decode`, `absent` | the `base64` decode spelling; a settled `absent` makes otto refuse `read-file` and `write-file` ({doc}`files`) |
+| `stat_size` | `stat` (`stat -c %s`), `wc` (`wc -c < FILE`), `absent` | reading a file's size on the host |
+| `checksum` | `md5sum`, `absent` | verifying a `shell` transfer |
+| `applet_<name>` | `present`, `absent` | one row each for the seven probed names: `base64`, `nc`, `poweroff`, `scp`, `shutdown`, `uudecode`, `uuencode` |
+
+`command_frame`, the session's shell, is read in the same round but pinned
+outside `userland_options` (see below).
 
 The source is the actionable column. `declared` means the value is already
 pinned in this host's entry and is never re-probed; `probed` means

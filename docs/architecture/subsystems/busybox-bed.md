@@ -67,7 +67,7 @@ rather than evenly spaced:
 | 1.21.1 | i686 | A second old-userland sample, before the `timeout` convention changed. |
 | 1.28.1 | x86_64 | The first version with a published x86_64 build. |
 | 1.31.0 | x86_64 | After the `timeout` argument-convention change. |
-| 1.35.0 | x86_64 | Recent, and published under a differently-named directory. |
+| 1.35.0 | x86_64 | Recent, and published under a differently named directory. |
 
 **No version floor is enforced in code.** otto probes for capabilities rather than
 checking versions, so a host older than 1.16.1 either works or fails loudly on the
@@ -104,7 +104,7 @@ $ sudo apt update && sudo apt install qemu-user-static
 ```
 
 The index refresh is part of the instruction, not decoration: installed against a
-stale apt list, the download 404s on the `.deb` and reads exactly like "no such
+stale apt list, the download returns 404 on the `.deb` and reads exactly like "no such
 package".
 
 The package registers its own `binfmt_misc` handlers at install time, so there is

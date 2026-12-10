@@ -75,7 +75,7 @@ same spec refuses the three hoisted keys (`element`, `element_id`, `labs`)
 The split keeps validation errors where the *data* is (a bad `lab.json`
 field fails with a pydantic error naming the file and field, not a traceback
 deep in connection code) and keeps runtime classes free of parsing concerns.
-Field names are `snake_case` end to end — JSON, TOML, models, and runtime
+Field names are snake case end to end — JSON, TOML, models, and runtime
 attributes all agree, so there is no translation layer.
 
 One deliberate escape hatch: keys beginning with `_` are stripped before
@@ -90,7 +90,7 @@ unknown-section one.
 
 {class}`~otto.host.specs.HostSpec` is the abstract boundary model for one
 lab-data host entry; `UnixHostSpec` and `EmbeddedHostSpec` extend it with
-family-specific fields (menus like `valid_transfers`, embedded strategy
+fields specific to their family (menus like `valid_transfers`, embedded strategy
 selectors like `filesystem` and `binary_loader`, per-protocol option tables
 like `ssh_options`):
 
@@ -121,11 +121,19 @@ lookup of a class given by `Ref`), not at load; see
 
 ## Settings and environment
 
-`OttoEnvSettings` (pydantic-settings) is the single reader of `OTTOPATH` and
-the `OTTO_*` variables, with three exceptions read below the configuration
-layer: `OTTO_HOME`, read by `otto.home_root.otto_home()` (a foundation leaf,
-so the host layer and the completion shim can reach it), and the host layer's
-`OTTO_INIT_TIMEOUT` and `OTTO_SSH_DEBUG`. Project `settings.toml` files are parsed during bootstrap phase 1
+`OttoEnvSettings` (pydantic-settings, in {mod}`otto.models.settings`) is the
+typed reader of `OTTOPATH` and the `OTTO_*` variables. A few variables are
+read directly, below the configuration layer, so that a lower layer or the
+completion fast path does not pull in pydantic-settings:
+
+- `OTTO_HOME`, read by `otto.home_root.otto_home()` (a foundation leaf, so
+  the host layer and the completion shim can reach it);
+- the host layer's `OTTO_INIT_TIMEOUT` and `OTTO_SSH_DEBUG`;
+- `OTTO_COMPLETION_HOST_TIMEOUT`, read by the completion cache;
+- `OTTO_LAB` and `OTTO_XDIR`, which the completion shim reads straight from
+  the environment as well (both are also `OttoEnvSettings` fields).
+
+Project `settings.toml` files are parsed during bootstrap phase 1
 into `Project` objects ({doc}`../lifecycle`); their tables (`[docker]`,
 `[reservations]`, `[coverage]`, `[[os_profiles]]`, `[host_preferences]`) each
 have spec models. `otto.models.settings` must not import `otto.config` at
@@ -142,7 +150,8 @@ no other `otto.models` → `otto.config` edge, and the ast-grep rule
 Lab loading is behind a protocol so hosts don't have to come from JSON files:
 `LabRepository` (in {mod}`otto.labs.protocol`) is the host-source
 contract, the built-in `json` backend reads `lab.json` files from the paths a
-source declares, and alternatives (a database, an inventory service)
+source declares (and the built-in `jsonnet` backend evaluates Jsonnet into the
+same shape), and alternatives (a database, an inventory service)
 register a name, a config model and a factory via
 {func}`otto.labs.register_lab_repository`.
 {func}`otto.testing.assert_lab_repository_conforms` verifies a custom backend
@@ -154,8 +163,8 @@ each `[[lab.sources]]` entry as an envelope (`backend`, `name`, the raw
 options); after every project's `init` modules have run, otto prepares each one
 through the backend registry (its config model parses the options, once per
 parse of the project) and {func}`otto.labs.build_lab_sources` builds each
-prepared source with its factory and wraps them — always, even a single one — in a `CompositeLabRepository`
-that consults them in order and lets a later source override an earlier one
+prepared source with its factory and wraps them — always, even a single
+one — in a `CompositeLabRepository` (in `otto.labs.composite`) that consults them in order and lets a later source override an earlier one
 wholesale per record (an element, or a `labs` table entry), with a warning
 naming both. The composite satisfies the same protocol, so nothing downstream
 can tell how many sources there are; it is also where a lab's *existence* is
@@ -179,9 +188,8 @@ Naming a host is a separate, cheaper query than loading one: tab completion
 and tunnel narrowing go through {func}`otto.labs.host_summaries`, which uses a
 backend's optional `SupportsHostSummaries` fast path when it has one and
 otherwise falls back to `list_labs` + `load_lab`. Either way the ids come from
-the backend, so a custom host source drives completion — before this seam
-existed, completion read `lab.json` directly and a custom backend contributed
-nothing to it.
+the backend, so a custom host source drives completion exactly as the
+built-in JSON backend does.
 
 Merging is part of loading: `--lab` may be passed multiple times and the
 resulting `Lab` objects merge, so a shared lab file and a personal overlay

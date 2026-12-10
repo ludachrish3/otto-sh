@@ -229,14 +229,17 @@ data:
 ```python
 # myproject/otto_frames.py
 import re
+
 from otto.host.command_frame import CommandFrame, SessionMarkers, register_command_frame
 
 
 class MyShellFrame(CommandFrame):
+    """A POSIX-like shell that has `echo` and `$?` but no aliases or history."""
+
     type_name = "myshell"
 
     def handshake(self, m: SessionMarkers, *, prefix: str = "") -> str:
-        return f"{prefix}{m.ready}\n"
+        return f"{prefix}echo {m.ready}\n"
 
     def frame(self, cmd: str, *, m: SessionMarkers) -> str:
         # The braces and the newline before "}" keep a command ending in "&"
@@ -254,16 +257,27 @@ class MyShellFrame(CommandFrame):
     def marks_begin(self, data: str, *, m: SessionMarkers) -> bool:
         return data.rstrip("\r\n").endswith(m.begin)
 
-    # slice between the BEGIN marker and end_pattern
-    def parse_output(self, buffer: str, *, cmd: str, m: SessionMarkers) -> str: ...
+    def parse_output(self, buffer: str, *, cmd: str, m: SessionMarkers) -> str:
+        # The last BEGIN is the real one: an echoed command line holds the marker too.
+        start = buffer.rfind(m.begin)
+        start = 0 if start == -1 else start + len(m.begin)
+        if buffer.startswith("\n", start):
+            start += 1  # BEGIN's own line ending
+        end = self.end_pattern(m).search(buffer, start)
+        body = buffer[start : end.start() if end else len(buffer)]
+        return self.output_of(body)
 
     def extract_retcode(self, buffer: str, *, m: SessionMarkers) -> int:
         match = self.end_pattern(m).search(buffer)
-        return int(match.group(1)) if match and match.groups() else -1
+        return int(match.group(1)) if match else -1
 
 
 register_command_frame("myshell", MyShellFrame)
 ```
+
+`parse_output` hands the body it cut out to `output_of`, which removes the one
+trailing newline the output contract asks for, so the frame needs no
+line-ending code of its own.
 
 ```json
 {
@@ -279,6 +293,7 @@ every case of {data}`otto.testing.EXACT_OUTPUT_CASES` and raises one
 `AssertionError` listing every case it gets wrong:
 
 ```python
+from myproject.otto_frames import MyShellFrame
 from otto.testing import assert_command_frame_conforms
 
 
@@ -342,7 +357,7 @@ Things you should **not** do:
   already logs at the call site of every framing method; DEBUG is the contract.
 - **Don't modify the target's firmware.** otto meets the target as-is. Any
   sentinel behavior the framing relies on must come from what the shell
-  *already* does (e.g. Zephyr's unknown-command echo, or a builtin like
+  *already* does (for example Zephyr's unknown-command echo, or a builtin like
   `retval`). If the target can't frame a command, the right answer is a clear
   capability error — not a custom command added to the firmware.
 

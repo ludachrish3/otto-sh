@@ -1,28 +1,48 @@
 Tunnel
 ======
 
-The ``otto.tunnel`` package builds and tears down **host-resident
-bidirectional tunnels** — one end-to-end forwarding path per ``add_tunnel``
-call, realized as mirrored chains of tagged processes riding the topology
-edges modelled by ``otto.link``. What each process actually executes is a
-pluggable **carrier** (``otto.tunnel.carrier``'s ``TunnelCarrier`` contract +
-``CARRIERS`` registry); ``socat`` remains the first-party default.
-``otto.tunnel.manage`` and ``otto.tunnel.discovery`` are the callable
-library API behind ``otto tunnel add`` / ``list`` / ``remove``;
-``otto.tunnel.socat`` is the socat carrier plus the pure command-builder
-layer it wraps, and ``otto.tunnel.sentinel`` is the argv-tag codec that
-makes every running process self-describing. For CLI usage, multi-hop
-chains, docker endpoints, and host requirements, see the
-:doc:`CLI reference <../cli/tunnel/index>`.
+The ``otto.tunnel`` package builds and removes *host-resident tunnels*:
+forwarding paths that run as processes on the lab hosts themselves. A client
+sends to the service port at one end and the traffic comes out on the same
+port at the other end, after passing through every host named in between,
+over the links :doc:`link` models. Either end can start a connection. Each ``add_tunnel`` call makes
+one end-to-end path, as mirrored chains of processes along its hops. Every
+process carries a tag in its command line, so ``discover_tunnels`` finds the
+tunnels by reading the hosts' process lists, with no state kept anywhere
+else. What each process runs is a pluggable *carrier*; ``socat`` is the
+default, and a project registers another with ``register_carrier``.
 
-``otto tunnel check`` builds on all of it: ``otto.tunnel.check`` is
-``check_tunnel`` and its ``TunnelCheckReport``, and
-``otto.tunnel.check_probes`` the probe scripts, the tagged echo listeners and
-their parsers. The verdicts themselves come from :doc:`otto.check <internals/check>`.
-``check_tunnel`` and ``TunnelCheckReport`` are documented below, with the rest of the
-package. See
-the :doc:`check guide <../cli/tunnel/check>` for what the check proves and
-how to read it.
+This is the library behind ``otto tunnel add``, ``list``, ``remove`` and
+``check``. ``check_tunnel`` sends traffic through a path and reports, hop by
+hop, whether it arrived (a ``TunnelCheckReport``).
+
+.. rubric:: Example
+
+Forward TCP port 6001 from ``test1`` to ``test2`` for a test, list what is
+running, and remove it again:
+
+.. code-block:: python
+
+   from otto.lab import get_lab
+   from otto.tunnel import add_tunnel, discover_tunnels, remove_tunnel
+
+
+   async def test_traffic_through_a_tunnel():
+       lab = get_lab()
+       added = await add_tunnel(lab, hosts=[("test1", "eth2"), ("test2", "eth2")], port=6001)
+       try:
+           found = await discover_tunnels(lab)
+           assert added.tunnel.id in [t.tunnel.id for t in found.tunnels]
+           ...  # send traffic to test1:6001
+       finally:
+           await remove_tunnel(lab, tunnel_id=added.tunnel.id)
+
+.. rubric:: See also
+
+- :doc:`../cli/tunnel/index`: ``otto tunnel``, multi-hop chains, Docker
+  endpoints and host requirements.
+- :doc:`../extend/network-api`: the tunnel Python API in depth.
+- :doc:`../cli/tunnel/check`: what the check proves and how to read it.
 
 .. automodule:: otto.tunnel
    :members:

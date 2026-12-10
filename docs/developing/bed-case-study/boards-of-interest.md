@@ -1,9 +1,10 @@
 # Boards of interest
 
 A lab file can describe more equipment than one repository cares about. The
-bed has sixteen hosts in four labs; this project works on the five BusyBox
-guests, two of the Ubuntu VMs, the Python REPL host and the Zephyr boards.
-`[project]` in `settings.toml` says which:
+bed has seventeen hosts in four labs (not counting the built-in `local` host),
+and this project works on the five BusyBox guests, two of the Ubuntu VMs, the
+Python REPL host and the seven Zephyr boards. `[project]` in `settings.toml`
+says which:
 
 ```{literalinclude} ../../examples/getting-started/.otto/settings.toml
 :language: toml

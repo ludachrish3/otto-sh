@@ -14,9 +14,44 @@ opened a shell session on, the lines on {ref}`otto's own commands
 <own-commands-survey>`, a drift table when something disagrees with the lab
 record, and a pasteable pin.
 
-```bash
-otto host <id> probe
+## Synopsis
+
+```text
+otto host <id> probe [--user LOGIN] [--scan-ports PORTS]
 ```
+
+| Option | Default | Effect |
+|--------|---------|--------|
+| `--user LOGIN` | the host's login user | Open the probing session as this login, through the cred's proxy chain, with no `sudo` or `su` wrapping the inventory ([owners](#owners-and-running-as-root)). Netcat strategies measured this way stay out of the pin. |
+| `--scan-ports PORTS` | none | Extra TCP ports or ranges to dial, such as `2000-2010,8080` (see the sweep under Embedded hosts below). |
+
+`probe` exits 0 once the survey has run, whatever states it reports. A bad
+`--scan-ports` value, or `--user` on a family that cannot open a session as
+another login, exits 1 before anything is sent. Under `otto --dry-run` it
+contacts nothing.
+
+## Example: the built-in `local` host
+
+`local` has no userland resolver and no network terms, so its survey is the
+shortest there is. Abridged to the protocol table and its footnotes:
+
+```text
+                                      protocols
+╭──────────┬──────────┬──────┬───────────┬─────────┬─────────┬──────────────────────╮
+│ protocol │ kind     │ port │ state     │ tier    │ vantage │ detail               │
+├──────────┼──────────┼──────┼───────────┼─────────┼─────────┼──────────────────────┤
+│ shell    │ transfer │ —    │ supported │ session │ local   │ the carrying session │
+╰──────────┴──────────┴──────┴───────────┴─────────┴─────────┴──────────────────────╯
+not applicable to this family: console, ftp, nc, scp, sftp, ssh, telnet, tftp
+3 loopback-only listeners not shown
+owners incomplete: inventory ran as the invoking user without root
+other listeners: 2024/tcp unknown
+own commands (local, as root, a pipe): aliases not checked: this shell expands no aliases here
+own commands (local, as root, a pipe): shadowing functions passed
+```
+
+A networked Unix host adds login rows for its terms and transfers, one row
+per port tried, and the terminal-mapping lines.
 
 ## The tiers
 

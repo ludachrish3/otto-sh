@@ -9,8 +9,7 @@ traffic impairment (`tc`) actually attaches. **Tunnels** are a *dynamic
 overlay* — end-to-end forwarding paths that `otto tunnel add` stands up over
 that connectivity as host-resident processes. The two are deliberately
 separate subsystems: a tunnel is never impaired directly, but impairing a link
-a tunnel happens to ride degrades that tunnel's traffic realistically, for
-free, because the degradation lives on the link the tunnel rides, not in otto.
+a tunnel happens to ride degrades that tunnel's traffic realistically, at no extra cost, because the degradation lives on the link the tunnel rides, not in otto.
 
 Neither layer keeps a private ledger of live state. A link's impairment *is*
 its kernel qdisc; a tunnel *is* its running, tagged processes. Everything
@@ -47,7 +46,7 @@ name an in-path middlebox in its `impair` field, in which case both directions
 place on that host — and the *facing* interface is never declared: otto
 resolves it by matching each endpoint's IP against the middlebox's live
 interface subnets (`ip -o addr show`), so a middlebox with no interface on an
-endpoint's subnet fails loud, and that failure doubles as the "is this host
+endpoint's subnet fails loudly, and that failure doubles as the "is this host
 actually in the path" check. The link-level `impair` field names only *where*
 the impairment is serviced; a host's separate `impairer` pin names *which*
 implementation services it — one field per concern, so adding an impairer never
@@ -66,10 +65,16 @@ whole scoped tree from `tc qdisc show` + `tc filter show`.
 
 Each selector's band is reached through one **pref** per (side, protocol) slot
 it covers — 1, 2, or 4 prefs, each holding every one of that slot's port-block
-entries — computed as `pref = 1000·side + 200·tier + 10·band + proto` (side:
-0 = dst, 1 = src; tier: how many of protocol/side this selector leaves
-*un*-narrowed, 0-2; band: 4-11, the selector's own band; proto: 0 = tcp, 1 =
-udp). The kernel walks filters in ascending pref and steers a packet into the
+entries. `_filter_pref` in {mod}`otto.link.netem` computes it as
+`pref = 1000·side + 200·tier + 10·band + proto`, where:
+
+- `side` is 0 for the destination port and 1 for the source port;
+- `tier` counts how many of protocol and side the selector leaves
+  *un*-narrowed, from 0 to 2;
+- `band` is the selector's own band, from 4 to 11 (at most eight selectors);
+- `proto` is 0 for TCP and 1 for UDP.
+
+The kernel walks filters in ascending pref and steers a packet into the
 first one that matches, so that walk order *is* the precedence: every
 destination-side pref precedes every source-side one, and within a side a
 strictly narrower (lower-tier) selector's pref always precedes a wider one's.
@@ -97,7 +102,7 @@ merge-read-modify-verify ({mod}`otto.link.sitecore`): otto reads a placement's
 current netem, overlays only the parameters this call changed, writes the
 result, then re-reads to confirm it matches. If any placement in a
 multi-placement call fails, every placement already touched is rolled back to
-its prior state before the error surfaces, so a partly-applied impairment is
+its prior state before the error surfaces, so a partially applied impairment is
 never left behind ({mod}`otto.link.manage` owns that rollback).
 
 ## Tunnels
@@ -145,8 +150,8 @@ already started and raises — no half-built tunnel survives a failed `add`.
 either: discovery ({mod}`otto.tunnel.discovery`) is a `(command, pure parser)`
 pair — one portable `ps` run on every eligible host, plus a pure function
 turning its output into observations, the same shape the monitor's parser
-contract expects — a resemblance that is now WIRED, not just structural (see
-"Tunnels in the monitor" below). Every tagged process carries an
+contract expects, and the monitor consumes it (see "Tunnels in the monitor"
+below). Every tagged process carries an
 `otto-tunnel:v2:` sentinel (`v1` before 0.22, still read; see
 [Labs shared by two otto versions](../../cli/tunnel/identity.md#labs-shared-by-two-otto-versions)) in
 its `argv[0]` that self-describes that process's role, direction, and the
@@ -186,7 +191,7 @@ adapter from `DiscoveredTunnel` to `TunnelRecord` lives tunnel-side, in
 monitored host subset, since a tunnel can traverse hosts otto isn't
 otherwise polling. On the monitor side, persistence is last-known-state
 only, not a timeline: the `sessions` table's `tunnels_json` column (added to
-the v2 schema in place, the `chart_map_json` precedent — no migration) holds
+the v2 schema in place, like `chart_map_json`, so no migration runs) holds
 the current set as JSON, overwritten on change, with no per-tick history. A
 scan that reaches none of the lab's scannable hosts is a *failed* scan, not
 an empty lab:

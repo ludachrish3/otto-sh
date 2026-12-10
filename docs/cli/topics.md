@@ -1,9 +1,10 @@
 # CLI topics
 
-The rules and walkthroughs behind otto's commands: what holds for every
-command, what a command's options mean in practice, and how to do a job with
-it. Each page sits under the command it belongs to. For the commands
-themselves, see {doc}`index`.
+The rules and walkthroughs behind otto's commands. The first group holds what
+applies to every command: the global options, environment variables, output
+directories, exit codes, dry runs and project activation. Each later group
+belongs to one command and explains its options in practice and how to get a
+job done with it. For the commands themselves, see {doc}`index`.
 
 ```{toctree}
 :caption: Every command

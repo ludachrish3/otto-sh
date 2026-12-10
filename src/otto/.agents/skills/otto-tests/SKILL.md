@@ -107,7 +107,9 @@ Hosts are not from `ctx` and are not fixtures: a test or fixture calls
 `get_host(id)` for one device or `all_hosts()` for a group, both from `otto.lab`.
 `all_hosts()` leaves out `local`; `get_host("local")` always works.
 `(await host.run(cmd)).only.output` is a command's text, and a result is truthy
-when it succeeded, so `assert await host.run(cmd)` checks the exit status.
+when it succeeded, so `assert await host.run(cmd)` checks the exit status. Call the
+two inside a test or fixture, never at module level or in a `parametrize` list:
+`--list-tests` and TAB completion collect without loading the lab.
 
 otto's fixtures, by name in the signature:
 

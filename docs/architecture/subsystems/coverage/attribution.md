@@ -65,7 +65,7 @@ The engine instead runs two passes, both in `attribution.py`:
 Measured on `otto-sh` (740 first-parent commits, 189 covered files, real
 history, `strace`-counted `.git` filesystem operations):
 
-| Approach | `.git` fs ops | Correct on renames? |
+| Approach | `.git` file-system operations | Correct on renames? |
 | --- | --- | --- |
 | `git blame` × 189 files | ~37,233 | yes |
 | Pathspec-restricted walk (rejected) | 1,697 | **no** — 14.7% misattributed |
@@ -204,11 +204,11 @@ wrote it. This is a deliberate ruling, not an oversight — on a linear
 history (no merge commits) first-parent and full history are identical,
 so it costs nothing there; on a merge-heavy history, the merge commit is
 where the PR/ticket reference actually lives, while the topic commits
-behind it are frequently unattributable on their own ("wip", "fixup!",
+behind it are frequently unattributable on their own (`wip`, `fixup!`,
 bare one-word messages). Following full history instead of first-parent
 would occasionally find an *earlier*, topic-branch commit touching a line
 and credit whatever that commit's message happened to say — which, for
-squashed or heavily-amended topic branches, is often nothing at all, or
+squashed or heavily amended topic branches, is often nothing at all, or
 stale wording later corrected in the merge/PR description. First-parent is
 the reading that recovers a ticket id reliably.
 

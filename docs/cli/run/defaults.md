@@ -2,26 +2,163 @@
 
 *Reference.*
 
-The seven commands every project with products gets for free, from `install`
-to `status`, and what each does by default. To change one for your project,
-see {doc}`../../setup/customizing-project-instructions`.
+Every project that declares products gets seven lab commands, from `install`
+to `status`, with no code of its own. To change what one does for your
+project, see {doc}`../../setup/customizing-project-instructions`.
 
 The seven are `install`, `uninstall`, `cleanup`, `get-logs`, `install-tools`,
-`uninstall-tools` and `status`. Otto declares them itself, before it imports any project's init
-modules (the Python modules a project's `init` setting names,
-{doc}`../../configuration/settings`), so a lab that has only declared its
-products can already be installed, torn down, and asked what state it is in.
+`uninstall-tools` and `status`. Otto declares them before it imports any
+project's init modules (the Python modules a project's `init` setting names;
+see {doc}`../../configuration/settings`). A lab whose projects have only
+declared their products can already be installed, taken down and asked what
+state it is in.
 
-They are **project instructions**: an `@instruction(...)` declared on a
-`ProjectActions` method rather than on a free function, which gives one name a
-fixed walk across the lab's projects and **one body per project**. Otto's seven are
-declared exactly the way a project declares its own — the same decorator, the same
-table. `otto run --list-instructions` shows them in their own panel,
-attributed to otto rather than to a project.
+They are **project instructions**: each one is an `@instruction(...)` declared
+on a `ProjectActions` method rather than on a free
+function. That gives one name a fixed walk across the lab's projects and
+**one body per project**. Otto declares its seven exactly the way a project
+declares its own, with the same decorator. `otto run --list-instructions`
+lists them in their own panel, attributed to otto rather than to a project.
+
+## Synopsis
+
+```text
+otto --lab LAB [--dry-run] run install [--ensure] [--no-recover-partial]
+otto --lab LAB [--dry-run] run uninstall [--no-product-logs] [--no-debug-logs]
+otto --lab LAB [--dry-run] run cleanup [--no-product-logs] [--no-debug-logs]
+                                       [--no-reset-impairments] [--no-remove-tunnels]
+otto --lab LAB run get-logs [--no-product-logs] [--no-debug-logs] [--require-product-logs]
+otto --lab LAB [--dry-run] run install-tools [--no-dev] [--toolchain]
+otto --lab LAB [--dry-run] run uninstall-tools [--no-dev] [--toolchain]
+otto --lab LAB run status [--full]
+```
+
+Each command also shows the flags your projects add (see [One command, every
+project's flags](#one-command-every-projects-flags)). Run
+`otto run <command> --help` to see the full list for your lab.
+
+## The seven at a glance
+
+| Command | Options class | Flags (default) | Walk |
+| ------- | ------------- | --------------- | ---- |
+| `install` | {class}`~otto.project.InstallOptions` | `--ensure` (off), `--recover-partial` (on; only used with `--ensure`, see {ref}`recovering a partial install <recover-partial>`) | dependencies first, stops at the first failure |
+| `uninstall` | {class}`~otto.project.UninstallOptions` | `--product-logs` (on), `--debug-logs` (on) | dependents first, best-effort |
+| `cleanup` | {class}`~otto.project.CleanupOptions` | `--product-logs` (on), `--debug-logs` (on), `--reset-impairments` (on), `--remove-tunnels` (on) | dependents first, best-effort |
+| `get-logs` | {class}`~otto.project.GetLogsOptions` | `--product-logs` (on), `--debug-logs` (on), `--require-product-logs` (off) | dependencies first, best-effort |
+| `install-tools` | {class}`~otto.project.InstallToolsOptions` | `--dev` (on), `--toolchain` (off) | dependencies first, stops at the first failure |
+| `uninstall-tools` | {class}`~otto.project.UninstallToolsOptions` | `--dev` (on), `--toolchain` (off) | dependents first, best-effort |
+| `status` | {class}`~otto.project.StatusOptions` | `--full` (off) | reads only, changes nothing |
+
+Every flag is a `--flag / --no-flag` pair. Here is what each one does:
+
+| Flag | On | Does |
+| ---- | -- | ---- |
+| `--ensure` | `install` | Converge instead of install: read the lab's state first, skip an installed lab, recover a partial one. |
+| `--recover-partial` | `install` | With `--ensure`, uninstall a partially installed lab before installing it again. |
+| `--product-logs` | `uninstall`, `cleanup`, `get-logs` | Collect each project's product logs; on teardown, before that project comes down. |
+| `--debug-logs` | `uninstall`, `cleanup`, `get-logs` | Sweep every host's debug logs once, after every project is done. |
+| `--require-product-logs` | `get-logs` | Fail when a product that declares logs gave up none. |
+| `--reset-impairments` | `cleanup` | Repair every lab link, clearing otto's netem impairments. |
+| `--remove-tunnels` | `cleanup` | Remove every otto tunnel in the lab, as the very last step. |
+| `--dev` | `install-tools`, `uninstall-tools` | Install or remove each project's own dev tools. |
+| `--toolchain` | `install-tools`, `uninstall-tools` | Also place or remove each host's shared toolchain tools. |
+| `--full` | `status` | Also report cleanliness: dev tools, toolchains, impairments and tunnels. |
+
+The global `--dry-run` (`-n`) previews `install`, `uninstall`, `cleanup`,
+`install-tools` and `uninstall-tools` host by host
+({ref}`dry-run-lab-verbs`). For `get-logs` and `status` it prints the options
+the run would use and stops.
+
+## Examples
+
+Install every project's products on a lab:
+
+```bash
+otto --lab my_lab run install
+```
+
+Bring a lab to the installed state, whatever state it is in now:
+
+```bash
+otto --lab my_lab run install --ensure
+```
+
+Preview an install before you run it. This output comes from a project made
+with `otto init`, whose lab has one device:
+
+```console
+$ otto --lab example_lab --dry-run run install
+INFO     [DRY RUN] Commands and file transfers will be skipped. No device will be
+         contacted.
+demo
+  phase 1: example-device
+dry run: no command body was run and no device was contacted
+  would run: otto run install
+  options:
+    InstallOptions: ensure=False, recover_partial=True
+    ProjectOptions: demo_message='hello from demo'
+    RunOptions: demo_loud=False
+  lab: example_lab (2 hosts)
+```
+
+The `options:` lines show every options class the run fills, otto's and your
+project's. Preview a cleanup the same way to see each removal it would make:
+
+```console
+$ otto --lab example_lab --dry-run run cleanup
+INFO     [DRY RUN] Commands and file transfers will be skipped. No device will be
+         contacted.
+demo
+  phase 1: example-device
+  not checked:
+    example-device: product logs: each product's get_logs files and its debug_log_globs are collected before anything is removed
+after every project
+  lab
+    impairments  would attempt to clear otto-owned impairments on eligible links (live eligibility unchecked)
+    tunnels      would remove otto tunnels on every tunnel-capable host
+dry run: no command body was run and no device was contacted
+  would run: otto run cleanup
+  options:
+    CleanupOptions: product_logs=True, debug_logs=True, reset_impairments=True, remove_tunnels=True
+    ProjectOptions: demo_message='hello from demo'
+    RunOptions: demo_loud=False
+  lab: example_lab (2 hosts)
+```
+
+Take products off but keep the logs where they are:
+
+```bash
+otto --lab my_lab run uninstall --no-product-logs --no-debug-logs
+```
+
+Gather logs and fail if a product that declares logs has none:
+
+```bash
+otto --lab my_lab run get-logs --require-product-logs
+```
+
+Branch a script on the lab's install state ([Reading `status`](#reading-status)):
+
+```bash
+otto --lab my_lab run status
+case $? in
+  0) echo "installed" ;;
+  1) echo "uninstalled" ;;
+  2) otto --lab my_lab run install --ensure ;;
+esac
+```
+
+## Exit codes
+
+| Code | Meaning |
+| ---- | ------- |
+| `0` | Success. For `status`, every counted project is installed. A teardown that declined a step (kept something on purpose) also exits `0`. |
+| `1` | A step failed, or the run was refused. For `status`, every counted project is uninstalled. |
+| `2` | A usage error, such as an unknown flag. For `status`, the lab is partially installed. |
 
 ## The four surfaces, and the one override point
 
-The same seven behaviors are available in four places, and all four dispatch
+The same seven behaviors are available in four places, and all four go
 through the same code:
 
 | Surface | Looks like |
@@ -33,12 +170,12 @@ through the same code:
 
 ```{important}
 **A standalone instruction is never an override point.** A project customizes lab
-behavior by declaring the method on a registered `ProjectActions` subclass —
+behavior by declaring the method on a registered `ProjectActions` subclass,
 never by defining a standalone instruction of its own named `install`.
 ```
 
-A standalone instruction that tries to claim a project instruction's name — any
-of them, not only otto's seven — is refused at registration; see
+A standalone instruction that tries to take a project instruction's name (any
+of them, not only otto's seven) is refused at registration; see
 [The collision error](../../setup/project-instructions.md#the-collision-error).
 
 ## Zero effort: one project, one command
@@ -50,17 +187,17 @@ With products registered (see
 otto --lab my_lab run install
 ```
 
-That walk is:
+That walk goes like this:
 
 1. Otto takes every parsed project in dependency order from the run's context
    (`ctx.unscoped.ordered_projects`, one snapshot of what bootstrap computed;
-   {ref}`project-scope-python`), and skips each one that does not take part in
-   the run, saying why ({doc}`../projects`).
-2. Each project gets its `ProjectActions` — the subclass it registered, or otto's
-   default — constructed with that project and that project's *view* of the live
-   context.
-3. Each project's `install()` fans out across its **fleet of interest**:
-   `ctx.all_hosts()`, which leaves out the built-in `local` host, every Docker
+   {ref}`project-scope-python`). It skips each project that does not take part
+   in the run, and says why ({doc}`../projects`).
+2. Each project gets its `ProjectActions`: the subclass it registered, or
+   otto's default. It is built with that project and that project's *view* of
+   the live context.
+3. Each project's `install()` fans out across its **fleet of interest**,
+   `ctx.all_hosts()`. That leaves out the built-in `local` host, every Docker
    container the project owns nothing on, and every host outside the
    project's declared universe (see [The fleet of
    interest](#the-fleet-of-interest)). Hosts proceed in parallel.
@@ -68,33 +205,21 @@ That walk is:
    `install_order`), one wave at a time across all of its hosts
    ({ref}`install-waves`). Within a wave, a host installs the project's
    products in declaration order.
-5. The first project that will not install stops the walk.
+5. The first project that fails to install stops the walk.
 
-Because each project's walk is scoped to its own products, on a host shared by two projects one
-project's `install` never touches the other's products.
+Each project's walk covers only its own products, so on a host that two
+projects share, one project's `install` never touches the other's products.
 
-The other six follow the same shape:
-
-| Instruction | First-party flags (default) | Walk |
-| ----------- | ----------------- | ---- |
-| `install` | `--ensure` (off), `--recover-partial` (on, meaningful with `--ensure`; {ref}`what it does <recover-partial>`) | dependencies first, fail-fast |
-| `uninstall` | `--product-logs` (on), `--debug-logs` (on) | dependents first, best-effort |
-| `cleanup` | `--product-logs` (on), `--debug-logs` (on), `--reset-impairments` (on), `--remove-tunnels` (on) | dependents first, best-effort |
-| `get-logs` | `--product-logs` (on), `--debug-logs` (on), `--require-product-logs` (off) | order immaterial, best-effort |
-| `install-tools` | `--dev` (on), `--toolchain` (off) | dependencies first, fail-fast |
-| `uninstall-tools` | `--dev` (on), `--toolchain` (off) | dependents first, best-effort |
-| `status` | `--full` (off) | reads only; changes nothing |
-
-Every one of those is a `--flag / --no-flag` pair, as usual. A project adds its own
-flags to any of these by registering an options class, or by overriding the
-body — see [Your project's flags on a
-default](#your-projects-flags-on-a-default) — and `--help` shows the union across
-every configured project.
+A project adds its own flags to any of the seven by registering an options
+class, or by overriding the body; see [Your project's flags on a
+default](#your-projects-flags-on-a-default). `--help` shows the union across
+every project that takes part.
 
 `uninstall` takes products off and leaves dev tools installed (a loaded
 `otto_kmodcov` stays loaded). `uninstall-tools` is the other half on its own:
-each project's dev tools come off, products stay, and `--toolchain` also removes
-the host-global toolchain tools, even after a dev tool refused to go.
+each project's dev tools come off and products stay. With `--toolchain` it
+also removes the host-global toolchain tools, even after a dev tool refused to
+go.
 
 `uninstall` acts on every project in the run and every product each one has
 on its hosts. It has no option for one project or one product. To keep a
@@ -102,15 +227,15 @@ project's products on, switch that project off for the run with `-E`
 ({doc}`../projects`). `otto host <id> uninstall` narrows to one host, and
 takes every product on it off ({doc}`../host/index`).
 
-`cleanup` is strictly more than `uninstall`: each project also gives up its own dev
-tools, its products' coverage counters
-({ref}`the coverage lifecycle <cov-dir-lifecycle>`) and the files otto staged for
-them ({ref}`the staged-file lifecycle <staged-file-lifecycle>`), the host-global toolchain tools come off, and the lab's own leftovers go
-with them — netem impairments are reset and every otto tunnel is reaped. See
-[What `cleanup` takes off the lab](#what-cleanup-takes-off-the-lab) for what
-those last two do and do not touch, and `otto --lab my_lab -n run cleanup` to
-see every removal it would make, host by host ({ref}`dry-run-lab-verbs`). The
-order to take a lab down in is {ref}`teardown-recipe`.
+`cleanup` does everything `uninstall` does, and more. Each project also gives
+up its own dev tools, its products' coverage counters
+({ref}`the coverage lifecycle <cov-dir-lifecycle>`) and the files otto staged
+for them ({ref}`the staged-file lifecycle <staged-file-lifecycle>`). The
+host-global toolchain tools come off, and so do the lab's own leftovers:
+netem impairments are reset and every otto tunnel is removed. [What `cleanup`
+takes off the lab](#what-cleanup-takes-off-the-lab) says what those last two
+do and do not touch. The order to take a lab down in is
+{ref}`teardown-recipe`.
 
 (recover-partial)=
 
@@ -580,7 +705,7 @@ cross-project subclassing.
   infrastructure — impairments, and the tunnel reap last of all.
 
 Ordering beyond dependency order is not configurable, and the orchestrator
-itself is not overrideable: a project customizes by overriding its own actions.
+itself is not open to override: a project customizes by overriding its own actions.
 
 ### One command, every project's flags
 
@@ -759,3 +884,9 @@ The same report is a library call: `await otto.project.cleanliness()` returns
 one `CleanlinessItem` per row, grouped in `cleanup`'s own step order, plus the
 `overall` aggregate — in which a **dirty** row outranks an unreadable one.
 
+## See also
+
+- {doc}`index`: the `otto run` command and its options.
+- {doc}`taking-a-lab-down`: the order to run these commands in.
+- {doc}`../../setup/customizing-project-instructions`: override one of the seven.
+- {doc}`../dry-run`: what `--dry-run` shows for each command.

@@ -2,40 +2,114 @@
 
 *Reference.*
 
-How a command picks its lab, combines labs, and shows what a lab holds, and
-how to list the products and dev tools the projects declare.
+Name the lab a command runs against, combine several labs into one, and see
+what a lab holds before you run anything. For every root option, see
+{doc}`global-options`.
 
-Almost every command needs a lab. Name it with `--lab`/`-l`, or set `OTTO_LAB`
-once and leave it out of the command line.
+## Naming the lab
+
+Almost every command needs a lab. Name it with `--lab` (`-l`) before the
+subcommand:
+
+```console
+$ otto --lab example_lab host local exec "echo hi"
+```
+
+To stop typing it, set `OTTO_LAB` once in your shell. The flag still wins
+when you give both:
+
+```console
+$ export OTTO_LAB=example_lab
+$ otto --list-hosts
+
+• example-device
+• local
+
+$ otto --lab other_lab --list-hosts
+```
+
+A command that needs a lab and gets none stops with a usage error (exit code
+2):
+
+```console
+$ otto host local exec uptime
+Error: Missing option '--lab' / '-l' (env var: 'OTTO_LAB'). See otto --list-labs.
+```
+
+A lab that no source declares stops with exit code 1 and names the sources
+that were asked:
+
+```console
+$ otto --lab nosuch --list-hosts
+error: Lab 'nosuch' is not declared by any configured source (acme/json#1). A
+lab exists only once a 'labs' table entry (or a backend's list_labs) declares
+it.
+  acme/json#1: Lab 'nosuch' is neither declared in a 'labs' table nor matched by
+any element's 'labs' patterns in:
+  /work/acme/lab_data
+```
 
 (combining-labs)=
 
 ## Combining labs with `+`
 
-Combine lab names with `+` to merge them:
+Combine lab names with `+` to merge them into one lab for the run:
 
-```bash
-otto --lab lab_a+lab_b test TestDevice
+```console
+$ otto --lab lab_a+lab_b test TestDevice
 ```
 
-Hosts from all labs are merged into a single lab named `lab_a+lab_b`.  [If two
-labs define the same host ID, the later lab's definition
-wins](../configuration/lab/inventory-references.md#when-two-declarations-are-one-machine).
-`+` is the same operator the `Lab` objects themselves use to merge.
+The hosts of every named lab are merged into a single lab named
+`lab_a+lab_b`. [If two labs define the same host ID, the later lab's
+definition wins](../configuration/lab/inventory-references.md#when-two-declarations-are-one-machine).
+`+` is the same operator `Lab` objects use to merge in Python.
+
+Repeating `--lab` adds more labs, so `--lab a+b --lab c` selects `a`, `b` and
+`c`. `OTTO_LAB` takes the same `+` syntax. An empty name is a usage error:
+
+```console
+$ otto --lab a++b --list-hosts
+Usage: otto [OPTIONS] COMMAND [ARGS]...
+Try 'otto -h' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ Invalid value for '--lab' / '-l' (env var: 'OTTO_LAB'): Invalid lab          │
+│ selection 'a++b': empty lab name (names are combined with '+'). Expected     │
+│ LAB[+LAB...]                                                                 │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
 
 ## Inspecting what a lab holds
 
-```bash
-otto --lab my_lab --list-labs      # list the labs each project applies to
-otto --lab my_lab --list-hosts     # list host IDs in the loaded lab
-otto --lab my_lab --show-lab       # the lab as a tree; --lab-depth 1 shows host ids only
+Three root options answer "what is in this lab?" without contacting any host:
+
+| Option | Needs `--lab` | Prints |
+| --- | --- | --- |
+| `--list-labs` | no | The labs each project applies to |
+| `--list-hosts` | yes | The host IDs this run may target |
+| `--show-lab` | yes | The lab as a tree; `--lab-depth` limits how deep it opens |
+
+```console
+$ otto --list-labs
+ ╭──────────────────────────────── acme 0.1.0 ────────────────────────────────╮
+ │                                                                            │
+ │ • example_lab                                                              │
+ │                                                                            │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+$ otto --lab example_lab --list-hosts
+
+• example-device
+• local
+
 ```
 
-`--list-hosts` needs `--lab`. Both listings show only the hosts this run may
-target: a lab host no declared project targets is left out of `--list-hosts` and
-of the `--show-lab` tree, along with every link that touches it
-({ref}`project-scope` says what is targetable). `--show-lab` draws the lab as a
-tree, contacting no host:
+Both host listings show only the hosts this run may target: a lab host that no
+declared project targets is left out of `--list-hosts` and of the `--show-lab`
+tree, along with every link that touches it ({ref}`project-scope` says what is
+targetable).
+
+`--show-lab` draws each host with its kind, its address, the transports otto
+uses to reach it and the products it carries, then the links among hosts:
 
 ```text
 ╭─────────────────────────────────────────╮
@@ -54,9 +128,21 @@ tree, contacting no host:
 ╰─────────────────────────────────────────╯
 ```
 
+`--lab-depth 1` shows only host IDs and kinds, `--lab-depth 2` adds each
+host's details and the links, and `0` (the default) opens everything:
+
+```console
+$ otto --lab example_lab --show-lab --lab-depth 1
+╭──────────────────────────────╮
+│ lab example_lab              │
+│ ├── example-device  UnixHost │
+│ └── local  LocalHost         │
+╰──────────────────────────────╯
+```
+
 Every lab also holds `local`, the built-in host for the machine otto runs on;
-commands address it by its ID, `local`. A hop host is reached first, on the way to the
-host behind it.
+commands address it by its ID, `local`. A host shown `(via <hop>)` is reached
+through that hop host first.
 
 (listing-labs)=
 
@@ -129,9 +215,17 @@ Without `--lab` the table is what the projects **declare** — one row per
 the entry's host selector under `match` (`any host` when it has none) and its
 `install_dir` last when some entry sets one:
 
-```bash
-otto --list-products
+```console
+$ otto --list-products
+no lab selected, showing every project; -l <lab> narrows
+                                  products
+╭──────┬──────┬──────┬─────────┬──────────────┬─────────┬───────┬──────────╮
+│ name │ kind │ wave │ variant │ instrumented │ project │ match │ artifact │
+├──────┼──────┼──────┼─────────┼──────────────┼─────────┼───────┼──────────┤
+╰──────┴──────┴──────┴─────────┴──────────────┴─────────┴───────┴──────────╯
 ```
+
+That project declares no products yet, so the table is empty.
 
 A project that also registers a code provider
 ({func}`~otto.host.product.register_product_provider`) gets one line after the
@@ -148,8 +242,8 @@ appears only when some entry in the table sets one. A product a provider built s
 `code (<ClassName>)` as its kind. Whatever was left out is listed after the
 table with its reason:
 
-```bash
-otto --lab my_lab --list-products
+```console
+$ otto --lab my_lab --list-products
 ```
 
 ```text
@@ -195,3 +289,11 @@ machine: the projects' settings, the lab's data, the artifacts' bytes. Neither
 opens a connection, runs a command, or needs the bed to be up. What is
 installed *right now* is `otto run status`'s question
 ({doc}`run/defaults`), and the counters are `otto cov`'s.
+
+## See also
+
+- {doc}`global-options`: every root option, including the listings.
+- {doc}`projects`: how the loaded labs decide which projects take part.
+- {doc}`../configuration/lab/project-scope`: declaring the labs and hosts a
+  project targets.
+- {doc}`dry-run`: the install plan, wave by wave.

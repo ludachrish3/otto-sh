@@ -32,7 +32,10 @@ PAGES: dict[str, tuple[str, str]] = {
     ),
     "settings-fields.md": (
         "configuration/settings.md",
-        "List of Python package directories to add to sys.path at startup.",
+        (
+            "Python package directories otto adds to sys.path at startup: where your "
+            "instruction modules, shared options and helper libraries live."
+        ),
     ),
     "minimal-lab.md": ("configuration/lab-config.md", "One lab, one element, one host:"),
     "lab-source.md": (

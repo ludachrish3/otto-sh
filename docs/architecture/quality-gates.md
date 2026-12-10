@@ -445,7 +445,7 @@ without touching the oracle, and the table is empty today. The release census
 in `tests/unit/test_lane_invariants.py` proves that every test pytest
 collects is selected by some stage of the release **or named in the owner's
 exemption list** beside its reason (the chaos rows and the cut sweep's
-nightly-only row are that list), so a lane
+nightly row are that list), so a lane
 cannot quietly fall out of the release, and an exemption the release runs
 anyway, or one that covers nothing, reddens too.
 

@@ -1,32 +1,48 @@
 # Overview
 
-otto is an asyncio test orchestrator: a CLI and a Python library that drive
-*labs* of remote hosts — Unix machines over SSH/Telnet, embedded targets over
-serial consoles, Docker containers — to deploy products, run commands and tests,
-and collect metrics and coverage. One process, one event loop; hosts
-are fanned out with asyncio, never threads.
+otto is an asyncio test orchestrator: a command-line tool and a Python
+library that drive *labs* of remote hosts (Unix machines over SSH or Telnet,
+embedded targets over serial consoles, Docker containers) to deploy products,
+run commands and tests, and collect metrics and coverage. Everything runs in
+one process on one event loop: otto fans work out across hosts with asyncio,
+never with threads.
 
-## The nine first-party commands
+This page is the map. It names the commands a user types, the layers of the
+package beneath them, and the places where otto enforces its boundaries.
+{doc}`lifecycle` then follows one invocation from start to finish.
 
-Everything a user does goes through one of nine first-party commands. Each is
-an ordinary entry in the CLI command registry — registered through the same
-public API a third-party command uses — and each links to the page
-explaining what it does once the shared machinery hands over control:
+## The first-party commands
 
-| Command | What it is |
-| --- | --- |
-| {doc}`otto run <subsystems/execution>` | Procedures: registered instructions with lab access |
-| {doc}`otto test <subsystems/execution>` | Verdicts: your pytest tests, chosen by name or marker |
-| {doc}`otto host <subsystems/hosts>` | Direct host verbs, synthesized from Python methods |
-| {doc}`otto monitor <subsystems/monitoring>` | Live metrics, dashboard, and replay |
-| {doc}`otto cov <subsystems/coverage/index>` | Cross-compiled gcov coverage reports |
-| {doc}`otto docker <subsystems/docker-hosts>` | Images and compose stacks on lab hosts |
-| {doc}`otto reservation <subsystems/reservations>` | The reservation gate, made inspectable |
-| {doc}`otto schema <subsystems/data-boundary>` | The data contracts, exported for editors |
-| {doc}`otto init <subsystems/bootstrap>` | Scaffold a new project; doctor an existing one |
+Everything a user does goes through one of fifteen first-party command
+groups. Each is an ordinary entry in the CLI command registry, registered by
+`otto.cli.builtin_commands` through the same public
+{func}`~otto.cli.registry.register_cli_command` call a third-party plugin
+uses, with a lazy `"module:attr"` loader so nothing is imported until the
+command is dispatched. Four of them (`init`, `env`, `cache` and `lab`)
+diagnose every project source and are registered with `scoped=False`; the
+rest are scoped to the projects the run selected.
 
-These first-party commands stand on shared machinery, and the machinery
-stands on a small set of foundations:
+| Command | What it does | Where it is explained |
+| --- | --- | --- |
+| `otto init` | Scaffold a new project, or check an existing one | {doc}`subsystems/bootstrap` |
+| `otto env` | Create and maintain the workspace's orchestration environment | {doc}`../cli/env/index` |
+| `otto cache` | Inspect, clear and prune otto's per-workspace caches | {doc}`subsystems/completion-cache` |
+| `otto lab` | Inspect what the lab sources make of their files | {doc}`../cli/lab/index` |
+| `otto inventory` | Inspect, export and diff the configured host inventory | {doc}`subsystems/data-boundary` |
+| `otto host` | Run commands and transfer files on lab hosts; verbs are generated from Python methods | {doc}`subsystems/hosts` |
+| `otto run` | Run a registered instruction (a procedure with lab access) | {doc}`subsystems/execution` |
+| `otto test` | Run pytest tests by name, by marker expression, or all of them | {doc}`subsystems/execution` |
+| `otto monitor` | Collect live metrics, serve the dashboard, replay a recording | {doc}`subsystems/monitoring` |
+| `otto cov` | Generate coverage reports from `otto test --cov` output | {doc}`subsystems/coverage/index` |
+| `otto docker` | Build images and deploy compose stacks on lab hosts | {doc}`subsystems/docker-hosts` |
+| `otto link` | Inspect and impair the lab's static links | {doc}`subsystems/network` |
+| `otto tunnel` | Create, list and remove host-resident tunnels | {doc}`subsystems/network` |
+| `otto reservation` | Inspect and verify lab reservations | {doc}`subsystems/reservations` |
+| `otto schema` | Export JSON Schema for `lab.json`, `settings.toml`, reservations and the inventory | {doc}`subsystems/data-boundary` |
+
+The diagram below shows how the commands stand on shared machinery, and the
+machinery on a small set of foundations. It draws nine of the commands; the
+other six sit in the same layer.
 
 ```{graphviz}
 digraph bigpicture {
@@ -67,13 +83,13 @@ digraph bigpicture {
 }
 ```
 
-Read {doc}`lifecycle` for the shared path every invocation walks —
-bootstrap, dispatch, preamble, teardown — before its command takes over.
+Read {doc}`lifecycle` for the shared path every invocation walks
+(bootstrap, dispatch, preamble and teardown) before its command takes over.
 
 ## Layer map
 
 The package splits into four conceptual areas, and dependencies are meant to
-point downward — a lower area importing from a higher one is debt. The areas
+point downward: a lower area that imports from a higher one is debt. The areas
 are a way to read the package; they are not the layers tach enforces, which
 are finer ({doc}`quality-gates` describes them). The declared dependency
 graph has no import cycle, and tach refuses one: every file is in a tach
@@ -81,7 +97,7 @@ module, every module carries a role layer, and an import may reach only its
 own layer or those below it. {doc}`modules` draws the declared dependency
 graph from `tach.toml`, and says which layer a new module goes in.
 
-**Foundation** — small, dependency-light modules everything else builds on:
+**Foundation**: small modules with few dependencies, which everything else builds on.
 
 | Module | Responsibility |
 | --- | --- |
@@ -92,16 +108,19 @@ graph from `tach.toml`, and says which layer a new module goes in.
 | `otto.filesystem` | Network-filesystem detection (drives WAL-vs-DELETE and rotation choices) |
 | `otto.console`, `otto.params`, `otto.version` | Rich console singleton, options→CLI parameter expansion, version resolution |
 
-**Boundary** — where external data becomes trusted runtime objects:
+**Boundary**: where external data becomes trusted runtime objects.
 
 | Module | Responsibility |
 | --- | --- |
-| `otto.models` | The data-model facade: pydantic specs for lab.json, settings.toml, env vars, monitor records; the host specs live in `otto.host.specs` and are exported from `otto.host`; this package still exports `ToolchainSpec` and the eight option specs |
+| `otto.models` | The data-model facade: pydantic specs for lab.json, settings.toml, env vars, monitor records; the host specs live in `otto.host.specs` and are exported from `otto.host`; this package still exports `ToolchainSpec` and the nine option specs (`SshOptionsSpec`, `TelnetOptionsSpec`, `SftpOptionsSpec`, `ScpOptionsSpec`, `FtpOptionsSpec`, `TftpOptionsSpec`, `NcOptionsSpec`, `SnmpOptionsSpec`, `RebootOptionsSpec`) |
 | `otto.labs` | The lab model and its loader (`labs/loader.py`, behind `otto.lab.Lab` and `otto.lab.load_lab`), the lab-repository (host source) protocol and the default JSON backend |
 | `otto.config` | Parsing otto's inputs: the environment and each project's `settings.toml` |
+| `otto.inventory` | The tool-agnostic host inventory beneath `lab.json` |
+| `otto.creds` | Credentials looked up by inventory key, from a pluggable store |
+| `otto.templating` | Jsonnet templates for labs and inventories |
 | {mod}`otto.lab` | The public lab and fleet API: load a lab, reach its hosts, walk the fleet of interest |
 
-**Domain** — the subsystems that do the actual work:
+**Domain**: the subsystems that do the work.
 
 | Package | Responsibility |
 | --- | --- |
@@ -111,14 +130,18 @@ graph from `tach.toml`, and says which layer a new module goes in.
 | `otto.coverage` | The embedded gcov pipeline: fetch, merge, render, report |
 | {mod}`otto.docker` | Image builds and compose lifecycles on parent hosts |
 | {mod}`otto.reservations` | The reservation gate and its pluggable backends |
+| `otto.link`, `otto.tunnel` | The static link model and its impairments; host-resident tunnels |
+| `otto.kmodcov` | The `otto_kmodcov` kernel-module coverage library, shipped in the wheel |
 
-**Application** — composition and the CLI edge:
+**Application**: composition and the command-line edge.
 
 | Module | Responsibility |
 | --- | --- |
 | {mod}`otto.bootstrap` | Two-phase composition root: discovery ({mod}`otto.config.project`'s), then contained user-code registration; the project accessors (`get_projects`, `get_env`, ...) read it |
 | {mod}`otto.context` | {class}`~otto.context.OttoContext`: the per-invocation runtime and host lifecycle scope; the public facade over `otto.run_context`, where otto's own code reads it |
 | `otto.fleet` | Internal: the active lab, its hosts and the fleet walks behind {mod}`otto.lab` |
+| `otto.session` | The decisions that prepare a run, shared by the CLI and the library |
+| `otto.init`, `otto.env` | The libraries behind `otto init` and `otto env` |
 | `otto.cli` | The Typer app, the command registry, lazy dispatch, shell completion |
 
 Two support packages sit alongside: `otto.testing` (conformance helpers
@@ -127,8 +150,8 @@ implementations, conformance-verified in otto's own suite).
 
 ## Where the boundaries are enforced
 
-- **The CLI edge is lazy.** Importing `otto.cli` must never parse project
-  settings — a malformed `settings.toml` cannot brick `otto --help`. A bare
+- **The CLI edge is lazy.** Importing `otto.cli` never parses project
+  settings, so a malformed `settings.toml` cannot break `otto --help`. A bare
   `import otto` resolves its public names lazily (PEP 562), so library users
   pay only for what they touch.
 - **The data edge is validated.** Everything that enters from JSON, TOML, or

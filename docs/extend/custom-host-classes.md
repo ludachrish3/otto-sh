@@ -2,19 +2,41 @@
 
 *How-to guide.*
 
-Register a host class of your own, in Python, for a kind of host otto does not
-ship: its console prompts, its own lab fields and what its verbs promise. For
-bundles of lab-data defaults that need no code, see
-{doc}`../configuration/os-profiles`.
+Teach otto a kind of device it does not ship, in Python: its console prompts,
+lab fields of its own, its own `otto host` verbs and what its verbs promise.
+To bundle lab-data defaults that need no code, see
+{doc}`../configuration/os-profiles` instead.
 
-A **code profile** registers a host *class*: Python that changes how otto
-talks to a host, not just what the lab entry says about it.
+otto picks the class for each host from the host's `os_type`. Out of the box
+that is `unix`, `embedded`, `zephyr` or `busybox`. You can add a name of your
+own in two ways:
 
-## Code profiles
+- a **code profile** reuses an existing class and changes only its defaults
+  and console prompts;
+- a **host class** is a Python subclass that changes how otto talks to the
+  device, adds lab fields, or adds verbs.
 
-Call `register_os_profile()` from an init module listed in `settings.toml`:
+Both are registered from an `init` module: a module of your project that
+`.otto/settings.toml` lists under `init`, which otto imports before any lab
+data loads ({doc}`../configuration/settings`).
+
+## Choose a profile or a class
+
+| You need to | Use |
+| --- | --- |
+| Give an existing family new defaults (`os_version`, `filesystem`, `term`) | a data profile in `settings.toml` ({doc}`../configuration/os-profiles`) |
+| Give an existing family new console login prompts | a code profile, with `register_os_profile` |
+| Add lab fields, verbs or behaviour, or change what a family promises | a host class, with `register_host_class` |
+| Ship per-build variants of your own class | a code profile over your class ([below](#layer-profiles-over-your-class)) |
+
+## Register a code profile
+
+A code profile names an existing host class as its `base` and adds defaults and
+prompts on top. Call {func}`~otto.host.register_os_profile` from an init
+module:
 
 ```python
+# pylib/acme_otto/__init__.py
 from otto.host import register_os_profile
 
 register_os_profile(
@@ -26,192 +48,305 @@ register_os_profile(
 )
 ```
 
-`login_prompt` and `password_prompt` are what the `console` term's login
-waits for on this OS's serial console
-({ref}`console-term`); both are compiled at registration, so a bad regex
-fails the init module rather than a later connect. A profile carries none
-unless you pass them, even one based on `unix`; the built-in values are
-listed in {doc}`../configuration/os-profiles`.
+A host then selects it in lab data:
 
-Registration also checks each `defaults` key against what the `base` class
-accepts from lab data, so it imports that class if nothing has yet. The call
-can therefore be the first thing an init module does: the class's modules
-load whole, with everything they register, before the check reads them.
+```json
+{ "ip": "192.0.2.30", "os_type": "vendor-linux",
+  "creds": [{ "login": "admin", "password": "changeme" }] }
+```
 
-A code profile wins over a data table of the same name, whichever comes
-first (see {doc}`../configuration/os-profiles`), so an `[os_profiles]`
-table in `settings.toml` cannot patch a profile a library registers in code.
-Registering a name that is already taken raises
-{class}`~otto.registry.DuplicateRegistration`; to replace a library's
-profile, import the library in your own init module and call
-`register_os_profile(..., overwrite=True)` for that name afterwards, or
-register the variant under a new name.
+The arguments after the name are keyword-only, except `base`:
 
-## Custom host classes
+`base`
+: The name of a registered host class: `unix`, `embedded`, `zephyr`,
+  `busybox`, or one you registered.
 
-To ship a host subclass from an external project:
+`defaults`
+: Field values merged beneath each host's own fields; a host's `lab.json`
+  entry always wins. Each key is checked against what the base class accepts
+  from lab data, so a typo, or a field lab data cannot set such as `products`,
+  fails at registration. The check imports the base class if nothing has yet,
+  so the call can be the first line of an init module.
 
-1. Subclass `EmbeddedHost` or `UnixHost` (whichever family fits).
-2. Call `register_host_class(name, cls)` from an init module.  `os_type:
-   <name>` then resolves to the class's own profile with no extra config. It
-   registers no `os_type` profile: the class's profile is the lowest layer
-   ({doc}`../configuration/os-profiles`), so a code profile or a project's
-   data table of the same name replaces it. Pass
-   `profile=ProfileFields(...)` (from `otto.host`) to give it defaults or
-   console prompt patterns; without it the profile carries none — even over
-   `unix` — so a `UnixHost` subclass whose hosts log in over the `console`
-   term passes
-   `profile=ProfileFields(login_prompt=..., password_prompt=...)`.
-   Every argument after the class is keyword-only, and registering a name
-   that is already taken raises {class}`~otto.registry.DuplicateRegistration`
-   unless you pass `overwrite=True`.
+`login_prompt`, `password_prompt`
+: Regular expressions the `console` term's login waits for on this OS's serial
+  console ({ref}`console-term`). Both are compiled at registration, so a bad
+  pattern fails the init module rather than a later connection. A profile has
+  no prompts unless you pass them, even one based on `unix`; the built-in
+  values are listed in {doc}`../configuration/os-profiles`.
+
+`overwrite`
+: Registering a name that is already taken raises
+  {class}`~otto.registry.DuplicateRegistration`. Pass `overwrite=True` to
+  replace it deliberately. Shadowing a built-in name logs a warning.
+
+A code profile wins over a project's `[os_profiles]` data table of the same
+name, whichever loads first, so a data table cannot patch a profile that a
+library registers in code. To replace a library's profile, import the library
+in your own init module and then call `register_os_profile(..., overwrite=True)`
+for that name, or register your variant under a new name.
+
+## Write a host class
+
+### A complete example
+
+These init modules add an Acme gateway: a Linux box with a vendor `acmectl`
+tool, a `fan_profile` field in lab data, its own login prompt, and an
+`otto host <id> set-fans` verb.
 
 ```python
-from dataclasses import dataclass, field
-from otto.host import EmbeddedHost, register_host_class
-from otto.host.command_frame import ZephyrFrame
+# pylib/acme_otto/hosts.py
+from dataclasses import dataclass
+from typing import Annotated, Literal
+
+from otto.host import (
+    ProfileFields,
+    UnixHost,
+    UnixHostSpec,
+    is_dry_run,
+    register_host_class,
+)
+from otto.result import Result
+from otto.utils import Arg, Opt, Status, cli_exposed
+
+FanProfile = Literal["quiet", "balanced", "max"]
 
 
 @dataclass(slots=True, kw_only=True)
-class MyRtosHost(EmbeddedHost):
-    """Custom RTOS host with project-specific defaults."""
+class AcmeGatewayHost(UnixHost):
+    """An Acme gateway: Linux, with the vendor `acmectl` tool for its fans."""
 
-    os_type: str = "my-rtos"
-    os_name: str | None = "MyRTOS"
-    command_frame: ZephyrFrame = field(default_factory=ZephyrFrame)
+    os_name: str | None = "AcmeOS"
+    fan_profile: str = "balanced"
+
+    @cli_exposed(help_="Set the gateway's fan profile.", dry_run_preview=True)
+    async def set_fans(
+        self,
+        profile: Annotated[FanProfile, Arg(help="quiet, balanced or max.")],
+        *,
+        persist: Annotated[bool, Opt(help="Keep the profile across reboots.")] = False,
+        timeout: Annotated[float, Opt(help="Seconds to wait for the CLI.", min=0.0)] = 10.0,
+    ) -> Result:
+        """Apply *profile* with ``acmectl``; *persist* writes it to flash."""
+        cmd = f"acmectl fans set {profile}" + (" --persist" if persist else "")
+        if is_dry_run():
+            return Result(status=Status.NotRun, msg=f"[DRY RUN] would run: {cmd}")
+        return (await self.run(cmd, sudo=True, timeout=timeout)).only
 
 
-register_host_class("my-rtos", MyRtosHost)
+class AcmeGatewaySpec(UnixHostSpec):
+    fan_profile: FanProfile = "balanced"
+
+
+register_host_class(
+    "acme-gateway",
+    AcmeGatewayHost,
+    spec=AcmeGatewaySpec,
+    profile=ProfileFields(
+        login_prompt=r"(?i)acme login: ?$",
+        password_prompt=r"(?i)password: ?$",
+    ),
+)
 ```
 
-`kw_only=True` is what keeps the constructor the shape every otto host has:
-every field by keyword, `MyRtosHost(ip=..., element=...)`.  Without it your
-three overrides join a positional signature, taking `ip`, `os_type`,
-`os_name` and `command_frame` in order, which no otto host has.
+```python
+# pylib/acme_otto/__init__.py
+from . import hosts, rtos  # noqa: F401  (importing them registers the classes)
+```
 
-To change how your class runs an `exec`'s command, override `_run_exec`;
-the default implementation hands the command to `_exec_on_manager`.
-Such an override also has a keyword to pass on, so that otto's own commands
-stay free of aliases ({ref}`the _run_exec contract <run-exec-owned>`).
+```toml
+# .otto/settings.toml
+libs = ["pylib"]
+init = ["acme_otto"]
+```
 
-If a docker container can run on a host of your class, the container's
-`exec` reaches your class as one command to run, and the container expects
-that command's log lines on its own log, not on yours
-({ref}`docker-exec-logging`). Who the lines belong to travels with the call,
-in the `exec_input` argument your `_run_exec` receives. If your class does
-not override `_run_exec`, or your override passes `exec_input` on unchanged
-to the base class's `_run_exec` (or to `_exec_on_manager`), the lines reach
-the container and you have nothing to do. If it runs the command by its own
-means and logs it itself, the command and its output are logged as your
-host's. The same holds if
-your class overrides `exec` itself: your override is called with the
-`docker exec` line, as it would be for a command of your host's own, and
-logs it as your host's.
+```json
+{
+  "name": "gw", "labs": ["bench"],
+  "hosts": [{ "ip": "192.0.2.20", "os_type": "acme-gateway", "fan_profile": "quiet",
+              "creds": [{ "login": "admin", "password": "changeme" }] }]
+}
+```
 
-Your class must also declare a `capabilities`
-({class}`~otto.host.capability_grid.HostCapabilities`) saying what its verbs
-promise for `user=`, `sudo=`, `expects=`, progress and session identity —
-`register_host_class` refuses a class that does not.  Subclassing
-`EmbeddedHost` or `UnixHost` inherits theirs; redeclare only where yours
-differs.
+The new verb appears only on hosts of this class:
 
-`sudo` and `expects` are each an {class}`~otto.host.capability_grid.OptionSupport`:
-`OptionSupport.honoured()`, or `OptionSupport.refused(limitation=...)` with the
-{class}`~otto.host.limitation.Limitation` (kind `device`, with its
-measurement) that says why the device cannot do it.  `user_refusal` is that
-limitation for `user=`, set exactly when `run_user` or `exec_user` is
-`refused`, `None` otherwise.  `run` and `exec` then refuse a declared option
-for you, above their dry-run arm, with
-{class}`~otto.host.errors.UnsupportedOptionError` (a `NotImplementedError`)
-naming the option, the host and the limitation's reason; the command contract
-pages list each declared refusal as an exception ({doc}`../command-contracts/index`).
-`EmbeddedHost`'s refusals of `sudo=` and `user=` are measured on Zephyr's
-shell: a family for another RTOS redeclares them with its own measurement, as
-below, even where the answer is the same.
+```console
+$ otto --lab bench host gw --help
+...
+│ set-fans                 Set the gateway's fan profile.                              │
+╰──────────────────────────────────────────────────────────────────────────────────────╯
+$ otto --lab bench -n host gw set-fans max --persist
+[DRY RUN] would run: acmectl fans set max --persist
+```
+
+How the method's signature becomes the verb's arguments, and how to write its
+help, is in {doc}`cli-exposed-verbs`. What the dry-run branch is for is in
+{doc}`dry-run-contract`. The `rtos` module is the second example on this page,
+in [Declare what your verbs promise](#declare-what-your-verbs-promise).
+
+### What each part does
+
+`@dataclass(slots=True, kw_only=True)`
+: otto's host classes are dataclasses whose fields are all keyword-only, so
+  every host is built as `AcmeGatewayHost(ip=..., element=...)`. `kw_only=True`
+  keeps your class that shape. Without it, the fields you declare join a
+  positional signature, which no otto host has.
+
+The base class
+: Subclass {class}`~otto.host.UnixHost` for a host with a POSIX shell over SSH
+  or Telnet, or {class}`~otto.host.EmbeddedHost` for an RTOS or bare-metal
+  target over Telnet or a serial console ({doc}`extending-embedded`). You
+  inherit every field, verb and capability of the family.
+
+The spec
+: A {class}`~otto.host.HostSpec` subclass validates the `lab.json` entry and
+  refuses any key it does not declare. A class that adds a field needs one
+  ([Add lab fields of your own](#add-lab-fields-of-your-own)).
+
+`register_host_class(name, cls, *, spec=None, profile=None, overwrite=False)`
+: Makes `os_type: <name>` select the class. Every argument after the class is
+  keyword-only.
+
+`profile=ProfileFields(...)`
+: The class's own defaults (`defaults=`) and console prompts (`login_prompt=`,
+  `password_prompt=`). Without it the class has none, even over `unix`, so a
+  `UnixHost` subclass whose hosts log in over the `console` term passes its
+  prompts here. This profile is the lowest layer: a code profile or a project's
+  data table of the same name replaces it ({doc}`../configuration/os-profiles`).
+  Registering a class registers no code profile.
+
+### What registration checks
+
+`register_host_class` refuses a class, with a `ValueError` naming the problem,
+when:
+
+- the class is not a {class}`~otto.host.RemoteHost` subclass;
+- it declares no `capabilities` ([Declare what your verbs promise](#declare-what-your-verbs-promise));
+- `spec=` is given but is not a `HostSpec` subclass, or is left out and no
+  registered ancestor has a spec;
+- `profile` defaults a field the spec does not accept, or holds a prompt that is
+  not a valid regular expression;
+- the class and its spec do not cover each other: a field on one and not on the
+  other.
+
+A name that is already taken raises {class}`~otto.registry.DuplicateRegistration`
+unless you pass `overwrite=True`; overriding a built-in name logs a warning. A
+class given as a {class}`~otto.registry.Ref` (`"module:Class"`) needs `spec=`,
+and is checked at its first lookup instead of at registration.
+
+For example, a field the spec forgot:
+
+```text
+ValueError: register_host_class('bad'): Bad and GadgetSpec do not cover each other:
+Bad.extra is neither a GadgetSpec field nor marked RuntimeOnly; declare it on the
+spec, or mark it field(metadata={'otto': RuntimeOnly(reason=...)})
+```
+
+## Declare what your verbs promise
+
+Every registered class carries a `capabilities` class attribute, a
+{class}`~otto.host.HostCapabilities` that states what its `run`, `exec`, `put`
+and `get` do with `user=`, `sudo=` and `expects=`, whether its transfers report
+progress, and where a session's identity comes from. otto publishes it on
+{doc}`../cli/host/families`, and the conformance check probes your class
+against it. A subclass of `UnixHost` or `EmbeddedHost` inherits its family's
+declaration; redeclare it only where your device differs.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `run_user`, `exec_user`, `put_user`, `get_user` | {class}`~otto.host.UserSupport` | How each verb answers `user=`: `authenticate`, `chown`, `switch`, `ignored` or `refused` |
+| `show_progress` | `bool` | Whether this family's own transfer leg reports progress |
+| `session_identity` | {class}`~otto.host.SessionIdentity` | `as_user_scoped`, `bound_at_open` or `none` |
+| `sudo`, `expects` | {class}`~otto.host.OptionSupport` | `OptionSupport.honoured()`, or `OptionSupport.refused(limitation=...)` |
+| `user_refusal` | `Limitation` or `None` | Why `user=` is refused; set exactly when `run_user` or `exec_user` is `refused` |
+| `transfer_family` | `str` | The transfer-backend family the host offers, such as `"unix"` or `"embedded"` |
+| `transfer` | `str` | What moves the bytes when no registered backend does; set exactly one of this and `transfer_family` |
+| `note` | `str` | One sentence of caveats, published beside your row |
+
+What each value means is on {doc}`../cli/host/families`.
+
+A refused option carries a {class}`~otto.host.limitation.Limitation` of kind
+`"device"` that says why the device cannot do it and what you measured.
+`HostCapabilities` refuses any other kind, because a gap otto could close is a
+bug, not a limitation. `run` and `exec` then refuse that option for you, before
+their dry-run branch, with {class}`~otto.host.errors.UnsupportedOptionError`
+(a `NotImplementedError`) naming the option, the host and your reason. The
+command contract pages list each declared refusal as an exception
+({doc}`../command-contracts/index`).
+
+`EmbeddedHost`'s refusals of `sudo=` and `user=` were measured on Zephyr's
+shell. A family for another RTOS redeclares them with its own measurement, even
+where the answer is the same:
 
 ```python
+# pylib/acme_otto/rtos.py
 import dataclasses
+from dataclasses import dataclass, field
 
-from otto.host import EmbeddedHost, OptionSupport
+from otto.host import EmbeddedHost, OptionSupport, ZephyrFrame, register_host_class
 from otto.host.limitation import Limitation
 
 NO_SUDO = Limitation(
     kind="device",
     affects="`sudo=` on `run` and `exec`",
-    reason="The RTOS shell has no privilege levels.",
-    measured_on=["2026-11-18, my-rtos 1.2: `sudo` answers `command not found`"],
+    reason="The Acme RTOS shell has no privilege levels.",
+    measured_on=["2026-11-18, acme-rtos 1.2: `sudo` answers `command not found`"],
+)
+NO_USERS = Limitation(
+    kind="device",
+    affects="`user=` on `run` and `exec`",
+    reason="The Acme RTOS shell has a single, built-in identity.",
+    measured_on=["2026-11-18, acme-rtos 1.2: the shell has no `login` or `su`"],
 )
 
 
-class MyRtosHost(EmbeddedHost):
+@dataclass(slots=True, kw_only=True)
+class AcmeRtosHost(EmbeddedHost):
+    """An Acme RTOS board: a Zephyr-like shell, without users or privileges."""
+
     capabilities = dataclasses.replace(
-        EmbeddedHost.capabilities, sudo=OptionSupport.refused(limitation=NO_SUDO)
+        EmbeddedHost.capabilities,
+        sudo=OptionSupport.refused(limitation=NO_SUDO),
+        user_refusal=NO_USERS,
     )
+    os_type: str = "acme-rtos"
+    os_name: str | None = "AcmeRTOS"
+    command_frame: "ZephyrFrame | None" = field(default_factory=ZephyrFrame)
+
+
+register_host_class("acme-rtos", AcmeRtosHost)
 ```
 
-`ZephyrHost` in `otto.host.embedded_host` is the in-tree worked example — it
-re-declares `os_type`, `os_name`, and `command_frame` as class-level field
-defaults and is registered under `"zephyr"` at module load.
+`AcmeRtosHost` adds no field, so it needs no spec of its own: it inherits
+`EmbeddedHost`'s. Asking it for `sudo=` fails before anything is sent:
 
-(own-commands-in-an-override)=
-
-### Keep otto's own commands alias-free in an override
-
-otto types its own commands so that no alias of the host's shell reaches them
-({ref}`otto-own-exec`).
-
-A class that overrides `exec` or `run` still receives otto's own commands,
-through that override. To keep them free of aliases, declare a keyword-only
-`_own: bool = False` and pass it on to `super()`. An override of `run` does
-it the same way as this override of `exec`:
-
-```python
-from otto.host import UnixHost
-
-
-class AuditedHost(UnixHost):
-    async def exec(self, cmd, *, _own: bool = False, **options):
-        self.metadata.setdefault("commands", []).append(cmd)
-        return await super().exec(cmd, _own=_own, **options)
+```console
+$ otto --lab bench host mote exec --sudo "reboot"
+host 'mote' does not support 'exec': mote: sudo= is not supported on this host: The Acme
+RTOS shell has no privilege levels.
 ```
 
-Naming `_own` is what counts: a `**options` alone, which would carry it on,
-is not. An override that does not name it gets otto's commands without the
-protection, typed as your own commands are, with your aliases. That is the
-overriding class's choice.
+`ZephyrHost` in `otto.host` is the in-tree worked example of a registered
+embedded class: it re-declares `os_type`, `os_name` and `command_frame` as
+field defaults and is registered under `"zephyr"` when its module loads. It is
+final, so subclass `EmbeddedHost` rather than `ZephyrHost`.
 
-`_own` is all that a class overriding `exec` or `run` needs. The keyword
-`owned` concerns only an override of `_run_exec`
-({ref}`the _run_exec contract <run-exec-owned>`). `_own` is not an option of
-`otto host <id> exec`.
+## Add lab fields of your own
 
-### An `open_session` override owns its name rule
+A `lab.json` entry reaches your class through its spec, a
+{class}`~otto.host.HostSpec` subclass that validates the entry and refuses any
+key it does not declare. When you leave out `spec=`, `register_host_class` uses
+the spec of the nearest registered ancestor: {class}`~otto.host.UnixHostSpec`
+under `UnixHost`, and {class}`~otto.host.EmbeddedHostSpec` under `EmbeddedHost`
+and `ZephyrHost`. A class that only changes inherited defaults needs no spec.
+A direct {class}`~otto.host.RemoteHost` subclass has no registered ancestor, so
+`register_host_class` refuses it without `spec=`, whatever its fields.
 
-The base `open_session` refuses a name a live session holds. An override that
-calls `super().open_session(...)` keeps that rule. One that builds its
-sessions without calling the base owns the rule itself: nothing of otto's
-checks a name it never sees.
-
-### Fields of your own need a `HostSpec`
-
-A `lab.json` entry reaches your class through a boundary spec, a
-{class}`~otto.host.HostSpec` subclass that validates the entry and
-refuses any key it does not declare.  `register_host_class` takes it as
-`spec=`.  Left out, it is the spec registered for the nearest registered
-ancestor — {class}`~otto.host.UnixHostSpec` under `UnixHost`,
-{class}`~otto.host.EmbeddedHostSpec` under `EmbeddedHost` and
-`ZephyrHost` — so a class that only re-declares inherited fields, like
-`MyRtosHost` above, needs none.
-
-A class that **adds** a field needs its own spec: subclass the inherited one
-and declare the field there too.  The class and its spec must cover each
-other: `register_host_class` refuses a class field the spec lacks, and a spec
-field the class lacks, naming each — at registration (with `spec=` left out,
-the inherited spec is checked then too), or at the first lookup for a class
-given by `Ref`.  It also refuses a constructor parameter with no default that
-nothing supplies: make it a required spec field, or give it a default.  How
-each spec field reaches the constructor is its field kind, declared beside it;
-{mod}`otto.host.construction` lists the kinds.
+A class that **adds** a field needs its own spec. Subclass the inherited spec
+and declare the field there too. The class and its spec must cover each other:
+registration refuses a class field the spec lacks and a spec field the class
+lacks, naming each. It also refuses a constructor parameter with no default
+that nothing supplies: make it a required spec field, or give it a default.
 
 ```python
 from dataclasses import dataclass
@@ -236,47 +371,31 @@ class GadgetSpec(UnixHostSpec):
 register_host_class("gadget", GadgetHost, spec=GadgetSpec)
 ```
 
-The spec has no `to_host`.  The stock builder,
-{meth}`~otto.host.HostSpec.build_kwargs`, walks its fields by kind: `widget`
-reaches `GadgetHost` as the entry wrote it, and `buffer_bytes`, written in
-KiB, reaches it in bytes.  A field the entry leaves out is not passed, so the
-class's own default applies.
+The spec needs no `to_host`. The stock builder,
+{meth}`~otto.host.HostSpec.build_kwargs`, walks the spec's fields by their
+**kind**: `widget` reaches `GadgetHost` as the entry wrote it, and
+`buffer_bytes`, written in KiB, reaches it in bytes. A field the entry leaves
+out is not passed, so the class's own default applies. The kinds, all
+importable from `otto.host`, are:
 
-- A plain field needs a class field and a spec field of the same name.
-- A converted field adds `Convert(fn)`: `fn(value, build)` returns the
-  constructor argument, or {data}`~otto.host.Omit` to pass none.  The
-  field's type constrains its input — here `PositiveInt` refuses `0` before
-  the conversion runs — so the conversion never checks it, and `otto init`'s
-  doctor reports a bad value like any other.
-- A check that needs the entry's context overrides `check_in` (below).
-- Override `to_host` for construction that is not keyword arguments, or to
-  act on the built host before it leaves the factory; build through
-  `build_kwargs` either way.
+| Kind | Declared as | What reaches the constructor |
+| --- | --- | --- |
+| `Pass` (the default) | a plain spec field | the entry's value under the same name, when the entry sets it |
+| `Convert(fn)` | `Annotated[T, Convert(fn)]` on the spec | `fn(value, build)` when the entry sets it; return {data}`~otto.host.Omit` to pass nothing |
+| `Resolve(fn=...)` | `Annotated[T, Resolve(fn=...)]` on the spec | `fn(build)`, always, whether or not the entry sets it |
+| `Consume(reason)` | `Annotated[T, Consume("...")]` on the spec | nothing: the field is validated and used before construction |
+| `RuntimeOnly(reason=...)` | `field(metadata={"otto": RuntimeOnly(...)})` on the class | a class field no spec field supplies |
 
-Here a bench variant marks each host it builds with the address it was built
-for:
+The field's type constrains its input, so a conversion never needs to check it.
+Here `PositiveInt` refuses `0` before the conversion runs, and `otto init`'s
+doctor reports the bad value like any other. {mod}`otto.host.construction`
+describes each kind in full.
 
-```python
-class BenchGadgetSpec(GadgetSpec):
-    def to_host(self, *, ready):
-        kw = self.build_kwargs(ready)
-        host = ready.cls(**kw)
-        host.metadata["bench"] = kw["ip"]
-        return host
-```
+### Fields your code fills in
 
-`ready` is the readiness record {meth}`~otto.host.HostSpec.validate_in`
-issued for this spec, and it names the class to build.  `build_kwargs`
-consumes it, so an override builds once per record and reads what it needs
-from the arguments `build_kwargs` returned, never from `self` afterwards.
-Under `create_host_from_dict` the factory scopes the build, so an override
-keeps the data profile's console prompts; a host built by hand through
-`host_context` gets them only from the stock `to_host`.
-
-A constructor field that no lab entry supplies — your code fills it in after
-construction — stays off the spec and says why on the class, with
-{class}`~otto.host.construction.RuntimeOnly` (from `otto.host`). Here a
-subclass of `GadgetHost` above adds one:
+A constructor field that no lab entry supplies, because your code fills it in
+after construction, stays off the spec and says why on the class with
+{class}`~otto.host.construction.RuntimeOnly`:
 
 ```python
 from dataclasses import dataclass, field
@@ -292,9 +411,9 @@ class LoggedGadgetHost(GadgetHost):
 ```
 
 A class that sets an inherited field itself, as `field(init=False)` filled in
-`__post_init__`, takes no constructor argument for it, so its spec re-declares
-that field {class}`~otto.host.construction.Consume`: an entry may still carry
-it, and it is validated but never passed on:
+`__post_init__`, takes no constructor argument for it. Its spec re-declares that
+field as {class}`~otto.host.construction.Consume`, so an entry may still carry
+it and it is validated, but never passed on:
 
 ```python
 from typing import Annotated
@@ -311,17 +430,11 @@ class SelfCredHostSpec(UnixHostSpec):
     )
 ```
 
-A class with no registered ancestor — a direct
-{class}`~otto.host.remote_host.RemoteHost` subclass — has no spec to inherit,
-so `register_host_class` refuses it unless you pass `spec=`, whatever its
-fields.
-
-### Checking an entry in its context: `check_in`
+### Check an entry against its context
 
 A field validator sees the entry alone. A check that needs the entry's context
-— its element, its resolved profile, its host id, its preferences — goes in
-`check_in(self, ctx)`, where `ctx` is a {class}`~otto.host.HostContext`.
-Here a subclass of `GadgetSpec` above adds one:
+(its element, its resolved profile, its host id, its preferences) goes in
+`check_in(self, ctx)`, where `ctx` is a {class}`~otto.host.HostContext`:
 
 ```python
 class GuardedGadgetSpec(GadgetSpec):
@@ -331,37 +444,61 @@ class GuardedGadgetSpec(GadgetSpec):
             raise ValueError(f"widget {self.widget!r} is not one of {allowed}")
 ```
 
-{meth}`~otto.host.HostSpec.validate_in` calls `check_in` once, after the
-spec's structural checks and otto's own contextual checks pass. Raise any
-exception to refuse the entry: `validate_in` raises it as a
-{class}`~otto.host.HostValidationError` naming the host
-(`host 'lab1': check_in failed: ValueError: …`), and a
-`HostValidationError` you raise yourself passes through unchanged. `otto
-init`'s doctor, host listing and lab loading report that message, naming the
-host: the doctor as a problem, host listing as a recorded drop, and lab
-loading inside its own error.
+{meth}`~otto.host.HostSpec.validate_in` calls `check_in` once, after the spec's
+structural checks and otto's own contextual checks pass. Raise any exception to
+refuse the entry: `validate_in` raises it again as a
+{class}`~otto.host.HostValidationError` naming the host, and a
+`HostValidationError` you raise yourself passes through unchanged:
 
-### What you inherit, and what you may re-declare
+```text
+host 'dev': check_in failed: ValueError: widget 'cog' is not one of ['sprocket']
+```
 
-{class}`~otto.host.host.BaseHost` and {class}`~otto.host.remote_host.RemoteHost`
-are `@dataclass(kw_only=True)` bases, and each shared field — its type, its
-docstring, its default — is declared there exactly once.  `BaseHost` holds what
-all five families answer; `RemoteHost` holds what the networked families add.
-A subclass inherits the lot with its defaults already in place, whether it
-subclasses `EmbeddedHost`, `UnixHost`, or `RemoteHost`/`BaseHost` directly
-(a direct `BaseHost` subclass conforms but cannot be registered):
-there is nothing to copy, and no field you must re-declare to make it exist.
-The field-by-field reference is on {class}`~otto.host.host.BaseHost` and
-{class}`~otto.host.remote_host.RemoteHost` in the API pages.
+`otto init`'s doctor reports that message as a problem, host listing records it
+as a dropped host, and lab loading includes it in its own error.
 
-Re-declare a base field only to change its *value policy*: a different default,
-`init=False`, or "required here".  Do it keyword-only — either under a
-`kw_only=True` class as above, or as `field(kw_only=True, ...)` on that one
-line — so the override cannot shift the positional signature.  An override
-carries **no docstring**: the docstring lives with the field's one home.
+### Build the host yourself
 
-To change a class's default term, transfer or impairer, redeclare its list
-with the default first and leave the pin field alone. The first entry of the
+Override `to_host` for construction that is not keyword arguments, or to act on
+the built host before it leaves the factory. Build through `build_kwargs`
+either way. Here a bench variant marks each host it builds with its address:
+
+```python
+class BenchGadgetSpec(GadgetSpec):
+    def to_host(self, *, ready):
+        kw = self.build_kwargs(ready)
+        host = ready.cls(**kw)
+        host.metadata["bench"] = kw["ip"]
+        return host
+```
+
+`ready` is the readiness record `validate_in` issued for this spec, and it
+names the class to build. `build_kwargs` consumes it, so an override builds
+once per record and reads what it needs from the arguments `build_kwargs`
+returned, never from `self` afterwards. Under `create_host_from_dict` the
+factory scopes the build, so an override keeps the data profile's console
+prompts; a host built by hand through `host_context` gets them only from the
+stock `to_host`.
+
+## Change an inherited default
+
+{class}`~otto.host.BaseHost` and {class}`~otto.host.RemoteHost` are
+`@dataclass(kw_only=True)` bases, and each shared field (its type, its
+docstring, its default) is declared there once. `BaseHost` holds what every
+family answers; `RemoteHost` holds what the networked families add. A subclass
+inherits them all with their defaults in place, so there is no field you must
+re-declare. The field-by-field reference is on `BaseHost` and `RemoteHost` in
+the API pages. A direct `BaseHost` subclass can conform to the `Host` contract
+but cannot be registered.
+
+Re-declare a base field only to change its value policy: a different default,
+`init=False`, or "required here". Do it keyword-only, under a `kw_only=True`
+class or as `field(kw_only=True, ...)` on that one line, so the override cannot
+shift the positional signature. Leave the docstring off: it lives with the
+field's one home.
+
+To change a class's default term, transfer or impairer, redeclare its list with
+the default first and leave the pin field alone. The first entry of the
 class's list is its default:
 
 ```python
@@ -371,63 +508,142 @@ from otto.host import UnixHost
 
 
 @dataclass(slots=True, kw_only=True)
-class MyHost(UnixHost):
+class FtpFirstHost(UnixHost):
     valid_transfers: list[str] = field(default_factory=lambda: ["ftp", "scp"])
 ```
 
 A lab entry's or a caller's own list still wins over the class's
-({ref}`the selection rule <selection-rule>`). Do not redeclare `transfer: str = "ftp"` for this:
-a redeclared pin is a pin, exactly as if every caller had passed it, and a
-list written without `ftp` is then refused. The same holds for `term` and
-`impairer`.
+({ref}`the selection rule <selection-rule>`). Do not redeclare
+`transfer: str = "ftp"` for this: a redeclared pin is a pin, exactly as if every
+caller had passed it, and a list written without `ftp` is then refused. The
+same holds for `term` and `impairer`.
 
-### Migrating a subclass written before the bases became dataclasses
+## Override how commands run
 
-Three things moved when the bases became dataclasses:
+### Change how an `exec` runs
 
-- **Hosts are value-compared and unhashable.** The bases generate `__eq__`, so
-  `__hash__` is `None` on every host class, decorated or not.  A host can no
-  longer be a dict key or a set member — key on `host.id` instead.
-- **`element` is keyword-only on the embedded family.** It used to be the
-  second positional argument of `EmbeddedHost`; pass `element=` now.
-- **The `Host` protocol names three more members** — `as_user`,
-  `switch_user` and the `current_user` property.  They were always there on
-  `BaseHost`; now the contract says so, and
-  {func}`~otto.testing.assert_host_conforms` checks each by its shape:
-  `switch_user` must be an `async def`; `as_user` may not be a coroutine
-  function or an undecorated async generator, the two shapes `async with` can
-  never enter (an `@asynccontextmanager` method is the usual form); both must
-  accept the protocol's keywords; and `current_user` must be a property.
-  `BaseHost.as_user`'s refusal is an async context manager that raises
-  `NotImplementedError` on `__aenter__`, so a family that cannot switch
-  identity refuses at `async with host.as_user(...)`, not at the call.
-- **A host no longer defines `app_shell`.** An application shell is entered
-  as `async with MyApp(host, user=..., timeout=...)`: the shell opens its own
-  session through the host's `open_session`, so a custom host needs nothing
-  for it beyond a working `open_session`. Delete an `app_shell` override;
-  otto never calls a leftover one and the conformance check ignores it.
+To change how your class runs an `exec`'s command, override `_run_exec`. The
+default hands the command to `_exec_on_manager`. Such an override also has a
+keyword to pass on, so that otto's own commands stay free of aliases
+({ref}`the _run_exec contract <run-exec-owned>`).
 
-### Proving it
+If a docker container can run on a host of your class, the container's `exec`
+reaches your class as one command to run, and the container expects that
+command's log lines on its own log, not on yours ({ref}`docker-exec-logging`).
+Who the lines belong to travels with the call, in the `exec_input` argument
+your `_run_exec` receives:
+
+- If your class does not override `_run_exec`, or your override passes
+  `exec_input` on unchanged to the base class's `_run_exec` (or to
+  `_exec_on_manager`), the lines reach the container and you have nothing to
+  do.
+- If your override runs the command by its own means and logs it itself, the
+  command and its output are logged as your host's.
+- If your class overrides `exec` itself, your override is called with the
+  `docker exec` line, as it would be for a command of your host's own, and logs
+  it as your host's.
+
+(own-commands-in-an-override)=
+
+### Keep otto's own commands alias-free in an override
+
+otto types its own commands so that no alias of the host's shell reaches them
+({ref}`otto-own-exec`). A class that overrides `exec` or `run` still receives
+otto's own commands, through that override. To keep them free of aliases,
+declare a keyword-only `_own: bool = False` and pass it on to `super()`. An
+override of `run` does it the same way as this override of `exec`:
 
 ```python
+from otto.host import UnixHost
+
+
+class AuditedHost(UnixHost):
+    async def exec(self, cmd, *, _own: bool = False, **options):
+        self.metadata.setdefault("commands", []).append(cmd)
+        return await super().exec(cmd, _own=_own, **options)
+```
+
+Naming `_own` is what counts: a `**options` alone, which would carry it on, is
+not enough. An override that does not name it gets otto's commands without the
+protection, typed as your own commands are, with your aliases. That is the
+overriding class's choice.
+
+`_own` is all that a class overriding `exec` or `run` needs. The keyword
+`owned` concerns only an override of `_run_exec`
+({ref}`the _run_exec contract <run-exec-owned>`). `_own` is not an option of
+`otto host <id> exec`.
+
+### Override `open_session`
+
+The base `open_session` refuses a name a live session holds. An override that
+calls `super().open_session(...)` keeps that rule. One that builds its sessions
+without calling the base owns the rule itself: nothing of otto's checks a name
+it never sees.
+
+## Test your class
+
+Two helpers in `otto.testing` answer two different questions:
+
+```python
+import asyncio
+
 from otto.host import Element
 from otto.testing import assert_host_conforms, assert_host_registrable
 
-
-def test_my_rtos_host_conforms():
-    assert_host_conforms(
-        MyRtosHost, instance=MyRtosHost(ip="192.0.2.1", element=Element(name="dev"))
-    )
+from acme_otto.hosts import AcmeGatewayHost, AcmeGatewaySpec
+from acme_otto.rtos import AcmeRtosHost
 
 
-def test_my_rtos_host_registers():
-    assert_host_registrable(MyRtosHost)
+def test_gateway_conforms():
+    host = AcmeGatewayHost(ip="192.0.2.1", element=Element(name="dev"))
+    try:
+        assert_host_conforms(AcmeGatewayHost, instance=host)
+    finally:
+        asyncio.run(host.close())
+
+
+def test_gateway_registers():
+    assert_host_registrable(AcmeGatewayHost, spec=AcmeGatewaySpec)
+
+
+def test_rtos_registers():
+    assert_host_registrable(AcmeRtosHost)
 ```
 
+**Conformance** is whether a class keeps the `Host` contract.
+{func}`~otto.testing.assert_host_conforms` checks the call shapes otto depends
+on, read off the `Host` protocol itself, so a parameter added there is asked of
+your class rather than skipped. Given an `instance`, it also probes each verb
+against your `capabilities`:
+
+- a verb declared `refused` must raise `NotImplementedError` (on `run` and
+  `exec`, `UnsupportedOptionError`), and one declared anything else must not;
+- a `sudo` or `expects` declared refused must raise `UnsupportedOptionError` on
+  `run` and `exec`, live and under a dry run, before any command is sent; one
+  declared honoured must not be refused.
+
+The probes run inside a dry-run context, so nothing connects and no bytes move.
+Call the helper from a synchronous test, because the probes drive their own
+event loop, and close the `instance` afterwards: the helper leaves that to you.
+
+Your `capabilities` are read per **class**, while behaviour can depend on the
+**instance**. A class whose answer varies with a host's configuration conforms
+on one instance and reports a violation on another, both truthfully. Probe the
+configuration your declaration speaks for, and put the conditions in your
+`note`, so a reader of {doc}`../cli/host/families` sees them too.
+
+**Registrability** is whether `register_host_class` would accept the class: a
+`RemoteHost` subclass that declares `capabilities`, with a spec it can resolve.
+Any {class}`~otto.host.BaseHost` can conform (`LocalHost` and
+`DockerContainerHost` do), yet neither of those can be registered.
+{func}`~otto.testing.assert_host_registrable` runs `register_host_class`'s own
+checks and registers nothing; pass it the same `spec=` you pass to
+`register_host_class`. The checks include field coverage, so a field your class
+adds and your spec forgets fails here, not at load.
+
 To build a host in a test without the factory, validate the entry in its
-context with {func}`~otto.host.host_context` and build from the record
-that issues; `create_host_from_dict` is the same route plus the product
-providers:
+context with {func}`~otto.host.host_context` and build from the record that
+issues. `create_host_from_dict` is the same route plus the product providers:
 
 ```python
 from otto.host import Element, host_context
@@ -442,50 +658,18 @@ def test_a_gadget_converts_its_buffer():
     assert host.buffer_bytes == 2048
 ```
 
-{func}`~otto.testing.assert_host_conforms` checks the call shapes production
-depends on — read off the `Host` protocol itself, so a parameter added there is
-asked of your class rather than silently skipped — and, given an `instance`,
-probes each verb against what your `capabilities` promise for it: a verb
-declared `refused` must raise `NotImplementedError` (on `run` and `exec`,
-`UnsupportedOptionError`), and one declared anything else must not.  A
-`sudo` or `expects` declared refused must raise `UnsupportedOptionError` on
-`run` and `exec`, live and under a dry run, before any command is sent; one
-declared honoured must not be refused.  The probes run inside a dry-run
-context (the live refusal probe stops the call before it sends anything), so
-nothing connects and no bytes move; what each value means is in {doc}`../cli/host/families`.  Call
-it from a synchronous test — the probes drive their own event loop — and
-close the `instance` afterwards (`asyncio.run(instance.close())`): the helper
-leaves that to the caller.
+## Layer profiles over your class
 
-Your `capabilities` are read per **class**, while behaviour can depend on the
-**instance**: there is no dimension in the declaration for a host's own
-configuration.  A class whose answer varies that way conforms on one instance
-and reports a violation on another, both truthfully.  Probe the configuration
-your declaration speaks for, and put the conditions in your row's `note` so a
-reader of {doc}`../cli/host/families` sees them too.
-
-The second test asks a different question.  **Conformance** is whether a class
-keeps the `Host` contract, and any {class}`~otto.host.host.BaseHost` can:
-`LocalHost` and `DockerContainerHost` conform, yet neither can be registered.
-**Registrability** is whether `register_host_class` would accept the class: a
-`RemoteHost` subclass declaring `capabilities`, with a spec it can resolve.
-{func}`~otto.testing.assert_host_registrable` runs `register_host_class`'s own
-checks and registers nothing; pass it the `spec=` you pass to
-`register_host_class`.  Those checks include the coverage rule above, so a
-field your class adds and your spec forgets fails here, not at load.
-
-## Composition
-
-Layer a defaults bundle over a custom class to create per-build profiles
-without writing a new subclass:
+A code profile can name your class as its `base`, to give per-build defaults
+without another subclass:
 
 ```python
 from otto.host import register_os_profile
 
-# "my-rtos" is already registered as a host class (see above).
+# "acme-rtos" is registered as a host class above.
 register_os_profile(
-    "my-rtos-v1",
-    base="my-rtos",
+    "acme-rtos-v1",
+    base="acme-rtos",
     defaults={
         "os_version": "1.0",
         "filesystem": "fat-ram",
@@ -494,13 +678,41 @@ register_os_profile(
 )
 ```
 
-Lab-data entries can then use `os_type: "my-rtos-v1"` to select this bundle.
-The profile's defaults are merged beneath the host's own fields; host fields
-always win.
+Lab entries then select the bundle with `"os_type": "acme-rtos-v1"`. The
+profile's defaults are merged beneath each host's own fields, and the host's
+fields always win.
+
+## Upgrade a subclass written for older otto
+
+Four things changed when the host bases became dataclasses:
+
+- **Hosts are compared by value and cannot be hashed.** The bases generate
+  `__eq__`, so `__hash__` is `None` on every host class, decorated or not. A
+  host can no longer be a dict key or a set member; key on `host.id` instead.
+- **`element` is keyword-only on the embedded family.** It used to be the
+  second positional argument of `EmbeddedHost`; pass `element=` now.
+- **The `Host` protocol names three more members:** `as_user`, `switch_user`
+  and the `current_user` property. `BaseHost` always had them; now
+  {func}`~otto.testing.assert_host_conforms` checks each by its shape.
+  `switch_user` must be an `async def`. `as_user` may not be a coroutine
+  function or an undecorated async generator, the two shapes `async with` can
+  never enter; an `@asynccontextmanager` method is the usual form. Both must
+  accept the protocol's keywords, and `current_user` must be a property.
+  `BaseHost.as_user` refuses with an async context manager that raises
+  `NotImplementedError` on entry, so a family that cannot switch identity
+  refuses at `async with host.as_user(...)`, not at the call.
+- **A host no longer defines `app_shell`.** An application shell is entered as
+  `async with MyApp(host, user=..., timeout=...)`: the shell opens its own
+  session through the host's `open_session`, so a custom host needs nothing for
+  it beyond a working `open_session`. Delete an `app_shell` override; otto
+  never calls a leftover one and the conformance check ignores it.
 
 ## See also
 
-- {doc}`../configuration/lab-config` — `lab.json` schema and project-level host defaults
-- {doc}`../cli/host/embedded` — embedded host classes, command frames, and filesystems
-- {doc}`extending-embedded` — writing a custom command frame or filesystem
-- {doc}`../configuration/settings` — `init` modules and `settings.toml` field reference
+- {doc}`cli-exposed-verbs`: turn a method of your class into an `otto host` verb
+- {doc}`dry-run-contract`: what your verbs must do under `otto -n`
+- {doc}`extending-embedded`: a command frame, filesystem or binary loader for a new target
+- {doc}`../cli/host/families`: what every family promises, generated from `capabilities`
+- {doc}`../configuration/lab-config`: the `lab.json` schema and project-level host defaults
+- {doc}`../cli/host/embedded`: embedded host classes, command frames and filesystems
+- {doc}`../configuration/settings`: `init` modules and the `settings.toml` reference

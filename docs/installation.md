@@ -2,19 +2,24 @@
 
 *How-to guide.*
 
-This page covers every supported way to install otto: quick connected installs, the
-recommended project-managed setup for teams, fully air-gapped installation, and how to
-read otto's documentation (and its dependencies' documentation) offline.
+Install otto on your machine, pin it for a whole team, or set it up on a network
+with no internet access. This page also shows how to read these docs offline.
 
-If you just want otto on your machine right now, **Quick install** below is
-enough. Come back to the rest of this page when you are setting up a team,
-working without internet access, or managing otto alongside other Python dependencies.
+| You want to | Read |
+| ----------- | ---- |
+| Try otto on your own machine now | [Quick install](#quick-install) |
+| Give everyone on a project the same otto and the same Python packages | [Recommended: manage otto as a project dependency](#recommended-manage-otto-as-a-project-dependency) |
+| Run several projects together in one environment | [Multi-project workspaces](#multi-project-workspaces) |
+| Install on machines that cannot reach the internet | [Air-gapped installation](#air-gapped-installation) |
+| Read the docs without internet access | [Offline documentation](#offline-documentation) |
 
 ## Requirements
 
-- **Python 3.10 or later** (otto supports CPython 3.10 through 3.14).
-- Linux or Apple Silicon macOS.
-- Internet access to PyPI — or one of the offline sources described under
+- **Python 3.10 or later.** otto supports CPython 3.10 through 3.14.
+- **Linux or Apple Silicon macOS** on the machine you run otto on.
+  The hosts otto drives need no Python and no otto: it reaches them over SSH,
+  telnet, a serial console or `docker exec`.
+- **Internet access to PyPI**, or one of the offline sources described under
   [Air-gapped installation](#air-gapped-installation).
 - The system tools below, for the features you use.
 
@@ -58,11 +63,22 @@ otto finds out what the host has and adapts ({ref}`userland-capabilities`).
 
 Install the latest release from PyPI into a virtual environment:
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install otto-sh
+::::{md-tab-set}
+:::{md-tab-item} pip
+```console
+$ python3 -m venv .venv
+$ source .venv/bin/activate
+$ pip install otto-sh
 ```
+:::
+:::{md-tab-item} uv
+```console
+$ uv venv
+$ source .venv/bin/activate
+$ uv pip install otto-sh
+```
+:::
+::::
 
 The distribution is named `otto-sh`; the command it installs is `otto`. To install an
 exact version, pin it:
@@ -71,10 +87,11 @@ exact version, pin it:
 pip install otto-sh==%OTTO_VERSION%
 ```
 
-Verify the result:
+Check that it worked:
 
-```bash
-otto --version
+```console
+$ otto --version
+otto version: %OTTO_VERSION%
 ```
 
 The environment also holds uv, which otto depends on, at a version otto supports;
@@ -144,7 +161,7 @@ Pass `--python` with the **oldest** Python your hosts run: it becomes the file's
 locally, and a 3.14 workstation would write `requires-python = ">=3.14"`, shutting
 out every older host. The flag sets only that floor: uv still builds `.venv/` with
 the newest interpreter it finds. To use a specific one, pass it to the command that
-builds the environment, e.g. `uv sync --python 3.10`.
+builds the environment, for example `uv sync --python 3.10`.
 
 Append a `[tool.uv]` table to the generated file:
 
@@ -720,9 +737,11 @@ SSH host key verification
 
 Log retention
 : Otto stores logs and artifacts in the xdir, `$OTTO_HOME/otto-xdir` unless
-  `--xdir` names another ([Output directories](cli/output-directories.md)).  On isolated systems
-  with limited disk, use the `--log-days` setting (default: 30 days) to control
-  automatic cleanup.
+  `--xdir` names another ([Output directories](cli/output-directories.md)). On isolated systems
+  with limited disk, use the `--log-days` option (default: 30 days) to control
+  automatic cleanup. The flag goes before the subcommand
+  (`otto --log-days 7 test …`), and the `OTTO_LOG_DAYS` environment variable
+  sets it for every command.
 
 Python availability
 : Ensure the air-gapped host has Python 3.10+ installed — see

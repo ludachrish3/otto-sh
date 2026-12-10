@@ -1,9 +1,9 @@
 # The renderer
 
 `SpaRenderer` (`otto.coverage.renderer.spa_renderer`) is the reporter's only
-renderer: the report `otto cov report` emits is the covapp single-page app.
-There is no server-side templating anywhere in the path — the report is a
-static bundle plus data chunks.
+renderer: the report `otto cov report` writes is the covapp single-page app,
+a static bundle plus data chunks. Nothing in the path renders HTML on the
+server.
 
 `SpaRenderer.render` does two things, in order:
 
@@ -60,18 +60,16 @@ Chunk ids come from `mangle_path` over the file's **canonical** path, never
 its display path, so `--prefix` changes what a report shows without changing
 what any of its files are called.
 
-Exclusion is resolved before the renderer ever runs. `CoverageReporter.run()`
-applies the configured rules to the merged store — deleting the excluded
-line records and annotating `FileRecord.excluded_lines` — between the last
-data fold and ticket attribution, so `emit_chunks` only *reads* that
-annotation. It no longer scans source, and it no longer mutates the store.
+Exclusion is resolved before the renderer runs. `CoverageReporter.run()`
+applies the configured rules to the merged store, deleting the excluded line
+records and recording them in `FileRecord.excluded_lines`, between the last
+data fold and ticket attribution. `emit_chunks` only reads that annotation:
+the renderer neither scans source nor changes the store.
 
-`otto cov report` still calls `store.save(...)` for `store.json` after
-`renderer.render(store)` returns, but that ordering is now incidental
-rather than load-bearing: rendering has no side effect left for the save to
-capture. Exclusion used to be the one that made the order matter.
+Because rendering has no side effect on the store, the order of
+`renderer.render(store)` and the `store.save(...)` that writes `store.json`
+afterwards does not matter.
 
-`LineRecord.state` still has no `"excluded"` value, and still shouldn't:
-a single-valued field can't express "excluded always wins" over
-covered/stale/aging. Deleting the record sidesteps that entirely — there is
-no precedence to encode when there is nothing left to rank.
+`LineRecord.state` has no `"excluded"` value, by design: one field cannot
+express "excluded always wins" over covered, stale and aging. Deleting the
+record avoids the question, because there is nothing left to rank.

@@ -25,8 +25,8 @@ environment: ~/.otto/134b91c0-project1-project4/env
 | ------ | ------- |
 | `project` | The project's otto name, from its `settings.toml` |
 | `distribution` | Its `[project] name`, or `—` when it has no `pyproject.toml` |
-| `installed` | Whether that distribution is actually present in the environment. A {ref}`virtual project <env-what-goes-in>` has no distribution, so it reads `deps met` or `deps missing` instead |
-| `state` | `current`, `stale`, or why the project is skipped (see {ref}`env-what-goes-in`) |
+| `installed` | `yes` or `no`: whether that distribution is actually present in the environment. A {ref}`virtual project <env-what-goes-in>` has no distribution, so it reads `deps met` or `deps missing` instead. `?` when the environment cannot answer, and `—` for a skipped project |
+| `state` | `current`, `stale` (printed with a pointer to `otto env sync`), or why the project is skipped, followed by `(libs ride sys.path)` (see {ref}`env-what-goes-in`) |
 
 The `last sync:` line names the otto that the last successful {doc}`create`
 or {doc}`sync` installed and the {ref}`uv otto runs <which-uv-runs-what>` it
@@ -42,8 +42,13 @@ build one with:
 ```
 
 Exit code 0. An environment whose metadata is unreadable degrades the same
-way — it says so and names `otto env sync`, then `otto env create --force` for an
-environment that is actually broken. An environment built by an earlier otto
+way: the line under `environment:` reads
+
+```text
+  metadata:    unreadable — `otto env sync` writes it afresh; `otto env create --force` rebuilds a broken env
+```
+
+and the table follows as usual. An environment built by an earlier otto
 reads this way too, and {doc}`sync` writes the record afresh without a rebuild.
 
 ## `stale` is an mtime comparison

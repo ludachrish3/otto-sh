@@ -1,15 +1,30 @@
-# Async Patterns
+# Async patterns
 
 *How-to guide.*
 
-Run commands with `asyncio`: in sequence with `run`, concurrently with `exec`
-and `asyncio.gather`, or across the lab with `run_on_all_hosts` and
-`do_for_all_hosts`. To run several stateful command streams on one host at
-once, see {doc}`sessions`.
+Run commands with `asyncio`: in order with `run`, side by side with `exec` and
+`asyncio.gather`, or across the whole lab with `run_on_all_hosts` and
+`do_for_all_hosts`, then read what each command returned. To run several
+stateful command streams on one host at once, see {doc}`sessions`.
 
-## Running a single command
+Every host method that talks to a device is a coroutine: you `await` it from an
+`async def` function, and a script runs its top-level coroutine with
+`asyncio.run()`. otto does its concurrency with `asyncio` alone. Run many
+commands at once by awaiting them together on one event loop, not by starting
+threads: a host's connection belongs to the event loop that opened it, and
+using it from another running loop raises
+{class}`~otto.host.loop_owner.HostLoopError`.
 
-The simplest pattern: run one command and inspect the result.
+The examples run on `LocalHost`, the machine otto runs on, so you can try them
+anywhere. Code written for `LocalHost` runs unchanged on a lab host from
+`get_host()`. The doctests use `run(...)` to drive a coroutine; in a script,
+use `asyncio.run(main())`.
+
+## Run one command
+
+`await host.run(...)` runs a command and returns a
+{class}`~otto.result.Results`, one entry for each command it ran. `.only` is the
+entry of a call that ran exactly one command:
 
 ```{doctest}
 >>> import asyncio
@@ -22,8 +37,9 @@ The simplest pattern: run one command and inspect the result.
 'hello'
 ```
 
-{meth}`~otto.host.host.Host.run` uses a persistent shell session, so
-state like the working directory persists between calls:
+{meth}`~otto.host.host.Host.run` types each command into the host's persistent
+shell session, so shell state such as the working directory carries over from
+one call to the next:
 
 ```{doctest}
 >>> from otto.host import LocalHost
@@ -35,11 +51,35 @@ Results([CommandResult(status=<Status.Success: 0>, msg='', output='', parsed=Non
 '/tmp'
 ```
 
-## Running multiple commands sequentially
+A complete script looks like this. It takes a host from the lab, runs a
+command, and fails loudly if the command did not succeed:
 
-Pass a list of commands to {meth}`~otto.host.host.Host.run` to run them
-in order and get back a {class}`~otto.result.Results` with an
-aggregate status plus individual per-command results:
+```python
+import asyncio
+
+import otto
+
+
+async def main() -> None:
+    async with otto.open_context(lab="bench") as ctx:
+        router = ctx.get_host("router1")
+        result = (await router.run("uname -r")).only
+        result.raise_for_status()
+        print(f"{router.id} runs kernel {result.output}")
+
+
+asyncio.run(main())
+```
+
+{doc}`python-library` explains `open_context` and the other ways to load a
+lab from Python.
+
+## Run several commands in order
+
+Pass a list to {meth}`~otto.host.host.Host.run` to run the commands one after
+another in the same session. The {class}`~otto.result.Results` has an
+aggregate status plus one {class}`~otto.result.CommandResult` per command, in
+order:
 
 ```{doctest}
 >>> import asyncio
@@ -50,14 +90,39 @@ aggregate status plus individual per-command results:
 <Status.Success: 0>
 >>> [cr.output for cr in result]
 ['first', 'second']
+>>> result.output
+['first', 'second']
 ```
 
-## Running commands concurrently with asyncio.gather
+For a list, `timeout=` is one budget shared by every command in it: each
+command gets what is left, and once the budget runs out, the commands not yet
+run are skipped with `Status.Error`. To give one command a tighter limit, wrap
+it in a {class}`~otto.host.ShellCommand` with its own `timeout`:
 
-Use {meth}`~otto.host.host.Host.exec` for concurrent-safe execution.
-Unlike `run`, each `exec` call runs on a pooled session no other call holds
+```python
+from otto.host import ShellCommand
+
+results = await host.run(
+    [
+        "systemctl stop app",
+        ShellCommand(cmd="systemctl start app", timeout=20.0),
+        "systemctl is-active app",
+    ],
+    timeout=60.0,
+)
+```
+
+The default timeout is 30 seconds. Pass `timeout=float("inf")` for a command
+that may legitimately run for as long as it needs.
+
+## Run commands at the same time with `exec` and `asyncio.gather`
+
+Use {meth}`~otto.host.host.Host.exec` when commands should run side by side.
+Each `exec` call runs one command on a pooled session that no other call holds
 ({ref}`host-exec-pool`), and shares no shell state with the calls before it
-({ref}`what the exec frame isolates <exec-frame-shell-state>`):
+({ref}`what the exec frame isolates <exec-frame-shell-state>`), so several of
+them can be awaited together. `exec` returns a single
+{class}`~otto.result.CommandResult`, so there is no `.only` to read:
 
 ```{doctest}
 >>> import asyncio
@@ -74,82 +139,98 @@ Unlike `run`, each `exec` call runs on a pooled session no other call holds
 ['one', 'two', 'three']
 ```
 
-### When to use run vs exec
+`asyncio.gather` returns the results in the order you passed the calls, not
+the order they finished.
+
+On a host with a single console, such as an embedded board, `exec` shares the
+one session and is not safe to call concurrently. What each kind of host's
+`exec` shares with `run` is in {ref}`exec-session`.
+
+### Choose between `run` and `exec`
 
 | | `run` | `exec` |
 | --- | --- | --- |
-| Session | Persistent (state carries over) | A pooled session of its own; no state carries over |
-| Concurrent-safe | No (shares one shell) | Yes |
-| Use case | Sequential steps that depend on shell state | Independent commands in parallel |
+| Session | The host's persistent session; state carries over | A pooled session of its own; no state carries over |
+| Safe to await concurrently | No (one shared shell) | Yes, on hosts with a session pool |
+| Takes | One command or a list | Exactly one command |
+| Returns | `Results` | `CommandResult` |
+| Good for | Steps that depend on shell state (`cd`, `export`) | Independent commands in parallel |
 
-## Multi-host concurrent operations
+Both take the same keyword arguments: `expects=`, `timeout=`, `log=`, `sudo=`,
+`user=`, `terminal=` and `parse=`.
 
-A common real-world pattern is running the same command on every host in the
-lab concurrently.  Otto ships two helpers for this so you don't have to
-hand-roll `asyncio.gather` every time:
+## Run a command on every host in the lab
 
-- {func}`~otto.fleet.run_on_all_hosts` — the simplest
-  case: run one or more shell commands on every matching host.
-- {func}`~otto.fleet.do_for_all_hosts` — the general
-  form: call any async `UnixHost` method (including user-defined
-  coroutines that take a host as their first argument).
+Running the same work on every host at once is common enough that otto ships
+two helpers for it, so you don't have to write the `asyncio.gather` yourself:
 
-Both return a `dict[host_id, result | BaseException]`, with
-`return_exceptions=True` baked in so one failing host cannot cancel the
-others.  Per-host failures are always isolated — a host that raises
-contributes its exception as that host's dict value instead of propagating,
-so every value is either the callable's result or an exception.  That is
-why the examples below `isinstance`-check (or `match` on) each value before
-using it.  Both helpers take the same selection options as `all_hosts()` (a
-`filter=` function, the `pattern=` id regex, `include_containers=` and
-`include_local=`) and reach exactly the hosts it would yield, so you can
-target a subset of the lab without pre-filtering yourself; see
-{doc}`../setup/selecting-hosts` for the rules.
+- {func}`~otto.fleet.run_on_all_hosts` runs one or more shell commands on every
+  matching host.
+- {func}`~otto.fleet.do_for_all_hosts` calls any async callable whose first
+  argument is a host: a host method such as `UnixHost.put`, or a coroutine of
+  your own.
 
-### `run_on_all_hosts` — one or more commands, everywhere
+Both return a `dict` keyed by host id. A host whose call raised contributes its
+exception as its value instead of cancelling the other hosts, so every value is
+either the call's result or a `BaseException`. Check each value before you
+use it, as the examples below do.
+
+Both helpers take the same selection options as `all_hosts()`: a `filter=`
+function, the `pattern=` id regex, `include_containers=` and `include_local=`.
+They reach exactly the hosts `all_hosts()` would yield, so you can target part
+of the lab without filtering it yourself; {doc}`../setup/selecting-hosts` has
+the rules. By default the calls run concurrently; pass `concurrent=False` to
+run them one host at a time, for example when the hosts share a resource you
+don't want hit in parallel.
+
+### `run_on_all_hosts`: one or more commands, everywhere
 
 ```python
 from otto.lab import run_on_all_hosts
 
 
-async def check_all_hosts():
-    """Run 'uname -a' on every host concurrently."""
+async def check_all_hosts() -> None:
+    """Run `uname -a` on every host at once."""
     results = await run_on_all_hosts("uname -a")
     for host_id, result in results.items():
         if isinstance(result, BaseException):
-            print(f"{host_id}: ERROR - {result}")
+            print(f"{host_id}: error: {result}")
         else:
             print(f"{host_id}: {result.only.output}")
 
 
-async def check_routers_only():
-    """Target just hosts whose id starts with 'router'."""
+async def check_routers_only() -> None:
+    """Run two commands, only on hosts whose id starts with `router`."""
     results = await run_on_all_hosts(
         ["uname -a", "uptime"],
         filter=lambda h: h.id.startswith("router"),
+        timeout=10.0,
     )
-    ...
+    for host_id, result in results.items():
+        if isinstance(result, BaseException) or not result.is_ok:
+            print(f"{host_id}: failed")
 ```
 
-Pass `concurrent=False` to execute serially instead — useful when hosts
-share a resource you don't want hammered in parallel.
+Each value is the {class}`~otto.result.Results` of that host's `run`, so a
+list of two commands gives two entries per host.
 
-### `do_for_all_hosts` — any async callable
+### `do_for_all_hosts`: any async callable
 
-`do_for_all_hosts` takes an unbound async method (or any async callable
-whose first argument is a host) and dispatches it across the lab.  This
-is the right tool when the operation you need isn't just a shell command
-— for example, a file transfer, a multi-step workflow, or a helper of
-your own.
+`do_for_all_hosts` takes an unbound async method, or any async callable whose
+first argument is a host, and calls it on every matching host. Use it when the
+work is more than a shell command: a file transfer, a multi-step workflow, or
+a helper of your own. Extra positional and keyword arguments are passed on to
+the callable after the host:
 
 ```python
 from pathlib import Path
-from otto.lab import do_for_all_hosts
+
 from otto.host import UnixHost
+from otto.lab import do_for_all_hosts
 
 
-async def deploy_firmware():
-    """Push a firmware file to all hosts concurrently."""
+async def deploy_firmware() -> None:
+    """Copy a firmware file to every host at once."""
     results = await do_for_all_hosts(
         UnixHost.put,
         src_files=[Path("firmware.bin")],
@@ -158,19 +239,23 @@ async def deploy_firmware():
     for host_id, result in results.items():
         match result:
             case BaseException():
-                print(f"{host_id}: transfer failed - {result}")
+                print(f"{host_id}: transfer failed: {result}")
             case _ if result.is_ok:
                 print(f"{host_id}: transfer succeeded")
             case _:
-                print(f"{host_id}: {result.status} - {result.msg}")
+                print(f"{host_id}: {result.status.name}: {result.msg}")
 ```
 
-You can also pass a user-defined coroutine that takes a host as its first
-argument — handy for multi-step workflows:
+A coroutine of your own works the same way, as long as it takes the host
+first:
 
 ```python
-async def install_and_verify(host: UnixHost, package: str) -> str:
-    await host.exec(f"sudo apt-get install -y {package}")
+from otto.host import Host
+from otto.lab import do_for_all_hosts
+
+
+async def install_and_verify(host: Host, package: str) -> str:
+    await host.exec(f"apt-get install -y {package}", sudo=True, timeout=300.0)
     result = await host.exec(f"dpkg -s {package}")
     return result.output
 
@@ -178,32 +263,49 @@ async def install_and_verify(host: UnixHost, package: str) -> str:
 results = await do_for_all_hosts(install_and_verify, "nginx")
 ```
 
-### When to fall back to raw `asyncio.gather`
+### When to write `asyncio.gather` yourself
 
-The helpers cover the overwhelming majority of cases.  Drop down to
-`asyncio.gather` directly only when you need something they don't
-express — e.g. dispatching *different* commands to different hosts, or
-coordinating cross-host synchronization inside the same task graph.
+The helpers cover most needs. Write the `gather` yourself only when they can't
+express what you need, for example sending a *different* command to each host,
+or coordinating several hosts inside one task graph:
 
 ```python
 import asyncio
+
 from otto.lab import all_hosts
 
 
-async def mixed_workload():
-    hosts = list(all_hosts())
-    # Each host runs a different command
-    cmds = {"switch-a": "show vlan", "switch-b": "show mac"}
+async def mixed_workload() -> None:
+    commands = {"switch-a": "show vlan", "switch-b": "show mac"}
+    hosts = [h for h in all_hosts() if h.id in commands]
     results = await asyncio.gather(
-        *(h.exec(cmds[h.id]) for h in hosts if h.id in cmds),
+        *(h.exec(commands[h.id]) for h in hosts),
         return_exceptions=True,
     )
+    for host, result in zip(hosts, results):
+        print(host.id, result)
 ```
 
-## Handling CommandResult results
+Pass `return_exceptions=True` whenever one failing host should not cancel the
+others.
 
-{class}`~otto.result.CommandResult` is a frozen dataclass with a
-`status`/`msg` base plus `output`, `parsed`, `command` and `retcode`:
+## Read a command's result
+
+Every command comes back as a {class}`~otto.result.CommandResult`, a frozen
+dataclass. These are its fields and the helpers you read most:
+
+| Attribute | What it holds |
+| --- | --- |
+| `status` | A {class}`~otto.utils.Status`: `Success`, `Failed`, `Error`, `Unstable`, `Skipped` or `NotRun` |
+| `msg` | A human-readable reason when the command did not succeed; empty on success |
+| `output` | The text the command printed, with exactly one trailing line end removed ({ref}`command-output-contract`) |
+| `parsed` | What `parse=` made of `output`, else `None` ({doc}`parse-command-output`) |
+| `command` | The command as it was issued |
+| `retcode` | The command's exit status; `-1` when the command never ran |
+| `timed_out` | `True` when the command was stopped by its timeout rather than exiting |
+| `is_ok` | `True` when `status` counts as passing (`Success` or `Skipped`); `bool(result)` is the same |
+| `exit_code` | The exit code the CLI would report: `0` when ok, the command's own `retcode` otherwise, `255` when it never ran |
+| `raise_for_status()` | Returns the result when it is ok; raises {class}`~otto.result.HostCommandError` naming the command otherwise |
 
 ```{doctest}
 >>> from otto import CommandResult, Status
@@ -214,10 +316,12 @@ async def mixed_workload():
 True
 >>> result.retcode
 0
+>>> result.timed_out
+False
 ```
 
-Check the {attr}`~otto.utils.Status.is_ok` property to determine if a
-command succeeded:
+Check `is_ok` to decide whether a command succeeded. Only `Success` and
+`Skipped` count as passing:
 
 ```{doctest}
 >>> from otto import Status
@@ -227,4 +331,42 @@ True
 False
 >>> Status.Error.is_ok
 False
+>>> Status.NotRun.is_ok
+False
 ```
+
+A {class}`~otto.result.Results`, what `run` returns, is itself a result and a
+sequence of its commands' results:
+
+| Attribute | What it holds |
+| --- | --- |
+| `status`, `msg`, `is_ok` | The aggregate: `Success` when every command is ok, otherwise the first failing command's status |
+| `only` | The one entry when exactly one command ran; raises `ValueError` otherwise |
+| `output`, `parsed` | Lists of every command's `output` and `parsed`, in order |
+| `first_failure` | The first entry that is not ok, or `None` |
+| `exit_code` | `0` when ok, otherwise the first failing command's `exit_code` |
+| `raise_for_status()` | Returns the `Results` when every command is ok; raises for the first failure otherwise |
+
+Iterate over a `Results`, index it (`results[0]`) or take its `len()` like a
+list.
+
+A command that fails returns a result rather than raising, so a script that
+must stop on failure calls `raise_for_status()`:
+
+```{doctest}
+>>> from otto.host import LocalHost
+>>> from otto.result import HostCommandError
+>>> host = LocalHost()
+>>> result = run(host.exec("exit 3"))
+>>> result.status, result.retcode, result.is_ok
+(<Status.Failed: 1>, 3, False)
+>>> try:
+...     result.raise_for_status()
+... except HostCommandError:
+...     print("stopped")
+stopped
+```
+
+Under a dry run, `run` and `exec` return a {class}`~otto.result.NotRunResult`
+with status `NotRun`; reading its `output` or `parsed` raises
+{class}`~otto.result.CommandNotRunError` ({doc}`dry-run-contract`).

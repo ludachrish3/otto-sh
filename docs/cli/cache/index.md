@@ -25,6 +25,8 @@ when otto trusts it, and which invocations rebuild it is explained on
 ## Synopsis
 
 ```text
+Usage: otto cache [OPTIONS] COMMAND [ARGS]...
+
 otto cache info
 otto cache enable
 otto cache disable
@@ -32,16 +34,58 @@ otto cache clear [--all]
 otto cache prune [--age DAYS] [--dry-run]
 ```
 
-| Subcommand | Description |
-| ---------- | ----------- |
-| `info` | List every workspace under the home, oldest cache first: key, cache size (the two session directories included), cache age, whether an `env/` virtualenv lives there, and any other entries |
-| `enable` | Turn the cache on: set `[cache] enabled = true` in the user settings file where a `[cache]` table exists, even an empty one; never creates the file |
-| `disable` | Turn the cache off: write `[cache] enabled = false`. See [Turning the cache off](#turning-the-cache-off) |
-| `clear` | Remove **this** workspace's cache files and session directories (the workspace `OTTOPATH` resolves to); never removes the workspace directory itself. `--all` clears every workspace regardless of age, and every record in `lab-names/` |
-| `prune` | Remove cache files older than `--age` days (default 60) across every workspace, the session directories of each workspace left with no younger cache file, and each `lab-names/` record older than `--age` days; `--dry-run` reports what would be removed without touching anything |
+`otto cache` needs no `--lab`, and every subcommand works only on the files
+under `OTTO_HOME`. It never contacts a host.
 
-`otto cache` is **lab-free** — it needs no `--lab` — and every verb acts
-purely on the filesystem under `OTTO_HOME`.
+| Subcommand | What it does |
+| ---------- | ------------ |
+| `info` | List every workspace under the home, oldest cache first: its key, cache size (the two session directories included), cache age, whether an `env/` virtual environment lives there, and any other entries. Then report on the workspace you are in |
+| `enable` | Turn the cache on: set `[cache] enabled = true` in the user settings file where a `[cache]` table exists, even an empty one. Never creates the file |
+| `disable` | Turn the cache off: write `[cache] enabled = false`. See [Turning the cache off](#turning-the-cache-off) |
+| `clear` | Remove **this** workspace's cache files and session directories (the workspace `OTTOPATH` resolves to). Never removes the workspace directory itself |
+| `prune` | Remove cache files older than `--age` days across every workspace, the session directories of each workspace left with no younger cache file, and each `lab-names/` record older than `--age` days |
+
+| Option | Subcommand | Value | Default | What it does |
+| ------ | ---------- | ----- | ------- | ------------ |
+| `--all` | `clear` | flag | off | Clear every workspace's cache files regardless of age, and every record in `lab-names/`; remove each workspace directory left empty |
+| `--age` | `prune` | number of days, fractions allowed | `60` | Remove cache files older than this |
+| `--dry-run` | `prune` | flag | off | Report what would be removed, and remove nothing |
+| `--help`, `-h` | every one | flag | | Print help and exit |
+
+`otto cache prune --dry-run` is the subcommand's own option. It is not the
+global `otto --dry-run`, which stops every command before it runs.
+
+## Examples
+
+See what the cache holds and why a host does not complete:
+
+```console
+$ otto cache info
+```
+
+Clear this workspace's cache after moving a project, then let the next TAB
+rebuild it:
+
+```console
+$ otto cache clear
+removed /home/you/.otto/26d0f774-acme/completion_cache.json
+removed /home/you/.otto/26d0f774-acme/completion_cache.names.ok
+```
+
+Preview, then run, a cleanup of every cache older than a month:
+
+```console
+$ otto cache prune --age 30 --dry-run
+$ otto cache prune --age 30
+```
+
+Turn the cache off on a machine where it causes trouble:
+
+```console
+$ otto cache disable
+cache: off (settings.toml: /home/you/.otto/settings.toml)
+/home/you/.otto/settings.toml
+```
 
 ## Safety model
 
@@ -291,7 +335,7 @@ would remove /home/me/.otto/a1b2c3d4-project1-project2/remote_completion_cache.j
 ```
 
 `prune` is the age-aware GC: it removes cache files older than `--age` days
-(default **60**, `DEFAULT_MAX_AGE_DAYS`) across every workspace under the
+(default **60**) across every workspace under the
 home, then `rmdir`s any workspace directory that removal left empty. Age is
 decided per file, not per workspace, so a workspace with one stale cache file
 and one fresh one still loses only the stale one. The session directories
@@ -309,3 +353,18 @@ handling: an invocation that prunes a cache another process is mid-read of is
 still safe, because the reader either holds an already-open file descriptor
 (unaffected by the unlink) or misses and falls back to a full rebuild — there
 is no locking anywhere in this command group.
+
+## Exit codes
+
+| Code | When |
+| ---- | ---- |
+| `0` | The subcommand did its work, including when there was nothing to remove |
+| `1` | Bare `clear` could not remove a file (each is named on standard error as `could not remove <path>`), or `enable` or `disable` met a user settings file that does not parse, does not validate or cannot be read or written |
+| `2` | A usage error, such as an unknown option |
+
+## See also
+
+- {doc}`../workspace-home`: what lives under `OTTO_HOME`.
+- {doc}`../shell-completion`: what the completion cache serves.
+- {doc}`../../configuration/settings`: the user settings file and its
+  `[cache]` table.

@@ -95,7 +95,7 @@ term. The filter is written once, in `otto.cli.completers.filter_logins`,
 and mirrored in the shim.
 
 Every completer in the CLI declares its `Source` with the
-`completion_source` decorator (`otto.cli.completers`); the tree serialiser
+`completion_source` decorator (`otto.cli.completers`); the tree serializer
 just reads that declaration off the completer function. A completer with no
 declaration is serialised `live` — always a hand-over — and a unit pin
 enumerates every completer in the CLI and fails by name if one lacks a
@@ -363,7 +363,7 @@ The names without a module are in `otto._shim_complete`.
   TAB, or a hand-off to `otto.cli.main.entry`.
 - `otto._shim_complete` — the resolver: locate the cache, validate it, parse
   `COMP_WORDS`, answer. Standard library only.
-- `otto.config.completion_tree` — the tree serialiser (`serialize_tree`,
+- `otto.config.completion_tree` — the tree serializer (`serialize_tree`,
   `build_shim_payload`, `inventory_block`); slow (write) path only.
 - `otto.config.cache_sections` — the `shim` section's registration, its
   digest composed from `names` ({doc}`completion-cache`).

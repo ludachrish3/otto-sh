@@ -22,11 +22,18 @@ hand). The `otto init` doctor also flags stale schemas after an upgrade
 manual steps below are for existing projects or other editors, and use the
 files {doc}`export` writes.
 
+For an existing project, export the schemas from its root first:
+
+```console
+$ cd /work/acme
+$ otto schema export
+```
+
 ## VS Code
 
 `lab.json`, the reservations JSON, a `json` inventory file and a `json` creds
-file are covered by the built-in JSON language server. Add to your workspace
-`.vscode/settings.json`:
+file are covered by the built-in JSON language server. Add this to your
+workspace's `.vscode/settings.json` (it is exactly what `otto init` writes):
 
 ```json
 {
@@ -133,3 +140,22 @@ If you set `OTTO_HOME`, the user settings file lives there instead of in
 `~/.otto`, so export beside it with
 `otto schema export --out "$OTTO_HOME/schemas"`. The same directive then
 finds the schemas.
+
+## Check that it works
+
+Open `lab_data/lab.json` and misspell a host field, for example `"os_typ"`
+instead of `"os_type"`. The editor underlines it and the hover names the
+fields the entry allows. In `.otto/settings.toml`, start a new line inside a
+table and ask for completion: the editor lists that table's keys.
+
+If nothing is flagged, check that the schema path in your settings resolves
+from the file you are editing, and that the schemas came from the otto you
+have installed: after an upgrade, `otto init` reports schemas that need
+refreshing ([Upgrades and drift](export.md#upgrades-and-drift)).
+
+## See also
+
+- {doc}`export`: every schema file and the options that write them.
+- {ref}`init-editor-snippets`: every snippet prefix and what it inserts.
+- {doc}`../../configuration/lab-config`: the `lab.json` fields the schema
+  checks.

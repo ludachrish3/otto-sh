@@ -53,9 +53,10 @@ becomes a flag, and the populated instance is reconstructed at call time
   key](../../setup/options-advanced.md#the-name-is-the-key)).
 - **An instruction's own options** (`@instruction(options=...)`) are merged
   with the command's, the own class first. A parameter annotated with a
-  class that covers the instruction's command receives that class's values; a parameter annotated
+  class that covers the instruction's command receives that class's values;
+  a parameter annotated
   `OttoContext` is stripped from the CLI signature and injected from the
-  active context, the DI-friendly way for an instruction to reach hosts
+  active context, the dependency-injection way for an instruction to reach hosts
   without global lookups ({doc}`../lifecycle`).
 - **Tests** read their options with `ctx.options(Cls)` through the
   session-scoped `ctx` fixture. There is no per-test or per-class options
@@ -88,8 +89,8 @@ It runs one `pytest.main()` per project, over the project's test directories, an
 that one session both finds the names and runs what they select, in
 collection order. There is no `--collect-only` pass: a project's session
 collects once, except when it searched for a name it lacked and stopped
-before its tests, then runs again (see below). {class}`~otto.suite.plugin.OttoPlugin` does the selecting inside the
-session:
+before its tests, then runs again (see below).
+{class}`~otto.suite.plugin.OttoPlugin` does the selecting inside the session:
 
 - **Collection.** A run's session collects its project's whole test tree:
   `pytest_ignore_collect` keeps pytest inside the configured test
@@ -137,8 +138,8 @@ runs again if it holds a name, so names split across N projects that no cache
 has seen cost 2N - 1 collections: every project but the last searcher must be
 collected before any test runs, and pytest cannot pause a session between
 collecting and running. A collection error a stopped search read is logged
-once and, if no later session of that project runs, still fails the run. A search that can't finish
-ends the run before any test, with its exit code and the reason logged. A
+once and, if no later session of that project runs, still fails the run. A
+search that cannot finish ends the run before any test, with its exit code and the reason logged. A
 name still placed nowhere is an
 {class}`~otto.suite.selection.UnknownSelectionError` with did-you-mean
 suggestions (and the files that did not collect). Every project then runs one
@@ -147,8 +148,10 @@ must match the names no other project of the run can hold.
 The remote coverage pre-clean waits for the first session that is about to
 run a test, so a run that refuses a name the caches place nowhere never
 touches a host. (A name a stale record places in a project, which turns out
-to be gone, is an error after the sessions ran.) Every session of a run uses one random seed, logged once. A file that fails to collect is
-logged and, under `--continue-on-collection-errors`, doesn't stop the tests
+to be gone, is an error after the sessions ran.)
+
+Every session of a run uses one random seed, logged once. A file that fails
+to collect is logged and, under `--continue-on-collection-errors`, doesn't stop the tests
 that were asked for; the run exits 1, as pytest does. Conftest loading is cut
 at the *owning project's root* (`--confcutdir`), so the user project's full
 conftest hierarchy applies while otto's own never leaks in.
@@ -276,7 +279,8 @@ do:
   `install` would take `--ensure` off the command for everyone, and
   `super().install(opts)` would have no field to read. Two projects declaring the
   same flag from different classes is an error that stops that one command
-  when it is built (every other command works): a flag whose meaning depends on which project reads it is not
+  when it is built (every other command works): a flag whose meaning
+  depends on which project reads it is not
   something to resolve silently, and a flag set the user cannot see is not
   something to degrade around. Flags merge by declaring class. Under
   `otto test`, an `ensure` converge builds each body's options from the
@@ -284,12 +288,13 @@ do:
   builds them from its own; the collision rule is what makes the name
   unambiguous, and a body field whose flag was not given, or that has no
   `test` flag, takes its default.
-  Options modules are leaves — `typer` and `otto.options` — so a
-  shared base placed in a required project or a library package can never
-  create an import cycle.
+  An options module imports only leaves — `typer` and the `options`
+  decorator (`from otto import options`) — so a shared base placed in a
+  required project or a library package can never create an import cycle.
 - **Never let one project act for another.** No default `ProjectActions` body
   spells `owner=`; the instance gets it from the project view `actions_for`
-  builds (`ctx.for_project(name=project.name)`). That is why constructing one by hand
+  builds (`ctx.for_project(name=project.name)`). That is why constructing
+  one by hand
   with a plain `OttoContext` raises `TypeError`: the object would walk the
   whole union *and* call every host verb with `owner=None`, which the host
   layer reads as **every** owner's products, so its `cleanup()` would

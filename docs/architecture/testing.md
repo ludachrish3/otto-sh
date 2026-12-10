@@ -230,7 +230,7 @@ test spawns a real `otto` subprocess (through the existing PTY driver where
 terminal state matters) against one SSH-reachable host, and delivers a real
 SIGINT or SIGTERM to it. Determinism here comes from **phase markers, not
 timing**: the parent tails the subprocess's file log sink until a known
-line appears (e.g. "session opened," "teardown started") and only then
+line appears (for example, "session opened," "teardown started") and only then
 sends the signal, so the test never guesses at a sleep duration to land the
 interrupt at the right moment. The target host defaults to a hermetic
 loopback `sshd` that the test session starts and tears down itself
@@ -256,7 +256,7 @@ gate exactly like `stability`, via the same double marker stamp
 (`chaos` + `stability` on every module, enforced by a guard below). It runs
 only via `make chaos` (unix legs) and `make chaos-embedded` (the Zephyr
 console leg, kept separate because a failure there can require a manual
-board restart), against a session-scoped, exclusively-leased bed host from
+board restart), against a session-scoped, exclusively leased bed host from
 the "unix" lab (`tests/e2e/chaos/conftest.py`'s `chaos_bed` fixture) —
 never co-run with any other bed-using lane. Two ingredients make its
 destructiveness safe to run at all:
@@ -299,7 +299,7 @@ scenario) is lab-only, run from the dev VM, never from GitHub.
 
 `tests/unit/test_tier_marker_invariants.py` is a set of drift guards, and
 they run in the ordinary no-VM unit gate — so a change that breaks the
-taxonomy fails on every PR, not months later at 2 a.m. in the nightly run.
+taxonomy fails on every PR, not months later at 2 AM in the nightly run.
 The seven below (G1–G7) cover the level/resource taxonomy this page opened
 with; the G8/G9 families carry the same rules for the BusyBox artifact tier
 and the G10/G11 families for the host-contract conformance lane described
@@ -460,7 +460,7 @@ hermetic venue at its default, and 654 on the bed with every cell selected,
 plus the three bed-opener witness items, which name their own cells rather
 than taking the draw.
 
-The otto_kmodcov toolchain proofs keep a sibling of the host support matrix with
+The `otto_kmodcov` toolchain proofs keep a sibling of the host support matrix with
 the same rules — only a run writes a verdict, every verdict carries provenance,
 a lost verdict stops the release: the
 {ref}`kmodcov compatibility matrix <kmodcov-matrix>`, verified by `make kmodcov` and
@@ -720,7 +720,7 @@ per-backend suite:
   ten days before this venue first drove it — but the observation that one
   registered gap refused loudly in one direction (`get` raised
   `UnsupportedOnUserlandError` before the wire) and timed out in the other
-  (`put` returned `Status.Error` after 5s, worded then as `Remote nc listener
+  (`put` returned `Status.Error` after 5 s, worded then as `Remote nc listener
   on port 9000 not ready`; the same wait now fails as `remote readiness: not
   ready within 5.0s`), from one host build, measured on `bb1161:telnet:nc`. That is
   the observation the 2026-08-25 fix was written against: both directions now

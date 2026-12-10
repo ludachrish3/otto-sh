@@ -2,68 +2,85 @@
 
 *Reference.*
 
-What otto samples, and where the numbers come from: the built-in metrics
-every Unix host reports, values otto reads out of files the host already
-writes, and SNMP. To add a metric of your own, write a parser
+What otto samples, and where the numbers come from: the built-in metrics every
+Unix host reports, values read from files a host already writes, and SNMP. To
+add a metric of your own, write a parser
 ([Custom parsers](../../extend/custom-parsers.md#custom-parsers)).
 
-A project's own parsers name their series themselves: each series is named by
-a key of the dict the parser's `parse()` returns, and otto lists them nowhere
-else. To see the names a project produces, run `--live` and read the
-dashboard's charts, or query a `--db` archive's `metrics` table
-({ref}`monitor-headless`).
+otto collects a host's metrics in one of two ways, chosen per host:
+
+| Host | How otto collects | What it charts |
+| --- | --- | --- |
+| A Unix host | Runs a command for each parser over the host's shell on every tick, and parses the output | The [built-in metrics](#built-in-metrics), plus any parsers your project registers, including [log-sourced data](#log-sourced-data) |
+| A host whose lab entry has an `snmp` block | Sends one SNMP GET for all its OIDs on every tick | The OIDs the `snmp` block lists ([SNMP monitoring](#snmp-monitoring)) |
+
+A project's own parsers name their series themselves: each series is named by a
+key of the dictionary the parser's `parse()` returns, and otto lists those
+names nowhere else. To see the names a project produces, run `--live` and read
+the dashboard's charts, or query a `--db` archive's `metrics` table
+({ref}`monitor-headless`):
+
+```console
+$ sqlite3 metrics.db "SELECT DISTINCT host, label FROM metrics"
+```
 
 ## Built-in metrics
 
-Every Unix host in the monitored set runs `DEFAULT_PARSERS` unless a custom
-registration says otherwise.
-Each chart draws at most `MetricParser.max_series` series at once — 8 by
-default — beyond which the dashboard shows the first `max_series` and notes
-how many were hidden; a parser can raise that cap or set `max_series = None`
-to opt out entirely, as the CPU chart below does:
+Every monitored Unix host runs otto's default parsers, `DEFAULT_PARSERS`,
+unless a project registers parsers for it. Each row is one command, run once
+per tick:
 
 | Command | Series | Chart | Tab | Notes |
 | --- | --- | --- | --- | --- |
-| `cat /proc/stat` | Overall CPU; `core <N>` (%) per CPU core | CPU | CPU | One read yields both: the aggregate `cpu` line becomes `Overall CPU`, each `cpuN` line becomes `core N`. Every core is charted, however many the host has — the CPU chart opts out of the series cap other charts respect. |
-| `free -b` | Memory Usage; Swap | Memory Usage | Memory | The Swap series only appears when the host has swap configured — it is omitted, not charted as a flat 0. |
-| `df -h` | one series per mounted filesystem, labelled by mount point | Disk Usage | Disk | |
-| `cat /proc/loadavg` | Load (1m), Load (5m), Load (15m) | Load | CPU | |
-| `cat /proc/net/dev` | `rx <iface>`, `tx <iface>` (B/s) per interface | Network I/O | Network | Loopback (`lo`) is skipped. Packet counts and error/drop rates ride along in each series' hover meta rather than charting separately. |
-| `ss -s` | Established, Time-wait | Sockets | Network | A host without `ss` simply has no Sockets series — see [Parser health](../../extend/custom-parsers.md#parser-health). |
-| `cat /proc/diskstats` | `read <device>`, `write <device>` (B/s) per device | Disk I/O | Disk | Whole devices only — partitions (`sda1`, `nvme0n1p2`, …) and virtual/noise devices (`loop*`, `ram*`, `dm-*`, `zram*`, `sr*`) are skipped. |
-| `cat /proc/loadavg /proc/stat` | Runnable, Total procs, Blocked | Processes | CPU | |
+| `cat /proc/stat` | `Overall CPU`; `core <N>` (%) for each CPU core | CPU | CPU | One read gives both: the total `cpu` line becomes `Overall CPU`, and each `cpuN` line becomes `core N`. Every core is charted, however many the host has: the CPU chart opts out of the series cap. |
+| `free -b` | `Memory Usage`; `Swap` | Memory Usage | Memory | The `Swap` series appears only when the host has swap configured; it is left out, not charted as a flat 0. |
+| `df -h` | one series per mounted filesystem, named by its mount point | Disk Usage | Disk | |
+| `cat /proc/loadavg` | `Load (1m)`, `Load (5m)`, `Load (15m)` | Load | CPU | |
+| `cat /proc/net/dev` | `rx <iface>`, `tx <iface>` (B/s) for each interface | Network I/O | Network | Loopback (`lo`) is skipped. Packet counts and error and drop rates appear in each series' hover details rather than as charts of their own. |
+| `ss -s` | `Established`, `Time-wait` | Sockets | Network | A host without `ss` has no Sockets series; see [Parser health](../../extend/custom-parsers.md#parser-health). |
+| `cat /proc/diskstats` | `read <device>`, `write <device>` (B/s) for each device | Disk I/O | Disk | Whole devices only: partitions (`sda1`, `nvme0n1p2`, …) and virtual devices (`loop*`, `ram*`, `dm-*`, `zram*`, `sr*`) are skipped. |
+| `cat /proc/loadavg /proc/stat` | `Runnable`, `Total procs`, `Blocked` | Processes | CPU | |
 
-Network I/O and Disk I/O are rate metrics: computed from monotonic counter
-deltas, they need two samples before they can chart anything, so the first
-tick for a given interface or device emits no point.  A host reboot resets
-those counters; otto detects the resulting negative delta, skips one tick,
-and re-baselines from the new counters — a reboot never shows up as a
+**The series cap.** Each chart draws at most `MetricParser.max_series` series
+at once, 8 by default. Beyond that, the dashboard shows the first
+`max_series` and notes how many were hidden. A parser can raise the cap, or
+set `max_series = None` to remove it, as the CPU parser does.
+
+**Rates.** Network I/O and Disk I/O are rates, worked out from the change in a
+counter that only grows. They need two samples before they can chart
+anything, so the first tick for an interface or device draws no point. A host
+reboot resets those counters: otto sees the counter go backwards, skips one
+tick and starts again from the new value, so a reboot never shows up as a
 spike.
 
 ```{note}
-{doc}`otto tunnel <../tunnel/index>` needs no monitor to function —
-`otto tunnel list` is the CLI's own live view. When `otto monitor` *is*
-running, the collector also scans the whole lab for tunnels on each
-collection interval and streams them into the topology view as overlays; see
+{doc}`otto tunnel <../tunnel/index>` needs no monitor to work:
+`otto tunnel list` is the command line's own live view. When `otto monitor`
+*is* running, the collector also scans the whole lab for tunnels on each
+collection interval and draws them on the topology view; see
 [Topology view](dashboard.md#topology-view).
 ```
 
 ## Log-sourced data
 
-Some systems don't expose live values through a poll-able command: a cron
-job digests performance counters into a timestamped file every few
-minutes, or the interesting record is a log file's event stream rather
-than a number. Both ride the same shell acquisition path as every other
-parser — the command *is* the reduction step (`cat`/`tail`/`awk`/`grep`/`jq`
-on the host ships back only the lines otto needs) — but instead of one
-untimed value per tick, each row or line carries its own timestamp. Source
-data must be textually reducible on the host; binary or otherwise
-irreducible formats are not supported.
+Some systems do not offer live values through a command you can poll. A cron
+job may digest performance counters into a timestamped file every few
+minutes, or the interesting record may be the stream of lines in a log file
+rather than a number. otto reads both the same way it runs every other parser:
+over the host's shell, with a command that does the reduction on the host
+(`cat`, `tail`, `awk`, `grep`, `jq`) so only the lines otto needs come back.
+The difference is that each row or line carries its own timestamp, instead of
+being one untimed value per tick.
+
+The data must be text that a command can reduce on the host. Binary formats,
+and other formats a command cannot reduce, are not supported.
 
 ### CSV metric files
 
-{class}`~otto.monitor.log_sourced.CsvMetricParser` charts a cron-digested
-CSV file. Register it like any other parser (see [Custom parsers](../../extend/custom-parsers.md#custom-parsers)):
+{class}`~otto.monitor.log_sourced.CsvMetricParser` charts a CSV file that a
+cron job keeps up to date. Register it like any other parser (see
+[Custom parsers](../../extend/custom-parsers.md#custom-parsers)), typically in
+one of your project's `init` modules:
 
 ```python
 from otto.monitor.log_sourced import CsvMetricParser
@@ -84,43 +101,58 @@ register_parsers(
 )
 ```
 
-Line format: the first column is an ISO-8601 or epoch-seconds timestamp
-(naive values are treated as UTC); the remaining columns are numeric
-values matching `columns`, comma-separated, in file order. Header and
-otherwise malformed lines are skipped outright. The final line of each
-read is provisional rather than trusted immediately — a mid-write read
-can torn-truncate it into something that still parses — so it only emits
-once a later read shows it unchanged; worst case this delays the newest
-row by one poll interval, and a torn line itself never emits (see
-[Timestamps](#timestamps) below for the high-water mark this protects).
+| Argument | Default | Description |
+| --- | --- | --- |
+| `command` (first, positional) | required | The command that prints the file. It is also the parser's key: one instance per file. |
+| `columns` | required | The names of the value columns, in file order. Each becomes a series. At least one. |
+| `chart` | required | The chart the series are drawn on. |
+| `tab`, `tab_label` | `"metrics"`, `"Metrics"` | The dashboard tab the chart sits on. |
+| `y_title`, `unit` | `""` | The chart's y-axis title and unit. |
+| `interval` | the run's interval | Seconds between reads of this file. |
 
-Because points carry their own data-carried timestamps rather than the
-collector's tick time, a file already holding the last hour of digests
-backfills the dashboard and DB with a full hour of real history the moment
-monitor starts, not just whatever arrives after that.
+**Line format.** The first column is a timestamp, either ISO-8601 or epoch
+seconds; a value with no time zone is treated as UTC. The remaining columns
+are the numeric values named in `columns`, comma-separated, in file order. A
+header line, and any other line that does not fit, is skipped.
 
-One instance per file: the command string is the parser registry key, so
-monitoring "a couple of CSV files" means two registered instances. Give a
-slow-cadence file its own `interval` (seconds; see
-[Per-parser collection intervals](../../extend/custom-parsers.md#per-parser-collection-intervals)) so
-otto doesn't re-read an unchanged file on every tick.
+```text
+1765101600,48211.5,10233.0
+1765101900,48900.2,10301.7
+```
 
-A cron job maintaining such a file might look like this:
+**The last line waits one read.** A read that catches the file mid-write can
+cut the last line short in a way that still parses. So the last line of each
+read is provisional: it is charted only once a later read shows it unchanged.
+At worst this delays the newest row by one poll interval, and a cut-off line
+is never charted (see [Timestamps](#timestamps) below for why this matters).
+
+**History fills in at once.** Because each point carries the timestamp from
+the file rather than the time of the tick, a file that already holds the last
+hour of digests fills the dashboard and the archive with a full hour of real
+history the moment the monitor starts.
+
+**One instance per file.** The command string is the parser's key, so
+monitoring two CSV files means registering two instances. Give a slow file its
+own `interval` (seconds; see
+[Per-parser collection intervals](../../extend/custom-parsers.md#per-parser-collection-intervals))
+so otto does not read an unchanged file on every tick.
+
+A cron job that keeps such a file might look like this:
 
 ```sh
 #!/bin/sh
-# Example cron digest: append "epoch,val1,val2", prune to the last hour.
+# Example cron digest: append "epoch,val1,val2", keep the last hour.
 # Cron entry (every 5 minutes):  */5 * * * *  root  /usr/local/bin/perf_digest.sh
 FILE=/var/log/perf/net.csv
 printf '%s,%s,%s\n' "$(date -u +%s)" "$(cat /sys/class/net/eth0/statistics/rx_bytes)" \
     "$(cat /sys/class/net/eth0/statistics/tx_bytes)" >> "$FILE"
-tail -n 12 "$FILE" > "$FILE.tmp" && mv "$FILE.tmp" "$FILE"   # 12 lines = 1 h at 5-min cadence
+tail -n 12 "$FILE" > "$FILE.tmp" && mv "$FILE.tmp" "$FILE"   # 12 lines = 1 h at 5-minute cadence
 ```
 
 ### Log-event tables
 
 {class}`~otto.monitor.log_sourced.RegexLogEventParser` turns matching log
-lines into table rows instead of chart points. A worked syslog example:
+lines into the rows of a table instead of chart points. A syslog example:
 
 ```python
 from otto.monitor.log_sourced import RegexLogEventParser
@@ -140,164 +172,199 @@ register_parsers(
 )
 ```
 
-Every named group in `pattern` besides the timestamp group becomes a table
-column, in pattern order (`loghost`, `proc`, `message` above). A line that
-doesn't match is skipped entirely — a wrong pattern therefore produces zero
-rows ever, which the [Parser health](../../extend/custom-parsers.md#parser-health) silent-command
-backstop surfaces by the third tick.
+| Argument | Default | Description |
+| --- | --- | --- |
+| `command` (first, positional) | required | The command that prints the lines, usually a `tail -n N`. |
+| `pattern` | required | A regular expression with named groups: the timestamp group, and at least one more. |
+| `tab`, `tab_label` | required | The table's own dashboard tab. |
+| `ts_group` | `"ts"` | The named group that holds the timestamp. The pattern must have it. |
+| `ts_format` | `"iso"` | How to read the timestamp: `"iso"` for ISO-8601, `"epoch"` for Unix epoch seconds, or any other string as a `strptime` format. |
+| `interval` | the run's interval | Seconds between reads. |
 
-`ts_group` (default `"ts"`) names the group holding the timestamp;
-`ts_format` (default `"iso"`) tells `parse_timestamp` how to read it:
-`"iso"` for ISO-8601, `"epoch"` for Unix epoch seconds, or anything else as
-a `strptime` format. Classic syslog timestamps (`Jan  2 15:04:05`, no year)
-need a `strptime` format — otto injects the current UTC year before
-parsing those, so they parse correctly instead of rejecting outright. If
-that injected year would land the row more than 2 days in the future (a
-`Dec 31` line read just after New Year rolls over to next year's `Jan 1`
-under the current-year injection), otto subtracts one year — the standard
-syslog-consumer rollover guard, so a New Year boundary can't wedge the
-high-water mark a year ahead of every real row.
+Every named group besides the timestamp becomes a table column, in pattern
+order: `loghost`, `proc` and `message` above. A line that does not match is
+skipped entirely, so a wrong pattern produces no rows at all; the
+[Parser health](../../extend/custom-parsers.md#parser-health) warning for a
+silent parser points that out by the third tick.
 
-Each `RegexLogEventParser` contributes one `kind="table"` tab on the
-dashboard and no chart. Rows render newest-first with a client-side,
-case-insensitive substring filter; the browser keeps roughly the last 500
-rows on screen even though the database keeps every row ever collected —
-reload that database with `otto monitor <path>` (see [Reviewing a
-capture](review.md#reviewing-a-capture)) and the full history replays as a table
-too, not just as charts.
+**Classic syslog timestamps** (`Jan  2 15:04:05`, with no year) need a
+`strptime` format, such as `ts_format="%b %d %H:%M:%S"`. otto adds the current
+UTC year before parsing such a timestamp. If that would put the row more than
+2 days in the future, as for a `Dec 31` line read just after New Year, otto
+uses the previous year instead, so a New Year boundary cannot push the
+[high-water mark](#timestamps) a year ahead of every real row.
 
-Table parsers must declare their own `tab` id: a table tab can't share an
-id with a chart tab, or with another table tab (see
-{class}`~otto.models.monitor.TabSpec`). Registering a colliding tab id is a
-configuration error that otto raises loudly rather than silently picking a
-winner.
+**On the dashboard**, each `RegexLogEventParser` adds one table tab and no
+chart. Rows show newest first, with a filter box that matches any part of a
+row, ignoring case. The browser keeps about the last 500 rows on screen, while
+the archive keeps every row collected. Open that archive with
+`otto monitor <path>` (see [Reviewing a capture](review.md#reviewing-a-capture))
+and the full history appears as a table too, not just as charts.
 
-{class}`~otto.monitor.parsers.LogEvent` rows are a separate
-data path from {class}`~otto.monitor.events.MonitorEvent` markers: log
-events are per-host, high-volume, columnar table data, while
-`MonitorEvent`s are the global, low-volume annotations that mark moments
-on the chart timeline (see
+**Tab ids must be unique.** A table parser declares its own `tab` id, and it
+cannot share it with a chart tab or with another table tab (see
+{class}`~otto.models.monitor.TabSpec`). Registering a tab id that collides is a
+configuration error, raised at once rather than resolved by silently picking
+one.
+
+**Log events are not chart events.** {class}`~otto.monitor.parsers.LogEvent`
+rows and {class}`~otto.monitor.events.MonitorEvent` markers are separate.
+Log events are per host, numerous, columnar table data. A `MonitorEvent` is a
+lab-wide annotation that marks a moment on the charts' timeline (see
 [Monitoring from a test](../../setup/test-recipes.md#monitoring-from-a-test)).
 
 ### Timestamps
 
-Every log-sourced row carries its own data-carried timestamp instead of
-the collector's tick time; a naive value (no timezone) is treated as UTC,
-whether it comes from a CSV's first column or a regex's timestamp group,
-as everywhere a timestamp enters otto
-({doc}`../../architecture/subsystems/monitoring` has the rule). A row with no parseable timestamp is dropped — log-sourced parsers
-have no tick-time fallback, so an empty or unrecognized timestamp field
-means that row never appears at all.
+Every log-sourced row carries its own timestamp, read from the data, instead
+of the time of the tick. A value with no time zone is treated as UTC, whether
+it comes from a CSV file's first column or from a pattern's timestamp group, as
+everywhere a timestamp enters otto. A row with no timestamp otto can parse is
+dropped: log-sourced parsers never fall back to the tick's time, so an empty
+or unrecognised timestamp means that row never appears.
 
-Each parser instance keeps a high-water mark: the newest row timestamp it
-has emitted so far. Re-reading a rolling window (the usual `tail -n N`)
-drops everything at or below the mark, so ticks that overlap the previous
-read are deduplicated rather than double-counted. The mark is keyed on the
-row's own timestamp, not a file offset or byte count, so log rotation and
-truncation need no special handling — a rotated file's new rows are still
-newer than the mark and come straight through.
+Each parser instance keeps a **high-water mark**: the newest row timestamp it
+has emitted so far. Reading a rolling window again (the usual `tail -n N`)
+drops every row at or below the mark, so reads that overlap the previous one
+are never counted twice. The mark is the row's own timestamp, not a file
+offset or a byte count, so log rotation and truncation need no special
+handling: a rotated file's new rows are still newer than the mark and come
+straight through.
 
 ### Large files
 
-An append-only log fits at any size: a fixed `tail -n N` window bounds
-what one tick reads, and the high-water mark discards whatever overlaps
-the previous read, so `N` only needs to comfortably cover one poll
-interval's worth of new lines, not the file's total size.
+An append-only log works at any size. A fixed `tail -n N` window bounds what
+one tick reads, and the high-water mark discards whatever overlaps the
+previous read, so `N` only needs to cover comfortably one poll interval's
+worth of new lines, not the whole file.
 
-Because a parser's `command` string is a static registry key, one parser
-can't vary its command per tick — reading from a byte offset that grows
-over time, for example, is unsupported; size `tail -n N` to the
-interval instead. A large *regenerated* file (a digest script that
-rewrites the whole thing on every run rather than appending) fits the same
-way any verbose command output does: reduce at the source with
-`awk`/`jq`/a product CLI, and give the parser its own slower `interval`
-(see [Per-parser collection intervals](../../extend/custom-parsers.md#per-parser-collection-intervals))
-if the file itself only changes infrequently — each parser rides its own
-bucket, so a slow file never blocks faster ones.
+A parser's `command` is a fixed key, so one parser cannot change its command
+from tick to tick: reading from a byte offset that grows over time, for
+example, is not supported. Size `tail -n N` to the interval instead.
+
+A large file that is *rewritten* whole on every run, rather than appended to,
+works the way any verbose command output does: reduce it on the host with
+`awk`, `jq` or the product's own tool, and give the parser its own slower
+`interval` if the file changes rarely. Each parser runs on its own schedule,
+so a slow file never holds up faster ones.
 
 ## SNMP monitoring
 
-Some targets expose performance metrics over SNMP rather than via a shell
-interface.  Otto supports SNMP v2c polling for any standards-compliant agent —
-a Linux box running net-snmp, network gear, or an embedded board with an SNMP
-agent in its firmware — on a separate channel from command execution.
+Some targets offer performance metrics over SNMP rather than over a shell.
+otto polls any standards-compliant SNMP v2c (or v1) agent: a Linux machine
+running net-snmp, network equipment, or an embedded board with an SNMP agent
+in its firmware. SNMP runs on its own channel, separate from the commands otto
+runs on a host.
 
 ### When to use it
 
-Use SNMP monitoring when a host either has no shell (embedded Zephyr targets) or
-when you prefer to pull metrics through a dedicated management channel rather than
-shell commands.  See {doc}`../host/embedded` for embedded host setup and {doc}`../../configuration/lab-config`
-for the `snmp` field reference.
+Use SNMP when a host has no shell (embedded Zephyr targets, for example), or
+when you prefer to read metrics over a dedicated management channel rather
+than with shell commands. {doc}`../host/embedded` covers setting up an
+embedded host, and {doc}`../../configuration/lab/snmp` is the reference for
+the `snmp` block.
+
+A host is polled over SNMP as soon as its lab entry has an `snmp` block:
+
+```json
+{
+    "snmp": {
+        "address": "10.10.200.14",
+        "port": 16101,
+        "oids": ["otto-core", "otto-net:2", "otto-fs:1"]
+    }
+}
+```
 
 ### How otto reads SNMP data
 
-`SnmpClient` (in `otto.monitor.snmp`) is a thin async SNMP v2c GET wrapper.  It
-issues a single GET PDU per poll tick for all configured OIDs and returns a
-`{oid: float | None}` mapping.  The `pysnmp` library is imported lazily inside
-`SnmpClient.get`, so the SNMP path is entirely optional — otto imports cleanly
-without `pysnmp` installed.
+On each tick, otto sends one SNMP GET request for all of the host's OIDs and
+turns each answer into a number. A value that is not numeric, or that the
+agent returns as an error, is skipped for that tick. When the whole request
+fails (no answer, or an error from the agent), otto logs a warning naming the
+agent's address and port, and the tick is skipped; the monitor carries on.
 
 ### Built-in metric descriptors
 
-Otto ships descriptors for a standard OID set.  Each descriptor (an `SnmpMetric`)
-carries the label, chart group, y-axis title, unit, tab, and a `scale` factor
-that converts the raw integer varbind to a real value.
+A **descriptor** says how one OID's value is labelled and charted: its label,
+chart, y-axis title, unit and tab, and a `scale` factor that turns the raw
+integer into a real value. otto ships descriptors for this set of OIDs:
 
 | OID | Label | Chart | Unit | Notes |
 | --- | ----- | ----- | ---- | ----- |
-| `1.3.6.1.2.1.1.3.0` | Uptime | Uptime | s | Standard `sysUpTime` (TimeTicks ÷ 100); works against any compliant agent |
-| `1.3.6.1.4.1.63245.1.1.0` | Overall CPU | CPU | % | Otto enterprise OID (centi-percent ÷ 100) |
-| `1.3.6.1.4.1.63245.1.2.0` | Heap Used | Memory Usage | B | Otto enterprise OID |
-| `1.3.6.1.4.1.63245.1.3.0` | Heap Free | Memory Usage | B | Otto enterprise OID |
-| `1.3.6.1.4.1.63245.1.4.0` | Threads | Threads | — | Otto enterprise OID |
+| `1.3.6.1.2.1.1.3.0` | Uptime | Uptime | s | Standard `sysUpTime` (hundredths of a second, scaled by 0.01). Works with any compliant agent. |
+| `1.3.6.1.4.1.63245.1.1.0` | Overall CPU | CPU | % | otto enterprise OID (hundredths of a percent, scaled by 0.01). |
+| `1.3.6.1.4.1.63245.1.2.0` | Heap Used | Memory Usage | B | otto enterprise OID. |
+| `1.3.6.1.4.1.63245.1.3.0` | Heap Free | Memory Usage | B | otto enterprise OID. |
+| `1.3.6.1.4.1.63245.1.4.0` | Threads | Threads | — | otto enterprise OID. |
 
-The enterprise base is `1.3.6.1.4.1.63245` (PEN 63245, a placeholder — a real
-IANA PEN has not yet been assigned). The four `.1` scalars above are served
-only by the SNMP agent built into the Zephyr firmware of otto's own test bed,
-which is not part of the otto package, and the indexed OIDs below only by a
-firmware written to their layout. A stock board needs an SNMP v2c agent of
-its own. `sysUpTime` works against any compliant agent; for any other value, list the OID the
-board's agent serves in the host's `snmp.oids`. It charts under its OID string
-(see the end of this page), or under the name a descriptor gives it
-([registering custom
-descriptors](../../extend/custom-parsers.md#extending-registering-custom-descriptors)).
+The enterprise base is `1.3.6.1.4.1.63245` (private enterprise number 63245, a
+placeholder: no IANA number has been assigned yet). The four `.1` values above
+are served only by the SNMP agent in the Zephyr firmware of otto's own test
+bed, which is not part of the otto package. The indexed OIDs below are served
+only by firmware written to their layout. A stock board needs an SNMP agent of
+its own.
 
-`kind` governs how a raw varbind becomes a chart point: `gauge` (the
-default, e.g. Heap Used above) charts `raw * scale` directly; `counter`
-treats the varbind as a monotonic counter and converts it to a per-second
-rate — first sighting and post-reboot re-baselining emit nothing, the same
-rule the Unix `Network I/O`/`Disk I/O` parsers follow (see
-[Built-in metrics](#built-in-metrics)).
+`sysUpTime` works with any compliant agent. For any other value, list the OID
+the board's agent serves in the host's `snmp.oids`. It is charted under its
+OID string (see the end of this page), or under the name a descriptor gives it
+([registering custom descriptors](../../extend/custom-parsers.md#extending-registering-custom-descriptors)).
+
+A descriptor's `kind` decides how a raw value becomes a chart point:
+
+- `gauge`, the default (Heap Used above, for example), charts `raw * scale`
+  directly.
+- `counter` treats the value as a counter that only grows, and charts its rate
+  per second. The first reading, and the first reading after a reboot, chart
+  nothing, the same rule the Unix Network I/O and Disk I/O parsers follow (see
+  [Built-in metrics](#built-in-metrics)).
 
 ### Per-interface and per-filesystem OIDs
 
-Network and filesystem metrics live in an **indexed** subtree rather than a
-handful of fixed leaves: a small agent has a known, fixed set of interfaces
-and filesystems, 0-indexed by the firmware, and otto polls one scalar per
-value with a plain GET — no table walk.  This layout is the
-**firmware/manager contract**: the agent and otto must agree on it exactly,
-the same way both sides agree on the core `.1` scalars above.
+Network and filesystem metrics live in an **indexed** subtree rather than in a
+few fixed values. A small agent has a known, fixed set of interfaces and
+filesystems, numbered from 0 by the firmware, and otto reads one value per
+OID with a plain GET, never a table walk. This layout is a contract between
+the firmware and otto: both sides must agree on it exactly, as they do on the
+core `.1` values above.
 
-| OID | Leaf | Kind | Notes |
+| OID | Value | Kind | Notes |
 | --- | ---- | ---- | ----- |
 | `1.3.6.1.4.1.63245.2.<i>.1.0` | rx bytes | counter | Charted as `rx if<i>` (B/s) on the Network tab. |
 | `1.3.6.1.4.1.63245.2.<i>.2.0` | tx bytes | counter | Charted as `tx if<i>` (B/s) on the Network tab. |
-| `1.3.6.1.4.1.63245.2.<i>.3.0` | rx packets | counter | Rides the rx-bytes series' hover meta, not its own chart. |
-| `1.3.6.1.4.1.63245.2.<i>.4.0` | tx packets | counter | Rides the tx-bytes series' hover meta. |
-| `1.3.6.1.4.1.63245.2.<i>.5.0` | rx+tx errors (combined) | counter | Charted as `errors if<i>` on the "Net errors" chart. |
+| `1.3.6.1.4.1.63245.2.<i>.3.0` | rx packets | counter | Shown in the rx bytes series' hover details, not charted on its own. |
+| `1.3.6.1.4.1.63245.2.<i>.4.0` | tx packets | counter | Shown in the tx bytes series' hover details. |
+| `1.3.6.1.4.1.63245.2.<i>.5.0` | rx and tx errors, combined | counter | Charted as `errors if<i>` on the "Net errors" chart. |
 | `1.3.6.1.4.1.63245.2.<i>.6.0` | drops | counter | Charted as `drops if<i>` on the "Net errors" chart. |
-| `1.3.6.1.4.1.63245.3.<i>.1.0` | filesystem used bytes | gauge | Charted as `fs<i> used` on the Storage tab. |
-| `1.3.6.1.4.1.63245.3.<i>.2.0` | filesystem total bytes | gauge | Rides the used-bytes series' hover meta as a human-readable total, not its own chart. |
+| `1.3.6.1.4.1.63245.3.<i>.1.0` | filesystem bytes used | gauge | Charted as `fs<i> used` on the Storage tab. |
+| `1.3.6.1.4.1.63245.3.<i>.2.0` | filesystem bytes total | gauge | Shown in the used bytes series' hover details as a readable total, not charted on its own. |
 
-`<i>` is the interface or filesystem index (`0`, `1`, …).  The generated
-labels above (`rx if0`, `fs1 used`, …) come from the same descriptor
-registry as the core scalars, so they can be renamed per device — see
+`<i>` is the interface or filesystem number (`0`, `1`, …). The generated
+labels (`rx if0`, `fs1 used`, …) come from the same descriptor registry as the
+core values, so you can rename them for a device; see
 [registering custom descriptors](../../extend/custom-parsers.md#extending-registering-custom-descriptors).
-Lab data never spells out these OIDs directly; the `otto-net:N` /
-`otto-fs:N` bundles (see {doc}`../../configuration/lab/snmp`) expand them
-and register their descriptors together.
 
-An OID present in `oids` but without a registered descriptor falls back to
-default styling via `resolve_snmp_metric`: the OID string is used as the label
-and chart name on the generic `metrics` tab, so a host can poll a bare OID with
-zero code and still get a chart.
+Lab data never spells out these OIDs. The `otto-net:N` and `otto-fs:N` bundles
+in `snmp.oids` (see {doc}`../../configuration/lab/snmp`) expand to them and
+register their descriptors together.
+
+### OIDs without a descriptor
+
+An OID listed in `oids` with no registered descriptor still gets a chart, with
+default styling: its OID string is the label and the chart name, on a generic
+`metrics` tab. So a host can poll a bare OID with no code at all:
+
+```json
+{
+    "snmp": {
+        "address": "10.10.200.14",
+        "oids": ["1.3.6.1.2.1.1.3.0", "1.3.6.1.4.1.99999.1.5.0"]
+    }
+}
+```
+
+## See also
+
+- {doc}`../../extend/custom-parsers`: write a parser, register descriptors,
+  and read parser health warnings.
+- {doc}`../../configuration/lab/snmp`: the `snmp` block.
+- {doc}`live`: collecting metrics.

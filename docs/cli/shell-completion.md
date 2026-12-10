@@ -2,63 +2,107 @@
 
 *Reference.*
 
-What TAB completes on the `otto` command line, and where it stays silent.
+Find out what TAB completes on the `otto` command line, how fast it answers,
+and where it stays silent. To install completion in your shell, see
+{ref}`enabling-tab-completion`.
 
-Setting it up is in {ref}`enabling-tab-completion`.
+## Turning it on
 
-After `otto --install-completion`, tab completion covers the dynamic,
-otto-specific values a static shell script couldn't know: test and
-instruction names, host ids and their per-class verbs, transfer/term
-backends, reservation usernames, and `--lab` names, `+`-combined lists
-included.  It is served
-from a cache in [the workspace home](workspace-home.md), so a keystroke
-answered from the cache never runs your init modules or test code. A TAB that
-finds the cache missing or out of date runs them once, to rebuild it, and the
-TABs after it are fast again; ordinary commands never read or rebuild the
-cache ({doc}`../architecture/subsystems/completion-cache`).
+`otto --install-completion` installs completion for your current shell, and
+`otto --show-completion` prints the script so you can install it yourself:
+
+```console
+$ otto --install-completion
+$ source ~/.bash_completions/otto.sh
+```
+
+```console
+$ otto --show-completion
+_otto_completion() {
+    local IFS=$'
+'
+    COMPREPLY=( $( env COMP_WORDS="${COMP_WORDS[*]}" \
+                   COMP_CWORD=$COMP_CWORD \
+                   _OTTO_COMPLETE=complete_bash $1 ) )
+    return 0
+}
+
+complete -o default -F _otto_completion otto
+```
+
+Never put `otto --install-completion` itself in a startup file: it edits your
+`~/.bashrc` each time it runs. Put the `source` line there instead.
+
+## What TAB completes
+
+Besides commands and options, TAB completes the values a static shell script
+could not know:
+
+| You type | TAB offers |
+| --- | --- |
+| `otto --lab <TAB>` | The labs your projects apply to; after a `+`, the next lab |
+| `otto -I <TAB>`, `otto -E <TAB>` | The project names otto discovered |
+| `otto --holder <TAB>` | The user names the reservation backend knows |
+| `otto --log-level deb<TAB>` | `debug` (lower case for a lower-case start) |
+| `otto --lab bench host <TAB>` | The host IDs in the lab |
+| `otto --lab bench host router1 <TAB>` | The verbs of that host's class |
+| `otto --lab bench run <TAB>` | The instructions your projects register |
+| `otto test <TAB>` | Test names, by base name, dynamically generated tests included |
+| `otto test -m "smoke and not (sl<TAB>"` | Marker names inside the expression |
+| `otto --lab bench host dut1 get /var/log/<TAB>` | Paths on the remote host ([below](#remote-path-completion)) |
 
 Completion, like help, offers only what the projects taking part contribute,
 as `-l` (or `OTTO_LAB`), `-I` or `-E` decides them; what is left out, and how
 to bring it back, is in {ref}`project-scope-help`.
 
-When every file and directory the entry depends on still stats the same as
-when it was written, the `otto` console script answers straight from that
-cache, without loading otto's CLI.  Any TAB that check can't answer runs the
-full path instead.
-The candidates are the same either way: the fast path is only faster, never
-a different or a shorter list.
+Host verbs complete per host: `otto host <id> <TAB>` offers the verbs of that
+host's class (from its `os_type`), whether the cache is warm or cold.
 
-`otto test`'s test names complete one per word, by base name, from what
-pytest collected, dynamically generated tests included. The first test-name
-TAB in a workspace waits once for a bounded collection; after that a TAB
-answers at once from what pytest last collected, and changes to your test
-files are picked up by a background check at most every ten minutes, or at
-once by any `otto test` run or listing (see
+`-m`/`--markers` completes marker names inside an expression from the same
+collection test names use: every marker pytest registered (declared in a
+config file, by a conftest or by a plugin) or saw applied to a test, plus
+otto's own.
+
+## How completion stays fast
+
+Completion is served from a cache in [the workspace home](workspace-home.md),
+so a keystroke answered from the cache never runs your init modules or test
+code. A TAB that finds the cache missing or out of date runs them once, to
+rebuild it, and the TABs after it are fast again. Ordinary commands never read
+or rebuild the cache ({doc}`../architecture/subsystems/completion-cache`).
+
+When every file and directory the cache entry depends on is unchanged since it
+was written, the `otto` command answers straight from the cache, without
+loading otto's CLI. Any TAB that check cannot answer runs the full path
+instead. The candidates are the same either way: the fast path is only
+faster, never a different or a shorter list.
+
+After a successful check, otto trusts it for 60 seconds, so a burst of TABs
+costs one check, and an edit made inside that minute can be missed for at most
+that minute. On NFS, the client's attribute cache can delay a change by a few
+seconds more. A couple of other small, known gaps between the fast answer and
+the full one are listed beside that window on
+{doc}`the architecture page <../architecture/subsystems/completion>`.
+
+**Test names** complete one per word, by base name, from what pytest
+collected. The first test-name TAB in a workspace waits once for a bounded
+collection. After that a TAB answers at once from what pytest last collected,
+and changes to your test files are picked up by a background check at most
+every ten minutes, or at once by any `otto test` run or listing (see
 [Tab-completing names](test/selection.md#tab-completing-names)).
 [`otto cache clear`](cache/index.md) drops the cache if it ever goes stale.
 
-For every other value, after a successful check the script leaves a marker
-beside the cache and trusts it for sixty seconds, so a burst of TABs costs
-one check; an edit inside that minute can be missed by at most that minute.
-On NFS the client's attribute cache can delay a change by a few seconds more.  A couple of other
-small, known gaps between the shim's answer and the framework's are listed
-next to the window on
-{doc}`the architecture page <../architecture/subsystems/completion>`.
+When a host source must be asked for its hosts to rebuild the cache, a TAB
+waits for it for at most 2 seconds; set `OTTO_COMPLETION_HOST_TIMEOUT` to wait
+longer for a source that is slow rather than broken.
 
-What hands over: any shell but bash, tunnel ids, remote paths, a `tunnel add
---hosts` list past its first comma, a value written onto a flag that takes
-none (`otto --debug=x <TAB>`), an inventory backend that cannot report
-which files it read, a test name or marker for a project whose test-names cache must
-first be collected whole (the first time, for instance), and any entry
-[`otto cache info`](cache/index.md#info) reports as `handing over`.
-
-`-m`/`--markers` completes marker names inside an expression (`smoke and not
-(sl<TAB>`), from the same collection test names use: every marker pytest
-registered (declared in a config file, by a conftest or a plugin) or saw
-applied to a test, plus otto's own.
-
-Host verbs complete per host: `otto host <id> <TAB>` offers the verbs of that
-host's class (from its `os_type`), warm or cold.
+These always take the full path: any shell but bash, tunnel IDs, remote paths,
+a `tunnel add --hosts` list past its first comma, a value written onto a flag
+that takes none (`otto --debug=x <TAB>`), an inventory backend that cannot
+report which files it read, a test name or marker for a project whose
+test-names cache must first be collected whole (the first time, for instance),
+and any entry [`otto cache info`](cache/index.md#info) reports as
+`handing over`.
 
 ## Remote path completion
 
@@ -84,7 +128,7 @@ Remote completion is narrow, and where it can't answer it stays
 when:
 
 - **the host isn't reached over SSH.**  Serial and telnet hosts complete no
-  remote paths in this release.
+  remote paths.
 - **you don't hold the lab's reservations.**  The same required-resource set
   the command itself checks is verified *before* any host is contacted, and
   `-R` / `--skip-reservation-check` does **not** bypass it.  See
@@ -108,3 +152,9 @@ home](workspace-home.md), beside the main completion cache, and
 The cached reservation answer is read by tab completion and by nothing else —
 see {doc}`reservation/windows` for what the booking times every backend
 reports are used for.
+
+## See also
+
+- {ref}`enabling-tab-completion`: installing completion in your shell.
+- {doc}`cache/index`: inspecting and clearing the completion cache.
+- {doc}`workspace-home`: where the cache files live.
