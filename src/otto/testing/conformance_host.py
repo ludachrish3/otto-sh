@@ -129,6 +129,18 @@ def _keyword_names(func: object) -> list[str]:
     return names
 
 
+_OPTIONAL_KEYWORDS: "dict[str, frozenset[str]]" = {
+    "Host.get": frozenset({"expand"}),
+    "Host.put": frozenset({"expand"}),
+}
+"""Keywords a family may leave out, per verb: production never passes them unasked.
+
+``expand`` (:ref:`remote-path-expansion`) is the caller's choice; otto's own
+transfers mark their paths with a context instead
+(``otto.host.remote_path.literally``), so a family written before the
+keyword, which never expands, is called exactly as it always was."""
+
+
 def _check_signature(
     c: ExpectCollector,
     label: str,
@@ -143,7 +155,8 @@ def _check_signature(
     retyped here, so this rule cannot drift from the interface it guards: add a
     parameter to the protocol and every conforming class is asked for it on the
     next run. A name in *optional* may be left out: a keyword production
-    passes only to some hosts (``open_session``'s ``user``).
+    passes only to some hosts (``open_session``'s ``user``, a transfer verb's
+    ``_OPTIONAL_KEYWORDS``).
     """
     try:
         expected = _keyword_names(expected_on)
@@ -447,7 +460,13 @@ def assert_host_conforms(cls: type, *, instance: "Host | None" = None) -> None:
         if verb == "open_session":
             _expect_open_session_user(c, capabilities if declared else None, actual)
             continue
-        _check_signature(c, f"Host.{verb}", getattr(Host, verb), actual)
+        _check_signature(
+            c,
+            f"Host.{verb}",
+            getattr(Host, verb),
+            actual,
+            optional=_OPTIONAL_KEYWORDS.get(f"Host.{verb}", frozenset()),
+        )
     _expect_identity_members(c, cls)
     if instance is not None and declared:
         _expect_declaration_holds(c, capabilities, instance)

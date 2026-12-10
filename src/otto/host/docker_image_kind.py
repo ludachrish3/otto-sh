@@ -302,7 +302,9 @@ class DockerImageProduct(ArtifactProduct):
         made = await ensure_stage_dir(host=host, directory=directory, who=f"product {self.name!r}")
         if not made.is_ok:
             return made
-        return await host.put(self.artifact, directory)
+        from .remote_path import literally  # function-local: off the start-up graph
+
+        return await literally(host.put(self.artifact, directory))
 
     @override
     async def install(self, host: "Host") -> Result:

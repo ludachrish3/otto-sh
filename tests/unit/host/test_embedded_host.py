@@ -324,6 +324,20 @@ class TestNotImplemented:
         ):
             await host.get(Path("/lfs"), tmp_path, recursive=True)
 
+    @pytest.mark.asyncio
+    async def test_get_refuses_a_glob_with_no_shell_to_expand_it(
+        self, host: EmbeddedHost, tmp_path: Path
+    ):
+        with pytest.raises(NotImplementedError, match=r"get path '/lfs/\*\.bin' needs a shell"):
+            await host.get([Path("/lfs/a"), Path("/lfs/*.bin")], tmp_path)
+
+    @pytest.mark.asyncio
+    async def test_put_refuses_a_tilde_destination_with_no_shell_to_expand_it(
+        self, host: EmbeddedHost, tmp_path: Path
+    ):
+        with pytest.raises(NotImplementedError, match=r"put path '~/x' needs a shell"):
+            await host.put(tmp_path / "f", Path("~/x"))
+
 
 # ---------------------------------------------------------------------------
 # File transfer

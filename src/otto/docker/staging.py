@@ -190,7 +190,9 @@ async def stage_image_archive(parent: Host, project: str, image: DockerImage) ->
         raise _staging_failure(
             prepared, f"failed to prepare {remote.parent} on the parent: {prepared.output}"
         )
-    put_result = await parent.put([image.context], remote.parent)
+    from ..host.remote_path import literally  # function-local: off the start-up graph
+
+    put_result = await literally(parent.put([image.context], remote.parent))
     if not put_result.is_ok:
         raise HostCommandError(f"failed to copy the build archive to the parent: {put_result.msg}")
     uploaded = remote.parent / image.context.name
@@ -320,7 +322,9 @@ async def stage_image_context(
                 tar.dereference = member.follow_links
                 tar.add(member.source, arcname=member.arcname, recursive=False)
 
-        put_result = await parent.put([tmp_path], remote_dir)
+        from ..host.remote_path import literally  # function-local: off the start-up graph
+
+        put_result = await literally(parent.put([tmp_path], remote_dir))
         if not put_result.is_ok:
             raise HostCommandError(f"failed to stage build context to parent: {put_result.msg}")
 
@@ -410,7 +414,9 @@ async def stage_compose_files(
             # relative bind source (whichever file declares it) against the
             # directory of the first `-f` file, not each file's own.
             warn_relative_bind_sources(compose.path.name, authored, base / "0")
-        put_result = await parent.put([compose.path], sub)
+        from ..host.remote_path import literally  # function-local: off the start-up graph
+
+        put_result = await literally(parent.put([compose.path], sub))
         if not put_result.is_ok:
             raise HostCommandError(f"failed to stage compose file {compose.path}: {put_result.msg}")
         out.append(sub / compose.path.name)
@@ -2001,7 +2007,9 @@ async def _mkdir_and_put(
     made = await exec_own(parent, make_dir_command(dest))
     if not made.status.is_ok:
         raise _staging_failure(made, f"failed to create {dest} on the parent: {made.output}")
-    put_result = await parent.put(paths, dest, mode=mode)
+    from ..host.remote_path import literally  # function-local: off the start-up graph
+
+    put_result = await literally(parent.put(paths, dest, mode=mode))
     if not put_result.is_ok:
         raise HostCommandError(
             f"failed to stage {[p.name for p in paths]} to {dest}: {put_result.msg}"
