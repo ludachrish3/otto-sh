@@ -688,8 +688,15 @@ def test_the_probe_reports_a_pre_release_python_as_pip_compares_it(monkeypatch, 
     ``>=3.15`` rejects ``3.15.0a5`` as a version, yet pip installs a
     ``requires-python = ">=3.15"`` project on a 3.15 alpha: it compares the
     release triple. Run in THIS interpreter with its version faked.
+
+    ``packaging.markers`` is imported for real first: the probe imports it, and
+    ``packaging`` reads ``sys.version_info`` at import time (``>= (3, 15)`` takes
+    a 3.15-only builtin). Under the fake, a worker that had not imported it yet
+    failed the import, so the test passed or failed by which tests ran before it.
     """
     import json
+
+    import packaging.markers  # noqa: F401 — imported under the real version, see above
 
     monkeypatch.setattr(sys, "version_info", (3, 15, 0, "alpha", 5))
     monkeypatch.setattr(sys, "version", "3.15.0a5 (main) [GCC]")
