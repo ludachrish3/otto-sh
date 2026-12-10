@@ -111,9 +111,10 @@ class _PtyProcess:
             os.killpg(self.pid, getattr(signal, f"SIG{name}"))
 
     def close(self) -> None:
+        """Hang the terminal up, as a server closing the channel does; a background job lives on."""
         with contextlib.suppress(ValueError, OSError):
             self._loop.remove_reader(self._pty.controller)
-        self._pty.close()
+        self._pty.hang_up()
 
 
 class _PtyConnection(_EitherConnection):
@@ -145,6 +146,7 @@ class _PtyConnection(_EitherConnection):
     async def reap(self) -> None:
         for process in self._ptys:
             process.close()
+            process._pty.close()  # what the hangup left running: nothing outlives the test
         await super().reap()
 
 
