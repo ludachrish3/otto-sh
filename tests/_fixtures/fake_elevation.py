@@ -20,17 +20,22 @@ are refused after authenticating, as real sudo refuses them. With
 reads is counted, one line per read, in ``reads``. A command runs with
 ``FAKE_ROOT=1``, which the stand-in ``id`` reads. ``su -c CMD`` prompts
 ``Password:`` on stderr, reads root's password from fd 0 once, and runs
-``sh -c CMD``; ``su - USER`` asks nothing and starts the ``sh`` ``PATH`` resolves with
+``sh -c CMD``; with ``flush-gap`` in its state directory it first waits that
+many seconds after the prompt and then discards the terminal's pending input,
+as BusyBox 1.21 and 1.22 do (prompt, then ``tcflush``). ``su - USER`` asks
+nothing and starts the ``sh`` ``PATH`` resolves with
 ``FAKE_USER=USER``, whom the stand-in ``id -un`` then names. State lives
 in ``$FAKE_SUDO_DIR``: ``password``, ``listing``, ``ts``, ``per-tty`` (the
 timestamp is kept per controlling terminal, as sudo's default
 ``timestamp_type=tty``), ``tries``, ``no-timestamp``, ``refuse-sh``,
-``nopasswd`` and ``reads``.
+``nopasswd``, ``reads``, ``flush-gap`` and ``python`` (the interpreter the
+flush runs in).
 """
 
 import os
 import shlex
 import stat
+import sys
 from pathlib import Path
 
 FAKE_SUDO = r"""#!/bin/sh
@@ -91,6 +96,11 @@ FAKE_SU = r"""#!/bin/sh
 [ "${1-}" = - ] && [ -n "${2-}" ] && FAKE_USER=$2 exec sh
 [ "${1-}" = -c ] || { echo "su: only -c CMD and - USER are modelled" >&2; exit 1; }
 printf 'Password: ' >&2
+# BusyBox 1.21 and 1.22: the prompt first, then pending input is discarded.
+[ -e "$FAKE_SUDO_DIR/flush-gap" ] && {
+  sleep "$(cat "$FAKE_SUDO_DIR/flush-gap")"
+  "$(cat "$FAKE_SUDO_DIR/python")" -c 'import termios; termios.tcflush(0, termios.TCIFLUSH)'
+}
 IFS= read -r got || exit 1
 [ "$got" = "$(cat "$FAKE_SUDO_DIR/password")" ] || {
   echo "su: Authentication failure" >&2; exit 1; }
@@ -122,6 +132,7 @@ def install_fake_elevation(
     nopasswd: bool = False,
     passwd_tries: int = 3,
     per_tty: bool = False,
+    su_flush_gap: float | None = None,
 ) -> "dict[str, str]":
     """Put the stand-in ``sudo``, ``su`` and ``id`` under *root*; return the variables using them.
 
@@ -132,7 +143,8 @@ def install_fake_elevation(
     any timestamp and every counted read. *refuses_shell* allows every
     command but a shell; *nopasswd* never asks; *passwd_tries* is how many
     prompts a wrong password gets before sudo exits 1; *per_tty* keeps the
-    timestamp per controlling terminal.
+    timestamp per controlling terminal; *su_flush_gap* makes ``su -c`` wait
+    that many seconds after its prompt and then discard pending input.
     """
     bin_dir, state = root / "bin", root / "sudo"
     bin_dir.mkdir(parents=True, exist_ok=True)
@@ -165,6 +177,11 @@ def install_fake_elevation(
         else:
             (state / name).unlink(missing_ok=True)
     (state / "reads").unlink(missing_ok=True)
+    (state / "python").write_text(sys.executable + "\n")
+    if su_flush_gap is None:
+        (state / "flush-gap").unlink(missing_ok=True)
+    else:
+        (state / "flush-gap").write_text(f"{su_flush_gap}\n")
     for stamp in state.glob("ts*"):
         stamp.unlink()
     return {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "FAKE_SUDO_DIR": str(state)}

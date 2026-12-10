@@ -36,7 +36,7 @@ from .command_frame import (
 )
 from .host import DEFAULT_COMMAND_TIMEOUT
 from .identity import ROOT_LOGIN, is_root
-from .secret_wire import scrubbed
+from .secret_wire import scrubbed, settle_before_password
 from .shell_liveness import PROBE_LOG, confirm_live
 from .terminal_mapping import establish_exec_state
 
@@ -709,6 +709,7 @@ async def _resync_shell(  # noqa: PLR0913 — one resync loop: each keyword is o
                 f"first failed, and would spend another authentication attempt."
             )
         answered = True
+        await settle_before_password()
         await io.send(password, log=LogMode.NEVER)
 
     prompt_re = re.compile(prompt) if prompt else None

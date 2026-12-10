@@ -74,6 +74,14 @@ command:
   `SUDO_PROMPT` ({ref}`elevation-policy`). `su` does not prompt twice: a wrong `su` password is the
   command's non-zero result, and a `Password:` the command prints after su
   accepted the password is output, answered by nothing.
+- **A moment after `su`'s prompt.** otto waits 0.05 seconds between reading
+  `su`'s `Password:` and typing the answer, for an elevated command and for a
+  switch to another user alike, as it does at a telnet or console login's
+  password prompt. BusyBox 1.21 and 1.22 print the prompt and only then
+  discard what the terminal holds, so a password typed the instant the prompt
+  appeared could be thrown away on a busy host: the elevated command then
+  waited on its prompt until its timeout, and a switch failed as the wrong
+  user. sudo is answered at once: it sets the terminal before it prompts.
 - **Not to root's own `su`.** `su` never asks root for a password, so a session
   that is already root arms no answer for `su -c`, and a `Password:` in that
   command's output is just output.

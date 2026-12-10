@@ -28,7 +28,7 @@ from ..models.base import as_secret
 from .errors import ConsoleError, ConsoleLoggedInError
 from .options import ConsoleOptions
 from .output_codec import OUTPUT_ENCODING, OUTPUT_ERRORS
-from .secret_wire import reveal, reveal_bytes, scrubbed
+from .secret_wire import reveal, reveal_bytes, scrubbed, settle_before_password
 from .telnet import (
     CONSOLE_QUIESCE_BUDGET,
     TELNET_EOL,
@@ -485,6 +485,7 @@ class ConsoleClient(_StreamHolder):
             what = "closed the connection" if eof else "showed no password prompt"
             raise self._fail(f"{what} after the username {self.user!r}; seen: {self._quote(text)}")
 
+        await settle_before_password()
         self._write(SecretBytes(reveal(self.password, TELNET_EOL).encode()))
         self._logged_in = True
         self._shell_unheard = True
