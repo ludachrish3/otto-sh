@@ -198,16 +198,23 @@ def _string_constants(tree: ast.Module) -> "dict[str, str]":
     assigned inside a function is resolved too; every such name in this
     repository's build files is in fact module-level (``DASHBOARD_MARKER_EXPR``,
     ``PRIMARY_PYTHON``, ``DEEP_PYTHON``).
+
+    A constant composed from earlier ones (``HOSTLESS_CLAUSES = "..." +
+    COVERAGE_CLAUSES``) resolves too, through :func:`resolve_string`, in
+    assignment order — as Python itself binds them. A composition this reader
+    cannot resolve is left out, the same as any other non-string assignment.
     """
-    return {
-        node.targets[0].id: node.value.value
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Assign)
-        and len(node.targets) == 1
-        and isinstance(node.targets[0], ast.Name)
-        and isinstance(node.value, ast.Constant)
-        and isinstance(node.value.value, str)
-    }
+    constants: "dict[str, str]" = {}
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+        ):
+            value = resolve_string(node.value, constants)
+            if value is not None:
+                constants[node.targets[0].id] = value
+    return constants
 
 
 def resolve_string(node: ast.expr, constants: "dict[str, str]") -> "str | None":
@@ -263,7 +270,9 @@ def _python_marker_expressions(source: Path) -> list[str]:
 
 
 _COMPOSED_SRC = (
-    'import nox\nCLAUSES = "not a and not b"\n'
+    # CLAUSES is composed from an earlier constant, as noxfile's catch-alls are
+    # composed from OPT_IN_CLAUSES: the readers must see through both levels.
+    'import nox\nINNER = "not b"\nCLAUSES = "not a and " + INNER\n'
     'LIT = ("tests/unit", "-m", "not a and not b and not serial_timing")\n'
     'COMP = ("tests/unit", "-m", CLAUSES + " and not serial_timing")\n'
     "@nox.session\ndef s(session):\n"

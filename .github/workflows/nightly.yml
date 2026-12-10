@@ -815,7 +815,6 @@ jobs:
             return 1
           }
 
-          hostless_marker='not integration and not embedded and not stability and not browser and not busybox and not conformance'
           # Mirrors noxfile.py's DASHBOARD_MARKER_EXPR. The nox `dashboard`
           # session is pinned to PRIMARY_PYTHON, so this rung cannot go through
           # it and spells the same selection itself.
@@ -823,6 +822,14 @@ jobs:
 
           # Lanes that take more than one command, as functions, so `rung` can
           # run each as a single command and log it as one rung.
+          canary_collect() {
+            # The hostless selection, read from its one home (noxfile.py's
+            # HOSTLESS_CLAUSES) rather than retyped here, where a copy had
+            # already fallen three clauses behind (#1851). Rung 2 has installed
+            # nox, which noxfile.py imports.
+            hostless_marker=$(uv run --frozen python -c 'from noxfile import HOSTLESS_CLAUSES; print(HOSTLESS_CLAUSES)') &&
+            uv run --frozen pytest --collect-only -q -n0 -p no:cacheprovider tests/unit tests/e2e -m "$hostless_marker"
+          }
           canary_web() {
             # A real MonitorServer refuses to start without a built dashboard,
             # and the browser suites drive the built bundles.
@@ -850,7 +857,7 @@ jobs:
           if rung 1 "runtime dependencies install" uv sync --frozen --no-default-groups --no-install-project --python "$CANARY_PYTHON" &&
              rung 2 "the dev group installs too" uv sync --frozen --group dev --python "$CANARY_PYTHON" &&
              rung 3 "otto imports" uv run --frozen otto --version &&
-             rung 4 "the hostless suite collects" uv run --frozen pytest --collect-only -q -n0 -p no:cacheprovider tests/unit tests/e2e -m "$hostless_marker"; then
+             rung 4 "the hostless suite collects" canary_collect; then
             # THE TEST RUNGS, cheapest first, and every one runs even after a
             # failure: one nightly then names every lane 3.15 breaks rather
             # than only the first. The budget is last by design -- its ceilings

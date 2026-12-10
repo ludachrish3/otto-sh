@@ -157,27 +157,37 @@ _LEAK_ENV = {"OTTO_DETECT_ASYNCIO_LEAKS": "1"}
 # leg folds into its parallel twin's report via --cov-append, so each
 # session's report covers its whole run.
 #
-# HOSTLESS_CLAUSES is the ONE home of the hostless exclusion list: every
-# hostless bundle below composes from it, so a resource exclusion added here
+# HOSTLESS_CLAUSES is the hostless selection: every hostless bundle below
+# composes from it (and it from OPT_IN_CLAUSES), so a resource exclusion
 # reaches every leg, serial twins included — `not busybox and not conformance`
 # on a serial leg is pinned for every paired leg in this file and the Makefile
 # by tests/unit/test_lane_invariants.py (a serial leg that dropped them would
 # fetch artifacts in a lane whose parallel half excludes them). The Makefile's
 # M_HOSTLESS is the same text, held equal by that module's partition pin.
-HOSTLESS_CLAUSES = (
-    "not integration and not embedded and not stability and not browser "
-    "and not busybox and not conformance and not kmodcov and not release_proof "
+#
+# OPT_IN_CLAUSES is the one home of the tiers that each have an opt-in lane of
+# their own (`make busybox`, `make conformance`, `make kmodcov`, the
+# release_proof targets, `make host-record`) and so ride every catch-all
+# selection in this file. Every catch-all below composes from it, so a new
+# opt-in tier is one edit here and one in the Makefile's M_OPT_IN, which
+# tests/unit/test_lane_invariants.py holds equal to it (#1851).
+OPT_IN_CLAUSES = (
+    "not busybox and not conformance and not kmodcov and not release_proof "
     "and not host_record_generation"
 )
+# The catch-all body of the lanes over tests/unit and tests/integration, which
+# hold no browser test today (`-m browser` over both collects none), so these
+# lanes have never spelled `not browser`.
+SUITE_CLAUSES = "not stability and " + OPT_IN_CLAUSES
+# The Makefile's M_COVERAGE: the whole-suite catch-all, which does spell it.
+COVERAGE_CLAUSES = "not stability and not browser and " + OPT_IN_CLAUSES
+HOSTLESS_CLAUSES = "not integration and not embedded and " + COVERAGE_CLAUSES
 
 # BED_CLAUSES is the bed half of `make coverage`'s selection: the Makefile's
 # M_COVERAGE_BED with $(M_COVERAGE) expanded, held equal to it by
 # tests/unit/test_lane_invariants.py (the Makefile is the one site). The
 # release's canary bed leg (tests_bed) composes from it.
-BED_CLAUSES = (
-    "(integration or embedded) and not stability and not browser and not busybox "
-    "and not conformance and not kmodcov and not release_proof and not host_record_generation"
-)
+BED_CLAUSES = "(integration or embedded) and " + COVERAGE_CLAUSES
 TESTS_BED_TEST_ARGS = (
     "-m",
     BED_CLAUSES + " and not serial_timing and not interpreter_agnostic",
@@ -406,39 +416,25 @@ NO_TESTS_COLLECTED = 5
 UNIT_TEST_ARGS = (
     "tests/unit",
     "-m",
-    (
-        "not stability and not busybox and not conformance and not kmodcov "
-        "and not release_proof and not host_record_generation and not serial_timing"
-    ),
+    SUITE_CLAUSES + " and not serial_timing",
 )
 UNIT_SERIAL_ARGS = (
     "tests/unit",
     "-m",
-    (
-        "serial_timing and not stability and not busybox and not conformance and not kmodcov "
-        "and not release_proof and not host_record_generation"
-    ),
+    "serial_timing and " + SUITE_CLAUSES,
     "-n0",
     "--cov-append",
 )
 UNIT_NONPRIMARY_TEST_ARGS = (
     "tests/unit",
     "-m",
-    (
-        "not stability and not busybox and not conformance and not kmodcov "
-        "and not release_proof and not host_record_generation and not serial_timing "
-        "and not interpreter_agnostic"
-    ),
+    SUITE_CLAUSES + " and not serial_timing and not interpreter_agnostic",
     "--no-cov",
 )
 UNIT_NONPRIMARY_SERIAL_ARGS = (
     "tests/unit",
     "-m",
-    (
-        "serial_timing and not stability and not busybox and not conformance and not kmodcov "
-        "and not release_proof and not host_record_generation "
-        "and not interpreter_agnostic"
-    ),
+    "serial_timing and " + SUITE_CLAUSES + " and not interpreter_agnostic",
     "-n0",
     "--no-cov",
 )
@@ -446,19 +442,13 @@ INTEGRATION_TEST_ARGS = (
     "tests/unit",
     "tests/integration",
     "-m",
-    (
-        "not stability and not busybox and not conformance and not kmodcov "
-        "and not release_proof and not host_record_generation and not serial_timing"
-    ),
+    SUITE_CLAUSES + " and not serial_timing",
 )
 INTEGRATION_SERIAL_ARGS = (
     "tests/unit",
     "tests/integration",
     "-m",
-    (
-        "serial_timing and not stability and not busybox and not conformance and not kmodcov "
-        "and not release_proof and not host_record_generation"
-    ),
+    "serial_timing and " + SUITE_CLAUSES,
     "-n0",
     "--cov-append",
 )
@@ -466,59 +456,36 @@ INTEGRATION_NONPRIMARY_TEST_ARGS = (
     "tests/unit",
     "tests/integration",
     "-m",
-    (
-        "not stability and not busybox and not conformance and not kmodcov "
-        "and not release_proof and not host_record_generation and not serial_timing "
-        "and not interpreter_agnostic"
-    ),
+    SUITE_CLAUSES + " and not serial_timing and not interpreter_agnostic",
     "--no-cov",
 )
 INTEGRATION_NONPRIMARY_SERIAL_ARGS = (
     "tests/unit",
     "tests/integration",
     "-m",
-    (
-        "serial_timing and not stability and not busybox and not conformance and not kmodcov "
-        "and not release_proof and not host_record_generation "
-        "and not interpreter_agnostic"
-    ),
+    "serial_timing and " + SUITE_CLAUSES + " and not interpreter_agnostic",
     "-n0",
     "--no-cov",
 )
 TESTS_ALL_TEST_ARGS = (
     "-m",
-    (
-        "not browser and not stability and not busybox and not conformance and not kmodcov "
-        "and not release_proof and not host_record_generation "
-        "and not serial_timing"
-    ),
+    COVERAGE_CLAUSES + " and not serial_timing",
     "--no-cov",
 )
 TESTS_ALL_SERIAL_ARGS = (
     "-m",
-    (
-        "serial_timing and not browser and not stability and not busybox and not conformance "
-        "and not kmodcov and not release_proof and not host_record_generation"
-    ),
+    "serial_timing and " + COVERAGE_CLAUSES,
     "-n0",
     "--no-cov",
 )
 TESTS_ALL_NONPRIMARY_TEST_ARGS = (
     "-m",
-    (
-        "not browser and not stability and not busybox and not conformance and not kmodcov "
-        "and not release_proof and not host_record_generation "
-        "and not serial_timing and not interpreter_agnostic"
-    ),
+    COVERAGE_CLAUSES + " and not serial_timing and not interpreter_agnostic",
     "--no-cov",
 )
 TESTS_ALL_NONPRIMARY_SERIAL_ARGS = (
     "-m",
-    (
-        "serial_timing and not browser and not stability and not busybox and not conformance "
-        "and not kmodcov and not release_proof and not host_record_generation "
-        "and not interpreter_agnostic"
-    ),
+    "serial_timing and " + COVERAGE_CLAUSES + " and not interpreter_agnostic",
     "-n0",
     "--no-cov",
 )
@@ -778,8 +745,7 @@ def tests_unit_repeat(session: nox.Session) -> None:
         # CI measured the job at 56-63 min (2026-11-01), the longest in the
         # workflow by a factor of two. Pinned by tests/unit/test_python_matrix_tiering.py.
         "-m",
-        "not stability and not busybox and not conformance and not kmodcov and not release_proof "
-        "and not host_record_generation and not interpreter_agnostic",
+        SUITE_CLAUSES + " and not interpreter_agnostic",
         # The shim differential is interpreter-DEPENDENT (it runs the
         # completion shim the user's Python executes against Typer in-process),
         # so it is not in the family and runs on every Python in the matrix.
