@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-import uuid
 from collections.abc import Iterator
 from typing import ClassVar
 
@@ -27,10 +26,8 @@ import pytest
 
 from otto import AppShell
 from otto.host.terminal_mapping import SESSION_TERM
-from tests._fixtures._host_pool import DOCKER_HOST, docker_host_lease
-from tests._fixtures.labdata import make_host
 
-from ._containers import container_host, on_parent
+from ._containers import on_container, throwaway_container
 
 pytestmark = [pytest.mark.integration, pytest.mark.xdist_group("docker_e2e")]
 
@@ -52,29 +49,8 @@ class _Bash(AppShell):
 @pytest.fixture
 def container() -> Iterator[str]:
     """Lease test3 and start an ``ubuntu:22.04`` container; remove it afterwards."""
-    name = f"otto-term-e2e-{uuid.uuid4().hex[:8]}"
-    with docker_host_lease():
-        try:
-            out = asyncio.run(
-                on_parent(f"docker run -d --name {name} {_IMAGE} sleep 900 >/dev/null && echo up")
-            )
-            assert "up" in out, f"could not start {name} from {_IMAGE} on {DOCKER_HOST}:\n{out}"
-            yield name
-        finally:
-            asyncio.run(on_parent(f"docker rm -f {name} >/dev/null 2>&1; true"))
-
-
-async def _on_container(container: str, body):
-    """Run *body(host)* on a fresh host of *container* and return its value."""
-    parent = make_host(DOCKER_HOST)
-    host = container_host(parent, container)
-    try:
-        return await body(host)
-    finally:
-        try:
-            await host.close()
-        finally:
-            await parent.close()
+    with throwaway_container("otto-term-e2e-", _IMAGE) as name:
+        yield name
 
 
 def test_run_a_named_session_and_an_app_shell_see_the_session_terminal(container):
@@ -86,7 +62,7 @@ def test_run_a_named_session_and_an_app_shell_see_the_session_terminal(container
             app = (await bash.cmd("echo $TERM")).output
         return ran, named, app
 
-    assert asyncio.run(_on_container(container, body)) == (SESSION_TERM,) * 3
+    assert asyncio.run(on_container(container, body)) == (SESSION_TERM,) * 3
 
 
 def test_bash_in_an_app_shell_answers_in_plain_text(container):
@@ -98,4 +74,4 @@ def test_bash_in_an_app_shell_answers_in_plain_text(container):
             second = (await bash.cmd("echo second")).output
         return first, second, bash.exit_status
 
-    assert asyncio.run(_on_container(container, body)) == ("app_42", "second", 0)
+    assert asyncio.run(on_container(container, body)) == ("app_42", "second", 0)
