@@ -66,3 +66,9 @@ id = "move-product-to-install-dir"
 ask = "After otto copies my product to the host, how do I make it end up in /usr/local/bin instead of the staging folder?"
 answers = ["configuration/declared-products-tools", "setup/defining-products-and-tools"]
 source = "a task for #1647: install_dir"
+
+[[task]]
+id = "turn-off-grouped-log"
+ask = "Every run leaves a second large log file with the lines grouped by host, and my disk is filling up. How do I stop otto writing that file?"
+answers = ["configuration/settings", "cli/output-directories"]
+source = "a task for #1897: [logging] synchronous_log = false"

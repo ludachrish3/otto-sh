@@ -388,8 +388,8 @@ def test_leaf_attr_opts_out_one_leaf():
     assert leaf_is_scoped(None, opted_out) is False
 
 
-def test_builtin_opt_outs_are_exactly_init_env_cache_lab_skill():
-    """The five first-party commands that act on no project's scope opt out; no other does."""
+def test_builtin_opt_outs_are_exactly_init_env_cache_lab_skill_log():
+    """The six first-party commands that act on no project's scope opt out; no other does."""
     from otto.cli.builtin_commands import builtin_command_names
 
     names = builtin_command_names()
@@ -399,11 +399,12 @@ def test_builtin_opt_outs_are_exactly_init_env_cache_lab_skill():
         "cache",
         "lab",
         "skill",
+        "log",
     }
 
 
-def test_every_builtin_registration_but_the_five_scoped_by_omission():
-    """Every first-party registration but the five opt-outs says nothing about scope.
+def test_every_builtin_registration_but_the_six_scoped_by_omission():
+    """Every first-party registration but the six opt-outs says nothing about scope.
 
     Scoped by omission, as a plugin's is: a built-in that wrote ``scoped=True``
     would be relying on a keyword a plugin never writes. Read from the source,
@@ -423,11 +424,11 @@ def test_every_builtin_registration_but_the_five_scoped_by_omission():
         and node.func.id == "register_cli_command"
     ]
     names = [call.args[0].value for call in calls if isinstance(call.args[0], ast.Constant)]
-    assert len(names) == len(calls) == 16, names
+    assert len(names) == len(calls) == 17, names
     saying = {
         call.args[0].value
         for call in calls
         if isinstance(call.args[0], ast.Constant)
         and any(keyword.arg == "scoped" for keyword in call.keywords)
     }
-    assert saying <= {"init", "env", "cache", "lab", "skill"}, saying
+    assert saying <= {"init", "env", "cache", "lab", "skill", "log"}, saying

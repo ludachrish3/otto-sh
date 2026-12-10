@@ -25,7 +25,9 @@ _T = TypeVar("_T")
 _U = TypeVar("_U")
 
 
-async def on_every_host(calls: Iterable[Awaitable[_T]]) -> list[_T]:
+async def on_every_host(
+    calls: Iterable[Awaitable[_T]], *, lanes: "Iterable[object] | None" = None
+) -> list[_T]:
     """Await one call per host, all at once; return their results in the order given.
 
     One after another instead when the run has concurrency off.
@@ -36,10 +38,13 @@ async def on_every_host(calls: Iterable[Awaitable[_T]]) -> list[_T]:
     host is left mid-command, and the first failure *in the given order* is
     the one raised, so which error a run reports never depends on which host
     answered first.
+
+    *lanes* names each call's host, in the same order, so the run's
+    ``synchronous.log`` puts each host's lines together (``otto.fan_out``).
     """
     from ..fan_out import fan_out  # at the call: only a run that fans out loads it
 
-    results = await fan_out(calls, return_exceptions=True)
+    results = await fan_out(calls, return_exceptions=True, lanes=lanes)
     for result in results:
         if isinstance(result, BaseException):
             raise result

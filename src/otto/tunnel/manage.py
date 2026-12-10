@@ -606,7 +606,9 @@ async def probe_port_budget(resolved: list[ResolvedHop]) -> PortBudget:
     """
     from ..fan_out import fan_out  # at the call: only a run that fans out loads it
 
-    replies = await fan_out(_probe_ports(r) for r in resolved)
+    replies = await fan_out(
+        (_probe_ports(r) for r in resolved), lanes=[r.hop.host for r in resolved]
+    )
     return PortBudget(
         used=set().union(*(reply.used for reply in replies)),
         floor=carrier_port_floor([r.ceiling for r in replies if r.ceiling is not None]),
@@ -644,7 +646,9 @@ async def _await_listeners(
     unbound: dict[str, list[int]] = {}
 
     async def all_bound() -> bool:
-        replies = await on_every_host(_probe_ports(r) for r in resolved)
+        replies = await on_every_host(
+            (_probe_ports(r) for r in resolved), lanes=[r.hop.host for r in resolved]
+        )
         unbound.clear()
         for r, reply in zip(resolved, replies, strict=True):
             left = sorted(wanted[r.hop.host] - reply.used) if reply.used else []
@@ -785,7 +789,9 @@ async def _diagnose_missing(
     ordered = sorted(by_host)
     from ..fan_out import fan_out  # at the call: only a run that fans out loads it
 
-    dumps = dict(zip(ordered, await fan_out(dump(h) for h in ordered), strict=True))
+    dumps = dict(
+        zip(ordered, await fan_out((dump(h) for h in ordered), lanes=ordered), strict=True)
+    )
 
     notes: list[str] = []
     for host_id in ordered:
@@ -1423,7 +1429,10 @@ async def add_tunnels(
             _check_conflicts(others, tunnel)
         built: dict[str, AddedTunnel] = {}
         if build:
-            await on_every_host(_require_tools(r.host, carrier_obj) for r in resolved)
+            await on_every_host(
+                (_require_tools(r.host, carrier_obj) for r in resolved),
+                lanes=[r.hop.host for r in resolved],
+            )
             await carrier_obj.prepare(hops=[_carrier_hop(r, carrier_obj) for r in resolved])
             if degraded:
                 await _clear(lab, degraded)
@@ -1601,7 +1610,9 @@ async def _kill_and_settle(
             return False
         return True
 
-    delivered = await on_every_host(reap_on(h, pids) for h, pids in by_host.items())
+    delivered = await on_every_host(
+        (reap_on(h, pids) for h, pids in by_host.items()), lanes=list(by_host)
+    )
     killed: dict[str, list[int]] = {}
     unreachable: set[str] = set()
     for (host_id, pids), ok in zip(by_host.items(), delivered, strict=True):

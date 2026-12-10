@@ -132,10 +132,12 @@ def _owned_products(host: "Host", owner: str | None) -> "list[Product]":
     return owned(owner) if owned is not None else _owned_by(host.products, owner)
 
 
-async def _layer(steps: Sequence[Awaitable[_T]]) -> list[_T | Exception]:
+async def _layer(steps: Sequence[Awaitable[_T]], hosts: "Sequence[Host]") -> list[_T | Exception]:
     """Run one layer's per-host *steps* concurrently; every step finishes, none is cancelled.
 
     One host after another when the run has concurrency off (``otto.fan_out``).
+    *hosts* are the hosts the steps run on, in the same order: each step logs
+    in its host's lane.
 
     An ``Exception`` a step raises comes back in its slot. Anything else (a
     ``CancelledError`` raised by a step) is re-raised once the layer is done.
@@ -143,7 +145,8 @@ async def _layer(steps: Sequence[Awaitable[_T]]) -> list[_T | Exception]:
     kept: list[_T | Exception] = []
     from ..fan_out import fan_out  # at the call: only a run that fans out loads it
 
-    for outcome in await fan_out(steps, return_exceptions=True):
+    lanes = [host.id for host in hosts]
+    for outcome in await fan_out(steps, return_exceptions=True, lanes=lanes):
         if isinstance(outcome, BaseException) and not isinstance(outcome, Exception):
             raise outcome
         kept.append(outcome)
@@ -227,7 +230,10 @@ async def _waves(
             for host in hosts
             if host.id in members and host.id not in failed
         ]
-        done = await _layer([_each(host, wave, install=install) for host, wave in running])
+        done = await _layer(
+            [_each(host, wave, install=install) for host, wave in running],
+            [host for host, _wave in running],
+        )
         for (host, wave), outcome in zip(running, done, strict=True):
             # _each catches its products' exceptions; one escaping its own
             # bookkeeping is charged to the wave's first product.
@@ -265,7 +271,7 @@ async def install_layers(
     """
     results: dict[str, Result] = {host.id: _SUCCESS for host in hosts}
 
-    checked = await _layer([host._not_installed(owner) for host in hosts])  # noqa: SLF001
+    checked = await _layer([host._not_installed(owner) for host in hosts], hosts)  # noqa: SLF001
     pending: dict[str, list[Product]] = {}
     for host, outcome in zip(hosts, checked, strict=True):
         if isinstance(outcome, Exception):
@@ -274,7 +280,10 @@ async def install_layers(
             pending[host.id] = outcome
 
     staging = [host for host in hosts if host.id in pending]
-    staged = await _layer([host._stage_each(pending[host.id]) for host in staging])  # noqa: SLF001
+    staged = await _layer(
+        [host._stage_each(pending[host.id]) for host in staging],  # noqa: SLF001
+        staging,
+    )
     for host, outcome in zip(staging, staged, strict=True):
         result = _raised(host.id, "stage", outcome) if isinstance(outcome, Exception) else outcome
         if not result.is_ok:
@@ -314,7 +323,7 @@ async def uninstall_layers(
     debug: dict[str, Result] = {host.id: _SUCCESS for host in hosts}
 
     if get_product_logs:
-        hauled = await _layer([host.get_product_logs(owner=owner) for host in hosts])
+        hauled = await _layer([host.get_product_logs(owner=owner) for host in hosts], hosts)
         for host, outcome in zip(hosts, hauled, strict=True):
             hauls[host.id] = (
                 _raised(host.id, "product log haul", outcome)
@@ -326,7 +335,7 @@ async def uninstall_layers(
     done = await _waves(hosts, work, install=False)
 
     if get_debug_logs:
-        fetched = await _layer([host.get_debug_logs() for host in hosts])
+        fetched = await _layer([host.get_debug_logs() for host in hosts], hosts)
         for host, outcome in zip(hosts, fetched, strict=True):
             debug[host.id] = (
                 _raised(host.id, "debug log haul", outcome)

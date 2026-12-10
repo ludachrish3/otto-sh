@@ -287,6 +287,10 @@ version
   libraries by default; entries here override or extend that default per
   logger name.  See {ref}`[logging.levels] <logging-levels>` below.
 
+\[logging\] `synchronous_log`
+: Optional boolean, default `true`.  `false` stops a run from writing
+  `synchronous.log`.  See {ref}`its section <logging-synchronous-log>` below.
+
 (logging-levels)=
 
 ### `[logging.levels]`
@@ -326,6 +330,30 @@ The `capture` key that used to live under `[logging]` — a per-project
 allowlist this table replaces — is gone: capture is automatic now that
 otto configures the root logger, so a `settings.toml` still carrying it
 fails validation, naming the file and pointing here.
+
+(logging-synchronous-log)=
+
+### `[logging]` `synchronous_log`
+
+At the end of a command otto writes `synchronous.log` beside `verbose.log`:
+the same lines, grouped by host ({ref}`synchronous-log`).  To turn that off
+for a project, set the key to `false`:
+
+```toml
+[logging]
+synchronous_log = false   # default true; false leaves the run with verbose.log only
+```
+
+- **`verbose.log` does not change.** Its lines still name their lane, so
+  `otto log sort <run>` builds `synchronous.log` for any one run whenever you
+  want it ({ref}`log-sort`).
+- **Why turn it off.** The file roughly doubles the disk space a run's
+  verbose log takes, and otto reads the whole of `verbose.log` to write it.
+- **One `false` decides for the run.** A run has one log, whichever projects
+  are active.  When more than one active project is on `OTTOPATH`, the file
+  is written only if none of them sets `synchronous_log = false`.
+- **Only a boolean.** `"no"`, `0` or any other value is a validation error
+  naming the file.
 
 ### User-level settings
 

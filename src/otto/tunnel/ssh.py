@@ -267,14 +267,16 @@ class SshCarrier(TunnelCarrier):
         # Function-scope, like manage's: the check package is not needed to build argv.
         from ..check.hosts import on_every_host
 
-        printed = await on_every_host(_send(hop, IDENTITY_COMMAND) for hop in hops)
+        names = [hop.name for hop in hops]
+        printed = await on_every_host((_send(hop, IDENTITY_COMMAND) for hop in hops), lanes=names)
         lines = [_admitted_line(hop, output) for hop, output in zip(hops, printed, strict=True)]
         admitted: list[list[str]] = [[] for _ in hops]
         for index in range(len(hops)):
             for peer in _dialled(index, hops):
                 admitted[peer].append(lines[index])
         await on_every_host(
-            _send(hop, admit_command(keys)) for hop, keys in zip(hops, admitted, strict=True)
+            (_send(hop, admit_command(keys)) for hop, keys in zip(hops, admitted, strict=True)),
+            lanes=names,
         )
 
         async def check(index: int) -> None:
@@ -291,7 +293,7 @@ class SshCarrier(TunnelCarrier):
                         f"ssh carrier needs: {said}"
                     )
 
-        await on_every_host(check(index) for index in range(len(hops)))
+        await on_every_host((check(index) for index in range(len(hops))), lanes=names)
 
     @override
     def ingress_args(

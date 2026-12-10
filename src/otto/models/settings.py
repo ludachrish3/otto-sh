@@ -692,6 +692,11 @@ class LoggingConfigSpec(OttoModel):
     """
 
     levels: dict[str, str] = Field(default_factory=dict)
+    synchronous_log: StrictBool = True
+    """``synchronous_log`` — whether a run writes ``synchronous.log`` (default on).
+
+    ``false`` leaves the run with ``verbose.log`` only; ``otto log sort`` still
+    builds the grouped file from it on request."""
 
     @model_validator(mode="before")
     @classmethod

@@ -7,6 +7,8 @@ import io
 import itertools
 import re
 from collections.abc import Iterator
+from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import datetime
 from logging import (
     Formatter,
@@ -625,6 +627,64 @@ class MultilineFormatter(Formatter):
 
 _default_log_format = "{asctime} [{levelname:<5}] {message}"
 _default_log_style = "{"
+
+MAIN_LANE = "main"
+"""The lane of code that runs outside every named fan-out branch."""
+
+LANE_SEPARATOR = "/"
+"""Between a branch's lane and the lane of a fan-out started inside it."""
+
+LANE: ContextVar[str] = ContextVar("otto_lane", default=MAIN_LANE)
+"""The running branch's lane.
+
+Set by ``otto.fan_out``'s named branches and by nothing else. It lives here,
+not there, because every command loads the logger and only a run that fans
+out loads ``otto.fan_out``.
+"""
+
+
+def current_lane() -> str:
+    """Return the lane of the code that is running: :data:`MAIN_LANE` outside a named branch."""
+    return LANE.get()
+
+
+LANE_ATTR = "lane"
+"""The log record attribute that holds the record's lane (:func:`current_lane`)."""
+
+LANE_LOG_FORMAT = "{asctime} [{levelname:<5}] [{lane}] {message}"
+"""``verbose.log``'s line: the default line plus the lane, before the message."""
+
+_LANE_LINE = re.compile(r"^(?P<head>\S+ \S+ \[[^\]]*\]) \[(?P<lane>[^\]\s]+)\](?: (?P<text>.*)|)$")
+
+
+@dataclass(frozen=True)
+class LaneLine:
+    """One ``verbose.log`` line, taken apart: its lane, and the line without the lane tag."""
+
+    lane: str
+    text: str
+
+
+def split_lane(line: str) -> "LaneLine | None":
+    """Split one ``verbose.log`` line into its lane and the line without it.
+
+    The opposite of :data:`LANE_LOG_FORMAT`. ``None`` for a line that carries
+    no lane: one that an otto before lanes wrote, or one that is not a log
+    line at all.
+
+    >>> from otto.logger.formatters import split_lane
+    >>> split_lane("2026-12-10 15:00:00,123 [INFO ] [router1/app] started")
+    LaneLine(lane='router1/app', text='2026-12-10 15:00:00,123 [INFO ] started')
+    >>> split_lane("2026-12-10 15:00:00,123 [INFO ] [main] ").text
+    '2026-12-10 15:00:00,123 [INFO ] '
+    >>> split_lane("2026-12-10 15:00:00,123 [INFO ] no lane here") is None
+    True
+    """
+    match = _LANE_LINE.match(line)
+    if match is None:
+        return None
+    return LaneLine(lane=match["lane"], text=f"{match['head']} {match['text'] or ''}")
+
 
 FormatType = Literal["%", "{"]
 

@@ -2,7 +2,7 @@
 
 *Reference.*
 
-`otto` is one command with sixteen subcommand groups. Each group has its own
+`otto` is one command with seventeen subcommand groups. Each group has its own
 page, and every subcommand of that group has a page under it. What holds for
 all of them, such as the global options, environment variables, output
 directories and exit codes, is under {doc}`topics`, with the rules and
@@ -37,6 +37,7 @@ Global options go before the command ({doc}`global-options`).
 | [`otto lab`](lab/index.md) | Inspect what the lab sources make of their files: print a Jsonnet entry's rendered document |
 | [`otto schema`](schema/index.md) | Export JSON Schema for `lab.json`, `settings.toml`, reservations and the inventory file |
 | [`otto skill`](skill.md) | Install otto's agent skills into a project, so an AI coding agent writes otto code the way otto expects |
+| [`otto log`](log/index.md) | Rebuild a finished run's `synchronous.log`: its log grouped by host instead of by time |
 
 Reach for `otto link` to shape a path that already exists, and `otto tunnel`
 when you need one that does not.
@@ -60,4 +61,5 @@ inventory/index
 lab/index
 schema/index
 skill
+log/index
 ```

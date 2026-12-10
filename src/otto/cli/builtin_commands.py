@@ -1,11 +1,11 @@
 """First-party top-level command registrations — otto's own composition list.
 
 The direct analog of the backend registries' ``_register_builtin_*``
-functions: otto's sixteen subcommand groups travel the same public
+functions: otto's seventeen subcommand groups travel the same public
 :func:`~otto.cli.registry.register_cli_command` path a third-party plugin
 uses, with lazy ``"module:attr"`` loaders so nothing imports until dispatch.
-Every one is scoped by omission except the five that act on no project's
-scope (``init``, ``env``, ``cache``, ``lab`` and ``skill``), which say
+Every one is scoped by omission except the six that act on no project's
+scope (``init``, ``env``, ``cache``, ``lab``, ``skill`` and ``log``), which say
 ``scoped=False``.
 
 :mod:`otto.cli.registry` calls :func:`register_builtin_commands` as it loads,
@@ -211,6 +211,18 @@ def register_builtin_commands() -> None:
         output_dir=False,
         gate=False,
         # Unscoped: it reads no project's configuration at all.
+        scoped=False,
+    )
+    register_cli_command(
+        "log",
+        "otto.cli.log:log_app",
+        help="Work on the log files of a run that has ended.",
+        # Reads a run directory and writes one file in it: no lab, no host,
+        # and no output directory of its own (it is given one).
+        lab_free=True,
+        output_dir=False,
+        gate=False,
+        # Unscoped: a run's log files belong to no project's configuration.
         scoped=False,
     )
 

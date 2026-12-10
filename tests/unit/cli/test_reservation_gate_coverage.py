@@ -52,6 +52,7 @@ UNGATED: dict[tuple[str, ...], str] = {
     ("inventory", "refresh"): "refreshes the inventory from its source; never a lab host",
     ("schema", "export"): "exports JSON Schema; no lab, no host",
     ("skill", "install"): "copies otto's bundled agent skills into a project; no lab, no host",
+    ("log", "sort"): "regroups a finished run's verbose.log on disk; no lab, no host",
     ("lab", "render"): "renders a lab source file in memory; no lab, no host",
     ("lab", "explain"): "reads the -l lab's configuration and its layers; contacts no host",
     ("monitor",): (
