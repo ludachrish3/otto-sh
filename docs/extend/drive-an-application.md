@@ -425,6 +425,68 @@ session first interrupts what runs in it and confirms the session's shell,
 as after a cancelled `send`. In every case, leaving the block is what
 interrupts the application and confirms the shell.
 
+(appshell-nested)=
+
+## Run one application inside another
+
+When one application starts another (a shell inside a container's shell, a
+REPL started from a vendor CLI), pass the outer application object, inside
+its block, as the inner one's target. The inner one runs on the outer's
+session, and its launch line is typed into the outer application:
+
+```{doctest}
+>>> from types import MappingProxyType
+>>> class OuterShell(AppShell):
+...     launch = "bash"
+...     args = ("--norc", "--noprofile", "-i")
+...     env = MappingProxyType({"PS1": "outer> "})
+...     prompt = re.compile(r"outer> \Z")
+...     posix_shell = True
+>>> async def nested_demo():
+...     nested_host = LocalHost()
+...     try:
+...         async with OuterShell(nested_host) as outer:
+...             async with PyRepl(outer) as py:
+...                 inner = await py.cmd("print(6 * 7)")
+...             back = await outer.cmd("echo back at the outer prompt")
+...         return inner.output, back.output, py.exit_status
+...     finally:
+...         await nested_host.close()
+>>> run(nested_demo())
+('42', 'back at the outer prompt', None)
+```
+
+- **One line, one owner.** While the inner block runs, the outer's `cmd()`,
+  the session's `run()`, and leaving the outer block raise
+  {class}`~otto.host.app_shell.AppShellActiveError` naming the inner one,
+  with nothing typed. When the inner block ends, the outer has its line
+  back. An application can run inside an inner one too: depth is not
+  limited, and only the innermost one takes lines.
+- **Starting.** The launch line is read until the inner application's
+  prompt or the outer's comes back. The outer's prompt first means the inner
+  application never started: {class}`~otto.host.app_shell.AppShellLaunchError`,
+  with `retcode` `None` and the outer usable again. So the two prompts must
+  differ: a pattern that matches both cannot tell a started application from
+  a failed one.
+- **Arguments and environment.** `args` and `env` are quoted as the
+  session's shell quotes them only when the outer class sets
+  `posix_shell = True` (a `bash` or `sh`). Inside any other application,
+  `env` and an argument that would need quoting raise
+  {class}`~otto.host.errors.UnsupportedOptionError` before anything is typed.
+- **Leaving.** The inner block's end types its `quit_cmd` and waits up to
+  10 seconds for the outer's prompt. After a `cmd()` that timed out or
+  failed, the inner application is interrupted (Ctrl+C) first, then quit the
+  same way. When the outer's prompt does not come back,
+  {class}`~otto.host.app_shell.AppShellTimeoutError` is raised and the outer
+  is treated as one whose `cmd()` timed out: its own leave interrupts it.
+- **Exit status.** Only the application on the session's own shell reports
+  how it ended, so an inner application's `exit_status` is always `None`,
+  and a `cmd()` whose line quits it waits for its prompt until the timeout.
+  Quit an inner application by leaving its block.
+- **Users.** An inner application takes no `user=`, nor a class `user`:
+  otto cannot type a user switch into an arbitrary application. Open a
+  session as that user and run the outer application on it.
+
 ## Related
 
 - {doc}`sessions`: named sessions, and raw `send`/`expect` for a program

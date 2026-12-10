@@ -241,6 +241,9 @@ _EXEC_POOL_PREFIX = "__exec_pool_"
 _APP_SHELL_PREFIX = "__appshell_"
 """The prefix of the name an application shell opens its session under."""
 
+_INTERRUPT = "\x03"
+"""What an interrupt writes: Ctrl+C, the terminal's interrupt character."""
+
 
 def _is_internal_name(name: str) -> bool:
     """Whether *name* is one otto chose for a session (an exec pool's, an application shell's)."""
@@ -3025,7 +3028,9 @@ class ShellSession(ABC, _ReadHookGuard):
             status = self._end_record_status(reply.read.raw())
             ended(status)
         self._log_rest(line_log, sink, ended=reply.final_lines, tail=reply.tail, value=None)
-        return AppReply(text=reply.body, status=status)
+        return AppReply(
+            text=reply.body, status=status, line="" if status is not None else reply.read.tail()
+        )
 
     @_in_own_turn
     async def _leave_app(
@@ -3122,6 +3127,19 @@ class ShellSession(ABC, _ReadHookGuard):
         await self._recover_session(deadline=deadline)
         if self._alive:
             self._needs_recovery = False
+
+    async def _interrupt_inner_app(self) -> None:
+        """Interrupt an application launched inside another, and nothing more.
+
+        No shell is confirmed: the application under it answers, at its own
+        prompt, and its leave reads that prompt. A flag a cancelled line left
+        is cleared first, since the interrupt is that recovery, and the
+        readiness check of the leave's read would otherwise type otto's
+        recovery probe into the application.
+        """
+        self._require_alive()
+        self._needs_recovery = False
+        await self.write_transport(data=_INTERRUPT)
 
     async def _read_app_end(
         self,
@@ -4346,7 +4364,7 @@ class ShellSession(ABC, _ReadHookGuard):
 
         logger.debug(f"{self._log_tag}: recover_session entry marker={self._recover_marker!r}")
         try:
-            await self.write_transport(data="\x03")
+            await self.write_transport(data=_INTERRUPT)
         except tuple(self._connection_lost_errors()):
             # This entry write is its OWN choke point, upstream of
             # _confirm_recovered's: a dead-but-idle channel (e.g. a docker
@@ -6917,6 +6935,12 @@ class AppReply:
     """The raw text it printed for the line, without the echo or the prompt."""
     status: int | None
     """The status it ended with when its END record ended the read; ``None`` when it prompted."""
+    line: str = ""
+    """The line the prompt ended the read in, the prompt included; ``""`` when the END record did.
+
+    An application launched inside another reads to either one's prompt,
+    and this line tells which one came back.
+    """
 
 
 class OutputLog:

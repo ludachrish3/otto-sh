@@ -757,6 +757,7 @@ member	otto.examples.app_shell:PyRepl.cmd_timeout	attribute
 member	otto.examples.app_shell:PyRepl.env	attribute
 member	otto.examples.app_shell:PyRepl.exit_status	property:g--
 member	otto.examples.app_shell:PyRepl.launch	attribute
+member	otto.examples.app_shell:PyRepl.posix_shell	attribute
 member	otto.examples.app_shell:PyRepl.prompt	attribute
 member	otto.examples.app_shell:PyRepl.quit_cmd	attribute
 member	otto.examples.app_shell:PyRepl.raise_for_status	method	sync	-
@@ -867,6 +868,7 @@ member	otto.host.app_shell:AppShell.cmd	method	coroutine	PK:text:- KO:parse:N KO
 member	otto.host.app_shell:AppShell.cmd_timeout	attribute
 member	otto.host.app_shell:AppShell.env	attribute
 member	otto.host.app_shell:AppShell.exit_status	property:g--
+member	otto.host.app_shell:AppShell.posix_shell	attribute
 member	otto.host.app_shell:AppShell.quit_cmd	attribute
 member	otto.host.app_shell:AppShell.raise_for_status	method	sync	-
 member	otto.host.app_shell:AppShell.session	property:g--
@@ -6972,6 +6974,7 @@ member	otto:AppShell.cmd	method	coroutine	PK:text:- KO:parse:N KO:expects:N KO:t
 member	otto:AppShell.cmd_timeout	attribute
 member	otto:AppShell.env	attribute
 member	otto:AppShell.exit_status	property:g--
+member	otto:AppShell.posix_shell	attribute
 member	otto:AppShell.quit_cmd	attribute
 member	otto:AppShell.raise_for_status	method	sync	-
 member	otto:AppShell.session	property:g--
