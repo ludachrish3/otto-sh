@@ -3113,8 +3113,11 @@ class TestShellGetIntegrityVerification:
     against the filesystem even with the remote exec entirely faked.
     """
 
+    @pytest.mark.parametrize("digest_prefix", ["", "\\"], ids=["plain", "gnu-escaped"])
     @pytest.mark.asyncio
-    async def test_matching_md5sum_lets_the_transfer_reach_replace(self, tmp_path: Path) -> None:
+    async def test_matching_md5sum_lets_the_transfer_reach_replace(
+        self, tmp_path: Path, digest_prefix: str
+    ) -> None:
         """Also pins WHICH path ``md5sum`` targets -- the real remote ``src``, nothing else.
 
         Round 1 review (finding CRITICAL 2, the most severe of the two): the
@@ -3136,7 +3139,9 @@ class TestShellGetIntegrityVerification:
 
         exec_cmd = _RecordingExec(
             outputs=[str(len(payload)), chunk],
-            answer_when=lambda c: f"{digest}  ignored-filename" if c.startswith("md5sum") else None,
+            answer_when=lambda c: (
+                f"{digest_prefix}{digest}  ignored-filename" if c.startswith("md5sum") else None
+            ),
         )
         ft = _make_ft(exec_cmd, checksum="md5sum")
 
