@@ -1973,19 +1973,16 @@ RELEASE_LANES: "tuple[_Leg, ...]" = (
     # selection (the family deselected — it runs on the primary only, #566 Q2 —
     # and coverage off). The canary's and the middle Pythons' hostless halves are
     # CI's tests_hostless-3.1x sessions; the primary's session is what the stamp proves.
-    # The literals are the manifest's declaration; the partition test reads the noxfile.
+    # Composed from BED_CLAUSES (the Makefile's M_COVERAGE_BED, held equal to it), so
+    # a new opt-in tier is not retyped here; the partition test reads the noxfile.
     _Leg(
         "noxfile.py:tests_bed@3.14",
-        "(integration or embedded) and not stability and not browser and not busybox "
-        "and not conformance and not kmodcov and not release_proof "
-        "and not host_record_generation and not serial_timing and not interpreter_agnostic",
+        BED_CLAUSES + " and not serial_timing and not interpreter_agnostic",
         (),
     ),
     _Leg(
         "noxfile.py:tests_bed@3.14",
-        "serial_timing and (integration or embedded) and not stability and not browser "
-        "and not busybox and not conformance and not kmodcov and not release_proof "
-        "and not host_record_generation and not interpreter_agnostic",
+        "serial_timing and " + BED_CLAUSES + " and not interpreter_agnostic",
         (),
     ),
     # coverage-python's `dashboard` prerequisite: the two browser suites on

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from noxfile import OPT_IN_CLAUSES
 from scripts.process_group import signal_group
 from tests._fixtures.lease_env import lease_free_environ
 from tests._fixtures.paths import CHECKOUT_ROOT
@@ -19,15 +20,15 @@ from tests.unit.test_lane_invariants import (
     collect_marker_sets,  # noqa: F401 - fixture
 )
 from tests.unit.test_make_release_lanes import _phony_targets, _rule
+from tests.unit.test_tier_marker_invariants import _makefile_marker_variables
 
 pytestmark = pytest.mark.interpreter_agnostic
 
 _MAKEFILE = (CHECKOUT_ROOT / "Makefile").read_text()
 
-M_QUICK = (
-    "not stability and not busybox and not conformance and not kmodcov and not release_proof"
-    " and not host_record_generation and not browser and not interpreter_agnostic"
-)
+# The opt-in tiers come from their one home (noxfile's OPT_IN_CLAUSES, held
+# equal to the Makefile's M_OPT_IN by test_lane_invariants), not a retyped copy.
+M_QUICK = "not stability and " + OPT_IN_CLAUSES + " and not browser and not interpreter_agnostic"
 # A plain unit module: ordinary tests, no family mark, no serial_timing test.
 # Both quick legs would deselect a family-marked module (the stamp test is one).
 _PLAIN_MODULE = "tests/unit/result/test_result.py"
@@ -50,7 +51,8 @@ def _definition_line(name: str) -> int:
 
 
 def test_m_quick_is_the_tier_exclusions_only():
-    assert _variable("M_QUICK") == M_QUICK
+    # Expanded as make expands it: M_QUICK is built on $(M_OPT_IN).
+    assert _makefile_marker_variables(_MAKEFILE)["M_QUICK"] == M_QUICK
 
 
 def test_quick_empty_is_defined_after_the_junit_dir_it_expands():
