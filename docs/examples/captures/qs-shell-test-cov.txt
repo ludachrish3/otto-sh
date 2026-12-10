@@ -6,7 +6,7 @@ INFO     @dut   | { __otto_d=/tmp/wordcount; while ! test -e "$__otto_d" && ! te
          /tmp/wordcount && { ! test -d "$__otto_d" || test -x "$__otto_d"; }; } || {
          __otto_gcda_rc=$( { { find /tmp/wordcount -name '*.gcda' -type f -exec rm -f {} \; ! -path
          '*
-         *' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
+INFO     *' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
          /tmp/wordcount/*) true;; *) false;; esac; do printf '%s\n' "$d"; d=${d%/*}; done; done | {
          LC_ALL=C sort -ru 2>/dev/null || while IFS= read -r _; do :; done; } | while IFS= read -r
          d; do rmdir "$d" 2>/dev/null; done; } 3>&1 ); rmdir /tmp/wordcount 2>/dev/null; test
@@ -23,7 +23,7 @@ INFO     @dut   | { __otto_d=/tmp/shout; while ! test -e "$__otto_d" && ! test -
          __otto_d=${__otto_d%/*}; __otto_d=${__otto_d:-/}; done; test "$__otto_d" != /tmp/shout && {
          ! test -d "$__otto_d" || test -x "$__otto_d"; }; } || { __otto_gcda_rc=$( { { find
          /tmp/shout -name '*.gcda' -type f -exec rm -f {} \; ! -path '*
-         *' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
+INFO     *' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
          /tmp/shout/*) true;; *) false;; esac; do printf '%s\n' "$d"; d=${d%/*}; done; done | {
          LC_ALL=C sort -ru 2>/dev/null || while IFS= read -r _; do :; done; } | while IFS= read -r
          d; do rmdir "$d" 2>/dev/null; done; } 3>&1 ); rmdir /tmp/shout 2>/dev/null; test
@@ -37,9 +37,9 @@ INFO     @dut > |
 INFO     @dut > | otto-gcda-check
 INFO     @dut > | otto-gcda-absent
 INFO     @dut   | printf '\n%s\n' otto-cov-presence
-         if test -d /tmp/wordcount; then echo 'otto-cov 0 present'; else echo 'otto-cov 0 absent';
+INFO     if test -d /tmp/wordcount; then echo 'otto-cov 0 present'; else echo 'otto-cov 0 absent';
          fi
-         if test -d /tmp/shout; then echo 'otto-cov 1 present'; else echo 'otto-cov 1 absent'; fi
+INFO     if test -d /tmp/shout; then echo 'otto-cov 1 present'; else echo 'otto-cov 1 absent'; fi
 INFO     @dut > |
 INFO     @dut > | otto-cov-presence
 INFO     @dut > | otto-cov 0 absent
@@ -90,7 +90,7 @@ INFO     @dut   | { __otto_d=/tmp/wordcount; while ! test -e "$__otto_d" && ! te
          /tmp/wordcount && { ! test -d "$__otto_d" || test -x "$__otto_d"; }; } || {
          __otto_gcda_rc=$( { { find /tmp/wordcount -name '*.gcda' -type f -exec rm -f {} \; ! -path
          '*
-         *' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
+INFO     *' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
          /tmp/wordcount/*) true;; *) false;; esac; do printf '%s\n' "$d"; d=${d%/*}; done; done | {
          LC_ALL=C sort -ru 2>/dev/null || while IFS= read -r _; do :; done; } | while IFS= read -r
          d; do rmdir "$d" 2>/dev/null; done; } 3>&1 ); rmdir /tmp/wordcount 2>/dev/null; test
@@ -107,7 +107,7 @@ INFO     @dut   | { __otto_d=/tmp/shout; while ! test -e "$__otto_d" && ! test -
          __otto_d=${__otto_d%/*}; __otto_d=${__otto_d:-/}; done; test "$__otto_d" != /tmp/shout && {
          ! test -d "$__otto_d" || test -x "$__otto_d"; }; } || { __otto_gcda_rc=$( { { find
          /tmp/shout -name '*.gcda' -type f -exec rm -f {} \; ! -path '*
-         *' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
+INFO     *' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
          /tmp/shout/*) true;; *) false;; esac; do printf '%s\n' "$d"; d=${d%/*}; done; done | {
          LC_ALL=C sort -ru 2>/dev/null || while IFS= read -r _; do :; done; } | while IFS= read -r
          d; do rmdir "$d" 2>/dev/null; done; } 3>&1 ); rmdir /tmp/shout 2>/dev/null; test

@@ -64,8 +64,9 @@ from .formatters import (
 from .levels import full_level_name
 
 if TYPE_CHECKING:
-    from rich.console import ConsoleRenderable
+    from rich.console import ConsoleRenderable, RenderableType
     from rich.text import Text
+    from rich.traceback import Traceback
 
 # Max wall-clock seconds ``remove_old_logs`` may spend scanning per call — a
 # safety valve against stat storms on large/slow (e.g. NFS) trees; a backlog
@@ -1113,7 +1114,57 @@ class _ConsoleHandler(RichHandler):
         return Text.styled(record.levelname.ljust(8), f"logging.level.{style}")
 
     @override
-    def render_message(self, record: LogRecord, message: str) -> "ConsoleRenderable":
+    def render(
+        self,
+        *,
+        record: LogRecord,
+        traceback: "Traceback | None",
+        message_renderable: "ConsoleRenderable",
+    ) -> "ConsoleRenderable":
+        """Render one row per line of the message, each with the record's time and level.
+
+        Rich prints a record as one table row, so a multi-line message would
+        carry its time and level on its first line only. Each line gets a row
+        of its own instead, as each line in a log file gets the file's prefix
+        (:class:`~otto.logger.formatters.MultilineFormatter`), and a traceback
+        sits under the last. A message that is not text is rendered as Rich
+        would.
+        """
+        from rich.text import Text
+
+        if not isinstance(message_renderable, Text):
+            return super().render(
+                record=record, traceback=traceback, message_renderable=message_renderable
+            )
+        return self._rows(record, message_renderable, traceback)
+
+    def _rows(
+        self, record: LogRecord, message: "Text", under_last: "RenderableType | None"
+    ) -> "ConsoleRenderable":
+        """One row per line of *message*, each with its time and level; *under_last* below the last.
+
+        The one split of a console message into lines, for the stock path
+        (:meth:`render`) and a captured exception's (:meth:`emit`) alike. One
+        trailing newline ends the last line, as in the log files.
+        """
+        from rich.console import ConsoleRenderable, Group
+        from rich.text import Text
+
+        lines: list[ConsoleRenderable] = list(message.split("\n", allow_blank=True)) or [message]
+        if len(lines) > 1 and isinstance(lines[-1], Text) and not lines[-1].plain:
+            lines.pop()
+        if under_last is not None:
+            lines[-1] = Group(lines[-1], under_last)
+        rows = [
+            super(_ConsoleHandler, self).render(
+                record=record, traceback=None, message_renderable=line
+            )
+            for line in lines
+        ]
+        return rows[0] if len(rows) == 1 else Group(*rows)
+
+    @override
+    def render_message(self, record: LogRecord, message: str) -> "Text":
         """Render *message*; a record that opted in gets Rich markup and ``:emoji:`` codes.
 
         ``extra={"emoji": False}`` turns the emoji pass off, so a colon-word
@@ -1145,7 +1196,7 @@ class _ConsoleHandler(RichHandler):
         if getattr(record, EXC_ID_ATTR, None) is None:
             super().emit(record)
             return
-        from rich.console import Group, RenderableType
+        from rich.console import RenderableType
         from rich.text import Text
         from rich.traceback import Traceback
 
@@ -1170,9 +1221,7 @@ class _ConsoleHandler(RichHandler):
                 tail = Text(record.exc_text or "")
         message = self.render_message(record, record.getMessage())
         try:
-            self.console.print(
-                self.render(record=record, traceback=None, message_renderable=Group(message, tail))
-            )
+            self.console.print(self._rows(record, message, tail))
         except Exception:  # noqa: BLE001 — the stock emit's own contract: report, never raise
             self.handleError(record)
 

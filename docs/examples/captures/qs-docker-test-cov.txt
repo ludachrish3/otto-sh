@@ -10,7 +10,7 @@ INFO     @docker-host:tools   | { __otto_d=/tmp/wordcount; while ! test -e "$__o
          /tmp/wordcount && { ! test -d "$__otto_d" || test -x "$__otto_d"; }; } || {
          __otto_gcda_rc=$( { { find /tmp/wordcount -name '*.gcda' -type f -exec rm -f {} \; ! -path
          '*
-         *' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
+INFO     *' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
          /tmp/wordcount/*) true;; *) false;; esac; do printf '%s\n' "$d"; d=${d%/*}; done; done | {
          LC_ALL=C sort -ru 2>/dev/null || while IFS= read -r _; do :; done; } | while IFS= read -r
          d; do rmdir "$d" 2>/dev/null; done; } 3>&1 ); rmdir /tmp/wordcount 2>/dev/null; test
@@ -21,7 +21,7 @@ INFO     @docker-host   | SUDO_PROMPT='otto-sudo-<nonce>:' sudo -S sh -c '{
          /tmp/quickstart-docker/banner && { ! test -d "$__otto_d" || test -x "$__otto_d"; }; } || {
          __otto_gcda_rc=$( { { find /tmp/quickstart-docker/banner -name '"'"'*.gcda'"'"' -type f
          -exec rm -f {} \; ! -path '"'"'*
-         *'"'"' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
+INFO     *'"'"' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
          /tmp/quickstart-docker/banner/*) true;; *) false;; esac; do printf '"'"'%s\n'"'"' "$d";
          d=${d%/*}; done; done | { LC_ALL=C sort -ru 2>/dev/null || while IFS= read -r _; do :;
          done; } | while IFS= read -r d; do rmdir "$d" 2>/dev/null; done; } 3>&1 ); test
@@ -32,15 +32,15 @@ INFO     @docker-host   | SUDO_PROMPT='otto-sudo-<nonce>:' sudo -S sh -c 'printf
          __otto_d=${__otto_d:-/}; done; test "$__otto_d" != /tmp/quickstart-docker/banner && { !
          test -d "$__otto_d" || test -x "$__otto_d"; }; }; then echo otto-gcda-absent; else LC_ALL=C
          find /tmp/quickstart-docker/banner -name '"'"'*.gcda'"'"' -type f -print 2>&1; fi'
-INFO     @docker-host > |
-INFO     @docker-host > | otto-gcda-check
 INFO     @docker-host:tools   | printf '\n%s\n' otto-gcda-check; if { __otto_d=/tmp/wordcount; while
          ! test -e "$__otto_d" && ! test -L "$__otto_d"; do __otto_d=${__otto_d%/*};
          __otto_d=${__otto_d:-/}; done; test "$__otto_d" != /tmp/wordcount && { ! test -d
          "$__otto_d" || test -x "$__otto_d"; }; }; then echo otto-gcda-absent; else LC_ALL=C find
          /tmp/wordcount -name '*.gcda' -type f -print 2>&1; fi
+INFO     @docker-host > |
+INFO     @docker-host > | otto-gcda-check
 INFO     @docker-host   | printf '\n%s\n' otto-cov-presence
-         if test -d /tmp/quickstart-docker/banner; then echo 'otto-cov 0 present'; else echo
+INFO     if test -d /tmp/quickstart-docker/banner; then echo 'otto-cov 0 present'; else echo
          'otto-cov 0 absent'; fi
 INFO     @docker-host > |
 INFO     @docker-host > | otto-cov-presence
@@ -52,7 +52,7 @@ INFO     @docker-host:tools   | { __otto_d=/tmp/shout; while ! test -e "$__otto_
          "$__otto_d"; do __otto_d=${__otto_d%/*}; __otto_d=${__otto_d:-/}; done; test "$__otto_d" !=
          /tmp/shout && { ! test -d "$__otto_d" || test -x "$__otto_d"; }; } || { __otto_gcda_rc=$( {
          { find /tmp/shout -name '*.gcda' -type f -exec rm -f {} \; ! -path '*
-         *' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
+INFO     *' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
          /tmp/shout/*) true;; *) false;; esac; do printf '%s\n' "$d"; d=${d%/*}; done; done | {
          LC_ALL=C sort -ru 2>/dev/null || while IFS= read -r _; do :; done; } | while IFS= read -r
          d; do rmdir "$d" 2>/dev/null; done; } 3>&1 ); rmdir /tmp/shout 2>/dev/null; test
@@ -66,9 +66,9 @@ INFO     @docker-host:tools > |
 INFO     @docker-host:tools > | otto-gcda-check
 INFO     @docker-host:tools > | otto-gcda-absent
 INFO     @docker-host:tools   | printf '\n%s\n' otto-cov-presence
-         if test -d /tmp/wordcount; then echo 'otto-cov 0 present'; else echo 'otto-cov 0 absent';
+INFO     if test -d /tmp/wordcount; then echo 'otto-cov 0 present'; else echo 'otto-cov 0 absent';
          fi
-         if test -d /tmp/shout; then echo 'otto-cov 1 present'; else echo 'otto-cov 1 absent'; fi
+INFO     if test -d /tmp/shout; then echo 'otto-cov 1 present'; else echo 'otto-cov 1 absent'; fi
 INFO     @docker-host:tools > |
 INFO     @docker-host:tools > | otto-cov-presence
 INFO     @docker-host:tools > | otto-cov 0 absent
@@ -99,17 +99,17 @@ INFO     === test_compose_container_is_a_fleet_host_on_request ===
 === 6 passed, 1 deselected in <t>s ===
 INFO     Archiving .gcda for banner on docker-host:/tmp/quickstart-docker/banner
 INFO     Archiving .gcda for wordcount on docker-host.quickstart.tools:/tmp/wordcount
+INFO     @docker-host:tools   | { __otto_d=/tmp/wordcount; while ! test -e "$__otto_d" && ! test -L
+         "$__otto_d"; do __otto_d=${__otto_d%/*}; __otto_d=${__otto_d:-/}; done; test "$__otto_d" !=
+         /tmp/wordcount && { ! test -d "$__otto_d" || test -x "$__otto_d"; }; } && echo
+         otto-no-cov-dir || (t=$(mktemp "${TMPDIR:-/tmp}/otto-fetch-<id>.XXXXXX") && echo
+         "otto-archive:$t" && cd /tmp/wordcount && tar -cf "$t" .)
 INFO     @docker-host   | { __otto_d=/tmp/quickstart-docker/banner; while ! test -e "$__otto_d" && !
          test -L "$__otto_d"; do __otto_d=${__otto_d%/*}; __otto_d=${__otto_d:-/}; done; test
          "$__otto_d" != /tmp/quickstart-docker/banner && { ! test -d "$__otto_d" || test -x
          "$__otto_d"; }; } && echo otto-no-cov-dir || (t=$(mktemp
          "${TMPDIR:-/tmp}/otto-fetch-<id>.XXXXXX") && echo "otto-archive:$t" && cd
          /tmp/quickstart-docker/banner && tar -cf "$t" .)
-INFO     @docker-host:tools   | { __otto_d=/tmp/wordcount; while ! test -e "$__otto_d" && ! test -L
-         "$__otto_d"; do __otto_d=${__otto_d%/*}; __otto_d=${__otto_d:-/}; done; test "$__otto_d" !=
-         /tmp/wordcount && { ! test -d "$__otto_d" || test -x "$__otto_d"; }; } && echo
-         otto-no-cov-dir || (t=$(mktemp "${TMPDIR:-/tmp}/otto-fetch-<id>.XXXXXX") && echo
-         "otto-archive:$t" && cd /tmp/wordcount && tar -cf "$t" .)
 INFO     @docker-host > | otto-archive:/tmp/otto-fetch-<id>.<tmp>
 INFO     @docker-host   | rm -f "${TMPDIR:-/tmp}"/otto-fetch-<id>.*
 INFO     @docker-host:tools > | otto-archive:/tmp/otto-fetch-<id>.<tmp>
@@ -172,7 +172,7 @@ INFO     @docker-host:tools   | { __otto_d=/tmp/wordcount; while ! test -e "$__o
          /tmp/wordcount && { ! test -d "$__otto_d" || test -x "$__otto_d"; }; } || {
          __otto_gcda_rc=$( { { find /tmp/wordcount -name '*.gcda' -type f -exec rm -f {} \; ! -path
          '*
-         *' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
+INFO     *' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
          /tmp/wordcount/*) true;; *) false;; esac; do printf '%s\n' "$d"; d=${d%/*}; done; done | {
          LC_ALL=C sort -ru 2>/dev/null || while IFS= read -r _; do :; done; } | while IFS= read -r
          d; do rmdir "$d" 2>/dev/null; done; } 3>&1 ); rmdir /tmp/wordcount 2>/dev/null; test
@@ -183,7 +183,7 @@ INFO     @docker-host   | SUDO_PROMPT='otto-sudo-<nonce>:' sudo -S sh -c '{
          /tmp/quickstart-docker/banner && { ! test -d "$__otto_d" || test -x "$__otto_d"; }; } || {
          __otto_gcda_rc=$( { { find /tmp/quickstart-docker/banner -name '"'"'*.gcda'"'"' -type f
          -exec rm -f {} \; ! -path '"'"'*
-         *'"'"' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
+INFO     *'"'"' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
          /tmp/quickstart-docker/banner/*) true;; *) false;; esac; do printf '"'"'%s\n'"'"' "$d";
          d=${d%/*}; done; done | { LC_ALL=C sort -ru 2>/dev/null || while IFS= read -r _; do :;
          done; } | while IFS= read -r d; do rmdir "$d" 2>/dev/null; done; } 3>&1 ); test
@@ -208,7 +208,7 @@ INFO     @docker-host:tools   | { __otto_d=/tmp/shout; while ! test -e "$__otto_
          "$__otto_d"; do __otto_d=${__otto_d%/*}; __otto_d=${__otto_d:-/}; done; test "$__otto_d" !=
          /tmp/shout && { ! test -d "$__otto_d" || test -x "$__otto_d"; }; } || { __otto_gcda_rc=$( {
          { find /tmp/shout -name '*.gcda' -type f -exec rm -f {} \; ! -path '*
-         *' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
+INFO     *' -print; echo "$?" >&3; } | while IFS= read -r f; do d=${f%/*}; while case $d in
          /tmp/shout/*) true;; *) false;; esac; do printf '%s\n' "$d"; d=${d%/*}; done; done | {
          LC_ALL=C sort -ru 2>/dev/null || while IFS= read -r _; do :; done; } | while IFS= read -r
          d; do rmdir "$d" 2>/dev/null; done; } 3>&1 ); rmdir /tmp/shout 2>/dev/null; test
