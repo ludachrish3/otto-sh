@@ -18,6 +18,7 @@ shipped is what the ``su`` cases need.
 """
 
 import asyncio
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -66,6 +67,27 @@ async def test_an_exec_elevated_by_su_is_answered_after_the_flush(flushing_su_on
     async with pty_session("bash", env=flushing_su_on_path) as s:
         r = await s.exec_(e.command, timeout=5, expects=e.expects, credential=e.reads_credential_fd)
     assert (r.timed_out, r.retcode, r.output.endswith("otto-ran")) == (False, 0, True), r
+
+
+@pytest.mark.asyncio
+async def test_the_stand_in_su_flushes_one_gap_after_its_prompt_however_slow_it_starts(
+    flushing_su_on_path, tmp_path: Path
+):
+    """The flush follows the prompt by the gap, not by the flushing program's start-up too.
+
+    A busy runner starts an interpreter slowly. Where the stand-in ``su``
+    started its flusher after the prompt, that start-up sat between the prompt
+    and the flush, and a slow one pushed the flush past otto's settle, onto the
+    answer it then discarded. Here the interpreter takes a whole settle longer
+    to start than it does.
+    """
+    slow = tmp_path / "slow-python"
+    slow.write_text(
+        f'#!/bin/sh\nsleep {secret_wire._PASSWORD_PROMPT_SETTLE}\nexec {sys.executable} "$@"\n'
+    )
+    slow.chmod(0o755)
+    (Path(flushing_su_on_path["FAKE_SUDO_DIR"]) / "python").write_text(f"{slow}\n")
+    await test_an_exec_elevated_by_su_is_answered_after_the_flush(flushing_su_on_path)
 
 
 @pytest.mark.asyncio
