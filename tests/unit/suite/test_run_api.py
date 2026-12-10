@@ -16,6 +16,7 @@ import pytest
 
 from otto import layout
 from otto.coverage.config import DestinationError
+from otto.params import OptionsValidationError
 from otto.result import Result
 from otto.suite.run import (
     NoTestsMatchedError,
@@ -64,6 +65,17 @@ def test_run_options_defaults_match_cli():
     assert o.cov_clean is True
     assert o.threshold == 100.0
     assert o.report_title == "Coverage Report"
+
+
+@pytest.mark.parametrize("threshold", [-1.0, 100.1, float("nan"), float("inf")])
+def test_run_options_reject_an_invalid_stability_threshold(threshold):
+    with pytest.raises(OptionsValidationError, match="threshold must be between 0 and 100"):
+        RunOptions(threshold=threshold)
+
+
+@pytest.mark.parametrize("threshold", [0.0, 0.95, 100.0])
+def test_run_options_allow_percentages_including_fractional_values(threshold):
+    assert RunOptions(threshold=threshold).threshold == threshold
 
 
 def test_suite_run_result_passed():

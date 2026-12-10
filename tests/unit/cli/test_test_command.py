@@ -205,6 +205,13 @@ def test_seed_with_no_random_is_a_usage_error(otto_test_cli, captured_run):
     assert captured_run == []
 
 
+def test_out_of_range_stability_threshold_is_a_usage_error(otto_test_cli, captured_run):
+    result = otto_test_cli(["test", "--iterations", "2", "--threshold", "-1", "test_x"])
+    assert result.exit_code == 2, result.output
+    assert "--threshold" in result.output
+    assert captured_run == []
+
+
 def test_no_cov_with_a_coverage_destination_is_a_usage_error(otto_test_cli, captured_run):
     result = otto_test_cli(["test", "--no-cov", "--cov-report", "test_x"])
     assert result.exit_code == 2
