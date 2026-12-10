@@ -354,7 +354,7 @@ function RunsDisclosure({ index }: { index: IndexPayload }) {
                 </td>
                 <td className="px-3.5 py-2">{run.board}</td>
                 <td className="px-3.5 py-2">{run.labs.length > 0 ? run.labs.join(", ") : "—"}</td>
-                <td className="px-3.5 py-2">{run.captured_at}</td>
+                <td className="px-3.5 py-2">{run.captured_at_display || "—"}</td>
                 <td className="px-3.5 py-2">{run.tester?.name ?? "—"}</td>
                 <td className="px-3.5 py-2">{run.ticket ?? "—"}</td>
                 <td className="px-3.5 py-2">{run.dirty_remap ? "✎ remapped" : "—"}</td>

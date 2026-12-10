@@ -2,6 +2,7 @@
 
 import json
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 from otto.coverage.renderer import spa_data
@@ -875,3 +876,40 @@ class TestSearchAndSymbolsPayloads:
         assert symbols_text.startswith("window.__OTTO_COV_SYMBOLS__(")
         assert any("search.js" in r.message for r in caplog.records)
         assert SEARCH_CHUNK_WARN_BYTES == 16 * 1024 * 1024
+
+
+class TestRunTimestamps:
+    """Issue #895: a run's capture time reaches the covapp already formatted.
+
+    The pages render it in a narrow column; the raw ISO string wrapped
+    mid-date ("2026-07-" / "21T09:00:00Z"). ``generated_at`` and every run's
+    ``captured_at_display`` go through one formatter, so the report reads one
+    timestamp style everywhere.
+    """
+
+    def _payload(self, captured_at: str) -> dict:
+        store = CoverageStore(tier_order=["manual"])
+        store.add_run(tier="manual", source="manual", captured_at=captured_at)
+        return build_index_payload(store, report_title="P", prefix=None, stamp="S")
+
+    def test_captured_at_display_is_the_report_timestamp_format(self):
+        run = self._payload("2026-07-21T09:00:00Z")["runs"][0]
+        assert run["captured_at_display"] == "2026-07-21 09:00 UTC"
+        assert run["captured_at"] == "2026-07-21T09:00:00Z", "the raw value still rides along"
+
+    def test_generated_at_and_captured_at_display_share_one_formatter(self):
+        when = datetime(2026, 11, 6, 0, 8, 42, tzinfo=timezone.utc)
+        assert spa_data.report_timestamp(when) == "2026-11-06 00:08 UTC"
+        run = self._payload(when.strftime("%Y-%m-%dT%H:%M:%SZ"))["runs"][0]
+        assert run["captured_at_display"] == spa_data.report_timestamp(when)
+
+    def test_an_offset_timestamp_is_shown_in_utc(self):
+        run = self._payload("2026-07-21T11:30:00+02:00")["runs"][0]
+        assert run["captured_at_display"] == "2026-07-21 09:30 UTC"
+
+    def test_blank_captured_at_displays_blank(self):
+        assert self._payload("")["runs"][0]["captured_at_display"] == ""
+
+    def test_unparseable_captured_at_is_shown_as_is(self):
+        run = self._payload("last tuesday")["runs"][0]
+        assert run["captured_at_display"] == "last tuesday"

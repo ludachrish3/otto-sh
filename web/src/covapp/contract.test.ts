@@ -285,6 +285,7 @@ const RUN_JSON_KEYS: Record<keyof RunJson, true> = {
   host: true,
   labs: true,
   captured_at: true,
+  captured_at_display: true,
   tester: true,
   ticket: true,
   note: true,

@@ -90,6 +90,7 @@
     "base_commit",
     "board",
     "captured_at",
+    "captured_at_display",
     "dirty_remap",
     "host",
     "id",

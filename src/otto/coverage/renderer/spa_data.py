@@ -84,6 +84,41 @@ def make_stamp() -> str:
     return f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid4().hex[:8]}"
 
 
+def report_timestamp(when: datetime) -> str:
+    """Format *when* the way every timestamp in the report reads: ``2026-11-06 00:08 UTC``.
+
+    The one formatter for the covapp's timestamps (``generated_at`` and each
+    run's ``captured_at_display``), so the TypeScript side renders strings and
+    never formats a date itself. It can wrap only at its spaces, never mid-date.
+    """
+    return when.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def _display_captured_at(captured_at: str) -> str:
+    """*captured_at* (an ISO-8601 instant) through :func:`report_timestamp`.
+
+    Blank stays blank (the pages render their own dash), and a value that does
+    not parse (a hand-edited store) is shown as written rather than dropped.
+    A naive timestamp is taken as UTC.
+    """
+    if not captured_at:
+        return ""
+    # Python 3.10's fromisoformat does not accept a trailing "Z".
+    iso = captured_at[:-1] + "+00:00" if captured_at.endswith("Z") else captured_at
+    try:
+        when = datetime.fromisoformat(iso)
+    except ValueError:
+        return captured_at
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return report_timestamp(when)
+
+
+def _run_json(run: RunRecord) -> dict[str, Any]:
+    """One ``IndexPayload["runs"]`` entry: the stored record plus its display time."""
+    return {**run.to_dict(), "captured_at_display": _display_captured_at(run.captured_at)}
+
+
 def mangle_path(path: Path) -> str:
     """Mangle a canonical file path into a filesystem/URL-safe chunk id.
 
@@ -607,7 +642,7 @@ def build_index_payload(
     return {
         "format": OTTO_COV_DATA_FORMAT,
         "stamp": stamp,
-        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "generated_at": report_timestamp(datetime.now(timezone.utc)),
         "otto_version": get_version(),
         "report_title": report_title,
         "tier_order": tier_order,
@@ -616,7 +651,7 @@ def build_index_payload(
         "state_colors": dict(STATE_COLORS),
         "thresholds": store.thresholds.to_dict(),
         "stat_types": list(STAT_TYPES),
-        "runs": [r.to_dict() for r in store.runs],
+        "runs": [_run_json(r) for r in store.runs],
         "products": sorted({r.product for r in store.runs if r.product}),
         "overrides": [o.to_dict() for o in sorted(store.overrides, key=lambda o: o.id)],
         "run_contrib": _build_run_contrib(store, prefix),

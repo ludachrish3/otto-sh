@@ -44,7 +44,12 @@ export interface RunJson {
   /** The run directory an e2e (`source: "run"`) capture came from; "" otherwise. */
   run_dir: string;
   labs: string[];
+  /** The capture instant as written (ISO-8601), or "". Not for display. */
   captured_at: string;
+  /** `captured_at` formatted by Python's report formatter ("2026-07-21 09:00 UTC",
+   * the same style as `generated_at`); "" when there is no capture time. The
+   * pages render this, never `captured_at`. */
+  captured_at_display: string;
   tester: Tester | null;
   ticket: string | null;
   note: string | null;

@@ -24,7 +24,8 @@ const RUNS: RunJson[] = [
     host: "host-1",
     product: "",
     labs: ["lab-1", "lab-2"],
-    captured_at: "2026-07-21",
+    captured_at: "2026-07-21T09:00:00Z",
+    captured_at_display: "2026-07-21 09:00 UTC",
     tester: null,
     ticket: null,
     note: null,
@@ -42,7 +43,8 @@ const RUNS: RunJson[] = [
     host: "host-2",
     product: "",
     labs: [],
-    captured_at: "2026-07-22",
+    captured_at: "2026-07-22T09:00:00Z",
+    captured_at_display: "2026-07-22 09:00 UTC",
     tester: { name: "M. Reyes" },
     ticket: "FW-1188",
     note: null,
@@ -223,6 +225,17 @@ describe("DirectoryPage", () => {
 
     renderPage({ index, segments: ["src"] });
     expect(screen.queryByTestId("runs-disclosure")).toBeNull();
+  });
+
+  // #895: the runs table renders the Python-formatted capture time, not the
+  // raw ISO string that wrapped mid-date.
+  it("the runs table shows each run's formatted capture time, never the raw ISO", () => {
+    const index = buildIndex();
+    renderPage({ index, segments: [] });
+    fireEvent.click(within(screen.getByTestId("runs-disclosure")).getByRole("button"));
+    const row = screen.getByTestId("run-row-1");
+    expect(row.textContent).toContain("2026-07-21 09:00 UTC");
+    expect(row.textContent).not.toContain("T09:00:00Z");
   });
 
   it("clicking a directory name navigates to #/coverage/<path>", () => {
