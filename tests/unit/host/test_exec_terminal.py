@@ -41,6 +41,7 @@ from tests.unit.host._pty_session import (
     pty_session,
     reads_bang_and_hash_as_a_script_does,
 )
+from tests.unit.host._sessions import proxy_io
 
 M = SessionMarkers.for_session(session_id="0" * 8)
 
@@ -289,6 +290,11 @@ def test_the_whole_resync_keeps_a_seeded_outer_record(name, options):
     assert "state=bet:OUTER" in out
 
 
+def _io(s):
+    """*s* as the product hands a raw session to the resync: through a ProxyIO with no sinks."""
+    return proxy_io(s, lambda _t, _m: None, lambda _t, _m: None)
+
+
 async def _state(s) -> str:
     return (await s.run_cmd(cmd=STATE)).output
 
@@ -303,7 +309,7 @@ async def test_a_rejected_switch_after_a_terminal_change_keeps_the_outer_record(
         changed = (await s.run_cmd(cmd="2>/dev/null stty -g")).output
         # su rejected the password and exited: the shell answering is the outer one.
         with pytest.raises(LoginProxyError, match="answered as"):
-            await _resync_shell(s, "h", "nobody", expect_user="otto-no-such-user")
+            await _resync_shell(_io(s), "h", "nobody", expect_user="otto-no-such-user")
         after = await _state(s)
     assert after == before
     assert after != f"bet:{changed}"
@@ -316,10 +322,10 @@ async def test_a_switch_into_a_fresh_shell_establishes_and_its_undo_keeps_the_ou
     async with pty_session(name) as s:
         outer = await _state(s)
         await s.send("sh\n")  # the switch: a nested shell, none of the variables set
-        await _resync_shell(s, "h", "nested")
+        await _resync_shell(_io(s), "h", "nested")
         nested = await _state(s)
         await s.send("exit\n")  # the undo: back to the outer shell
-        await _resync_shell(s, "h", "outer")
+        await _resync_shell(_io(s), "h", "outer")
         back = await _state(s)
     assert nested.startswith("bet:")
     assert back == outer
@@ -331,7 +337,7 @@ async def test_a_switch_into_a_fresh_shell_establishes_and_its_undo_keeps_the_ou
 async def test_a_custom_undo_landing_in_a_fresh_shell_establishes(name):
     async with pty_session(name) as s:
         await s.send("exec sh\n")  # a custom undo that replaces the shell
-        await _resync_shell(s, "h", "fresh")
+        await _resync_shell(_io(s), "h", "fresh")
         assert (await _state(s)).startswith("bet:")
 
 
@@ -344,7 +350,7 @@ async def test_a_switched_shell_reads_bang_and_hash_as_a_script_does(name):
         await s.send(
             " ".join(SHELL_ARGV[name]) + "\n"
         )  # the switch: a fresh shell of the same kind
-        await _resync_shell(s, "h", "nested", shell_prefix(None, shell_history=True))
+        await _resync_shell(_io(s), "h", "nested", shell_prefix(None, shell_history=True))
         await reads_bang_and_hash_as_a_script_does(s)
 
 

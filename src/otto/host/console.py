@@ -28,7 +28,7 @@ from ..models.base import as_secret
 from .errors import ConsoleError, ConsoleLoggedInError
 from .options import ConsoleOptions
 from .output_codec import OUTPUT_ENCODING, OUTPUT_ERRORS
-from .secret_wire import reveal, reveal_bytes
+from .secret_wire import reveal, reveal_bytes, scrubbed
 from .telnet import (
     CONSOLE_QUIESCE_BUDGET,
     TELNET_EOL,
@@ -99,24 +99,15 @@ def strip_ansi(text: str) -> str:
     return _ANSI_RE.sub("", text)
 
 
-_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
-"""A C0 control character, ESC included, or DEL."""
-
-
 def _shown(text: str, password: SecretStr | None) -> str:
     """*text* as a human sees it: ANSI-stripped, NULs dropped, *password* as ``***``.
 
     ``""`` when *password* holds a C0 control character, ESC or DEL: ANSI
     stripping can cut such a password before the scrub sees it, and a tty
     echoes such a character as ``^X``, so the scrub cannot be proven and
-    every quote of the line shows nothing.
+    every quote of the line shows nothing (:func:`~otto.host.secret_wire.scrubbed`).
     """
-    if password and _CONTROL_RE.search(password.get_secret_value()):
-        return ""
-    shown = strip_ansi(text).replace("\x00", "")
-    if password:
-        shown = shown.replace(password.get_secret_value(), "***")
-    return shown
+    return scrubbed(strip_ansi(text).replace("\x00", ""), password)
 
 
 def _quote(text: str, password: SecretStr | None) -> str:

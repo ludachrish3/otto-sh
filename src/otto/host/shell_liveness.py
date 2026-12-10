@@ -4,12 +4,13 @@ One resend-until-deadline loop reused everywhere otto must confirm a shell is
 responsive — the session readiness handshake, post-timeout recovery, and the
 post-login-proxy-transition resync. Each caller supplies how to *render* a probe
 and how to *recognize* its reply (delegated to the ``CommandFrame`` dialect),
-plus a per-probe marker source; this module owns only the timing: settle, then
-resend a probe on a short interval until confirmed or an overall deadline passes.
+plus a per-probe marker source; this module owns the timing (settle, then
+resend a probe on a short interval until confirmed or an overall deadline passes)
+and the rule that a probe is never logged (:data:`PROBE_LOG`).
 
 It lives below both ``session.py`` and ``login_proxy.py`` (``session.py`` imports
 ``login_proxy``, so this cannot live in ``session.py`` without a cycle) and
-depends only on ``command_frame`` + asyncio.
+depends only on ``command_frame``, the log mode + asyncio.
 """
 
 import asyncio
@@ -17,7 +18,20 @@ import contextlib
 import re
 from collections.abc import Awaitable, Callable
 
+from ..logger.mode import LogMode
 from .command_frame import SessionMarkers
+
+PROBE_LOG = LogMode.NEVER
+"""The log mode of a liveness probe and of what is read while waiting for its reply.
+
+A probe and its reply carry otto's frame markers, which a person must not
+see at INFO or above, nor in a command's output records (#1888). DEBUG
+diagnostics of the handshake may still show them. The handshake and the
+post-timeout recovery write their probes straight to the transport, which
+logs nothing; a login-proxy resync sends through a handle that logs
+(``ProxyIO``), so it passes this mode to that handle's ``send`` and
+``expect``. One decision, both paths: a probe is unlogged.
+"""
 
 
 async def confirm_live(

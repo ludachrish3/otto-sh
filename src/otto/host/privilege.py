@@ -202,9 +202,13 @@ class _HostProxyIO:
         await self._host.send(text, log=log)  # ty: ignore[missing-attribute]
 
     async def expect(
-        self, pattern: str | re.Pattern[str], *, timeout: float = DEFAULT_COMMAND_TIMEOUT
+        self,
+        pattern: str | re.Pattern[str],
+        *,
+        timeout: float = DEFAULT_COMMAND_TIMEOUT,
+        log: LogMode = LogMode.NORMAL,
     ) -> str:
-        return await self._host.expect(pattern, timeout=timeout)  # ty: ignore[missing-attribute]
+        return await self._host.expect(pattern, timeout=timeout, log=log)  # ty: ignore[missing-attribute]
 
 
 def _on_credential_fd(fd: int, call: str) -> str:

@@ -11,9 +11,14 @@ These helpers are that unwrap, decided once. Each takes the wrapped value and
 returns the raw text as its result, so its own frame holds only the wrapper.
 """
 
+import re
+
 from pydantic import SecretBytes, SecretStr
 
-__all__ = ["reveal", "reveal_bytes", "shown"]
+__all__ = ["reveal", "reveal_bytes", "scrubbed", "shown"]
+
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+"""A C0 control character, ESC included, or DEL."""
 
 
 def reveal(text: str | SecretStr | None, newline: str = "\n") -> str:
@@ -44,3 +49,20 @@ def reveal_bytes(data: bytes | SecretBytes) -> bytes:
 def shown(text: str | SecretStr) -> str:
     """Return *text* as a log line may show it: a ``SecretStr`` as its mask."""
     return text if isinstance(text, str) else str(text)
+
+
+def scrubbed(text: str, password: SecretStr | None) -> str:
+    """Return *text* with *password* shown as ``***``, for a message or log line that quotes it.
+
+    A line the far side printed after a password was typed may echo it (a
+    getty or serial app that leaves echo on, a ``su`` that echoes what it then
+    rejects). ``""`` when *password* holds a C0 control character, ESC or DEL:
+    ANSI stripping can cut such a password before the scrub sees it, and a tty
+    echoes such a character as ``^X``, so the scrub cannot be proven and the
+    line shows nothing.
+    """
+    if password and _CONTROL_RE.search(password.get_secret_value()):
+        return ""
+    if password:
+        return text.replace(password.get_secret_value(), "***")
+    return text

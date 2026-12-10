@@ -366,7 +366,13 @@ class ModelIO:
         self.sent.append((text, log))
         self.shell.wrote(text)
 
-    async def expect(self, pattern: "str | re.Pattern[str]", timeout: float = 10.0) -> str:
+    async def expect(
+        self,
+        pattern: "str | re.Pattern[str]",
+        timeout: float = 10.0,
+        *,
+        log: LogMode = LogMode.NORMAL,
+    ) -> str:
         reply = self.shell.reply()
         if reply is None or not re.search(pattern, reply):
             await asyncio.wait_for(asyncio.Event().wait(), timeout)
