@@ -276,3 +276,9 @@ id = "named-user-on-own-machine"
 ask = "The host is the machine otto itself runs on. Can I run a command there as another user?"
 answers = ["cli/host/users", "cli/host/users/local"]
 source = "#1818"
+
+[[task]]
+id = "product-check-several-hosts-at-once"
+ask = "My product class remembers something on self inside its installed check, and otto run status gives wrong answers on a lab with several hosts. Is that check called for more than one host at the same time?"
+answers = ["cli/host/capabilities/products"]
+source = "#1870"
