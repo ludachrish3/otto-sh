@@ -178,7 +178,9 @@ markers, reporting) and two plugins layer on otto's concerns:
 - **Per-loop host cleanup**: `OttoPlugin` names each pytest-asyncio runner's
   loop, holds a cleanup boundary on it for the runner's scope, and, just
   before the runner closes it, shuts the loop's host registry down, closing
-  every host that loop owns ({mod}`otto.suite.loops`). A host registers with
+  every host that loop owns ({mod}`otto.suite.loops`). An async test an
+  interrupt stopped is cancelled and unwound on its loop first, so its own
+  teardown runs on open hosts. A host registers with
   the loop that first uses it, and fails fast with a
   {class}`~otto.host.loop_owner.HostLoopError` from any other loop that is
   still running.

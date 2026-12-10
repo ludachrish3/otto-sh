@@ -226,6 +226,7 @@ async def test_a_root_that_could_not_be_created_is_refused():
             status=Status.Success,
             output=f"{SESSION_UID}\ndirectory 0 1777\nmissing\n",
             command=command,
+            retcode=0,
         )
 
     parent = _parent()
@@ -242,21 +243,33 @@ async def test_a_root_that_could_not_be_created_is_refused():
 async def test_an_answer_otto_cannot_read_is_refused_never_trusted(answer):
     parent = _parent()
     parent.exec = AsyncMock(  # type: ignore[method-assign]
-        return_value=CommandResult(status=Status.Success, output=answer, command="")
+        return_value=CommandResult(status=Status.Success, output=answer, command="", retcode=0)
     )
     with pytest.raises(StagingRefusedError, match="could not read the type, owner and mode"):
         await ensure_private_root(parent)
 
 
+_NO_EXIT_STATUS = {
+    "timed out": CommandResult(
+        status=Status.Failed, output="", command="", retcode=-1, timed_out=True
+    ),
+    # What a pooled session whose transport dropped mid-command answers
+    # (ShellSession._lost_result): otto's text, never the probe's (#1893).
+    "session died": CommandResult(
+        status=Status.Error,
+        output="Session died unexpectedly (EOF)",
+        command="",
+        retcode=-1,
+    ),
+}
+
+
+@pytest.mark.parametrize("result", _NO_EXIT_STATUS.values(), ids=_NO_EXIT_STATUS.keys())
 @pytest.mark.asyncio
-async def test_a_probe_that_never_completed_is_an_unreachable_parent():
+async def test_a_probe_that_never_completed_is_an_unreachable_parent(result):
     parent = _parent()
-    parent.exec = AsyncMock(  # type: ignore[method-assign]
-        return_value=CommandResult(
-            status=Status.Failed, output="", command="", retcode=-1, timed_out=True
-        )
-    )
-    with pytest.raises(HostUnreachableError):
+    parent.exec = AsyncMock(return_value=result)  # type: ignore[method-assign]
+    with pytest.raises(HostUnreachableError, match="never completed"):
         await ensure_private_root(parent)
 
 
