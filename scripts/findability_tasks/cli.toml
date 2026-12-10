@@ -306,3 +306,9 @@ id = "coverage-without-manual-tests"
 ask = "My coverage report counts manual and unit test runs. How do I see coverage from system tests only?"
 answers = ["cli/cov/report"]
 source = "#2027"
+
+[[task]]
+id = "product-check-several-hosts-at-once"
+ask = "My product class remembers something on self inside its installed check, and otto run status gives wrong answers on a lab with several hosts. Is that check called for more than one host at the same time?"
+answers = ["cli/host/capabilities/products"]
+source = "#1870"
