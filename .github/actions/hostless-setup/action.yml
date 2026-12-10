@@ -58,11 +58,11 @@ runs:
 
     - name: Install strace (the import budget counts stat syscalls through it)
       shell: bash
-      run: command -v strace || { sudo apt-get update && sudo apt-get install -y strace; }
+      run: command -v strace || scripts/ci_apt_install.sh strace
 
     # tests/unit/cov/test_kmodcov_reader.py builds otto_kmodcov's C with a gcc
     # before 12, the gcc and clang, and reads what each writes with its own
     # gcov; the runner image may lack gcc-11, clang or llvm-cov.
     - name: Install gcc-11, clang and llvm-cov (the kmodcov reader tests)
       shell: bash
-      run: command -v gcc-11 && command -v clang && command -v llvm-cov || { sudo apt-get update && sudo apt-get install -y gcc-11 clang llvm; }
+      run: command -v gcc-11 && command -v clang && command -v llvm-cov || scripts/ci_apt_install.sh gcc-11 clang llvm

@@ -474,7 +474,7 @@ jobs:
       # scripts/typecheck_web.sh). Only the missing ones are installed. It
       # runs as root: no sudo.
       - name: Install the build tools the Playwright image lacks (make, jq)
-        run: missing=""; for tool in make jq; do command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"; done; [ -z "$missing" ] || { apt-get update && apt-get install -y --no-install-recommends $missing; }
+        run: missing=""; for tool in make jq; do command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"; done; [ -z "$missing" ] || scripts/ci_apt_install.sh --no-install-recommends $missing
       # actions/checkout trusts the workspace (git safe.directory) only in a
       # throwaway HOME. This container runs as root in a workspace the
       # runner's user owns, so without this every later git command refuses
@@ -696,7 +696,7 @@ jobs:
       # It is also the only row served from the distro rather than fetched from
       # busybox.net, so it stays green through a busybox.net outage.
       - name: Install the distro BusyBox so the system row runs rather than skips
-        run: sudo apt-get update && sudo apt-get install -y busybox-static
+        run: scripts/ci_apt_install.sh busybox-static
       - name: Register qemu-user handlers, so the x86 rows can run on arm64
         if: matrix.arch == 'arm64'
         # Every row in the matrix is an x86 binary, so on this leg NOTHING runs
@@ -709,7 +709,7 @@ jobs:
         # x86_64 rows, and a leg that registered only `qemu-x86_64` would run
         # three rows and fail two with an error about the artifacts.
         run: |
-          sudo apt-get install -y qemu-user-static
+          scripts/ci_apt_install.sh qemu-user-static
           for handler in qemu-i386 qemu-x86_64; do
             [ -e "/proc/sys/fs/binfmt_misc/$handler" ] \
               || { echo "::error::$handler binfmt handler is not registered; the x86 artifact rows cannot execute on this arm64 runner"; exit 1; }
@@ -847,7 +847,7 @@ jobs:
       # graphviz `dot` renders the architecture-docs diagrams. ubuntu-latest
       # images currently preinstall it, but that set is not contractual —
       # install explicitly so the docs gate never depends on image contents.
-      - run: sudo apt-get install -y graphviz
+      - run: scripts/ci_apt_install.sh graphviz
       - run: uv python install 3.10
       # scripts/capture_docs_media.py (hooked from docs/conf.py, every HTML
       # build) drives a real MonitorServer to screenshot the dashboard —

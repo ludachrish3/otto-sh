@@ -110,7 +110,7 @@ jobs:
 
       # graphviz `dot` renders the architecture-docs diagrams; ubuntu-latest
       # preinstalls it today, but that set is not contractual.
-      - run: sudo apt-get install -y graphviz
+      - run: scripts/ci_apt_install.sh graphviz
 
       - run: uv python install 3.10
 

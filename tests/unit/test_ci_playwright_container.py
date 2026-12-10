@@ -80,7 +80,7 @@ def test_the_job_no_longer_apt_installs_browser_dependencies(wf, doc, job_id, re
 PROVISION_MAKE = (
     'missing=""; for tool in make jq; do command -v "$tool" >/dev/null 2>&1 || '
     'missing="$missing $tool"; done; [ -z "$missing" ] || '
-    "{ apt-get update && apt-get install -y --no-install-recommends $missing; }"
+    "scripts/ci_apt_install.sh --no-install-recommends $missing"
 )
 
 

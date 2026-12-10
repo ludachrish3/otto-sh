@@ -161,13 +161,13 @@ jobs:
           key: busybox-artifacts-${{ hashFiles('tests/_fixtures/busybox_pins.json') }}
 
       - name: Install strace (the import budget counts stat syscalls through it)
-        run: command -v strace || { sudo apt-get update && sudo apt-get install -y strace; }
+        run: command -v strace || scripts/ci_apt_install.sh strace
 
       # tests/unit/cov/test_kmodcov_reader.py builds otto_kmodcov's C with a gcc
       # before 12, the gcc and clang, and reads what each writes with its own
       # gcov; the runner image may lack gcc-11, clang or llvm-cov.
       - name: Install gcc-11, clang and llvm-cov (the kmodcov reader tests)
-        run: command -v gcc-11 && command -v clang && command -v llvm-cov || { sudo apt-get update && sudo apt-get install -y gcc-11 clang llvm; }
+        run: command -v gcc-11 && command -v clang && command -v llvm-cov || scripts/ci_apt_install.sh gcc-11 clang llvm
 
       # `--no-cov` on every leg. Only the 3.10 sessions measure coverage (it is
       # the primary interpreter), nothing in this workflow reads that data, and
@@ -255,13 +255,13 @@ jobs:
           key: busybox-artifacts-${{ hashFiles('tests/_fixtures/busybox_pins.json') }}
 
       - name: Install strace (the import budget counts stat syscalls through it)
-        run: command -v strace || { sudo apt-get update && sudo apt-get install -y strace; }
+        run: command -v strace || scripts/ci_apt_install.sh strace
 
       # tests/unit/cov/test_kmodcov_reader.py builds otto_kmodcov's C with a gcc
       # before 12, the gcc and clang, and reads what each writes with its own
       # gcov; the runner image may lack gcc-11, clang or llvm-cov.
       - name: Install gcc-11, clang and llvm-cov (the kmodcov reader tests)
-        run: command -v gcc-11 && command -v clang && command -v llvm-cov || { sudo apt-get update && sudo apt-get install -y gcc-11 clang llvm; }
+        run: command -v gcc-11 && command -v clang && command -v llvm-cov || scripts/ci_apt_install.sh gcc-11 clang llvm
 
       - name: Repeat one shard of tests/unit in one process (test-isolation leak guard)
         run: uv run nox -s tests_unit_repeat -- --unit-repeat-shard=${{ matrix.shard }}/4
@@ -307,10 +307,10 @@ jobs:
           key: busybox-artifacts-${{ hashFiles('tests/_fixtures/busybox_pins.json') }}
 
       - name: Install strace (the import budget counts stat syscalls through it)
-        run: command -v strace || { sudo apt-get update && sudo apt-get install -y strace; }
+        run: command -v strace || scripts/ci_apt_install.sh strace
 
       - name: Install gcc-11, clang and llvm-cov (the kmodcov reader tests)
-        run: command -v gcc-11 && command -v clang && command -v llvm-cov || { sudo apt-get update && sudo apt-get install -y gcc-11 clang llvm; }
+        run: command -v gcc-11 && command -v clang && command -v llvm-cov || scripts/ci_apt_install.sh gcc-11 clang llvm
 
       - name: Run tests/unit at the declared dependency floors
         run: uv run nox -s tests_unit_floors
@@ -376,7 +376,7 @@ jobs:
       # scripts/typecheck_web.sh). Only the missing ones are installed. It
       # runs as root: no sudo.
       - name: Install the build tools the Playwright image lacks (make, jq)
-        run: missing=""; for tool in make jq; do command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"; done; [ -z "$missing" ] || { apt-get update && apt-get install -y --no-install-recommends $missing; }
+        run: missing=""; for tool in make jq; do command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"; done; [ -z "$missing" ] || scripts/ci_apt_install.sh --no-install-recommends $missing
       # actions/checkout trusts the workspace (git safe.directory) only in a
       # throwaway HOME. This container runs as root in a workspace the
       # runner's user owns, so without this every later git command refuses
@@ -445,7 +445,7 @@ jobs:
         run: make web
 
       - name: Ensure sshd is available
-        run: command -v sshd || { sudo apt-get update && sudo apt-get install -y openssh-server; }
+        run: command -v sshd || scripts/ci_apt_install.sh openssh-server
 
       - name: Tier-2 real-signal chaos suite (loopback sshd)
         run: uv run pytest tests/integration/chaos -p no:cacheprovider --no-cov
@@ -479,7 +479,7 @@ jobs:
         run: uv sync --all-extras --dev
 
       - name: Ensure sshd is available
-        run: command -v sshd || { sudo apt-get update && sudo apt-get install -y openssh-server; }
+        run: command -v sshd || scripts/ci_apt_install.sh openssh-server
 
       - name: Tier-3 docker chaos (loopback sshd, runner daemon)
         run: OTTO_CHAOS_DOCKER=loopback uv run pytest tests/e2e/chaos/test_docker_chaos.py -p no:cacheprovider --no-cov
@@ -548,7 +548,7 @@ jobs:
       # already; this is the same fallback the chaos jobs above carry, not the
       # common path.
       - name: Ensure sshd is available
-        run: command -v sshd || { sudo apt-get update && sudo apt-get install -y openssh-server; }
+        run: command -v sshd || scripts/ci_apt_install.sh openssh-server
 
       # Priming, in its own step, for the reason the Makefile splits the two
       # targets: the fetch needs the network and the lane does not. Without
@@ -758,16 +758,16 @@ jobs:
       # Both chaos rungs drive a real loopback sshd, as their own nightly jobs
       # do. Installed here rather than in a rung: it says nothing about 3.15.
       - name: Ensure sshd is available
-        run: command -v sshd || { sudo apt-get update && sudo apt-get install -y openssh-server; }
+        run: command -v sshd || scripts/ci_apt_install.sh openssh-server
 
       - name: Install strace (the import budget counts stat syscalls through it)
-        run: command -v strace || { sudo apt-get update && sudo apt-get install -y strace; }
+        run: command -v strace || scripts/ci_apt_install.sh strace
 
       # tests/unit/cov/test_kmodcov_reader.py builds otto_kmodcov's C with a gcc
       # before 12, the gcc and clang, and reads what each writes with its own
       # gcov; the runner image may lack gcc-11, clang or llvm-cov.
       - name: Install gcc-11, clang and llvm-cov (the kmodcov reader tests)
-        run: command -v gcc-11 && command -v clang && command -v llvm-cov || { sudo apt-get update && sudo apt-get install -y gcc-11 clang llvm; }
+        run: command -v gcc-11 && command -v clang && command -v llvm-cov || scripts/ci_apt_install.sh gcc-11 clang llvm
 
       - name: Climb the rungs and compare with the expected one
         run: |
@@ -920,7 +920,7 @@ jobs:
       # scripts/typecheck_web.sh). Only the missing ones are installed. It
       # runs as root: no sudo.
       - name: Install the build tools the Playwright image lacks (make, jq)
-        run: missing=""; for tool in make jq; do command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"; done; [ -z "$missing" ] || { apt-get update && apt-get install -y --no-install-recommends $missing; }
+        run: missing=""; for tool in make jq; do command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"; done; [ -z "$missing" ] || scripts/ci_apt_install.sh --no-install-recommends $missing
       # actions/checkout trusts the workspace (git safe.directory) only in a
       # throwaway HOME. This container runs as root in a workspace the
       # runner's user owns, so without this every later git command refuses
@@ -973,7 +973,7 @@ jobs:
         run: uv sync --all-extras --dev
 
       - name: Install the interactive shells of the matrix (zsh, ksh, mksh, BusyBox)
-        run: sudo apt-get update && sudo apt-get install -y zsh ksh mksh busybox
+        run: scripts/ci_apt_install.sh zsh ksh mksh busybox
 
       - name: Probe-line cut sweep, every offset, every shell
         run: CUT_SWEEP_SHARD=${{ matrix.shard }}/4 make stability-cut-sweep CUT_SWEEP_WORKERS=16
