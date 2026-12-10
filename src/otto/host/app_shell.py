@@ -316,7 +316,7 @@ class AppShell:
     starts: ClassVar["type[AppShell] | None"] = None
     """The application this one starts inside itself on its own, as an :class:`AppShell` class.
 
-    For a launch that opens more than one application (an rc file or a
+    For a launch that opens more than one application (a startup file or a
     wrapper script that starts a second shell): the launch is answered by
     the innermost one's prompt (this class's :attr:`starts`, followed while
     each class names another), so no class's :attr:`prompt` has to match a
