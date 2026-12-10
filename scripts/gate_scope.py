@@ -405,6 +405,7 @@ WORKFLOW_READERS = [
     "tests/unit/api_snapshot/test_api_gate_wiring.py",
     "tests/unit/host/test_busybox_artifacts.py",
     "tests/unit/host/test_cut_sweep_shards.py",
+    "tests/unit/scripts/test_ci_apt_install.py",
     "tests/unit/scripts/test_ci_breaking_marks_checkout.py",
     "tests/unit/scripts/test_ci_failure_report.py",
     "tests/unit/scripts/test_owner_approval.py",
