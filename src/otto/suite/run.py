@@ -2188,8 +2188,9 @@ def selected_tests(
     Raises:
         otto.suite.selection.UnknownSelectionError: a name no project that takes part
             holds, with did-you-mean suggestions and the not-searched lines.
-        NoTestsMatchedError: a name, and no collected test to suggest from, or no
-            project takes part; it carries the not-searched lines.
+        NoTestsMatchedError: a name with no collected test to suggest from,
+            a marker expression that selects nothing, or no project takes
+            part. The error carries the not-searched lines.
         otto.registry.RegistrationRefused: a test file or conftest
             registered something while loading.
     """
@@ -2234,8 +2235,11 @@ def _collect_listing(names: list[str], markers: str) -> Listing:
     sessions.run()
     if sessions.interrupted is not None:
         raise SystemExit(128 + sessions.interrupted)
+    tests = {run.project.name: run.outcome.selected for run in runs if run.outcome is not None}
+    if markers and sessions.failed is None and not any(tests.values()):
+        raise _no_tests(not_searched)
     return Listing(
-        tests={run.project.name: run.outcome.selected for run in runs if run.outcome is not None},
+        tests=tests,
         # No stability verdict in a listing, but the same code mapping as a run.
         exit_code=_final_exit_code(sessions.failed or 0, unstable=False),
         projects=[p.name for p in participation.kept],
