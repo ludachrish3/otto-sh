@@ -1337,6 +1337,7 @@ class Host(Protocol):
         *,
         user: str | None = None,
         terminal: bool | None = None,
+        log: LogMode | None = None,
     ) -> "AwaitableContext[HostSession]":
         """Open a named auxiliary session on this host.
 
@@ -1346,7 +1347,10 @@ class Host(Protocol):
         *user* unless its host declares ``session_identity`` ``bound_at_open``.
         *terminal* chooses whether
         the session has a terminal, as on :meth:`run`; a session keeps the
-        mode it was opened with. A name is one session at a time: a name a
+        mode it was opened with. *log* is the session's own log mode: its
+        commands log under it where the call sets none, over the host's
+        ``log`` (call > session > host > run default; a ``NEVER`` on any
+        layer holds). A name is one session at a time: a name a
         live session holds is refused with
         :class:`~otto.host.errors.SessionNameInUseError`.
 
@@ -2958,7 +2962,9 @@ class BaseHost(ABC):
         :class:`SuppressCommandOutput` on this host, or on every host, then
         quiets the task that entered it (and the tasks it spawns); a sibling
         task's command on the same host logs as the layers say. Idempotent: a
-        mode it returned resolves to itself.
+        mode it returned resolves to itself. A named session's own mode is
+        not a second resolver: :func:`~otto.host.session.session_mode_fold`
+        takes the call's mode over the session's and hands the result here.
         """
         return _quieted(self, resolve_mode(self.log, log, default=run_default_log_mode()))
 
@@ -3710,6 +3716,7 @@ class BaseHost(ABC):
         *,
         user: str | None = None,
         terminal: bool | None = None,
+        log: LogMode | None = None,
     ) -> "AwaitableContext[HostSession]":
         """Open a named persistent shell session.
 
@@ -3762,6 +3769,14 @@ class BaseHost(ABC):
                 with. An ssh session opened without a terminal
                 refuses ``switch_user`` and ``as_user``. See
                 :ref:`terminal-switch`.
+            log: The session's own log mode. A command on the session logs
+                under the call's ``log`` when it sets one, else this mode,
+                else the host's ``log``, else the run's default
+                (:func:`~otto.host.host.run_default_log_mode`); a ``NEVER``
+                on any of them is never loosened. ``None`` (the default)
+                sets none. It is set on the handle this call returns, dry
+                run or live, so the session's login hops and setup hook log
+                as the host's sessions do. See :ref:`session-log-mode`.
 
         Returns:
             An :class:`~otto.utils.AwaitableContext`: awaited, the
@@ -3786,7 +3801,8 @@ class BaseHost(ABC):
         """
         # `user` is passed only when given: an override of `_open_session`
         # written before the keyword existed keeps working for every other call.
-        return AwaitableContext(self._open_session(name, **_user_choice(user), terminal=terminal))
+        opening = self._open_session(name, **_user_choice(user), terminal=terminal)
+        return AwaitableContext(_with_session_log(opening, log))
 
     async def _open_session(
         self, name: str, *, user: str | None = None, terminal: bool | None
@@ -5851,6 +5867,21 @@ def _is_suppressed(host: object | None) -> bool:
     """
     suppressed = _SUPPRESSED_HOSTS.get()
     return _EVERY_HOST in suppressed or (host is not None and id(host) in suppressed)
+
+
+async def _with_session_log(
+    opening: "Awaitable[HostSession]", log: LogMode | None
+) -> "HostSession":
+    """Await *opening* and give the session it hands back its own mode, *log*.
+
+    Here, above every family's ``_open_session`` and its dry-run arm, so one
+    line sets the session's layer for a live session and a declined one alike
+    (``HostSession._take_log``).
+    """
+    session = await opening
+    if log is not None:
+        session._take_log(log)  # noqa: SLF001 — intra-package: the handle open_session returns
+    return session
 
 
 def _quieted(host: object, mode: LogMode) -> LogMode:

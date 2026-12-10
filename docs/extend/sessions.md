@@ -161,18 +161,38 @@ finally:
 A session you awaited can still be entered later:
 `async with mon:` closes it at the end of that block.
 
+(session-log-mode)=
+
 ### Log modes on a named session
 
+A session can carry its own log mode. Open it with `log=` and every command
+on it logs under that mode unless the call says otherwise. A chatty polling
+session stays off the console while the interactive one on the same host
+shows its commands:
+
+```python
+from otto.logger import LogMode
+
+async with host.open_session("poll", log=LogMode.QUIET) as poll:
+    await poll.run("cat /proc/loadavg")  # in verbose.log only
+    await poll.run("uptime", log=LogMode.NORMAL)  # the call wins: on the console
+```
+
 A named session logs its `run`, its `send` and what its `expect` reads under
-the mode the host's own `run` would: the command's own `log` (a
-`ShellCommand`'s) when it sets one, otherwise the call's `log`, composed with
-the host's standing `log` and the run's default as {ref}`log-mode-knob`
-defines. On a host built with `log=LogMode.NEVER`, then, none of the three is
-logged, dry run or live; on a `QUIET` host they stay off the console unless
-the call sets `log=LogMode.NORMAL`. A container host's named session does not
-compose the standing mode yet (it takes the call's mode, or the run's
-default); the container's own `send` and `expect` (its default session,
-called on the host) do, as every family's do.
+the first layer that sets a mode, nearest first: the command's own `log` (a
+`ShellCommand`'s), the call's `log`, the session's `log`, the host's standing
+`log`, then the run's default, as {ref}`log-mode-knob` defines. A `NEVER` on
+any layer holds: on a host built with `log=LogMode.NEVER`, none of the three is
+logged, dry run or live, whatever the session or the call sets, and a session
+opened with `log=LogMode.NEVER` logs nothing a call can bring back. The
+session's mode is set on the handle `open_session` returns, so the login hops
+and the session-setup hook that run while it opens log as the host's sessions
+do. `session.log` reads it back (`None` when it sets none).
+
+A container host's named session does not compose the host's standing mode
+yet (it takes the call's mode, then the session's, then the run's default);
+the container's own `send` and `expect` (its default session, called on the
+host) do, as every family's do.
 
 (session-log-label)=
 

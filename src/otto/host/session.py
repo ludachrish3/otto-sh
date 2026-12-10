@@ -148,7 +148,7 @@ import logging
 
 from typing_extensions import final
 
-from ..logger.mode import ExecLogContext, LogMode, resolve_mode
+from ..logger.mode import ExecLogContext, LogMode, nearest_mode, resolve_mode
 from ..logger.relay import log_lines
 from ..result import CommandNotRunError, CommandResult, Results
 from ..utils import Status
@@ -826,6 +826,33 @@ def identity_fold(mode: LogMode | None) -> LogMode:
     accident.
     """
     return resolve_mode(mode, default=run_default_log_mode())
+
+
+def session_mode_fold(
+    fold: "Callable[[LogMode | None], LogMode]", session: LogMode | None
+) -> "Callable[[LogMode | None], LogMode]":
+    """Return *fold* with a named session's own mode set between the call's and the host's.
+
+    The session's layer of the one precedence (call > session > host > run
+    default, :func:`~otto.logger.mode.resolve_mode`): a call's mode is first
+    taken over the session's by :func:`~otto.logger.mode.nearest_mode`, a
+    ``NEVER`` on either held, and the result is handed to the host's *fold*
+    (``BaseHost._effective_log``, or a container's
+    :func:`identity_fold`), which adds the host's layer, the run's default
+    and a :class:`~otto.host.host.SuppressCommandOutput`. A session that sets
+    no mode keeps *fold* itself.
+
+    >>> from otto.host.session import session_mode_fold
+    >>> from otto.logger.mode import LogMode
+    >>> fold = session_mode_fold(lambda mode: mode or LogMode.NORMAL, LogMode.QUIET)
+    >>> fold(None), fold(LogMode.NORMAL)
+    (<LogMode.QUIET: 'quiet'>, <LogMode.NORMAL: 'normal'>)
+    >>> session_mode_fold(fold, LogMode.NEVER)(LogMode.NORMAL)
+    <LogMode.NEVER: 'never'>
+    """
+    if session is None:
+        return fold
+    return lambda call: fold(nearest_mode(session, call))
 
 
 def _relay_expect_read(
@@ -5586,8 +5613,11 @@ class HostSession:
         self._log_output = log_output
         # The host's standing mode folded into a command's, as the host's own
         # `run` folds it (`BaseHost._effective_log`): one log mode per command
-        # on every entry, dry and live.
+        # on every entry, dry and live. `_host_fold` is kept so the session's
+        # own mode (`_take_log`) is composed over the host's, never over itself.
+        self._host_fold = fold_log
         self._fold_log = fold_log
+        self._log: LogMode | None = None
         self._deregister = deregister
         # Creds this session's switch_user/as_user resolve targets against
         # (via otto.host.login_proxy.perform_switch). None on non-posix
@@ -5636,6 +5666,21 @@ class HostSession:
     def name(self) -> str:
         """The name this session was opened under (``open_session``'s argument)."""
         return self._name
+
+    @property
+    def log(self) -> LogMode | None:
+        """This session's own log mode (``open_session``'s ``log``); ``None`` when it sets none.
+
+        A command on the session logs under the call's ``log`` when it sets
+        one, else this mode, else the host's ``log``, else the run's default,
+        and a ``NEVER`` on any of them holds (:func:`session_mode_fold`).
+        """
+        return self._log
+
+    def _take_log(self, log: LogMode | None) -> None:
+        """Set this session's own mode, as ``BaseHost.open_session`` hands the session back."""
+        self._log = log
+        self._fold_log = session_mode_fold(self._host_fold, log)
 
     @property
     def host(self) -> "Host":
