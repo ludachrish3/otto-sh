@@ -98,9 +98,9 @@ Activate it with:
     file, so otto checks it instead, comparing the interpreter's release
     (`3.15.0` on a `3.15.0a5`, as pip does). It needs the new venv's
     interpreter, so it runs after the venv is created and before any project
-    is installed: like an installer failure on `create`, it leaves that new,
-    empty venv behind, and with `--force` the old one is already gone. uv
-    picks the environment's Python when it creates it;
+    is installed: like an installer failure on `create`, it removes that new
+    venv and leaves any existing environment as it was (see
+    {ref}`env-create-failure`). uv picks the environment's Python when it creates it;
     `UV_PYTHON=<version> otto env create --force` rebuilds it on another.
 - **otto**, at whatever version you are running — and *the way* you are running
   it. If your otto is an editable install from a checkout, the environment gets
