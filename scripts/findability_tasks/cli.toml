@@ -182,6 +182,12 @@ answers = ["cli/tunnel/add"]
 source = "a task for #1619: one otto tunnel add for a list or range of ports"
 
 [[task]]
+id = "tunnel-over-ssh"
+ask = "The firewall between my lab machines only lets port 22 through, and the traffic my tunnel carries has to be encrypted on the way. Can otto build its tunnel over ssh, and what does it change on my machines to do that?"
+answers = ["cli/tunnel/carriers"]
+source = "a task for #1952: the ssh tunnel carrier"
+
+[[task]]
 id = "see-product-waves"
 ask = "Before installing anything, how can I check which install wave each of my products is in?"
 answers = ["cli/selecting-a-lab", "cli/dry-run"]

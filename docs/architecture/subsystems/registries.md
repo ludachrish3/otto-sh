@@ -133,7 +133,7 @@ command, derived from `PROJECT_INSTRUCTIONS` (itself a view over
 | `RESERVATION_BACKENDS` | reservation backend | `otto.reservations.registry.register_reservation_backend` | `json`, `none` |
 | `CREDS_BACKENDS` | creds store | `otto.creds.register_creds_backend` | `json` |
 | `IMPAIRERS` | link impairer | `otto.link.register_impairer` | `netem` |
-| `CARRIERS` | tunnel carrier | `otto.tunnel.register_carrier` | `socat` |
+| `CARRIERS` | tunnel carrier | `otto.tunnel.register_carrier` | `socat`, `ssh` |
 | `COMPOSE_ADAPTERS` | a project's compose adapter, per use case | `otto.docker.register_compose_adapter` | — |
 | `HOST_PARSERS` | monitor parser set, per host id | `otto.monitor.parsers.register_host_parsers` | — (a host with no entry uses the default `/proc` parsers) |
 | `HOST_PATTERN_PARSERS` | monitor parser set, per host-id pattern | `otto.monitor.parsers.register_host_parsers` with a compiled pattern | — |

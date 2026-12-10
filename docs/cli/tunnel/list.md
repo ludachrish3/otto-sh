@@ -10,7 +10,7 @@ otto --lab unix tunnel list
 ```
 
 `otto tunnel list` shows every live tunnel `discover_tunnels` finds right
-now — the running, tagged `socat` processes ARE the record; there is no
+now — the running, tagged processes ARE the record; there is no
 separate ledger. Each row is:
 
 `ID · ENDPOINTS (a ↔ b) · VIA · PORT · PROTO · AGE · STATUS`

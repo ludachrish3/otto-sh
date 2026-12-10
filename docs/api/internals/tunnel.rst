@@ -17,6 +17,10 @@ tunnel internals
    :ignore-module-all:
    :members:
 
+.. automodule:: otto.tunnel.ssh
+   :ignore-module-all:
+   :members:
+
 .. automodule:: otto.tunnel.discovery
    :ignore-module-all:
    :members:

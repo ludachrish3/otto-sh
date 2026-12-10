@@ -208,9 +208,9 @@ track
   {doc}`tools in containers <setup/tracks/docker>`.
 
 tunnel
-  A chain of `socat` processes on lab hosts that carries a service's traffic
-  across one or more links; `otto tunnel add` builds one. See
-  {doc}`cli/tunnel/index`.
+  A chain of processes on lab hosts (`socat` by default, or `ssh`) that
+  carries a service's traffic across one or more links; `otto tunnel add`
+  builds one. See {doc}`cli/tunnel/index`.
 
 variant
   Which build of a product a run installs. An entry marked `variant = "debug"`

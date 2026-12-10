@@ -209,6 +209,11 @@ class TunnelCarrier(ABC):
     supported_protocols: ClassVar[frozenset[str]] = frozenset()
     requirements_command: ClassVar[str] = ""
     tools_description: ClassVar[str] = ""
+    supports_idle_timeout: ClassVar[bool] = True
+    startup_seconds: ClassVar[float] = 0
+    preparation: ClassVar[str] = ""
+
+    async def prepare(self, *, hops: Sequence[CarrierHop]) -> None: ...
 
     @abstractmethod
     def ingress_args(
@@ -222,21 +227,34 @@ class TunnelCarrier(ABC):
     ) -> list[str]: ...
 ```
 
-All three are the class's obligations: a carrier that leaves one out cannot
-be instantiated. Only the protocol is positional; otto passes the rest by
-keyword.
+The three `*_args` builders are the class's obligations: a carrier that
+leaves one out cannot be instantiated. Only the protocol is positional; otto
+passes the rest by keyword. `prepare` and the three members above it are
+optional; see [Preparing the hops](#preparing-the-hops).
+
+`startup_seconds` is how long a launched process may take to bind its
+listener. Leave it `0` for a program that binds as it starts, like socat. A
+carrier that first connects somewhere (ssh logs in) sets the longest that may
+take: an add then waits up to that long for every process to listen before it
+reports the tunnel up, and fails and removes what it started if one never
+does.
 
 `idle_timeout` is `None` unless the tunnel was added with `--idle-timeout`:
 `None` means nothing the carrier launches may time out, and an int is the
 seconds of silence after which a connection or flow may be dropped, but never
-a listener.
+a listener. A carrier that cannot drop an idle connection sets
+`supports_idle_timeout = False`; otto then refuses an add that asks for an
+idle timeout, before any host is contacted, and the builders are only ever
+passed `None`.
 
 Listing `udp` in `supported_protocols` obliges a carrier to keep datagram
 boundaries between hops, the way the socat carrier does; a carrier that
 cannot make that guarantee should not list `udp`.
 
-`otto.tunnel.socat.SocatCarrier` (`supported_protocols = {"tcp", "udp"}`) is
-the only first-party registrant, built on `socat`. A custom carrier
+The first-party registrants are `socat` (`otto.tunnel.SocatCarrier`,
+`supported_protocols = {"tcp", "udp"}`), the default, and `ssh`
+(`supported_protocols = {"tcp"}`), which overrides `prepare`; both are
+described for users on {doc}`../cli/tunnel/carriers`. A custom carrier
 registers from an `init` module, before any lab data loads:
 
 ```python
@@ -287,6 +305,47 @@ tunnel with `otto tunnel add --carrier my_carrier`; the carrier applies
 chain-wide (every hop in that one tunnel), and the choice isn't part of a
 tunnel's identity or wire format — `remove` reaps a tunnel's processes by
 pid regardless of which carrier built them.
+
+### Preparing the hops
+
+A carrier whose processes need something on the hops before they can run (a
+login between neighbours, a key, a directory) overrides `prepare`. otto calls
+it once per add, after every hop has passed `requirements_command` and before
+anything is launched, and never under a dry run. Raise to refuse the add;
+name the hop in the message.
+
+`hops` is the ordered path, one `CarrierHop` per `--hosts` entry:
+
+| Field | What it holds |
+| ----- | ------------- |
+| `name` | The host id, for a message that names the hop. |
+| `ip` | The hop's tunnel address: what its neighbours' processes connect to. |
+| `run` | An async callable: `await hop.run("<shell command>")` runs one command on the hop and returns its output. It raises `otto.host.errors.HostUnreachableError` when the hop does not answer in time and `otto.host.errors.HostCommandError` when the command exits non-zero, both naming the hop. It is the only way `prepare` reaches a hop. |
+
+Two rules:
+
+- **Safe to repeat.** Every add along a path calls `prepare` again, so a
+  second call must find the first one's work and change nothing.
+- **Say what it changes.** Set `preparation` to what `prepare` does to the
+  hops, worded as the rest of the sentence "a real run would first …". A dry
+  run prints it as a `would: first …` line; leave it empty when `prepare`
+  changes nothing.
+
+```python
+from collections.abc import Sequence
+from typing import ClassVar
+
+from otto.tunnel import CarrierHop
+
+
+class MyPreparedCarrier(MyCarrier):  # the carrier above, with a prepare step
+    supports_idle_timeout: ClassVar[bool] = False
+    preparation: ClassVar[str] = "create ~/.my-tool on each hop"
+
+    async def prepare(self, *, hops: Sequence[CarrierHop]) -> None:
+        for hop in hops:
+            await hop.run("mkdir -p ~/.my-tool")
+```
 
 
 ## The tunnel Python API

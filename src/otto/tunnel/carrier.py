@@ -37,7 +37,7 @@ class CarrierHop:
     """The host id, for an error that names the hop."""
 
     ip: str
-    """The hop's tunnel address: what its neighbours' processes connect to."""
+    """The hop's tunnel address, which its neighbours' processes connect to."""
 
     run: Callable[[str], Awaitable[str]]
     """Run one shell command on the hop and return its output.
