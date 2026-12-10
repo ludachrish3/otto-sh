@@ -206,6 +206,11 @@ same error carries Docker's own text. If the parent cannot complete the probe
 at all, the error is a {class}`~otto.host.errors.HostUnreachableError` naming
 the container and its parent.
 
+When `up` succeeds but no container is running and otto registers no host
+for it, the image's main process exited as soon as it started: an image
+with no `CMD` of its own does that. Give it a long-running process, as
+{ref}`docker-first-deploy` shows.
+
 Deploying the use-case from the shell, or once for a whole test run from a
 fixture, is in
 [Deploy a use-case for a test run](../../setup/test-recipes.md#deploy-a-use-case-for-a-test-run).
@@ -375,13 +380,27 @@ What it will not do:
   repeat the command. `otto docker compose down` is in that list because it
   stages the compose files before it takes the stack down.
 - **Run an image it cannot tie to the stack.** When no such image is on the
-  parent (cleanup of a stack that only used pulled images, for example), the
-  command fails, says so, and names the directory for someone with root on
-  the parent to delete.
+  parent (cleanup of a stack that only used pulled images, for example),
+  otto does not delete through docker; see below.
 
-This needs docker 25 or later on the parent, and has been measured on a
-rootful daemon. With an older docker, the command fails with docker's own
-message and the same directory to delete by hand.
+Deleting through docker needs docker 25 or later on the parent, and has been
+measured on a rootful daemon.
+
+When otto cannot delete the directory through docker (no image it can tie
+to the stack, a docker older than 25, an image whose `rm` does not run, or
+files still left afterwards), it deletes the directory as root, if your
+login can elevate on the parent: sudo or su is installed, and either the
+password it asks for is in the parent's creds or sudo asks no password.
+That is the same sudo or su otto uses for any other root work on the
+parent. The warning then says otto deleted it as root. Before it does,
+otto checks what it checked for docker: the directory is the stack's own
+and owned by your login, and no container of the stack is running. It also
+checks that nothing is mounted at or beneath the directory, so root's
+removal stays inside it.
+
+When your login cannot elevate, or one of those checks fails, the command
+fails as before. It says why otto did not delete the directory as root,
+and names the directory for someone with root on the parent to delete.
 
 An absolute bind source or a named volume avoids all of this: neither lives
 in the directory otto deletes.

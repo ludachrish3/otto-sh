@@ -101,6 +101,7 @@ from .transfer import aggregate_transfer, chmod_command, parse_file_mode
 from .transfer.registry import connection_protocol
 
 if TYPE_CHECKING:
+    from .local_host import LocalHost
     from .recursive_transfer import RemoteListing
     from .unix_host import UnixHost
 
@@ -265,8 +266,14 @@ def _ran_ok(ran: CommandResult) -> "bool | str":
     return f"it exited {ran.retcode}" + (f": {said}" if said else "")
 
 
-async def _sudo_usable(host: "UnixHost") -> "bool | str":
-    """Return ``True`` when the login's sudo runs a command as root; else why not."""
+async def sudo_usable(host: "UnixHost | LocalHost") -> "bool | str":
+    """Return ``True`` when the login's sudo runs a command as root; else why not.
+
+    The one measurement of "does this login's sudo work": with no password
+    held, ``sudo -n true`` (passwordless sudo); with one, ``true`` run
+    through sudo and answered once. :func:`transfer_elevation` and
+    :func:`~otto.host.privilege.elevation_usable` both ask it.
+    """
     if host._elevation_password("sudo") is None:  # noqa: SLF001 — intra-package: the host's own elevation
         ran = await run_own(host, "sudo -n true </dev/null", timeout=_PROBE_TIMEOUT_S)
         verdict = _ran_ok(ran[0])
@@ -324,7 +331,7 @@ async def transfer_elevation(host: "UnixHost") -> str:
         # Declared picks the mechanism, not whether it works: a bounded
         # question still comes first, so an unanswerable prompt refuses here
         # instead of waiting out an unbounded move.
-        works = await (_sudo_usable(host) if declared == "sudo" else _su_usable(host))
+        works = await (sudo_usable(host) if declared == "sudo" else _su_usable(host))
         if works is not True:
             raise UnsupportedOnUserlandError(
                 f"{host.name}: userland_options.elevation is {declared!r}, but {login!r} "
@@ -332,7 +339,7 @@ async def transfer_elevation(host: "UnixHost") -> str:
             )
         cache[login] = declared
         return declared
-    sudo = await _sudo_usable(host)
+    sudo = await sudo_usable(host)
     if sudo is True:
         cache[login] = "sudo"
         return "sudo"

@@ -106,6 +106,43 @@ async def run_sh_elevated(host: "Host", script: str, *, timeout: float | None = 
     return await root_work_results(host, f"sh -c {shlex.quote(script)}", timeout=timeout)
 
 
+async def elevation_usable(host: "Host") -> "bool | str":
+    """Return ``True`` when root work on *host* runs as root with no prompt waiting, else why not.
+
+    Asked before root work that is a fallback, not the operation itself
+    (removing a docker staging tree the login cannot delete), so a host that
+    cannot elevate keeps its own failure instead of a stuck or refused sudo.
+    ``True`` when ``otto.host.product.live_root_work`` needs no sudo (a
+    root session, a container); else when the mechanism ``_elevate`` will
+    use (resolved first) has its password in the host's creds
+    (``_can_elevate``); else, for sudo with no password held, when
+    ``sudo -n true`` succeeds (passwordless sudo, measured as the elevated
+    transfers measure it). The root work itself still goes through
+    ``otto.host.product.root_work_results``.
+    """
+    from .elevated_transfer import sudo_usable  # function-local: off the host import path
+    from .local_host import LocalHost  # function-local: off the host import path
+    from .product import live_root_work  # function-local: off the host import path
+    from .unix_host import UnixHost  # function-local: off the host import path
+
+    if not live_root_work(host).sudo:
+        return True
+    if not isinstance(host, (UnixHost, LocalHost)):
+        return "otto has no way to elevate on it"
+    await host._prepare_elevation()  # noqa: SLF001 — the elevation seam's own resolution
+    try:
+        mechanism = host._elevation_mechanism()  # noqa: SLF001 — the seam's own decision, not a copy
+    except RuntimeError:
+        return "otto could not tell how it elevates"
+    if host._can_elevate(mechanism):  # noqa: SLF001 — the seam's own decision, not a copy
+        return True
+    if mechanism == "sudo":
+        return await sudo_usable(host)
+    if mechanism == "su":
+        return "no root cred with a password to answer su"
+    return "it has neither sudo nor su"
+
+
 _logger = logging.getLogger(__name__)
 
 _ELEVATING_MECHANISMS = frozenset({"sudo", "su"})
@@ -375,6 +412,23 @@ class PosixPrivilege(UserlandHost):
         if cred is None or not _may_challenge(cred, Cred(login=self._acting_user(user))):
             return None
         return cred.password
+
+    def _elevation_mechanism(self) -> str:
+        """Return the mechanism :meth:`_elevate` wraps a command in: ``sudo``, ``su`` or ``none``.
+
+        An enclosing :func:`elevating_with` for this host first, else the
+        resolved :attr:`~otto.host.userland.Userland.elevation`, else ``sudo``
+        on a host with no resolver (see :meth:`_elevate` for why).
+
+        Raises:
+            RuntimeError: a userland is wired up and was never resolved
+                (:meth:`_prepare_elevation` resolves it).
+        """
+        forced = _FORCED_ELEVATION.get()
+        if forced is not None and forced[0] is self:
+            return forced[1]
+        userland = self._userland()
+        return "sudo" if userland is None else userland.elevation
 
     def _can_elevate(self, mechanism: str, user: str | None = None) -> bool:
         """Return whether a command run with *mechanism* would get root without a stuck prompt.
@@ -652,12 +706,7 @@ class PosixPrivilege(UserlandHost):
                 answering "sudo" would reinstate exactly the guess this method
                 exists to remove, on the path where guessing is most expensive.
         """
-        forced = _FORCED_ELEVATION.get()
-        if forced is not None and forced[0] is self:
-            elevation = forced[1]
-        else:
-            userland = self._userland()
-            elevation = "sudo" if userland is None else userland.elevation
+        elevation = self._elevation_mechanism()
         host = getattr(self, "name", "")
         if elevation not in _ELEVATING_MECHANISMS:
             raise UnsupportedOnUserlandError(

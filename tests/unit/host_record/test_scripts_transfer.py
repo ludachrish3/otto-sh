@@ -401,7 +401,7 @@ async def _typed_by_the_product(monkeypatch) -> list[tuple[str, str]]:
     call[0] = "account"
     await elevated_transfer.account(host, "bob")
     call[0] = "sudo_usable"
-    await elevated_transfer._sudo_usable(host)
+    await elevated_transfer.sudo_usable(host)
     call[0] = "probe_ownership"
     await docker_host.probe_ownership(host, [Path("/tmp")])
     for user in ("root", "bob"):

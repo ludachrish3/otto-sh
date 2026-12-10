@@ -82,6 +82,7 @@ from ..host.errors import HostCommandError, HostUnreachableError, StagingRefused
 from ..host.host import Host, exec_own, is_dry_run
 from ..host.shell_quote import path_operand, rm_f_command, rmdir_if_empty, shell_operand
 from ..result import CommandNotRunError, CommandResult
+from ..utils import Status
 
 if TYPE_CHECKING:
     import asyncio
@@ -664,9 +665,17 @@ def _refuse_staging_path(parent: Host, path: Path, key: str) -> None:
         )
 
 
-def _removal_note(parent: Host, path: Path, key: str, refusal: str, fallback: _Fallback) -> str:
-    """Build the note on a removal through docker that did not happen or did not succeed."""
+def _removal_note(
+    parent: Host, path: Path, key: str, refusal: str, fallback: _Fallback, as_root: str = ""
+) -> str:
+    """Build the note on a removal through docker that did not happen or did not succeed.
+
+    *as_root* is a clause on why otto's own removal as root did not happen or
+    did not succeed, when it was considered.
+    """
     note = f"this login could not delete {path} ({refusal}); {fallback.reason}"
+    if as_root:
+        note += f"; {as_root}"
     if fallback.running:
         from .compose import label_down_command  # compose imports this module
 
@@ -725,7 +734,23 @@ async def remove_staging_path(
 
     The fallback's cost is linear in the number of trusted images: each one
     may get an inspection and a proof run, and each proof run has its own
-    time limit. The two container checks count differently on purpose. The
+    time limit.
+
+    When the removal through docker stops once the path, the stack and the
+    names were checked (the stops whose note names a root removal: no
+    trusted image, no image that can run ``rm``, a docker without
+    ``bind-recursive``, a helper that failed, or a final removal still
+    refused), and every command so far ran to an exit status, otto removes
+    *path* as root (issue #1895, reversing #1540's "no sudo"): only when the
+    parent can elevate with no prompt left waiting
+    (:func:`~otto.host.privilege.elevation_usable`) and nothing is mounted
+    at or beneath *path*, through the shared root-work dispatch
+    (``otto.host.product.root_work_results``). The first command then
+    runs again and is the result, logged as a WARNING when it succeeds;
+    otherwise the note says why otto did not remove it as root, or how that
+    removal failed, before the root removal it names.
+
+    The two container checks count differently on purpose. The
     cleanup guard (*guarded*) keeps the tree while the stack has ANY
     container, stopped ones included, because that staging scopes the
     stack's next ``down``. The fallback's own check stops only for a RUNNING
@@ -779,20 +804,20 @@ async def remove_staging_path(
     fallback = await _through_docker(parent, root, path, key, trusted_refs)
     if fallback.reason:
         result = fallback.result if fallback.result is not None else refused
+        if fallback.result is None and fallback.root_can_delete:
+            return await _as_root(parent, path, key, command, guarded, refusal, fallback, result)
         note = _removal_note(parent, path, key, refusal, fallback)
         return StagingRemoval(result, None, note)
 
     finish = await exec_own(parent, command)
-    outcome = cleanup_outcome(finish) if guarded and _ran(finish) else None
-    if outcome is not None:
-        return StagingRemoval(finish, outcome, "")
-    if _ran(finish) and finish.status.is_ok:
-        if fallback.image:
+    settled = _settled(finish, guarded)
+    if settled is not None:
+        if fallback.image and settled.outcome is None:
             logger.warning(
                 f"{parent.id}: {path} held files this login could not delete ({refusal}); "
                 f"otto deleted them through docker with {fallback.image}"
             )
-        return StagingRemoval(finish, None, "")
+        return settled
     ended = _first_line(finish) if _ran(finish) else _unfinished(finish)
     if fallback.image and fallback.removal is not None:
         ran = fallback.removal
@@ -807,12 +832,143 @@ async def remove_staging_path(
             reason=f"{through}, and this login's removal then still failed: {ended}",
             root_can_delete=True,
         )
+        if _ran(finish):
+            return await _as_root(parent, path, key, command, guarded, refusal, why, finish)
     else:
         why = _Fallback(
             reason="nothing was left inside it, and this login's removal then still failed: "
             f"{ended}"
         )
     return StagingRemoval(finish, None, _removal_note(parent, path, key, refusal, why))
+
+
+def _settled(finish: CommandResult, guarded: bool) -> "StagingRemoval | None":
+    """Return the answer when the final command settled the removal, else ``None``.
+
+    Settled: the guard reported its outcome, or the command ran and succeeded.
+    """
+    outcome = cleanup_outcome(finish) if guarded and _ran(finish) else None
+    if outcome is not None:
+        return StagingRemoval(finish, outcome, "")
+    if _ran(finish) and finish.status.is_ok:
+        return StagingRemoval(finish, None, "")
+    return None
+
+
+_AS_ROOT_SECONDS = 120.0
+"""How long otto's removal of a stack's staging as root may take."""
+
+_MOUNT_ESCAPED = (" ", "\t", "\n", "\\")
+"""Characters the mount table writes as octal escapes: a path holding one never matches."""
+
+_MOUNTED_BENEATH = 3
+"""The exit status of :func:`mounts_beneath_command` when something is mounted at or beneath it."""
+
+
+def mounts_beneath_command(path: Path) -> str:
+    """Return the command printing each mount point at or beneath *path*, from the mount table.
+
+    It exits 0 when there is none, ``_MOUNTED_BENEATH`` when there is,
+    and otherwise (no ``awk``, no ``/proc/self/mountinfo``) with another
+    status. *path* must hold none of ``_MOUNT_ESCAPED``, which the table
+    writes escaped; it is read from the environment, so ``awk`` expands
+    nothing in it.
+    """
+    program = (
+        '$5 == ENVIRON["P"] || index($5, ENVIRON["P"] "/") == 1 { print $5; found = 1 } '
+        f"END {{ exit found ? {_MOUNTED_BENEATH} : 0 }}"
+    )
+    return f"P={path_operand(path)} awk {shell_operand(program)} /proc/self/mountinfo"
+
+
+_NOT_AS_ROOT = "otto did not delete it as root: "
+"""How a note opens its clause when otto did not run its removal as root."""
+
+
+async def _remove_as_root(parent: Host, path: Path) -> "CommandResult | str":
+    """Remove *path* as root on *parent*; return that run, or why otto did not run it.
+
+    Only when the parent can elevate without a prompt left waiting
+    (:func:`~otto.host.privilege.elevation_usable`) and nothing is mounted at
+    or beneath *path*, so root's ``rm -rf`` stays inside the tree otto staged.
+    The removal is root work like any other
+    (``otto.host.product.root_work_results``): one simple command, with
+    the host's own sudo or su.
+    """
+    from ..host.errors import PasswordRefusedError
+    from ..host.privilege import elevation_usable
+    from ..host.product import root_work_results
+
+    usable = await elevation_usable(parent)
+    if usable is not True:
+        return f"this login cannot elevate on {parent.id} ({usable})"
+    if any(char in str(path) for char in _MOUNT_ESCAPED):
+        return (
+            f"{path} holds a character the mount table escapes, so otto cannot check "
+            "what is mounted beneath it"
+        )
+    mounts = await exec_own(parent, mounts_beneath_command(path))
+    if not _ran(mounts):
+        return f"checking the mounts beneath it {_unfinished(mounts)}"
+    if mounts.retcode == _MOUNTED_BENEATH:
+        return f"something is mounted at or beneath it ({_first_line(mounts)})"
+    if not mounts.status.is_ok:
+        return f"it could not read the mount table ({_first_line(mounts)})"
+    try:
+        results = await root_work_results(
+            parent, f"rm -rf {path_operand(path)}", timeout=_AS_ROOT_SECONDS
+        )
+    except PasswordRefusedError as e:
+        return f"the elevation refused the password ({e})"
+    if results.status is Status.NotRun or not len(results):
+        return "the removal did not run"
+    return results[0]
+
+
+async def _as_root(
+    parent: Host,
+    path: Path,
+    key: str,
+    command: str,
+    guarded: bool,
+    refusal: str,
+    fallback: _Fallback,
+    result: CommandResult,
+) -> StagingRemoval:
+    """Remove *path* as root once the docker route stopped short of it, then run *command* again.
+
+    *fallback* is how the docker route stopped, after the path's shape, the
+    stack's state and the names in *path* were checked; *result* is what is
+    returned, with the note, when otto does not remove it as root. When it
+    does and that succeeds, *command* (the first command: the removal and
+    what follows it) runs again and is the result, logged as a WARNING when
+    it succeeds.
+    """
+
+    def note(as_root: str) -> str:
+        return _removal_note(parent, path, key, refusal, fallback, as_root)
+
+    ran = await _remove_as_root(parent, path)
+    if isinstance(ran, str):
+        return StagingRemoval(result, None, note(_NOT_AS_ROOT + ran))
+    if not _ran(ran) or not ran.status.is_ok:
+        said = _first_line(ran) if _ran(ran) else _unfinished(ran)
+        return StagingRemoval(ran, None, note(f"otto's removal of it as root failed: {said}"))
+    finish = await exec_own(parent, command)
+    settled = _settled(finish, guarded)
+    if settled is not None:
+        if settled.outcome is None:
+            logger.warning(
+                f"{parent.id}: {path} held files this login could not delete ({refusal}); "
+                f"{fallback.reason}; otto deleted it as root"
+            )
+        return settled
+    ended = _first_line(finish) if _ran(finish) else _unfinished(finish)
+    return StagingRemoval(
+        finish,
+        None,
+        note(f"otto removed it as root, and this login's command then still failed: {ended}"),
+    )
 
 
 async def _through_docker(
