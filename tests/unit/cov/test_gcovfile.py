@@ -17,10 +17,18 @@ from otto.coverage.merge.gcovfile import (
     incompatibility,
     read_header,
 )
+from otto.host.gcovformat import (
+    StringOverrunError,
+    layout_for,
+    notes_preamble,
+    parse_header,
+    read_string,
+)
 from tests._fixtures.gcov_records import expected, manifest, run_data_dir, run_notes
 from tests.unit.cov._gcno import (
     TAG_ARCS_COUNTER,
     TAG_FUNCTION,
+    bytes_str,
     clang_functions_gcno,
     clang_gcno,
     gcc9_data,
@@ -697,3 +705,56 @@ def test_llvm_402_notes_say_they_are_not_read(tmp_path):
     assert _assert_unreadable(p) == (
         "notes 402*, little-endian: LLVM's 402* notes are not read by this reader"
     )
+
+
+# One string reader (otto.host.gcovformat.read_string) decodes every gcov string:
+# the notes preamble's compile directory and the notes walk's function and file
+# names. The same bytes, in either byte order and length unit, read the same
+# through both callers, and bytes that are not UTF-8 pass through as surrogates.
+_NON_UTF8_CWD = "/b\udce9ld/\udcff"
+_NON_UTF8_NAMES = ["caf\udce9.c", "\udc93inc.h"]
+
+
+@pytest.mark.parametrize("big_endian", [False, True], ids=["little", "big"])
+def test_byte_length_strings_read_alike_in_the_preamble_and_the_walk(tmp_path, big_endian):
+    data = gcc13_gcno(_NON_UTF8_CWD, _NON_UTF8_NAMES, big_endian=big_endian)
+    header = parse_header(data)
+    assert header is not None
+    assert header.big_endian is big_endian
+    layout = layout_for(header.version)
+    assert layout is not None
+    assert layout.byte_lengths
+    preamble = notes_preamble(data, header, layout)
+    assert preamble is not None
+    assert preamble.cwd == _NON_UTF8_CWD
+    p = tmp_path / "a.gcno"
+    p.write_bytes(data)
+    assert gcno_sources(p) == GcnoSources(cwd=_NON_UTF8_CWD, names=_NON_UTF8_NAMES)
+    assert [f.source for f in gcno_functions(p) or []] == _NON_UTF8_NAMES[:1]
+
+
+@pytest.mark.parametrize("order", ["<", ">"], ids=["little", "big"])
+@pytest.mark.parametrize("byte_lengths", [False, True], ids=["words", "bytes"])
+@pytest.mark.parametrize("text", ["", "a.c", _NON_UTF8_CWD])
+def test_read_string_is_the_walks_string(order, byte_lengths, text):
+    raw = (bytes_str if byte_lengths else words_str)(text, order)
+    data = raw + b"\xaa\xbb\xcc\xdd"  # the next field, never read as text
+    assert read_string(data, 0, order=order, byte_lengths=byte_lengths) == (text, len(raw))
+    reader = gcovfile._Reader(data, byte_lengths=byte_lengths, order=order)
+    assert (reader.string(), reader.pos) == (text, len(raw))
+
+
+@pytest.mark.parametrize("order", ["<", ">"], ids=["little", "big"])
+def test_a_string_past_its_limit_is_refused_by_both_callers(order):
+    raw = words_str("abcdefg", order)  # 4-byte count, 8 bytes of text
+    with pytest.raises(StringOverrunError) as cut:
+        read_string(raw, 0, order=order, byte_lengths=False, limit=len(raw) - 1)
+    assert (cut.value.size, cut.value.end) == (8, len(raw))
+    with pytest.raises(StringOverrunError) as no_count:
+        read_string(raw[:3], 0, order=order, byte_lengths=False)
+    assert (no_count.value.size, no_count.value.end) == (None, 4)
+    reader = gcovfile._Reader(raw, byte_lengths=False, order=order)
+    reader.limit = len(raw) - 1
+    with pytest.raises(StringOverrunError) as walked:
+        reader.string()
+    assert (walked.value.size, walked.value.end) == (8, len(raw))

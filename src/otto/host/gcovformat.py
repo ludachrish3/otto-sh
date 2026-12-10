@@ -19,6 +19,7 @@ Standard library only, so every package that reads gcov files can import it.
 import struct
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 LLVM_COV_STAMPS = frozenset({"402*", "408*", "B11*"})
 """The gcov stamps ``llvm-cov`` reads: LLVM's ``402*``/``408*`` up to clang 20, and ``B11*``
@@ -31,7 +32,8 @@ to a gcc stamp writes ``""``)."""
 _VERSION_LEN = 4
 _MAGIC_LEN = 4
 _MIN_HEADER_LEN = _MAGIC_LEN + _VERSION_LEN  # magic and version: enough to name the file
-_HEADER_LEN = 12  # magic, version, stamp
+HEADER_LEN = 12
+"""Bytes in a gcov file's header: magic, version and build stamp."""
 _WORD = 4
 _RECORD_HEAD = 8  # tag + length
 _TAG_FUNCTION = 0x01000000
@@ -151,7 +153,7 @@ def parse_header(data: bytes) -> GcovHeader | None:
     raw = data[_MAGIC_LEN : _MAGIC_LEN + _VERSION_LEN]
     version = (raw if big_endian else raw[::-1]).decode(errors="replace")
     stamp = None
-    if len(data) >= _HEADER_LEN:
+    if len(data) >= HEADER_LEN:
         (stamp,) = struct.unpack_from(">I" if big_endian else "<I", data, 8)
     return GcovHeader(notes=notes, big_endian=big_endian, version=version, stamp=stamp)
 
@@ -205,6 +207,55 @@ def read_gcov_version(path: Path) -> str | None:
         return None
     header = parse_header(head)
     return None if header is None else header.version
+
+
+class StringOverrunError(ValueError):
+    """A gcov string that does not fit before its limit: its length word, or its bytes.
+
+    ``size`` is the byte count the length word gave, ``None`` when the word
+    itself is cut off; ``end`` is where the word or the bytes would end.
+    """
+
+    def __init__(self, size: int | None, end: int) -> None:
+        part = "string length" if size is None else f"{size}-byte string"
+        super().__init__(f"the {part} ends at byte {end}, past its limit")
+        self.size = size
+        self.end = end
+
+
+class GcovString(NamedTuple):
+    """One string :func:`read_string` read, and where the field after it starts."""
+
+    text: str
+    end: int
+
+
+def read_string(
+    data: bytes, pos: int, *, order: str, byte_lengths: bool, limit: int | None = None
+) -> GcovString:
+    r"""Return the gcov string at *pos* in *data* and the offset just past it.
+
+    A string is a length word in *order* (a :mod:`struct` prefix) counting
+    bytes when *byte_lengths* and 32-bit words otherwise, then that many
+    bytes of text padded with NULs. The text stops at its first NUL; every
+    byte that is not UTF-8 passes through as a lone surrogate
+    (``surrogateescape``), as source text does
+    (:mod:`otto.coverage.passthrough`). Raises :class:`StringOverrunError` when the
+    string does not fit before *limit*, the end of *data* by default.
+
+    >>> from otto.host.gcovformat import read_string
+    >>> read_string(b"\x02\x00\x00\x00ab\xe9\x00\x00\x00\x00\x00", 0, order="<", byte_lengths=False)
+    GcovString(text='ab\udce9', end=12)
+    """
+    limit = len(data) if limit is None else limit
+    if pos + _WORD > limit:
+        raise StringOverrunError(None, pos + _WORD)
+    (n,) = struct.unpack_from(f"{order}I", data, pos)
+    pos += _WORD
+    end = pos + (n if byte_lengths else n * _WORD)
+    if end > limit:
+        raise StringOverrunError(end - pos, end)
+    return GcovString(data[pos:end].split(b"\0", 1)[0].decode("utf-8", "surrogateescape"), end)
 
 
 @dataclass(frozen=True)
@@ -265,18 +316,15 @@ def notes_preamble_or_why(data: bytes, header: GcovHeader, layout: Layout) -> No
         return f"it ends at byte {len(data)}, inside its {pos}-byte header"
     cwd = support = None
     if layout.notes_cwd:
-        if pos + _WORD > len(data):
-            return f"it ends at byte {len(data)}, before its compile directory's length"
-        (n,) = struct.unpack_from(f"{header.order}I", data, pos)
-        pos += _WORD
-        size = n if layout.byte_lengths else n * _WORD
-        if pos + size > len(data):
+        try:
+            cwd, pos = read_string(data, pos, order=header.order, byte_lengths=layout.byte_lengths)
+        except StringOverrunError as e:
+            if e.size is None:
+                return f"it ends at byte {len(data)}, before its compile directory's length"
             return (
-                f"its compile directory is {size} bytes long and ends at byte {pos + size}, "
+                f"its compile directory is {e.size} bytes long and ends at byte {e.end}, "
                 f"past the file's {len(data)} bytes"
             )
-        cwd = data[pos : pos + size].split(b"\0", 1)[0].decode("utf-8", "surrogateescape")
-        pos += size
     if layout.notes_support_word:
         if pos + _WORD > len(data):
             return f"it ends at byte {len(data)}, before its support word"

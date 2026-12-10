@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...host.gcovformat import (
+    HEADER_LEN,
     LLVM_402,
     PLACEHOLDER_CWDS,
     GcovHeader,
@@ -26,11 +27,10 @@ from ...host.gcovformat import (
     layout_for,
     notes_preamble_or_why,
     parse_header,
+    read_string,
 )
 from ...host.gcovformat import function_records as walk_function_records
-from ..passthrough import decode
 
-_HEADER_LEN = 12
 _RECORD_HEAD_LEN = 8  # tag + length
 _WORD = 4
 _TAG_FUNCTION = 0x01000000
@@ -40,7 +40,7 @@ _TAG_LINES = 0x01450000
 def read_header(path: Path) -> bytes:
     """Return the first 12 bytes of *path*, the gcov header (magic, version, stamp), or fewer."""
     with path.open("rb") as f:
-        return f.read(_HEADER_LEN)
+        return f.read(HEADER_LEN)
 
 
 def _records(data: bytes, layout: Layout | None) -> set[tuple[int, ...]] | None:
@@ -146,6 +146,7 @@ class _Reader:
         self.pos = 0
         self.limit = len(data)
         self.byte_lengths = byte_lengths
+        self._order = order
         self._word = f"{order}I"
 
     def u32(self) -> int:
@@ -156,13 +157,10 @@ class _Reader:
         return value
 
     def string(self) -> str:
-        n = self.u32()
-        size = n if self.byte_lengths else n * _WORD
-        if self.pos + size > self.limit:
-            raise ValueError("truncated string")
-        raw = self.data[self.pos : self.pos + size]
-        self.pos += size
-        return decode(raw.split(b"\0", 1)[0])
+        text, self.pos = read_string(
+            self.data, self.pos, order=self._order, byte_lengths=self.byte_lengths, limit=self.limit
+        )
+        return text
 
 
 @dataclass(frozen=True)
