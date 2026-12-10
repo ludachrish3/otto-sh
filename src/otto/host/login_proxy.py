@@ -649,12 +649,14 @@ async def _resync_shell(  # noqa: PLR0913 — one resync loop: each keyword is o
     otto's own probes had already been recorded in the elevated user's history.
 
     Drives the shared :func:`~otto.host.shell_liveness.confirm_live` loop with
-    a fresh :class:`~otto.host.command_frame.SessionMarkers` per probe. The
-    probe bakes ``$?`` into its own marker, so only a real shell -- never an
-    echo of the probe text itself -- can produce the digit form the pattern
-    requires; that holds in both echo modes a login proxy runs in (the echo-ON
-    ``login --user`` bridge and the echo-OFF ``switch_user``/``as_user``
-    path), which is why no echo-mode discrimination is needed.
+    a :class:`~otto.host.command_frame.SessionMarkers` of its own, which every
+    resend of this resync carries, so a slow shell's late answer to an
+    earlier send still confirms it. The probe bakes ``$?`` into its own
+    marker, so only a real shell -- never an echo of the probe text itself --
+    can produce the digit form the pattern requires; that holds in both echo
+    modes a login proxy runs in (the echo-ON ``login --user`` bridge and the
+    echo-OFF ``switch_user``/``as_user`` path), which is why no echo-mode
+    discrimination is needed.
 
     **Everything the prompt needs is done in the `expect` ADAPTER below**
     rather than by widening ``confirm_live``, which the session handshake and
@@ -732,8 +734,8 @@ async def _resync_shell(  # noqa: PLR0913 — one resync loop: each keyword is o
             if prompt_re is None or not prompt_re.search(matched):
                 raise asyncio.TimeoutError("neither the probe reply nor a prompt")
             # Answer it, let the transition settle, then report a timeout so
-            # confirm_live retries with a FRESH marker rather than reusing one
-            # this reply already consumed.
+            # confirm_live sends the probe again: the one before the prompt
+            # went to su, never to a shell.
             await answer()
             await asyncio.sleep(_RESYNC_SETTLE)
             raise asyncio.TimeoutError("credential prompt answered; probe again")
@@ -787,7 +789,7 @@ async def _resync_shell(  # noqa: PLR0913 — one resync loop: each keyword is o
         expect,
         lambda m: _identity_probe(m, shell_prefix, marking, work),
         lambda m: _identity_pattern(m, reads_work_mark=work is not None),
-        lambda: SessionMarkers.for_session(session_id=uuid.uuid4().hex[:12]),
+        SessionMarkers.for_session(session_id=uuid.uuid4().hex[:12]),
         settle=settle,
         probe_timeout=_RESYNC_PROBE_TIMEOUT,
         deadline=RESYNC_DEADLINE,

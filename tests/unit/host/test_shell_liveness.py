@@ -42,10 +42,6 @@ class _FakeIO:
         return "matched"
 
 
-def _fixed_markers() -> SessionMarkers:
-    return _FIXED
-
-
 @pytest.mark.asyncio
 async def test_confirms_on_first_probe():
     io = _FakeIO(fail_times=0)
@@ -54,7 +50,7 @@ async def test_confirms_on_first_probe():
         io.expect,
         _render,
         _pattern,
-        _fixed_markers,
+        _FIXED,
         settle=0.0,
         probe_timeout=0.5,
         deadline=5.0,
@@ -71,7 +67,7 @@ async def test_resends_past_timeouts_then_confirms():
         io.expect,
         _render,
         _pattern,
-        _fixed_markers,
+        _FIXED,
         settle=0.0,
         probe_timeout=0.5,
         deadline=5.0,
@@ -90,7 +86,7 @@ async def test_returns_false_when_deadline_elapses():
                 io.expect,
                 _render,
                 _pattern,
-                _fixed_markers,
+                _FIXED,
                 settle=0.0,
                 probe_timeout=LONG_DEADLINE,
                 deadline=LONG_DEADLINE,
@@ -130,7 +126,7 @@ async def test_settles_before_first_probe(monkeypatch):
         io.expect,
         _render,
         _pattern,
-        _fixed_markers,
+        _FIXED,
         settle=0.3,
         probe_timeout=0.5,
         deadline=5.0,
@@ -140,25 +136,32 @@ async def test_settles_before_first_probe(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_fresh_markers_used_per_probe():
-    io = _FakeIO(fail_times=1)  # one timeout, then match -> two probes
-    seen: list[str] = []
+async def test_a_late_answer_to_an_earlier_probe_confirms():
+    """A shell slower than the probe window answers the first send during a later wait (#1904).
 
-    def _counting_markers() -> SessionMarkers:
-        return SessionMarkers.for_session(session_id=f"id{len(seen)}")
+    Every resend waits for the same marker, so that answer confirms the shell;
+    a resend waiting only for a fresh marker of its own would read past it.
+    """
+    replies: asyncio.Queue[str] = asyncio.Queue()
+    sent: list[str] = []
+    waited: list[re.Pattern[str]] = []
 
-    def _render_track(m: SessionMarkers) -> str:
-        seen.append(m.end_prefix)
-        return f"probe {m.end_prefix}\n"
+    async def send(text: str) -> None:
+        sent.append(text)
+        if len(sent) == 2:  # the answer to the FIRST send arrives only now
+            replies.put_nowait(f"{_FIXED.end_prefix}0__")
 
-    await confirm_live(
-        io.send,
-        io.expect,
-        _render_track,
-        _pattern,
-        _counting_markers,
-        settle=0.0,
-        probe_timeout=0.5,
-        deadline=5.0,
+    async def expect(pattern: re.Pattern[str], timeout: float) -> str:
+        waited.append(pattern)
+        if replies.empty():
+            raise asyncio.TimeoutError
+        reply = replies.get_nowait()
+        assert pattern.search(reply), f"{pattern.pattern!r} reads past {reply!r}"
+        return reply
+
+    ok = await confirm_live(
+        send, expect, _render, _pattern, _FIXED, settle=0.0, probe_timeout=0.5, deadline=5.0
     )
-    assert seen == ["__OTTO_id0_END__", "__OTTO_id1_END__"]  # distinct per probe
+    assert ok is True
+    assert sent == [_render(_FIXED)] * 2, "every resend carries the same markers"
+    assert len(set(waited)) == 1
